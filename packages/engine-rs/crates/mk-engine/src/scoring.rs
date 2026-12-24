@@ -469,6 +469,7 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
         ScenarioEndTrigger::TilesRevealedAndMinesLiberated => {
             Some(are_all_tiles_revealed_and_mines_liberated(state))
         }
+        ScenarioEndTrigger::DruidNights => None,
     }
 }
 

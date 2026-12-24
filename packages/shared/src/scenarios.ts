@@ -32,6 +32,16 @@ export const SCENARIO_CONQUER_AND_HOLD_4P = "conquer_and_hold_4p" as const;
 export const SCENARIO_CONQUER_AND_HOLD_2P_REVEALED = "conquer_and_hold_2p_revealed" as const;
 export const SCENARIO_CONQUER_AND_HOLD_3P_REVEALED = "conquer_and_hold_3p_revealed" as const;
 export const SCENARIO_CONQUER_AND_HOLD_4P_REVEALED = "conquer_and_hold_4p_revealed" as const;
+export const SCENARIO_DRUID_NIGHTS_2P = "druid_nights_2p" as const;
+export const SCENARIO_DRUID_NIGHTS_3P = "druid_nights_3p" as const;
+export const SCENARIO_DRUID_NIGHTS_4P = "druid_nights_4p" as const;
+export const SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P = "druid_nights_competitive_2p" as const;
+export const SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P = "druid_nights_competitive_3p" as const;
+export const SCENARIO_DRUID_NIGHTS_COMPETITIVE_4P = "druid_nights_competitive_4p" as const;
+export const SCENARIO_DRUID_NIGHTS_EPIC_2P = "druid_nights_epic_2p" as const;
+export const SCENARIO_DRUID_NIGHTS_EPIC_3P = "druid_nights_epic_3p" as const;
+export const SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P = "druid_nights_epic_competitive_2p" as const;
+export const SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P = "druid_nights_epic_competitive_3p" as const;
 
 export const VARIANT_PURSUIT_LABEL = "Pursuit Variant" as const;
 export const VARIANT_PURSUIT_DESCRIPTION =
@@ -64,7 +74,17 @@ export type ScenarioId =
   | typeof SCENARIO_CONQUER_AND_HOLD_4P
   | typeof SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
   | typeof SCENARIO_CONQUER_AND_HOLD_3P_REVEALED
-  | typeof SCENARIO_CONQUER_AND_HOLD_4P_REVEALED;
+  | typeof SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
+  | typeof SCENARIO_DRUID_NIGHTS_2P
+  | typeof SCENARIO_DRUID_NIGHTS_3P
+  | typeof SCENARIO_DRUID_NIGHTS_4P
+  | typeof SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P
+  | typeof SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P
+  | typeof SCENARIO_DRUID_NIGHTS_COMPETITIVE_4P
+  | typeof SCENARIO_DRUID_NIGHTS_EPIC_2P
+  | typeof SCENARIO_DRUID_NIGHTS_EPIC_3P
+  | typeof SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P
+  | typeof SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P;
 
 /** Human-readable scenario titles for UI copy */
 export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
@@ -95,6 +115,16 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_CONQUER_AND_HOLD_2P_REVEALED]: "Conquer and Hold (Revealed Map)",
   [SCENARIO_CONQUER_AND_HOLD_3P_REVEALED]: "Conquer and Hold (Revealed Map)",
   [SCENARIO_CONQUER_AND_HOLD_4P_REVEALED]: "Conquer and Hold (Revealed Map)",
+  [SCENARIO_DRUID_NIGHTS_2P]: "Druid Nights",
+  [SCENARIO_DRUID_NIGHTS_3P]: "Druid Nights",
+  [SCENARIO_DRUID_NIGHTS_4P]: "Druid Nights",
+  [SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P]: "Druid Nights (Competitive)",
+  [SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P]: "Druid Nights (Competitive)",
+  [SCENARIO_DRUID_NIGHTS_COMPETITIVE_4P]: "Druid Nights (Competitive)",
+  [SCENARIO_DRUID_NIGHTS_EPIC_2P]: "Druid Nights (Epic)",
+  [SCENARIO_DRUID_NIGHTS_EPIC_3P]: "Druid Nights (Epic)",
+  [SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P]: "Druid Nights (Epic, Competitive)",
+  [SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P]: "Druid Nights (Epic, Competitive)",
 };
 
 /** Returns `true` for Conquer and Hold scenario IDs (including Revealed Map variants). */

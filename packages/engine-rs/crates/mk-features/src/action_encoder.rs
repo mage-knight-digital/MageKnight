@@ -25,9 +25,10 @@ use mk_types::state::GameState;
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{
-    ACTION_ABANDON_MAZE_ENTRY, ACTION_ENTER_MAZE_PATH, ACTION_FLIP_SKILL_BACK,
-    ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB,
-    CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
+    ACTION_ABANDON_MAZE_ENTRY, ACTION_ACTIVATE_MAGICAL_GLADE, ACTION_ENTER_MAZE_PATH,
+    ACTION_FLIP_SKILL_BACK, ACTION_PERFORM_INCANTATION, ACTION_RESOLVE_VOLKARE_ATTACK,
+    ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB,
+    UNIT_VOCAB,
 };
 
 // =============================================================================
@@ -242,6 +243,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::AddEliteToOffer => "ADD_ELITE_TO_OFFER",
         LegalAction::SelectArtifact { .. } => "SELECT_ARTIFACT",
         LegalAction::BurnMonastery => "BURN_MONASTERY",
+        LegalAction::ActivateMagicalGlade { .. } => ACTION_ACTIVATE_MAGICAL_GLADE,
+        LegalAction::PerformIncantation => ACTION_PERFORM_INCANTATION,
         LegalAction::AltarTribute { .. } => "ALTAR_TRIBUTE",
         LegalAction::SelectReward { .. } => "SELECT_REWARD",
         LegalAction::ResolveBookOfWisdom { .. } => "RESOLVE_BOOK_OF_WISDOM",
@@ -740,6 +743,7 @@ fn populate_action_features(
         | LegalAction::RespondToCooperativeProposal { .. }
         | LegalAction::CancelCooperativeProposal
         | LegalAction::BurnMonastery
+        | LegalAction::PerformIncantation
         | LegalAction::AltarTribute { .. }
         | LegalAction::ResolveBookOfWisdom { .. }
         | LegalAction::ResolveTomeOfAllSpells { .. }
@@ -761,6 +765,14 @@ fn populate_action_features(
         | LegalAction::ForfeitTurn
         | LegalAction::UseFactionToken { .. }
         | LegalAction::Undo => {}
+        LegalAction::ActivateMagicalGlade { replace_player } => {
+            if let Some(target_id) = replace_player {
+                scalars[SLOT_AMOUNT] = 1.0;
+                if let Some(target_idx) = state.players.iter().position(|p| p.id == *target_id) {
+                    scalars[SLOT_CHOICE_INDEX] = scale(target_idx as f32, 5.0);
+                }
+            }
+        }
         LegalAction::DiscardFactionTokenForBonus { bonus, .. } => {
             let amount = match bonus {
                 FactionTokenDiscardBonus::Fame => FACTION_TOKEN_INTERACTION_FAME as f32,
@@ -1524,6 +1536,8 @@ mod tests {
             LegalAction::AddEliteToOffer,
             LegalAction::SelectArtifact { card_id: card.clone() },
             LegalAction::BurnMonastery,
+            LegalAction::ActivateMagicalGlade { replace_player: None },
+            LegalAction::PerformIncantation,
             LegalAction::AltarTribute { mana_sources: vec![] },
             LegalAction::SelectReward { card_id: card.clone(), reward_index: 0, unit_id: None },
             LegalAction::ResolveBookOfWisdom { selection_index: 0 },
@@ -1951,5 +1965,44 @@ mod tests {
             assert_ne!(expected_skill_id, 0);
             assert_eq!(feat.skill_id, expected_skill_id);
         }
+    }
+
+    #[test]
+    fn activate_magical_glade_encodes_distinct_replacement_targets() {
+        let mut state = mk_engine::setup::create_multiplayer_game(
+            42,
+            &[
+                mk_types::enums::Hero::Arythea,
+                mk_types::enums::Hero::Tovak,
+                mk_types::enums::Hero::Goldyx,
+            ],
+            mk_data::scenarios::druid_nights_competitive_3p(),
+            mk_data::scenarios::SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P,
+        );
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
+        let encoded = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ActivateMagicalGlade {
+                    replace_player: None,
+                },
+                LegalAction::ActivateMagicalGlade {
+                    replace_player: Some(state.players[1].id.clone()),
+                },
+                LegalAction::ActivateMagicalGlade {
+                    replace_player: Some(state.players[2].id.clone()),
+                },
+            ],
+        );
+        assert_eq!(encoded[0].scalars[SLOT_AMOUNT], 0.0);
+        assert_eq!(encoded[1].scalars[SLOT_AMOUNT], 1.0);
+        assert_eq!(encoded[2].scalars[SLOT_AMOUNT], 1.0);
+        assert_ne!(
+            encoded[1].scalars[SLOT_CHOICE_INDEX], encoded[2].scalars[SLOT_CHOICE_INDEX],
+            "distinct replacement targets must produce distinct action features"
+        );
+        assert!((encoded[1].scalars[SLOT_CHOICE_INDEX] - scale(1.0, 5.0)).abs() < 1e-6);
+        assert!((encoded[2].scalars[SLOT_CHOICE_INDEX] - scale(2.0, 5.0)).abs() < 1e-6);
     }
 }

@@ -48,6 +48,16 @@ define_scenarios!(
     SCENARIO_CONQUER_AND_HOLD_2P_REVEALED => ("conquer_and_hold_2p_revealed", conquer_and_hold_2p_revealed),
     SCENARIO_CONQUER_AND_HOLD_3P_REVEALED => ("conquer_and_hold_3p_revealed", conquer_and_hold_3p_revealed),
     SCENARIO_CONQUER_AND_HOLD_4P_REVEALED => ("conquer_and_hold_4p_revealed", conquer_and_hold_4p_revealed),
+    SCENARIO_DRUID_NIGHTS_2P => ("druid_nights_2p", druid_nights_2p),
+    SCENARIO_DRUID_NIGHTS_3P => ("druid_nights_3p", druid_nights_3p),
+    SCENARIO_DRUID_NIGHTS_4P => ("druid_nights_4p", druid_nights_4p),
+    SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P => ("druid_nights_competitive_2p", druid_nights_competitive_2p),
+    SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P => ("druid_nights_competitive_3p", druid_nights_competitive_3p),
+    SCENARIO_DRUID_NIGHTS_COMPETITIVE_4P => ("druid_nights_competitive_4p", druid_nights_competitive_4p),
+    SCENARIO_DRUID_NIGHTS_EPIC_2P => ("druid_nights_epic_2p", druid_nights_epic_2p),
+    SCENARIO_DRUID_NIGHTS_EPIC_3P => ("druid_nights_epic_3p", druid_nights_epic_3p),
+    SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P => ("druid_nights_epic_competitive_2p", druid_nights_epic_competitive_2p),
+    SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P => ("druid_nights_epic_competitive_3p", druid_nights_epic_competitive_3p),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -132,6 +142,12 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -209,6 +225,12 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -278,6 +300,12 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -347,6 +375,12 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -436,6 +470,12 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: true,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -505,6 +545,12 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -574,6 +620,12 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -663,6 +715,12 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: true,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -732,6 +790,12 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -802,6 +866,12 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -903,6 +973,12 @@ pub fn solo_conquest() -> ScenarioConfig {
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -992,6 +1068,12 @@ fn mine_liberation_base(
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1114,6 +1196,12 @@ fn full_cooperation_base(
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1237,6 +1325,12 @@ fn conquer_and_hold_base(
         pursuit_variant: false,
         control_over_offers: false,
         allows_concede: player_count == 2,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1294,6 +1388,159 @@ pub fn conquer_and_hold_3p_revealed() -> ScenarioConfig {
 /// Conquer and Hold — 4-player Revealed Map variant.
 pub fn conquer_and_hold_4p_revealed() -> ScenarioConfig {
     conquer_and_hold_base(4, 2, 2, TacticRemovalMode::None, 3, true)
+}
+
+fn druid_nights_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Competitive,
+            overrides: BTreeMap::new(),
+        },
+        modules: Vec::new(),
+    }
+}
+
+fn druid_nights_base(
+    player_count: u32,
+    countryside_tile_count: u32,
+    core_tile_count: u32,
+    map_shape: MapShape,
+    tactic_removal_mode: TacticRemovalMode,
+    competitive: bool,
+    epic: bool,
+) -> ScenarioConfig {
+    let (day_rounds, night_rounds) = if epic { (3, 3) } else { (2, 2) };
+    let glade_token_limit = if competitive {
+        Some(if player_count == 2 { 1 } else { 2 })
+    } else {
+        None
+    };
+    let starting_tile = if map_shape == MapShape::Open4 {
+        Some(TileId::StartingB)
+    } else {
+        None
+    };
+
+    ScenarioConfig {
+        countryside_tile_count,
+        core_tile_count,
+        city_tile_count: 1,
+        map_shape,
+        day_rounds,
+        night_rounds,
+        total_rounds: day_rounds + night_rounds,
+        day_night_sequence: DayNightSequence::Standard,
+        min_players: player_count,
+        max_players: player_count,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: true,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![],
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: true,
+        default_city_level: 1,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 0,
+        extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: true,
+        fixed_city_tiles: vec![TileId::Core5GreenCity],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: player_count == 2,
+        preserve_site_tiles: Some(SiteType::MagicalGlade),
+        use_all_available_tiles: epic,
+        glade_activation_enabled: true,
+        glade_token_limit,
+        incantation_enabled: true,
+        epic_third_night_pair_incantation: epic,
+        initial_overlays: Vec::new(),
+        liberation_rules: Vec::new(),
+        initial_faction_leader_levels: BTreeMap::new(),
+        starting_tile,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
+        tactic_removal_mode,
+        dummy_tactic_order: DummyTacticOrder::None,
+        end_trigger: ScenarioEndTrigger::DruidNights,
+        scoring_config: Some(druid_nights_scoring()),
+    }
+}
+
+/// Druid Nights — 2-player competitive scenario (4 rounds, Wedge, friendly green city).
+pub fn druid_nights_2p() -> ScenarioConfig {
+    druid_nights_base(2, 8, 1, MapShape::Wedge, TacticRemovalMode::RemoveTwo, false, false)
+}
+
+/// Druid Nights — 3-player competitive scenario (4 rounds, Wedge, friendly green city).
+pub fn druid_nights_3p() -> ScenarioConfig {
+    druid_nights_base(3, 9, 2, MapShape::Wedge, TacticRemovalMode::RemoveOne, false, false)
+}
+
+/// Druid Nights — 4-player competitive scenario (4 rounds, Open4, Starting B, friendly green city).
+pub fn druid_nights_4p() -> ScenarioConfig {
+    druid_nights_base(4, 11, 3, MapShape::Open4, TacticRemovalMode::None, false, false)
+}
+
+/// Druid Nights — 2-player Competitive glade-cap variant (max 1 token per glade).
+pub fn druid_nights_competitive_2p() -> ScenarioConfig {
+    druid_nights_base(2, 8, 1, MapShape::Wedge, TacticRemovalMode::RemoveTwo, true, false)
+}
+
+/// Druid Nights — 3-player Competitive glade-cap variant (max 2 tokens per glade).
+pub fn druid_nights_competitive_3p() -> ScenarioConfig {
+    druid_nights_base(3, 9, 2, MapShape::Wedge, TacticRemovalMode::RemoveOne, true, false)
+}
+
+/// Druid Nights — 4-player Competitive glade-cap variant (max 2 tokens per glade).
+pub fn druid_nights_competitive_4p() -> ScenarioConfig {
+    druid_nights_base(4, 11, 3, MapShape::Open4, TacticRemovalMode::None, true, false)
+}
+
+/// Druid Nights — 2-player Epic variant (6 rounds, all available tiles, Night 3 pairs).
+pub fn druid_nights_epic_2p() -> ScenarioConfig {
+    druid_nights_base(2, 11, 4, MapShape::Wedge, TacticRemovalMode::RemoveTwo, false, true)
+}
+
+/// Druid Nights — 3-player Epic variant (6 rounds, all available tiles, Night 3 pairs).
+pub fn druid_nights_epic_3p() -> ScenarioConfig {
+    druid_nights_base(3, 11, 4, MapShape::Wedge, TacticRemovalMode::RemoveOne, false, true)
+}
+
+/// Druid Nights — 2-player Epic + Competitive glade-cap variant.
+pub fn druid_nights_epic_competitive_2p() -> ScenarioConfig {
+    druid_nights_base(2, 11, 4, MapShape::Wedge, TacticRemovalMode::RemoveTwo, true, true)
+}
+
+/// Druid Nights — 3-player Epic + Competitive glade-cap variant.
+pub fn druid_nights_epic_competitive_3p() -> ScenarioConfig {
+    druid_nights_base(3, 11, 4, MapShape::Wedge, TacticRemovalMode::RemoveOne, true, true)
 }
 
 #[cfg(test)]
@@ -1508,8 +1755,18 @@ mod tests {
             (SCENARIO_CONQUER_AND_HOLD_2P_REVEALED, "conquer_and_hold_2p_revealed", conquer_and_hold_2p_revealed),
             (SCENARIO_CONQUER_AND_HOLD_3P_REVEALED, "conquer_and_hold_3p_revealed", conquer_and_hold_3p_revealed),
             (SCENARIO_CONQUER_AND_HOLD_4P_REVEALED, "conquer_and_hold_4p_revealed", conquer_and_hold_4p_revealed),
+            (SCENARIO_DRUID_NIGHTS_2P, "druid_nights_2p", druid_nights_2p),
+            (SCENARIO_DRUID_NIGHTS_3P, "druid_nights_3p", druid_nights_3p),
+            (SCENARIO_DRUID_NIGHTS_4P, "druid_nights_4p", druid_nights_4p),
+            (SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P, "druid_nights_competitive_2p", druid_nights_competitive_2p),
+            (SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P, "druid_nights_competitive_3p", druid_nights_competitive_3p),
+            (SCENARIO_DRUID_NIGHTS_COMPETITIVE_4P, "druid_nights_competitive_4p", druid_nights_competitive_4p),
+            (SCENARIO_DRUID_NIGHTS_EPIC_2P, "druid_nights_epic_2p", druid_nights_epic_2p),
+            (SCENARIO_DRUID_NIGHTS_EPIC_3P, "druid_nights_epic_3p", druid_nights_epic_3p),
+            (SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P, "druid_nights_epic_competitive_2p", druid_nights_epic_competitive_2p),
+            (SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P, "druid_nights_epic_competitive_3p", druid_nights_epic_competitive_3p),
         ];
-        assert_eq!(cases.len(), 22);
+        assert_eq!(cases.len(), 32);
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
             assert_eq!(constant, expected_wire);
@@ -1991,6 +2248,10 @@ mod tests {
                     | SCENARIO_BLITZ_CONQUEST_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
+                    | SCENARIO_DRUID_NIGHTS_2P
+                    | SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P
+                    | SCENARIO_DRUID_NIGHTS_EPIC_2P
+                    | SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P
             );
             assert_eq!(
                 cfg.allows_concede, expected,

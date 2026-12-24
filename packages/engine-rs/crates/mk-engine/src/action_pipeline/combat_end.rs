@@ -65,6 +65,8 @@ struct CombatEndSummary {
     defeated_volkare_tokens: Vec<EnemyTokenId>,
     defeated_pursuers: Vec<(u64, EnemyTokenId, EnemyColor)>,
     surviving_pursuer_ids: Vec<u64>,
+    incantation_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)>,
+    incantation_crystal_rolls: u32,
     participant_player_ids: Vec<PlayerId>,
 }
 
@@ -139,6 +141,7 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                         && *hex_coord == combat.combat_hex_coord
                 }
                 CombatEnemyOrigin::Pursuer { .. }
+                | CombatEnemyOrigin::Incantation { .. }
                 | CombatEnemyOrigin::Summoned { .. }
                 | CombatEnemyOrigin::SummonedReturned
                 | CombatEnemyOrigin::VolkareTroop { .. }
@@ -146,7 +149,10 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
             }
     });
     let site_conquered = if combat.is_volkare_combat()
-        || combat.combat_context == CombatContext::Pursuit
+        || matches!(
+            combat.combat_context,
+            CombatContext::Pursuit | CombatContext::Incantation
+        )
         || !has_combat_hex_defender
     {
         false
@@ -163,6 +169,8 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
     let mut defeated_volkare_tokens: Vec<EnemyTokenId> = Vec::new();
     let mut defeated_pursuers: Vec<(u64, EnemyTokenId, EnemyColor)> = Vec::new();
     let mut surviving_pursuer_ids: Vec<u64> = Vec::new();
+    let mut incantation_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
+    let mut incantation_crystal_rolls: u32 = 0;
 
     for enemy in &combat.enemies {
         match &enemy.origin {
@@ -205,6 +213,15 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                     surviving_pursuer_ids.push(*pursuer_id);
                 }
             }
+            CombatEnemyOrigin::Incantation { token_id, color } => {
+                // Both defeated and undefeated Incantation enemies return to discard.
+                incantation_tokens_to_discard.push((token_id.clone(), *color));
+                incantation_crystal_rolls += match color {
+                    EnemyColor::Brown => 1,
+                    EnemyColor::Red => 2,
+                    _ => 1,
+                };
+            }
             CombatEnemyOrigin::VolkarePersonal { .. }
             | CombatEnemyOrigin::FactionLeader { .. }
             | CombatEnemyOrigin::EncounterOnly { .. }
@@ -218,7 +235,12 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         .filter(|e| e.is_required_for_conquest && e.is_defeated && !e.is_summoned() && !e.is_volkare())
         .filter_map(|enemy| {
             let def = crate::combat_resolution::enemy_definition(enemy)?;
-            Some(crate::combat::combat_enemy_defeat_fame(enemy, def, scenario_config))
+            Some(crate::combat::combat_enemy_defeat_fame(
+                enemy,
+                def,
+                scenario_config,
+                combat.fame_multiplier,
+            ))
         })
         .sum();
 
@@ -244,7 +266,8 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         fame_gained: combat.fame_gained,
         defeated_garrison_fame,
         has_any_required,
-        is_at_fortified_site: combat.is_at_fortified_site,
+        is_at_fortified_site: combat.is_at_fortified_site
+            && combat.combat_context != CombatContext::Incantation,
         assault_origin: combat.assault_origin,
         defeated_map_tokens_by_hex,
         failure_discard_tokens_by_hex,
@@ -252,6 +275,8 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         defeated_volkare_tokens,
         defeated_pursuers,
         surviving_pursuer_ids,
+        incantation_tokens_to_discard,
+        incantation_crystal_rolls,
         participant_player_ids,
     }
 }
@@ -370,6 +395,11 @@ fn reconcile_combat_tokens(
         state.enemy_tokens.discard_token(*color, token_id);
     }
 
+    // 3b. Discard all Druid Nights Incantation enemy tokens (defeated and undefeated alike).
+    if !summary.incantation_tokens_to_discard.is_empty() {
+        discard_unless_held(&mut state.enemy_tokens, &summary.incantation_tokens_to_discard);
+    }
+
     // 4. Remove defeated pursuing enemies & discard their tokens (unless kept for Puppet Master),
     //    awarding rampaging reputation bonuses for Pursuit Variant pursuers;
     //    flip surviving pursuing enemies face-down in place so they recover next turn.
@@ -452,6 +482,23 @@ pub(crate) fn check_mines_liberation_scenario_end(state: &mut GameState) {
         return;
     }
     if crate::scoring::are_all_tiles_revealed_and_mines_liberated(state) {
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(final_turns_after_scenario_objective(state));
+    }
+}
+
+/// Druid Nights Trigger A: when every player completes an Incantation during the final Night,
+/// set `final_turns_remaining = players.len() + 1` so every player (including the triggering
+/// player) gets one more full turn after the current turn ends.
+pub(crate) fn check_druid_nights_scenario_end(state: &mut GameState) {
+    if state.scenario_end_triggered
+        || state.scenario_config.end_trigger != ScenarioEndTrigger::DruidNights
+    {
+        return;
+    }
+    if state.round == state.scenario_config.total_rounds
+        && state.night_incantation_players.len() == state.players.len()
+    {
         state.scenario_end_triggered = true;
         state.final_turns_remaining = Some(final_turns_after_scenario_objective(state));
     }
@@ -624,8 +671,8 @@ fn resolve_site_conquest(
                 crate::volkare::remove_volkare_from_map(state);
             }
         }
-        CombatContext::Pursuit => {
-            // Standalone Pursuit combat never conquers a site or withdraws the Hero.
+        CombatContext::Pursuit | CombatContext::Incantation => {
+            // Standalone Pursuit / Druid Nights Incantation combat never conquers a site or withdraws the Hero.
         }
         CombatContext::MazeOrLabyrinth => {
             if summary.all_non_summoned_defeated {
@@ -918,6 +965,16 @@ pub(super) fn end_combat(
                 player_idx,
                 &participant_player_ids,
             );
+        }
+    }
+
+    if let Some(ref summary) = summary {
+        if summary.incantation_crystal_rolls > 0 {
+            state.players[player_idx].pending_incantation_crystal_rolls +=
+                summary.incantation_crystal_rolls;
+        }
+        if summary.combat_context == CombatContext::Incantation {
+            check_druid_nights_scenario_end(state);
         }
     }
 

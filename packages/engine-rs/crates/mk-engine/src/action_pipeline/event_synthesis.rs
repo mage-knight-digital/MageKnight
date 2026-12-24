@@ -264,7 +264,12 @@ impl EventContext {
             for enemy in &combat.enemies {
                 if enemy.is_defeated && !self.pre_defeated.contains(&enemy.instance_id) {
                     let fame = crate::combat_resolution::enemy_definition(enemy).map(|def| {
-                        crate::combat::combat_enemy_defeat_fame(enemy, def, &state.scenario_config)
+                        crate::combat::combat_enemy_defeat_fame(
+                            enemy,
+                            def,
+                            &state.scenario_config,
+                            combat.fame_multiplier,
+                        )
                     });
                     delta_events.push(GameEvent::EnemyDefeated {
                         player_id: self.player_id.clone(),
@@ -742,6 +747,8 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::BuySpell { .. } => "BuySpell".to_string(),
         LegalAction::LearnAdvancedAction { .. } => "LearnAdvancedAction".to_string(),
         LegalAction::BurnMonastery => "BurnMonastery".to_string(),
+        LegalAction::ActivateMagicalGlade { .. } => "ActivateMagicalGlade".to_string(),
+        LegalAction::PerformIncantation => "PerformIncantation".to_string(),
         LegalAction::SelectReward { .. } => "SelectReward".to_string(),
         LegalAction::AltarTribute { .. } => "AltarTribute".to_string(),
         LegalAction::AssignBanner { .. } => "AssignBanner".to_string(),

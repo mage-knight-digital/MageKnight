@@ -298,6 +298,16 @@ pub enum LegalAction {
     },
     /// Burn a monastery — enter combat with a violet enemy.
     BurnMonastery,
+    /// Druid Nights: end movement on a Magical Glade to place the player's Shield token.
+    /// When `replace_player` is `Some(id)`, removes that opponent's Shield first (Competitive cap).
+    ActivateMagicalGlade {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        replace_player: Option<crate::ids::PlayerId>,
+    },
+    /// Druid Nights: spend turn Action during a Night round on a non-inhabited hex to fight
+    /// enemies scaled to the player's marked Magical Glades for 2x Fame and end-of-turn crystals.
+    PerformIncantation,
     /// Select a reward card/unit from the offer after site conquest.
     SelectReward {
         card_id: CardId,

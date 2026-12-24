@@ -161,6 +161,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::ForfeitTurn => "ForfeitTurn",
         LegalAction::UseFactionToken { .. } => "UseFactionToken",
         LegalAction::DiscardFactionTokenForBonus { .. } => "DiscardFactionTokenForBonus",
+        LegalAction::ActivateMagicalGlade { .. } => "ActivateMagicalGlade",
+        LegalAction::PerformIncantation => "PerformIncantation",
         LegalAction::Undo => "Undo",
     }
 }
@@ -244,6 +246,10 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         LegalAction::BeginInteraction,
         LegalAction::BeginPeacefulMomentHealing,
         LegalAction::EnterSite,
+        LegalAction::ActivateMagicalGlade {
+            replace_player: None,
+        },
+        LegalAction::PerformIncantation,
         LegalAction::InteractSite { healing: 1 },
         LegalAction::HealUnitAtSite {
             unit_instance_id: unit_instance_id.clone(),
@@ -460,7 +466,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 89);
+    assert_eq!(unique_tags.len(), 91);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

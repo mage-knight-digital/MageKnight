@@ -46,6 +46,8 @@ pub struct EnterCombatOptions {
     pub cooperative_participants: Vec<PlayerId>,
     pub active_cooperative_participant_idx: Option<usize>,
     pub city_color: Option<BasicManaColor>,
+    /// Per-enemy defeat Fame multiplier (`1` default, `2` for Druid Nights Incantation).
+    pub fame_multiplier: u32,
 }
 
 impl Default for EnterCombatOptions {
@@ -62,6 +64,7 @@ impl Default for EnterCombatOptions {
             cooperative_participants: Vec::new(),
             active_cooperative_participant_idx: None,
             city_color: None,
+            fame_multiplier: 1,
         }
     }
 }
@@ -298,6 +301,14 @@ impl CombatEnemyEntry {
             is_required_for_conquest: false,
         }
     }
+
+    /// Construct an Incantation enemy entry (Druid Nights: not summoned, returns to discard).
+    pub fn incantation(token_id: EnemyTokenId, color: EnemyColor) -> Self {
+        Self {
+            origin: CombatEnemyOrigin::Incantation { token_id, color },
+            is_required_for_conquest: false,
+        }
+    }
 }
 
 // =============================================================================
@@ -382,6 +393,7 @@ pub fn execute_enter_combat_entries(
         combat_hex_coord,
         discard_enemies_on_failure: options.discard_enemies_on_failure,
         combat_context: options.combat_context,
+        fame_multiplier: options.fame_multiplier,
         enemy_assignments: options.enemy_assignments,
         cooperative_participants: options.cooperative_participants,
         active_cooperative_participant_idx: options.active_cooperative_participant_idx,
@@ -652,15 +664,17 @@ pub(crate) fn enemy_defeat_fame(
 /// Fame awarded for defeating a specific combat enemy instance under `config`.
 ///
 /// Summons have no reward. Leader Fame is settled per level separately (#530).
+/// `fame_multiplier` scales per-enemy defeat Fame (e.g. `2` for Druid Nights Incantation).
 pub(crate) fn combat_enemy_defeat_fame(
     enemy: &CombatEnemy,
     def: &mk_data::enemies::EnemyDefinition,
     config: &ScenarioConfig,
+    fame_multiplier: u32,
 ) -> u32 {
     if enemy.is_summoned() || enemy.is_faction_leader() {
         0
     } else {
-        enemy_defeat_fame(def, config)
+        enemy_defeat_fame(def, config) * fame_multiplier
     }
 }
 
@@ -725,7 +739,12 @@ pub(crate) fn settle_defeated_enemies(
                 defeated_token_ids.push(token_id.clone());
             }
             if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
-                base_fame += combat_enemy_defeat_fame(enemy, def, scenario_config);
+                base_fame += combat_enemy_defeat_fame(
+                    enemy,
+                    def,
+                    scenario_config,
+                    combat.fame_multiplier,
+                );
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
                 if let Some(faction) = def.faction.filter(|_| !enemy.is_faction_leader()) {
@@ -735,7 +754,8 @@ pub(crate) fn settle_defeated_enemies(
                     let pile_token_id = match &enemy.origin {
                         CombatEnemyOrigin::MapToken { token_id, .. }
                         | CombatEnemyOrigin::VolkareTroop { token_id }
-                        | CombatEnemyOrigin::Pursuer { token_id, .. } => Some(token_id.clone()),
+                        | CombatEnemyOrigin::Pursuer { token_id, .. }
+                        | CombatEnemyOrigin::Incantation { token_id, .. } => Some(token_id.clone()),
                         CombatEnemyOrigin::EncounterOnly { .. }
                         | CombatEnemyOrigin::Summoned { .. }
                         | CombatEnemyOrigin::SummonedReturned

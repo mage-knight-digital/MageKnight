@@ -28,6 +28,16 @@ import {
   SCENARIO_CONQUER_AND_HOLD_3P_REVEALED,
   SCENARIO_CONQUER_AND_HOLD_4P,
   SCENARIO_CONQUER_AND_HOLD_4P_REVEALED,
+  SCENARIO_DRUID_NIGHTS_2P,
+  SCENARIO_DRUID_NIGHTS_3P,
+  SCENARIO_DRUID_NIGHTS_4P,
+  SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P,
+  SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P,
+  SCENARIO_DRUID_NIGHTS_COMPETITIVE_4P,
+  SCENARIO_DRUID_NIGHTS_EPIC_2P,
+  SCENARIO_DRUID_NIGHTS_EPIC_3P,
+  SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P,
+  SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_FULL_COOPERATION_2P,
@@ -130,6 +140,36 @@ describe("hotseat setup", () => {
     );
     expect(getSetupScenarioLaunchConfig("conquer_and_hold", 4, true)?.scenarioId).toBe(
       SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 2)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_2P
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 3)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_3P
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 4)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_4P
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 2, false, true, false)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 3, false, true, false)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 4, false, true, false)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_COMPETITIVE_4P
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 2, false, false, true)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_EPIC_2P
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 3, false, false, true)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_EPIC_3P
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 2, false, true, true)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P
+    );
+    expect(getSetupScenarioLaunchConfig("druid_nights", 3, false, true, true)?.scenarioId).toBe(
+      SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P
     );
   });
 

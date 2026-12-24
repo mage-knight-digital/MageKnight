@@ -15,7 +15,7 @@ mod combat_actions;
 mod combat_end;
 mod conversions;
 mod event_synthesis;
-mod sites;
+pub(crate) mod sites;
 use crate::skills::{activation as skills, skills_interactive};
 #[cfg(test)]
 use crate::skills::skills_complex;
@@ -183,6 +183,7 @@ fn dispatch_action(
             | LegalAction::AltarTribute { .. }
             | LegalAction::BeginInteraction
             | LegalAction::BurnMonastery
+            | LegalAction::PerformIncantation
             | LegalAction::DeclareRest
     ) {
         match crate::pursuit::resolve_pursuit_end_of_movement(
@@ -584,6 +585,10 @@ fn dispatch_action(
             offer_index,
         } => sites::apply_learn_advanced_action(state, player_idx, card_id, *offer_index),
         LegalAction::BurnMonastery => sites::apply_burn_monastery(state, player_idx),
+        LegalAction::ActivateMagicalGlade { replace_player } => {
+            sites::apply_activate_magical_glade(state, player_idx, replace_player.as_ref())
+        }
+        LegalAction::PerformIncantation => sites::apply_perform_incantation(state, player_idx),
         LegalAction::SelectReward {
             card_id, unit_id, ..
         } => sites::apply_select_reward(state, player_idx, card_id, unit_id.as_ref()),
@@ -651,7 +656,7 @@ fn dispatch_action(
             conversions::apply_resolve_terrain_cost_reduction(state, player_idx, *terrain)
         }
         LegalAction::ResolveCrystalRollColor { color } => {
-            sites::apply_resolve_crystal_roll_color(state, player_idx, *color)
+            sites::apply_resolve_crystal_roll_color(state, player_idx, *color, undo_stack)
         }
         LegalAction::ForfeitUnitReward => sites::apply_forfeit_unit_reward(state, player_idx),
         LegalAction::DisbandUnitForReward {
@@ -694,6 +699,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::BuySpell { .. }
         | LegalAction::LearnAdvancedAction { .. }
         | LegalAction::BurnMonastery
+        | LegalAction::ActivateMagicalGlade { .. }
+        | LegalAction::PerformIncantation
         | LegalAction::AltarTribute { .. }
         | LegalAction::BuyArtifact
         | LegalAction::BuyCityAdvancedAction { .. }

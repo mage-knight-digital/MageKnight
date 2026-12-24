@@ -425,6 +425,8 @@ pub enum CombatContext {
     MazeOrLabyrinth,
     Pursuit,
     LiberateLocation,
+    /// Druid Nights Incantation combat (2x Fame, tokens return to discard, crystal rolls at turn end).
+    Incantation,
 }
 
 // =============================================================================
@@ -998,6 +1000,9 @@ pub enum ScenarioEndTrigger {
     CityConquered,
     RoundLimit,
     TilesRevealedAndMinesLiberated,
+    /// Druid Nights: ends after every player takes one extra turn once all complete the final
+    /// Night's Incantation, or at the end of the final round.
+    DruidNights,
 }
 
 // =============================================================================

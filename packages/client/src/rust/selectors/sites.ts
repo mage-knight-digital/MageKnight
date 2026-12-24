@@ -15,6 +15,9 @@ export interface SiteActionInfo {
   buyCityAAActions: { cardId: string; offerIndex: number; action: LegalAction }[];
   canBurnMonastery: boolean;
   burnAction?: LegalAction;
+  activateGladeActions: { replacePlayer: string | null; action: LegalAction }[];
+  canPerformIncantation: boolean;
+  incantationAction?: LegalAction;
   canPlunder: boolean;
   plunderAction?: LegalAction;
   canBuyArtifact: boolean;
@@ -40,6 +43,8 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     learnAAActions: [],
     buyCityAAActions: [],
     canBurnMonastery: false,
+    activateGladeActions: [],
+    canPerformIncantation: false,
     canPlunder: false,
     canBuyArtifact: false,
     canAddElite: false,
@@ -62,6 +67,10 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         case "BurnMonastery":
           info.canBurnMonastery = true;
           info.burnAction = action;
+          break;
+        case "PerformIncantation":
+          info.canPerformIncantation = true;
+          info.incantationAction = action;
           break;
         case "PlunderSite":
           info.canPlunder = true;
@@ -121,6 +130,11 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         influenceCost: action.RecruitUnit.influence_cost,
         action,
       });
+    } else if ("ActivateMagicalGlade" in action) {
+      info.activateGladeActions.push({
+        replacePlayer: action.ActivateMagicalGlade.replace_player ?? null,
+        action,
+      });
     }
   }
 
@@ -133,6 +147,8 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     info.learnAAActions.length > 0 ||
     info.buyCityAAActions.length > 0 ||
     info.canBurnMonastery ||
+    info.activateGladeActions.length > 0 ||
+    info.canPerformIncantation ||
     info.canPlunder ||
     info.canBuyArtifact ||
     info.canAddElite ||

@@ -263,6 +263,7 @@ fn search_combat_impl(
                                 e,
                                 d,
                                 &state.scenario_config,
+                                c.fame_multiplier,
                             )
                         })
                         .unwrap_or(0)
@@ -1072,8 +1073,12 @@ fn projected_future_attack_fame(state: &GameState) -> Result<f64, GreedyCombatEr
             }
             continue;
         }
-        let enemy_fame =
-            crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
+        let enemy_fame = crate::combat::combat_enemy_defeat_fame(
+            enemy,
+            definition,
+            &state.scenario_config,
+            combat.fame_multiplier,
+        );
         candidates.push((f64::from(physical_cost.max(1)), f64::from(enemy_fame)));
     }
     candidates.sort_by(|(left_cost, left_fame), (right_cost, right_fame)| {
@@ -1147,8 +1152,12 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
                     enemy_id: enemy.enemy_id.as_str().to_owned(),
                 }
             })?;
-            let enemy_fame =
-                crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
+            let enemy_fame = crate::combat::combat_enemy_defeat_fame(
+                enemy,
+                definition,
+                &state.scenario_config,
+                combat.fame_multiplier,
+            );
             Ok(total + f64::from(enemy_fame))
         });
     }
@@ -1192,8 +1201,12 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
             best = best.max(fame);
             continue;
         }
-        let enemy_fame =
-            crate::combat::combat_enemy_defeat_fame(enemy, definition, &state.scenario_config);
+        let enemy_fame = crate::combat::combat_enemy_defeat_fame(
+            enemy,
+            definition,
+            &state.scenario_config,
+            combat.fame_multiplier,
+        );
         best = best.max(progress * f64::from(enemy_fame));
     }
     Ok(best)
@@ -1896,6 +1909,18 @@ impl KeyEncoder {
                     EnemyColor::White => 5,
                 });
             }
+            CombatEnemyOrigin::Incantation { token_id, color } => {
+                self.write_u8(7);
+                self.write_str(token_id.as_str());
+                self.write_u8(match color {
+                    EnemyColor::Green => 0,
+                    EnemyColor::Red => 1,
+                    EnemyColor::Brown => 2,
+                    EnemyColor::Violet => 3,
+                    EnemyColor::Gray => 4,
+                    EnemyColor::White => 5,
+                });
+            }
         }
     }
 
@@ -2207,6 +2232,7 @@ fn build_combat_transposition_key(
         game_ended,
         interactive_skill_center,
         pending_source_opening_returns,
+        night_incantation_players: _,
     } = state;
 
     let player = &players[0];
@@ -2265,6 +2291,7 @@ fn build_combat_transposition_key(
         maze_entry,
         end_turn_step,
         scheduled_card_effects,
+        pending_incantation_crystal_rolls: _,
         flags,
         pending,
     } = player;
@@ -2572,6 +2599,7 @@ fn build_combat_transposition_key(
             EndTurnStage::PrepareLevelUps => 4,
             EndTurnStage::LevelUpRewards => 5,
             EndTurnStage::AfterLongNight => 6,
+            EndTurnStage::IncantationCrystalRolls => 7,
         }
     });
 
@@ -2677,6 +2705,7 @@ fn build_combat_transposition_key(
             all_damage_blocked_this_phase,
             discard_enemies_on_failure,
             combat_context,
+            fame_multiplier,
             per_enemy_attack,
             cumbersome_reductions,
             cumbersome_attack_reductions,
@@ -2738,7 +2767,9 @@ fn build_combat_transposition_key(
             CombatContext::MazeOrLabyrinth => 6,
             CombatContext::Pursuit => 7,
             CombatContext::LiberateLocation => 8,
+            CombatContext::Incantation => 9,
         });
+        e.write_u32(*fame_multiplier);
 
         e.write_usize(per_enemy_attack.len());
         for (k, v) in per_enemy_attack {
@@ -3708,8 +3739,12 @@ fn upper_bound(
                             .collect::<Vec<_>>(),
                     );
                 }
-                let enemy_fame =
-                    crate::combat::combat_enemy_defeat_fame(e, def, &state.scenario_config);
+                let enemy_fame = crate::combat::combat_enemy_defeat_fame(
+                    e,
+                    def,
+                    &state.scenario_config,
+                    combat.fame_multiplier,
+                );
                 Some(vec![(min_armor, enemy_fame)])
             })
             .flatten()

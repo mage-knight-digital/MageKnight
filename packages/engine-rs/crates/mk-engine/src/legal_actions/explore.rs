@@ -32,6 +32,9 @@ pub(super) fn enumerate_explores(
         || player
             .flags
             .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN)
+        || player
+            .flags
+            .contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN)
         || player.move_points < explore_cost
         || must_slow_recover(player)
     {

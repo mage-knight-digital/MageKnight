@@ -147,6 +147,7 @@ impl UndoPolicy {
             | LegalAction::UseFactionToken { .. }
             | LegalAction::DiscardFactionTokenForBonus { .. }
             | LegalAction::EndMovement
+            | LegalAction::ActivateMagicalGlade { .. }
             | LegalAction::ResolvePursuitMove { .. } => Self::Save,
 
             // Unconditionally irreversible actions (RNG, hidden draws, offer/pool changes,
@@ -177,6 +178,7 @@ impl UndoPolicy {
             | LegalAction::SelectArtifact { .. }
             | LegalAction::BuySpell { .. }
             | LegalAction::BurnMonastery
+            | LegalAction::PerformIncantation
             | LegalAction::SelectReward { .. }
             | LegalAction::AltarTribute { .. }
             | LegalAction::ResolveUnitMaintenance { .. }

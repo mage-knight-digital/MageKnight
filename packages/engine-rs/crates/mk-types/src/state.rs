@@ -88,6 +88,9 @@ bitflags! {
         const IS_OUT_OF_TURN_LIMITED_COMBAT     = 1 << 22;
         const TOOK_TURN_IN_ADVANCE              = 1 << 23;
         const PURSUIT_RESOLVED_THIS_TURN        = 1 << 24;
+        /// Druid Nights: player ended movement (e.g. by marking a Magical Glade), blocking
+        /// further Move/Explore/ChallengeRampaging this turn while keeping Actions legal.
+        const MOVEMENT_ENDED_THIS_TURN          = 1 << 25;
     }
 }
 
@@ -337,6 +340,8 @@ pub enum EndTurnStage {
     ScheduledEffects,
     BannerProtection,
     SourceOpening,
+    /// Druid Nights: resolve queued end-of-turn crystal rolls from Incantation before level-ups.
+    IncantationCrystalRolls,
     PrepareLevelUps,
     LevelUpRewards,
     AfterLongNight,
@@ -353,6 +358,7 @@ enum SerializedEndTurnStage {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum EndTurnContinuation {
+    IncantationCrystalRolls,
     LevelUpRewards,
     AfterLongNight,
 }
@@ -364,6 +370,9 @@ impl From<EndTurnStage> for SerializedEndTurnStage {
             EndTurnStage::ScheduledEffects => Self::LegacyStep(1),
             EndTurnStage::BannerProtection => Self::LegacyStep(2),
             EndTurnStage::SourceOpening => Self::LegacyStep(3),
+            EndTurnStage::IncantationCrystalRolls => {
+                Self::Continuation(EndTurnContinuation::IncantationCrystalRolls)
+            }
             EndTurnStage::PrepareLevelUps => Self::LegacyStep(4),
             EndTurnStage::LevelUpRewards => Self::Continuation(EndTurnContinuation::LevelUpRewards),
             EndTurnStage::AfterLongNight => Self::Continuation(EndTurnContinuation::AfterLongNight),
@@ -382,6 +391,9 @@ impl TryFrom<SerializedEndTurnStage> for EndTurnStage {
             SerializedEndTurnStage::LegacyStep(3) => Ok(Self::SourceOpening),
             SerializedEndTurnStage::LegacyStep(4) => Ok(Self::PrepareLevelUps),
             SerializedEndTurnStage::LegacyStep(_) => Err("invalid end-turn stage"),
+            SerializedEndTurnStage::Continuation(EndTurnContinuation::IncantationCrystalRolls) => {
+                Ok(Self::IncantationCrystalRolls)
+            }
             SerializedEndTurnStage::Continuation(EndTurnContinuation::LevelUpRewards) => {
                 Ok(Self::LevelUpRewards)
             }
@@ -401,6 +413,14 @@ pub struct MazeEntryState {
     pub site_type: SiteType,
     pub chosen_unit_instance_id: Option<UnitInstanceId>,
     pub baseline_move_points: u32,
+}
+
+fn default_fame_multiplier() -> u32 {
+    1
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 /// Full player state. Uses `PendingQueue` instead of 20+ separate Option fields.
@@ -501,6 +521,9 @@ pub struct PlayerState {
     // End-turn artifact tracking
     pub end_turn_step: EndTurnStage,
     pub scheduled_card_effects: Vec<crate::effect::ScheduledCardEffect>,
+    /// Queued crystal die rolls from Druid Nights Incantation, resolved at end of turn.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub pending_incantation_crystal_rolls: u32,
 
     // Packed boolean flags
     pub flags: PlayerFlags,
@@ -634,6 +657,11 @@ pub enum CombatEnemyOrigin {
         token_id: EnemyTokenId,
         color: EnemyColor,
     },
+    /// Enemy drawn for a Druid Nights Incantation (not summoned; always returns to discard).
+    Incantation {
+        token_id: EnemyTokenId,
+        color: EnemyColor,
+    },
 }
 
 impl CombatEnemyOrigin {
@@ -643,7 +671,8 @@ impl CombatEnemyOrigin {
             CombatEnemyOrigin::MapToken { token_id, .. }
             | CombatEnemyOrigin::Summoned { token_id, .. }
             | CombatEnemyOrigin::VolkareTroop { token_id }
-            | CombatEnemyOrigin::Pursuer { token_id, .. } => Some(token_id),
+            | CombatEnemyOrigin::Pursuer { token_id, .. }
+            | CombatEnemyOrigin::Incantation { token_id, .. } => Some(token_id),
             CombatEnemyOrigin::EncounterOnly { token_id } => token_id.as_ref(),
             CombatEnemyOrigin::SummonedReturned
             | CombatEnemyOrigin::FactionLeader { .. }
@@ -745,6 +774,9 @@ pub struct CombatState {
     pub all_damage_blocked_this_phase: bool,
     pub discard_enemies_on_failure: bool,
     pub combat_context: CombatContext,
+    /// Per-enemy defeat Fame multiplier (`1` default, `2` for Druid Nights Incantation).
+    #[serde(default = "default_fame_multiplier")]
+    pub fame_multiplier: u32,
 
     // Per-enemy attack bonuses (Forked Lightning, Sorcerers bundled ranged, Dueling).
     // Attack in these entries only counts when the keyed enemy is in the declared target set.
@@ -834,6 +866,7 @@ impl Default for CombatState {
             all_damage_blocked_this_phase: false,
             discard_enemies_on_failure: false,
             combat_context: CombatContext::Standard,
+            fame_multiplier: 1,
             per_enemy_attack: BTreeMap::new(),
             cumbersome_reductions: BTreeMap::new(),
             cumbersome_attack_reductions: BTreeMap::new(),
@@ -1655,6 +1688,25 @@ pub struct ScenarioConfig {
     /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allows_concede: bool,
+    /// Retain every countryside tile containing this `SiteType` when building a reduced
+    /// countryside deck, filling remaining slots randomly from other countryside tiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserve_site_tiles: Option<SiteType>,
+    /// Include every available countryside and non-city core tile for the enabled expansions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub use_all_available_tiles: bool,
+    /// Allow players to end movement on a Magical Glade to place a Shield token on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub glade_activation_enabled: bool,
+    /// Maximum total Shield tokens allowed on a single Magical Glade (Competitive Druid Nights).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glade_token_limit: Option<u32>,
+    /// Allow players to perform an Incantation during Night rounds (Druid Nights).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incantation_enabled: bool,
+    /// Epic Druid Nights Night 3: summon 1 Brown + 1 Red enemy pair per marked glade (3 crystal rolls/pair).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub epic_third_night_pair_incantation: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
@@ -1767,6 +1819,10 @@ pub struct GameState {
     /// Monotonically increasing turn counter (incremented each time a real player starts a turn).
     /// Used for solo interactive skill self-return window tracking.
     pub turn_number: u32,
+
+    /// Players who have already performed an Incantation during the current Night round.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub night_incantation_players: BTreeSet<PlayerId>,
 
     /// Transient buffer for events emitted during effect queue resolution (e.g. auto-resolved choices).
     /// Drained by the action pipeline after each action. Not persisted or serialized.

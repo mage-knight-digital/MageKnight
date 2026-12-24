@@ -530,15 +530,30 @@ pub fn create_tile_deck(
     let has_lost_legion = config
         .enabled_expansions
         .contains(&mk_types::scoring::ExpansionId::LostLegion);
-    // Countryside: base game takes 1..=N deterministically; Lost Legion shuffles all 14,
-    // takes N, then sorts the selected tiles by number (rules: "sorted by numbers").
     let mut countryside_pool = countryside_tiles_for_expansions(&config.enabled_expansions);
-    let countryside = if has_lost_legion {
+    let countryside = if config.use_all_available_tiles {
+        rng.shuffle(&mut countryside_pool);
+        countryside_pool
+    } else if let Some(site_type) = config.preserve_site_tiles {
+        let target_count = config.countryside_tile_count as usize;
+        let (mut preserved, mut others): (Vec<_>, Vec<_>) = countryside_pool
+            .into_iter()
+            .partition(|&id| {
+                get_tile_hexes(id)
+                    .is_some_and(|hexes| hexes.iter().any(|h| h.site_type == Some(site_type)))
+            });
+        rng.shuffle(&mut others);
+        preserved.extend(others.into_iter().take(target_count.saturating_sub(preserved.len())));
+        rng.shuffle(&mut preserved);
+        preserved
+    } else if has_lost_legion {
+        // Lost Legion shuffles all 14, takes N, then sorts the selected tiles by number.
         rng.shuffle(&mut countryside_pool);
         let mut selected = countryside_pool[..config.countryside_tile_count as usize].to_vec();
         selected.sort_by_key(|&tile_id| countryside_tile_number(tile_id));
         selected
     } else {
+        // Base game takes 1..=N deterministically.
         countryside_pool[..config.countryside_tile_count as usize].to_vec()
     };
 
@@ -548,7 +563,11 @@ pub fn create_tile_deck(
     }
     rng.shuffle(&mut non_city_pool);
     let required = config.volkare_camp_tile == VolkareCampTileMode::RequiredInCoreDeck;
-    let non_city_count = config.core_tile_count as usize;
+    let non_city_count = if config.use_all_available_tiles {
+        non_city_pool.len() + usize::from(required)
+    } else {
+        config.core_tile_count as usize
+    };
     let mut non_city: Vec<_> = non_city_pool
         .into_iter()
         .take(if required {

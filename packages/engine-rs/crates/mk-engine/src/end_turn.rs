@@ -183,6 +183,19 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 if check_source_opening_crystal(state, player_idx) {
                     return Ok(EndTurnResult::AwaitingEndTurnChoice);
                 }
+                EndTurnStage::IncantationCrystalRolls
+            }
+            EndTurnStage::IncantationCrystalRolls => {
+                // Set next stage before rolling so pausing on CrystalRollColorChoice
+                // resumes directly at PrepareLevelUps (even when KNOCKED_OUT per rulebook p.25).
+                player.end_turn_step = EndTurnStage::PrepareLevelUps;
+                let rolls = std::mem::take(&mut player.pending_incantation_crystal_rolls);
+                if rolls > 0 {
+                    crate::action_pipeline::sites::resolve_crystal_rolls(state, player_idx, rolls);
+                    if state.players[player_idx].pending.active.is_some() {
+                        return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                    }
+                }
                 EndTurnStage::PrepareLevelUps
             }
             EndTurnStage::PrepareLevelUps => {
@@ -899,6 +912,7 @@ fn reset_player_turn_inner(
     player.flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     player.flags.remove(PlayerFlags::HAS_COMBATTED_THIS_TURN);
     player.flags.remove(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
+    player.flags.remove(PlayerFlags::MOVEMENT_ENDED_THIS_TURN);
     player
         .flags
         .remove(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -1768,8 +1782,24 @@ pub(crate) fn end_round_with_offer_choices(
     }
 
     // 1. Resolve time of day for the upcoming round
+    let previous_time = state.time_of_day;
     let darkness_check = resolve_next_round_time_of_day(state);
     let new_time = state.time_of_day;
+
+    // Druid Nights: reset per-Night incantation tracking every round transition and clear
+    // all Magical Glade Shield tokens at the end of each Night (leaves city/keep/site shields).
+    state.night_incantation_players.clear();
+    if state.scenario_config.glade_activation_enabled && previous_time == TimeOfDay::Night {
+        for hex in state.map.hexes.values_mut() {
+            if hex
+                .site
+                .as_ref()
+                .is_some_and(|s| s.site_type == SiteType::MagicalGlade)
+            {
+                hex.shield_tokens.clear();
+            }
+        }
+    }
 
     // Dawn effect — reveal face-down ruins tokens when transitioning to Day
     if new_time == TimeOfDay::Day {
