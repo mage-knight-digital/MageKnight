@@ -1261,7 +1261,8 @@ mod tests {
 
         let open_features = encode_state(&open_state, 0);
         let walled_features = encode_state(&walled_state, 0);
-        assert_eq!(walled_features.scalars.len(), open_features.scalars.len());
+        assert_eq!(open_features.scalars.len(), crate::types::STATE_SCALAR_DIM);
+        assert_eq!(walled_features.scalars.len(), crate::types::STATE_SCALAR_DIM);
         // combat_scalars starts at index 35 (10 + 13 + 12); is_fortified is offset 8 => index 43.
         assert_eq!(open_features.scalars[43], 0.0);
         assert_eq!(walled_features.scalars[43], 1.0);

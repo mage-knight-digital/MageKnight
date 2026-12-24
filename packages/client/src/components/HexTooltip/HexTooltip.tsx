@@ -171,7 +171,7 @@ export function HexTooltip({
             data-testid="hex-tooltip-wall-badge"
             style={getTooltipLineStyle(0)}
           >
-            Wall: +1 Move / Fortified
+            Wall: normally +1 Move / Fortified
           </div>
         )}
         {hasSite && hex.site && (

@@ -253,7 +253,10 @@ export function runBoardIntroStage(
           );
           if (isCancelledOrReset()) return;
 
-          renderWalls(layers, currentMap.walls);
+          void tilesDonePromise.then(() => {
+            if (isCancelledOrReset() || layers.walls.destroyed) return;
+            renderWalls(layers, currentMap.walls);
+          });
 
           let resolveEnemiesDone!: () => void;
           let enemiesDoneResolved = false;

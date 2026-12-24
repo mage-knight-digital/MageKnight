@@ -1219,12 +1219,49 @@ mod tests {
         use std::collections::BTreeSet;
         use mk_types::hex::HexEdge;
 
-        assert_eq!(get_tile_walls(TileId::Countryside12).len(), 3);
-        assert_eq!(get_tile_walls(TileId::Countryside13).len(), 2);
-        assert_eq!(get_tile_walls(TileId::Countryside14).len(), 1);
-        assert_eq!(get_tile_walls(TileId::Core9).len(), 5);
-        assert_eq!(get_tile_walls(TileId::Core10).len(), 0);
-        assert_eq!(get_tile_walls(TileId::CoreVolkare).len(), 3);
+        let expected_tables: &[(TileId, &[HexEdge])] = &[
+            (
+                TileId::Countryside12,
+                &[
+                    HexEdge::new(CENTER, W),
+                    HexEdge::new(CENTER, SW),
+                    HexEdge::new(CENTER, E),
+                ],
+            ),
+            (
+                TileId::Countryside13,
+                &[HexEdge::new(CENTER, NE), HexEdge::new(NW, NE)],
+            ),
+            (TileId::Countryside14, &[HexEdge::new(CENTER, NE)]),
+            (
+                TileId::Core9,
+                &[
+                    HexEdge::new(NW, W),
+                    HexEdge::new(CENTER, W),
+                    HexEdge::new(CENTER, SW),
+                    HexEdge::new(CENTER, SE),
+                    HexEdge::new(E, SE),
+                ],
+            ),
+            (
+                TileId::CoreVolkare,
+                &[
+                    HexEdge::new(CENTER, SW),
+                    HexEdge::new(CENTER, SE),
+                    HexEdge::new(E, SE),
+                ],
+            ),
+        ];
+
+        for &(tile_id, expected_edges) in expected_tables {
+            let actual: BTreeSet<HexEdge> = get_tile_walls(tile_id)
+                .iter()
+                .map(|&(local, dir)| HexEdge::new(local, local.neighbor(dir)))
+                .collect();
+            let expected: BTreeSet<HexEdge> = expected_edges.iter().copied().collect();
+            assert_eq!(actual, expected, "Exact wall edge mismatch for {tile_id:?}");
+        }
+        assert!(get_tile_walls(TileId::Core10).is_empty());
 
         for &tile_id in ALL_TILE_IDS {
             let walls = get_tile_walls(tile_id);

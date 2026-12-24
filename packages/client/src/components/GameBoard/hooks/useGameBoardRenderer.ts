@@ -524,6 +524,7 @@ export function useGameBoardRenderer({
 
         const hexKeysToReveal = new Set(revealingHexKeysRef.current);
         let revealingTileCount = 0;
+        let tileRevealWallsDrawn = false;
 
         if (layerPlan.renderTiles) {
           const { revealingTileCoords } = await renderTiles(
@@ -565,6 +566,7 @@ export function useGameBoardRenderer({
                 if (isCancelledOrReset()) return;
 
                 renderWalls(layers, currentMap.walls);
+                tileRevealWallsDrawn = true;
 
                 if (prevMapSignaturesRef.current) {
                   prevMapSignaturesRef.current = {
@@ -696,8 +698,11 @@ export function useGameBoardRenderer({
         }
 
         if (layerPlan.renderWalls) {
-          renderWalls(layers, currentMap.walls, revealingHexKeysRef.current);
-          if (!deferredEnemiesToReveal && prevMapSignaturesRef.current) {
+          const wallExcludeKeys = tileRevealWallsDrawn
+            ? undefined
+            : revealingHexKeysRef.current;
+          renderWalls(layers, currentMap.walls, wallExcludeKeys);
+          if ((!deferredEnemiesToReveal || tileRevealWallsDrawn) && prevMapSignaturesRef.current) {
             prevMapSignaturesRef.current = {
               ...prevMapSignaturesRef.current,
               walls: currentSignatures.walls,
@@ -782,7 +787,7 @@ export function useGameBoardRenderer({
           layerPlan,
           {
             deferEnemyCommit: wasFlipInProgress || deferredEnemiesToReveal,
-            deferWallCommit: deferredEnemiesToReveal,
+            deferWallCommit: deferredEnemiesToReveal && !tileRevealWallsDrawn,
             cityMarkersRenderIncomplete,
             overlayRenderIncomplete,
             enemyRenderIncomplete,
