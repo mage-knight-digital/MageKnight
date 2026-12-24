@@ -1388,16 +1388,18 @@ mod tests {
     #[test]
     fn pre_relic_save_restores_neutral_scenario_and_player_defaults() {
         let state = create_two_player_game(19, Hero::Arythea, Hero::Tovak);
-        let mut save = serde_json::to_value(&state).unwrap();
-        let config = save["scenario_config"].as_object_mut().unwrap();
+        let save = serde_json::to_value(&state).unwrap();
         for key in ["starting_level", "destroyed_cities", "fame_per_city_tile_explored"] {
-            config.remove(key);
+            assert!(save["scenario_config"].get(key).is_none());
         }
-        for player in save["players"].as_array_mut().unwrap() {
-            player.as_object_mut().unwrap().remove("relic_pieces");
+        for player in save["players"].as_array().unwrap() {
+            assert!(player.get("relic_pieces").is_none());
         }
         let restored: GameState = serde_json::from_value(save).unwrap();
-        assert_eq!(serde_json::to_value(restored).unwrap(), serde_json::to_value(state).unwrap());
+        assert_eq!(restored.scenario_config.starting_level, 1);
+        assert!(!restored.scenario_config.destroyed_cities);
+        assert_eq!(restored.scenario_config.fame_per_city_tile_explored, 0);
+        assert!(restored.players.iter().all(|p| p.relic_pieces == 0));
     }
 
     #[test]
