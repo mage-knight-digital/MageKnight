@@ -2005,7 +2005,7 @@ pub(crate) fn end_round_with_offer_choices(
         remove_middle_spell && had_spell_middle,
     );
     // Unit offer: clear and redraw (player_count + 2)
-    let unit_offer_size = state.players.len() + 2;
+    let unit_offer_size = state.players.len() + 2 + state.scenario_config.extra_unit_offer_slots as usize;
     let deal_elites = should_deal_elite_units(state);
     mk_data::unit_offers::refresh_unit_offer(
         &mut state.offers.units,
@@ -5613,6 +5613,20 @@ mod tests {
     // =========================================================================
     // Gap 1: Unit offer — dual deck alternation
     // =========================================================================
+
+    #[test]
+    fn blitz_refresh_keeps_extra_unit_offer_slot() {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::blitz_conquest_2p(),
+            mk_data::scenarios::SCENARIO_BLITZ_CONQUEST_2P,
+        );
+        assert_eq!(state.offers.units.len(), 5);
+        end_round(&mut state);
+        assert_eq!(state.time_of_day, TimeOfDay::Night);
+        assert_eq!(state.offers.units.len(), 5);
+    }
 
     #[test]
     fn end_round_unit_offer_regular_only_without_core_tile() {
