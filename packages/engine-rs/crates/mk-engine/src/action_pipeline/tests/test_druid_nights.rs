@@ -223,17 +223,35 @@ fn glade_activation_ends_movement_supports_undo_and_keeps_incantation_legal() {
     state.round = 2;
 
     let glade = HexCoord::new(5, 0);
-    let neighbor = HexCoord::new(6, 0);
+    let empty_neighbor = HexCoord::new(4, 0);
+    let rampaging_neighbor = HexCoord::new(6, 0);
     place_site_hex(&mut state, glade, SiteType::MagicalGlade, TileId::Countryside1);
     state.map.hexes.insert(
-        neighbor.key(),
+        empty_neighbor.key(),
         HexState {
-            coord: neighbor,
+            coord: empty_neighbor,
             terrain: Terrain::Plains,
             tile_id: TileId::Countryside1,
             site: None,
             rampaging_enemies: Default::default(),
             enemies: Default::default(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.map.hexes.insert(
+        rampaging_neighbor.key(),
+        HexState {
+            coord: rampaging_neighbor,
+            terrain: Terrain::Plains,
+            tile_id: TileId::Countryside1,
+            site: None,
+            rampaging_enemies: arrayvec::ArrayVec::from_iter([RampagingEnemyType::OrcMarauder]),
+            enemies: arrayvec::ArrayVec::from_iter([HexEnemy {
+                token_id: EnemyTokenId::from(format!("{}_1", mk_data::enemies::ENEMY_DIGGERS)),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            }]),
             ruins_token: None,
             shield_tokens: Vec::new(),
         },
@@ -269,10 +287,10 @@ fn glade_activation_ends_movement_supports_undo_and_keeps_incantation_legal() {
         .actions
         .iter()
         .any(|a| matches!(a, LegalAction::Move { .. } | LegalAction::Explore { .. })));
-    assert!(!after
+    assert!(after
         .actions
         .iter()
-        .any(|a| matches!(a, LegalAction::ChallengeRampaging { .. })));
+        .any(|a| matches!(a, LegalAction::ChallengeRampaging { hex } if *hex == rampaging_neighbor)));
     assert!(after.actions.contains(&LegalAction::PerformIncantation));
 
     // Undo restores move_points, removes shield, and clears MOVEMENT_ENDED_THIS_TURN.

@@ -19,15 +19,14 @@ pub(super) fn enumerate_challenges(
 ) {
     let player = &state.players[player_idx];
 
-    // Cannot challenge while resting, after an action, after ending movement, or while in combat.
+    // Cannot challenge while resting, after an action, or while in combat.
+    // Note: MOVEMENT_ENDED_THIS_TURN (e.g. Druid Nights glade marking) still allows
+    // challenging an adjacent rampaging enemy because it is an Action taken after movement.
     if player.position.is_none()
         || player.flags.contains(PlayerFlags::IS_RESTING)
         || player
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-        || player
-            .flags
-            .contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN)
     {
         return;
     }
