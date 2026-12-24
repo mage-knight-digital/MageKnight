@@ -782,6 +782,7 @@ export function useGameBoardRenderer({
           layerPlan,
           {
             deferEnemyCommit: wasFlipInProgress || deferredEnemiesToReveal,
+            deferWallCommit: deferredEnemiesToReveal,
             cityMarkersRenderIncomplete,
             overlayRenderIncomplete,
             enemyRenderIncomplete,

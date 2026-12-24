@@ -990,11 +990,20 @@ describe("boardRenderState", () => {
       renderShields: false,
     });
 
-    // Deferring commit during exploration reveal keeps prev.walls so follow-up redraws if cancelled.
-    const deferredSig = resolvePostRenderMapSignatures(baseSig, walledSig, wallPlan, {
+    // Deferring wall commit during exploration reveal keeps prev.walls so follow-up redraws if cancelled,
+    // while enemy-only flip deferral still commits fully-rendered walls.
+    const deferredDuringReveal = resolvePostRenderMapSignatures(baseSig, walledSig, wallPlan, {
       deferEnemyCommit: true,
+      deferWallCommit: true,
     });
-    expect(deferredSig.walls).toBe(baseSig.walls);
-    expect(planBoardLayerUpdates(deferredSig, walledSig).renderWalls).toBe(true);
+    expect(deferredDuringReveal.walls).toBe(baseSig.walls);
+    expect(planBoardLayerUpdates(deferredDuringReveal, walledSig).renderWalls).toBe(true);
+
+    const committedDuringEnemyFlip = resolvePostRenderMapSignatures(baseSig, walledSig, wallPlan, {
+      deferEnemyCommit: true,
+      deferWallCommit: false,
+    });
+    expect(committedDuringEnemyFlip.walls).toBe(walledSig.walls);
+    expect(planBoardLayerUpdates(committedDuringEnemyFlip, walledSig).renderWalls).toBe(false);
   });
 });

@@ -199,6 +199,7 @@ export const INCOMPLETE_LAYER_SIGNATURE = "__incomplete__";
 
 export interface PostRenderSignatureOptions {
   readonly deferEnemyCommit?: boolean;
+  readonly deferWallCommit?: boolean;
   readonly cityMarkersRenderIncomplete?: boolean;
   readonly overlayRenderIncomplete?: boolean;
   readonly enemyRenderIncomplete?: boolean;
@@ -219,6 +220,7 @@ export function resolvePostRenderMapSignatures(
   options: PostRenderSignatureOptions = {}
 ): MapRenderSignatures {
   const deferEnemyCommit = Boolean(options.deferEnemyCommit);
+  const deferWallCommit = Boolean(options.deferWallCommit);
   const cityMarkers = options.cityMarkersRenderIncomplete
     ? INCOMPLETE_LAYER_SIGNATURE
     : deferEnemyCommit && prev && layerPlan.renderCityMarkers
@@ -227,7 +229,7 @@ export function resolvePostRenderMapSignatures(
   const overlays = options.overlayRenderIncomplete
     ? INCOMPLETE_LAYER_SIGNATURE
     : next.overlays;
-  const walls = deferEnemyCommit && prev && layerPlan.renderWalls
+  const walls = deferWallCommit && prev && layerPlan.renderWalls
     ? prev.walls
     : next.walls;
   const enemies = options.enemyRenderIncomplete
