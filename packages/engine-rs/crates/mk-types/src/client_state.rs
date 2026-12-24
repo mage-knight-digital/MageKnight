@@ -175,6 +175,9 @@ pub struct ClientPlayer {
 
     // Fame & level
     pub fame: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub relic_pieces: Option<u32>,
     pub level: u32,
     pub reputation: i8,
     pub armor: u32,
@@ -418,6 +421,9 @@ pub struct ClientSite {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_secret: bool,
     pub city_color: Option<BasicManaColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub is_destroyed: Option<bool>,
     /// Effective city level (reveal-order or scenario default). Only set for cities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]

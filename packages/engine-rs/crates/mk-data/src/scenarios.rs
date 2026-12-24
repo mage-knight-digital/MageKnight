@@ -67,6 +67,9 @@ define_scenarios!(
     SCENARIO_DUNGEON_LORDS_2P => ("dungeon_lords_2p", dungeon_lords_2p),
     SCENARIO_DUNGEON_LORDS_3P => ("dungeon_lords_3p", dungeon_lords_3p),
     SCENARIO_DUNGEON_LORDS_4P => ("dungeon_lords_4p", dungeon_lords_4p),
+    SCENARIO_LOST_RELIC_COMPETITIVE_2P => ("lost_relic_competitive_2p", lost_relic_competitive_2p),
+    SCENARIO_LOST_RELIC_COMPETITIVE_3P => ("lost_relic_competitive_3p", lost_relic_competitive_3p),
+    SCENARIO_LOST_RELIC_COMPETITIVE_4P => ("lost_relic_competitive_4p", lost_relic_competitive_4p),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -121,6 +124,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 1,
         max_players: 1,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: false,
@@ -130,6 +134,8 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 1,
         cities_can_be_entered: false,
         default_city_level: 1,
@@ -208,6 +214,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 2,
         max_players: 2,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: false,
@@ -217,6 +224,8 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 1,
         cities_can_be_entered: false,
         default_city_level: 1,
@@ -287,6 +296,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 3,
         max_players: 3,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: false,
@@ -296,6 +306,8 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 1,
         cities_can_be_entered: false,
         default_city_level: 1,
@@ -366,6 +378,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 4,
         max_players: 4,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: false,
@@ -375,6 +388,8 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 1,
         cities_can_be_entered: false,
         default_city_level: 1,
@@ -461,6 +476,9 @@ fn build_one_to_return(
         day_night_sequence: DayNightSequence::Standard,
         min_players: players,
         max_players: players,
+        starting_level: 1,
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -590,6 +608,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 2,
         max_players: 2,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -599,6 +618,8 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: 4,
@@ -669,6 +690,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 3,
         max_players: 3,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -678,6 +700,8 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: 4,
@@ -748,6 +772,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 4,
         max_players: 4,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -757,6 +782,8 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: 4,
@@ -847,6 +874,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 2,
         max_players: 2,
+        starting_level: 1,
         starting_fame: 1,
         starting_reputation: 2,
         skills_enabled: true,
@@ -856,6 +884,8 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: 3,
@@ -926,6 +956,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 3,
         max_players: 3,
+        starting_level: 1,
         starting_fame: 1,
         starting_reputation: 2,
         skills_enabled: true,
@@ -935,6 +966,8 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: 3,
@@ -1006,6 +1039,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 4,
         max_players: 4,
+        starting_level: 1,
         starting_fame: 1,
         starting_reputation: 2,
         skills_enabled: true,
@@ -1015,6 +1049,8 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: 3,
@@ -1069,6 +1105,57 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
     }
 }
 
+/// Lost Relic shares Blitz's competitive deck, extra die, offer slot,
+/// Fame-track bonus and player-count-specific tactic removal.
+fn lost_relic_competitive(blitz: ScenarioConfig, map_shape: MapShape) -> ScenarioConfig {
+    let players = blitz.min_players;
+    ScenarioConfig {
+        countryside_tile_count: players + 4,
+        core_tile_count: players - 1,
+        city_tile_count: players,
+        map_shape,
+        day_rounds: 1,
+        night_rounds: 1,
+        total_rounds: 2,
+        starting_level: 3,
+        starting_fame: 9,
+        starting_reputation: 0,
+        enabled_expansions: vec![ExpansionId::ShadesOfTezla],
+        fame_per_tile_explored: 1,
+        fame_per_city_tile_explored: 1,
+        destroyed_cities: true,
+        scoring_config: Some(ScenarioScoringConfig {
+            base_score_mode: BaseScoreMode::IndividualFame,
+            achievements: AchievementsConfig {
+                enabled: true,
+                mode: AchievementMode::Competitive,
+                overrides: BTreeMap::new(),
+            },
+            modules: vec![ScoringModuleConfig::Relic(RelicModuleConfig {
+                points_per_piece: 4,
+                every_player_found_bonus: None,
+                all_pieces_found_bonus: None,
+                title_name: Some("Greatest Relic Hunter".to_string()),
+                title_bonus: Some(4),
+                title_tied_bonus: Some(2),
+            })],
+        }),
+        ..blitz
+    }
+}
+
+pub fn lost_relic_competitive_2p() -> ScenarioConfig {
+    lost_relic_competitive(blitz_conquest_2p(), MapShape::Open3)
+}
+
+pub fn lost_relic_competitive_3p() -> ScenarioConfig {
+    lost_relic_competitive(blitz_conquest_3p(), MapShape::Open4)
+}
+
+pub fn lost_relic_competitive_4p() -> ScenarioConfig {
+    lost_relic_competitive(blitz_conquest_4p(), MapShape::Open5)
+}
+
 fn solo_conquest_scoring() -> ScenarioScoringConfig {
     ScenarioScoringConfig {
         base_score_mode: BaseScoreMode::IndividualFame,
@@ -1117,6 +1204,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         day_night_sequence: DayNightSequence::Standard,
         min_players: 1,
         max_players: 1,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -1126,6 +1214,8 @@ pub fn solo_conquest() -> ScenarioConfig {
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: SOLO_CONQUEST_FIRST_CITY_LEVEL,
@@ -1216,6 +1306,7 @@ fn mine_liberation_base(
         day_night_sequence: DayNightSequence::Standard,
         min_players: player_count,
         max_players: player_count,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -1225,6 +1316,8 @@ fn mine_liberation_base(
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: 4,
@@ -1348,6 +1441,7 @@ fn full_cooperation_base(
         day_night_sequence: DayNightSequence::Standard,
         min_players: player_count,
         max_players: player_count,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -1357,6 +1451,8 @@ fn full_cooperation_base(
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: SOLO_CONQUEST_FIRST_CITY_LEVEL,
@@ -1481,6 +1577,7 @@ fn conquer_and_hold_base(
         day_night_sequence: DayNightSequence::Standard,
         min_players: player_count,
         max_players: player_count,
+        starting_level: 1,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -1490,6 +1587,8 @@ fn conquer_and_hold_base(
         spells_available: true,
         advanced_actions_available: true,
         enabled_expansions: vec![],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         fame_per_tile_explored: 0,
         cities_can_be_entered: false,
         default_city_level: 1,
@@ -1624,6 +1723,9 @@ fn druid_nights_base(
         day_night_sequence: DayNightSequence::Standard,
         min_players: player_count,
         max_players: player_count,
+        starting_level: 1,
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -1778,6 +1880,9 @@ fn dungeon_lords_base(
         day_night_sequence: DayNightSequence::Standard,
         min_players: player_count,
         max_players: player_count,
+        starting_level: 1,
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -2087,8 +2192,10 @@ mod tests {
             (SCENARIO_DUNGEON_LORDS_2P, "dungeon_lords_2p", dungeon_lords_2p),
             (SCENARIO_DUNGEON_LORDS_3P, "dungeon_lords_3p", dungeon_lords_3p),
             (SCENARIO_DUNGEON_LORDS_4P, "dungeon_lords_4p", dungeon_lords_4p),
+            (SCENARIO_LOST_RELIC_COMPETITIVE_2P, "lost_relic_competitive_2p", lost_relic_competitive_2p),
+            (SCENARIO_LOST_RELIC_COMPETITIVE_3P, "lost_relic_competitive_3p", lost_relic_competitive_3p),
+            (SCENARIO_LOST_RELIC_COMPETITIVE_4P, "lost_relic_competitive_4p", lost_relic_competitive_4p),
         ];
-        assert_eq!(cases.len(), 41);
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
             assert_eq!(constant, expected_wire);
@@ -2568,6 +2675,7 @@ mod tests {
                 id,
                 SCENARIO_FULL_CONQUEST_2P
                     | SCENARIO_BLITZ_CONQUEST_2P
+                    | SCENARIO_LOST_RELIC_COMPETITIVE_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
                     | SCENARIO_DRUID_NIGHTS_2P

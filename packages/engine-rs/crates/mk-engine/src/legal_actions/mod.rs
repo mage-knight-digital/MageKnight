@@ -95,7 +95,7 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
-    // Immediate blocking pending ownership during PlayerTurns:
+    // Initial level-up rewards also take priority over the first tactic.
     // Start-of-turn tactic pendings (ManaSteal, Preparation, Rethink) wait until
     // that player's own turn. Any other active pending on a player (such as an
     // out-of-turn interactive skill return choice) must be resolved by its owner
@@ -371,20 +371,19 @@ fn has_immediate_blocking_pending(player: &PlayerState) -> bool {
         .is_some_and(|active| !is_turn_start_tactic_pending(active))
 }
 
-/// Return the index of the first player holding an immediate (non-turn-start)
-/// blocking pending choice during `PlayerTurns`, or a `SelectSecretSiteHex`
-/// setup placement choice during `TacticsSelection`.
+/// A setup reward or secret site placement blocks the first tactic, while ordinary tactic decisions
+/// still wait until their owner's turn.
 pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize> {
-    if state.round_phase == RoundPhase::TacticsSelection {
-        return crate::dungeon_lords::secret_site_pending_player_idx(state);
+    match state.round_phase {
+        RoundPhase::PlayerTurns => state.players.iter().position(has_immediate_blocking_pending),
+        RoundPhase::TacticsSelection if state.round == 1 && state.scenario_config.starting_level > 1 => {
+            state.players.iter().position(|p| {
+                matches!(p.pending.active, Some(mk_types::pending::ActivePending::LevelUpReward(_)))
+            })
+        }
+        RoundPhase::TacticsSelection => crate::dungeon_lords::secret_site_pending_player_idx(state),
+        _ => None,
     }
-    if state.round_phase != RoundPhase::PlayerTurns {
-        return None;
-    }
-    state
-        .players
-        .iter()
-        .position(has_immediate_blocking_pending)
 }
 
 /// Return the player ID owning the current turn slot (including Step 8 cooperative
@@ -392,12 +391,9 @@ pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize>
 /// cooperative damage-assignment handoffs.
 pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
     match state.round_phase {
-        RoundPhase::TacticsSelection => {
-            if let Some(idx) = crate::dungeon_lords::secret_site_pending_player_idx(state) {
-                return state.players.get(idx).map(|p| &p.id);
-            }
-            state.current_tactic_selector.as_ref()
-        }
+        RoundPhase::TacticsSelection => immediate_blocking_pending_player_idx(state)
+            .map(|idx| &state.players[idx].id)
+            .or(state.current_tactic_selector.as_ref()),
         RoundPhase::TacticRemoval => state.players.first().map(|p| &p.id),
         RoundPhase::PlayerTurns => {
             if let Some(idx) = crate::volkare::volkare_attack_active_player(state) {

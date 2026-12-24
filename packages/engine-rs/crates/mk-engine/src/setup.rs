@@ -6,9 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arrayvec::ArrayVec;
 use mk_data::heroes::{
-    build_starting_deck_for_expansions, validate_hero_available, validate_heroes_available,
-    HeroSelectionError, LEVEL_1_ARMOR, LEVEL_1_COMMAND_TOKENS, LEVEL_1_HAND_LIMIT,
-    STARTING_HAND_SIZE,
+    build_starting_deck_for_expansions, hero_crystal_colors, validate_hero_available,
+    validate_heroes_available, HeroSelectionError,
 };
 use mk_data::enemy_piles::create_enemy_token_piles_with_options;
 use mk_data::faction_tokens::create_faction_token_piles;
@@ -103,30 +102,33 @@ fn create_player(
     id: &str,
     hero: Hero,
     position: HexCoord,
-    starting_fame: u32,
-    starting_reputation: i8,
-    enabled_expansions: &[ExpansionId],
+    config: &ScenarioConfig,
     rng: &mut RngState,
 ) -> PlayerState {
-    // Build and shuffle the 16-card starting deck
-    let mut deck = build_starting_deck_for_expansions(hero, enabled_expansions);
+    use mk_data::levels::{get_level_from_fame, get_level_stats, LEVEL_THRESHOLDS, MAX_LEVEL};
+
+    let starting_level = config.starting_level.clamp(1, MAX_LEVEL);
+    let fame = config.starting_fame.max(LEVEL_THRESHOLDS[(starting_level - 1) as usize]);
+    let level = get_level_from_fame(fame);
+    let stats = get_level_stats(level);
+    let mut deck = build_starting_deck_for_expansions(hero, &config.enabled_expansions);
     rng.shuffle(&mut deck);
 
-    // Draw starting hand (first 5 cards)
-    let hand: Vec<CardId> = deck.drain(..STARTING_HAND_SIZE).collect();
+    let hand = deck.drain(..stats.hand_limit as usize).collect();
 
-    PlayerState {
+    let mut player = PlayerState {
         id: PlayerId::from(id),
         hero,
         position: Some(position),
 
-        fame: starting_fame,
-        level: mk_data::levels::get_level_from_fame(starting_fame),
-        reputation: starting_reputation,
+        fame,
+        relic_pieces: 0,
+        level,
+        reputation: config.starting_reputation,
 
-        armor: LEVEL_1_ARMOR,
-        hand_limit: LEVEL_1_HAND_LIMIT,
-        command_tokens: LEVEL_1_COMMAND_TOKENS,
+        armor: stats.armor,
+        hand_limit: stats.hand_limit,
+        command_tokens: stats.command_slots,
 
         hand,
         deck,
@@ -188,7 +190,15 @@ fn create_player(
 
         flags: PlayerFlags::empty(),
         pending: mk_types::pending::PendingQueue::new(),
+    };
+    apply_scenario_skill_removals(&mut player, config);
+    if starting_level > 1 {
+        for color in hero_crystal_colors(hero).into_iter().take(2) {
+            crate::mana::gain_crystal(&mut player, color);
+        }
+        crate::end_turn::queue_level_up_rewards(&mut player, 1, level, rng);
     }
+    player
 }
 
 // =============================================================================
@@ -405,16 +415,8 @@ fn build_solo_game(
 
     // Create player
     let player_id = "player_0";
-    let mut player = create_player(
-        player_id,
-        hero,
-        player_pos,
-        scenario_config.starting_fame,
-        scenario_config.starting_reputation,
-        &scenario_config.enabled_expansions,
-        &mut rng,
-    );
-    apply_scenario_skill_removals(&mut player, &scenario_config);
+    let mut player = create_player(player_id, hero, player_pos, &scenario_config, &mut rng);
+    crate::end_turn::promote_level_up_reward(&mut player);
 
     let initial_time = scenario_config.day_night_sequence.time_of_day_for_round(1);
     let require_all_basic = scenario_config
@@ -441,12 +443,8 @@ fn build_solo_game(
     let (unit_deck, elite_unit_deck, unit_offer) =
         mk_data::unit_offers::create_unit_deck_and_offer_with_options(
             &mut rng,
-            1 + scenario_config.extra_unit_offer_slots as usize,
-            mk_data::unit_offers::UnitDeckOptions {
-                elite_units_enabled: scenario_config.elite_units_enabled,
-                guarantee_village_unit: scenario_config.guarantee_village_unit_in_offer,
-                remove_level_4_units: scenario_config.remove_level_4_units,
-            },
+            1,
+            (&scenario_config).into(),
         );
 
     // Create dummy player for solo mode
@@ -626,19 +624,11 @@ fn build_multiplayer_game(
     let mut player_ids = Vec::with_capacity(player_count);
     for (i, &hero) in heroes.iter().enumerate() {
         let pid = format!("player_{}", i);
-        let mut player = create_player(
-            &pid,
-            hero,
-            player_pos,
-            scenario_config.starting_fame,
-            scenario_config.starting_reputation,
-            &scenario_config.enabled_expansions,
-            &mut rng,
-        );
-        apply_scenario_skill_removals(&mut player, &scenario_config);
+        let player = create_player(&pid, hero, player_pos, &scenario_config, &mut rng);
         player_ids.push(PlayerId::from(pid.as_str()));
         players.push(player);
     }
+    crate::end_turn::promote_level_up_reward(&mut players[0]);
 
     let initial_time = scenario_config.day_night_sequence.time_of_day_for_round(1);
     let require_all_basic = scenario_config
@@ -665,12 +655,8 @@ fn build_multiplayer_game(
     let (unit_deck, elite_unit_deck, unit_offer) =
         mk_data::unit_offers::create_unit_deck_and_offer_with_options(
             &mut rng,
-            player_count + scenario_config.extra_unit_offer_slots as usize,
-            mk_data::unit_offers::UnitDeckOptions {
-                elite_units_enabled: scenario_config.elite_units_enabled,
-                guarantee_village_unit: scenario_config.guarantee_village_unit_in_offer,
-                remove_level_4_units: scenario_config.remove_level_4_units,
-            },
+            player_count,
+            (&scenario_config).into(),
         );
 
     // Initial tactics matching Round 1 time of day
@@ -856,7 +842,6 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 );
                 crate::movement::register_revealed_cities_with_color(
                     state,
-                    tile_id,
                     spec.coord,
                     tile_hexes,
                     rotation,
@@ -915,7 +900,6 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 );
                 crate::movement::register_revealed_cities_with_color(
                     state,
-                    tile_id,
                     new_center,
                     tile_hexes,
                     rotation,
@@ -1275,6 +1259,146 @@ mod tests {
         SCENARIO_FULL_CONQUEST_2P,
     };
     use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_THE_RIGHT_MOMENT};
+
+    #[test]
+    fn lost_relic_setup_and_refresh_match_each_player_count() {
+        use crate::action_pipeline::apply_checked_action;
+        use crate::legal_actions::interactive_player_id;
+        use crate::undo::UndoStack;
+        use mk_data::scenarios::{
+            get_scenario, SCENARIO_LOST_RELIC_COMPETITIVE_2P, SCENARIO_LOST_RELIC_COMPETITIVE_3P,
+            SCENARIO_LOST_RELIC_COMPETITIVE_4P,
+        };
+        use mk_data::units::{all_elite_unit_ids, get_unit};
+        use mk_types::legal_action::LegalAction;
+
+        let heroes = [Hero::Arythea, Hero::Braevalar, Hero::Tovak, Hero::Goldyx];
+        for (n, id, shape, removal) in [
+            (2, SCENARIO_LOST_RELIC_COMPETITIVE_2P, MapShape::Open3, TacticRemovalMode::RemoveTwo),
+            (3, SCENARIO_LOST_RELIC_COMPETITIVE_3P, MapShape::Open4, TacticRemovalMode::RemoveOne),
+            (4, SCENARIO_LOST_RELIC_COMPETITIVE_4P, MapShape::Open5, TacticRemovalMode::None),
+        ] {
+            let config = get_scenario(id).unwrap();
+            assert_eq!((config.min_players, config.max_players), (n as u32, n as u32));
+            assert_eq!((config.map_shape, config.tactic_removal_mode), (shape, removal));
+            assert!(config.destroyed_cities && config.pvp_enabled && !config.sort_enemies_by_faction);
+            assert!(are_faction_tokens_enabled(&config));
+            assert_eq!(config.total_rounds, 2);
+            let mut state = try_create_multiplayer_game(42, &heroes[..n], config, id).unwrap();
+            place_initial_tiles(&mut state);
+            assert!(state.dummy_player.is_none());
+            assert_eq!(state.map.tiles[0].tile_id, TileId::StartingB);
+            assert_eq!(state.map.tiles.len(), 4);
+            let tiles = &state.map.tile_deck;
+            assert_eq!(tiles.countryside.len(), n + 1);
+            assert_eq!(tiles.core.len(), 2 * n - 1);
+            assert_eq!(tiles.core.iter().filter(|&&t| mk_data::tiles::is_city_tile(t)).count(), n);
+            for player in &state.players {
+                assert_eq!((player.level, player.fame, player.reputation), (3, 9, 0));
+                assert_eq!((player.armor, player.hand_limit, player.command_tokens), (3, 5, 2));
+                assert_eq!(player.relic_pieces, 0);
+            }
+            assert_eq!(state.players[0].crystals, Crystals { red: 2, ..Default::default() });
+            assert_eq!(state.players[1].crystals, Crystals { green: 1, blue: 1, ..Default::default() });
+            for &id in all_elite_unit_ids() {
+                let unit = get_unit(id).unwrap();
+                let present = state.decks.elite_unit_deck.iter().any(|u| u.as_str() == id);
+                assert_eq!(present, unit.recruit_sites != [RecruitSite::City], "{id}");
+            }
+            assert_eq!(state.time_of_day, TimeOfDay::Day);
+            assert_eq!(state.source.dice.len(), n + 3);
+            assert_eq!(state.offers.units.len(), n + 3);
+            let mut undo = UndoStack::new();
+            for idx in 0..n {
+                assert_eq!(interactive_player_id(&state), Some(&state.players[idx].id));
+                let skill = LegalAction::ChooseLevelUpSkill { skill_index: 0, from_common_pool: false };
+                let epoch = state.action_epoch;
+                apply_checked_action(&mut state, &mut undo, idx, &skill, epoch).unwrap();
+                let pick = LegalAction::ChooseLevelUpAdvancedAction {
+                    advanced_action_id: state.offers.advanced_actions[0].clone(),
+                };
+                let epoch = state.action_epoch;
+                apply_checked_action(&mut state, &mut undo, idx, &pick, epoch).unwrap();
+            }
+            assert_eq!(state.offers.common_skills.len(), n);
+            assert_eq!(interactive_player_id(&state), Some(&state.players[n - 1].id));
+            crate::end_turn::end_round(&mut state);
+            assert_eq!(state.time_of_day, TimeOfDay::Night);
+            assert_eq!(state.source.dice.len(), n + 3);
+            assert_eq!(state.offers.units.len(), n + 3);
+        }
+    }
+
+    #[test]
+    fn lost_relic_rewards_block_tactics_until_both_seats_finish() {
+        use crate::action_pipeline::{apply_checked_action, CheckedApplyError};
+        use crate::legal_actions::{active_player_id, enumerate_legal_actions, interactive_player_id};
+        use crate::undo::UndoStack;
+        use mk_data::scenarios::{lost_relic_competitive_2p, SCENARIO_LOST_RELIC_COMPETITIVE_2P};
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            lost_relic_competitive_2p(),
+            SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+        );
+        place_initial_tiles(&mut state);
+        let mut undo = UndoStack::new();
+        let hands = [state.players[0].hand.clone(), state.players[1].hand.clone()];
+        let first_tactic = LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) };
+        let skill = LegalAction::ChooseLevelUpSkill { skill_index: 0, from_common_pool: false };
+        let epoch = state.action_epoch;
+        assert_eq!(state.current_tactic_selector.as_ref(), Some(&state.players[1].id));
+        assert_eq!(interactive_player_id(&state), Some(&state.players[0].id));
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+        assert!(enumerate_legal_actions(&state, 1).actions.is_empty());
+        for illegal in [&first_tactic, &skill] {
+            assert_eq!(apply_checked_action(&mut state, &mut undo, 1, illegal, epoch).unwrap_err(),
+                CheckedApplyError::ActionNotLegal);
+        }
+        apply_checked_action(&mut state, &mut undo, 0, &skill, epoch).unwrap();
+        let leftover = state.offers.common_skills[0].clone();
+        let chosen = state.offers.advanced_actions[0].clone();
+        let pick = LegalAction::ChooseLevelUpAdvancedAction { advanced_action_id: chosen.clone() };
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, 0, &pick, epoch).unwrap();
+        assert_eq!(state.players[0].deck[0], chosen);
+        assert_eq!(interactive_player_id(&state), Some(&state.players[1].id));
+        assert!(enumerate_legal_actions(&state, 0).actions.is_empty());
+        let bottom = state.offers.advanced_actions.last().unwrap().clone();
+        let common = LegalAction::ChooseLevelUpSkill { skill_index: 0, from_common_pool: true };
+        let epoch = state.action_epoch;
+        assert_eq!(apply_checked_action(&mut state, &mut undo, 1, &first_tactic, epoch).unwrap_err(),
+            CheckedApplyError::ActionNotLegal);
+        apply_checked_action(&mut state, &mut undo, 1, &common, epoch).unwrap();
+        assert_eq!(state.players[1].skills, [leftover]);
+        assert_eq!(state.players[1].deck[0], bottom);
+        for (player, hand) in state.players.iter().zip(hands) {
+            assert_eq!(player.hand, hand);
+            assert!(player.pending.is_empty());
+        }
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        assert_eq!(state.turn_number, 0);
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, 1, &first_tactic, epoch).unwrap();
+        assert_eq!(state.current_tactic_selector.as_ref(), Some(&state.players[0].id));
+    }
+
+    #[test]
+    fn pre_relic_save_restores_neutral_scenario_and_player_defaults() {
+        let state = create_two_player_game(19, Hero::Arythea, Hero::Tovak);
+        let mut save = serde_json::to_value(&state).unwrap();
+        let config = save["scenario_config"].as_object_mut().unwrap();
+        for key in ["starting_level", "destroyed_cities", "fame_per_city_tile_explored"] {
+            config.remove(key);
+        }
+        for player in save["players"].as_array_mut().unwrap() {
+            player.as_object_mut().unwrap().remove("relic_pieces");
+        }
+        let restored: GameState = serde_json::from_value(save).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), serde_json::to_value(state).unwrap());
+    }
 
     #[test]
     fn solo_game_creates_valid_state() {

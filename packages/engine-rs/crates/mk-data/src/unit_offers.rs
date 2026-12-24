@@ -21,6 +21,25 @@ pub struct UnitDeckOptions {
     pub guarantee_village_unit: bool,
     /// Exclude level 4 (city-only) units from the Elite deck (e.g. Conquer and Hold).
     pub remove_level_4_units: bool,
+    /// Exclude elites whose only recruitment site is a city (Lost Relic).
+    pub remove_city_only_units: bool,
+    pub extra_unit_offer_slots: u32,
+}
+
+impl From<&mk_types::state::ScenarioConfig> for UnitDeckOptions {
+    fn from(config: &mk_types::state::ScenarioConfig) -> Self {
+        Self {
+            elite_units_enabled: config.elite_units_enabled,
+            guarantee_village_unit: config.guarantee_village_unit_in_offer,
+            remove_level_4_units: config.remove_level_4_units,
+            remove_city_only_units: config.destroyed_cities,
+            extra_unit_offer_slots: config.extra_unit_offer_slots,
+        }
+    }
+}
+
+pub fn unit_offer_size(player_count: usize, extra_slots: u32) -> usize {
+    player_count + 2 + extra_slots as usize
 }
 
 /// Create the unit decks (regular + elite) and initial offer.
@@ -42,7 +61,7 @@ pub fn create_unit_deck_and_offer(
         UnitDeckOptions {
             elite_units_enabled,
             guarantee_village_unit,
-            remove_level_4_units: false,
+            ..Default::default()
         },
     )
 }
@@ -68,7 +87,10 @@ pub fn create_unit_deck_and_offer_with_options(
     if options.elite_units_enabled {
         for &id in all_elite_unit_ids() {
             let def = get_unit(id);
-            if options.remove_level_4_units && def.is_some_and(|u| u.level >= 4) {
+            if def.is_some_and(|unit| {
+                (options.remove_level_4_units && unit.level >= 4)
+                    || (options.remove_city_only_units && unit.recruit_sites == [RecruitSite::City])
+            }) {
                 continue;
             }
             let copies = def.map(|u| u.copies).unwrap_or(1);
@@ -80,7 +102,7 @@ pub fn create_unit_deck_and_offer_with_options(
     }
 
     // Initial offer from regular deck only
-    let offer_size = (player_count + 2).min(regular_pool.len());
+    let offer_size = unit_offer_size(player_count, options.extra_unit_offer_slots).min(regular_pool.len());
     let mut offer: Vec<UnitId> = regular_pool.drain(..offer_size).collect();
 
     // Guarantee at least one village-recruitable unit in the offer
