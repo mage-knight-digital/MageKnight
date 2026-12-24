@@ -354,9 +354,9 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     key: SETUP_SCENARIO_ONE_TO_RETURN,
     category: SETUP_CATEGORY_CONQUEST,
     title: "One to Return",
-    tagline: "Stand on the closed Portal after Night 2",
+    tagline: "Stand on the closed Portal after Round 4",
     premise:
-      "A cutthroat race back to the starting gate. When Day 1 ends, the Portal slams shut and eliminates anyone still standing on it. Fight, maneuver, and be the lone hero occupying the Portal when Night 2 ends — Fame does not count.",
+      "A cutthroat race back to the starting gate. When Round 1 ends (Day 1 in Standard schedule), the Portal slams shut and eliminates anyone still standing on it. Fight, maneuver, and be the lone hero occupying the Portal when the final round ends — Fame does not count.",
     launchVariants: {
       2: { scenarioId: SCENARIO_ONE_TO_RETURN_2P },
       3: { scenarioId: SCENARIO_ONE_TO_RETURN_3P },
@@ -373,9 +373,9 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     key: SETUP_SCENARIO_ONE_TO_RETURN_EPIC,
     category: SETUP_CATEGORY_CONQUEST,
     title: "One to Return (Epic)",
-    tagline: "Stand on the closed Portal after Night 3",
+    tagline: "Stand on the closed Portal after Round 6",
     premise:
-      "The full-length battle for the gate. Three days and three nights across a larger Wedge map with level 4 cities — the Portal still seals at the end of Day 1, and only the hero standing on it when Night 3 ends wins.",
+      "The full-length battle for the gate. Six rounds across a larger Wedge map with level 4 cities — the Portal still seals at the end of Round 1 (Day 1 in Standard schedule), and only the hero standing on it when the final round ends wins.",
     launchVariants: {
       2: { scenarioId: SCENARIO_ONE_TO_RETURN_EPIC_2P },
       3: { scenarioId: SCENARIO_ONE_TO_RETURN_EPIC_3P },

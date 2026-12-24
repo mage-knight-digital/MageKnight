@@ -10,7 +10,7 @@ use mk_data::skills::SKILL_TOVAK_MOTIVATION;
 use mk_data::tactics::TACTIC_EARLY_BIRD;
 use mk_engine::action_pipeline::apply_legal_action;
 use mk_engine::client_state::to_client_state;
-use mk_engine::end_turn::end_turn;
+use mk_engine::end_turn::{end_turn, EndTurnResult};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::movement::{
     can_initiate_pvp, evaluate_move_entry, execute_move, is_multi_hero_space, MoveBlockReason,
@@ -158,6 +158,12 @@ fn day_1_end_eliminates_portal_occupant_and_lone_survivor_finishes_game() {
     let p0_id = state.players[0].id.clone();
     let p1_id = state.players[1].id.clone();
 
+    // Seed a stolen Mana Steal reservation on player 0 to verify elimination clears tactic_state.
+    const TEST_STOLEN_DIE_ID: &str = "die_0";
+    state.players[0].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: mk_types::ids::SourceDieId::from(TEST_STOLEN_DIE_ID),
+        color: ManaColor::Blue,
+    });
     state.players[0].position = Some(PORTAL);
     state.players[1].position = Some(OFF_PORTAL);
 
@@ -169,6 +175,7 @@ fn day_1_end_eliminates_portal_occupant_and_lone_survivor_finishes_game() {
     assert!(state.players[0].flags.contains(PlayerFlags::ELIMINATED));
     assert_eq!(state.players[0].position, None);
     assert_eq!(state.players[0].selected_tactic, None);
+    assert_eq!(state.players[0].tactic_state.stored_mana_die, None);
     assert!(!state.players[1].flags.contains(PlayerFlags::ELIMINATED));
     assert_eq!(state.turn_order, vec![p1_id.clone()]);
     assert_eq!(state.tactics_selection_order, vec![p1_id.clone()]);
@@ -485,9 +492,21 @@ fn multiplayer_effects_and_eor_announcement_ignore_eliminated_player() {
         "LowestFame must ignore eliminated player 0 and grant Blue mana to player 1"
     );
 
-    // Direct check of end_turn sanity on remaining active player.
+    // Verify end_turn advances to active player 2 (preserving eliminated slot 0),
+    // keeps player 2 in players_with_final_turn, and does not prematurely advance the round.
+    let round_before = state.round;
+    let p2_id = state.players[2].id.clone();
     state.players[1].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
-    assert!(end_turn(&mut state, 1).is_ok());
+    assert!(matches!(
+        end_turn(&mut state, 1),
+        Ok(EndTurnResult::NextPlayer { next_player_idx: 2 })
+    ));
+    assert_eq!(
+        state.turn_order.get(state.current_player_index as usize),
+        Some(&p2_id)
+    );
+    assert!(state.players_with_final_turn.contains(&p2_id));
+    assert_eq!(state.round, round_before);
 }
 
 #[test]

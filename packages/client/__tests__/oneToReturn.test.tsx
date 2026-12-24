@@ -88,7 +88,7 @@ describe("One to Return UI & shared helpers", () => {
   it("shows open vs closed Portal tooltip rules", () => {
     const open = getSiteTooltipInfo({ siteType: SITE_PORTAL, isConquered: false, portalClosed: false });
     expect(open?.name).toBe("Portal");
-    expect(open?.special?.join(" ")).toContain("Day 1 end");
+    expect(open?.special?.join(" ")).toContain("Round 1 end");
 
     const closed = getSiteTooltipInfo({ siteType: SITE_PORTAL, isConquered: false, portalClosed: true });
     expect(closed?.name).toBe("Closed Portal");
@@ -126,14 +126,14 @@ describe("One to Return UI & shared helpers", () => {
   it("renders Winner and No Winner headlines cleanly when finalScoreResult is absent", () => {
     const winHtml = renderWithGame(makeOtrState(), <GameOverOverlay />);
     expect(winHtml).toContain("Tovak Wins!");
-    expect(winHtml).toContain("Stood on the Portal when the final Night ended");
+    expect(winHtml).toContain("Stood on the Portal when the final round ended");
 
     const noWinHtml = renderWithGame(
       makeOtrState({ winningPlayerId: null }),
       <GameOverOverlay />
     );
     expect(noWinHtml).toContain("No Winner");
-    expect(noWinHtml).toContain("No hero stood on the Portal when the final Night ended");
+    expect(noWinHtml).toContain("No hero stood on the Portal when the final round ended");
 
     const allElimHtml = renderWithGame(
       makeOtrState({

@@ -270,14 +270,14 @@ function GameOverScoreboard({
     const winnerName = resolvePlayerName(winningPlayerId, players);
     headline = players.length === 1 ? `Victory — ${winnerName}` : `${winnerName} Wins!`;
     if (isPortalReturn && !finalScore) {
-      subheadline = "Stood on the Portal when the final Night ended";
+      subheadline = "Stood on the Portal when the final round ended";
     }
   } else if (!finalScore) {
     headline = "No Winner";
     if (isPortalReturn) {
       subheadline = players.every((p) => p.eliminated)
         ? "All heroes were eliminated when the Portal closed"
-        : "No hero stood on the Portal when the final Night ended";
+        : "No hero stood on the Portal when the final round ended";
     }
   }
 

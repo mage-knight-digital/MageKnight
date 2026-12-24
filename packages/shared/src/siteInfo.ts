@@ -124,13 +124,13 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
             special: [
               "Closed — acts as an empty Plains space",
               "Only one hero may occupy this space",
-              "Stand here at final Night end to win",
+              "Stand here at final round end to win",
             ],
           }
         : {
             special: [
               "Open starting Portal — heroes may share this space",
-              "In One to Return, closes at Day 1 end (occupants eliminated)",
+              "In One to Return, closes at Round 1 end (occupants eliminated)",
             ],
           },
     panel: (context) =>
@@ -140,9 +140,9 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
               {
                 title: "Closed Portal",
                 body: [
-                  "The Portal closed at the end of Day 1 and now behaves as an empty Plains space.",
+                  "The Portal closed at the end of Round 1 and now behaves as an empty Plains space.",
                   "Only one hero may stand here at a time.",
-                  "In One to Return, the hero standing on the Portal when the final Night ends wins.",
+                  "In One to Return, the hero standing on the Portal when the final round ends wins.",
                 ],
               },
             ],
@@ -153,7 +153,7 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
                 title: "Open Portal",
                 body: [
                   "Heroes begin the adventure on this space and may share it while the Portal is open.",
-                  "In One to Return, the Portal closes at the end of Day 1 and eliminates any hero still standing on it.",
+                  "In One to Return, the Portal closes at the end of Round 1 and eliminates any hero still standing on it.",
                 ],
               },
             ],

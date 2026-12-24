@@ -1179,6 +1179,7 @@ fn close_portal_and_eliminate_occupants(state: &mut GameState) {
             );
             player.position = None;
             player.selected_tactic = None;
+            player.tactic_state = TacticState::default();
             player.pending = PendingQueue::new();
             eliminated_ids.push(player.id.clone());
         }
@@ -7839,6 +7840,7 @@ mod tests {
         assert!(client_p0.concede_allowed);
 
         // Give conceding player higher fame so even a leading conceder loses.
+        const CONCEDE_WINNER_ID: &str = "player_1";
         state.players[0].fame = 10;
         let events = concede_game(&mut state, &mut undo, 0).expect("concede should succeed");
         assert_eq!(events.len(), 1);
@@ -7846,7 +7848,7 @@ mod tests {
             &events[0],
             GameEvent::GameEnded { reason, winning_player_id }
                 if reason == GAME_ENDED_REASON_CONCEDED
-                    && winning_player_id.as_ref() == Some(&PlayerId::from("player_1"))
+                    && winning_player_id.as_ref() == Some(&PlayerId::from(CONCEDE_WINNER_ID))
         ));
         assert!(state.game_ended);
         assert_eq!(state.phase, GamePhase::End);
@@ -7882,12 +7884,13 @@ mod tests {
         assert_eq!(state.players[0].fame, 0);
         assert_eq!(state.players[1].fame, 0);
 
+        const CONCEDE_WINNER_ID: &str = "player_1";
         let events = concede_game(&mut state, &mut undo, 0).expect("0-0 concede succeeds");
         assert!(matches!(
             events.as_slice(),
             [GameEvent::GameEnded { reason, winning_player_id }]
                 if reason == GAME_ENDED_REASON_CONCEDED
-                    && winning_player_id.as_ref() == Some(&PlayerId::from("player_1"))
+                    && winning_player_id.as_ref() == Some(&PlayerId::from(CONCEDE_WINNER_ID))
         ));
         assert_eq!(state.winning_player_id, Some(PlayerId::from("player_1")));
         let score = state.final_score_result.as_ref().unwrap();
