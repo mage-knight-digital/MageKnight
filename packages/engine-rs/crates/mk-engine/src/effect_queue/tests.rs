@@ -92,6 +92,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             faction_leaders: Default::default(),
             pursuing_enemies: Vec::new(),
             turn_number: 0,
+            night_incantation_players: Default::default(),
             event_buffer: Vec::new(),
             completed_combat: None,
         }
@@ -156,6 +157,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             maze_entry: None,
             end_turn_step: EndTurnStage::Start,
             scheduled_card_effects: vec![],
+            pending_incantation_crystal_rolls: 0,
             flags: PlayerFlags::empty(),
             pending: PendingQueue::new(),
         }

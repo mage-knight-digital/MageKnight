@@ -19,12 +19,15 @@ pub(super) fn enumerate_challenges(
 ) {
     let player = &state.players[player_idx];
 
-    // Cannot challenge while resting, after an action, or while in combat.
+    // Cannot challenge while resting, after an action, after ending movement, or while in combat.
     if player.position.is_none()
         || player.flags.contains(PlayerFlags::IS_RESTING)
         || player
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        || player
+            .flags
+            .contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN)
     {
         return;
     }
@@ -51,6 +54,9 @@ pub(super) fn enumerate_moves(
         || player
             .flags
             .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN)
+        || player
+            .flags
+            .contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN)
         || player.move_points == 0
         || must_slow_recover(player)
     {

@@ -53,7 +53,7 @@ use self::combat::{
 use self::explore::enumerate_explores;
 use self::movement::{enumerate_challenges, enumerate_moves};
 use self::pending::enumerate_pending;
-use self::sites::enumerate_site_actions;
+use self::sites::{enumerate_incantation_action, enumerate_site_actions};
 use self::tactics::enumerate_tactics;
 use self::turn_options::enumerate_turn_options;
 use self::returnable_skills::enumerate_returnable_skills;
@@ -335,6 +335,7 @@ pub fn enumerate_legal_actions_with_undo(
     enumerate_explores(state, player_idx, &mut actions);
     enumerate_challenges(state, player_idx, &mut actions);
     enumerate_site_actions(state, player_idx, &mut actions);
+    enumerate_incantation_action(state, player_idx, &mut actions);
     enumerate_unit_actions(state, player_idx, &mut actions);
     cooperative::enumerate_cooperative_actions(state, player_idx, &mut actions);
     enumerate_turn_options(state, player_idx, undo, &mut actions);

@@ -1685,7 +1685,7 @@ pub(super) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
 /// Roll crystal dice one at a time. Basic color → auto-grant crystal.
 /// Gold → create CrystalRollColorChoice pending (player picks).
 /// Black → +1 fame.
-fn resolve_crystal_rolls(state: &mut GameState, player_idx: usize, count: u32) {
+pub(crate) fn resolve_crystal_rolls(state: &mut GameState, player_idx: usize, count: u32) {
     let colors = [
         BasicManaColor::Red,
         BasicManaColor::Blue,
@@ -1724,6 +1724,7 @@ pub(super) fn apply_resolve_crystal_roll_color(
     state: &mut GameState,
     player_idx: usize,
     color: BasicManaColor,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let pending = state.players[player_idx].pending.active.take().ok_or_else(|| {
         ApplyError::InternalError("ResolveCrystalRollColor: no active pending".into())
@@ -1752,10 +1753,215 @@ pub(super) fn apply_resolve_crystal_roll_color(
     }
     promote_site_reward(state, player_idx);
 
+    if state.players[player_idx].pending.active.is_none()
+        && state.players[player_idx].end_turn_step != EndTurnStage::Start
+    {
+        undo_stack.set_checkpoint();
+        return super::turn_flow::end_turn_result_to_apply(
+            crate::end_turn::end_turn(state, player_idx),
+            state,
+        );
+    }
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
         events: vec![],
+    })
+}
+
+/// Druid Nights: mark the player's current Magical Glade with their Shield token and end
+/// movement for the turn (keeps Actions — including PerformIncantation — legal).
+pub(super) fn apply_activate_magical_glade(
+    state: &mut GameState,
+    player_idx: usize,
+    replace_player: Option<&mk_types::ids::PlayerId>,
+) -> Result<ApplyResult, ApplyError> {
+    if !state.scenario_config.glade_activation_enabled {
+        return Err(ApplyError::InternalError(
+            "ActivateMagicalGlade: glade activation not enabled".into(),
+        ));
+    }
+    if state.combat.is_some()
+        || state.players[player_idx].flags.intersects(
+            PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                | PlayerFlags::IS_RESTING
+                | PlayerFlags::HAS_RESTED_THIS_TURN
+                | PlayerFlags::MOVEMENT_ENDED_THIS_TURN
+                | PlayerFlags::KNOCKED_OUT,
+        )
+    {
+        return Err(ApplyError::InternalError(
+            "ActivateMagicalGlade: cannot activate in current state".into(),
+        ));
+    }
+    let player_id = state.players[player_idx].id.clone();
+    let player_pos = state.players[player_idx]
+        .position
+        .ok_or_else(|| ApplyError::InternalError("ActivateMagicalGlade: no position".into()))?;
+    let hex_key = player_pos.key();
+    let hex = state
+        .map
+        .hexes
+        .get_mut(&hex_key)
+        .ok_or_else(|| ApplyError::InternalError("ActivateMagicalGlade: hex not found".into()))?;
+    if !hex
+        .site
+        .as_ref()
+        .is_some_and(|s| s.site_type == SiteType::MagicalGlade)
+    {
+        return Err(ApplyError::InternalError(
+            "ActivateMagicalGlade: player is not on a Magical Glade".into(),
+        ));
+    }
+    if hex.shield_tokens.contains(&player_id) {
+        return Err(ApplyError::InternalError(
+            "ActivateMagicalGlade: player already marked this glade".into(),
+        ));
+    }
+
+    let at_limit = state
+        .scenario_config
+        .glade_token_limit
+        .is_some_and(|limit| hex.shield_tokens.len() as u32 >= limit);
+    if at_limit {
+        let target = replace_player.ok_or_else(|| {
+            ApplyError::InternalError(
+                "ActivateMagicalGlade: glade is at token limit; replace_player required".into(),
+            )
+        })?;
+        let idx = hex
+            .shield_tokens
+            .iter()
+            .position(|id| id == target && id != &player_id)
+            .ok_or_else(|| {
+                ApplyError::InternalError(
+                    "ActivateMagicalGlade: replace_player token not found on glade".into(),
+                )
+            })?;
+        hex.shield_tokens.remove(idx);
+    } else if replace_player.is_some() {
+        return Err(ApplyError::InternalError(
+            "ActivateMagicalGlade: unexpected replace_player below token limit".into(),
+        ));
+    }
+
+    hex.shield_tokens.push(player_id);
+
+    let player = &mut state.players[player_idx];
+    player.move_points = 0;
+    player.flags.insert(PlayerFlags::MOVEMENT_ENDED_THIS_TURN);
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+/// Druid Nights: spend turn Action during a Night round on a non-inhabited hex to draw
+/// Incantation enemies scaled to marked Magical Glades (2x Fame, crystals at turn end).
+pub(super) fn apply_perform_incantation(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    if !state.scenario_config.incantation_enabled {
+        return Err(ApplyError::InternalError(
+            "PerformIncantation: incantation not enabled".into(),
+        ));
+    }
+    if state.time_of_day != TimeOfDay::Night {
+        return Err(ApplyError::InternalError(
+            "PerformIncantation: only allowed during Night".into(),
+        ));
+    }
+    if state.combat.is_some()
+        || state.players[player_idx].flags.intersects(
+            PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                | PlayerFlags::IS_RESTING
+                | PlayerFlags::HAS_RESTED_THIS_TURN
+                | PlayerFlags::KNOCKED_OUT,
+        )
+    {
+        return Err(ApplyError::InternalError(
+            "PerformIncantation: cannot perform in current state".into(),
+        ));
+    }
+    let player_id = state.players[player_idx].id.clone();
+    if state.night_incantation_players.contains(&player_id) {
+        return Err(ApplyError::InternalError(
+            "PerformIncantation: already performed an Incantation this Night".into(),
+        ));
+    }
+    let player_pos = state.players[player_idx]
+        .position
+        .ok_or_else(|| ApplyError::InternalError("PerformIncantation: no position".into()))?;
+    let hex = state
+        .map
+        .hexes
+        .get(&player_pos.key())
+        .ok_or_else(|| ApplyError::InternalError("PerformIncantation: hex not found".into()))?;
+    if hex
+        .site
+        .as_ref()
+        .is_some_and(|s| mk_data::sites::is_inhabited(s.site_type))
+    {
+        return Err(ApplyError::InternalError(
+            "PerformIncantation: cannot perform on an inhabited space".into(),
+        ));
+    }
+
+    let marked_glades = crate::legal_actions::sites::count_marked_magical_glades(state, &player_id);
+    if marked_glades == 0 {
+        return Err(ApplyError::InternalError(
+            "PerformIncantation: player has no marked Magical Glades".into(),
+        ));
+    }
+
+    let draw_colors = crate::legal_actions::sites::incantation_draw_plan(state, marked_glades);
+    let mut entries = Vec::with_capacity(draw_colors.len());
+    for color in draw_colors {
+        if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
+            entries.push(combat::CombatEnemyEntry::incantation(token_id, color));
+        }
+    }
+    if entries.is_empty() {
+        return Err(ApplyError::InternalError(
+            "PerformIncantation: no enemy tokens available to draw".into(),
+        ));
+    }
+
+    state.night_incantation_players.insert(player_id);
+    state.players[player_idx]
+        .flags
+        .remove(PlayerFlags::IS_INTERACTING);
+
+    let options = combat::EnterCombatOptions {
+        units_allowed: true,
+        night_mana_rules: true,
+        discard_enemies_on_failure: false,
+        combat_context: CombatContext::Incantation,
+        fame_multiplier: 2,
+        ..Default::default()
+    };
+    combat::execute_enter_combat_entries(
+        state,
+        player_idx,
+        &entries,
+        false,
+        Some(player_pos),
+        options,
+    )
+    .map_err(|e| ApplyError::InternalError(format!("PerformIncantation: enter_combat failed: {:?}", e)))?;
+
+    let player = &mut state.players[player_idx];
+    player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    player.flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
     })
 }
 

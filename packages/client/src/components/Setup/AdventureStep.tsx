@@ -73,6 +73,10 @@ interface AdventureStepProps {
   readonly onToggleBalancedDevelopment?: () => void;
   readonly revealedMap?: boolean;
   readonly onToggleRevealedMap?: () => void;
+  readonly competitiveGlades?: boolean;
+  readonly onToggleCompetitiveGlades?: () => void;
+  readonly epicDruidNights?: boolean;
+  readonly onToggleEpicDruidNights?: () => void;
   readonly justFameVariant?: boolean;
   readonly onToggleJustFameVariant?: () => void;
   readonly randomCities?: boolean;
@@ -112,6 +116,10 @@ export function AdventureStep({
   onToggleBalancedDevelopment,
   revealedMap,
   onToggleRevealedMap,
+  competitiveGlades,
+  onToggleCompetitiveGlades,
+  epicDruidNights,
+  onToggleEpicDruidNights,
   justFameVariant,
   onToggleJustFameVariant,
   randomCities,
@@ -342,6 +350,33 @@ export function AdventureStep({
             >
               Revealed Map
             </button>
+          </div>
+        )}
+
+        {((competitiveGlades !== undefined && onToggleCompetitiveGlades) ||
+          (epicDruidNights !== undefined && onToggleEpicDruidNights)) && (
+          <div className="setup-feature__option" role="group" aria-label="Druid Nights Variants">
+            <span className="setup-feature__option-label">Scenario Variants</span>
+            {competitiveGlades !== undefined && onToggleCompetitiveGlades && (
+              <button
+                type="button"
+                className={`setup-toggle ${competitiveGlades ? "is-on" : ""}`}
+                onClick={onToggleCompetitiveGlades}
+                aria-pressed={competitiveGlades}
+              >
+                Competitive (glade token limit)
+              </button>
+            )}
+            {epicDruidNights !== undefined && onToggleEpicDruidNights && (
+              <button
+                type="button"
+                className={`setup-toggle ${epicDruidNights ? "is-on" : ""}`}
+                onClick={onToggleEpicDruidNights}
+                aria-pressed={epicDruidNights}
+              >
+                Epic (3 days / 3 nights)
+              </button>
+            )}
           </div>
         )}
 

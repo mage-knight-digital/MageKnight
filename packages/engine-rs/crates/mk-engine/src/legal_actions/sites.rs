@@ -176,6 +176,42 @@ pub(super) fn enumerate_site_actions(
         }
     }
 
+    // Druid Nights: ActivateMagicalGlade — mark a Magical Glade with the player's Shield
+    // token and end movement for the turn (keeps Actions including PerformIncantation legal).
+    if state.scenario_config.glade_activation_enabled
+        && site.site_type == SiteType::MagicalGlade
+        && !player.flags.intersects(
+            PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                | PlayerFlags::MOVEMENT_ENDED_THIS_TURN
+                | PlayerFlags::KNOCKED_OUT,
+        )
+        && !hex_state.shield_tokens.contains(&player.id)
+    {
+        let at_limit = state
+            .scenario_config
+            .glade_token_limit
+            .is_some_and(|limit| hex_state.shield_tokens.len() as u32 >= limit);
+        if at_limit {
+            let mut opponents: Vec<_> = hex_state
+                .shield_tokens
+                .iter()
+                .filter(|id| *id != &player.id)
+                .cloned()
+                .collect();
+            opponents.sort();
+            opponents.dedup();
+            for opp_id in opponents {
+                actions.push(LegalAction::ActivateMagicalGlade {
+                    replace_player: Some(opp_id),
+                });
+            }
+        } else {
+            actions.push(LegalAction::ActivateMagicalGlade {
+                replace_player: None,
+            });
+        }
+    }
+
     // === Inhabited site interactions below — blocked by X-space (rep -7) ===
     if commerce::is_blocked_by_x_space_reputation(state, player_idx) {
         return;
@@ -325,6 +361,93 @@ pub(super) fn enumerate_maze_entry_actions(
         }
     }
     actions.push(LegalAction::AbandonMazeEntry);
+}
+
+/// Count how many Magical Glade hexes currently hold `player_id`'s Shield token.
+pub(crate) fn count_marked_magical_glades(
+    state: &GameState,
+    player_id: &mk_types::ids::PlayerId,
+) -> usize {
+    state
+        .map
+        .hexes
+        .values()
+        .filter(|hex| {
+            hex.site
+                .as_ref()
+                .is_some_and(|s| s.site_type == SiteType::MagicalGlade)
+                && hex.shield_tokens.contains(player_id)
+        })
+        .count()
+}
+
+/// Ordered enemy token colors to draw for a Druid Nights Incantation with `marked_glades`.
+pub(crate) fn incantation_draw_plan(
+    state: &GameState,
+    marked_glades: usize,
+) -> Vec<mk_types::enums::EnemyColor> {
+    use mk_types::enums::EnemyColor;
+    let mut colors = Vec::new();
+    if state.scenario_config.epic_third_night_pair_incantation && state.round >= 6 {
+        for _ in 0..marked_glades {
+            colors.push(EnemyColor::Brown);
+            colors.push(EnemyColor::Red);
+        }
+    } else if state.round >= 4 {
+        colors.resize(marked_glades, EnemyColor::Red);
+    } else {
+        colors.resize(marked_glades, EnemyColor::Brown);
+    }
+    colors
+}
+
+/// Enumerate Druid Nights `PerformIncantation` on any non-inhabited hex (including empty terrain).
+pub(super) fn enumerate_incantation_action(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    if !state.scenario_config.incantation_enabled
+        || state.time_of_day != mk_types::enums::TimeOfDay::Night
+        || state.combat.is_some()
+    {
+        return;
+    }
+    let player = &state.players[player_idx];
+    if player.flags.intersects(
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+            | PlayerFlags::IS_RESTING
+            | PlayerFlags::HAS_RESTED_THIS_TURN
+            | PlayerFlags::KNOCKED_OUT,
+    ) {
+        return;
+    }
+    if state.night_incantation_players.contains(&player.id) {
+        return;
+    }
+    let Some(pos) = player.position else {
+        return;
+    };
+    let Some(hex_state) = state.map.hexes.get(&pos.key()) else {
+        return;
+    };
+    if hex_state
+        .site
+        .as_ref()
+        .is_some_and(|s| mk_data::sites::is_inhabited(s.site_type))
+    {
+        return;
+    }
+    let marked_glades = count_marked_magical_glades(state, &player.id);
+    if marked_glades == 0 {
+        return;
+    }
+    let has_drawable_token = incantation_draw_plan(state, marked_glades)
+        .into_iter()
+        .any(|color| pile_has_tokens(state, color, 1));
+    if has_drawable_token {
+        actions.push(LegalAction::PerformIncantation);
+    }
 }
 
 /// Check if a color pile has at least `count` tokens available.

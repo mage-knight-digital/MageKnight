@@ -10,8 +10,9 @@ use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    SOURCE_COMBAT_FLIP_SKILL_BACK, SOURCE_CONTROL_OVER_OFFERS_RESOLVE, SOURCE_MAZE_ABANDON,
-    SOURCE_MAZE_PATH, SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK,
+    SOURCE_ACTIVATE_MAGICAL_GLADE, SOURCE_COMBAT_FLIP_SKILL_BACK,
+    SOURCE_CONTROL_OVER_OFFERS_RESOLVE, SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
+    SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK, SOURCE_PERFORM_INCANTATION,
     SOURCE_PURSUIT_MOVE_CHOICE, SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
     SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
@@ -189,6 +190,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::AddEliteToOffer => "normal.site.add_elite_to_offer",
         LegalAction::SelectArtifact { .. } => "pending.select_artifact",
         LegalAction::BurnMonastery => "normal.site.burn_monastery",
+        LegalAction::ActivateMagicalGlade { .. } => SOURCE_ACTIVATE_MAGICAL_GLADE,
+        LegalAction::PerformIncantation => SOURCE_PERFORM_INCANTATION,
         LegalAction::AltarTribute { .. } => "normal.site.altar_tribute",
         LegalAction::AssignBanner { .. } => "normal.assign_banner",
         LegalAction::UseBannerCourage { .. } => "combat.use_banner_courage",
@@ -528,6 +531,8 @@ mod tests {
                 card_id: card_id.clone(),
             },
             LegalAction::BurnMonastery,
+            LegalAction::ActivateMagicalGlade { replace_player: None },
+            LegalAction::PerformIncantation,
             LegalAction::AltarTribute {
                 mana_sources: vec![],
             },

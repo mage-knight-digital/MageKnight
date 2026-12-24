@@ -11,7 +11,10 @@ import type { ClientHexEnemy, ClientPlayer, ClientSite } from "../../rust";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { MazePathSummary } from "../MazePathSummary";
 import { CrystalIcon, GameIcon } from "../Icons";
+import { getShieldAppearance } from "../../utils/cityShields";
 import { getTooltipLineStyle } from "./tooltipAnimation";
+
+const SITE_MAGICAL_GLADE = "magical_glade";
 
 const SITE_MONSTER_DEN = "monster_den";
 const SITE_SPAWNING_GROUNDS = "spawning_grounds";
@@ -193,6 +196,24 @@ export function SiteTooltipContent({
         ))}
 
       <MazePathSummary site={site} players={players} />
+
+      {site.siteType === SITE_MAGICAL_GLADE && shieldTokens && shieldTokens.length > 0 && (
+        <div
+          className="site-tooltip__line"
+          style={getTooltipLineStyle(shieldsIndex, isAnimating)}
+          data-testid="glade-tooltip-shields"
+        >
+          <span className="site-tooltip__line-icon">
+            <GameIcon type="block" size={20} />
+          </span>
+          <span className="site-tooltip__line-text">
+            Marked:{" "}
+            {shieldTokens
+              .map((playerId) => getShieldAppearance(playerId, players).displayName)
+              .join(", ")}
+          </span>
+        </div>
+      )}
 
       <CityShieldSummary
         site={site}

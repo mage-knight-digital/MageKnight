@@ -30,8 +30,10 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v12: Pursuit enemy ability actions, mode, and sources (`#515`)
 /// - v13: Control Over the Offers solo variant action, mode, and source (`#502`)
 /// - v14: Shades of Tezla faction leader enemy IDs (`#529`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 14;
+/// - v15: Druid Nights magical glade activation and incantation actions & sources (`#463`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 15;
 
+pub(crate) const ACTION_ACTIVATE_MAGICAL_GLADE: &str = "ACTIVATE_MAGICAL_GLADE";
 pub(crate) const ACTION_ABANDON_MAZE_ENTRY: &str = "ABANDON_MAZE_ENTRY";
 pub(crate) const ACTION_ADD_RAMPAGING_HEX: &str = "ADD_RAMPAGING_HEX";
 pub(crate) const ACTION_CONFIRM_RAMPAGING_CHALLENGE: &str = "CONFIRM_RAMPAGING_CHALLENGE";
@@ -42,6 +44,7 @@ pub(crate) const ACTION_RESOLVE_PURSUIT_MOVE: &str = "RESOLVE_PURSUIT_MOVE";
 pub(crate) const ACTION_RESOLVE_VOLKARE_ATTACK: &str = "RESOLVE_VOLKARE_ATTACK";
 pub(crate) const ACTION_ROTATE_MASTER_OF_CHAOS_FREE: &str = "ROTATE_MASTER_OF_CHAOS_FREE";
 pub(crate) const ACTION_FLIP_SKILL_BACK: &str = "FLIP_SKILL_BACK";
+pub(crate) const ACTION_PERFORM_INCANTATION: &str = "PERFORM_INCANTATION";
 pub(crate) const MODE_PENDING_CONTROL_OVER_OFFERS: &str = "pending_control_over_offers";
 pub(crate) const MODE_PENDING_PURSUIT_MOVE_CHOICE: &str = "pending_pursuit_move_choice";
 pub(crate) const MODE_PENDING_RAMPAGING_CHALLENGE: &str = "pending_rampaging_challenge";
@@ -59,6 +62,8 @@ pub(crate) const SOURCE_COMBAT_FLIP_SKILL_BACK: &str = "combat.skills.flip_back"
 pub(crate) const SOURCE_NORMAL_FLIP_SKILL_BACK: &str = "normal.skills.flip_back";
 pub(crate) const SOURCE_MAZE_ABANDON: &str = "normal.site.maze_abandon";
 pub(crate) const SOURCE_MAZE_PATH: &str = "normal.site.maze_path";
+pub(crate) const SOURCE_ACTIVATE_MAGICAL_GLADE: &str = "normal.site.activate_magical_glade";
+pub(crate) const SOURCE_PERFORM_INCANTATION: &str = "normal.site.perform_incantation";
 
 /// Stable external name for the card vocabulary.
 pub const CARD_VOCAB_NAME: &str = "card";
@@ -272,6 +277,7 @@ pub fn encode_site_type(site_type: SiteType) -> u16 {
 // =============================================================================
 
 define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
+    ACTION_ACTIVATE_MAGICAL_GLADE,
     "ACTIVATE_TACTIC", "ACTIVATE_UNIT",
     ACTION_ABANDON_MAZE_ENTRY,
     ACTION_ADD_RAMPAGING_HEX,
@@ -294,6 +300,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "INTERACT",
     "LEARN_ADVANCED_ACTION", "MOVE",
     "PAY_HEROES_ASSAULT_INFLUENCE", "PAY_THUGS_DAMAGE_INFLUENCE",
+    ACTION_PERFORM_INCANTATION,
     "DECLINE_PLUNDER",
     "PLAY_CARD", "PLAY_CARD_SIDEWAYS", "PLUNDER_VILLAGE",
     "PROPOSE_COOPERATIVE_ASSAULT", "RECRUIT_UNIT",
@@ -393,6 +400,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "normal.site.buy_spell", "normal.site.enter",
     "normal.site.interact",
     SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
+    SOURCE_ACTIVATE_MAGICAL_GLADE, SOURCE_PERFORM_INCANTATION,
     "normal.skills.activate", SOURCE_NORMAL_FLIP_SKILL_BACK, "normal.skills.return",
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
     "normal.tactic.activate",
@@ -472,15 +480,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v14() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 14);
+    fn golden_vocab_fingerprints_match_v15() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 15);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 86, 0x37d8_b2a9_6431_ba3c),
+            (ACTION_TYPE_VOCAB_NAME, 88, 0xa11e_d0dd_c0c3_c9fc),
             (MODE_VOCAB_NAME, 30, 0x43da_7fa1_189d_d19e),
-            (SOURCE_VOCAB_NAME, 146, 0x6054_ca04_bdfa_b56b),
+            (SOURCE_VOCAB_NAME, 148, 0xfd0e_61c4_8b1f_9119),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -598,7 +606,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 14);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 15);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

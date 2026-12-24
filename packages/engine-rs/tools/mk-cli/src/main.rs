@@ -948,6 +948,15 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             let site_name = player_site_name(state, player_idx);
             format!("Enter {}", site_name)
         }
+        LegalAction::ActivateMagicalGlade {
+            replace_player: Some(opp_id),
+        } => {
+            format!("Activate Magical Glade (replace {})", opp_id.as_str())
+        }
+        LegalAction::ActivateMagicalGlade {
+            replace_player: None,
+        } => "Activate Magical Glade (place shield)".into(),
+        LegalAction::PerformIncantation => "Perform Incantation".into(),
         LegalAction::InteractSite { healing } => {
             format!("Interact with site (heal {} wounds)", healing)
         }

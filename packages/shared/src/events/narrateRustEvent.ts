@@ -175,6 +175,10 @@ function describeAction(actionType: string): string | null {
       return "bought an artifact";
     case "BurnMonastery":
       return "burned the monastery!";
+    case "ActivateMagicalGlade":
+      return "marked the magical glade!";
+    case "PerformIncantation":
+      return "performed an incantation!";
     case "AddEliteToOffer":
       return "added elite unit to offer";
     case "BuyCityAdvancedActionFromDeck":

@@ -56,5 +56,16 @@ export function buildSiteActionItems(info: SiteActionInfo): SiteActionItem[] {
   addMove("elite", "Add an elite Unit to the offer for 2 Influence", "U", info.addEliteAction);
   addMove("burn", "Burn the monastery", "B", info.burnAction);
   addMove("plunder", "Plunder the village", "P", info.plunderAction);
+  for (const [index, glade] of info.activateGladeActions.entries()) {
+    items.push({
+      id: glade.replacePlayer ? `activate-glade-replace-${glade.replacePlayer}` : "activate-glade",
+      label: glade.replacePlayer
+        ? `Mark glade (replace ${glade.replacePlayer})`
+        : "Mark magical glade",
+      shortcut: index === 0 ? "G" : String(index + 1),
+      siteAction: { kind: "legalAction", action: glade.action },
+    });
+  }
+  addMove("incantation", "Perform incantation", "N", info.incantationAction);
   return items;
 }

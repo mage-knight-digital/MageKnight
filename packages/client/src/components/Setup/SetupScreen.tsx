@@ -39,6 +39,16 @@ import {
   SCENARIO_CONQUER_AND_HOLD_4P,
   SCENARIO_CONQUER_AND_HOLD_4P_REVEALED,
   SCENARIO_DISPLAY_NAMES,
+  SCENARIO_DRUID_NIGHTS_2P,
+  SCENARIO_DRUID_NIGHTS_3P,
+  SCENARIO_DRUID_NIGHTS_4P,
+  SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P,
+  SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P,
+  SCENARIO_DRUID_NIGHTS_COMPETITIVE_4P,
+  SCENARIO_DRUID_NIGHTS_EPIC_2P,
+  SCENARIO_DRUID_NIGHTS_EPIC_3P,
+  SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P,
+  SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P,
   SCENARIO_FIRST_RECONNAISSANCE,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
@@ -79,6 +89,7 @@ const SETUP_SCENARIO_FULL_COOPERATION = "full_cooperation" as const;
 const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 const SETUP_SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
+const SETUP_SCENARIO_DRUID_NIGHTS = "druid_nights" as const;
 const SETUP_SCENARIO_RECON_EXPLORE = "recon_explore" as const;
 const SETUP_SCENARIO_EXPLORATION = "exploration" as const;
 const SETUP_SCENARIO_EXPLORATION_TINY = "exploration_tiny" as const;
@@ -106,6 +117,7 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_BLITZ_CONQUEST
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
+  | typeof SETUP_SCENARIO_DRUID_NIGHTS
   | typeof SETUP_SCENARIO_RECON_EXPLORE
   | typeof SETUP_SCENARIO_EXPLORATION
   | typeof SETUP_SCENARIO_EXPLORATION_TINY;
@@ -149,6 +161,9 @@ export interface SetupScenarioOption {
   readonly launchConfig?: SetupScenarioLaunchConfig;
   readonly launchVariants?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
   readonly launchVariantsRevealed?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
+  readonly launchVariantsCompetitive?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
+  readonly launchVariantsEpic?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
+  readonly launchVariantsEpicCompetitive?: Partial<Record<SetupPlayerCount, SetupScenarioLaunchConfig>>;
   /** Present on scenarios where cities can be assaulted (excludes friendly/closed cities). */
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevelVariants?: Partial<Record<SetupPlayerCount, SetupCityLevelInfo>>;
@@ -295,6 +310,37 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     objective: "Most Victory Points",
   },
   {
+    key: SETUP_SCENARIO_DRUID_NIGHTS,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: "Druid Nights",
+    tagline: "Mark glades & summon night foes",
+    premise:
+      "Use the friendly Green City as a safe haven, mark Magical Glades with your Shield, and perform Night Incantations for double Fame and random crystals.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_DRUID_NIGHTS_2P },
+      3: { scenarioId: SCENARIO_DRUID_NIGHTS_3P },
+      4: { scenarioId: SCENARIO_DRUID_NIGHTS_4P },
+    },
+    launchVariantsCompetitive: {
+      2: { scenarioId: SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P },
+      3: { scenarioId: SCENARIO_DRUID_NIGHTS_COMPETITIVE_3P },
+      4: { scenarioId: SCENARIO_DRUID_NIGHTS_COMPETITIVE_4P },
+    },
+    launchVariantsEpic: {
+      2: { scenarioId: SCENARIO_DRUID_NIGHTS_EPIC_2P },
+      3: { scenarioId: SCENARIO_DRUID_NIGHTS_EPIC_3P },
+    },
+    launchVariantsEpicCompetitive: {
+      2: { scenarioId: SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P },
+      3: { scenarioId: SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: "4 to 6",
+    tableLength: "60 to 120 minutes",
+    objective: "Most Fame",
+  },
+  {
     key: SETUP_SCENARIO_RECON_EXPLORE,
     category: SETUP_CATEGORY_DRILLS,
     title: "Wedge of Exploration",
@@ -362,19 +408,38 @@ function toSetupPlayerCount(count: number): SetupPlayerCount {
 export function getSetupScenarioLaunchConfig(
   scenarioKey: SetupScenarioKey,
   playerCount: number,
-  revealedMap = false
+  revealedMap = false,
+  competitiveGlades = false,
+  epicDruidNights = false
 ): SetupScenarioLaunchConfig | undefined {
-  return getLaunchConfig(getSetupScenario(scenarioKey), playerCount, revealedMap);
+  return getLaunchConfig(
+    getSetupScenario(scenarioKey),
+    playerCount,
+    revealedMap,
+    competitiveGlades,
+    epicDruidNights
+  );
 }
 
 function getLaunchConfig(
   scenario: SetupScenarioOption,
   playerCount: number,
-  revealedMap = false
+  revealedMap = false,
+  competitiveGlades = false,
+  epicDruidNights = false
 ): SetupScenarioLaunchConfig | undefined {
   const count = toSetupPlayerCount(playerCount);
   if (revealedMap && scenario.launchVariantsRevealed?.[count]) {
     return scenario.launchVariantsRevealed[count];
+  }
+  if (epicDruidNights && competitiveGlades && scenario.launchVariantsEpicCompetitive?.[count]) {
+    return scenario.launchVariantsEpicCompetitive[count];
+  }
+  if (epicDruidNights && scenario.launchVariantsEpic?.[count]) {
+    return scenario.launchVariantsEpic[count];
+  }
+  if (competitiveGlades && scenario.launchVariantsCompetitive?.[count]) {
+    return scenario.launchVariantsCompetitive[count];
   }
   return scenario.launchVariants?.[count] ?? scenario.launchConfig;
 }
@@ -383,9 +448,17 @@ function getLaunchConfig(
 export function getSetupScenarioMap(
   scenarioKey: SetupScenarioKey,
   playerCount: number,
-  revealedMap = false
+  revealedMap = false,
+  competitiveGlades = false,
+  epicDruidNights = false
 ): readonly ScenarioMapTile[] | undefined {
-  const launchConfig = getSetupScenarioLaunchConfig(scenarioKey, playerCount, revealedMap);
+  const launchConfig = getSetupScenarioLaunchConfig(
+    scenarioKey,
+    playerCount,
+    revealedMap,
+    competitiveGlades,
+    epicDruidNights
+  );
   return launchConfig && SCENARIO_MAPS[launchConfig.serverScenario ?? launchConfig.scenarioId];
 }
 
@@ -552,6 +625,8 @@ export function SetupScreen({
   );
   const [balancedDevelopment, setBalancedDevelopment] = useState(false);
   const [revealedMap, setRevealedMap] = useState(false);
+  const [competitiveGlades, setCompetitiveGlades] = useState(false);
+  const [epicDruidNights, setEpicDruidNights] = useState(false);
   const [justFameVariant, setJustFameVariant] = useState(false);
   const [randomCities, setRandomCities] = useState(false);
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
@@ -585,7 +660,17 @@ export function SetupScreen({
   /** A party that has since gained an empty seat cannot jump ahead to March. */
   const reachableStep = allSelected ? maxStep : Math.min(maxStep, 1);
   const supportsRevealedMap = Boolean(scenario.launchVariantsRevealed);
-  const launchConfig = getLaunchConfig(scenario, playerCount, supportsRevealedMap && revealedMap);
+  const supportsCompetitiveGlades = Boolean(scenario.launchVariantsCompetitive);
+  const supportsEpicDruidNights = Boolean(
+    scenario.launchVariantsEpic?.[toSetupPlayerCount(playerCount)]
+  );
+  const launchConfig = getLaunchConfig(
+    scenario,
+    playerCount,
+    supportsRevealedMap && revealedMap,
+    supportsCompetitiveGlades && competitiveGlades,
+    supportsEpicDruidNights && epicDruidNights
+  );
   const isLaunchable = Boolean(launchConfig);
   const allowsDayNightSequence = Boolean(launchConfig && supportsDayNightSequence(launchConfig));
   const effectiveDayNightSequence = allowsDayNightSequence
@@ -606,7 +691,9 @@ export function SetupScreen({
   const mapTiles = getSetupScenarioMap(
     selectedScenarioKey,
     playerCount,
-    supportsRevealedMap && revealedMap
+    supportsRevealedMap && revealedMap,
+    supportsCompetitiveGlades && competitiveGlades,
+    supportsEpicDruidNights && epicDruidNights
   );
 
   const resizeSeats = useCallback(
@@ -633,6 +720,12 @@ export function SetupScreen({
       if (!next.launchVariantsRevealed) {
         setRevealedMap(false);
       }
+      if (!next.launchVariantsCompetitive) {
+        setCompetitiveGlades(false);
+      }
+      if (!next.launchVariantsEpic?.[toSetupPlayerCount(nextCount)]) {
+        setEpicDruidNights(false);
+      }
       setCityLevelOverride(undefined);
     },
     [playerCount, resizeSeats]
@@ -644,6 +737,14 @@ export function SetupScreen({
 
   const handleToggleRevealedMap = useCallback(() => {
     setRevealedMap((prev) => !prev);
+  }, []);
+
+  const handleToggleCompetitiveGlades = useCallback(() => {
+    setCompetitiveGlades((prev) => !prev);
+  }, []);
+
+  const handleToggleEpicDruidNights = useCallback(() => {
+    setEpicDruidNights((prev) => !prev);
   }, []);
 
   const handleToggleJustFameVariant = useCallback(() => {
@@ -866,6 +967,14 @@ export function SetupScreen({
           }
           revealedMap={supportsRevealedMap ? revealedMap : undefined}
           onToggleRevealedMap={supportsRevealedMap ? handleToggleRevealedMap : undefined}
+          competitiveGlades={supportsCompetitiveGlades ? competitiveGlades : undefined}
+          onToggleCompetitiveGlades={
+            supportsCompetitiveGlades ? handleToggleCompetitiveGlades : undefined
+          }
+          epicDruidNights={supportsEpicDruidNights ? epicDruidNights : undefined}
+          onToggleEpicDruidNights={
+            supportsEpicDruidNights ? handleToggleEpicDruidNights : undefined
+          }
           justFameVariant={!isOnlineCreate ? justFameVariant : undefined}
           onToggleJustFameVariant={!isOnlineCreate ? handleToggleJustFameVariant : undefined}
           randomCities={randomCities}

@@ -25,9 +25,10 @@ use mk_types::state::GameState;
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{
-    ACTION_ABANDON_MAZE_ENTRY, ACTION_ENTER_MAZE_PATH, ACTION_FLIP_SKILL_BACK,
-    ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB,
-    CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
+    ACTION_ABANDON_MAZE_ENTRY, ACTION_ACTIVATE_MAGICAL_GLADE, ACTION_ENTER_MAZE_PATH,
+    ACTION_FLIP_SKILL_BACK, ACTION_PERFORM_INCANTATION, ACTION_RESOLVE_VOLKARE_ATTACK,
+    ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB,
+    UNIT_VOCAB,
 };
 
 // =============================================================================
@@ -242,6 +243,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::AddEliteToOffer => "ADD_ELITE_TO_OFFER",
         LegalAction::SelectArtifact { .. } => "SELECT_ARTIFACT",
         LegalAction::BurnMonastery => "BURN_MONASTERY",
+        LegalAction::ActivateMagicalGlade { .. } => ACTION_ACTIVATE_MAGICAL_GLADE,
+        LegalAction::PerformIncantation => ACTION_PERFORM_INCANTATION,
         LegalAction::AltarTribute { .. } => "ALTAR_TRIBUTE",
         LegalAction::SelectReward { .. } => "SELECT_REWARD",
         LegalAction::ResolveBookOfWisdom { .. } => "RESOLVE_BOOK_OF_WISDOM",
@@ -740,6 +743,8 @@ fn populate_action_features(
         | LegalAction::RespondToCooperativeProposal { .. }
         | LegalAction::CancelCooperativeProposal
         | LegalAction::BurnMonastery
+        | LegalAction::ActivateMagicalGlade { .. }
+        | LegalAction::PerformIncantation
         | LegalAction::AltarTribute { .. }
         | LegalAction::ResolveBookOfWisdom { .. }
         | LegalAction::ResolveTomeOfAllSpells { .. }
@@ -1524,6 +1529,8 @@ mod tests {
             LegalAction::AddEliteToOffer,
             LegalAction::SelectArtifact { card_id: card.clone() },
             LegalAction::BurnMonastery,
+            LegalAction::ActivateMagicalGlade { replace_player: None },
+            LegalAction::PerformIncantation,
             LegalAction::AltarTribute { mana_sources: vec![] },
             LegalAction::SelectReward { card_id: card.clone(), reward_index: 0, unit_id: None },
             LegalAction::ResolveBookOfWisdom { selection_index: 0 },

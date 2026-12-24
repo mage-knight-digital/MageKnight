@@ -207,3 +207,4 @@ mod test_liberate_location;
 mod test_maze_labyrinth;
 mod test_pursuit;
 mod test_control_over_offers;
+mod test_druid_nights;

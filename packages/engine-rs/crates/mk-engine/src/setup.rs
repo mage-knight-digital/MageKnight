@@ -184,6 +184,7 @@ fn create_player(
         maze_entry: None,
         end_turn_step: EndTurnStage::Start,
         scheduled_card_effects: Vec::new(),
+        pending_incantation_crystal_rolls: 0,
 
         flags: PlayerFlags::empty(),
         pending: mk_types::pending::PendingQueue::new(),
@@ -543,6 +544,7 @@ fn build_solo_game(
         volkare: None,
 
         turn_number: 0,
+        night_incantation_players: BTreeSet::new(),
 
         event_buffer: Vec::new(),
 
@@ -789,6 +791,7 @@ fn build_multiplayer_game(
         volkare: None,
 
         turn_number: 0,
+        night_incantation_players: BTreeSet::new(),
 
         event_buffer: Vec::new(),
 
