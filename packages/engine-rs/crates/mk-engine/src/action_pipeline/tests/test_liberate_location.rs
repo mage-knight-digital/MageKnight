@@ -251,7 +251,11 @@ fn leader_can_guard_a_location_even_when_the_lazy_pile_is_empty() {
             hex_coord: Some(pos)
         }
     );
-    defeat_first(&mut state, &mut undo);
+    // A level-5 leader (Armor 4) needs five levels of damage (#530).
+    let attack = &mut state.players[0].combat_accumulator.attack;
+    attack.siege = 20;
+    attack.siege_elements.physical = 20;
+    execute_attack(&mut state, &mut undo, CombatType::Siege, 1);
     end_phase(&mut state, &mut undo);
     assert!(is_location_liberated(&state, pos));
 }

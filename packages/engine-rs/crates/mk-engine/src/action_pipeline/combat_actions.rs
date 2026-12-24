@@ -640,6 +640,28 @@ pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Resul
             None => continue,
         };
 
+        // Faction Leader levels with printed summons (e.g. Dark Crusader 4/7/10): one
+        // summoned enemy per listed color, read from the frozen origin level.
+        if let CombatEnemyOrigin::FactionLeader { level, .. } = &enemy.origin {
+            if let Some(stats) = mk_data::faction_leaders::get_faction_leader_level_stats(
+                enemy.enemy_id.as_str(),
+                *level,
+            ) {
+                for &color in stats.summons {
+                    requests.push(SummonRequest {
+                        summoner_idx: idx,
+                        summoner_instance_id: enemy.instance_id.as_str().to_string(),
+                        color,
+                        faction: def.faction,
+                        count: 1,
+                    });
+                }
+                if !stats.summons.is_empty() {
+                    continue;
+                }
+            }
+        }
+
         // Check for ability-level Summon/SummonGreen
         let is_summon = combat_resolution::has_ability(def, EnemyAbilityType::Summon);
         let is_summon_green = combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen);

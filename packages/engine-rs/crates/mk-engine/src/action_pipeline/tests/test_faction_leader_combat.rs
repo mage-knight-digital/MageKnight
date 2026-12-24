@@ -437,3 +437,71 @@ fn client_previews_the_levels_a_declared_attack_would_mark() {
         assert_eq!(view.declared_attack_levels_reduced, expected, "attack {attack}");
     }
 }
+
+// ---- Faction Leader summons (#1559) ----
+
+fn summoned(state: &GameState) -> Vec<(EnemyColor, Option<Faction>)> {
+    state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .filter(|e| e.is_summoned())
+        .map(|e| {
+            let def = mk_data::enemies::get_enemy(e.enemy_id.as_str()).unwrap();
+            (def.color, def.faction)
+        })
+        .collect()
+}
+
+#[test]
+fn summon_only_dark_crusader_levels_summon_each_listed_entry() {
+    for (level, color) in [
+        (4, EnemyColor::Green),
+        (7, EnemyColor::Brown),
+        (10, EnemyColor::Red),
+    ] {
+        let mut state = leader_game(DarkCrusaders, level);
+        let mut undo = UndoStack::new();
+        end_phase(&mut state, &mut undo);
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+        let drawn = summoned(&state);
+        // The dial lists two summons of the level's color.
+        assert_eq!(drawn.len(), 2, "level {level}");
+        assert!(
+            drawn.iter().all(|d| *d == (color, Some(DarkCrusaders))),
+            "level {level}: {drawn:?}"
+        );
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.enemies[0].is_summoner_hidden, "level {level}");
+        assert!(combat.enemies[0].is_faction_leader());
+    }
+}
+
+#[test]
+fn leader_levels_with_printed_attacks_summon_nothing() {
+    let mut state = leader_game(DarkCrusaders, 5);
+    let mut undo = UndoStack::new();
+    end_phase(&mut state, &mut undo);
+    assert!(summoned(&state).is_empty());
+    assert!(!state.combat.as_ref().unwrap().enemies[0].is_summoner_hidden);
+}
+
+#[test]
+fn leader_summons_are_deterministic_for_a_seed() {
+    let run = || {
+        let mut state = leader_game(DarkCrusaders, 7);
+        let mut undo = UndoStack::new();
+        end_phase(&mut state, &mut undo);
+        state
+            .combat
+            .as_ref()
+            .unwrap()
+            .enemies
+            .iter()
+            .map(|e| e.instance_id.as_str().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(), run());
+}
