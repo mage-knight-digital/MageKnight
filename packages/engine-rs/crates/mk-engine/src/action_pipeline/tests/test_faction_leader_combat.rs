@@ -469,7 +469,10 @@ fn summon_only_dark_crusader_levels_summon_each_listed_entry() {
         let drawn = summoned(&state);
         // The dial lists two summons of the level's color.
         assert_eq!(drawn.len(), 2, "level {level}");
-        assert!(drawn.iter().all(|d| d.0 == color), "level {level}");
+        assert!(
+            drawn.iter().all(|d| *d == (color, Some(DarkCrusaders))),
+            "level {level}: {drawn:?}"
+        );
         let combat = state.combat.as_ref().unwrap();
         assert!(combat.enemies[0].is_summoner_hidden, "level {level}");
         assert!(combat.enemies[0].is_faction_leader());
