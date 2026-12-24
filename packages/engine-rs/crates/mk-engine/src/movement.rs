@@ -549,51 +549,54 @@ pub fn evaluate_move_entry(
         return MoveEntryResult::blocked(MoveBlockReason::Rampaging);
     }
 
-    // City entry check
-    if let Some(ref site) = hex.site {
-        if site.site_type == SiteType::City && !state.scenario_config.cities_can_be_entered {
-            return MoveEntryResult::blocked(MoveBlockReason::CityEntryBlocked);
-        }
-        if state.scenario_config.is_destroyed_city(site.site_type) {
-            if another_hero_at(state, player_idx, coord) {
-                return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+    // Site-specific entry guards (city entry, destroyed city, rival-owned fortified sites,
+    // closed Portal) do not apply when Volkare occupies the space: entering triggers Volkare combat instead.
+    if !crate::volkare::is_volkare_at(state, coord) {
+        if let Some(ref site) = hex.site {
+            if site.site_type == SiteType::City && !state.scenario_config.cities_can_be_entered {
+                return MoveEntryResult::blocked(MoveBlockReason::CityEntryBlocked);
             }
-            if !site.is_conquered && hex.enemies.is_empty() {
-                return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
+            if state.scenario_config.is_destroyed_city(site.site_type) {
+                if another_hero_at(state, player_idx, coord) {
+                    return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+                }
+                if !site.is_conquered && hex.enemies.is_empty() {
+                    return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
+                }
             }
-        }
-        // Enemy-owned Keep / ownable Mage Tower checks (PvP seam + empty-pile guard).
-        if let Some(owner_id) = enemy_site_owner(state, player_idx, site) {
-            let owner_present = state.players.iter().any(|p| {
-                !p.flags.contains(PlayerFlags::ELIMINATED)
-                    && p.id == owner_id
-                    && p.position == Some(coord)
-            });
-            if owner_present && !can_assault_occupied_site(state) {
-                return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+            // Enemy-owned Keep / ownable Mage Tower checks (PvP seam + empty-pile guard).
+            if let Some(owner_id) = enemy_site_owner(state, player_idx, site) {
+                let owner_present = state.players.iter().any(|p| {
+                    !p.flags.contains(PlayerFlags::ELIMINATED)
+                        && p.id == owner_id
+                        && p.position == Some(coord)
+                });
+                if owner_present && !can_assault_occupied_site(state) {
+                    return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+                }
+                if hex.enemies.is_empty()
+                    && !crate::legal_actions::sites::pile_has_tokens(
+                        state,
+                        owned_site_garrison_color(site.site_type),
+                        1,
+                    )
+                {
+                    return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
+                }
             }
-            if hex.enemies.is_empty()
-                && !crate::legal_actions::sites::pile_has_tokens(
-                    state,
-                    owned_site_garrison_color(site.site_type),
-                    1,
-                )
+            // Closed Portal single-occupancy guard until #444 PvP + Forced Withdrawal lands.
+            if state.portal_closed
+                && site.site_type == SiteType::Portal
+                && !is_multi_hero_space(state, coord)
             {
-                return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
-            }
-        }
-        // Closed Portal single-occupancy guard until #444 PvP + Forced Withdrawal lands.
-        if state.portal_closed
-            && site.site_type == SiteType::Portal
-            && !is_multi_hero_space(state, coord)
-        {
-            let rival_present = state.players.iter().enumerate().any(|(idx, p)| {
-                idx != player_idx
-                    && !p.flags.contains(PlayerFlags::ELIMINATED)
-                    && p.position == Some(coord)
-            });
-            if rival_present {
-                return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+                let rival_present = state.players.iter().enumerate().any(|(idx, p)| {
+                    idx != player_idx
+                        && !p.flags.contains(PlayerFlags::ELIMINATED)
+                        && p.position == Some(coord)
+                });
+                if rival_present {
+                    return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+                }
             }
         }
     }
@@ -1220,15 +1223,71 @@ pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: u
     !allows_hero_stacking(state, hex) && another_hero_at(state, player_idx, pos)
 }
 
+/// Whether Volkare receives site fortification on `coord` (`Keep`, `MageTower`, or `City`,
+/// conquered or unconquered — never `VolkaresCamp`, whose `fortified` property is `false`).
+pub(crate) fn is_volkare_hex_fortified(state: &GameState, coord: HexCoord) -> bool {
+    get_effective_site_type(state, coord).is_some_and(|st| get_site_properties(st).fortified)
+}
+
+/// Append a `from -> to` movement transition to `player.turn_move_history` for Forced Withdrawal.
+pub(crate) fn record_move_step(player: &mut PlayerState, from: HexCoord, to: HexCoord) {
+    if player.turn_move_history.last() != Some(&from) {
+        player.turn_move_history.push(from);
+    }
+    player.turn_move_history.push(to);
+}
+
+fn grant_forced_withdrawal_wounds(state: &mut GameState, player_idx: usize, steps: usize) {
+    if steps == 0 {
+        return;
+    }
+    let player = &mut state.players[player_idx];
+    for _ in 0..steps {
+        player
+            .hand
+            .push(mk_types::ids::CardId::from(mk_data::cards::CARD_WOUND));
+        player.wounds_received_this_turn.hand += 1;
+        if let Some(ref mut count) = state.wound_pile_count {
+            *count = count.saturating_sub(1);
+        }
+    }
+}
+
+/// Rulebook "End of the Turn" step 2 (Forced Withdrawal):
+/// If `player_idx` is not on a safe space, backtrack along `turn_move_history`
+/// until reaching a safe space, adding 1 Wound to hand per space backtracked
+/// (`WOUND_IMMUNITY_ACTIVE` does not block Forced Withdrawal wounds; wounds are
+/// recorded in `wounds_received_this_turn.hand` so Banner of Protection applies).
+///
+/// Falls back to `apply_forced_withdrawal_from_ally_hex` if `turn_move_history` is
+/// absent/exhausted while sharing a non-City/non-Portal hex with a cooperative ally.
+pub(crate) fn apply_forced_withdrawal(state: &mut GameState, player_idx: usize) {
+    while let Some(pos) = state.players[player_idx].position {
+        if is_safe_space(state, player_idx, pos) {
+            return;
+        }
+        while state.players[player_idx].turn_move_history.last() == Some(&pos) {
+            state.players[player_idx].turn_move_history.pop();
+        }
+        let Some(prev) = state.players[player_idx].turn_move_history.pop() else {
+            break; // Synthetic/no-move-history test safety guard
+        };
+        state.players[player_idx].position = Some(prev);
+        grant_forced_withdrawal_wounds(state, player_idx, 1);
+    }
+
+    apply_forced_withdrawal_from_ally_hex(state, player_idx);
+}
+
 /// Apply Forced Withdrawal when ending a turn on an ally-occupied non-City,
-/// non-Portal hex in a cooperative scenario (rulebook p.10 "Forced Withdrawal"
-/// & p.14 Team Rules).
+/// non-Portal hex in a cooperative scenario without a backtracking move trail
+/// (rulebook p.10 "Forced Withdrawal" & p.14 Team Rules).
 ///
 /// Deterministically moves the player via BFS to the nearest revealed safe space
 /// (expanding passable non-wall edges in `HexDirection::ALL` order) and adds
 /// one Wound card to their hand per step withdrawn. Returns the step count
 /// (`0` if no withdrawal was needed or no safe space exists on the map).
-pub(crate) fn apply_forced_withdrawal_from_ally_hex(
+fn apply_forced_withdrawal_from_ally_hex(
     state: &mut GameState,
     player_idx: usize,
 ) -> usize {
@@ -1278,14 +1337,7 @@ pub(crate) fn apply_forced_withdrawal_from_ally_hex(
     };
 
     state.players[player_idx].position = Some(dest);
-    for _ in 0..steps {
-        state.players[player_idx]
-            .hand
-            .push(mk_types::ids::CardId::from(mk_data::cards::CARD_WOUND));
-        if let Some(ref mut count) = state.wound_pile_count {
-            *count = count.saturating_sub(1);
-        }
-    }
+    grant_forced_withdrawal_wounds(state, player_idx, steps);
     steps
 }
 
@@ -1296,7 +1348,7 @@ pub(crate) fn apply_forced_withdrawal_from_ally_hex(
 /// `TerrainProhibition`), free of active rampaging enemies and assault targets
 /// (`detect_assault` is `None`), unoccupied by Volkare, and unoccupied by other
 /// heroes unless the hex is a Portal or conquered City.
-pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> bool {
+pub fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> bool {
     let Some(hex) = state.map.hexes.get(&coord.key()) else {
         return false;
     };
@@ -1449,17 +1501,79 @@ pub fn execute_move(
 
     // Apply the move
     let player = &mut state.players[player_idx];
+    record_move_step(player, from, target);
     player.position = Some(target);
     player.move_points -= cost;
     player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
     player.units_recruited_this_interaction.clear();
 
-    // ---- Assault detection ----
-    let assault_info = detect_assault(state, player_idx, target);
+    // ---- Assault detection (Volkare takes precedence over any underlying site) ----
     let mut assault = false;
     let mut revealed_information = false;
 
-    if let Some(info) = assault_info {
+    if crate::volkare::is_volkare_at(state, target) {
+        assault = true;
+        // Rolling Volkare's mana die via `state.rng` and revealing army tokens is irreversible.
+        revealed_information = true;
+
+        let troop_token_ids: Vec<EnemyTokenId> = state
+            .volkare
+            .as_ref()
+            .and_then(|v| v.army.as_ref())
+            .map(|army| army.tokens.iter().map(|t| t.token_id.clone()).collect())
+            .unwrap_or_default();
+
+        let provoked_hexes = provocation
+            .as_ref()
+            .map(|p| p.provoked_hexes.as_slice())
+            .unwrap_or(&[]);
+        let mut provoked_entries: Vec<CombatEnemyEntry> = provoked_hexes
+            .iter()
+            .flat_map(|&h| collect_rampaging_entries_at_hex(state, h))
+            .collect();
+
+        let pursuit_movers = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)
+            .map_err(MoveError::CombatFailed)?
+            .map(|snap| {
+                extend_entries_dedup_pursuers(&mut provoked_entries, snap.attacking_entries);
+                let mover_ids = filter_unengaged_pursuer_movers(snap.mover_ids, &provoked_entries);
+                (mover_ids, snap.unflipped_count)
+            });
+
+        let is_at_fortified_site = is_volkare_hex_fortified(state, target);
+        let is_wall_fortified = has_wall_between(&state.map, from, target);
+        combat::execute_enter_volkare_combat(
+            state,
+            player_idx,
+            combat::VolkareCombatOptions {
+                troop_token_ids,
+                provoked_entries,
+                pre_rolled_die: None,
+                is_at_fortified_site,
+                is_wall_fortified,
+                assault_origin: Some(from),
+                combat_hex_coord: Some(target),
+                night_mana_rules: false,
+                units_allowed: true,
+            },
+        )
+        .map_err(MoveError::CombatFailed)?;
+
+        if let Some((mover_ids, unflipped_count)) = pursuit_movers {
+            crate::pursuit::advance_pursuit_movers(
+                state,
+                player_idx,
+                mover_ids,
+                false,
+                None,
+                true,
+                unflipped_count,
+            );
+        }
+
+        // Entering Volkare's space immediately ends movement (0 Reputation penalty).
+        state.players[player_idx].move_points = 0;
+    } else if let Some(info) = detect_assault(state, player_idx, target) {
         assault = true;
         if info.is_other_player_fortified_site
             || info.needs_city_draw
@@ -6027,5 +6141,209 @@ pub(crate) mod tests {
             Err(ExploreError::NoTilesAvailable)
         );
         assert_eq!(failed.rng, initial_rng);
+    }
+
+    #[test]
+    fn volkare_presence_and_fortification_predicates() {
+        let mut state = setup_game_with_move_points(5);
+        let coord = HexCoord::new(1, 0);
+        let other = HexCoord::new(0, 1);
+
+        assert!(!crate::volkare::is_volkare_at(&state, coord));
+
+        crate::volkare::spawn_volkare(&mut state, Some(coord), VolkareMovementMode::Static);
+        // Without an attached army, is_volkare_at must be false.
+        assert!(!crate::volkare::is_volkare_at(&state, coord));
+
+        // Empty army is defeated -> false.
+        state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+            level: 4,
+            tokens: Vec::new(),
+        });
+        assert!(!crate::volkare::is_volkare_at(&state, coord));
+
+        // Active army on `coord` -> true on `coord`, false elsewhere.
+        state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+            level: 4,
+            tokens: vec![HexEnemy {
+                token_id: EnemyTokenId::from(mk_data::enemy_piles::format_enemy_token_id(
+                    mk_data::enemies::ENEMY_PROWLERS,
+                    1,
+                )),
+                color: EnemyColor::Green,
+                is_revealed: false,
+            }],
+        });
+        assert!(crate::volkare::is_volkare_at(&state, coord));
+        assert!(!crate::volkare::is_volkare_at(&state, other));
+
+        // Defeated Volkare -> false.
+        crate::volkare::remove_volkare_from_map(&mut state);
+        assert!(!crate::volkare::is_volkare_at(&state, coord));
+
+        // is_volkare_hex_fortified: Keep/MageTower/City fortified regardless of conquest;
+        // VolkaresCamp and non-fortified sites/open terrain are not fortified.
+        let make_site = |site_type: SiteType, is_conquered: bool| Site {
+            site_type,
+            owner: None,
+            is_conquered,
+            is_burned: false,
+            is_secret: false,
+            city_color: (site_type == SiteType::City).then_some(BasicManaColor::Blue),
+            mine_color: None,
+            deep_mine_colors: None,
+        };
+        for (site, expected) in [
+            (None, false),
+            (Some(make_site(SiteType::VolkaresCamp, false)), false),
+            (Some(make_site(SiteType::Village, false)), false),
+            (Some(make_site(SiteType::Keep, false)), true),
+            (Some(make_site(SiteType::Keep, true)), true),
+            (Some(make_site(SiteType::MageTower, false)), true),
+            (Some(make_site(SiteType::MageTower, true)), true),
+            (Some(make_site(SiteType::City, false)), true),
+            (Some(make_site(SiteType::City, true)), true),
+        ] {
+            state.map.hexes.get_mut(&coord.key()).unwrap().site = site;
+            assert_eq!(
+                is_volkare_hex_fortified(&state, coord),
+                expected,
+                "unexpected fortification for site"
+            );
+        }
+    }
+
+    #[test]
+    fn is_safe_space_checks_terrain_modifiers_sites_heroes_and_volkare() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        let make_hex = |coord: HexCoord, terrain: Terrain, site: Option<Site>| HexState {
+            coord,
+            terrain,
+            tile_id: TileId::StartingA,
+            site,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        };
+        let make_site = |site_type: SiteType, is_conquered: bool, owner: Option<PlayerId>| Site {
+            site_type,
+            owner,
+            is_conquered,
+            is_burned: false,
+            is_secret: false,
+            city_color: (site_type == SiteType::City).then_some(BasicManaColor::Red),
+            mine_color: None,
+            deep_mine_colors: None,
+        };
+
+        let plains = HexCoord::new(10, 0);
+        let mountain = HexCoord::new(11, 0);
+        let lake = HexCoord::new(12, 0);
+        let missing = HexCoord::new(99, 99);
+        state.map.hexes.insert(plains.key(), make_hex(plains, Terrain::Plains, None));
+        state.map.hexes.insert(mountain.key(), make_hex(mountain, Terrain::Mountain, None));
+        state.map.hexes.insert(lake.key(), make_hex(lake, Terrain::Lake, None));
+
+        assert!(is_safe_space(&state, 0, plains));
+        assert!(!is_safe_space(&state, 0, missing));
+        assert!(!is_safe_space(&state, 0, mountain));
+        assert!(!is_safe_space(&state, 0, lake));
+
+        // TerrainSafe(Specific(Mountain)) makes Mountain safe while Lake stays unsafe.
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("test_terrain_safe_mtn"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MOUNTAIN_LORE),
+                player_id: p0_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: mk_types::modifier::ModifierEffect::TerrainSafe {
+                terrain: mk_types::modifier::TerrainOrAll::Specific(Terrain::Mountain),
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id.clone(),
+        });
+        assert!(is_safe_space(&state, 0, mountain));
+        assert!(!is_safe_space(&state, 0, lake));
+
+        // TerrainSafe(All) makes Lake safe too.
+        state.active_modifiers[0].effect = mk_types::modifier::ModifierEffect::TerrainSafe {
+            terrain: mk_types::modifier::TerrainOrAll::All,
+        };
+        assert!(is_safe_space(&state, 0, lake));
+        state.active_modifiers.clear();
+
+        // Active rampaging enemy makes Plains unsafe; clearing enemies makes it safe again.
+        {
+            let h = state.map.hexes.get_mut(&plains.key()).unwrap();
+            h.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+            h.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(mk_data::enemy_piles::format_enemy_token_id(
+                    mk_data::enemies::ENEMY_PROWLERS,
+                    1,
+                )),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            });
+        }
+        assert!(!is_safe_space(&state, 0, plains));
+        {
+            let h = state.map.hexes.get_mut(&plains.key()).unwrap();
+            h.rampaging_enemies.clear();
+            h.enemies.clear();
+        }
+        assert!(is_safe_space(&state, 0, plains));
+
+        // Fortified site rules: unconquered Keep/MageTower/City unsafe, rival Keep unsafe,
+        // self-owned Keep / conquered MageTower / conquered City / VolkaresCamp safe.
+        for (site, expected) in [
+            (make_site(SiteType::Keep, false, None), false),
+            (make_site(SiteType::MageTower, false, None), false),
+            (make_site(SiteType::City, false, None), false),
+            (make_site(SiteType::Keep, true, Some(p1_id.clone())), false),
+            (make_site(SiteType::Keep, true, Some(p0_id.clone())), true),
+            (make_site(SiteType::Keep, true, None), true),
+            (make_site(SiteType::MageTower, true, Some(p1_id.clone())), true),
+            (make_site(SiteType::City, true, Some(p1_id.clone())), true),
+            (make_site(SiteType::VolkaresCamp, false, None), true),
+        ] {
+            state.map.hexes.get_mut(&plains.key()).unwrap().site = Some(site);
+            assert_eq!(is_safe_space(&state, 0, plains), expected);
+        }
+        state.map.hexes.get_mut(&plains.key()).unwrap().site = None;
+
+        // Co-located active Hero makes Plains and closed Portal unsafe,
+        // while open Portal and conquered City stay safe (and eliminated Hero is ignored).
+        state.players[1].position = Some(plains);
+        assert!(!is_safe_space(&state, 0, plains));
+
+        state.map.hexes.get_mut(&plains.key()).unwrap().site =
+            Some(make_site(SiteType::Portal, false, None));
+        assert!(is_safe_space(&state, 0, plains));
+        state.portal_closed = true;
+        assert!(!is_safe_space(&state, 0, plains));
+        state.portal_closed = false;
+
+        state.map.hexes.get_mut(&plains.key()).unwrap().site =
+            Some(make_site(SiteType::City, true, Some(p1_id)));
+        assert!(is_safe_space(&state, 0, plains));
+
+        state.map.hexes.get_mut(&plains.key()).unwrap().site = None;
+        state.players[1].flags.insert(PlayerFlags::ELIMINATED);
+        assert!(is_safe_space(&state, 0, plains));
+        state.players[1].flags.remove(PlayerFlags::ELIMINATED);
+        state.players[1].position = Some(HexCoord::new(0, 0));
+
+        // Volkare occupancy makes Plains unsafe until Volkare is defeated/removed.
+        crate::volkare::spawn_volkare(&mut state, Some(plains), VolkareMovementMode::Static);
+        assert!(!is_safe_space(&state, 0, plains));
+        crate::volkare::remove_volkare_from_map(&mut state);
+        assert!(is_safe_space(&state, 0, plains));
     }
 }

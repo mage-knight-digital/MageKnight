@@ -944,6 +944,7 @@ pub(crate) fn execute_flight_destination(
     }
 
     let player = &mut state.players[player_idx];
+    crate::movement::record_move_step(player, from, option.coord);
     player.move_points -= option.move_cost;
     player.position = Some(option.coord);
     player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);

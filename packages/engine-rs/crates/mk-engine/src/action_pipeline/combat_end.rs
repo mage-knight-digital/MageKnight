@@ -968,6 +968,14 @@ pub(super) fn end_combat(
             player.flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
             if let Some(origin) = outcomes.withdraw_to {
                 player.position = Some(origin);
+                // Free assault return removes the failed assault destination so Forced
+                // Withdrawal at EndTurn only backtracks from `origin` (never charges a Wound
+                // for returning from Volkare or a fortified site).
+                if player.turn_move_history.len() >= 2
+                    && player.turn_move_history[player.turn_move_history.len() - 2] == origin
+                {
+                    player.turn_move_history.pop();
+                }
             }
         }
     }

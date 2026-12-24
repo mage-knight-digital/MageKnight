@@ -2242,6 +2242,7 @@ fn build_combat_transposition_key(
         id,
         hero: _,
         position: _,
+        turn_move_history: _,
         fame,
         relic_pieces,
         level,

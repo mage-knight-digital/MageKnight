@@ -330,6 +330,7 @@ pub(crate) fn apply_underground_travel(
         })?;
 
     let player = &mut state.players[player_idx];
+    crate::movement::record_move_step(player, origin, target);
     player.position = Some(target);
     player.move_points -= cost;
     player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);

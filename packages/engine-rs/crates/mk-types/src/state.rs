@@ -432,6 +432,10 @@ pub struct PlayerState {
 
     // Position
     pub position: Option<HexCoord>,
+    /// Ordered sequence of hexes visited during the current turn (starting from the
+    /// pre-move origin on the first move), used by Forced Withdrawal at EndTurn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turn_move_history: Vec<HexCoord>,
 
     // Fame & Level
     pub fame: u32,

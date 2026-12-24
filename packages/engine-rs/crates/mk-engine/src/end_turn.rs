@@ -112,8 +112,9 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                     return Err(EndTurnError::MinimumTurnRequirementNotMet);
                 }
                 // Rulebook "End of the Turn" step 2 (Forced Withdrawal) runs before
-                // Pursuit / step 4 site benefits so they apply to the destination space.
-                crate::movement::apply_forced_withdrawal_from_ally_hex(state, player_idx);
+                // Pursuit / step 4 site benefits and before `expire_modifiers_turn_end`
+                // so `TerrainSafe` is honored and site benefits apply to the destination space.
+                crate::movement::apply_forced_withdrawal(state, player_idx);
 
                 let is_coop_step8_invitee = state
                     .pending_cooperative_assault_end_turn
@@ -1001,6 +1002,7 @@ fn reset_player_turn_inner(
     player.mysterious_box_state = None;
     player.end_turn_step = EndTurnStage::Start;
     player.scheduled_card_effects.clear();
+    player.turn_move_history.clear();
 }
 
 // =============================================================================
