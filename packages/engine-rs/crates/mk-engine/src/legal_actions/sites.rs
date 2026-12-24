@@ -386,14 +386,23 @@ pub(crate) fn incantation_draw_plan(
     state: &GameState,
     marked_glades: usize,
 ) -> Vec<mk_types::enums::EnemyColor> {
-    use mk_types::enums::EnemyColor;
+    use mk_types::enums::{EnemyColor, TimeOfDay};
+    let night_number = (1..=state.round)
+        .filter(|&r| {
+            state
+                .scenario_config
+                .day_night_sequence
+                .time_of_day_for_round(r)
+                == TimeOfDay::Night
+        })
+        .count();
     let mut colors = Vec::new();
-    if state.scenario_config.epic_third_night_pair_incantation && state.round >= 6 {
+    if state.scenario_config.epic_third_night_pair_incantation && night_number >= 3 {
         for _ in 0..marked_glades {
             colors.push(EnemyColor::Brown);
             colors.push(EnemyColor::Red);
         }
-    } else if state.round >= 4 {
+    } else if night_number >= 2 {
         colors.resize(marked_glades, EnemyColor::Red);
     } else {
         colors.resize(marked_glades, EnemyColor::Brown);

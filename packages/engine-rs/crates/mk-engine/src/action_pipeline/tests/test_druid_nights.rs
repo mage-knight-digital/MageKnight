@@ -549,3 +549,27 @@ fn trigger_a_gives_every_player_one_more_turn_after_final_night_incantation() {
     assert!(score.config.modules.is_empty());
     assert_eq!(score.objective_completed, None);
 }
+
+#[test]
+fn incantation_draw_plan_follows_night_arrival_schedule() {
+    let mut state = druid_game(SCENARIO_DRUID_NIGHTS_EPIC_2P, 2, 42);
+    state.scenario_config.day_night_sequence = DayNightSequence::NightArrival {
+        reroll_initial_mana: true,
+    };
+
+    state.round = 1; // Night 1
+    assert_eq!(
+        crate::legal_actions::sites::incantation_draw_plan(&state, 2),
+        vec![EnemyColor::Brown, EnemyColor::Brown]
+    );
+    state.round = 3; // Night 2
+    assert_eq!(
+        crate::legal_actions::sites::incantation_draw_plan(&state, 2),
+        vec![EnemyColor::Red, EnemyColor::Red]
+    );
+    state.round = 5; // Night 3 (Epic pairs)
+    assert_eq!(
+        crate::legal_actions::sites::incantation_draw_plan(&state, 1),
+        vec![EnemyColor::Brown, EnemyColor::Red]
+    );
+}
