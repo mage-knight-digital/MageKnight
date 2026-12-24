@@ -23,7 +23,7 @@ Perform a shallow scan for obvious bugs in the changed code:
 
 ### REVIEW_TYPE = "conventions"
 
-Check adherence to CLAUDE.md and codebase conventions:
+Check adherence to `AGENTS.md` (and `packages/engine-rs/AGENTS.md` when touching Rust) and codebase conventions:
 - No magic strings (use exported constants)
 - Branded ID types used correctly (CardId, UnitId, etc.)
 - Import patterns match existing code
@@ -31,7 +31,7 @@ Check adherence to CLAUDE.md and codebase conventions:
 - Action enumeration (`legal_actions/`) stays in parity with execution (`action_pipeline/`)
 - Undo policy (`action_pipeline/undo_policy.rs`) classifies reversible vs checkpoint actions accurately
 
-Read CLAUDE.md first to understand project-specific rules.
+Read `AGENTS.md` first to understand project-specific rules.
 
 ### REVIEW_TYPE = "quality"
 
@@ -88,7 +88,7 @@ AC_VERIFICATION:
 For ALL review types, rate each issue on a scale of 0-100:
 
 - **0**: False positive, doesn't stand up to scrutiny, or pre-existing issue
-- **25**: Might be an issue, but could be false positive. Stylistic issues not in CLAUDE.md.
+- **25**: Might be an issue, but could be false positive. Stylistic issues not in `AGENTS.md`.
 - **50**: Real issue but minor/nitpick. Not important relative to other changes.
 - **75**: Verified real issue that will impact functionality. Important to fix.
 - **100**: Definitely a real issue that will cause problems. Must fix.

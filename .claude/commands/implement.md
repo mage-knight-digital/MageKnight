@@ -68,7 +68,7 @@ bun run build && bun run lint && bun run test
 
 ### 4.1.5 Local CodeRabbit review
 
-Follow "Pre-PR CodeRabbit Review" in CLAUDE.md before pushing.
+Follow "Pre-PR CodeRabbit Review" in `AGENTS.md` before pushing.
 
 ### 4.2 Push and create PR
 
