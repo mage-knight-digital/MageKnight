@@ -40,6 +40,7 @@ fn make_site(site_type: SiteType, is_conquered: bool, is_burned: bool) -> Site {
         owner: None,
         is_conquered,
         is_burned,
+        is_secret: false,
         city_color: None,
         mine_color: None,
         deep_mine_colors: None,

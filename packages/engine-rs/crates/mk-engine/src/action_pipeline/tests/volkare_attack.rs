@@ -47,6 +47,7 @@ fn place_site(state: &mut GameState, site_type: SiteType) {
         owner: None,
         is_conquered: false,
         is_burned: false,
+        is_secret: false,
         city_color: None,
         mine_color: (site_type == SiteType::Mine).then_some(BasicManaColor::Blue),
         deep_mine_colors: None,

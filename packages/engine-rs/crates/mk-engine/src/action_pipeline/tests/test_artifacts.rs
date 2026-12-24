@@ -970,6 +970,7 @@ fn sword_of_justice_other_player_keep_half_fame_and_undo_parity() {
         owner: Some(state.players[1].id.clone()),
         is_conquered: true,
         is_burned: false,
+        is_secret: false,
         city_color: None,
         mine_color: None,
         deep_mine_colors: None,

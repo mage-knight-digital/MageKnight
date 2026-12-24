@@ -67,18 +67,20 @@ pub(super) fn enumerate_site_actions(
                 MazePath::ALL.len().saturating_sub(path_shields.map_or(0, |m| m.len()));
             !player_already_has_shield && open_paths > 0
         } else if draws_fresh_enemies(site.site_type) {
-            // Dungeon/Tomb: always enterable (draw fresh enemies each time)
-            true
+            // Dungeon/Tomb: normally always enterable (fresh draw); scenarios may forbid re-entry.
+            !(state.scenario_config.forbid_conquered_dungeon_reentry && site.is_conquered)
         } else {
             // MonsterDen/SpawningGrounds: only when not conquered
             !site.is_conquered
         };
 
-        // Must have enemies to draw from piles, or existing hex enemies for MonsterDen/SpawningGrounds
+        // Must have enemies to draw from piles, or existing hex enemies for MonsterDen/SpawningGrounds/secret sites
         if can_enter {
             if draws_fresh_enemies(site.site_type) {
-                // Dungeon/Tomb: check if enemy pile has tokens
-                if let Some(enemies_config) = adventure_site_enemies(site.site_type) {
+                // Secret Dungeon/Tomb with a pre-drawn face-down enemy is enterable without drawing.
+                if site.is_secret && !hex_state.enemies.is_empty() {
+                    actions.push(LegalAction::EnterSite);
+                } else if let Some(enemies_config) = adventure_site_enemies(site.site_type) {
                     let has_tokens =
                         pile_has_tokens(state, enemies_config.color, enemies_config.count);
                     if has_tokens {

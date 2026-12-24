@@ -329,6 +329,7 @@ fn golden_move_action_pins_disjoint_hex_context_slots() {
         owner: None,
         is_conquered: false,
         is_burned: false,
+        is_secret: false,
         city_color: None,
         mine_color: None,
         deep_mine_colors: None,

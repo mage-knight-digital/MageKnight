@@ -16,4 +16,4 @@ titleBonus: number,
 /**
  * base_points + title_bonus.
  */
-totalPoints: number, hasTitle: boolean, isTied: boolean, };
+totalPoints: number, hasTitle: boolean, isTied: boolean, titleName?: string, };

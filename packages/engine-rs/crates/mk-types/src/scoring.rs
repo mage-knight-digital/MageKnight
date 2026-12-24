@@ -132,6 +132,9 @@ pub struct AchievementCategoryOverride {
     pub points_per_item: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub dungeon_tomb_points_per_shield: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub title_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -351,6 +354,9 @@ pub struct AchievementCategoryScore {
     pub total_points: i32,
     pub has_title: bool,
     pub is_tied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub title_name: Option<String>,
 }
 
 /// Achievement scoring result for one player.

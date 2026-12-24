@@ -414,6 +414,9 @@ pub struct ClientSite {
     pub owner: Option<PlayerId>,
     pub is_conquered: bool,
     pub is_burned: bool,
+    /// True for Secret Dungeon Entrances / Secret Tombs spawned adjacent to Villages/Monasteries.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_secret: bool,
     pub city_color: Option<BasicManaColor>,
     /// Effective city level (reveal-order or scenario default). Only set for cities.
     #[serde(default, skip_serializing_if = "Option::is_none")]

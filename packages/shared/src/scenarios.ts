@@ -48,6 +48,10 @@ export const SCENARIO_ONE_TO_RETURN_4P = "one_to_return_4p" as const;
 export const SCENARIO_ONE_TO_RETURN_EPIC_2P = "one_to_return_epic_2p" as const;
 export const SCENARIO_ONE_TO_RETURN_EPIC_3P = "one_to_return_epic_3p" as const;
 export const SCENARIO_ONE_TO_RETURN_EPIC_4P = "one_to_return_epic_4p" as const;
+export const SCENARIO_DUNGEON_LORDS = "dungeon_lords" as const;
+export const SCENARIO_DUNGEON_LORDS_2P = "dungeon_lords_2p" as const;
+export const SCENARIO_DUNGEON_LORDS_3P = "dungeon_lords_3p" as const;
+export const SCENARIO_DUNGEON_LORDS_4P = "dungeon_lords_4p" as const;
 
 export const VARIANT_PURSUIT_LABEL = "Pursuit Variant" as const;
 export const VARIANT_PURSUIT_DESCRIPTION =
@@ -96,7 +100,11 @@ export type ScenarioId =
   | typeof SCENARIO_ONE_TO_RETURN_4P
   | typeof SCENARIO_ONE_TO_RETURN_EPIC_2P
   | typeof SCENARIO_ONE_TO_RETURN_EPIC_3P
-  | typeof SCENARIO_ONE_TO_RETURN_EPIC_4P;
+  | typeof SCENARIO_ONE_TO_RETURN_EPIC_4P
+  | typeof SCENARIO_DUNGEON_LORDS
+  | typeof SCENARIO_DUNGEON_LORDS_2P
+  | typeof SCENARIO_DUNGEON_LORDS_3P
+  | typeof SCENARIO_DUNGEON_LORDS_4P;
 
 /** Human-readable scenario titles for UI copy */
 export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
@@ -143,6 +151,10 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_ONE_TO_RETURN_EPIC_2P]: "One to Return (Epic)",
   [SCENARIO_ONE_TO_RETURN_EPIC_3P]: "One to Return (Epic)",
   [SCENARIO_ONE_TO_RETURN_EPIC_4P]: "One to Return (Epic)",
+  [SCENARIO_DUNGEON_LORDS]: "Dungeon Lords",
+  [SCENARIO_DUNGEON_LORDS_2P]: "Dungeon Lords",
+  [SCENARIO_DUNGEON_LORDS_3P]: "Dungeon Lords",
+  [SCENARIO_DUNGEON_LORDS_4P]: "Dungeon Lords",
 };
 
 /** Returns `true` for One to Return scenario IDs (Standard and Epic). */

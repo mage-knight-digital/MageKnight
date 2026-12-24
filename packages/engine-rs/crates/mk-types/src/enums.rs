@@ -1004,6 +1004,7 @@ pub enum ScenarioEndTrigger {
     /// Night's Incantation, or at the end of the final round.
     DruidNights,
     PortalReturn,
+    AllDungeonsConqueredAndMapRevealed,
 }
 
 // =============================================================================

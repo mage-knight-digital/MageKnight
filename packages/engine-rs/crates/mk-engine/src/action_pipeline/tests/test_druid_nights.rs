@@ -53,6 +53,7 @@ fn place_site_hex(state: &mut GameState, coord: HexCoord, site_type: SiteType, t
                 owner: None,
                 is_conquered: false,
                 is_burned: false,
+                is_secret: false,
                 city_color: (site_type == SiteType::City).then_some(BasicManaColor::Green),
                 mine_color: (site_type == SiteType::Mine).then_some(BasicManaColor::Green),
                 deep_mine_colors: None,

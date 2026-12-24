@@ -81,6 +81,7 @@ fn set_site_hex(
         owner: owner_id.clone(),
         is_conquered,
         is_burned: false,
+        is_secret: false,
         city_color: None,
         mine_color: None,
         deep_mine_colors: None,

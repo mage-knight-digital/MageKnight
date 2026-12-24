@@ -19,7 +19,16 @@ import { HEX_SIZE } from "../types";
 /**
  * Movement highlight types
  */
-export type MoveHighlightType = "none" | "adjacent" | "reachable" | "terminal" | "challenge" | "cost_reduction" | "pursuit_move";
+export type MoveHighlightType =
+  | "none"
+  | "adjacent"
+  | "reachable"
+  | "terminal"
+  | "challenge"
+  | "cost_reduction"
+  | "pursuit_move"
+  | "underground_travel"
+  | "secret_site";
 
 /**
  * Movement highlight data for a hex
@@ -39,6 +48,8 @@ const HIGHLIGHT_COLORS: Record<MoveHighlightType | "hover", number> = {
   challenge: 0xff4444,   // Red - challenge rampaging enemies
   cost_reduction: 0x9966ff, // Purple - terrain cost reduction
   pursuit_move: 0xff8833, // Amber - pursuing enemy tie-break move
+  underground_travel: 0x33cccc, // Cyan - underground passage travel
+  secret_site: 0xcc66ff, // Magenta - secret dungeon/tomb placement
   hover: 0xffffff,       // White - hover highlight
   none: 0x000000,        // Black - no highlight
 };
@@ -155,7 +166,12 @@ export function renderHexOverlays(
     let strokeWidth = 1;
     let strokeAlpha = 0.3;
 
-    if (highlight.type === "cost_reduction" || highlight.type === "pursuit_move") {
+    if (
+      highlight.type === "cost_reduction" ||
+      highlight.type === "pursuit_move" ||
+      highlight.type === "underground_travel" ||
+      highlight.type === "secret_site"
+    ) {
       // Per-hex fill and border so individually selectable targets stand out
       // without merging around excluded interior hexes (e.g. player hex, lakes).
       const color = HIGHLIGHT_COLORS[highlight.type];

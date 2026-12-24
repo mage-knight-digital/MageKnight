@@ -1232,6 +1232,12 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ResolvePursuitMove { target } => {
             format!("Move pursuing enemy to ({},{})", target.q, target.r)
         }
+        LegalAction::UndergroundTravel { target, cost } => {
+            format!("Underground travel to ({},{}) [cost {cost}]", target.q, target.r)
+        }
+        LegalAction::SelectSecretSiteHex { coord } => {
+            format!("Place secret site at ({},{})", coord.q, coord.r)
+        }
         LegalAction::ResolveControlOverOffers {
             remove_middle_aa,
             remove_middle_spell,

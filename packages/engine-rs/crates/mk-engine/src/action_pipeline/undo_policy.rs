@@ -97,6 +97,7 @@ impl UndoPolicy {
             | LegalAction::PlayCardPowered { .. }
             | LegalAction::PlayCardSideways { .. }
             | LegalAction::Move { .. }
+            | LegalAction::UndergroundTravel { .. }
             | LegalAction::ChallengeRampaging { .. }
             | LegalAction::AddRampagingHex { .. }
             | LegalAction::ConfirmRampagingChallenge
@@ -156,6 +157,7 @@ impl UndoPolicy {
             | LegalAction::SelectTactic { .. }
             | LegalAction::RemoveTactic { .. }
             | LegalAction::Explore { .. }
+            | LegalAction::SelectSecretSiteHex { .. }
             | LegalAction::ResolveTacticDecision { .. }
             | LegalAction::ActivateTactic
             | LegalAction::EnterMazePath { .. }

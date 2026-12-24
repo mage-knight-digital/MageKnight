@@ -2,7 +2,7 @@ use mk_data::cards::CARD_WOUND;
 use mk_types::state::{GameState, PlayerFlags, PlayerState};
 
 /// Check if player must slow recover (hand is all wounds, deck empty).
-pub(super) fn must_slow_recover(player: &PlayerState) -> bool {
+pub(crate) fn must_slow_recover(player: &PlayerState) -> bool {
     !player.hand.is_empty()
         && player.hand.iter().all(|c| c.as_str() == CARD_WOUND)
         && player.deck.is_empty()

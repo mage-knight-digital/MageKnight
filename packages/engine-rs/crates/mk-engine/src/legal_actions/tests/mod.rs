@@ -54,6 +54,7 @@ pub(super) fn setup_village_recruit() -> GameState {
         owner: None,
         is_conquered: false,
         is_burned: false,
+        is_secret: false,
         city_color: None,
         mine_color: None,
         deep_mine_colors: None,

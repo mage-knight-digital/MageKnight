@@ -7,7 +7,11 @@ import type { SiteType } from "./SiteType";
 /**
  * Filtered site — no deep mine colors (communicated via pending).
  */
-export type ClientSite = { siteType: SiteType, owner: PlayerId | null, isConquered: boolean, isBurned: boolean, cityColor: BasicManaColor | null, 
+export type ClientSite = { siteType: SiteType, owner: PlayerId | null, isConquered: boolean, isBurned: boolean, 
+/**
+ * True for Secret Dungeon Entrances / Secret Tombs spawned adjacent to Villages/Monasteries.
+ */
+isSecret?: boolean, cityColor: BasicManaColor | null, 
 /**
  * Effective city level (reveal-order or scenario default). Only set for cities.
  */

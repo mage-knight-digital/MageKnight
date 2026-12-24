@@ -99,6 +99,15 @@ pub enum LegalAction {
         target: HexCoord,
         cost: u32,
     },
+    /// Dungeon Lords: move directly between conquered Dungeons/Tombs via underground passages.
+    UndergroundTravel {
+        target: HexCoord,
+        cost: u32,
+    },
+    /// Dungeon Lords: choose an adjacent hex to place a Secret Dungeon or Secret Tomb.
+    SelectSecretSiteHex {
+        coord: HexCoord,
+    },
     Explore {
         #[serde(default)]
         target_center: HexCoord,

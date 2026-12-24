@@ -1038,6 +1038,29 @@ pub enum ActivePending {
         can_remove_middle_aa: bool,
         can_remove_middle_spell: bool,
     },
+    /// Dungeon Lords: choose an eligible adjacent hex for a Secret Dungeon or Secret Tomb.
+    SelectSecretSiteHex(PendingSecretSiteChoice),
+}
+
+/// Queued Village/Monastery trigger waiting to place a Secret Dungeon or Secret Tomb.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingSecretSiteTrigger {
+    pub source_coord: HexCoord,
+    pub source_site: SiteType,
+    pub placed_site_type: SiteType,
+}
+
+/// Pending player choice selecting an adjacent hex for a Secret Dungeon Entrance or Secret Tomb.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingSecretSiteChoice {
+    pub source_coord: HexCoord,
+    pub source_site: SiteType,
+    pub placed_site_type: SiteType,
+    pub candidates: Vec<HexCoord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_triggers: Vec<PendingSecretSiteTrigger>,
+    #[serde(default)]
+    pub setup_round_robin: bool,
 }
 
 /// Pending tie-break hex choice for a pursuing enemy token's end-of-movement step.

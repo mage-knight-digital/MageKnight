@@ -109,6 +109,7 @@ pub fn option_action_identity(
         | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_)
         | ActivePending::PursuitMoveChoice(_)
-        | ActivePending::ControlOverOffers { .. } => None,
+        | ActivePending::ControlOverOffers { .. }
+        | ActivePending::SelectSecretSiteHex(_) => None,
     }
 }

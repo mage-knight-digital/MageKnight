@@ -32,7 +32,7 @@ export type LegalAction = { "SelectTactic": { tactic_id: TacticId, } } | { "Remo
 /**
  * Mana color used to power. `None` for free-powered artifacts.
  */
-mana_color: BasicManaColor | null, } } | { "PlayCardSideways": { hand_index: number, card_id: CardId, sideways_as: SidewaysAs, } } | { "Move": { target: HexCoord, cost: number, } } | { "Explore": { target_center: HexCoord, } } | { "ResolveChoice": { choice_index: number, } } | { "ResolveDiscardForBonus": { choice_index: number, discard_count: number, } } | { "ResolveDecompose": { 
+mana_color: BasicManaColor | null, } } | { "PlayCardSideways": { hand_index: number, card_id: CardId, sideways_as: SidewaysAs, } } | { "Move": { target: HexCoord, cost: number, } } | { "UndergroundTravel": { target: HexCoord, cost: number, } } | { "SelectSecretSiteHex": { coord: HexCoord, } } | { "Explore": { target_center: HexCoord, } } | { "ResolveChoice": { choice_index: number, } } | { "ResolveDiscardForBonus": { choice_index: number, discard_count: number, } } | { "ResolveDecompose": { 
 /**
  * Index of the hand card to decompose (must be BasicAction or AdvancedAction).
  */

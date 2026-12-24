@@ -39,6 +39,7 @@ fn place_site(
             owner,
             is_conquered,
             is_burned: false,
+            is_secret: false,
             city_color,
             mine_color: None,
             deep_mine_colors: None,

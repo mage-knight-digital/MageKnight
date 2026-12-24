@@ -137,13 +137,13 @@ pub static COUNTRYSIDE_6: &[TileHex] = &[
     TileHex { local: NW, terrain: Terrain::Mountain, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
 ];
 
-/// Countryside 7: Monastery, Tomb, Magical Glade, Orc Marauder
+/// Countryside 7: Monastery, Dungeon, Magical Glade, Orc Marauder
 pub static COUNTRYSIDE_7: &[TileHex] = &[
     TileHex { local: CENTER, terrain: Terrain::Swamp, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NE, terrain: Terrain::Forest, site_type: None, rampaging: &[RampagingEnemyType::OrcMarauder], mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: E, terrain: Terrain::Forest, site_type: Some(SiteType::MagicalGlade), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: SE, terrain: Terrain::Plains, site_type: Some(SiteType::Tomb), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: SW, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: SE, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: SW, terrain: Terrain::Plains, site_type: Some(SiteType::Dungeon), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: W, terrain: Terrain::Plains, site_type: Some(SiteType::Monastery), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NW, terrain: Terrain::Lake, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
 ];
@@ -159,7 +159,7 @@ pub static COUNTRYSIDE_8: &[TileHex] = &[
     TileHex { local: NW, terrain: Terrain::Forest, site_type: Some(SiteType::MagicalGlade), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
 ];
 
-/// Countryside 9: Keep, Mage Tower, Tomb
+/// Countryside 9: Keep, Mage Tower, Dungeon
 pub static COUNTRYSIDE_9: &[TileHex] = &[
     TileHex { local: CENTER, terrain: Terrain::Mountain, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NE, terrain: Terrain::Mountain, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
@@ -167,7 +167,7 @@ pub static COUNTRYSIDE_9: &[TileHex] = &[
     TileHex { local: SE, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SW, terrain: Terrain::Wasteland, site_type: Some(SiteType::MageTower), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: W, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: NW, terrain: Terrain::Wasteland, site_type: Some(SiteType::Tomb), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: NW, terrain: Terrain::Wasteland, site_type: Some(SiteType::Dungeon), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
 ];
 
 /// Countryside 10: Keep, Ancient Ruins, Monster Den
@@ -536,7 +536,7 @@ pub fn create_tile_deck(
         countryside_pool
     } else if let Some(site_type) = config.preserve_site_tiles {
         let target_count = config.countryside_tile_count as usize;
-        let (mut preserved, mut others): (Vec<_>, Vec<_>) = countryside_pool
+        let (mut preserved, mut others): (Vec<TileId>, Vec<TileId>) = countryside_pool
             .into_iter()
             .partition(|&id| {
                 get_tile_hexes(id)
@@ -561,23 +561,32 @@ pub fn create_tile_deck(
     if config.mines_require_liberation {
         non_city_pool.retain(|&tile_id| tile_id != TileId::Core1);
     }
+    let required_non_city: Vec<TileId> = config
+        .required_core_tiles
+        .iter()
+        .copied()
+        .filter(|&tile_id| !is_city_tile(tile_id))
+        .collect();
+    if !required_non_city.is_empty() {
+        non_city_pool.retain(|tile_id| !required_non_city.contains(tile_id));
+    }
     rng.shuffle(&mut non_city_pool);
-    let required = config.volkare_camp_tile == VolkareCampTileMode::RequiredInCoreDeck;
+    let required_volkare = config.volkare_camp_tile == VolkareCampTileMode::RequiredInCoreDeck;
     let non_city_count = if config.use_all_available_tiles {
-        non_city_pool.len() + usize::from(required)
+        non_city_pool.len() + required_non_city.len() + usize::from(required_volkare)
     } else {
         config.core_tile_count as usize
     };
+    let reserved = required_non_city.len() + usize::from(required_volkare);
     let mut non_city: Vec<_> = non_city_pool
         .into_iter()
-        .take(if required {
-            non_city_count.saturating_sub(1)
-        } else {
-            non_city_count
-        })
+        .take(non_city_count.saturating_sub(reserved))
         .collect();
-    if required {
-        non_city.push(TileId::CoreVolkare);
+    if !required_non_city.is_empty() || required_volkare {
+        non_city.extend(required_non_city);
+        if required_volkare {
+            non_city.push(TileId::CoreVolkare);
+        }
         rng.shuffle(&mut non_city);
     }
 
@@ -813,11 +822,19 @@ mod tests {
     }
 
     #[test]
-    fn countryside_7_has_tomb() {
+    fn countryside_7_has_dungeon_at_sw() {
         let hexes = get_tile_hexes(TileId::Countryside7).unwrap();
-        assert!(hexes
-            .iter()
-            .any(|h| h.site_type == Some(SiteType::Tomb)));
+        let sw = hexes.iter().find(|h| h.local == SW).unwrap();
+        assert_eq!(sw.site_type, Some(SiteType::Dungeon));
+        let se = hexes.iter().find(|h| h.local == SE).unwrap();
+        assert_eq!(se.site_type, None);
+    }
+
+    #[test]
+    fn countryside_9_has_dungeon_at_nw() {
+        let hexes = get_tile_hexes(TileId::Countryside9).unwrap();
+        let nw = hexes.iter().find(|h| h.local == NW).unwrap();
+        assert_eq!(nw.site_type, Some(SiteType::Dungeon));
     }
 
     #[test]
@@ -1123,5 +1140,43 @@ mod tests {
             assert_eq!(is_starting_tile(tile_id), expected, "{tile_id:?}");
             assert_eq!(starting_tile_hexes(tile_id).is_some(), expected, "{tile_id:?}");
         }
+    }
+
+    #[test]
+    fn create_tile_deck_dungeon_lords_invariants() {
+        let cases = [
+            (crate::scenarios::dungeon_lords_2p(), 8, 2),
+            (crate::scenarios::dungeon_lords_3p(), 9, 3),
+            (crate::scenarios::dungeon_lords_4p(), 11, 4),
+        ];
+
+        for (config, expected_countryside, expected_core) in cases {
+            for seed in [1u32, 42, 777, 2026] {
+                let mut rng = mk_types::rng::RngState::new(seed);
+                let deck = create_tile_deck(&config, &mut rng);
+
+                assert_eq!(deck.countryside.len(), expected_countryside);
+                assert_eq!(deck.core.len(), expected_core);
+                assert!(
+                    deck.countryside.contains(&TileId::Countryside7),
+                    "Dungeon Lords countryside deck must contain Countryside7"
+                );
+                assert!(
+                    deck.countryside.contains(&TileId::Countryside9),
+                    "Dungeon Lords countryside deck must contain Countryside9"
+                );
+                assert!(
+                    deck.core[..deck.core.len() - 1].contains(&TileId::Core1),
+                    "Dungeon Lords non-city core deck must contain Core1"
+                );
+                assert_eq!(
+                    deck.core.last().copied(),
+                    Some(TileId::Core6BlueCity),
+                    "Core6BlueCity must be at the bottom of the core deck"
+                );
+            }
+        }
+        let blue_city = get_tile_hexes(TileId::Core6BlueCity).unwrap();
+        assert!(blue_city.iter().any(|h| h.local == NE && h.site_type == Some(SiteType::Monastery)));
     }
 }

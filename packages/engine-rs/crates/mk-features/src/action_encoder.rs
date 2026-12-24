@@ -203,6 +203,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::PlunderSite => "PLUNDER_VILLAGE",
         LegalAction::EndMovement => crate::vocab::ACTION_END_MOVEMENT,
         LegalAction::ResolvePursuitMove { .. } => crate::vocab::ACTION_RESOLVE_PURSUIT_MOVE,
+        LegalAction::UndergroundTravel { .. } => crate::vocab::ACTION_UNDERGROUND_TRAVEL,
+        LegalAction::SelectSecretSiteHex { .. } => crate::vocab::ACTION_SELECT_SECRET_SITE_HEX,
         LegalAction::ResolveControlOverOffers { .. } => {
             crate::vocab::ACTION_RESOLVE_CONTROL_OVER_OFFERS
         }
@@ -458,6 +460,21 @@ fn populate_action_features(
                 .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
             scalars[SLOT_TARGET_DQ] = scale((target.q - pos.q) as f32, 10.0);
             scalars[SLOT_TARGET_DR] = scale((target.r - pos.r) as f32, 10.0);
+        }
+        LegalAction::UndergroundTravel { target, cost } => {
+            let pos = player
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((target.q - pos.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((target.r - pos.r) as f32, 10.0);
+            scalars[SLOT_COST] = scale(*cost as f32, 10.0);
+        }
+        LegalAction::SelectSecretSiteHex { coord } => {
+            let pos = player
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((coord.q - pos.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((coord.r - pos.r) as f32, 10.0);
         }
         LegalAction::ResolveControlOverOffers {
             remove_middle_aa,
@@ -1470,6 +1487,8 @@ mod tests {
             LegalAction::PlayCardPowered { hand_index: 0, card_id: card.clone(), mana_color: None },
             LegalAction::PlayCardSideways { hand_index: 0, card_id: card.clone(), sideways_as: SidewaysAs::Move },
             LegalAction::Move { target: hex, cost: 2 },
+            LegalAction::UndergroundTravel { target: hex, cost: 2 },
+            LegalAction::SelectSecretSiteHex { coord: hex },
             LegalAction::Explore { target_center: hex },
             LegalAction::ResolveChoice { choice_index: 0 },
             LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: 1 },

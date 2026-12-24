@@ -6,6 +6,8 @@ import {
   ACTION_RESOLVE_HEX_COST_REDUCTION,
   ACTION_RESOLVE_PURSUIT_MOVE,
   ACTION_RESOLVE_TERRAIN_COST_REDUCTION,
+  ACTION_SELECT_SECRET_SITE_HEX,
+  ACTION_UNDERGROUND_TRAVEL,
   type LegalAction,
 } from "../types";
 import { findAction } from "./common";
@@ -111,6 +113,40 @@ export function extractPursuitMoveTargets(
     if (typeof action !== "string" && ACTION_RESOLVE_PURSUIT_MOVE in action) {
       result.push({
         target: action.ResolvePursuitMove.target,
+        action,
+      });
+    }
+  }
+  return result;
+}
+
+export function extractUndergroundTravelTargets(actions: readonly LegalAction[]): MoveOption[] {
+  const result: MoveOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && ACTION_UNDERGROUND_TRAVEL in action) {
+      result.push({
+        hex: action.UndergroundTravel.target,
+        cost: action.UndergroundTravel.cost,
+        action,
+      });
+    }
+  }
+  return result;
+}
+
+export interface SecretSiteHexOption {
+  readonly coord: HexCoord;
+  readonly action: LegalAction;
+}
+
+export function extractSecretSiteHexTargets(
+  actions: readonly LegalAction[],
+): SecretSiteHexOption[] {
+  const result: SecretSiteHexOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && ACTION_SELECT_SECRET_SITE_HEX in action) {
+      result.push({
+        coord: action.SelectSecretSiteHex.coord,
         action,
       });
     }

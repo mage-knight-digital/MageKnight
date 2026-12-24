@@ -21,6 +21,7 @@ const PENDING_KIND_VOLKARE_ATTACK: &str = "volkare_attack";
 const PENDING_KIND_CRYSTAL_CHOICE: &str = "crystal_choice";
 const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_selection";
 pub const PENDING_KIND_CONTROL_OVER_OFFERS: &str = "control_over_offers";
+pub const PENDING_KIND_SELECT_SECRET_SITE_HEX: &str = "select_secret_site_hex";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -515,6 +516,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         }
         ActivePending::PursuitMoveChoice(_) => "pursuit_move_choice",
         ActivePending::ControlOverOffers { .. } => PENDING_KIND_CONTROL_OVER_OFFERS,
+        ActivePending::SelectSecretSiteHex(_) => PENDING_KIND_SELECT_SECRET_SITE_HEX,
     }
 }
 
@@ -557,6 +559,7 @@ fn to_client_map(state: &GameState) -> ClientMapState {
                             owner: s.owner.clone(),
                             is_conquered: s.is_conquered,
                             is_burned: s.is_burned,
+                            is_secret: s.is_secret,
                             city_color: s.city_color,
                             city_level: (site_type == SiteType::City)
                                 .then(|| crate::movement::city_level_at(state, hex.coord)),
@@ -1449,6 +1452,7 @@ mod tests {
                     owner: None,
                     is_conquered: false,
                     is_burned: false,
+                    is_secret: false,
                     city_color: Some(BasicManaColor::Blue),
                     mine_color: None,
                     deep_mine_colors: None,
@@ -1604,6 +1608,7 @@ mod tests {
                     owner: Some(p1.clone()),
                     is_conquered: true,
                     is_burned: false,
+                    is_secret: false,
                     city_color: Some(BasicManaColor::Blue),
                     mine_color: None,
                     deep_mine_colors: None,

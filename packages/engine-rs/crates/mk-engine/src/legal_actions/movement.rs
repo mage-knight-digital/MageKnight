@@ -107,4 +107,10 @@ pub(super) fn enumerate_moves(
     for (target, cost) in targets {
         actions.push(LegalAction::Move { target, cost });
     }
+
+    for (target, cost) in
+        crate::dungeon_lords::compute_underground_travel_targets(state, pos, player.move_points)
+    {
+        actions.push(LegalAction::UndergroundTravel { target, cost });
+    }
 }

@@ -1036,6 +1036,9 @@ pub struct Site {
     pub owner: Option<PlayerId>,
     pub is_conquered: bool,
     pub is_burned: bool,
+    /// True for Secret Dungeon Entrances / Secret Tombs spawned adjacent to Villages/Monasteries.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_secret: bool,
     pub city_color: Option<BasicManaColor>,
     pub mine_color: Option<BasicManaColor>,
     pub deep_mine_colors: Option<ArrayVec<BasicManaColor, 4>>,
@@ -1612,6 +1615,19 @@ pub struct ScenarioConfig {
     /// Fixed city tiles placed in deck order instead of shuffling all city core tiles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixed_city_tiles: Vec<TileId>,
+    /// Non-city core tiles guaranteed to appear in the core deck, shuffled with randomly
+    /// drawn remaining non-city core tiles above city tiles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_core_tiles: Vec<TileId>,
+    /// Spawn Secret Dungeons (by Villages) and Secret Tombs (by Monasteries) on tile reveal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret_dungeons_enabled: bool,
+    /// Prevent re-entering conquered Dungeons and Tombs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forbid_conquered_dungeon_reentry: bool,
+    /// Allow Underground Travel between conquered Dungeons and Tombs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub underground_travel_enabled: bool,
     /// Location overlay tiles placed onto revealed hexes during initial map setup.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub initial_overlays: Vec<ScenarioOverlayPlacement>,

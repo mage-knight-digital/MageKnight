@@ -42,7 +42,7 @@ fn push_to_hex_bucket(
 /// one last turn (the Dummy player does not, and is skipped during final turns
 /// in `end_turn::advance_turn`). Counting the triggering turn itself plus one
 /// final turn per human player gives `players.len() + 1`.
-fn final_turns_after_scenario_objective(state: &GameState) -> u32 {
+pub(crate) fn final_turns_after_scenario_objective(state: &GameState) -> u32 {
     state.players.len() as u32 + 1
 }
 
@@ -389,6 +389,27 @@ fn reconcile_combat_tokens(
         }
     }
 
+    // Secret Dungeon/Tomb failure replacement: draw a fresh face-down token onto the hex.
+    if !summary.site_conquered {
+        if let Some(hex_coord) = summary.combat_hex_coord {
+            let secret_site_to_refill = state
+                .map
+                .hexes
+                .get(&hex_coord.key())
+                .filter(|h| h.enemies.is_empty())
+                .and_then(|h| h.site.as_ref())
+                .filter(|s| {
+                    s.is_secret
+                        && !s.is_conquered
+                        && matches!(s.site_type, SiteType::Dungeon | SiteType::Tomb)
+                })
+                .map(|s| s.site_type);
+            if let Some(secret_site) = secret_site_to_refill {
+                crate::dungeon_lords::draw_secret_site_enemy(state, hex_coord, secret_site);
+            }
+        }
+    }
+
     // 3. Discard any summoned enemy tokens still in combat (defeated or remaining)
     //    without touching map hexes.
     for (token_id, color) in &summary.summoned_tokens_to_discard {
@@ -650,6 +671,12 @@ fn resolve_site_conquest(
             if outcomes.conquered_site_type == Some(SiteType::City) {
                 check_city_conquered_scenario_end(state);
             }
+            if matches!(
+                outcomes.conquered_site_type,
+                Some(SiteType::Dungeon | SiteType::Tomb)
+            ) {
+                crate::dungeon_lords::check_dungeon_lords_scenario_end(state);
+            }
             if !defer_coop_city_resolution
                 && !summary.site_conquered
                 && summary.is_at_fortified_site
@@ -773,6 +800,7 @@ pub(crate) fn conquer_non_city_site(
 ) {
     if let Some(site_type) = apply_non_city_conquest(state, player_idx, hex_coord) {
         check_mines_liberation_scenario_end(state);
+        crate::dungeon_lords::check_dungeon_lords_scenario_end(state);
         queue_conquered_site_reward(state, player_idx, site_type);
     }
 }

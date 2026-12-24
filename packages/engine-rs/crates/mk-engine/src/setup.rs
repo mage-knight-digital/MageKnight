@@ -209,6 +209,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: None,
             mine_color: None,
             deep_mine_colors: None,
@@ -940,7 +941,9 @@ pub fn place_initial_tiles(state: &mut GameState) {
         }
     }
 
-    // Draw enemies and ruins tokens onto initial tiles (requires full state for RNG + token piles)
+    // Draw enemies, ruins tokens, and monastery AAs onto initial tiles
+    // (and collect any secret-site triggers for Dungeon Lords).
+    let mut secret_site_triggers = Vec::new();
     for (tile_id, center, rotation) in placements {
         if let Some(tile_hexes) = get_tile_hexes(tile_id) {
             crate::movement::draw_enemies_on_tile(
@@ -952,6 +955,16 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 None,
             );
             crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, rotation);
+            crate::movement::draw_monastery_aas_on_tile(state, tile_hexes);
+            if state.scenario_config.secret_dungeons_enabled {
+                secret_site_triggers.extend(
+                    crate::dungeon_lords::collect_secret_site_triggers_for_tile(
+                        center,
+                        tile_hexes,
+                        rotation,
+                    ),
+                );
+            }
         }
     }
 
@@ -959,6 +972,9 @@ pub fn place_initial_tiles(state: &mut GameState) {
     if !state.scenario_config.liberation_rules.is_empty() {
         let coords: Vec<_> = state.map.hexes.values().map(|hex| hex.coord).collect();
         crate::liberation::apply_liberation_rules_on_coords(state, &coords);
+    }
+    if !secret_site_triggers.is_empty() {
+        crate::dungeon_lords::enqueue_secret_site_triggers(state, secret_site_triggers, 0, true);
     }
 }
 
@@ -2358,6 +2374,7 @@ mod tests {
                     owner: None,
                     is_conquered: false,
                     is_burned: false,
+                    is_secret: false,
                     city_color: None,
                     mine_color: None,
                     deep_mine_colors: None,

@@ -108,6 +108,7 @@ pub fn place_overlay_tile(
         owner: None,
         is_conquered: false,
         is_burned: false,
+        is_secret: false,
         city_color: None,
         mine_color: None,
         deep_mine_colors: None,
@@ -1748,6 +1749,7 @@ pub(crate) fn place_tile_on_map_with_city_color(
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: if st == SiteType::City {
                 city_color_override.or_else(|| mk_data::tiles::city_color_for_tile(tile_id))
             } else {
@@ -1995,6 +1997,21 @@ pub(crate) fn roll_tile_rotation(rng: &mut mk_types::rng::RngState) -> u8 {
     rng.next_int(0, 5) as u8
 }
 
+/// Draw 1 Advanced Action per monastery on a newly revealed tile.
+pub(crate) fn draw_monastery_aas_on_tile(
+    state: &mut GameState,
+    tile_hexes: &[mk_data::tiles::TileHex],
+) {
+    for tile_hex in tile_hexes {
+        if tile_hex.site_type == Some(SiteType::Monastery)
+            && !state.decks.advanced_action_deck.is_empty()
+        {
+            let card_id = state.decks.advanced_action_deck.remove(0);
+            state.offers.monastery_advanced_actions.push(card_id);
+        }
+    }
+}
+
 /// Execute an EXPLORE action — reveal a new tile adjacent to the player.
 ///
 /// Steps:
@@ -2197,14 +2214,7 @@ pub(crate) fn execute_explore_with_params(
     draw_ruins_tokens_on_tile(state, new_center, tile_hexes, rotation);
 
     // Draw 1 Advanced Action per monastery on the new tile.
-    for tile_hex in tile_hexes {
-        if tile_hex.site_type == Some(SiteType::Monastery)
-            && !state.decks.advanced_action_deck.is_empty()
-        {
-            let card_id = state.decks.advanced_action_deck.remove(0);
-            state.offers.monastery_advanced_actions.push(card_id);
-        }
-    }
+    draw_monastery_aas_on_tile(state, tile_hexes);
 
     // Fame award for exploring (scenarioConfig.famePerTileExplored)
     let fame = state.scenario_config.fame_per_tile_explored;
@@ -2212,6 +2222,18 @@ pub(crate) fn execute_explore_with_params(
         state.players[player_idx].fame += fame;
         crate::end_turn::process_level_ups_pub(state, player_idx);
     }
+
+    // Secret Dungeon / Secret Tomb triggers (Dungeon Lords)
+    let spawned_secret_pending = if state.scenario_config.secret_dungeons_enabled {
+        let triggers = crate::dungeon_lords::collect_secret_site_triggers_for_tile(
+            new_center,
+            tile_hexes,
+            rotation,
+        );
+        crate::dungeon_lords::enqueue_secret_site_triggers(state, triggers, player_idx, false)
+    } else {
+        false
+    };
 
     // Scenario end trigger for city tiles
     if !state.scenario_end_triggered
@@ -2224,6 +2246,11 @@ pub(crate) fn execute_explore_with_params(
 
     // Scenario end trigger for Mine Liberation (all tiles revealed and all mines liberated)
     crate::action_pipeline::check_mines_liberation_scenario_end(state);
+
+    // Scenario end trigger for Dungeon Lords (when no secret-site choice awaits resolution)
+    if !spawned_secret_pending {
+        crate::dungeon_lords::check_dungeon_lords_scenario_end(state);
+    }
 
     Ok(tile_id)
 }
@@ -2873,6 +2900,7 @@ pub(crate) mod tests {
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: None,
             mine_color: None,
             deep_mine_colors: None,
@@ -2943,6 +2971,7 @@ pub(crate) mod tests {
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: None,
             mine_color: None,
             deep_mine_colors: None,
@@ -2967,6 +2996,7 @@ pub(crate) mod tests {
             owner: Some(state.players[0].id.clone()),
             is_conquered: true,
             is_burned: false,
+            is_secret: false,
             city_color: None,
             mine_color: None,
             deep_mine_colors: None,
@@ -2988,6 +3018,7 @@ pub(crate) mod tests {
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: Some(BasicManaColor::Blue),
             mine_color: None,
             deep_mine_colors: None,
@@ -3011,6 +3042,7 @@ pub(crate) mod tests {
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: None,
             mine_color: None,
             deep_mine_colors: None,
@@ -3076,6 +3108,7 @@ pub(crate) mod tests {
                     owner: None,
                     is_conquered: false,
                     is_burned: false,
+                    is_secret: false,
                     city_color: None,
                     mine_color: None,
                     deep_mine_colors: None,
@@ -3123,6 +3156,7 @@ pub(crate) mod tests {
                     owner: None,
                     is_conquered: false,
                     is_burned: false,
+                    is_secret: false,
                     city_color: None,
                     mine_color: None,
                     deep_mine_colors: None,
@@ -3166,6 +3200,7 @@ pub(crate) mod tests {
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: Some(BasicManaColor::Blue),
             mine_color: None,
             deep_mine_colors: None,
@@ -3200,6 +3235,7 @@ pub(crate) mod tests {
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: Some(BasicManaColor::Blue),
             mine_color: None,
             deep_mine_colors: None,
@@ -3421,6 +3457,7 @@ pub(crate) mod tests {
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: None,
             mine_color: None,
             deep_mine_colors: None,
@@ -3607,6 +3644,7 @@ pub(crate) mod tests {
                     owner: None,
                     is_conquered: false,
                     is_burned: false,
+                    is_secret: false,
                     city_color: None,
                     mine_color: None,
                     deep_mine_colors: None,
@@ -3639,6 +3677,7 @@ pub(crate) mod tests {
                     owner: None,
                     is_conquered: false,
                     is_burned: false,
+                    is_secret: false,
                     city_color: None,
                     mine_color: None,
                     deep_mine_colors: None,
@@ -3690,6 +3729,7 @@ pub(crate) mod tests {
                     owner: None,
                     is_conquered: false,
                     is_burned: false,
+                    is_secret: false,
                     city_color: None,
                     mine_color: None,
                     deep_mine_colors: None,
@@ -3735,6 +3775,7 @@ pub(crate) mod tests {
                     owner: None,
                     is_conquered: false,
                     is_burned: false,
+                    is_secret: false,
                     city_color: None,
                     mine_color: None,
                     deep_mine_colors: None,
@@ -4597,6 +4638,7 @@ pub(crate) mod tests {
             owner: None,
             is_conquered: false,
             is_burned: false,
+            is_secret: false,
             city_color: None,
             mine_color: None,
             deep_mine_colors: None,
@@ -5132,6 +5174,7 @@ pub(crate) mod tests {
                 owner: Some(state.players[0].id.clone()),
                 is_conquered: true,
                 is_burned: true,
+                is_secret: false,
                 city_color: Some(BasicManaColor::Blue),
                 mine_color: Some(BasicManaColor::Red),
                 deep_mine_colors: None,

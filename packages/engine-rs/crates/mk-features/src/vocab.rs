@@ -31,7 +31,8 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v13: Control Over the Offers solo variant action, mode, and source (`#502`)
 /// - v14: Shades of Tezla faction leader enemy IDs (`#529`)
 /// - v15: Druid Nights magical glade activation and incantation actions & sources (`#463`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 15;
+/// - v16: Dungeon Lords secret site placement & underground travel actions, mode, and sources (`#464`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 16;
 
 pub(crate) const ACTION_ACTIVATE_MAGICAL_GLADE: &str = "ACTIVATE_MAGICAL_GLADE";
 pub(crate) const ACTION_ABANDON_MAZE_ENTRY: &str = "ABANDON_MAZE_ENTRY";
@@ -43,17 +44,22 @@ pub(crate) const ACTION_RESOLVE_CONTROL_OVER_OFFERS: &str = "RESOLVE_CONTROL_OVE
 pub(crate) const ACTION_RESOLVE_PURSUIT_MOVE: &str = "RESOLVE_PURSUIT_MOVE";
 pub(crate) const ACTION_RESOLVE_VOLKARE_ATTACK: &str = "RESOLVE_VOLKARE_ATTACK";
 pub(crate) const ACTION_ROTATE_MASTER_OF_CHAOS_FREE: &str = "ROTATE_MASTER_OF_CHAOS_FREE";
+pub(crate) const ACTION_SELECT_SECRET_SITE_HEX: &str = "SELECT_SECRET_SITE_HEX";
+pub(crate) const ACTION_UNDERGROUND_TRAVEL: &str = "UNDERGROUND_TRAVEL";
 pub(crate) const ACTION_FLIP_SKILL_BACK: &str = "FLIP_SKILL_BACK";
 pub(crate) const ACTION_PERFORM_INCANTATION: &str = "PERFORM_INCANTATION";
 pub(crate) const MODE_PENDING_CONTROL_OVER_OFFERS: &str = "pending_control_over_offers";
 pub(crate) const MODE_PENDING_PURSUIT_MOVE_CHOICE: &str = "pending_pursuit_move_choice";
 pub(crate) const MODE_PENDING_RAMPAGING_CHALLENGE: &str = "pending_rampaging_challenge";
+pub(crate) const MODE_PENDING_SELECT_SECRET_SITE_HEX: &str = "pending_select_secret_site_hex";
 pub(crate) const MODE_PENDING_VOLKARE_ATTACK: &str = "pending_volkare_attack";
 pub(crate) const SOURCE_CONTROL_OVER_OFFERS_RESOLVE: &str = "control_over_offers.resolve";
 pub(crate) const SOURCE_NORMAL_END_MOVEMENT: &str = "normal.end_movement";
+pub(crate) const SOURCE_NORMAL_UNDERGROUND_TRAVEL: &str = "normal.underground_travel";
 pub(crate) const SOURCE_PURSUIT_MOVE_CHOICE: &str = "pursuit.move_choice";
 pub(crate) const SOURCE_RAMPAGING_CHALLENGE_ADD: &str = "rampaging_challenge.add";
 pub(crate) const SOURCE_RAMPAGING_CHALLENGE_CONFIRM: &str = "rampaging_challenge.confirm";
+pub(crate) const SOURCE_SECRET_SITE_HEX_CHOICE: &str = "secret_site.select_hex";
 pub(crate) const SOURCE_VOLKARE_FLEE: &str = "volkare_attack.flee";
 pub(crate) const SOURCE_VOLKARE_FULL_TURN: &str = "volkare_attack.full_turn";
 pub(crate) const SOURCE_VOLKARE_LIMITED: &str = "volkare_attack.limited";
@@ -320,6 +326,8 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RESPOND_TO_COOPERATIVE_PROPOSAL",
     "RETURN_INTERACTIVE_SKILL",
     ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
+    ACTION_SELECT_SECRET_SITE_HEX,
+    ACTION_UNDERGROUND_TRAVEL,
     "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
     "SPEND_MOVE_ON_CUMBERSOME",
     "UNDO", "USE_BANNER_FEAR", "USE_FACTION_TOKEN", "USE_SKILL",
@@ -345,6 +353,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     MODE_PENDING_CONTROL_OVER_OFFERS,
     MODE_PENDING_PURSUIT_MOVE_CHOICE,
     MODE_PENDING_RAMPAGING_CHALLENGE,
+    MODE_PENDING_SELECT_SECRET_SITE_HEX,
     "pending_reward",
     "pending_source_opening_reroll", "pending_steady_tempo",
     "pending_tactic_decision", "pending_terrain_cost_reduction",
@@ -423,8 +432,10 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "pending_choice.scout_peek_hex", "pending_choice.scout_peek_pile",
     "pending_reward.card",
     SOURCE_CONTROL_OVER_OFFERS_RESOLVE,
+    SOURCE_NORMAL_UNDERGROUND_TRAVEL,
     SOURCE_PURSUIT_MOVE_CHOICE,
     SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
+    SOURCE_SECRET_SITE_HEX_CHOICE,
     "source_opening.keep", "source_opening.reroll",
     "pending_tactic_decision.card", "pending_tactic_decision.cards.0",
     "pending_tactic_decision.cards.1", "pending_tactic_decision.cards.2",
@@ -480,15 +491,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v15() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 15);
+    fn golden_vocab_fingerprints_match_v16() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 16);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 88, 0xa11e_d0dd_c0c3_c9fc),
-            (MODE_VOCAB_NAME, 30, 0x43da_7fa1_189d_d19e),
-            (SOURCE_VOCAB_NAME, 148, 0xfd0e_61c4_8b1f_9119),
+            (ACTION_TYPE_VOCAB_NAME, 90, 0x52bb_665d_27bf_009b),
+            (MODE_VOCAB_NAME, 31, 0xefe9_2ae8_96b1_22b1),
+            (SOURCE_VOCAB_NAME, 150, 0x2805_6c01_498e_5ce2),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -606,7 +617,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 15);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 16);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }
