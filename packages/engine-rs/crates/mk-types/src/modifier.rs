@@ -131,6 +131,7 @@ pub enum RuleOverride {
     AllowBlackAtDay,
     GarrisonRevealDistance2,
     CannotRecruit,
+    IgnoreWallCost,
 }
 
 /// Shapeshift target type.
@@ -475,6 +476,7 @@ impl ModifierEffect {
                         "Moving reveals newly in-range garrisons at distance 2".to_string()
                     }
                     RO::CannotRecruit => "Cannot recruit units for Influence".to_string(),
+                    RO::IgnoreWallCost => "Ignore wall move cost".to_string(),
                     _ => format!("{rule:?}"),
                 })
             }
@@ -660,7 +662,7 @@ mod tests {
 
     #[test]
     fn rule_override_variants() {
-        // Ensure we have all 22 rule overrides
+        // Ensure we have all 23 rule overrides
         let rules = [
             RuleOverride::IgnoreFortification,
             RuleOverride::IgnoreReputation,
@@ -684,8 +686,9 @@ mod tests {
             RuleOverride::AllowBlackAtDay,
             RuleOverride::GarrisonRevealDistance2,
             RuleOverride::CannotRecruit,
+            RuleOverride::IgnoreWallCost,
         ];
-        assert_eq!(rules.len(), 22);
+        assert_eq!(rules.len(), 23);
     }
 
     #[test]

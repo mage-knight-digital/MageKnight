@@ -125,7 +125,8 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
                 | RuleOverride::AllowGoldAtNight
                 | RuleOverride::AllowBlackAtDay
                 | RuleOverride::GarrisonRevealDistance2
-                | RuleOverride::CannotRecruit => effect.describe(),
+                | RuleOverride::CannotRecruit
+                | RuleOverride::IgnoreWallCost => effect.describe(),
             },
             ModifierEffect::LeadershipBonus { .. }
             | ModifierEffect::MoveToAttackConversion { .. }

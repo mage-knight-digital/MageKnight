@@ -122,10 +122,17 @@ fn enter_rampaging_challenge_combat(
 ) -> Result<(), ApplyError> {
     match pending.origin {
         RampagingChallengeOrigin::Voluntary | RampagingChallengeOrigin::Provocation => {
+            let pos = state.players[player_idx].position;
             let mut entries: Vec<combat::CombatEnemyEntry> = pending
                 .selected_hexes
                 .iter()
-                .flat_map(|&h| movement::collect_rampaging_entries_at_hex(state, h))
+                .flat_map(|&h| {
+                    let walled =
+                        pos.is_some_and(|p| movement::has_wall_between(&state.map, p, h));
+                    movement::collect_rampaging_entries_at_hex(state, h)
+                        .into_iter()
+                        .map(move |entry| entry.with_wall_fortified(walled))
+                })
                 .collect();
             let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
                 .map_err(|e| ApplyError::InternalError(format!("Pursuit snapshot failed: {:?}", e)))?;
@@ -169,7 +176,12 @@ fn enter_rampaging_challenge_combat(
             let rampaging_entries: Vec<combat::CombatEnemyEntry> = pending
                 .selected_hexes
                 .iter()
-                .flat_map(|&h| movement::collect_rampaging_entries_at_hex(state, h))
+                .flat_map(|&h| {
+                    let walled = movement::has_wall_between(&state.map, target, h);
+                    movement::collect_rampaging_entries_at_hex(state, h)
+                        .into_iter()
+                        .map(move |entry| entry.with_wall_fortified(walled))
+                })
                 .collect();
             let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)
                 .map_err(|e| ApplyError::InternalError(format!("Pursuit snapshot failed: {:?}", e)))?;
@@ -250,7 +262,12 @@ pub(super) fn apply_challenge_rampaging(
         .collect();
 
     if remaining.is_empty() {
-        let mut entries = movement::collect_rampaging_entries_at_hex(state, hex);
+        let walled = movement::has_wall_between(&state.map, pos, hex);
+        let mut entries: Vec<combat::CombatEnemyEntry> =
+            movement::collect_rampaging_entries_at_hex(state, hex)
+                .into_iter()
+                .map(|entry| entry.with_wall_fortified(walled))
+                .collect();
         let pursuit_snapshot = crate::pursuit::snapshot_pursuit_turn(state, player_idx, false)
             .map_err(|e| ApplyError::InternalError(format!("Pursuit snapshot failed: {:?}", e)))?;
         if let Some(ref snap) = pursuit_snapshot {

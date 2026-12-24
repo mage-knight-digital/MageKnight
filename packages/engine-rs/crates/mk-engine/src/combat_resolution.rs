@@ -2346,12 +2346,15 @@ pub(crate) fn enemy_fortification(
     } else {
         combat.assault_origin.is_none() || enemy.is_required_for_conquest
     };
-    let can_gain_positional = applies_to_enemy
-        && !ignore_site
+    let can_gain_positional = !ignore_site
         && !has_ability(def, EnemyAbilityType::Unfortified)
         && effects.keeps_granted_ability(EnemyAbilityType::Fortified);
-    let site = combat.is_at_fortified_site && can_gain_positional;
-    let wall = combat.is_wall_fortified && can_gain_positional;
+    let site = combat.is_at_fortified_site && applies_to_enemy && can_gain_positional;
+    let wall = if !combat.wall_fortified_enemy_ids.is_empty() {
+        combat.wall_fortified_enemy_ids.contains(&enemy.instance_id) && can_gain_positional
+    } else {
+        combat.is_wall_fortified && applies_to_enemy && can_gain_positional
+    };
     match u8::from(printed) + u8::from(site) + u8::from(wall) {
         0 => Fortification::None,
         1 => Fortification::Single,

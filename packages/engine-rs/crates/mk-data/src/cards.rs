@@ -2124,6 +2124,13 @@ fn temporal_portal() -> CardDefinition {
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RuleOverride {
+                        rule: RuleOverride::IgnoreWallCost,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
                 CardEffect::HandLimitBonus { bonus: 1 },
             ],
         },
@@ -2150,6 +2157,13 @@ fn temporal_portal() -> CardDefinition {
                             duration: ModifierDuration::Turn,
                             scope: ModifierScope::SelfScope,
                         },
+                        CardEffect::ApplyModifier {
+                            effect: ModifierEffect::RuleOverride {
+                                rule: RuleOverride::IgnoreWallCost,
+                            },
+                            duration: ModifierDuration::Turn,
+                            scope: ModifierScope::SelfScope,
+                        },
                         CardEffect::HandLimitBonus { bonus: 1 },
                     ],
                 },
@@ -2170,6 +2184,13 @@ fn temporal_portal() -> CardDefinition {
                         CardEffect::ApplyModifier {
                             effect: ModifierEffect::RuleOverride {
                                 rule: RuleOverride::IgnoreRampagingProvoke,
+                            },
+                            duration: ModifierDuration::Turn,
+                            scope: ModifierScope::SelfScope,
+                        },
+                        CardEffect::ApplyModifier {
+                            effect: ModifierEffect::RuleOverride {
+                                rule: RuleOverride::IgnoreWallCost,
                             },
                             duration: ModifierDuration::Turn,
                             scope: ModifierScope::SelfScope,
@@ -3537,6 +3558,13 @@ fn underground_travel() -> CardDefinition {
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RuleOverride {
+                        rule: RuleOverride::IgnoreWallCost,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
             ],
         },
         powered_effect: CardEffect::Compound {
@@ -3563,6 +3591,13 @@ fn underground_travel() -> CardDefinition {
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::RuleOverride {
                         rule: RuleOverride::IgnoreRampagingProvoke,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RuleOverride {
+                        rule: RuleOverride::IgnoreWallCost,
                     },
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
@@ -3770,6 +3805,13 @@ fn flight_option(move_amount: u32) -> CardEffect {
             CardEffect::ApplyModifier {
                 effect: ModifierEffect::RuleOverride {
                     rule: RuleOverride::NoExploration,
+                },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+            },
+            CardEffect::ApplyModifier {
+                effect: ModifierEffect::RuleOverride {
+                    rule: RuleOverride::IgnoreWallCost,
                 },
                 duration: ModifierDuration::Turn,
                 scope: ModifierScope::SelfScope,
@@ -5332,7 +5374,7 @@ mod tests {
         assert_eq!(card.color, CardColor::Blue);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
-                assert_eq!(effects.len(), 4);
+                assert_eq!(effects.len(), 5);
                 assert!(matches!(effects[0], CardEffect::GainMove { amount: 1 }));
                 // TerrainCost all = 1
                 match &effects[1] {
@@ -5360,8 +5402,20 @@ mod tests {
                     }
                     _ => panic!("Expected ApplyModifier for rule"),
                 }
+                // RuleOverride: IgnoreWallCost
+                match &effects[3] {
+                    CardEffect::ApplyModifier { effect, .. } => {
+                        assert!(matches!(
+                            effect,
+                            ModifierEffect::RuleOverride {
+                                rule: RuleOverride::IgnoreWallCost
+                            }
+                        ));
+                    }
+                    _ => panic!("Expected ApplyModifier for wall bypass"),
+                }
                 // HandLimitBonus
-                assert!(matches!(effects[3], CardEffect::HandLimitBonus { bonus: 1 }));
+                assert!(matches!(effects[4], CardEffect::HandLimitBonus { bonus: 1 }));
             }
             _ => panic!("Expected Compound"),
         }
@@ -5376,18 +5430,18 @@ mod tests {
                 // First option: Move 2 + modifiers + HL 1
                 match &options[0] {
                     CardEffect::Compound { effects } => {
-                        assert_eq!(effects.len(), 4);
+                        assert_eq!(effects.len(), 5);
                         assert!(matches!(effects[0], CardEffect::GainMove { amount: 2 }));
-                        assert!(matches!(effects[3], CardEffect::HandLimitBonus { bonus: 1 }));
+                        assert!(matches!(effects[4], CardEffect::HandLimitBonus { bonus: 1 }));
                     }
                     _ => panic!("Expected Compound in option 0"),
                 }
                 // Second option: Move 1 + modifiers + HL 2
                 match &options[1] {
                     CardEffect::Compound { effects } => {
-                        assert_eq!(effects.len(), 4);
+                        assert_eq!(effects.len(), 5);
                         assert!(matches!(effects[0], CardEffect::GainMove { amount: 1 }));
-                        assert!(matches!(effects[3], CardEffect::HandLimitBonus { bonus: 2 }));
+                        assert!(matches!(effects[4], CardEffect::HandLimitBonus { bonus: 2 }));
                     }
                     _ => panic!("Expected Compound in option 1"),
                 }

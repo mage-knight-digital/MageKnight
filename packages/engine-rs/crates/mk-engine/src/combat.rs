@@ -2,7 +2,7 @@
 //!
 //! Creates a CombatState from enemy token IDs, matching TS `createCombatState()`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::action_result::ApplyError;
 use mk_data::enemies::{attack_count, get_enemy};
@@ -39,6 +39,7 @@ pub struct EnterCombatOptions {
     pub allowed_unit_instance_id: Option<UnitInstanceId>,
     pub maze_path: Option<MazePath>,
     pub night_mana_rules: bool,
+    pub is_wall_fortified: bool,
     pub assault_origin: Option<HexCoord>,
     pub discard_enemies_on_failure: bool,
     pub combat_context: CombatContext,
@@ -57,6 +58,7 @@ impl Default for EnterCombatOptions {
             allowed_unit_instance_id: None,
             maze_path: None,
             night_mana_rules: false,
+            is_wall_fortified: false,
             assault_origin: None,
             discard_enemies_on_failure: false,
             combat_context: CombatContext::Standard,
@@ -237,9 +239,16 @@ pub fn build_combat_enemy(
 pub struct CombatEnemyEntry {
     pub origin: CombatEnemyOrigin,
     pub is_required_for_conquest: bool,
+    pub is_wall_fortified: bool,
 }
 
 impl CombatEnemyEntry {
+    /// Mark whether this specific enemy is fortified by a wall separating it from the hero.
+    pub fn with_wall_fortified(mut self, is_wall_fortified: bool) -> Self {
+        self.is_wall_fortified = is_wall_fortified;
+        self
+    }
+
     pub fn faction_leader(
         faction: Faction,
         level: u8,
@@ -249,6 +258,7 @@ impl CombatEnemyEntry {
         Self {
             origin: CombatEnemyOrigin::FactionLeader { faction, level, hex_coord },
             is_required_for_conquest,
+            is_wall_fortified: false,
         }
     }
 
@@ -277,6 +287,7 @@ impl CombatEnemyEntry {
                 token_id,
             },
             is_required_for_conquest,
+            is_wall_fortified: false,
         }
     }
 
@@ -287,6 +298,7 @@ impl CombatEnemyEntry {
                 token_id: Some(token_id),
             },
             is_required_for_conquest,
+            is_wall_fortified: false,
         }
     }
 
@@ -299,6 +311,7 @@ impl CombatEnemyEntry {
                 color,
             },
             is_required_for_conquest: false,
+            is_wall_fortified: false,
         }
     }
 
@@ -307,6 +320,7 @@ impl CombatEnemyEntry {
         Self {
             origin: CombatEnemyOrigin::Incantation { token_id, color },
             is_required_for_conquest: false,
+            is_wall_fortified: false,
         }
     }
 }
@@ -381,10 +395,25 @@ pub fn execute_enter_combat_entries(
 
     let enemies = build_entry_enemies(entries, 0, None)?;
 
+    let any_entry_wall = entries.iter().any(|entry| entry.is_wall_fortified);
+    let mut wall_fortified_enemy_ids = BTreeSet::new();
+    if any_entry_wall {
+        for (enemy, entry) in enemies.iter().zip(entries.iter()) {
+            if entry.is_wall_fortified
+                || (options.is_wall_fortified
+                    && (options.assault_origin.is_none() || entry.is_required_for_conquest))
+            {
+                wall_fortified_enemy_ids.insert(enemy.instance_id.clone());
+            }
+        }
+    }
+
     let combat = CombatState {
         phase: CombatPhase::RangedSiege,
         enemies,
         is_at_fortified_site: is_fortified,
+        is_wall_fortified: options.is_wall_fortified || any_entry_wall,
+        wall_fortified_enemy_ids,
         units_allowed: options.units_allowed,
         allowed_unit_instance_id: options.allowed_unit_instance_id,
         maze_path: options.maze_path,
@@ -541,6 +570,7 @@ pub fn execute_enter_volkare_combat(
         .map(|token_id| CombatEnemyEntry {
             origin: CombatEnemyOrigin::VolkareTroop { token_id },
             is_required_for_conquest: true,
+            is_wall_fortified: false,
         })
         .collect();
     let mut enemies = Vec::with_capacity(troop_entries.len() + options.provoked_entries.len() + 1);

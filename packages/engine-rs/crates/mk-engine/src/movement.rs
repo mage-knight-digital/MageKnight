@@ -605,7 +605,7 @@ pub fn has_wall_between(map: &MapState, a: HexCoord, b: HexCoord) -> bool {
 /// Evaluate whether a player can step from `from` to `to`, including wall-edge cost.
 ///
 /// Calls `evaluate_move_entry` and adds `+1` when a wall separates `from` and `to`
-/// (unless `SpaceBendingAdjacency` is active) after terrain discounts.
+/// (unless `SpaceBendingAdjacency` or `IgnoreWallCost` is active) after terrain discounts.
 pub fn evaluate_move_step(
     state: &GameState,
     player_idx: usize,
@@ -618,6 +618,10 @@ pub fn evaluate_move_step(
             state,
             player_idx,
             mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+        ) && !is_rule_active(
+            state,
+            player_idx,
+            mk_types::modifier::RuleOverride::IgnoreWallCost,
         ) && has_wall_between(&state.map, from, to)
         {
             result.cost = Some(cost + 1);
@@ -1115,7 +1119,9 @@ pub(crate) fn enter_assault_combat(
     city_color: Option<BasicManaColor>,
     is_other_player_fortified_site: bool,
 ) -> Result<(), CombatError> {
+    let is_wall_fortified = has_wall_between(&state.map, assault_origin, combat_hex);
     let options = combat::EnterCombatOptions {
+        is_wall_fortified,
         assault_origin: Some(assault_origin),
         city_color,
         combat_context: if is_other_player_fortified_site {
@@ -1783,6 +1789,12 @@ pub(crate) fn place_tile_on_map_with_city_color(
                 shield_tokens: Vec::new(),
             },
         );
+    }
+
+    for &(local, dir) in mk_data::tiles::get_tile_walls(tile_id) {
+        let a = rotated_world_coord(center, local, rotation);
+        let b = rotated_world_coord(center, local.neighbor(dir), rotation);
+        map.walls.insert(HexEdge::new(a, b));
     }
 }
 
@@ -5043,6 +5055,45 @@ pub(crate) mod tests {
             execute_move(&mut state, 0, to),
             Err(MoveError::InsufficientMovePoints)
         ));
+    }
+
+    #[test]
+    fn place_tile_on_map_populates_and_rotates_lost_legion_walls() {
+        let center = HexCoord::new(3, -2);
+        for tile_id in [
+            TileId::Countryside12,
+            TileId::Countryside13,
+            TileId::Countryside14,
+            TileId::Core9,
+            TileId::Core10,
+            TileId::CoreVolkare,
+        ] {
+            let tile_hexes = mk_data::tiles::get_tile_hexes(tile_id).unwrap();
+            let expected_local = mk_data::tiles::get_tile_walls(tile_id);
+
+            for rotation in 0..=5u8 {
+                let mut map = MapState::default();
+                place_tile_on_map(&mut map, tile_id, center, tile_hexes, rotation);
+
+                assert_eq!(
+                    map.walls.len(),
+                    expected_local.len(),
+                    "wall count mismatch for {tile_id:?} rotation {rotation}"
+                );
+                for &(local, dir) in expected_local {
+                    let a = rotated_world_coord(center, local, rotation);
+                    let b = rotated_world_coord(center, local.neighbor(dir), rotation);
+                    assert!(
+                        has_wall_between(&map, a, b),
+                        "expected rotated wall between {a} and {b} for {tile_id:?} rot={rotation}"
+                    );
+                    assert!(
+                        map.hexes.contains_key(&a.key()) && map.hexes.contains_key(&b.key()),
+                        "wall endpoints must lie on placed tile hexes for {tile_id:?} rot={rotation}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
