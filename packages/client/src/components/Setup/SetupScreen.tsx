@@ -49,6 +49,9 @@ import {
   SCENARIO_DRUID_NIGHTS_EPIC_3P,
   SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P,
   SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P,
+  SCENARIO_DUNGEON_LORDS_2P,
+  SCENARIO_DUNGEON_LORDS_3P,
+  SCENARIO_DUNGEON_LORDS_4P,
   SCENARIO_FIRST_RECONNAISSANCE,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
@@ -98,6 +101,7 @@ const SETUP_SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
 const SETUP_SCENARIO_DRUID_NIGHTS = "druid_nights" as const;
 const SETUP_SCENARIO_ONE_TO_RETURN = "one_to_return" as const;
 const SETUP_SCENARIO_ONE_TO_RETURN_EPIC = "one_to_return_epic" as const;
+const SETUP_SCENARIO_DUNGEON_LORDS = "dungeon_lords" as const;
 const SETUP_SCENARIO_RECON_EXPLORE = "recon_explore" as const;
 const SETUP_SCENARIO_EXPLORATION = "exploration" as const;
 const SETUP_SCENARIO_EXPLORATION_TINY = "exploration_tiny" as const;
@@ -128,6 +132,7 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
   | typeof SETUP_SCENARIO_ONE_TO_RETURN
   | typeof SETUP_SCENARIO_ONE_TO_RETURN_EPIC
+  | typeof SETUP_SCENARIO_DUNGEON_LORDS
   | typeof SETUP_SCENARIO_RECON_EXPLORE
   | typeof SETUP_SCENARIO_EXPLORATION
   | typeof SETUP_SCENARIO_EXPLORATION_TINY;
@@ -387,6 +392,24 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 6,
     tableLength: "2 to 3 hours",
     objective: "Hold the Portal at end",
+  },
+  {
+    key: SETUP_SCENARIO_DUNGEON_LORDS,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: "Dungeon Lords",
+    tagline: "Conquer every Dungeon & Tomb in 5 rounds",
+    premise:
+      "Hidden dungeons and tombs open beside every village and monastery across the realm. Use the friendly Blue City as a safe haven, travel conquered passages underground, and claim the title of Greatest Dungeon Crawler.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_DUNGEON_LORDS_2P },
+      3: { scenarioId: SCENARIO_DUNGEON_LORDS_3P },
+      4: { scenarioId: SCENARIO_DUNGEON_LORDS_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 5,
+    tableLength: "90 to 150 minutes",
+    objective: "Reveal map & conquer all dungeons",
   },
   {
     key: SETUP_SCENARIO_RECON_EXPLORE,

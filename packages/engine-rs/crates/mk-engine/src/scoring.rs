@@ -101,21 +101,37 @@ fn calculate_greatest_conqueror(player: &PlayerState, state: &GameState) -> i32 
     count * POINTS_PER_FORTIFIED_SHIELD
 }
 
-/// Greatest Adventurer: +2 per shield on adventure site.
+/// Greatest Adventurer: +2 per shield on adventure site (or per-site-type override
+/// for Dungeon/Tomb when configured via `AchievementCategoryOverride`).
 fn calculate_greatest_adventurer(player: &PlayerState, state: &GameState) -> i32 {
-    let mut count = 0i32;
+    let dungeon_tomb_pts = state
+        .scenario_config
+        .scoring_config
+        .as_ref()
+        .and_then(|sc| sc.achievements.overrides.get(&AchievementCategory::GreatestAdventurer))
+        .and_then(|o| o.dungeon_tomb_points_per_shield)
+        .map(|p| p as i32)
+        .unwrap_or(POINTS_PER_ADVENTURE_SHIELD);
+    let mut total = 0i32;
     for hex in state.map.hexes.values() {
         if let Some(ref site) = hex.site {
             if is_adventure_site(site.site_type) {
-                count += hex
+                let shields = hex
                     .shield_tokens
                     .iter()
                     .filter(|id| **id == player.id)
                     .count() as i32;
+                let pts_per_shield = if matches!(site.site_type, SiteType::Dungeon | SiteType::Tomb)
+                {
+                    dungeon_tomb_pts
+                } else {
+                    POINTS_PER_ADVENTURE_SHIELD
+                };
+                total += shields * pts_per_shield;
             }
         }
     }
-    count * POINTS_PER_ADVENTURE_SHIELD
+    total
 }
 
 /// Greatest Beating: -2 per wound in deck (penalty).
@@ -309,6 +325,11 @@ fn calculate_achievements(
             .map(|p| calculate_category_base_points(category, p, state))
             .collect();
 
+        let title_name = config
+            .overrides
+            .get(&category)
+            .and_then(|ovr| ovr.title_name.clone());
+
         // Determine effective points and title bonuses based on mode
         match config.mode {
             AchievementMode::Competitive => {
@@ -324,6 +345,7 @@ fn calculate_achievements(
                         total_points: total,
                         has_title: *has_title,
                         is_tied: *is_tied,
+                        title_name: title_name.clone(),
                     });
                     results[i].total_achievement_points += total;
                 }
@@ -338,6 +360,7 @@ fn calculate_achievements(
                         total_points: *base,
                         has_title: false,
                         is_tied: false,
+                        title_name: title_name.clone(),
                     });
                     results[i].total_achievement_points += *base;
                 }
@@ -363,6 +386,7 @@ fn calculate_achievements(
                         total_points: team_score,
                         has_title: false,
                         is_tied: false,
+                        title_name: title_name.clone(),
                     });
                     result.total_achievement_points += team_score;
                 }
@@ -470,6 +494,9 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
             Some(are_all_tiles_revealed_and_mines_liberated(state))
         }
         ScenarioEndTrigger::DruidNights => None,
+        ScenarioEndTrigger::AllDungeonsConqueredAndMapRevealed => {
+            Some(crate::dungeon_lords::are_all_dungeons_conquered_and_map_revealed(state))
+        }
     }
 }
 
@@ -1117,6 +1144,7 @@ mod tests {
                     owner: conquered.then(|| owner.clone()),
                     is_conquered: conquered,
                     is_burned: false,
+                    is_secret: false,
                     city_color: Some(BasicManaColor::Green),
                     mine_color: None,
                     deep_mine_colors: None,
@@ -1242,6 +1270,7 @@ mod tests {
                         .flatten(),
                     is_conquered: conquered,
                     is_burned: false,
+                    is_secret: false,
                     city_color: Some(BasicManaColor::Green),
                     mine_color: None,
                     deep_mine_colors: None,
@@ -1342,6 +1371,7 @@ mod tests {
                     owner,
                     is_conquered,
                     is_burned: false,
+                    is_secret: false,
                     city_color: None,
                     mine_color: Some(BasicManaColor::Red),
                     deep_mine_colors: None,
@@ -1626,6 +1656,7 @@ mod tests {
                             owner: shields.first().cloned(),
                             is_conquered: true,
                             is_burned: false,
+                            is_secret: false,
                             city_color: None,
                             mine_color: None,
                             deep_mine_colors: None,

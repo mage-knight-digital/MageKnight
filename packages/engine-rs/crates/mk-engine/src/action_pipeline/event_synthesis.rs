@@ -781,6 +781,8 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::ResolveUnitMaintenance { .. } => "ResolveUnitMaintenance".to_string(),
         LegalAction::EndMovement => "EndMovement".to_string(),
         LegalAction::ResolvePursuitMove { .. } => "ResolvePursuitMove".to_string(),
+        LegalAction::UndergroundTravel { .. } => "UndergroundTravel".to_string(),
+        LegalAction::SelectSecretSiteHex { .. } => "SelectSecretSiteHex".to_string(),
         LegalAction::ResolveControlOverOffers { .. } => "ResolveControlOverOffers".to_string(),
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction".to_string(),
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction".to_string(),
@@ -813,6 +815,12 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::ResolveTerrainCostReduction { terrain } => Some(format!("{terrain:?}")),
         LegalAction::ResolvePursuitMove { target } => {
             Some(format!("hex ({}, {})", target.q, target.r))
+        }
+        LegalAction::UndergroundTravel { target, cost } => {
+            Some(format!("hex ({}, {}) cost {cost}", target.q, target.r))
+        }
+        LegalAction::SelectSecretSiteHex { coord } => {
+            Some(format!("hex ({}, {})", coord.q, coord.r))
         }
         LegalAction::ResolveControlOverOffers {
             remove_middle_aa,

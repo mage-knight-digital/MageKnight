@@ -315,6 +315,11 @@ pub(super) fn enumerate_pending(
                 actions.push(LegalAction::ResolvePursuitMove { target });
             }
         }
+        ActivePending::SelectSecretSiteHex(ref pending) => {
+            for &coord in &pending.candidates {
+                actions.push(LegalAction::SelectSecretSiteHex { coord });
+            }
+        }
         ActivePending::ControlOverOffers {
             can_remove_middle_aa,
             can_remove_middle_spell,

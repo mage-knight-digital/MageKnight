@@ -336,6 +336,8 @@ export function PixiHexGrid({
     challengeTargetHexes,
     hexCostReductionTargets,
     pursuitMoveTargets,
+    undergroundTravelTargets,
+    secretSiteHexTargets,
     exploreTargets,
     pathPreview,
     isPathTerminal,
@@ -344,6 +346,8 @@ export function PixiHexGrid({
     rustChallengeActions,
     rustHexCostReductionActions,
     rustPursuitMoveActions,
+    rustUndergroundTravelActions,
+    rustSecretSiteHexActions,
   } = useGameBoardSelectors({
     state,
     hoveredHex,
@@ -393,6 +397,8 @@ export function PixiHexGrid({
     challengeTargetHexes,
     hexCostReductionTargets,
     pursuitMoveTargets,
+    undergroundTravelTargets,
+    secretSiteHexTargets,
     playerPosition: player?.position ?? null,
     sendAction,
     epoch,
@@ -402,6 +408,8 @@ export function PixiHexGrid({
     rustChallengeActions,
     rustHexCostReductionActions,
     rustPursuitMoveActions,
+    rustUndergroundTravelActions,
+    rustSecretSiteHexActions,
     isInteractionBlocked: isOverlayActive || inCombat,
   });
 

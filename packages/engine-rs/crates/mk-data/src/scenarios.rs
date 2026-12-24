@@ -64,6 +64,9 @@ define_scenarios!(
     SCENARIO_ONE_TO_RETURN_EPIC_2P => ("one_to_return_epic_2p", one_to_return_epic_2p),
     SCENARIO_ONE_TO_RETURN_EPIC_3P => ("one_to_return_epic_3p", one_to_return_epic_3p),
     SCENARIO_ONE_TO_RETURN_EPIC_4P => ("one_to_return_epic_4p", one_to_return_epic_4p),
+    SCENARIO_DUNGEON_LORDS_2P => ("dungeon_lords_2p", dungeon_lords_2p),
+    SCENARIO_DUNGEON_LORDS_3P => ("dungeon_lords_3p", dungeon_lords_3p),
+    SCENARIO_DUNGEON_LORDS_4P => ("dungeon_lords_4p", dungeon_lords_4p),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -139,6 +142,10 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -222,6 +229,10 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -297,6 +308,10 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -372,6 +387,10 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -463,6 +482,10 @@ fn build_one_to_return(
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -588,6 +611,10 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -663,6 +690,10 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -738,6 +769,10 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -833,6 +868,10 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -908,6 +947,10 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -984,6 +1027,10 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -1091,6 +1138,10 @@ pub fn solo_conquest() -> ScenarioConfig {
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -1186,6 +1237,10 @@ fn mine_liberation_base(
         mines_require_liberation: true,
         cities_friendly_no_leader: true,
         fixed_city_tiles: vec![TileId::Core8RedCity],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -1314,6 +1369,10 @@ fn full_cooperation_base(
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -1443,6 +1502,10 @@ fn conquer_and_hold_base(
         mines_require_liberation: false,
         cities_friendly_no_leader: false,
         fixed_city_tiles: vec![TileId::Core7WhiteCity],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -1582,6 +1645,10 @@ fn druid_nights_base(
         mines_require_liberation: false,
         cities_friendly_no_leader: true,
         fixed_city_tiles: vec![TileId::Core5GreenCity],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
         volkare_camp_tile: VolkareCampTileMode::Excluded,
         sort_enemies_by_faction: false,
         just_fame_variant: false,
@@ -1668,6 +1735,125 @@ pub fn druid_nights_epic_competitive_2p() -> ScenarioConfig {
 /// Druid Nights — 3-player Epic + Competitive glade-cap variant.
 pub fn druid_nights_epic_competitive_3p() -> ScenarioConfig {
     druid_nights_base(3, 11, 4, MapShape::Wedge, TacticRemovalMode::RemoveOne, true, true)
+}
+
+fn dungeon_lords_scoring() -> ScenarioScoringConfig {
+    let mut overrides = BTreeMap::new();
+    overrides.insert(
+        AchievementCategory::GreatestAdventurer,
+        AchievementCategoryOverride {
+            points_per_item: None,
+            dungeon_tomb_points_per_shield: Some(4),
+            title_name: Some("Greatest Dungeon Crawler".to_string()),
+            title_bonus: Some(5),
+            title_tied_bonus: Some(2),
+        },
+    );
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Competitive,
+            overrides,
+        },
+        modules: vec![],
+    }
+}
+
+fn dungeon_lords_base(
+    player_count: u32,
+    countryside_tile_count: u32,
+    core_tile_count: u32,
+    map_shape: MapShape,
+    starting_tile: TileId,
+) -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count,
+        core_tile_count,
+        city_tile_count: 1,
+        map_shape,
+        day_rounds: 3,
+        night_rounds: 2,
+        total_rounds: 5,
+        day_night_sequence: DayNightSequence::Standard,
+        min_players: player_count,
+        max_players: player_count,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: true,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![],
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: true,
+        default_city_level: 1,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 0,
+        extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: true,
+        fixed_city_tiles: vec![TileId::Core6BlueCity],
+        preserve_site_tiles: Some(SiteType::Dungeon),
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
+        required_core_tiles: vec![TileId::Core1],
+        secret_dungeons_enabled: true,
+        forbid_conquered_dungeon_reentry: true,
+        underground_travel_enabled: true,
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        initial_overlays: Vec::new(),
+        liberation_rules: Vec::new(),
+        initial_faction_leader_levels: BTreeMap::new(),
+        starting_tile: Some(starting_tile),
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
+        tactic_removal_mode: TacticRemovalMode::None,
+        dummy_tactic_order: DummyTacticOrder::None,
+        end_trigger: ScenarioEndTrigger::AllDungeonsConqueredAndMapRevealed,
+        scoring_config: Some(dungeon_lords_scoring()),
+    }
+}
+
+/// Dungeon Lords — 2-player competitive scenario.
+pub fn dungeon_lords_2p() -> ScenarioConfig {
+    dungeon_lords_base(2, 8, 1, MapShape::Wedge, TileId::StartingA)
+}
+
+/// Dungeon Lords — 3-player competitive scenario.
+pub fn dungeon_lords_3p() -> ScenarioConfig {
+    dungeon_lords_base(3, 9, 2, MapShape::Wedge, TileId::StartingA)
+}
+
+/// Dungeon Lords — 4-player competitive scenario.
+pub fn dungeon_lords_4p() -> ScenarioConfig {
+    dungeon_lords_base(4, 11, 3, MapShape::Open4, TileId::StartingB)
 }
 
 #[cfg(test)]
@@ -1898,8 +2084,11 @@ mod tests {
             (SCENARIO_ONE_TO_RETURN_EPIC_2P, "one_to_return_epic_2p", one_to_return_epic_2p),
             (SCENARIO_ONE_TO_RETURN_EPIC_3P, "one_to_return_epic_3p", one_to_return_epic_3p),
             (SCENARIO_ONE_TO_RETURN_EPIC_4P, "one_to_return_epic_4p", one_to_return_epic_4p),
+            (SCENARIO_DUNGEON_LORDS_2P, "dungeon_lords_2p", dungeon_lords_2p),
+            (SCENARIO_DUNGEON_LORDS_3P, "dungeon_lords_3p", dungeon_lords_3p),
+            (SCENARIO_DUNGEON_LORDS_4P, "dungeon_lords_4p", dungeon_lords_4p),
         ];
-        assert_eq!(cases.len(), 38);
+        assert_eq!(cases.len(), 41);
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
             assert_eq!(constant, expected_wire);

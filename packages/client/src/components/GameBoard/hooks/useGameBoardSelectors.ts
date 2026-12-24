@@ -16,6 +16,8 @@ import {
   extractChallengeTargets,
   extractHexCostReductionTargets,
   extractPursuitMoveTargets,
+  extractSecretSiteHexTargets,
+  extractUndergroundTravelTargets,
 } from "../../../rust/legalActionUtils";
 
 interface UseGameBoardSelectorsParams {
@@ -31,6 +33,8 @@ interface UseGameBoardSelectorsReturn {
   challengeTargetHexes: readonly HexCoord[];
   hexCostReductionTargets: readonly HexCoord[];
   pursuitMoveTargets: readonly HexCoord[];
+  undergroundTravelTargets: readonly MoveTarget[];
+  secretSiteHexTargets: readonly HexCoord[];
   exploreTargets: ExploreTarget[];
   pathPreview: HexCoord[];
   isPathTerminal: boolean;
@@ -44,6 +48,10 @@ interface UseGameBoardSelectorsReturn {
   rustHexCostReductionActions: Map<string, LegalAction>;
   /** Maps hex key "q,r" to the LegalAction for that Pursuit tie-break move. */
   rustPursuitMoveActions: Map<string, LegalAction>;
+  /** Maps hex key "q,r" to the LegalAction for that Underground Travel move. */
+  rustUndergroundTravelActions: Map<string, LegalAction>;
+  /** Maps hex key "q,r" to the LegalAction for that Secret Dungeon/Tomb placement. */
+  rustSecretSiteHexActions: Map<string, LegalAction>;
 }
 
 export function useGameBoardSelectors({
@@ -78,6 +86,16 @@ export function useGameBoardSelectors({
     [legalActions]
   );
 
+  const undergroundTravelOptions = useMemo(
+    () => extractUndergroundTravelTargets(legalActions),
+    [legalActions]
+  );
+
+  const secretSiteHexOptions = useMemo(
+    () => extractSecretSiteHexTargets(legalActions),
+    [legalActions]
+  );
+
   // Memoized valid move targets
   const validMoveTargets = useMemo<readonly MoveTarget[]>(() => {
     return moveOptions.map(opt => ({
@@ -105,6 +123,17 @@ export function useGameBoardSelectors({
   const pursuitMoveTargets = useMemo<readonly HexCoord[]>(() => {
     return pursuitMoveOptions.map(opt => opt.target);
   }, [pursuitMoveOptions]);
+
+  const undergroundTravelTargets = useMemo<readonly MoveTarget[]>(() => {
+    return undergroundTravelOptions.map(opt => ({
+      hex: opt.hex,
+      cost: opt.cost,
+    }));
+  }, [undergroundTravelOptions]);
+
+  const secretSiteHexTargets = useMemo<readonly HexCoord[]>(() => {
+    return secretSiteHexOptions.map(opt => opt.coord);
+  }, [secretSiteHexOptions]);
 
   const exploreTargets = useMemo<ExploreTarget[]>(() => {
     return exploreOptions.map(opt => ({
@@ -153,6 +182,22 @@ export function useGameBoardSelectors({
     return map;
   }, [pursuitMoveOptions]);
 
+  const rustUndergroundTravelActions = useMemo(() => {
+    const map = new Map<string, LegalAction>();
+    for (const opt of undergroundTravelOptions) {
+      map.set(hexKey(opt.hex), opt.action);
+    }
+    return map;
+  }, [undergroundTravelOptions]);
+
+  const rustSecretSiteHexActions = useMemo(() => {
+    const map = new Map<string, LegalAction>();
+    for (const opt of secretSiteHexOptions) {
+      map.set(hexKey(opt.coord), opt.action);
+    }
+    return map;
+  }, [secretSiteHexOptions]);
+
   // Path preview computation
   const pathPreview = useMemo<HexCoord[]>(() => {
     if (!hoveredHex || !playerPosition) return [];
@@ -188,6 +233,8 @@ export function useGameBoardSelectors({
     challengeTargetHexes,
     hexCostReductionTargets,
     pursuitMoveTargets,
+    undergroundTravelTargets,
+    secretSiteHexTargets,
     exploreTargets,
     pathPreview,
     isPathTerminal,
@@ -196,5 +243,7 @@ export function useGameBoardSelectors({
     rustChallengeActions,
     rustHexCostReductionActions,
     rustPursuitMoveActions,
+    rustUndergroundTravelActions,
+    rustSecretSiteHexActions,
   };
 }

@@ -914,6 +914,7 @@ fn cooperative_assault_invitee_clears_acquired_this_turn_after_step8_window() {
                 owner: None,
                 is_conquered: false,
                 is_burned: false,
+                is_secret: false,
                 city_color: Some(BasicManaColor::Blue),
                 mine_color: None,
                 deep_mine_colors: None,

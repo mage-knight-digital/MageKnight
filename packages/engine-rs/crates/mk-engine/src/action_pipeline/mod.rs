@@ -12,7 +12,7 @@ use crate::undo::UndoStack;
 
 mod choices;
 mod combat_actions;
-mod combat_end;
+pub(crate) mod combat_end;
 mod conversions;
 mod event_synthesis;
 pub(crate) mod sites;
@@ -244,6 +244,12 @@ fn dispatch_action(
         } => turn_flow::apply_play_card_sideways(state, player_idx, *hand_index, *sideways_as),
         LegalAction::Move { target, .. } => {
             turn_flow::apply_move(state, player_idx, *target, undo_stack)
+        }
+        LegalAction::UndergroundTravel { target, .. } => {
+            crate::dungeon_lords::apply_underground_travel(state, player_idx, *target)
+        }
+        LegalAction::SelectSecretSiteHex { coord } => {
+            crate::dungeon_lords::apply_select_secret_site_hex(state, player_idx, *coord)
         }
         LegalAction::Explore { target_center } => {
             turn_flow::apply_explore(state, player_idx, *target_center)
@@ -725,6 +731,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::CancelCooperativeProposal
         | LegalAction::EndMovement
         | LegalAction::ResolvePursuitMove { .. }
+        | LegalAction::UndergroundTravel { .. }
+        | LegalAction::SelectSecretSiteHex { .. }
         | LegalAction::ResolveVolkareAttack { .. }
         | LegalAction::EndTurn
         | LegalAction::ForfeitTurn

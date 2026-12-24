@@ -110,6 +110,8 @@ This document contains the text from all Site Description Cards in Mage Knight U
 
 **While Conquered:** You can enter a conquered dungeon to fight a random brown enemy token with the same limitations (Night and no Units). If you defeat it, you get no reward (other than the Fame) and you do not mark the space with a Shield token.
 
+> **Dungeon Lords Scenario Override:** When `ScenarioConfig::forbid_conquered_dungeon_reentry` is enabled, conquered Dungeons cannot be re-entered; instead, conquered Dungeons and Tombs form an Underground Travel Network (`cost = 2 + (edges - 1)` over revealed non-Lake/non-Swamp hexes, no surface provocation). Villages revealed on tiles spawn Secret Dungeon Entrances (`Site.is_secret = true`) with a pre-drawn face-down Brown enemy token replaced on failed entry.
+
 ---
 
 ### Tomb
@@ -119,6 +121,8 @@ This document contains the text from all Site Description Cards in Mage Knight U
 **While Unconquered:** You can enter a tomb as your action for the turn. If you do, draw a red Draconum enemy token to fight. **Night rules apply for this combat, and Units cannot be used.** If you defeat the enemy, mark the tomb with a Shield token and gain one Spell and one Artifact as your reward. Whether you defeat the enemy or not, discard it afterwards (next time, a new token will be drawn).
 
 **While Conquered:** You can enter a conquered tomb to fight a random red enemy token with the same limitations (Night and no Units). If you defeat it, you get no reward (other than the Fame) and you do not mark the space with a Shield token.
+
+> **Dungeon Lords Scenario Override:** When `ScenarioConfig::forbid_conquered_dungeon_reentry` is enabled, conquered Tombs cannot be re-entered and connect to the Underground Travel Network with conquered Dungeons. Monasteries revealed on tiles spawn Secret Tombs (`Site.is_secret = true`) with a pre-drawn face-down Red enemy token replaced on failed entry.
 
 ---
 

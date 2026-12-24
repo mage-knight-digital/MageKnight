@@ -396,7 +396,8 @@ pub(crate) fn public_choice_description(
         | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_)
         | ActivePending::PursuitMoveChoice(_)
-        | ActivePending::ControlOverOffers { .. } => None,
+        | ActivePending::ControlOverOffers { .. }
+        | ActivePending::SelectSecretSiteHex(_) => None,
     }
 }
 

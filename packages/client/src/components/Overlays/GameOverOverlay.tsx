@@ -456,9 +456,18 @@ function GameOverScoreboard({
                     </tr>
                   </thead>
                   <tbody>
-                    {ALL_ACHIEVEMENT_CATEGORIES.map((category) => (
+                    {ALL_ACHIEVEMENT_CATEGORIES.map((category) => {
+                      const overrideTitle = rankedEntries
+                        .map(
+                          (entry) =>
+                            entry.score.achievements?.categoryScores.find(
+                              (c) => c.category === category
+                            )?.titleName
+                        )
+                        .find((name): name is string => Boolean(name));
+                      return (
                       <tr key={category}>
-                        <td>{ACHIEVEMENT_LABELS[category]}</td>
+                        <td>{overrideTitle ?? ACHIEVEMENT_LABELS[category]}</td>
                         {rankedEntries.map((entry) => {
                           const catScore = entry.score.achievements?.categoryScores.find(
                             (c) => c.category === category
@@ -491,7 +500,8 @@ function GameOverScoreboard({
                           );
                         })}
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                   <tfoot>
                     <tr className="game-over-table__footer">

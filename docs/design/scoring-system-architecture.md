@@ -102,7 +102,7 @@ Some scenarios modify standard achievement calculations.
 | Scenario | Modification |
 |----------|--------------|
 | Mine Liberation | +4/mine on Countryside, +7/mine on Core, Greatest Liberator title |
-| Dungeon Lords | Dungeons/tombs count as 4 pts (not 2), Greatest Dungeon Crawler title |
+| Dungeon Lords | Implemented: `dungeon_tomb_points_per_shield: Some(4)` on `GreatestAdventurer` (other adventure sites stay `2`), `"Greatest Dungeon Crawler"` title (`+5` sole / `+2` tied) |
 
 ### Pattern 7: Alternative Victory (No Scoring)
 

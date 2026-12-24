@@ -3,4 +3,4 @@
 /**
  * Override scoring parameters for a specific achievement category.
  */
-export type AchievementCategoryOverride = { pointsPerItem?: number, titleName?: string, titleBonus?: number, titleTiedBonus?: number, };
+export type AchievementCategoryOverride = { pointsPerItem?: number, dungeonTombPointsPerShield?: number, titleName?: string, titleBonus?: number, titleTiedBonus?: number, };

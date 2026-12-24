@@ -255,36 +255,56 @@ pub(super) fn apply_enter_site(
             events: vec![],
         });
     } else if mk_data::sites::draws_fresh_enemies(site_type) {
-        // Dungeon/Tomb: always draw fresh enemies
-        let config = mk_data::sites::adventure_site_enemies(site_type)
-            .ok_or_else(|| ApplyError::InternalError("EnterSite: not an adventure site".into()))?;
+        if state.scenario_config.forbid_conquered_dungeon_reentry && site.is_conquered {
+            return Err(ApplyError::InternalError(
+                "EnterSite: conquered dungeon/tomb cannot be re-entered".into(),
+            ));
+        }
 
-        let mut drawn = Vec::new();
-        for _ in 0..config.count {
-            let token = state
-                .enemy_tokens
-                .draw_token(config.color, &mut state.rng)
-                .ok_or_else(|| {
-                    ApplyError::InternalError("EnterSite: no enemy tokens available".into())
+        // Secret Dungeon/Tomb with a pre-drawn face-down token: reveal and fight it
+        // instead of drawing an extra enemy.
+        if site.is_secret && !hex_state.enemies.is_empty() {
+            let hex = state
+                .map
+                .hexes
+                .get_mut(&hex_key)
+                .ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
+            for enemy in &mut hex.enemies {
+                enemy.is_revealed = true;
+            }
+            enemy_tokens = hex.enemies.iter().map(|e| e.token_id.clone()).collect();
+        } else {
+            // Standard Dungeon/Tomb: always draw fresh enemies
+            let config = mk_data::sites::adventure_site_enemies(site_type)
+                .ok_or_else(|| ApplyError::InternalError("EnterSite: not an adventure site".into()))?;
+
+            let mut drawn = Vec::new();
+            for _ in 0..config.count {
+                let token = state
+                    .enemy_tokens
+                    .draw_token(config.color, &mut state.rng)
+                    .ok_or_else(|| {
+                        ApplyError::InternalError("EnterSite: no enemy tokens available".into())
+                    })?;
+                drawn.push(token);
+            }
+
+            // Place drawn tokens onto hex
+            let hex = state.map.hexes.get_mut(&hex_key).ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
+            for token in &drawn {
+                let enemy_id_str = enemy_id_from_token(token);
+                let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
+                    ApplyError::InternalError(format!("EnterSite: unknown enemy {}", enemy_id_str))
                 })?;
-            drawn.push(token);
-        }
+                hex.enemies.push(HexEnemy {
+                    token_id: token.clone(),
+                    color: def.color,
+                    is_revealed: true,
+                });
+            }
 
-        // Place drawn tokens onto hex
-        let hex = state.map.hexes.get_mut(&hex_key).ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
-        for token in &drawn {
-            let enemy_id_str = enemy_id_from_token(token);
-            let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
-                ApplyError::InternalError(format!("EnterSite: unknown enemy {}", enemy_id_str))
-            })?;
-            hex.enemies.push(HexEnemy {
-                token_id: token.clone(),
-                color: def.color,
-                is_revealed: true,
-            });
+            enemy_tokens = drawn;
         }
-
-        enemy_tokens = drawn;
     } else if site_type == SiteType::Mine {
         if !state.scenario_config.mines_require_liberation
             || site.is_conquered

@@ -151,6 +151,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::ResolveUnitMaintenance { .. } => "ResolveUnitMaintenance",
         LegalAction::EndMovement => "EndMovement",
         LegalAction::ResolvePursuitMove { .. } => "ResolvePursuitMove",
+        LegalAction::UndergroundTravel { .. } => "UndergroundTravel",
+        LegalAction::SelectSecretSiteHex { .. } => "SelectSecretSiteHex",
         LegalAction::ResolveControlOverOffers { .. } => "ResolveControlOverOffers",
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction",
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction",
@@ -435,6 +437,8 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::EndMovement,
         LegalAction::ResolvePursuitMove { target: coord },
+        LegalAction::UndergroundTravel { target: coord, cost: 2 },
+        LegalAction::SelectSecretSiteHex { coord },
         LegalAction::ResolveControlOverOffers {
             remove_middle_aa: true,
             remove_middle_spell: false,
@@ -466,7 +470,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 91);
+    assert_eq!(unique_tags.len(), 93);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -1276,6 +1280,7 @@ async fn websocket_contract_fixture() {
                         owner: None,
                         is_conquered: false,
                         is_burned: false,
+                        is_secret: false,
                         city_color: Some(BasicManaColor::Blue),
                         mine_color: None,
                         deep_mine_colors: None,

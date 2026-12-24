@@ -372,8 +372,12 @@ fn has_immediate_blocking_pending(player: &PlayerState) -> bool {
 }
 
 /// Return the index of the first player holding an immediate (non-turn-start)
-/// blocking pending choice during `PlayerTurns`.
+/// blocking pending choice during `PlayerTurns`, or a `SelectSecretSiteHex`
+/// setup placement choice during `TacticsSelection`.
 pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize> {
+    if state.round_phase == RoundPhase::TacticsSelection {
+        return crate::dungeon_lords::secret_site_pending_player_idx(state);
+    }
     if state.round_phase != RoundPhase::PlayerTurns {
         return None;
     }

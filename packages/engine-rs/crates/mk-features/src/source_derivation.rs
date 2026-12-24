@@ -31,6 +31,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
     match action {
         // === Movement & Exploration ===
         LegalAction::Move { .. } => "normal.move",
+        LegalAction::UndergroundTravel { .. } => crate::vocab::SOURCE_NORMAL_UNDERGROUND_TRAVEL,
+        LegalAction::SelectSecretSiteHex { .. } => crate::vocab::SOURCE_SECRET_SITE_HEX_CHOICE,
         LegalAction::Explore { .. } => "normal.explore",
         LegalAction::ChallengeRampaging { .. } => "normal.challenge",
         LegalAction::EndMovement => SOURCE_NORMAL_END_MOVEMENT,
@@ -589,6 +591,8 @@ mod tests {
             LegalAction::ConfirmRampagingChallenge,
             LegalAction::EndMovement,
             LegalAction::ResolvePursuitMove { target: hex },
+            LegalAction::UndergroundTravel { target: hex, cost: 2 },
+            LegalAction::SelectSecretSiteHex { coord: hex },
             LegalAction::ResolveControlOverOffers {
                 remove_middle_aa: false,
                 remove_middle_spell: false,

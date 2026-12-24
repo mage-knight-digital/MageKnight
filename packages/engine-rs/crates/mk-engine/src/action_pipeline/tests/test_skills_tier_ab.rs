@@ -1636,6 +1636,7 @@ fn setup_village_for_bonds(level: u32, influence: u32) -> (GameState, UndoStack)
         owner: None,
         is_conquered: false,
         is_burned: false,
+        is_secret: false,
         city_color: None,
         mine_color: None,
         deep_mine_colors: None,

@@ -456,6 +456,13 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
                 .unwrap_or(pending.enemy_id.as_str())
         )),
         ActivePending::ControlOverOffers { .. } => Cow::Borrowed("Control Over the Offers"),
+        ActivePending::SelectSecretSiteHex(pending) => match pending.secret_site {
+            mk_types::enums::SiteType::Dungeon => {
+                Cow::Borrowed("Choose a hex for the Secret Dungeon Entrance")
+            }
+            mk_types::enums::SiteType::Tomb => Cow::Borrowed("Choose a hex for the Secret Tomb"),
+            _ => Cow::Borrowed("Choose a hex for the secret site"),
+        },
     }
 }
 
@@ -535,6 +542,11 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
             }
             opts
         }
+        ActivePending::SelectSecretSiteHex(pending) => pending
+            .candidates
+            .iter()
+            .map(|c| format!("({}, {})", c.q, c.r))
+            .collect(),
         ActivePending::Training(t) => match t.phase {
             mk_types::pending::BookOfWisdomPhase::SelectCard => player
                 .hand
@@ -887,7 +899,8 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_)
         | ActivePending::PursuitMoveChoice(_)
-        | ActivePending::ControlOverOffers { .. } => None,
+        | ActivePending::ControlOverOffers { .. }
+        | ActivePending::SelectSecretSiteHex(_) => None,
     }
 }
 

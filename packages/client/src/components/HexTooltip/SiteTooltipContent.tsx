@@ -95,12 +95,17 @@ function getSiteInfo({
   });
 
   if (!sharedInfo) {
-    return { name: site.siteType };
+    return { name: site.isSecret ? `Secret ${site.siteType}` : site.siteType };
   }
+
+  const displayInfo =
+    site.isSecret && !sharedInfo.name.startsWith("Secret ")
+      ? { ...sharedInfo, name: `Secret ${sharedInfo.name}` }
+      : sharedInfo;
 
   if (site.siteType === SITE_MONSTER_DEN) {
     return {
-      ...sharedInfo,
+      ...displayInfo,
       reward: (
         <>
           2 <AllBasicCrystals /> (roll)
@@ -111,7 +116,7 @@ function getSiteInfo({
 
   if (site.siteType === SITE_SPAWNING_GROUNDS) {
     return {
-      ...sharedInfo,
+      ...displayInfo,
       reward: (
         <>
           Artifact + 3 <AllBasicCrystals />
@@ -122,7 +127,7 @@ function getSiteInfo({
 
   if (site.siteType === SITE_DEEP_MINE) {
     return {
-      ...sharedInfo,
+      ...displayInfo,
       interaction: (
         <>
           End turn: Gain <AllBasicCrystals />
@@ -131,7 +136,7 @@ function getSiteInfo({
     };
   }
 
-  return sharedInfo;
+  return displayInfo;
 }
 
 export function SiteTooltipContent({
