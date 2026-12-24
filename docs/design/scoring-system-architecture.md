@@ -111,7 +111,7 @@ Some scenarios don't use scoring at all.
 | Scenario | Victory Condition |
 |----------|-------------------|
 | Keeps & Towers | Victory points (keeps=3, towers=2) |
-| Portal Race | First to reach portal wins |
+| One to Return (Portal Race) | Position-based (`ScenarioEndTrigger::PortalReturn`): bypasses `calculate_final_scores()` tie-ranking, sets `final_score_result = None`, and resolves `winning_player_id` strictly from the active (non-eliminated) hero standing on the closed Portal at final Night end (or `None` if vacant / all eliminated). `GameEvent::GameEnded` carries optional `winning_player_id` and reason (`portal_return_victory`, `portal_return_no_winner`, or `all_players_eliminated`). `scoring_config` keeps `BaseScoreMode::None` for metadata consistency. |
 
 ### Pattern 8: Volkare Multipliers
 

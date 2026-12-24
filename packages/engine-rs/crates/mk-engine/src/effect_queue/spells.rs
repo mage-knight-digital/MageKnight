@@ -467,14 +467,17 @@ pub(super) fn apply_mana_meltdown(
     powered: bool,
 ) -> ResolveResult {
     if !powered {
-        // Basic (Mana Meltdown): steal 1 crystal of each color from each opponent
-        if state.players.len() <= 1 {
+        // Basic (Mana Meltdown): steal 1 crystal of each color from each active opponent
+        if crate::end_turn::active_player_count(state) <= 1 {
             return ResolveResult::Skipped;
         }
         let mut gained = Crystals::default();
         // Collect opponent indices (avoid borrowing state.players mutably during iteration)
         let opponent_indices: Vec<usize> = (0..state.players.len())
-            .filter(|&i| i != player_idx)
+            .filter(|&i| {
+                i != player_idx
+                    && !state.players[i].flags.contains(PlayerFlags::ELIMINATED)
+            })
             .collect();
         for &opp_idx in &opponent_indices {
             let opp = &mut state.players[opp_idx];

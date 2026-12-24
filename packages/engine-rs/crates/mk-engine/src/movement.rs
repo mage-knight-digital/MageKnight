@@ -186,7 +186,8 @@ pub enum MoveBlockReason {
     Rampaging,
     /// City entry is blocked by scenario config (cities_can_be_entered == false).
     CityEntryBlocked,
-    /// Owner is currently on this rival-owned Keep/Mage Tower and PvP is not supported yet.
+    /// Owner is currently on this rival-owned Keep/Mage Tower, or another active
+    /// player occupies the closed Portal, and PvP is not supported yet.
     PvPOccupied,
     /// Rival-owned Keep/Mage Tower assault has no garrison tokens left in draw+discard piles.
     NoGarrisonTokens,
@@ -235,7 +236,7 @@ pub enum MoveError {
     Blocked(MoveBlockReason),
     /// Combat entry failed during provocation.
     CombatFailed(CombatError),
-    /// PvP combat not yet supported (owner present at keep).
+    /// PvP combat not yet supported (owner present at keep, or rival on closed Portal).
     PvPNotSupported,
 }
 
@@ -550,10 +551,11 @@ pub fn evaluate_move_entry(
         }
         // Enemy-owned Keep / ownable Mage Tower checks (PvP seam + empty-pile guard).
         if let Some(owner_id) = enemy_site_owner(state, player_idx, site) {
-            let owner_present = state
-                .players
-                .iter()
-                .any(|p| p.id == owner_id && p.position == Some(coord));
+            let owner_present = state.players.iter().any(|p| {
+                !p.flags.contains(PlayerFlags::ELIMINATED)
+                    && p.id == owner_id
+                    && p.position == Some(coord)
+            });
             if owner_present && !can_assault_occupied_site(state) {
                 return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
             }
@@ -565,6 +567,20 @@ pub fn evaluate_move_entry(
                 )
             {
                 return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
+            }
+        }
+        // Closed Portal single-occupancy guard until #444 PvP + Forced Withdrawal lands.
+        if state.portal_closed
+            && site.site_type == SiteType::Portal
+            && !is_multi_hero_space(state, coord)
+        {
+            let rival_present = state.players.iter().enumerate().any(|(idx, p)| {
+                idx != player_idx
+                    && !p.flags.contains(PlayerFlags::ELIMINATED)
+                    && p.position == Some(coord)
+            });
+            if rival_present {
+                return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
             }
         }
     }
@@ -1119,14 +1135,49 @@ pub(crate) fn enter_assault_combat(
     )
 }
 
-/// Whether multiple heroes may share `hex` at the end of a turn (Portal or conquered City).
-pub(crate) fn allows_hero_stacking(hex: &HexState) -> bool {
+/// Whether multiple heroes may share `hex` at the end of a turn (open Portal or conquered City).
+pub(crate) fn allows_hero_stacking(hex: &HexState, portal_closed: bool) -> bool {
     hex.site.as_ref().is_some_and(|s| {
-        s.site_type == SiteType::Portal || (s.site_type == SiteType::City && s.is_conquered)
+        (s.site_type == SiteType::Portal && !portal_closed)
+            || (s.site_type == SiteType::City && s.is_conquered)
     })
 }
 
-/// Whether `player_idx` shares a non-City, non-Portal hex with an ally in a
+/// Whether `coord` allows multiple heroes to occupy it simultaneously
+/// (conquered City, or open Portal before Day 1 ends in One to Return).
+pub fn is_multi_hero_space(state: &GameState, coord: HexCoord) -> bool {
+    state
+        .map
+        .hexes
+        .get(&coord.key())
+        .is_some_and(|hex| allows_hero_stacking(hex, state.portal_closed))
+}
+
+/// Whether `attacker_idx` may initiate PvP combat against an active rival on `target`
+/// (extension hook for `#444`).
+pub fn can_initiate_pvp(state: &GameState, attacker_idx: usize, target: HexCoord) -> bool {
+    if !state.scenario_config.pvp_enabled
+        || state.scenario_end_triggered
+        || state.end_of_round_announced_by.is_some()
+        || is_multi_hero_space(state, target)
+    {
+        return false;
+    }
+    let Some(attacker) = state.players.get(attacker_idx) else {
+        return false;
+    };
+    if attacker.flags.contains(PlayerFlags::ELIMINATED) {
+        return false;
+    }
+    state.players.iter().enumerate().any(|(idx, p)| {
+        idx != attacker_idx
+            && !p.flags.contains(PlayerFlags::ELIMINATED)
+            && p.position == Some(target)
+            && !p.flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    })
+}
+
+/// Whether `player_idx` shares a non-City, non-open-Portal hex with an active ally in a
 /// cooperative scenario and must perform Forced Withdrawal when ending their turn.
 pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: usize) -> bool {
     if !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config) {
@@ -1138,14 +1189,14 @@ pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: u
     let Some(hex) = state.map.hexes.get(&pos.key()) else {
         return false;
     };
-    if allows_hero_stacking(hex) {
+    if allows_hero_stacking(hex, state.portal_closed) {
         return false;
     }
-    state
-        .players
-        .iter()
-        .enumerate()
-        .any(|(idx, p)| idx != player_idx && p.position == Some(pos))
+    state.players.iter().enumerate().any(|(idx, p)| {
+        idx != player_idx
+            && !p.flags.contains(PlayerFlags::ELIMINATED)
+            && p.position == Some(pos)
+    })
 }
 
 /// Apply Forced Withdrawal when ending a turn on an ally-occupied non-City,
@@ -1257,12 +1308,12 @@ pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoor
     if detect_assault(state, player_idx, coord).is_some() {
         return false;
     }
-    if !allows_hero_stacking(hex)
-        && state
-            .players
-            .iter()
-            .enumerate()
-            .any(|(idx, p)| idx != player_idx && p.position == Some(coord))
+    if !allows_hero_stacking(hex, state.portal_closed)
+        && state.players.iter().enumerate().any(|(idx, p)| {
+            idx != player_idx
+                && !p.flags.contains(PlayerFlags::ELIMINATED)
+                && p.position == Some(coord)
+        })
     {
         return false;
     }

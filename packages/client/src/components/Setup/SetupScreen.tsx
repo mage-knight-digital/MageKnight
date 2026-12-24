@@ -58,6 +58,12 @@ import {
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
+  SCENARIO_ONE_TO_RETURN_2P,
+  SCENARIO_ONE_TO_RETURN_3P,
+  SCENARIO_ONE_TO_RETURN_4P,
+  SCENARIO_ONE_TO_RETURN_EPIC_2P,
+  SCENARIO_ONE_TO_RETURN_EPIC_3P,
+  SCENARIO_ONE_TO_RETURN_EPIC_4P,
   SCENARIO_SOLO_CONQUEST,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -90,6 +96,8 @@ const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 const SETUP_SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
 const SETUP_SCENARIO_DRUID_NIGHTS = "druid_nights" as const;
+const SETUP_SCENARIO_ONE_TO_RETURN = "one_to_return" as const;
+const SETUP_SCENARIO_ONE_TO_RETURN_EPIC = "one_to_return_epic" as const;
 const SETUP_SCENARIO_RECON_EXPLORE = "recon_explore" as const;
 const SETUP_SCENARIO_EXPLORATION = "exploration" as const;
 const SETUP_SCENARIO_EXPLORATION_TINY = "exploration_tiny" as const;
@@ -118,6 +126,8 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
+  | typeof SETUP_SCENARIO_ONE_TO_RETURN
+  | typeof SETUP_SCENARIO_ONE_TO_RETURN_EPIC
   | typeof SETUP_SCENARIO_RECON_EXPLORE
   | typeof SETUP_SCENARIO_EXPLORATION
   | typeof SETUP_SCENARIO_EXPLORATION_TINY;
@@ -339,6 +349,44 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "4 to 6",
     tableLength: "60 to 120 minutes",
     objective: "Most Fame",
+  },
+  {
+    key: SETUP_SCENARIO_ONE_TO_RETURN,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: "One to Return",
+    tagline: "Stand on the closed Portal after Round 4",
+    premise:
+      "A cutthroat race back to the starting gate. When Round 1 ends (Day 1 in Standard schedule), the Portal slams shut and eliminates anyone still standing on it. Fight, maneuver, and be the lone hero occupying the Portal when the final round ends — Fame does not count.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_ONE_TO_RETURN_2P },
+      3: { scenarioId: SCENARIO_ONE_TO_RETURN_3P },
+      4: { scenarioId: SCENARIO_ONE_TO_RETURN_4P },
+    },
+    cityLevelInfo: { defaultLevel: 3, defaultLabel: "3" },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 4,
+    tableLength: "60 to 90 minutes",
+    objective: "Hold the Portal at end",
+  },
+  {
+    key: SETUP_SCENARIO_ONE_TO_RETURN_EPIC,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: "One to Return (Epic)",
+    tagline: "Stand on the closed Portal after Round 6",
+    premise:
+      "The full-length battle for the gate. Six rounds across a larger Wedge map with level 4 cities — the Portal still seals at the end of Round 1 (Day 1 in Standard schedule), and only the hero standing on it when the final round ends wins.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_ONE_TO_RETURN_EPIC_2P },
+      3: { scenarioId: SCENARIO_ONE_TO_RETURN_EPIC_3P },
+      4: { scenarioId: SCENARIO_ONE_TO_RETURN_EPIC_4P },
+    },
+    cityLevelInfo: { defaultLevel: 4, defaultLabel: "4" },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "2 to 3 hours",
+    objective: "Hold the Portal at end",
   },
   {
     key: SETUP_SCENARIO_RECON_EXPLORE,

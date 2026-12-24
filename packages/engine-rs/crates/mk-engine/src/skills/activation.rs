@@ -176,7 +176,7 @@ pub(crate) fn is_skill_usable_in_context(
 
     // Motivation cross-player cooldown
     if def.is_motivation {
-        let motivation_used_this_round = state.players.iter().any(|p| {
+        let motivation_used_this_round = crate::end_turn::active_players(state).any(|p| {
             p.skill_cooldowns
                 .used_this_round
                 .iter()

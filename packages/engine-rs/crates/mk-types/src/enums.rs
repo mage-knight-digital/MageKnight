@@ -1003,6 +1003,7 @@ pub enum ScenarioEndTrigger {
     /// Druid Nights: ends after every player takes one extra turn once all complete the final
     /// Night's Incantation, or at the end of the final round.
     DruidNights,
+    PortalReturn,
 }
 
 // =============================================================================

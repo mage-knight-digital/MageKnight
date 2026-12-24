@@ -2181,6 +2181,7 @@ fn build_combat_transposition_key(
         // Constant single-player-combat metadata (explicitly omitted).
         phase: _,
         darkness_fallen: _,
+        portal_closed: _,
         round: _,
         turn_order: _,
         current_player_index: _,

@@ -178,6 +178,7 @@ export function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): Clie
     isInteracting: false,
     reputationBonusAppliedThisTurn: false,
     roundOrderTokenFlipped: false,
+    eliminated: false,
     pending: null,
     ...overrides,
   };

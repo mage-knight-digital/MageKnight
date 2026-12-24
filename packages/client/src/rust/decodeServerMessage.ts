@@ -196,7 +196,7 @@ function isSnapshot(value: unknown): boolean {
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat,
-    dayNightSequence, roundSchedule, darknessFallen, concedeAllowed, ambushVariant,
+    dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
     pendingCooperativeAssault, cooperativeAssault,
   } = value;
   return isId(phase) &&
@@ -216,6 +216,7 @@ function isSnapshot(value: unknown): boolean {
     (dayNightSequence === undefined || isDayNightSequence(dayNightSequence)) &&
     (roundSchedule === undefined || (Array.isArray(roundSchedule) && roundSchedule.every(isTimeOfDay))) &&
     (darknessFallen === undefined || typeof darknessFallen === "boolean") &&
+    (portalClosed === undefined || typeof portalClosed === "boolean") &&
     (concedeAllowed === undefined || typeof concedeAllowed === "boolean") &&
     (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&

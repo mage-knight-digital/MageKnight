@@ -15,3 +15,5 @@
 .player-entry__you { margin-left: 0.5em; font-family: var(--font-ui); font-size: 0.72em; color: var(--text-secondary); }
 .player-entry__standing { font-size: 0.95em; }
 .player-entry__skip { font-size: 0.95em; color: var(--resist-fire); }
+.player-entry--eliminated { opacity: 0.55; }
+.player-entry__eliminated { font-size: 0.95em; color: var(--resist-fire); font-weight: 600; }

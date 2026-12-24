@@ -20,8 +20,12 @@ use mk_data::tactics::{
 };
 use mk_data::units::UNIT_MAGIC_FAMILIARS;
 use mk_types::enums::*;
+use mk_types::events::{
+    GameEvent, GAME_ENDED_REASON_ALL_PLAYERS_ELIMINATED, GAME_ENDED_REASON_GAME_OVER,
+    GAME_ENDED_REASON_PORTAL_RETURN_NO_WINNER, GAME_ENDED_REASON_PORTAL_RETURN_VICTORY,
+};
 pub use mk_types::events::GAME_ENDED_REASON_CONCEDED;
-use mk_types::events::GameEvent;
+use mk_types::hex::HexCoord;
 use mk_types::ids::*;
 use mk_types::modifier::{ModifierEffect, RuleOverride};
 use mk_types::pending::{
@@ -1115,6 +1119,95 @@ fn complete_player_end_turn(
     advance_turn(state, player_idx, is_time_bending)
 }
 
+/// Iterate over players who have not been eliminated.
+pub(crate) fn active_players(state: &GameState) -> impl Iterator<Item = &PlayerState> {
+    state
+        .players
+        .iter()
+        .filter(|p| !p.flags.contains(PlayerFlags::ELIMINATED))
+}
+
+/// Count players who have not been eliminated.
+pub(crate) fn active_player_count(state: &GameState) -> usize {
+    active_players(state).count()
+}
+
+/// Locate the starting Portal coordinate on the map (if placed).
+pub(crate) fn find_portal_coord(map: &MapState) -> Option<HexCoord> {
+    map.hexes
+        .values()
+        .find(|h| h.site.as_ref().is_some_and(|s| s.site_type == SiteType::Portal))
+        .map(|h| h.coord)
+}
+
+/// Canonical `GameEvent::GameEnded::reason` for the current finalized `state`.
+pub(crate) fn game_ended_reason(state: &GameState) -> &'static str {
+    if state.scenario_config.end_trigger == ScenarioEndTrigger::PortalReturn {
+        if active_player_count(state) == 0 {
+            GAME_ENDED_REASON_ALL_PLAYERS_ELIMINATED
+        } else if state.winning_player_id.is_some() {
+            GAME_ENDED_REASON_PORTAL_RETURN_VICTORY
+        } else {
+            GAME_ENDED_REASON_PORTAL_RETURN_NO_WINNER
+        }
+    } else {
+        GAME_ENDED_REASON_GAME_OVER
+    }
+}
+
+/// Close the starting Portal at the end of Day 1 in One to Return and eliminate
+/// every active player still standing on it while preserving `state.players` slots.
+fn close_portal_and_eliminate_occupants(state: &mut GameState) {
+    state.portal_closed = true;
+    let Some(portal_coord) = find_portal_coord(&state.map) else {
+        return;
+    };
+
+    let mut eliminated_ids = Vec::new();
+    for player in &mut state.players {
+        if !player.flags.contains(PlayerFlags::ELIMINATED)
+            && player.position == Some(portal_coord)
+        {
+            player.flags.insert(PlayerFlags::ELIMINATED);
+            player.flags.remove(
+                PlayerFlags::IS_RESTING
+                    | PlayerFlags::IS_INTERACTING
+                    | PlayerFlags::BEFORE_TURN_TACTIC_PENDING
+                    | PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED
+                    | PlayerFlags::TOOK_TURN_IN_ADVANCE
+                    | PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT,
+            );
+            player.position = None;
+            player.selected_tactic = None;
+            player.tactic_state = TacticState::default();
+            player.pending = PendingQueue::new();
+            eliminated_ids.push(player.id.clone());
+        }
+    }
+
+    if !eliminated_ids.is_empty() {
+        state.turn_order.retain(|id| !eliminated_ids.contains(id));
+        state
+            .players_with_final_turn
+            .retain(|id| !eliminated_ids.contains(id));
+        state
+            .tactics_selection_order
+            .retain(|id| !eliminated_ids.contains(id));
+        if state
+            .current_tactic_selector
+            .as_ref()
+            .is_some_and(|id| eliminated_ids.contains(id))
+        {
+            state.current_tactic_selector = None;
+        }
+        if state.turn_order.is_empty()
+            || (state.current_player_index as usize) >= state.turn_order.len()
+        {
+            state.current_player_index = 0;
+        }
+    }
+}
+
 /// Auto-execute any consecutive non-player turns (dummy player or moving Volkare)
 /// starting at `*next_turn_idx`.
 /// A resumed attack completes the current Volkare slot without repeating its Deed.
@@ -1142,7 +1235,7 @@ pub(crate) fn advance_past_non_player_turns(
                         state.end_of_round_announced_by =
                             Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
                         state.players_with_final_turn =
-                            state.players.iter().map(|p| p.id.clone()).collect();
+                            active_players(state).map(|p| p.id.clone()).collect();
                     }
                 }
             }
@@ -1198,7 +1291,8 @@ fn finish_round(state: &mut GameState) -> EndTurnResult {
         && !crate::action_pipeline::eligible_removable_tactics(state).is_empty()
     {
         state.round_phase = RoundPhase::TacticRemoval;
-        state.current_tactic_selector = state.players.first().map(|p| p.id.clone());
+        let next_selector = active_players(state).next().map(|p| p.id.clone());
+        state.current_tactic_selector = next_selector;
         return EndTurnResult::AwaitingTacticRemoval;
     }
 
@@ -1395,7 +1489,7 @@ fn advance_from_turn_slot(
                         return EndTurnResult::GameEnded;
                     }
                     if state.end_of_round_announced_by.is_some()
-                        && state.players.len() > 1
+                        && active_player_count(state) > 1
                         && state.players_with_final_turn.is_empty()
                     {
                         return finish_round(state);
@@ -1482,11 +1576,9 @@ fn check_round_end_for_participants(
                 {
                     let announcer_id = player.id.clone();
                     state.end_of_round_announced_by = Some(announcer_id.clone());
-                    // In multiplayer: other players get their final turns.
-                    if state.players.len() > 1 {
-                        state.players_with_final_turn = state
-                            .players
-                            .iter()
+                    // In multiplayer: other active players get their final turns.
+                    if active_player_count(state) > 1 {
+                        state.players_with_final_turn = active_players(state)
                             .filter(|p| p.id != announcer_id)
                             .map(|p| p.id.clone())
                             .collect();
@@ -1499,8 +1591,8 @@ fn check_round_end_for_participants(
 
     // If announced, check if all final turns are done
     if state.end_of_round_announced_by.is_some() {
-        // In solo mode, the round ends immediately after announcement
-        if state.players.len() == 1 {
+        // With a single active player, the round ends immediately after announcement.
+        if active_player_count(state) == 1 {
             return true;
         }
         // Only remove current_player_idx when EoR was already announced before this
@@ -1529,6 +1621,26 @@ fn finalize_game_end(state: &mut GameState) {
     state.game_ended = true;
     state.phase = GamePhase::End;
     state.final_turns_remaining = Some(0);
+
+    // One to Return resolves victory strictly by closed-Portal occupancy (no Fame/tie ranking).
+    if state.scenario_config.end_trigger == ScenarioEndTrigger::PortalReturn {
+        let occupant_ids: Vec<PlayerId> = match find_portal_coord(&state.map) {
+            Some(coord) => active_players(state)
+                .filter(|p| p.position == Some(coord))
+                .map(|p| p.id.clone())
+                .collect(),
+            None => Vec::new(),
+        };
+        debug_assert!(
+            occupant_ids.len() <= 1,
+            "at most one active player may occupy the closed portal, found {}",
+            occupant_ids.len()
+        );
+        state.winning_player_id = (occupant_ids.len() == 1).then(|| occupant_ids[0].clone());
+        state.final_score_result = None;
+        crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
+        return;
+    }
 
     // Calculate full scoring result
     let result = crate::scoring::calculate_final_scores(state);
@@ -1651,6 +1763,7 @@ pub fn concede_game(
 
     Ok(vec![GameEvent::GameEnded {
         reason: GAME_ENDED_REASON_CONCEDED.to_string(),
+        winning_player_id: state.winning_player_id.clone(),
     }])
 }
 
@@ -1764,6 +1877,20 @@ pub(crate) fn end_round_with_offer_choices(
     if reached_round_limit || should_end_from_final_turns {
         finalize_game_end(state);
         return None;
+    }
+
+    // One to Return: close the Portal at the end of Round 1 (Day 1 in Standard;
+    // also closes under AllNight/Custom DayNightSequence overrides so the Portal
+    // cannot remain open through finalization).
+    if state.scenario_config.end_trigger == ScenarioEndTrigger::PortalReturn
+        && !state.portal_closed
+        && state.round == 1
+    {
+        close_portal_and_eliminate_occupants(state);
+        if active_player_count(state) == 0 {
+            finalize_game_end(state);
+            return None;
+        }
     }
 
     // 0. Capture used tactics + per-player tactic turn order (for Gap 4: selection ordering)
@@ -1902,9 +2029,14 @@ pub(crate) fn end_round_with_offer_choices(
         }
     }
 
-    // 5. Player round reset (reshuffle + draw)
+    // 5. Player round reset (reshuffle + draw) — skip eliminated players
     for player_idx in 0..state.players.len() {
-        reset_player_round(state, player_idx);
+        if !state.players[player_idx]
+            .flags
+            .contains(PlayerFlags::ELIMINATED)
+        {
+            reset_player_round(state, player_idx);
+        }
     }
 
     // 5a. Dummy player reset for new round
@@ -7708,12 +7840,15 @@ mod tests {
         assert!(client_p0.concede_allowed);
 
         // Give conceding player higher fame so even a leading conceder loses.
+        const CONCEDE_WINNER_ID: &str = "player_1";
         state.players[0].fame = 10;
         let events = concede_game(&mut state, &mut undo, 0).expect("concede should succeed");
         assert_eq!(events.len(), 1);
         assert!(matches!(
             &events[0],
-            GameEvent::GameEnded { reason } if reason == GAME_ENDED_REASON_CONCEDED
+            GameEvent::GameEnded { reason, winning_player_id }
+                if reason == GAME_ENDED_REASON_CONCEDED
+                    && winning_player_id.as_ref() == Some(&PlayerId::from(CONCEDE_WINNER_ID))
         ));
         assert!(state.game_ended);
         assert_eq!(state.phase, GamePhase::End);
@@ -7749,10 +7884,13 @@ mod tests {
         assert_eq!(state.players[0].fame, 0);
         assert_eq!(state.players[1].fame, 0);
 
+        const CONCEDE_WINNER_ID: &str = "player_1";
         let events = concede_game(&mut state, &mut undo, 0).expect("0-0 concede succeeds");
         assert!(matches!(
             events.as_slice(),
-            [GameEvent::GameEnded { reason }] if reason == GAME_ENDED_REASON_CONCEDED
+            [GameEvent::GameEnded { reason, winning_player_id }]
+                if reason == GAME_ENDED_REASON_CONCEDED
+                    && winning_player_id.as_ref() == Some(&PlayerId::from(CONCEDE_WINNER_ID))
         ));
         assert_eq!(state.winning_player_id, Some(PlayerId::from("player_1")));
         let score = state.final_score_result.as_ref().unwrap();

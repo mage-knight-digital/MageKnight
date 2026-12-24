@@ -95,4 +95,4 @@ effect_description?: string, } | { "type": "interactiveSkillReturned", player_id
 /**
  * Human-readable detail about the action (e.g. terrain type, hex coord, color).
  */
-detail?: string, } | { "type": "undone", player_id: PlayerId, } | { "type": "gameEnded", reason: string, };
+detail?: string, } | { "type": "undone", player_id: PlayerId, } | { "type": "playerEliminated", player_id: PlayerId, reason: string, } | { "type": "gameEnded", reason: string, winning_player_id?: PlayerId, };

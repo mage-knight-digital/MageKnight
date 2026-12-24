@@ -38,6 +38,8 @@ export interface SiteTooltipContentProps {
   players?: readonly Pick<ClientPlayer, "id" | "hero">[];
   /** True in Conquer and Hold scenarios */
   isConquerAndHold?: boolean;
+  /** True once the starting Portal has closed (One to Return) */
+  portalClosed?: boolean;
 }
 
 interface SiteInfo {
@@ -64,9 +66,16 @@ interface GetSiteInfoOptions {
   timeOfDay?: TimeOfDay;
   enemies?: readonly ClientHexEnemy[];
   isConquerAndHold?: boolean;
+  portalClosed?: boolean;
 }
 
-function getSiteInfo({ site, timeOfDay, enemies, isConquerAndHold }: GetSiteInfoOptions): SiteInfo {
+function getSiteInfo({
+  site,
+  timeOfDay,
+  enemies,
+  isConquerAndHold,
+  portalClosed,
+}: GetSiteInfoOptions): SiteInfo {
   const hasUnrevealedEnemies = enemies?.some((e) => !e.isRevealed) ?? false;
   const hasEnemies = (enemies?.length ?? 0) > 0;
 
@@ -82,6 +91,7 @@ function getSiteInfo({ site, timeOfDay, enemies, isConquerAndHold }: GetSiteInfo
     cityColor: site.cityColor ?? undefined,
     cityLevel: site.cityLevel ?? undefined,
     isConquerAndHold,
+    portalClosed,
   });
 
   if (!sharedInfo) {
@@ -133,8 +143,9 @@ export function SiteTooltipContent({
   shieldTokens,
   players,
   isConquerAndHold,
+  portalClosed,
 }: SiteTooltipContentProps) {
-  const info = getSiteInfo({ site, timeOfDay, enemies, isConquerAndHold });
+  const info = getSiteInfo({ site, timeOfDay, enemies, isConquerAndHold, portalClosed });
   const status = getSiteStatus(site);
   const fightIndex = startIndex + 2;
   const rewardIndex = fightIndex + (info.fight ? 1 : 0);

@@ -414,10 +414,30 @@ export function narrateRustEvent(
       );
     }
 
-    case "gameEnded": {
+    case "playerEliminated": {
+      const name = pid ? heroName(players, pid) : "A hero";
       const reason = event["reason"] as string | undefined;
       return msg(
-        reason ? `The game ended: ${formatEntityName(reason)}` : "The game ended",
+        reason
+          ? `${name} was eliminated (${formatEntityName(reason)})`
+          : `${name} was eliminated`,
+        EVENT_CATEGORY.LIFECYCLE,
+        pid,
+      );
+    }
+
+    case "gameEnded": {
+      const reason = event["reason"] as string | undefined;
+      const winningPlayerId = field(event, "winning_player_id", "winningPlayerId") as
+        | string
+        | undefined;
+      const winnerSuffix = winningPlayerId
+        ? ` — ${heroName(players, winningPlayerId)} wins`
+        : "";
+      return msg(
+        reason
+          ? `The game ended: ${formatEntityName(reason)}${winnerSuffix}`
+          : `The game ended${winnerSuffix}`,
         EVENT_CATEGORY.LIFECYCLE,
       );
     }

@@ -74,6 +74,9 @@ pub struct ClientGameState {
     /// True once "Darkness is Coming" has triggered permanent Night for the rest of the game.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub darkness_fallen: bool,
+    /// True once the starting Portal has closed at the end of Day 1 (One to Return).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub portal_closed: bool,
     pub dummy_player: Option<ClientDummyPlayer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -228,6 +231,8 @@ pub struct ClientPlayer {
     pub reputation_bonus_applied_this_turn: bool,
     #[serde(default)]
     pub round_order_token_flipped: bool,
+    #[serde(default)]
+    pub eliminated: bool,
 
     // Pending state description (for UI display)
     pub pending: Option<ClientPendingInfo>,

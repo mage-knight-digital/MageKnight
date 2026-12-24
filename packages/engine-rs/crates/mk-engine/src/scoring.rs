@@ -460,7 +460,7 @@ pub(crate) fn are_all_tiles_revealed_and_mines_liberated(state: &GameState) -> b
 /// `None` for scenarios that only end on the round limit (no pass/fail objective).
 fn scenario_objective_completed(state: &GameState) -> Option<bool> {
     match state.scenario_config.end_trigger {
-        ScenarioEndTrigger::RoundLimit => None,
+        ScenarioEndTrigger::RoundLimit | ScenarioEndTrigger::PortalReturn => None,
         ScenarioEndTrigger::CityRevealed => Some(state.scenario_end_triggered),
         ScenarioEndTrigger::CityConquered => {
             let total = state.scenario_config.city_tile_count;

@@ -106,6 +106,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
                 .collect()
         }),
         darkness_fallen: state.darkness_fallen,
+        portal_closed: state.portal_closed,
         dummy_player: state.dummy_player.as_ref().map(|d| to_client_dummy(d, &state.dummy_player_tactic)),
         volkare: state.volkare.as_ref().map(to_client_volkare),
         faction_leaders: state.faction_leaders.values().map(to_client_faction_leader).collect(),
@@ -314,6 +315,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
         round_order_token_flipped: player
             .flags
             .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
+        eliminated: player.flags.contains(PlayerFlags::ELIMINATED),
 
         pending: player
             .pending

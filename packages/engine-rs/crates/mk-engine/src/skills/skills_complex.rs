@@ -1238,15 +1238,21 @@ pub(crate) fn execute_regenerate(
 }
 
 
-/// Check if a player has strictly the lowest fame among all players.
-/// In solo (1 player): always false.
+/// Check if a player has strictly the lowest fame among all active (non-eliminated) players.
+/// With 1 or fewer active players: always false.
 pub(crate) fn has_strictly_lowest_fame(state: &GameState, player_idx: usize) -> bool {
-    if state.players.len() <= 1 {
+    if crate::end_turn::active_player_count(state) <= 1 {
+        return false;
+    }
+    if state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::ELIMINATED)
+    {
         return false;
     }
     let my_fame = state.players[player_idx].fame;
     state.players.iter().enumerate().all(|(i, p)| {
-        i == player_idx || p.fame > my_fame
+        i == player_idx || p.flags.contains(PlayerFlags::ELIMINATED) || p.fame > my_fame
     })
 }
 

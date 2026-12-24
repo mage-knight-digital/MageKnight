@@ -2841,4 +2841,27 @@ mod tests {
 
         assert!(saw_nonzero, "expected non-zero initial tile rotation in online room");
     }
+
+    #[test]
+    fn validates_all_one_to_return_scenarios_for_exact_player_counts() {
+        let cases = [
+            (2, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_2P),
+            (3, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_3P),
+            (4, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_4P),
+            (2, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_EPIC_2P),
+            (3, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_EPIC_3P),
+            (4, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_EPIC_4P),
+        ];
+        for (player_count, scenario_id) in cases {
+            let cfg = validate_multiplayer_scenario(player_count, scenario_id)
+                .expect("matching player count should validate");
+            assert_eq!(
+                cfg.end_trigger,
+                mk_types::enums::ScenarioEndTrigger::PortalReturn
+            );
+            assert!(cfg.pvp_enabled);
+        }
+        assert!(validate_multiplayer_scenario(3, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_2P).is_err());
+        assert!(validate_multiplayer_scenario(2, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_EPIC_4P).is_err());
+    }
 }

@@ -95,6 +95,8 @@ export interface HexTooltipProps {
   players?: readonly Pick<ClientPlayer, "id" | "hero">[];
   /** True in Conquer and Hold scenarios */
   isConquerAndHold?: boolean;
+  /** True once the starting Portal has closed (One to Return) */
+  portalClosed?: boolean;
   /** True when Shades of Tezla Ambush Variant is active */
   ambushVariant?: boolean;
   /** Show site information (default true) */
@@ -116,6 +118,7 @@ export function HexTooltip({
   timeOfDay,
   players,
   isConquerAndHold,
+  portalClosed,
   ambushVariant,
   showSite = true,
   showEnemies = true,
@@ -166,6 +169,7 @@ export function HexTooltip({
             shieldTokens={hex.shieldTokens}
             players={players}
             isConquerAndHold={isConquerAndHold}
+            portalClosed={portalClosed}
           />
         )}
         {hasEnemies && hex.enemies && hex.enemies.length > 0 && (

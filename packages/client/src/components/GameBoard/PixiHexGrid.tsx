@@ -655,6 +655,7 @@ export function PixiHexGrid({
         timeOfDay={state?.timeOfDay}
         players={state?.players}
         isConquerAndHold={isConquerAndHoldScenario(state?.scenarioId)}
+        portalClosed={state?.portalClosed}
         ambushVariant={state?.ambushVariant}
         onMouseEnter={handleTooltipMouseEnter}
         onMouseLeave={handleTooltipMouseLeave}

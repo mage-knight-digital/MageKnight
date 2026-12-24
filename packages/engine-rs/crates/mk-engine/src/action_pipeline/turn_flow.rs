@@ -387,10 +387,10 @@ pub(crate) fn end_turn_result_to_apply(
                 });
             }
             // After round end, a new round starts for the active player (current_tactic_selector
-            // during TacticsSelection, falling back to the first player).
+            // during TacticsSelection, falling back to the first active player).
             if let Some(player_id) = crate::legal_actions::active_player_id(state)
                 .cloned()
-                .or_else(|| state.players.first().map(|p| p.id.clone()))
+                .or_else(|| end_turn::active_players(state).next().map(|p| p.id.clone()))
             {
                 events.push(GameEvent::TurnStarted {
                     player_id,
@@ -453,10 +453,8 @@ pub(super) fn apply_announce_end_of_round(
     let player_id = state.players[player_idx].id.clone();
     state.end_of_round_announced_by = Some(player_id.clone());
 
-    // All OTHER players get one final turn
-    state.players_with_final_turn = state
-        .players
-        .iter()
+    // All OTHER active players get one final turn
+    state.players_with_final_turn = end_turn::active_players(state)
         .filter(|p| p.id != player_id)
         .map(|p| p.id.clone())
         .collect();

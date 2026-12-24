@@ -91,6 +91,7 @@ bitflags! {
         /// Druid Nights: player ended movement (e.g. by marking a Magical Glade), blocking
         /// further Move/Explore/ChallengeRampaging this turn while keeping Actions legal.
         const MOVEMENT_ENDED_THIS_TURN          = 1 << 25;
+        const ELIMINATED                        = 1 << 26;
     }
 }
 
@@ -1730,6 +1731,9 @@ pub struct GameState {
     /// True once "Darkness is Coming" has triggered permanent Night for the rest of the game.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub darkness_fallen: bool,
+    /// True once the starting Portal has closed at the end of Day 1 (One to Return).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub portal_closed: bool,
     pub round: u32,
     pub turn_order: Vec<PlayerId>,
     pub current_player_index: u32,

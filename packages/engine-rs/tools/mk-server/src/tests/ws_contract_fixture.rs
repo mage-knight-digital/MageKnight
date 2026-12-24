@@ -523,6 +523,7 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::SubsetSelectionConfirmed { .. } => "subsetSelectionConfirmed",
         GameEvent::ActionTaken { .. } => "actionTaken",
         GameEvent::Undone { .. } => "undone",
+        GameEvent::PlayerEliminated { .. } => "playerEliminated",
         GameEvent::GameEnded { .. } => "gameEnded",
     }
 }
@@ -822,14 +823,21 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             action_type: SAMPLE_ACTION_TYPE.to_string(),
             detail: Some(SAMPLE_DESCRIPTION.to_string()),
         },
-        GameEvent::Undone { player_id },
+        GameEvent::Undone {
+            player_id: player_id.clone(),
+        },
+        GameEvent::PlayerEliminated {
+            player_id: player_id.clone(),
+            reason: mk_types::events::PLAYER_ELIMINATED_REASON_PORTAL_CLOSED_DAY_1.to_string(),
+        },
         GameEvent::GameEnded {
             reason: SAMPLE_REASON.to_string(),
+            winning_player_id: Some(player_id),
         },
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 44);
+    assert_eq!(unique_tags.len(), 45);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();

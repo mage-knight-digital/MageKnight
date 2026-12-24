@@ -81,7 +81,7 @@ pub(super) fn enumerate_turn_options(
     // AnnounceEndOfRound — multiplayer only, once per round, during normal turn, deck must be empty.
     if !is_resting
         && !player.pending.has_active()
-        && state.players.len() > 1
+        && crate::end_turn::active_player_count(state) > 1
         && state.end_of_round_announced_by.is_none()
         && state.combat.is_none()
         && state.pending_cooperative_assault_end_turn.is_none()
