@@ -50,12 +50,12 @@
     "mage-dev": "bun packages/mage-dev/dist/cli.js"
   },
   "devDependencies": {
-    "@playwright/test": "1.58.2",
-    "@types/node": "22.15.3",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
     "bun-plugin-isolated-decl": "^0.2.9",
     "bunup": "^0.16.32",
-    "oxlint": "^1.97.0",
-    "typescript": "^7.0.2"
+    "oxlint": "^1.98.0",
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "picomatch": "^4.0.7"

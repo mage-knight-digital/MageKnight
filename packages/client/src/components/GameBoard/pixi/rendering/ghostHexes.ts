@@ -52,7 +52,6 @@ class ExploreHoverEffect {
   private center: { x: number; y: number };
   private tickerCallback: ((ticker: Ticker) => void) | null = null;
   private ticker: Ticker | null = null;
-  private container: Container | null = null;
   private time = 0; // For subtle pulsing
 
   constructor(center: { x: number; y: number }) {
@@ -66,7 +65,6 @@ class ExploreHoverEffect {
   }
 
   ensureAttached(container: Container): void {
-    this.container = container;
     if (this.graphics.parent !== container) {
       container.addChild(this.graphics);
     }

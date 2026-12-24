@@ -15,15 +15,15 @@
     "@fontsource/spectral": "^5.3.1",
     "@mage-knight/shared": "workspace:*",
     "@pixi/layout": "^3.2.1",
-    "pixi.js": "^8.23.0",
+    "pixi.js": "^8.24.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "happy-dom": "^21.0.4",
-    "typescript": "~7.0.2"
+    "typescript": "~7.1.2"
   }
 }
