@@ -63,7 +63,7 @@ If tests fail after rebase, fix the integration issues before proceeding.
 
 ### 3.5 Local CodeRabbit Review
 
-Follow "Pre-PR CodeRabbit Review" in CLAUDE.md before creating the PR.
+Follow "Pre-PR CodeRabbit Review" in `AGENTS.md` before creating the PR.
 
 ### 4. Update Issue - Check AC Boxes
 
