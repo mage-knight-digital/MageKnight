@@ -1878,11 +1878,12 @@ pub(crate) fn end_round_with_offer_choices(
         return None;
     }
 
-    // One to Return: closing the Portal at the end of Day 1 eliminates occupants.
+    // One to Return: close the Portal at the end of Round 1 (Day 1 in Standard;
+    // also closes under AllNight/Custom DayNightSequence overrides so the Portal
+    // cannot remain open through finalization).
     if state.scenario_config.end_trigger == ScenarioEndTrigger::PortalReturn
         && !state.portal_closed
         && state.round == 1
-        && state.time_of_day == TimeOfDay::Day
     {
         close_portal_and_eliminate_occupants(state);
         if active_player_count(state) == 0 {

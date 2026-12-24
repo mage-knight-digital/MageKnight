@@ -489,3 +489,27 @@ fn multiplayer_effects_and_eor_announcement_ignore_eliminated_player() {
     state.players[1].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
     assert!(end_turn(&mut state, 1).is_ok());
 }
+
+#[test]
+fn round_1_end_closes_portal_even_under_all_night_override() {
+    let mut state = setup_otr(
+        16,
+        SCENARIO_ONE_TO_RETURN_2P,
+        &[Hero::Arythea, Hero::Tovak],
+    );
+    state.scenario_config.day_night_sequence = DayNightSequence::AllNight;
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].position = Some(PORTAL);
+    state.players[1].position = Some(OFF_PORTAL);
+
+    let events = end_round_via_pipeline(&mut state);
+    assert!(state.portal_closed, "Portal must close at end of Round 1 even under AllNight");
+    assert!(state.players[0].flags.contains(PlayerFlags::ELIMINATED));
+    assert!(!state.players[1].flags.contains(PlayerFlags::ELIMINATED));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        GameEvent::PlayerEliminated { player_id, reason }
+            if *player_id == state.players[0].id
+                && reason == PLAYER_ELIMINATED_REASON_PORTAL_CLOSED_DAY_1
+    )));
+}
