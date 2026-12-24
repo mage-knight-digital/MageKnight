@@ -11,7 +11,10 @@ use mk_types::pending::{ActivePending, PendingSecretSiteChoice, PendingSecretSit
 use mk_types::state::{GameState, HexEnemy, PlayerFlags, Site};
 
 use crate::action_pipeline::{ApplyError, ApplyResult};
-use crate::movement::{get_terrain_cost, rotated_world_coord};
+use crate::movement::{
+    get_terrain_cost, reveal_garrison_at_adjacent_sites, rotated_world_coord,
+};
+use crate::undo::UndoStack;
 
 /// Secret site type and enemy color triggered by a Village or Monastery.
 pub(crate) fn secret_site_for_trigger(source_site: SiteType) -> Option<SiteType> {
@@ -71,6 +74,8 @@ pub(crate) fn eligible_secret_site_neighbors(
             continue;
         };
         if hex.site.is_some()
+            || !hex.rampaging_enemies.is_empty()
+            || !hex.enemies.is_empty()
             || hex.terrain == Terrain::Swamp
             || get_terrain_cost(hex.terrain, TimeOfDay::Day).is_none()
         {
@@ -297,6 +302,7 @@ pub(crate) fn apply_underground_travel(
     state: &mut GameState,
     player_idx: usize,
     target: HexCoord,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player = &state.players[player_idx];
     let origin = player
@@ -328,6 +334,10 @@ pub(crate) fn apply_underground_travel(
     player.move_points -= cost;
     player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
     player.units_recruited_this_interaction.clear();
+
+    if reveal_garrison_at_adjacent_sites(state, player_idx, origin, target) {
+        undo_stack.set_checkpoint();
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,

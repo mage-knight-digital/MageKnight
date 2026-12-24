@@ -151,6 +151,20 @@ fn setup_initial_monastery_draws_aa_and_secret_sites_block_tactics() {
     );
     assert_eq!(state.decks.advanced_action_deck.len(), aa_deck_before - 2);
 
+    // Countryside5 places Monastery at NE adjacent to Orc Marauder at E — the rampaging hex
+    // must be excluded so secret-site defenders never mix with rampaging enemies.
+    let pending_choice = match state.players[0].pending.active.as_ref().unwrap() {
+        ActivePending::SelectSecretSiteHex(c) => c,
+        other => panic!("expected SelectSecretSiteHex pending, got {other:?}"),
+    };
+    for cand in &pending_choice.candidates {
+        let h = state.map.hexes.get(&cand.key()).unwrap();
+        assert!(
+            h.rampaging_enemies.is_empty() && h.enemies.is_empty(),
+            "rampaging hex {cand:?} must not be eligible for secret site placement"
+        );
+    }
+
     // Before resolving secret sites, TacticsSelection is blocked by SelectSecretSiteHex for player 0.
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
     assert_eq!(interactive_player_id(&state), Some(&PlayerId::from("player_0")));
@@ -500,6 +514,36 @@ fn underground_travel_bfs_cost_impassable_barriers_and_no_provocation() {
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
     assert_eq!(state.players[0].position, Some(d1));
     assert_eq!(state.players[0].move_points, 5);
+
+    // Arriving adjacent to a face-down Keep garrison during daytime reveals it and checkpoints undo.
+    let keep_hex = t2.neighbor(HexDirection::E);
+    set_hex(&mut state, keep_hex, Terrain::Hills, Some(make_site(SiteType::Keep, false, false)));
+    state.map.hexes.get_mut(&keep_hex.key()).unwrap().enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(mk_data::enemy_piles::format_enemy_token_id(
+            mk_data::enemies::ENEMY_GUARDSMEN,
+            1,
+        )),
+        color: EnemyColor::Gray,
+        is_revealed: false,
+    });
+    state.time_of_day = TimeOfDay::Day;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UndergroundTravel { target: t2, cost: 3 },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        state.map.hexes.get(&keep_hex.key()).unwrap().enemies[0].is_revealed,
+        "Underground Travel arriving next to a Keep during daytime must reveal its garrison"
+    );
+    assert!(
+        !undo.can_undo(),
+        "revealing a Keep garrison on Underground Travel must set an undo checkpoint"
+    );
 }
 
 #[test]

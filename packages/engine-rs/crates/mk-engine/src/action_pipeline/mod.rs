@@ -246,7 +246,7 @@ fn dispatch_action(
             turn_flow::apply_move(state, player_idx, *target, undo_stack)
         }
         LegalAction::UndergroundTravel { target, .. } => {
-            crate::dungeon_lords::apply_underground_travel(state, player_idx, *target)
+            crate::dungeon_lords::apply_underground_travel(state, player_idx, *target, undo_stack)
         }
         LegalAction::SelectSecretSiteHex { coord } => {
             crate::dungeon_lords::apply_select_secret_site_hex(state, player_idx, *coord)
