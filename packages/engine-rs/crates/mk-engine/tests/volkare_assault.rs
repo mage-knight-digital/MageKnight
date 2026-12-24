@@ -14,13 +14,15 @@
 
 use mk_data::{
     cards::{
-        CARD_MARCH, CARD_MIST_FORM, CARD_MOUNTAIN_LORE, CARD_SPACE_BENDING, CARD_TRANQUILITY,
-        CARD_UNDERGROUND_TRAVEL, CARD_WOUND,
+        CARD_BANNER_OF_PROTECTION, CARD_MARCH, CARD_MIST_FORM, CARD_MOUNTAIN_LORE,
+        CARD_SPACE_BENDING, CARD_TRANQUILITY, CARD_UNDERGROUND_TRAVEL, CARD_WOUND,
     },
     enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_PROWLERS},
     enemy_piles::format_enemy_token_id,
-    scenarios::{solo_conquest, SCENARIO_SOLO_CONQUEST},
-    skills::SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    scenarios::{
+        full_cooperation_2p, solo_conquest, SCENARIO_FULL_COOPERATION_2P, SCENARIO_SOLO_CONQUEST,
+    },
+    skills::{SKILL_GOLDYX_FLIGHT, SKILL_WOLFHAWK_KNOW_YOUR_PREY},
     units::UNIT_HEROES,
 };
 use mk_engine::{
@@ -28,7 +30,7 @@ use mk_engine::{
     client_state::to_client_state,
     legal_actions::enumerate_legal_actions_with_undo,
     movement::{is_safe_space, place_overlay_tile},
-    setup::{create_solo_game_with_scenario, create_two_player_game},
+    setup::{create_multiplayer_game, create_solo_game_with_scenario, create_two_player_game},
     undo::UndoStack,
     volkare::spawn_volkare,
 };
@@ -1064,6 +1066,11 @@ fn volkare_defeated_removes_figure_and_keeps_player_on_space() {
     assert_eq!(state.players[0].position, Some(target));
     assert!(state.completed_combat.as_ref().unwrap().victory);
     assert!(is_safe_space(&state, 0, target));
+
+    // Ending turn on Volkare's safe space keeps the player there with 0 Forced Withdrawal wounds.
+    apply(&mut state, &mut undo, LegalAction::EndTurn);
+    assert_eq!(state.players[0].position, Some(target));
+    assert_eq!(count_all_wounds(&state, 0), 0);
 }
 
 // =============================================================================
@@ -1128,6 +1135,17 @@ fn volkare_on_unconquered_fortified_site_and_rival_keep_bypasses_site_assault_an
         assert_eq!(keep.owner, None);
         assert!(state.map.hexes[&target.key()].shield_tokens.is_empty());
         assert_eq!(state.map.hexes[&target.key()].enemies.len(), 1);
+        assert_eq!(
+            state.players[0].position,
+            Some(target),
+            "defeating Volkare keeps player on target immediately after combat"
+        );
+
+        // If play continues past Volkare's defeat to EndTurn, the unconquered Keep is still
+        // garrisoned/unsafe, so standard Forced Withdrawal withdraws off the unconquered Keep.
+        apply(&mut state, &mut undo, LegalAction::EndTurn);
+        assert_eq!(state.players[0].position, Some(HexCoord::new(0, 0)));
+        assert_eq!(count_all_wounds(&state, 0), 1);
     }
 
     // Part B: Rival-owned Keep occupied by opponent AND empty gray token pile must NOT
@@ -1202,6 +1220,65 @@ fn volkare_on_unconquered_fortified_site_and_rival_keep_bypasses_site_assault_an
         assert!(
             state.map.hexes[&target.key()].enemies.is_empty(),
             "City defenders must not be drawn when assaulting Volkare on a City"
+        );
+    }
+
+    // Part D: Destroyed City (Lost Relic) occupied by Volkare AND another Hero with empty
+    // hex.enemies bypasses destroyed-city PvPOccupied / NoGarrisonTokens blocks and treats
+    // Volkare's troops as unfortified (is_at_fortified_site == false, Ranged allowed).
+    {
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+        state.scenario_config.destroyed_cities = true;
+
+        let origin = HexCoord::new(0, 0);
+        let target = HexCoord::new(1, 0);
+        state.map.hexes.clear();
+        state
+            .map
+            .hexes
+            .insert(origin.key(), make_hex(origin, Terrain::Plains, None));
+        state.map.hexes.insert(
+            target.key(),
+            make_hex(target, Terrain::Lake, Some(make_site(SiteType::City, false))),
+        );
+        state.players[0].position = Some(origin);
+        state.players[1].position = Some(target);
+        state.players[0].move_points = 4;
+
+        place_volkare(
+            &mut state,
+            target,
+            vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        );
+
+        let mut undo = UndoStack::new();
+        assert_eq!(
+            move_cost_for(&state, &undo, target),
+            Some(2),
+            "Volkare on destroyed city must bypass destroyed-city PvPOccupied and NoGarrisonTokens"
+        );
+        apply(&mut state, &mut undo, LegalAction::Move { target, cost: 2 });
+
+        let combat = state.combat.as_ref().expect("Volkare combat on destroyed city");
+        assert_eq!(combat.combat_context, CombatContext::Volkare);
+        assert!(
+            !combat.is_at_fortified_site,
+            "destroyed city must not grant site fortification to Volkare"
+        );
+        let prowler_id = combat
+            .enemies
+            .iter()
+            .find(|e| e.enemy_id.as_str() == ENEMY_PROWLERS)
+            .unwrap()
+            .instance_id
+            .as_str()
+            .to_string();
+        assert!(
+            can_target_enemy_with(&state, &undo, CombatType::Ranged, &prowler_id),
+            "Ranged attack must work against non-Fortified troop on destroyed city"
         );
     }
 }
@@ -1553,10 +1630,86 @@ fn forced_withdrawal_runs_on_forfeit_turn_when_hand_and_deck_empty() {
         "ForfeitTurn must flush play_area into discard"
     );
     assert!(state.players[0].turn_move_history.is_empty());
+
+    // Part B: ForfeitTurn with active Banner of Protection pauses on BannerProtectionChoice
+    // so Forced Withdrawal wounds can be removed, then resumes forfeit's no-draw cleanup.
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Arythea);
+        let plains = HexCoord::new(0, 0);
+        let mtn = HexCoord::new(1, 0);
+        state
+            .map
+            .hexes
+            .insert(mtn.key(), make_hex(mtn, Terrain::Mountain, None));
+        state.players[0].deck.clear();
+        state.players[0].hand = vec![
+            CardId::from(CARD_UNDERGROUND_TRAVEL),
+            CardId::from(CARD_MARCH),
+        ];
+        state.players[0]
+            .play_area
+            .push(CardId::from(CARD_BANNER_OF_PROTECTION));
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE);
+        give_mana(&mut state, ManaColor::Green);
+        give_mana(&mut state, ManaColor::Black);
+        state.time_of_day = mk_types::enums::TimeOfDay::Night;
+
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_UNDERGROUND_TRAVEL),
+                mana_color: Some(BasicManaColor::Green),
+            },
+        );
+        apply(&mut state, &mut undo, LegalAction::Move { target: mtn, cost: 1 });
+        // Spend the final card in hand while standing on unsafe Mountain -> ForfeitTurn is mandatory.
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+        );
+        apply(&mut state, &mut undo, LegalAction::ForfeitTurn);
+
+        assert_eq!(state.players[0].position, Some(plains));
+        assert_eq!(count_all_wounds(&state, 0), 1);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal.actions.contains(&LegalAction::ResolveBannerProtection { remove_all: true }),
+            "ForfeitTurn must offer BannerProtectionChoice for Forced Withdrawal wounds"
+        );
+
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::ResolveBannerProtection { remove_all: true },
+        );
+        assert_eq!(
+            count_all_wounds(&state, 0),
+            0,
+            "Banner of Protection must remove Forced Withdrawal wound during ForfeitTurn"
+        );
+        assert!(
+            state.players[0]
+                .removed_cards
+                .contains(&CardId::from(CARD_BANNER_OF_PROTECTION)),
+            "Banner of Protection must be destroyed when used during ForfeitTurn"
+        );
+        assert!(state.players[0].play_area.is_empty());
+        assert!(state.players[0].turn_move_history.is_empty());
+        // No-draw forfeit cleanup: hand remains empty (no cards drawn; solo round advances).
+        assert_eq!(state.round, 2, "solo round must finish once Banner removes the last wound");
+    }
 }
 
 // =============================================================================
-// 11. Regression: Fixed-Cost Overlay Safety & UndergroundTravel Skips Volkare
+// 11. Regression: Fixed-Cost Overlay Safety & UndergroundTravel Skips Unsafe Hexes
 // =============================================================================
 
 #[test]
@@ -1603,35 +1756,353 @@ fn forced_withdrawal_honors_fixed_cost_overlays_and_underground_travel_skips_vol
         );
     }
 
-    // Part B: UndergroundTravel network does not emit a target occupied by active Volkare.
+    // Part B: UndergroundTravel skips destinations occupied by active Volkare or another Hero.
     {
-        let (mut state, undo) = setup_solo_flat_map(Hero::Arythea);
-        let origin = HexCoord::new(0, 0);
-        let tomb = HexCoord::new(2, 0);
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
         state.scenario_config.underground_travel_enabled = true;
+
+        let origin = HexCoord::new(0, 0);
+        let bridge = HexCoord::new(1, 0);
+        let volkare_tomb = HexCoord::new(2, 0);
+        let hero_dungeon = HexCoord::new(0, 1);
+        let safe_tomb = HexCoord::new(-1, 0);
+        state.map.hexes.clear();
         state.map.hexes.insert(
             origin.key(),
             make_hex(origin, Terrain::Plains, Some(make_site(SiteType::Dungeon, true))),
         );
+        state
+            .map
+            .hexes
+            .insert(bridge.key(), make_hex(bridge, Terrain::Plains, None));
         state.map.hexes.insert(
-            tomb.key(),
-            make_hex(tomb, Terrain::Plains, Some(make_site(SiteType::Tomb, true))),
+            volkare_tomb.key(),
+            make_hex(volkare_tomb, Terrain::Plains, Some(make_site(SiteType::Tomb, true))),
         );
+        state.map.hexes.insert(
+            hero_dungeon.key(),
+            make_hex(hero_dungeon, Terrain::Plains, Some(make_site(SiteType::Dungeon, true))),
+        );
+        state.map.hexes.insert(
+            safe_tomb.key(),
+            make_hex(safe_tomb, Terrain::Plains, Some(make_site(SiteType::Tomb, true))),
+        );
+
         place_volkare(
             &mut state,
-            tomb,
+            volkare_tomb,
             vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
         );
         state.players[0].position = Some(origin);
+        state.players[1].position = Some(hero_dungeon);
         state.players[0].move_points = 5;
 
+        let undo = UndoStack::new();
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
         assert!(
             !legal.actions.iter().any(|a| matches!(
                 a,
-                LegalAction::UndergroundTravel { target, .. } if *target == tomb
+                LegalAction::UndergroundTravel { target, .. } if *target == volkare_tomb
             )),
-            "UndergroundTravel must not land on active Volkare without combat"
+            "UndergroundTravel must not land on active Volkare"
         );
+        assert!(
+            !legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::UndergroundTravel { target, .. } if *target == hero_dungeon
+            )),
+            "UndergroundTravel must not land on a conquered Dungeon occupied by another Hero"
+        );
+        assert!(
+            legal.actions.contains(&LegalAction::UndergroundTravel {
+                target: safe_tomb,
+                cost: 2
+            }),
+            "safe conquered Tomb must remain reachable via UndergroundTravel"
+        );
+    }
+}
+
+// =============================================================================
+// 12. Regression: Empty-Trail Guard, Flight History, and Flight Prohibition
+// =============================================================================
+
+#[test]
+fn forced_withdrawal_empty_history_guard_and_flight_history_and_prohibition() {
+    // Part A: Empty turn_move_history on an unsafe non-ally hex leaves position & wounds unchanged
+    // (deliberate synthetic/no-move-history safety guard; no BFS teleport).
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Arythea);
+        let mtn = HexCoord::new(1, 0);
+        state
+            .map
+            .hexes
+            .insert(mtn.key(), make_hex(mtn, Terrain::Mountain, None));
+        state.players[0].position = Some(mtn);
+        assert!(state.players[0].turn_move_history.is_empty());
+
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+        );
+        apply(&mut state, &mut undo, LegalAction::EndTurn);
+
+        assert_eq!(
+            state.players[0].position,
+            Some(mtn),
+            "empty turn_move_history on non-ally unsafe hex must not BFS-teleport"
+        );
+        assert_eq!(count_all_wounds(&state, 0), 0);
+    }
+
+    // Part B: Flight enforces TerrainProhibition independently of hero occupancy across BOTH
+    // distance-1 and distance-2 branches (no co-located Hero masking the prohibition check).
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Goldyx);
+        let origin = HexCoord::new(0, 0);
+        let d1_plains = HexCoord::new(1, 0);
+        let d1_hills = HexCoord::new(0, 1);
+        let d2_hills = HexCoord::new(2, 0);
+        let d2_plains = HexCoord::new(1, 1);
+
+        state.map.hexes.clear();
+        state
+            .map
+            .hexes
+            .insert(origin.key(), make_hex(origin, Terrain::Plains, None));
+        state
+            .map
+            .hexes
+            .insert(d1_plains.key(), make_hex(d1_plains, Terrain::Plains, None));
+        state
+            .map
+            .hexes
+            .insert(d1_hills.key(), make_hex(d1_hills, Terrain::Hills, None));
+        state
+            .map
+            .hexes
+            .insert(d2_hills.key(), make_hex(d2_hills, Terrain::Hills, None));
+        state
+            .map
+            .hexes
+            .insert(d2_plains.key(), make_hex(d2_plains, Terrain::Plains, None));
+
+        state.players[0].skills = vec![SkillId::from(SKILL_GOLDYX_FLIGHT)];
+        state.players[0].hand = vec![CardId::from(CARD_MIST_FORM)];
+        state.players[0].move_points = 4;
+        give_mana(&mut state, ManaColor::Blue);
+
+        // Mist Form basic adds TerrainProhibition([Hills, Mountain]); Hills are otherwise safe!
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MIST_FORM),
+            },
+        );
+        assert!(is_safe_space(&state, 0, d1_hills));
+        assert!(is_safe_space(&state, 0, d2_hills));
+
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::UseSkill {
+                skill_id: SkillId::from(SKILL_GOLDYX_FLIGHT),
+            },
+        );
+
+        let options = match state.players[0].pending.active.as_ref() {
+            Some(mk_types::pending::ActivePending::Choice(choice)) => match &choice.resolution {
+                mk_types::pending::ChoiceResolution::FlightDestination { options } => {
+                    options.clone()
+                }
+                other => panic!("expected FlightDestination, got {other:?}"),
+            },
+            other => panic!("expected Flight choice, got {other:?}"),
+        };
+        let coords: Vec<HexCoord> = options.iter().map(|o| o.coord).collect();
+        assert!(!coords.contains(&d1_hills), "distance-1 prohibited Hills must be excluded");
+        assert!(!coords.contains(&d2_hills), "distance-2 prohibited Hills must be excluded");
+        assert!(coords.contains(&d1_plains), "distance-1 unprohibited Plains must be allowed");
+        assert!(coords.contains(&d2_plains), "distance-2 unprohibited Plains must be allowed");
+    }
+
+    // Part C: Flight records its step into turn_move_history so a subsequent move onto an unsafe
+    // hex backtracks to the Flight destination (1 Wound, not 2 back to turn start).
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Goldyx);
+        let origin = HexCoord::new(0, 0);
+        let flight_dest = HexCoord::new(1, 0);
+        let mtn = HexCoord::new(2, 0);
+
+        state.map.hexes.clear();
+        state
+            .map
+            .hexes
+            .insert(origin.key(), make_hex(origin, Terrain::Plains, None));
+        state
+            .map
+            .hexes
+            .insert(flight_dest.key(), make_hex(flight_dest, Terrain::Plains, None));
+        state
+            .map
+            .hexes
+            .insert(mtn.key(), make_hex(mtn, Terrain::Mountain, None));
+
+        state.players[0].skills = vec![SkillId::from(SKILL_GOLDYX_FLIGHT)];
+        state.players[0].hand = vec![CardId::from(CARD_UNDERGROUND_TRAVEL)];
+        give_mana(&mut state, ManaColor::Green);
+        give_mana(&mut state, ManaColor::Black);
+        state.time_of_day = mk_types::enums::TimeOfDay::Night;
+
+        // Only flight_dest is a safe neighbor, so Flight auto-resolves there.
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::UseSkill {
+                skill_id: SkillId::from(SKILL_GOLDYX_FLIGHT),
+            },
+        );
+        assert_eq!(state.players[0].position, Some(flight_dest));
+        assert_eq!(
+            state.players[0].turn_move_history,
+            vec![origin, flight_dest],
+            "Flight must record step into turn_move_history"
+        );
+
+        // Move onto unsafe Mountain via Underground Attack, then EndTurn.
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_UNDERGROUND_TRAVEL),
+                mana_color: Some(BasicManaColor::Green),
+            },
+        );
+        apply(&mut state, &mut undo, LegalAction::Move { target: mtn, cost: 1 });
+        assert_eq!(state.players[0].turn_move_history, vec![origin, flight_dest, mtn]);
+
+        apply(&mut state, &mut undo, LegalAction::EndTurn);
+        assert_eq!(
+            state.players[0].position,
+            Some(flight_dest),
+            "Forced Withdrawal must stop at the recorded Flight destination"
+        );
+        assert_eq!(count_all_wounds(&state, 0), 1);
+    }
+}
+
+// =============================================================================
+// 13. Regression: Cooperative Ally-Hex BFS Traverses Fixed-Cost Sites & Walls
+// =============================================================================
+
+#[test]
+fn ally_hex_bfs_fallback_traverses_fixed_cost_site_and_respects_walls() {
+    // Part A: Ally-shared hex surrounded by impassable Lake except a HiddenValley-on-Lake
+    // bridge (occupied by a rampaging orc so traversable but unsafe) leading to safe Plains.
+    {
+        let mut state = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            full_cooperation_2p(),
+            SCENARIO_FULL_COOPERATION_2P,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+
+        let start = HexCoord::new(0, 0);
+        let bridge = HexCoord::new(1, 0);
+        let safe_dest = HexCoord::new(2, 0);
+        state.map.hexes.clear();
+        state.map.walls.clear();
+        state
+            .map
+            .hexes
+            .insert(start.key(), make_hex(start, Terrain::Plains, None));
+        state
+            .map
+            .hexes
+            .insert(bridge.key(), make_hex(bridge, Terrain::Lake, None));
+        state
+            .map
+            .hexes
+            .insert(safe_dest.key(), make_hex(safe_dest, Terrain::Plains, None));
+        // Place HiddenValley fixed-cost overlay over Lake, then add a rampaging enemy so `bridge`
+        // is unsafe as a destination yet traversable by BFS via `has_fixed_cost_site`.
+        place_overlay_tile(&mut state, OverlayTileType::HiddenValley, bridge).unwrap();
+        place_rampaging_orc(&mut state, bridge, ENEMY_PROWLERS, 1);
+
+        state.players[0].position = Some(start);
+        state.players[1].position = Some(start);
+        state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        let mut undo = UndoStack::new();
+        apply(&mut state, &mut undo, LegalAction::EndTurn);
+
+        assert_eq!(
+            state.players[0].position,
+            Some(safe_dest),
+            "ally-hex BFS fallback must traverse fixed-cost overlay over Lake to reach safe Plains"
+        );
+        assert_eq!(count_all_wounds(&state, 0), 2);
+    }
+
+    // Part B: Wall edge rejected before marking `next` visited so an alternate open route
+    // (`S -> Y -> X`) still finds `X` even though `X` is first encountered across a wall from `S`.
+    {
+        let mut state = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            full_cooperation_2p(),
+            SCENARIO_FULL_COOPERATION_2P,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+
+        let s = HexCoord::new(0, 0);
+        let x = HexCoord::new(1, -1); // NE of S (checked first in HexDirection::ALL)
+        let y = HexCoord::new(0, -1); // NW of S (checked later, adjacent to both S and X)
+        state.map.hexes.clear();
+        state.map.walls.clear();
+        state
+            .map
+            .hexes
+            .insert(s.key(), make_hex(s, Terrain::Plains, None));
+        state
+            .map
+            .hexes
+            .insert(x.key(), make_hex(x, Terrain::Plains, None));
+        state
+            .map
+            .hexes
+            .insert(y.key(), make_hex(y, Terrain::Plains, None));
+        // Wall between S and X; open edges S-Y and Y-X; rampager on Y makes Y traversable but unsafe.
+        state.map.walls.insert(HexEdge::new(s, x));
+        place_rampaging_orc(&mut state, y, ENEMY_PROWLERS, 1);
+
+        state.players[0].position = Some(s);
+        state.players[1].position = Some(s);
+        state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        let mut undo = UndoStack::new();
+        apply(&mut state, &mut undo, LegalAction::EndTurn);
+
+        assert_eq!(
+            state.players[0].position,
+            Some(x),
+            "ally-hex BFS must reach X via open path S->Y->X without wall edge poisoning visited"
+        );
+        assert_eq!(count_all_wounds(&state, 0), 2);
     }
 }

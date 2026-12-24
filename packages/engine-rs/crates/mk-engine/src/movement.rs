@@ -412,38 +412,47 @@ pub fn get_effective_terrain_cost(
     apply_terrain_cost_modifiers(base_cost, Some(terrain), coord, modifiers, player_id)
 }
 
-/// Whether `coord` has a fixed-cost site override (overlay like `HiddenValley`/`Necropolis`
-/// or a destroyed city in Lost Relic), which covers the printed terrain underneath.
-fn has_fixed_cost_site(state: &GameState, coord: HexCoord) -> bool {
+/// Resolve any site-level move-cost override for `coord` (overlay tile takes precedence
+/// over a destroyed city, so `InheritTerrain` overlays still inherit printed terrain).
+fn site_move_cost_override(
+    state: &GameState,
+    coord: HexCoord,
+    hex: &HexState,
+) -> Option<OverlayMoveCost> {
+    get_overlay_at(state, coord)
+        .map(|o| get_overlay_properties(o.overlay_type).move_cost)
+        .or_else(|| {
+            let site = hex.site.as_ref()?;
+            state
+                .scenario_config
+                .is_destroyed_city(site.site_type)
+                .then_some(OverlayMoveCost::Fixed(2))
+        })
+}
+
+fn has_fixed_cost_site(state: &GameState, coord: HexCoord, hex: &HexState) -> bool {
     matches!(
-        get_overlay_at(state, coord).map(|o| get_overlay_properties(o.overlay_type).move_cost),
+        site_move_cost_override(state, coord, hex),
         Some(OverlayMoveCost::Fixed(_))
-    ) || state
-        .map
-        .hexes
-        .get(&coord.key())
-        .and_then(|h| h.site.as_ref())
-        .is_some_and(|s| state.scenario_config.is_destroyed_city(s.site_type))
+    )
 }
 
 /// Whether `player_idx` is barred from entering `coord` by an active `TerrainProhibition`
-/// modifier (respecting fixed-cost sites that physically cover printed terrain).
+/// modifier (fixed-cost sites override the printed terrain, so prohibitions do not apply).
 pub(crate) fn is_hex_prohibited_by_modifiers(
     state: &GameState,
     player_idx: usize,
     coord: HexCoord,
 ) -> bool {
-    if has_fixed_cost_site(state, coord) {
-        return false;
-    }
     let Some(hex) = state.map.hexes.get(&coord.key()) else {
         return false;
     };
-    is_terrain_prohibited_by_modifiers(
-        hex.terrain,
-        &state.active_modifiers,
-        &state.players[player_idx].id,
-    )
+    !has_fixed_cost_site(state, coord, hex)
+        && is_terrain_prohibited_by_modifiers(
+            hex.terrain,
+            &state.active_modifiers,
+            &state.players[player_idx].id,
+        )
 }
 
 fn is_terrain_prohibited_by_modifiers(
@@ -469,15 +478,8 @@ fn hex_move_cost_without_prohibition(
     hex: &HexState,
 ) -> (Option<u32>, bool) {
     let player_id = &state.players[player_idx].id;
-    let site_cost = get_overlay_at(state, coord)
-        .map(|o| get_overlay_properties(o.overlay_type).move_cost)
-        .or_else(|| {
-            let site = hex.site.as_ref()?;
-            state.scenario_config.is_destroyed_city(site.site_type)
-                .then_some(OverlayMoveCost::Fixed(2))
-        });
 
-    match site_cost {
+    match site_move_cost_override(state, coord, hex) {
         Some(OverlayMoveCost::Fixed(fixed_cost)) => {
             // Fixed-cost sites override the printed terrain, so
             // terrain-specific modifiers and TerrainProhibition do not apply.
@@ -512,19 +514,11 @@ pub fn get_effective_hex_move_cost(
     player_idx: usize,
     coord: HexCoord,
 ) -> Option<u32> {
-    let hex = state.map.hexes.get(&coord.key())?;
-    let (cost, is_fixed_overlay) = hex_move_cost_without_prohibition(state, player_idx, coord, hex);
-    let cost = cost?;
-    if !is_fixed_overlay
-        && is_terrain_prohibited_by_modifiers(
-            hex.terrain,
-            &state.active_modifiers,
-            &state.players[player_idx].id,
-        )
-    {
+    if is_hex_prohibited_by_modifiers(state, player_idx, coord) {
         return None;
     }
-    Some(cost)
+    let hex = state.map.hexes.get(&coord.key())?;
+    hex_move_cost_without_prohibition(state, player_idx, coord, hex).0
 }
 
 /// Get the effective explore cost after applying ExploreCostReduction modifiers.
@@ -1274,18 +1268,15 @@ pub(crate) fn record_move_step(player: &mut PlayerState, from: HexCoord, to: Hex
 }
 
 fn grant_forced_withdrawal_wounds(state: &mut GameState, player_idx: usize, steps: usize) {
-    if steps == 0 {
+    let count = u32::try_from(steps).unwrap_or(u32::MAX);
+    if count == 0 {
         return;
     }
     let player = &mut state.players[player_idx];
-    for _ in 0..steps {
-        player
-            .hand
-            .push(mk_types::ids::CardId::from(mk_data::cards::CARD_WOUND));
-        player.wounds_received_this_turn.hand += 1;
-        if let Some(ref mut count) = state.wound_pile_count {
-            *count = count.saturating_sub(1);
-        }
+    crate::effect_queue::add_wounds_to_hand(player, count);
+    player.wounds_received_this_turn.hand += count;
+    if let Some(ref mut pile) = state.wound_pile_count {
+        *pile = pile.saturating_sub(count);
     }
 }
 
@@ -1345,10 +1336,10 @@ fn apply_forced_withdrawal_from_ally_hex(
     while let Some((cur, dist)) = queue.pop_front() {
         for &dir in &HexDirection::ALL {
             let next = cur.neighbor(dir);
-            if !visited.insert((next.q, next.r)) {
+            if has_wall_between(&state.map, cur, next) {
                 continue;
             }
-            if has_wall_between(&state.map, cur, next) {
+            if !visited.insert((next.q, next.r)) {
                 continue;
             }
             let Some(next_hex) = state.map.hexes.get(&next.key()) else {
@@ -1360,7 +1351,7 @@ fn apply_forced_withdrawal_from_ally_hex(
                 break;
             }
             if get_terrain_cost(next_hex.terrain, state.time_of_day).is_some()
-                || has_fixed_cost_site(state, next)
+                || has_fixed_cost_site(state, next, next_hex)
             {
                 queue.push_back((next, next_dist));
             }
@@ -1395,7 +1386,7 @@ pub fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> b
         return false;
     };
     let player_id = &state.players[player_idx].id;
-    if !has_fixed_cost_site(state, coord) {
+    if !has_fixed_cost_site(state, coord, hex) {
         let terrain_safe = state.active_modifiers.iter().any(|m| {
             crate::modifiers::modifier_applies_to_player(m, player_id)
                 && matches!(
@@ -1418,11 +1409,7 @@ pub fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> b
     if !allows_hero_stacking(state, hex) && another_hero_at(state, player_idx, coord) {
         return false;
     }
-    if state
-        .volkare
-        .as_ref()
-        .is_some_and(|v| !v.is_defeated && v.position == Some(coord))
-    {
+    if crate::volkare::is_volkare_figure_at(state, coord) {
         return false;
     }
     true
@@ -6245,6 +6232,13 @@ pub(crate) mod tests {
                 "unexpected fortification for site"
             );
         }
+
+        // Destroyed cities (Lost Relic) are not fortified for Volkare.
+        state.scenario_config.destroyed_cities = true;
+        state.map.hexes.get_mut(&coord.key()).unwrap().site = Some(make_site(SiteType::City, false));
+        assert!(!is_volkare_hex_fortified(&state, coord));
+        state.map.hexes.get_mut(&coord.key()).unwrap().site = Some(make_site(SiteType::City, true));
+        assert!(!is_volkare_hex_fortified(&state, coord));
     }
 
     #[test]
@@ -6374,10 +6368,25 @@ pub(crate) mod tests {
         state.players[1].flags.remove(PlayerFlags::ELIMINATED);
         state.players[1].position = Some(HexCoord::new(0, 0));
 
-        // Volkare occupancy makes Plains unsafe until Volkare is defeated/removed.
+        // Conquered destroyed city over impassable Lake is safe (fixed-cost site), while
+        // unconquered destroyed city stays unsafe.
+        state.scenario_config.destroyed_cities = true;
+        state.map.hexes.get_mut(&lake.key()).unwrap().site =
+            Some(make_site(SiteType::City, true, None));
+        assert!(is_safe_space(&state, 0, lake));
+        state.map.hexes.get_mut(&lake.key()).unwrap().site =
+            Some(make_site(SiteType::City, false, None));
+        assert!(!is_safe_space(&state, 0, lake));
+        state.map.hexes.get_mut(&lake.key()).unwrap().site = None;
+        state.scenario_config.destroyed_cities = false;
+
+        // Volkare figure occupancy makes Plains unsafe until Volkare is defeated/removed.
         crate::volkare::spawn_volkare(&mut state, Some(plains), VolkareMovementMode::Static);
+        assert!(crate::volkare::is_volkare_figure_at(&state, plains));
+        assert!(!crate::volkare::is_volkare_at(&state, plains));
         assert!(!is_safe_space(&state, 0, plains));
         crate::volkare::remove_volkare_from_map(&mut state);
+        assert!(!crate::volkare::is_volkare_figure_at(&state, plains));
         assert!(is_safe_space(&state, 0, plains));
     }
 }

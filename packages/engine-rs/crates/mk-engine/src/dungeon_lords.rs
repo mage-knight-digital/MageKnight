@@ -245,9 +245,11 @@ fn is_conquered_dungeon_or_tomb(state: &GameState, coord: HexCoord) -> bool {
 /// Compute all reachable Underground Travel targets from `origin` within `max_move`.
 ///
 /// BFS traverses revealed hexes with `terrain != Lake && terrain != Swamp`.
-/// Cost is `2 + (edges - 1)` between conquered `Dungeon | Tomb` sites.
+/// Cost is `2 + (edges - 1)` between conquered `Dungeon | Tomb` sites; destinations
+/// must be safe spaces for `player_idx` (excluding Volkare, rival heroes, rampagers).
 pub(crate) fn compute_underground_travel_targets(
     state: &GameState,
+    player_idx: usize,
     origin: HexCoord,
     max_move: u32,
 ) -> Vec<(HexCoord, u32)> {
@@ -284,7 +286,7 @@ pub(crate) fn compute_underground_travel_targets(
             }
             visited.insert(neighbor);
             if is_conquered_dungeon_or_tomb(state, neighbor)
-                && !crate::volkare::is_volkare_at(state, neighbor)
+                && crate::movement::is_safe_space(state, player_idx, neighbor)
             {
                 targets.push((neighbor, next_cost));
             }
@@ -320,7 +322,7 @@ pub(crate) fn apply_underground_travel(
         ));
     }
 
-    let cost = compute_underground_travel_targets(state, origin, player.move_points)
+    let cost = compute_underground_travel_targets(state, player_idx, origin, player.move_points)
         .into_iter()
         .find(|(coord, _)| *coord == target)
         .map(|(_, cost)| cost)

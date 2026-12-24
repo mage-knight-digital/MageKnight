@@ -564,8 +564,14 @@ pub(super) fn apply_resolve_banner_protection(
         }
     }
 
-    // Resume end_turn flow
-    turn_flow::end_turn_result_to_apply(end_turn::end_turn(state, player_idx), state)
+    // Resume forfeit cleanup when BannerProtectionChoice was triggered during ForfeitTurn
+    // (`end_turn_step == Start`); normal EndTurn advances to `SourceOpening` before prompting.
+    let result = if state.players[player_idx].end_turn_step == EndTurnStage::Start {
+        end_turn::finish_forfeit_turn_after_banner(state, player_idx)
+    } else {
+        end_turn::end_turn(state, player_idx)
+    };
+    turn_flow::end_turn_result_to_apply(result, state)
 }
 
 pub(super) fn apply_resolve_control_over_offers(

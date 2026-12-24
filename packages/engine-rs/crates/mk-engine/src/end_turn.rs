@@ -521,6 +521,23 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
     // (e.g., hand and deck emptied during combat after assaulting from an unsafe hex).
     crate::movement::apply_forced_withdrawal(state, player_idx);
 
+    // If Banner of Protection is active and wounds were received this turn (including from
+    // Forced Withdrawal), pause for BannerProtectionChoice while `play_area` and turn flags
+    // are still intact. Leaving `end_turn_step == EndTurnStage::Start` signals
+    // `apply_resolve_banner_protection` to resume via `finish_forfeit_turn_after_banner`.
+    if apply_banner_protection_choice(state, player_idx) {
+        return Ok(EndTurnResult::AwaitingEndTurnChoice);
+    }
+
+    finish_forfeit_turn_after_banner(state, player_idx)
+}
+
+/// Complete turn forfeiture after any pending `BannerProtectionChoice` resolves,
+/// preserving `ForfeitTurn`'s no-draw and no-site-benefits cleanup.
+pub(crate) fn finish_forfeit_turn_after_banner(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<EndTurnResult, EndTurnError> {
     // Flush any cards played earlier this turn to discard so they never linger in
     // play_area if Forced Withdrawal added Wound(s) to hand.
     let player = &mut state.players[player_idx];
