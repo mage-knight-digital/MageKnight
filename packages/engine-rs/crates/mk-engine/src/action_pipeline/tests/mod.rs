@@ -185,6 +185,7 @@ mod test_combat;
 mod test_commerce;
 mod test_tactics;
 mod test_sites;
+mod test_lost_relic;
 mod test_skills_simple;
 mod test_skills_tier_ab;
 mod test_skills_batch3;

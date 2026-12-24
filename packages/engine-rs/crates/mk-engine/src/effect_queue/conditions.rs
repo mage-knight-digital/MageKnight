@@ -531,11 +531,11 @@ pub(crate) fn evaluate_condition(state: &GameState, player_idx: usize, condition
         }
 
         EffectCondition::AtFortifiedSite => {
-            // Simplified: check if player is at keep, mage tower, or city
-            matches!(
-                crate::movement::player_site_type(state, player_idx),
-                Some(SiteType::Keep | SiteType::MageTower | SiteType::City)
-            )
+            match crate::movement::player_site_type(state, player_idx) {
+                Some(SiteType::Keep | SiteType::MageTower) => true,
+                Some(SiteType::City) => !state.scenario_config.destroyed_cities,
+                _ => false,
+            }
         }
 
         EffectCondition::AtMagicalGlade => {
