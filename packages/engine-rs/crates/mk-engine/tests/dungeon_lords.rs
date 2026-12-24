@@ -266,12 +266,12 @@ fn secret_site_filters_terrain_and_existing_sites_and_skips_when_empty() {
         PendingSecretSiteChoice {
             source_coord: center,
             source_site: SiteType::Village,
-            secret_site: SiteType::Dungeon,
+            placed_site_type: SiteType::Dungeon,
             candidates: vec![valid_plains],
             queued_triggers: vec![mk_types::pending::PendingSecretSiteTrigger {
                 source_coord: isolated,
                 source_site: SiteType::Village,
-                secret_site: SiteType::Dungeon,
+                placed_site_type: SiteType::Dungeon,
             }],
             setup_round_robin: false,
         },
@@ -339,7 +339,7 @@ fn explore_triggers_secret_site_for_village_and_monastery_and_friendly_blue_city
         ActivePending::SelectSecretSiteHex(choice) => {
             assert_eq!(choice.source_coord, monastery_world);
             assert_eq!(choice.source_site, SiteType::Monastery);
-            assert_eq!(choice.secret_site, SiteType::Tomb);
+            assert_eq!(choice.placed_site_type, SiteType::Tomb);
             assert!(!choice.candidates.is_empty());
             // Ensure no Lake/Mountain/Swamp/Site hex is offered.
             for c in &choice.candidates {

@@ -46,13 +46,13 @@ pub(crate) fn collect_secret_site_triggers_for_tile(
         let Some(source_site) = tile_hex.site_type else {
             continue;
         };
-        let Some(secret_site) = secret_site_for_trigger(source_site) else {
+        let Some(placed_site_type) = secret_site_for_trigger(source_site) else {
             continue;
         };
         triggers.push(PendingSecretSiteTrigger {
             source_coord: rotated_world_coord(center, tile_hex.local, rotation),
             source_site,
-            secret_site,
+            placed_site_type,
         });
     }
     triggers
@@ -92,9 +92,9 @@ pub(crate) fn eligible_secret_site_neighbors(
 pub(crate) fn draw_secret_site_enemy(
     state: &mut GameState,
     coord: HexCoord,
-    secret_site: SiteType,
+    placed_site_type: SiteType,
 ) {
-    let Some(color) = enemy_color_for_dungeon_or_tomb(secret_site) else {
+    let Some(color) = enemy_color_for_dungeon_or_tomb(placed_site_type) else {
         return;
     };
     let has_space = state
@@ -141,7 +141,7 @@ pub(crate) fn enqueue_secret_site_triggers(
             Some(ActivePending::SelectSecretSiteHex(PendingSecretSiteChoice {
                 source_coord: trigger.source_coord,
                 source_site: trigger.source_site,
-                secret_site: trigger.secret_site,
+                placed_site_type: trigger.placed_site_type,
                 candidates,
                 queued_triggers: iter.collect(),
                 setup_round_robin,
@@ -197,7 +197,7 @@ pub(crate) fn apply_select_secret_site_hex(
     }
 
     hex.site = Some(Site {
-        site_type: choice.secret_site,
+        site_type: choice.placed_site_type,
         owner: None,
         is_conquered: false,
         is_burned: false,
@@ -206,7 +206,7 @@ pub(crate) fn apply_select_secret_site_hex(
         mine_color: None,
         deep_mine_colors: None,
     });
-    draw_secret_site_enemy(state, coord, choice.secret_site);
+    draw_secret_site_enemy(state, coord, choice.placed_site_type);
 
     let next_player_idx = if choice.setup_round_robin && !state.players.is_empty() {
         (player_idx + 1) % state.players.len()

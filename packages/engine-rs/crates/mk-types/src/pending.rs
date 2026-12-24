@@ -1047,7 +1047,7 @@ pub enum ActivePending {
 pub struct PendingSecretSiteTrigger {
     pub source_coord: HexCoord,
     pub source_site: SiteType,
-    pub secret_site: SiteType,
+    pub placed_site_type: SiteType,
 }
 
 /// Pending player choice selecting an adjacent hex for a Secret Dungeon Entrance or Secret Tomb.
@@ -1055,7 +1055,7 @@ pub struct PendingSecretSiteTrigger {
 pub struct PendingSecretSiteChoice {
     pub source_coord: HexCoord,
     pub source_site: SiteType,
-    pub secret_site: SiteType,
+    pub placed_site_type: SiteType,
     pub candidates: Vec<HexCoord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_triggers: Vec<PendingSecretSiteTrigger>,

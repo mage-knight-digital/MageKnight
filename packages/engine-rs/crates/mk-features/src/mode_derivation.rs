@@ -379,7 +379,7 @@ mod tests {
                 ActivePending::SelectSecretSiteHex(mk_types::pending::PendingSecretSiteChoice {
                     source_coord: mk_types::hex::HexCoord::new(0, 0),
                     source_site: mk_types::enums::SiteType::Village,
-                    secret_site: mk_types::enums::SiteType::Dungeon,
+                    placed_site_type: mk_types::enums::SiteType::Dungeon,
                     candidates: vec![mk_types::hex::HexCoord::new(1, 0)],
                     queued_triggers: vec![],
                     setup_round_robin: false,

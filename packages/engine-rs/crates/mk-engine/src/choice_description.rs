@@ -456,7 +456,7 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
                 .unwrap_or(pending.enemy_id.as_str())
         )),
         ActivePending::ControlOverOffers { .. } => Cow::Borrowed("Control Over the Offers"),
-        ActivePending::SelectSecretSiteHex(pending) => match pending.secret_site {
+        ActivePending::SelectSecretSiteHex(pending) => match pending.placed_site_type {
             mk_types::enums::SiteType::Dungeon => {
                 Cow::Borrowed("Choose a hex for the Secret Dungeon Entrance")
             }
