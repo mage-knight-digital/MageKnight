@@ -48,10 +48,14 @@ export function PlayerListPanel() {
   // Don't render until ready to show
   if (introAnimState === "hidden") return null;
 
-  // Map turnOrder to Player objects
-  const playerList = state.turnOrder
-    .map(pid => players.find(p => p.id === pid))
-    .filter((p): p is NonNullable<typeof p> => p != null);
+  // Map turnOrder to Player objects, keeping eliminated seats visible at the end.
+  const orderedIds = new Set(state.turnOrder);
+  const playerList = [
+    ...state.turnOrder
+      .map(pid => players.find(p => p.id === pid))
+      .filter((p): p is NonNullable<typeof p> => p != null),
+    ...players.filter(p => p.eliminated && !orderedIds.has(p.id)),
+  ];
 
   const currentPlayerId = state.currentPlayerId;
   const currentPlayer = playerList.find((entry) => entry.id === currentPlayerId);

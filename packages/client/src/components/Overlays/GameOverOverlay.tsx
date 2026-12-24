@@ -18,6 +18,7 @@ import {
   SCORING_MODULE_TIME_EFFICIENCY,
   SCORING_MODULE_VICTORY_POINTS,
   SCORING_MODULE_VOLKARE,
+  isOneToReturnScenario,
 } from "@mage-knight/shared";
 import type {
   AchievementCategory,
@@ -112,6 +113,7 @@ export function GameOverOverlay({ onReturnToMenu }: GameOverOverlayProps = {}) {
       players={state.players}
       winningPlayerId={state.winningPlayerId ?? null}
       finalScore={state.finalScoreResult}
+      isPortalReturn={isOneToReturnScenario(state.scenarioId)}
       myPlayerId={myPlayerId}
       onReturnToMenu={onReturnToMenu}
     />
@@ -122,6 +124,7 @@ interface GameOverScoreboardProps {
   readonly players: readonly ClientPlayer[];
   readonly winningPlayerId: string | null;
   readonly finalScore: FinalScoreResult | undefined;
+  readonly isPortalReturn?: boolean;
   readonly myPlayerId: string;
   readonly onReturnToMenu?: () => void;
 }
@@ -134,6 +137,7 @@ function GameOverScoreboard({
   players,
   winningPlayerId,
   finalScore,
+  isPortalReturn = false,
   myPlayerId,
   onReturnToMenu,
 }: GameOverScoreboardProps) {
@@ -265,6 +269,16 @@ function GameOverScoreboard({
   } else if (winningPlayerId) {
     const winnerName = resolvePlayerName(winningPlayerId, players);
     headline = players.length === 1 ? `Victory — ${winnerName}` : `${winnerName} Wins!`;
+    if (isPortalReturn && !finalScore) {
+      subheadline = "Stood on the Portal when the final Night ended";
+    }
+  } else if (!finalScore) {
+    headline = "No Winner";
+    if (isPortalReturn) {
+      subheadline = players.every((p) => p.eliminated)
+        ? "All heroes were eliminated when the Portal closed"
+        : "No hero stood on the Portal when the final Night ended";
+    }
   }
 
   if (isMinimized) {
@@ -563,7 +577,11 @@ function GameOverScoreboard({
             )}
           </div>
         ) : (
-          <p className="game-over-card__empty">Final scores are unavailable for this session.</p>
+          <p className="game-over-card__empty">
+            {isPortalReturn
+              ? "Victory in One to Return is decided solely by standing on the Portal — no score is recorded."
+              : "Final scores are unavailable for this session."}
+          </p>
         )}
 
         <footer className="game-over-card__footer">

@@ -42,7 +42,11 @@ roundSchedule?: Array<TimeOfDay>,
 /**
  * True once "Darkness is Coming" has triggered permanent Night for the rest of the game.
  */
-darknessFallen?: boolean, dummyPlayer: ClientDummyPlayer | null, volkare?: ClientVolkareState, 
+darknessFallen?: boolean, 
+/**
+ * True once the starting Portal has closed at the end of Day 1 (One to Return).
+ */
+portalClosed?: boolean, dummyPlayer: ClientDummyPlayer | null, volkare?: ClientVolkareState, 
 /**
  * Pending cooperative city assault proposal visible to participants and table.
  */

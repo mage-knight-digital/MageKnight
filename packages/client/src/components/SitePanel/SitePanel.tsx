@@ -135,6 +135,7 @@ export function SitePanel({
         cityColor: site.cityColor ?? undefined,
         cityLevel: site.cityLevel ?? undefined,
         isConquerAndHold,
+        portalClosed: state?.portalClosed,
       })
     : null;
 

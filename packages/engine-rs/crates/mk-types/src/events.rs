@@ -378,14 +378,33 @@ pub enum GameEvent {
         player_id: PlayerId,
     },
 
+    /// A player was eliminated from the scenario (e.g., caught on the closing Portal).
+    PlayerEliminated {
+        player_id: PlayerId,
+        reason: String,
+    },
+
     /// The game has ended.
     GameEnded {
         reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        winning_player_id: Option<PlayerId>,
     },
 }
 
 /// Canonical `GameEvent::GameEnded::reason` value when a player concedes early.
 pub const GAME_ENDED_REASON_CONCEDED: &str = "player_conceded";
+/// Canonical `GameEvent::GameEnded::reason` value for standard game completion.
+pub const GAME_ENDED_REASON_GAME_OVER: &str = "game_over";
+/// Canonical `GameEvent::GameEnded::reason` value when a hero ends One to Return on the Portal.
+pub const GAME_ENDED_REASON_PORTAL_RETURN_VICTORY: &str = "portal_return_victory";
+/// Canonical `GameEvent::GameEnded::reason` value when nobody stands on the Portal at scenario end.
+pub const GAME_ENDED_REASON_PORTAL_RETURN_NO_WINNER: &str = "portal_return_no_winner";
+/// Canonical `GameEvent::GameEnded::reason` value when every player is eliminated.
+pub const GAME_ENDED_REASON_ALL_PLAYERS_ELIMINATED: &str = "all_players_eliminated";
+/// Canonical `GameEvent::PlayerEliminated::reason` value for Day 1 Portal closure.
+pub const PLAYER_ELIMINATED_REASON_PORTAL_CLOSED_DAY_1: &str = "portal_closed_day_1";
 
 /// How a card was played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

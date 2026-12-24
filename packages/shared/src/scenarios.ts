@@ -42,6 +42,12 @@ export const SCENARIO_DRUID_NIGHTS_EPIC_2P = "druid_nights_epic_2p" as const;
 export const SCENARIO_DRUID_NIGHTS_EPIC_3P = "druid_nights_epic_3p" as const;
 export const SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P = "druid_nights_epic_competitive_2p" as const;
 export const SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P = "druid_nights_epic_competitive_3p" as const;
+export const SCENARIO_ONE_TO_RETURN_2P = "one_to_return_2p" as const;
+export const SCENARIO_ONE_TO_RETURN_3P = "one_to_return_3p" as const;
+export const SCENARIO_ONE_TO_RETURN_4P = "one_to_return_4p" as const;
+export const SCENARIO_ONE_TO_RETURN_EPIC_2P = "one_to_return_epic_2p" as const;
+export const SCENARIO_ONE_TO_RETURN_EPIC_3P = "one_to_return_epic_3p" as const;
+export const SCENARIO_ONE_TO_RETURN_EPIC_4P = "one_to_return_epic_4p" as const;
 
 export const VARIANT_PURSUIT_LABEL = "Pursuit Variant" as const;
 export const VARIANT_PURSUIT_DESCRIPTION =
@@ -84,7 +90,13 @@ export type ScenarioId =
   | typeof SCENARIO_DRUID_NIGHTS_EPIC_2P
   | typeof SCENARIO_DRUID_NIGHTS_EPIC_3P
   | typeof SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P
-  | typeof SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P;
+  | typeof SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P
+  | typeof SCENARIO_ONE_TO_RETURN_2P
+  | typeof SCENARIO_ONE_TO_RETURN_3P
+  | typeof SCENARIO_ONE_TO_RETURN_4P
+  | typeof SCENARIO_ONE_TO_RETURN_EPIC_2P
+  | typeof SCENARIO_ONE_TO_RETURN_EPIC_3P
+  | typeof SCENARIO_ONE_TO_RETURN_EPIC_4P;
 
 /** Human-readable scenario titles for UI copy */
 export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
@@ -125,7 +137,25 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_DRUID_NIGHTS_EPIC_3P]: "Druid Nights (Epic)",
   [SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P]: "Druid Nights (Epic, Competitive)",
   [SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P]: "Druid Nights (Epic, Competitive)",
+  [SCENARIO_ONE_TO_RETURN_2P]: "One to Return",
+  [SCENARIO_ONE_TO_RETURN_3P]: "One to Return",
+  [SCENARIO_ONE_TO_RETURN_4P]: "One to Return",
+  [SCENARIO_ONE_TO_RETURN_EPIC_2P]: "One to Return (Epic)",
+  [SCENARIO_ONE_TO_RETURN_EPIC_3P]: "One to Return (Epic)",
+  [SCENARIO_ONE_TO_RETURN_EPIC_4P]: "One to Return (Epic)",
 };
+
+/** Returns `true` for One to Return scenario IDs (Standard and Epic). */
+export function isOneToReturnScenario(scenarioId: string | undefined): boolean {
+  return (
+    scenarioId === SCENARIO_ONE_TO_RETURN_2P ||
+    scenarioId === SCENARIO_ONE_TO_RETURN_3P ||
+    scenarioId === SCENARIO_ONE_TO_RETURN_4P ||
+    scenarioId === SCENARIO_ONE_TO_RETURN_EPIC_2P ||
+    scenarioId === SCENARIO_ONE_TO_RETURN_EPIC_3P ||
+    scenarioId === SCENARIO_ONE_TO_RETURN_EPIC_4P
+  );
+}
 
 /** Returns `true` for Conquer and Hold scenario IDs (including Revealed Map variants). */
 export function isConquerAndHoldScenario(scenarioId: string | undefined): boolean {

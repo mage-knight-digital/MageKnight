@@ -25,6 +25,8 @@ export interface SiteInfoContext {
   cityLevel?: number;
   /** True in Conquer and Hold scenarios (ownable Mage Towers, cross-recruit, 0 rep loss, VP) */
   isConquerAndHold?: boolean;
+  /** True once the starting Portal has closed at the end of Day 1 (One to Return) */
+  portalClosed?: boolean;
 }
 
 export interface SiteTooltipInfo {
@@ -84,6 +86,7 @@ function getFortifiedRevealBody(context: SiteInfoContext): string[] | null {
 }
 
 export const SITE_VOLKARES_CAMP = "volkares_camp" as const;
+export const SITE_PORTAL = "portal" as const;
 export const SITE_MAGICAL_GLADE = "magical_glade" as const;
 export const SITE_HIDDEN_VALLEY = "hidden_valley" as const;
 export const SITE_NECROPOLIS = "necropolis" as const;
@@ -113,6 +116,49 @@ function getLockedLocationInfo({ siteType, requiresLiberation, isConquered }: Si
 }
 
 const SITE_UI: Record<string, SiteUiDefinition> = {
+  [SITE_PORTAL]: {
+    name: (context) => (context.portalClosed ? "Closed Portal" : "Portal"),
+    tooltip: (context) =>
+      context.portalClosed
+        ? {
+            special: [
+              "Closed — acts as an empty Plains space",
+              "Only one hero may occupy this space",
+              "Stand here at final Night end to win",
+            ],
+          }
+        : {
+            special: [
+              "Open starting Portal — heroes may share this space",
+              "In One to Return, closes at Day 1 end (occupants eliminated)",
+            ],
+          },
+    panel: (context) =>
+      context.portalClosed
+        ? {
+            sections: [
+              {
+                title: "Closed Portal",
+                body: [
+                  "The Portal closed at the end of Day 1 and now behaves as an empty Plains space.",
+                  "Only one hero may stand here at a time.",
+                  "In One to Return, the hero standing on the Portal when the final Night ends wins.",
+                ],
+              },
+            ],
+          }
+        : {
+            sections: [
+              {
+                title: "Open Portal",
+                body: [
+                  "Heroes begin the adventure on this space and may share it while the Portal is open.",
+                  "In One to Return, the Portal closes at the end of Day 1 and eliminates any hero still standing on it.",
+                ],
+              },
+            ],
+          },
+  },
   [SITE_VOLKARES_CAMP]: {
     name: "Volkare's Camp",
     tooltip: (context) => context.isConquered

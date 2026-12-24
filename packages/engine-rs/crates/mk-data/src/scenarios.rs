@@ -58,6 +58,12 @@ define_scenarios!(
     SCENARIO_DRUID_NIGHTS_EPIC_3P => ("druid_nights_epic_3p", druid_nights_epic_3p),
     SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P => ("druid_nights_epic_competitive_2p", druid_nights_epic_competitive_2p),
     SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P => ("druid_nights_epic_competitive_3p", druid_nights_epic_competitive_3p),
+    SCENARIO_ONE_TO_RETURN_2P => ("one_to_return_2p", one_to_return_2p),
+    SCENARIO_ONE_TO_RETURN_3P => ("one_to_return_3p", one_to_return_3p),
+    SCENARIO_ONE_TO_RETURN_4P => ("one_to_return_4p", one_to_return_4p),
+    SCENARIO_ONE_TO_RETURN_EPIC_2P => ("one_to_return_epic_2p", one_to_return_epic_2p),
+    SCENARIO_ONE_TO_RETURN_EPIC_3P => ("one_to_return_epic_3p", one_to_return_epic_3p),
+    SCENARIO_ONE_TO_RETURN_EPIC_4P => ("one_to_return_epic_4p", one_to_return_epic_4p),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -402,6 +408,127 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         end_trigger: ScenarioEndTrigger::CityRevealed,
         scoring_config: None,
     }
+}
+
+fn portal_return_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::None,
+        achievements: AchievementsConfig {
+            enabled: false,
+            mode: AchievementMode::Competitive,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![],
+    }
+}
+
+fn build_one_to_return(
+    players: u32,
+    countryside_tile_count: u32,
+    core_tile_count: u32,
+    city_tile_count: u32,
+    rounds_per_phase: u32,
+    default_city_level: u32,
+    tactic_removal_mode: TacticRemovalMode,
+) -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count,
+        core_tile_count,
+        city_tile_count,
+        map_shape: MapShape::Wedge,
+        day_rounds: rounds_per_phase,
+        night_rounds: rounds_per_phase,
+        total_rounds: rounds_per_phase * 2,
+        day_night_sequence: DayNightSequence::Standard,
+        min_players: players,
+        max_players: players,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: true,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![],
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: true,
+        default_city_level,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 0,
+        extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
+        initial_overlays: Vec::new(),
+        liberation_rules: Vec::new(),
+        initial_faction_leader_levels: BTreeMap::new(),
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
+        tactic_removal_mode,
+        dummy_tactic_order: DummyTacticOrder::None,
+        end_trigger: ScenarioEndTrigger::PortalReturn,
+        scoring_config: Some(portal_return_scoring()),
+    }
+}
+
+/// One to Return — 2-player standard competitive scenario (2D/2N, Wedge 7/1/1, city lvl 3).
+pub fn one_to_return_2p() -> ScenarioConfig {
+    build_one_to_return(2, 7, 1, 1, 2, 3, TacticRemovalMode::RemoveTwo)
+}
+
+/// One to Return — 3-player standard competitive scenario (2D/2N, Wedge 8/2/2, city lvl 3).
+pub fn one_to_return_3p() -> ScenarioConfig {
+    build_one_to_return(3, 8, 2, 2, 2, 3, TacticRemovalMode::RemoveOne)
+}
+
+/// One to Return — 4-player standard competitive scenario (2D/2N, Wedge 10/3/3, city lvl 3).
+pub fn one_to_return_4p() -> ScenarioConfig {
+    build_one_to_return(4, 10, 3, 3, 2, 3, TacticRemovalMode::None)
+}
+
+/// One to Return (Epic) — 2-player competitive scenario (3D/3N, Wedge 8/2/2, city lvl 4).
+pub fn one_to_return_epic_2p() -> ScenarioConfig {
+    build_one_to_return(2, 8, 2, 2, 3, 4, TacticRemovalMode::RemoveTwo)
+}
+
+/// One to Return (Epic) — 3-player competitive scenario (3D/3N, Wedge 9/3/3, city lvl 4).
+pub fn one_to_return_epic_3p() -> ScenarioConfig {
+    build_one_to_return(3, 9, 3, 3, 3, 4, TacticRemovalMode::RemoveOne)
+}
+
+/// One to Return (Epic) — 4-player competitive scenario (3D/3N, Wedge 11/4/4, city lvl 4).
+pub fn one_to_return_epic_4p() -> ScenarioConfig {
+    build_one_to_return(4, 11, 4, 4, 3, 4, TacticRemovalMode::None)
 }
 
 fn full_conquest_scoring() -> ScenarioScoringConfig {
@@ -1765,8 +1892,14 @@ mod tests {
             (SCENARIO_DRUID_NIGHTS_EPIC_3P, "druid_nights_epic_3p", druid_nights_epic_3p),
             (SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P, "druid_nights_epic_competitive_2p", druid_nights_epic_competitive_2p),
             (SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P, "druid_nights_epic_competitive_3p", druid_nights_epic_competitive_3p),
+            (SCENARIO_ONE_TO_RETURN_2P, "one_to_return_2p", one_to_return_2p),
+            (SCENARIO_ONE_TO_RETURN_3P, "one_to_return_3p", one_to_return_3p),
+            (SCENARIO_ONE_TO_RETURN_4P, "one_to_return_4p", one_to_return_4p),
+            (SCENARIO_ONE_TO_RETURN_EPIC_2P, "one_to_return_epic_2p", one_to_return_epic_2p),
+            (SCENARIO_ONE_TO_RETURN_EPIC_3P, "one_to_return_epic_3p", one_to_return_epic_3p),
+            (SCENARIO_ONE_TO_RETURN_EPIC_4P, "one_to_return_epic_4p", one_to_return_epic_4p),
         ];
-        assert_eq!(cases.len(), 32);
+        assert_eq!(cases.len(), 38);
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
             assert_eq!(constant, expected_wire);

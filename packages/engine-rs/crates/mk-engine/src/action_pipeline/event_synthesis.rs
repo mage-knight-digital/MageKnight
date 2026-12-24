@@ -6,12 +6,14 @@
 //! single `EventContext::capture` / `EventContext::finish` lifecycle.
 
 use mk_types::enums::*;
-use mk_types::events::{CardPlayMode, GameEvent};
+use mk_types::events::{
+    CardPlayMode, GameEvent, PLAYER_ELIMINATED_REASON_PORTAL_CLOSED_DAY_1,
+};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, CombatInstanceId, PlayerId, SkillId, UnitId, UnitInstanceId};
 use mk_types::legal_action::{CardEndTurnDecision, LegalAction, TacticDecisionData};
 use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
-use mk_types::state::{Crystals, GameState, PlayerState};
+use mk_types::state::{Crystals, GameState, PlayerFlags, PlayerState};
 
 use crate::movement::player_site_type;
 use crate::scoring::count_player_wounds;
@@ -22,7 +24,6 @@ const INTERACTION_HEAL: &str = "Heal";
 const INTERACTION_HEAL_UNIT: &str = "HealUnit";
 const INTERACTION_BUY_SPELL: &str = "BuySpell";
 const INTERACTION_LEARN_ADVANCED_ACTION: &str = "LearnAdvancedAction";
-const GAME_ENDED_REASON_GAME_OVER: &str = "game_over";
 /// Fallback kind emitted when a 1-target lazy `SubsetSelect` auto-confirms and clears
 /// `pending.active` before `EventContext::finish()` runs (preserves replay event shape).
 const SUBSET_KIND_FALLBACK: &str = "selection";
@@ -63,6 +64,7 @@ pub(super) struct EventContext {
     pre_crystals: Vec<Crystals>,
     pre_defeated: Vec<CombatInstanceId>,
     pre_reputations: Vec<i8>,
+    pre_eliminated: Vec<bool>,
     pre_units: Vec<RosterEntry>,
     pre_skills: Vec<SkillId>,
     pre_combat_phase: Option<CombatPhase>,
@@ -93,6 +95,11 @@ impl EventContext {
             })
             .unwrap_or_default();
         let pre_reputations: Vec<i8> = state.players.iter().map(|p| p.reputation).collect();
+        let pre_eliminated: Vec<bool> = state
+            .players
+            .iter()
+            .map(|p| p.flags.contains(PlayerFlags::ELIMINATED))
+            .collect();
         let pre_units = roster_snapshot(player);
         let pre_skills: Vec<SkillId> = player.skills.clone();
         let pre_combat_phase = state.combat.as_ref().map(|c| c.phase);
@@ -110,6 +117,7 @@ impl EventContext {
             pre_crystals,
             pre_defeated,
             pre_reputations,
+            pre_eliminated,
             pre_units,
             pre_skills,
             pre_combat_phase,
@@ -346,10 +354,21 @@ impl EventContext {
             }
         }
 
+        // Detect newly eliminated players before RoundEnded / GameEnded transitions.
+        for (player, &was_eliminated) in state.players.iter().zip(self.pre_eliminated.iter()) {
+            if !was_eliminated && player.flags.contains(PlayerFlags::ELIMINATED) {
+                delta_events.push(GameEvent::PlayerEliminated {
+                    player_id: player.id.clone(),
+                    reason: PLAYER_ELIMINATED_REASON_PORTAL_CLOSED_DAY_1.to_string(),
+                });
+            }
+        }
+
         // Detect game end
         if result.game_ended {
             delta_events.push(GameEvent::GameEnded {
-                reason: GAME_ENDED_REASON_GAME_OVER.to_string(),
+                reason: crate::end_turn::game_ended_reason(state).to_string(),
+                winning_player_id: state.winning_player_id.clone(),
             });
         }
 

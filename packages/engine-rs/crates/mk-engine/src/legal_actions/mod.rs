@@ -259,8 +259,8 @@ pub fn enumerate_legal_actions_with_undo(
     //   - Multiplayer, no announcement yet: must announce end of round
     //   - Multiplayer, announced by someone else: must forfeit turn
     if utils::must_forfeit_or_announce(state, player) {
-        if state.players.len() == 1 {
-            // Solo: forfeit turn (which triggers round end via check_round_end)
+        if crate::end_turn::active_player_count(state) == 1 {
+            // Solo or lone survivor: forfeit turn (triggers round end via check_round_end)
             actions.push(LegalAction::ForfeitTurn);
         } else if state.end_of_round_announced_by.is_none() {
             // Multiplayer: must announce end of round
