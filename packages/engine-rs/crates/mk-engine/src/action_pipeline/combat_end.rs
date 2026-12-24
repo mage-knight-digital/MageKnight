@@ -595,30 +595,8 @@ fn resolve_site_conquest(
                             }
                         }
                     } else if summary.site_conquered && !defer_coop_city_resolution {
-                        let mut conquered_mine_rep: i32 = 0;
-                        let tile_id = hex.tile_id;
-                        if let Some(ref mut site) = hex.site {
-                            if !site.is_conquered {
-                                site.is_conquered = true;
-                                site.owner = Some(player_id.clone());
-                                outcomes.conquered_site_type = Some(site.site_type);
-                                hex.shield_tokens.push(player_id.clone());
-                                if site.site_type == SiteType::Mine
-                                    && state.scenario_config.mines_require_liberation
-                                {
-                                    conquered_mine_rep = if mk_data::tiles::is_core_tile(tile_id) {
-                                        2
-                                    } else {
-                                        1
-                                    };
-                                }
-                            }
-                        }
-                        if conquered_mine_rep > 0 {
-                            state.players[player_idx].reputation =
-                                (state.players[player_idx].reputation as i32 + conquered_mine_rep)
-                                    .clamp(-7, 7) as i8;
-                        }
+                        outcomes.conquered_site_type =
+                            apply_non_city_conquest(state, player_idx, hex_coord);
                     }
                 }
             }
@@ -690,6 +668,66 @@ fn resolve_site_conquest(
     }
 
     outcomes
+}
+
+/// Mark a non-city site conquered by `player_idx`, place their Shield, and apply any
+/// Mines Liberation Reputation bonus. Returns the newly conquered `SiteType`, if any.
+fn apply_non_city_conquest(
+    state: &mut GameState,
+    player_idx: usize,
+    hex_coord: HexCoord,
+) -> Option<SiteType> {
+    let player_id = state.players[player_idx].id.clone();
+    let mut conquered_site_type = None;
+    let mut conquered_mine_rep: i32 = 0;
+    if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
+        let tile_id = hex.tile_id;
+        if let Some(ref mut site) = hex.site {
+            if !site.is_conquered {
+                site.is_conquered = true;
+                site.owner = Some(player_id.clone());
+                conquered_site_type = Some(site.site_type);
+                hex.shield_tokens.push(player_id);
+                if site.site_type == SiteType::Mine
+                    && state.scenario_config.mines_require_liberation
+                {
+                    conquered_mine_rep = if mk_data::tiles::is_core_tile(tile_id) {
+                        2
+                    } else {
+                        1
+                    };
+                }
+            }
+        }
+    }
+    if conquered_mine_rep > 0 {
+        state.players[player_idx].reputation =
+            (state.players[player_idx].reputation as i32 + conquered_mine_rep).clamp(-7, 7) as i8;
+    }
+    conquered_site_type
+}
+
+fn queue_conquered_site_reward(state: &mut GameState, player_idx: usize, site_type: SiteType) {
+    let suppress_mage_tower_spell =
+        site_type == SiteType::MageTower && state.scenario_config.mage_tower_no_conquest_spell;
+    if !suppress_mage_tower_spell {
+        if let Some(reward) = conquest_reward(site_type) {
+            sites::queue_site_reward(state, player_idx, reward);
+        }
+    }
+}
+
+/// Complete conquest of a non-city site (e.g. a Keep or Mage Tower cleared during a
+/// cooperative Faction Leader assault) for `player_idx`, including any conquest reward.
+pub(crate) fn conquer_non_city_site(
+    state: &mut GameState,
+    player_idx: usize,
+    hex_coord: HexCoord,
+) {
+    if let Some(site_type) = apply_non_city_conquest(state, player_idx, hex_coord) {
+        check_mines_liberation_scenario_end(state);
+        queue_conquered_site_reward(state, player_idx, site_type);
+    }
 }
 
 /// Move one Faction Leader's level marker: down to the highest level without a Shield,
@@ -777,13 +815,7 @@ pub(super) fn end_combat(
         sites::queue_site_reward(state, player_idx, reward);
     }
     if let Some(site_type) = outcomes.conquered_site_type {
-        let suppress_mage_tower_spell = site_type == SiteType::MageTower
-            && state.scenario_config.mage_tower_no_conquest_spell;
-        if !suppress_mage_tower_spell {
-            if let Some(reward) = conquest_reward(site_type) {
-                sites::queue_site_reward(state, player_idx, reward);
-            }
-        }
+        queue_conquered_site_reward(state, player_idx, site_type);
     }
 
     // Dueling: award fame bonus if target defeated without unit involvement

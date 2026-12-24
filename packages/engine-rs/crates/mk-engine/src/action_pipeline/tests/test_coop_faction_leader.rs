@@ -775,3 +775,58 @@ fn fortified_leader_space_incurs_reputation_penalty_on_entry() {
     assert!(g.state.combat.as_ref().unwrap().is_at_fortified_site);
     assert_eq!(g.state.players[0].reputation, rep_before - 1);
 }
+
+#[test]
+fn clearing_a_leader_guarded_mage_tower_conquers_it_and_grants_spell_to_initiator() {
+    let mut g = game(1, 0, Some(SiteType::MageTower));
+    let p0_id = g.state.players[0].id.clone();
+    agree(&mut g);
+    enter(&mut g, 0);
+    // Fortified site blocks plain Ranged; use Siege Fire to defeat the leader in RangedSiege.
+    let leader = leader_instance(&g.state);
+    {
+        let attack = &mut g.state.players[0].combat_accumulator.attack;
+        attack.siege = 40;
+        attack.siege_elements.fire = 40;
+    }
+    let eligible = eligible_attack_targets(
+        g.state.combat.as_ref().unwrap(),
+        CombatType::Siege,
+        &[],
+        Some(p0_id.as_str()),
+    );
+    let index = eligible.iter().position(|id| *id == leader).expect("leader siege-targetable");
+    let epoch = g.state.action_epoch;
+    apply_legal_action(&mut g.state, &mut g.undo, 0, &LegalAction::SubsetSelect { index }, epoch)
+        .unwrap();
+    if g.state.players[0].pending.has_active() {
+        let epoch = g.state.action_epoch;
+        apply_legal_action(&mut g.state, &mut g.undo, 0, &LegalAction::SubsetConfirm, epoch)
+            .unwrap();
+    }
+    let epoch = g.state.action_epoch;
+    apply_legal_action(&mut g.state, &mut g.undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    finish_combat(&mut g, 0);
+
+    // Intermediate state: not conquered until the final participant finishes.
+    let hex_mid = &g.state.map.hexes[&POS.key()];
+    assert!(!hex_mid.site.as_ref().unwrap().is_conquered);
+    assert!(hex_mid.shield_tokens.is_empty());
+
+    // Final invitee skips via exhaustion; initiator conquers the Mage Tower and gets its Spell.
+    g.state.players[1].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)].into();
+    g.state.players[1].move_points = 0;
+    apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| matches!(a, LegalAction::EndTurn));
+
+    let hex_after = &g.state.map.hexes[&POS.key()];
+    let site = hex_after.site.as_ref().unwrap();
+    assert!(site.is_conquered);
+    assert_eq!(site.owner.as_ref(), Some(&p0_id));
+    assert_eq!(hex_after.shield_tokens, vec![p0_id]);
+    assert!(g.state.players[0].pending.has_active());
+    let p0_legal = crate::legal_actions::enumerate_legal_actions(&g.state, 0);
+    assert!(p0_legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::SelectReward { .. })));
+}

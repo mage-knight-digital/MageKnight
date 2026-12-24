@@ -1164,22 +1164,44 @@ fn finalize_cooperative_assault(state: &mut GameState, acting_player_idx: usize)
             if leader_defeated {
                 // The initiator keeps the leader's space; everyone else withdraws.
                 staying = Some(coop.proposer_idx);
-                // A guarded location is liberated for the initiator once the leader and
-                // every accompanying token are gone.
+                // A guarded location is liberated (or an ordinary fortified site like a Keep /
+                // Mage Tower is conquered) for the initiator once the leader and all guards are gone.
                 let key = coop.city_coord.key();
-                let ready = state
+                let hex_clear = state
                     .map
-                    .liberation_sites
+                    .hexes
                     .get(&key)
-                    .is_some_and(|l| !l.is_liberated && l.pending_spawns.is_empty())
-                    && state
-                        .map
-                        .hexes
-                        .get(&key)
-                        .is_some_and(|h| h.enemies.is_empty())
+                    .is_some_and(|h| h.enemies.is_empty())
                     && active_faction_leader_at(state, coop.city_coord).is_none();
-                if ready {
-                    crate::liberation::complete_liberation(state, coop.proposer_idx, coop.city_coord);
+                if hex_clear {
+                    if let Some(lib_site) = state.map.liberation_sites.get(&key) {
+                        if !lib_site.is_liberated && lib_site.pending_spawns.is_empty() {
+                            crate::liberation::complete_liberation(
+                                state,
+                                coop.proposer_idx,
+                                coop.city_coord,
+                            );
+                        }
+                    } else {
+                        let is_conquerable = state
+                            .map
+                            .hexes
+                            .get(&key)
+                            .and_then(|h| h.site.as_ref())
+                            .is_some_and(|s| {
+                                !s.is_conquered
+                                    && (mk_data::sites::is_fortified(s.site_type)
+                                        || (s.site_type == SiteType::Mine
+                                            && state.scenario_config.mines_require_liberation))
+                            });
+                        if is_conquerable {
+                            crate::action_pipeline::conquer_non_city_site(
+                                state,
+                                coop.proposer_idx,
+                                coop.city_coord,
+                            );
+                        }
+                    }
                 }
             }
         }
