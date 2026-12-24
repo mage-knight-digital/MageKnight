@@ -480,27 +480,7 @@ fn resolve_site_conquest(
                 {
                     return outcomes;
                 }
-                let hex = state.map.hexes.get_mut(&key).expect("revealed location");
-                let site = hex.site.as_mut().expect("liberation site");
-                location.is_liberated = true;
-                location.pending_spawns.clear();
-                location.liberated_by = Some(player_id.clone());
-                site.is_conquered = true;
-                site.owner = Some(player_id.clone());
-                if location.shield_on_liberate {
-                    hex.shield_tokens.push(player_id.clone());
-                }
-                crate::effect_queue::change_reputation(
-                    &mut state.players[player_idx],
-                    i32::from(location.reputation_bonus),
-                );
-                state.event_buffer.push(mk_types::events::GameEvent::SiteConquered {
-                    player_id,
-                    site_type: location.site_type,
-                });
-                if let Some(reward) = location.reward.clone() {
-                    sites::queue_site_reward(state, player_idx, reward);
-                }
+                crate::liberation::complete_liberation(state, player_idx, coord);
             }
         }
         CombatContext::BurnMonastery => {
@@ -614,31 +594,9 @@ fn resolve_site_conquest(
                                 }
                             }
                         }
-                    } else if summary.site_conquered {
-                        let mut conquered_mine_rep: i32 = 0;
-                        let tile_id = hex.tile_id;
-                        if let Some(ref mut site) = hex.site {
-                            if !site.is_conquered {
-                                site.is_conquered = true;
-                                site.owner = Some(player_id.clone());
-                                outcomes.conquered_site_type = Some(site.site_type);
-                                hex.shield_tokens.push(player_id.clone());
-                                if site.site_type == SiteType::Mine
-                                    && state.scenario_config.mines_require_liberation
-                                {
-                                    conquered_mine_rep = if mk_data::tiles::is_core_tile(tile_id) {
-                                        2
-                                    } else {
-                                        1
-                                    };
-                                }
-                            }
-                        }
-                        if conquered_mine_rep > 0 {
-                            state.players[player_idx].reputation =
-                                (state.players[player_idx].reputation as i32 + conquered_mine_rep)
-                                    .clamp(-7, 7) as i8;
-                        }
+                    } else if summary.site_conquered && !defer_coop_city_resolution {
+                        outcomes.conquered_site_type =
+                            apply_non_city_conquest(state, player_idx, hex_coord);
                     }
                 }
             }
@@ -712,10 +670,94 @@ fn resolve_site_conquest(
     outcomes
 }
 
-/// Move each fought Faction Leader's level marker now that combat is over: down to the
-/// highest level without a Shield, or off the dial once level 1 is marked. Shield marks
-/// are kept for later combats and end-of-game scoring.
+/// Mark a non-city site conquered by `player_idx`, place their Shield, and apply any
+/// Mines Liberation Reputation bonus. Returns the newly conquered `SiteType`, if any.
+fn apply_non_city_conquest(
+    state: &mut GameState,
+    player_idx: usize,
+    hex_coord: HexCoord,
+) -> Option<SiteType> {
+    let player_id = state.players[player_idx].id.clone();
+    let mut conquered_site_type = None;
+    let mut conquered_mine_rep: i32 = 0;
+    if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
+        let tile_id = hex.tile_id;
+        if let Some(ref mut site) = hex.site {
+            if !site.is_conquered {
+                site.is_conquered = true;
+                site.owner = Some(player_id.clone());
+                conquered_site_type = Some(site.site_type);
+                hex.shield_tokens.push(player_id);
+                if site.site_type == SiteType::Mine
+                    && state.scenario_config.mines_require_liberation
+                {
+                    conquered_mine_rep = if mk_data::tiles::is_core_tile(tile_id) {
+                        2
+                    } else {
+                        1
+                    };
+                }
+            }
+        }
+    }
+    if conquered_mine_rep > 0 {
+        state.players[player_idx].reputation =
+            (state.players[player_idx].reputation as i32 + conquered_mine_rep).clamp(-7, 7) as i8;
+    }
+    conquered_site_type
+}
+
+fn queue_conquered_site_reward(state: &mut GameState, player_idx: usize, site_type: SiteType) {
+    let suppress_mage_tower_spell =
+        site_type == SiteType::MageTower && state.scenario_config.mage_tower_no_conquest_spell;
+    if !suppress_mage_tower_spell {
+        if let Some(reward) = conquest_reward(site_type) {
+            sites::queue_site_reward(state, player_idx, reward);
+        }
+    }
+}
+
+/// Complete conquest of a non-city site (e.g. a Keep or Mage Tower cleared during a
+/// cooperative Faction Leader assault) for `player_idx`, including any conquest reward.
+pub(crate) fn conquer_non_city_site(
+    state: &mut GameState,
+    player_idx: usize,
+    hex_coord: HexCoord,
+) {
+    if let Some(site_type) = apply_non_city_conquest(state, player_idx, hex_coord) {
+        check_mines_liberation_scenario_end(state);
+        queue_conquered_site_reward(state, player_idx, site_type);
+    }
+}
+
+/// Move one Faction Leader's level marker: down to the highest level without a Shield,
+/// or off the dial once level 1 is marked. Idempotent; Shield marks are kept for later
+/// combats and end-of-game scoring.
+pub(crate) fn settle_faction_leader(state: &mut GameState, faction: Faction) {
+    let Some(leader) = state.faction_leaders.get_mut(&faction) else {
+        return;
+    };
+    match leader.next_unmarked_level() {
+        Some(level) => leader.current_level = level,
+        None => {
+            leader.defeated = true;
+            leader.current_level = 0;
+            leader.position = None;
+        }
+    }
+}
+
+/// Move each fought Faction Leader's level marker now that combat is over. During a
+/// cooperative assault the marker only moves once the last participant finishes
+/// (`finalize_cooperative_assault` settles it when the last participant skips entry).
 fn settle_faction_leaders_combat_end(state: &mut GameState) {
+    if state
+        .cooperative_assault
+        .as_ref()
+        .is_some_and(|coop| coop.active_participant_idx + 1 < coop.participants.len())
+    {
+        return;
+    }
     let Some(combat) = state.combat.as_deref() else {
         return;
     };
@@ -728,17 +770,7 @@ fn settle_faction_leaders_combat_end(state: &mut GameState) {
         })
         .collect();
     for faction in factions {
-        let Some(leader) = state.faction_leaders.get_mut(&faction) else {
-            continue;
-        };
-        match leader.next_unmarked_level() {
-            Some(level) => leader.current_level = level,
-            None => {
-                leader.defeated = true;
-                leader.current_level = 0;
-                leader.position = None;
-            }
-        }
+        settle_faction_leader(state, faction);
     }
 }
 
@@ -783,13 +815,7 @@ pub(super) fn end_combat(
         sites::queue_site_reward(state, player_idx, reward);
     }
     if let Some(site_type) = outcomes.conquered_site_type {
-        let suppress_mage_tower_spell = site_type == SiteType::MageTower
-            && state.scenario_config.mage_tower_no_conquest_spell;
-        if !suppress_mage_tower_spell {
-            if let Some(reward) = conquest_reward(site_type) {
-                sites::queue_site_reward(state, player_idx, reward);
-            }
-        }
+        queue_conquered_site_reward(state, player_idx, site_type);
     }
 
     // Dueling: award fame bonus if target defeated without unit involvement

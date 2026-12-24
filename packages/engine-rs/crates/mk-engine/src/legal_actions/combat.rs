@@ -274,6 +274,8 @@ pub fn eligible_attack_targets(
     combat_resolution::active_faced_enemies(combat, player_id)
         .filter(|(enemy, def)| {
             combat_resolution::is_targetable_by_player_effects(enemy)
+                // A leader whose levels an earlier cooperative participant already marked.
+                && !combat.exhausted_leader_ids.contains(&enemy.instance_id)
                 // A leader takes one attack per player per phase.
                 && !(enemy.is_faction_leader()
                     && player_id_owned.as_ref().is_some_and(|pid| {

@@ -1538,7 +1538,7 @@ pub(super) fn apply_select_reward(
 
 /// Queue a site reward for the player. Auto-grants immediate rewards when no active
 /// pending exists, or defers rewards until the current active pending resolves.
-pub(super) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
+pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
     match reward {
         SiteReward::Compound { rewards } => {
             // Flatten compound rewards — process each sub-reward in order

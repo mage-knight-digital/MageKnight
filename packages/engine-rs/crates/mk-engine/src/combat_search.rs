@@ -2699,6 +2699,7 @@ fn build_combat_transposition_key(
             city_color,
             defeat_order: _,
             faction_leader_attacked_in_phase,
+            exhausted_leader_ids,
         } = combat_state.as_ref();
 
         e.write_u8(match phase {
@@ -2813,6 +2814,10 @@ fn build_combat_transposition_key(
         for (instance_id, player_id) in faction_leader_attacked_in_phase {
             e.write_str(instance_id.as_str());
             e.write_str(player_id.as_str());
+        }
+        e.write_usize(exhausted_leader_ids.len());
+        for instance_id in exhausted_leader_ids {
+            e.write_str(instance_id.as_str());
         }
         e.write_option(city_color, |e, c| e.write_basic_mana_color(*c));
         // Encode only the chronological player sequence for city-shield-eligible defeats via the

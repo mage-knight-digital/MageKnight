@@ -17,6 +17,7 @@ This book has two parts, the Rulebook and the Scenario Book. The Rulebook provid
 - Wounds and Healing
 - Player versus Player Combat
 - Cooperative City Assault
+- Cooperative Faction Leader Assault
 
 ### Scenario Book
 - General Principles
@@ -1142,6 +1143,19 @@ This book has two parts, the Rulebook and the Scenario Book. The Rulebook provid
 This scenario book has three parts. First, there are some general principles that apply to all scenarios, or to a subcategory of scenarios (like cooperative scenarios). In the second part, there are optional variant rules you can use for your game. The third part contains descriptions of the scenarios.
 
 ---
+
+
+## Cooperative Faction Leader Assault
+
+*Shades of Tezla.* Assaulting a Faction Leader works like a Cooperative City Assault (same initiation, agreement, Round Order token and sequential-turn rules), with these differences ([#531](https://github.com/mage-knight-digital/MageKnight/issues/531)):
+
+1. **Target:** a space holding an active Faction Leader (including a Necropolis). A Graveyard or other adventure site is not a target.
+2. **Distribution:** the leader's accompanying enemy tokens are divided. When there are fewer tokens than participants a share may be empty, because every participant fights the leader.
+3. **Entry:** each participant first moves onto the leader's space at its normal terrain cost (a Necropolis costs 2) and then fights their enemies plus the Faction Leader. Reputation is lost only when the space is a fortified site.
+4. **Every participant suffers the leader's attacks** at the level it had when the assault began. Against a summon-only Dark Crusader level (4, 7, 10) each participant draws their own summons at their own Block; they are discarded when that participant's combat ends.
+5. **Attacking the leader is optional for each participant.** Shield marks and Fame accrue to whoever marks each level. Once every level is marked, later participants still face the leader but cannot attack it.
+6. **The leader's level marker moves only after the last participant finishes** (or skips entry).
+7. **If the leader is defeated,** the player who initiated the assault stays on its space (if they entered it; an initiator who skipped entry stays where they were); everyone else returns to the space they attacked from. If the leader survives, every participant returns. Defeating the leader does not clear its accompanying tokens. A Necropolis is liberated, for the initiator, only once the leader and every token are gone.
 
 ## I. General Principles
 
