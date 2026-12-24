@@ -2362,6 +2362,7 @@ mod tests {
         session.state.current_player_index = 0;
         session.state.pending_cooperative_assault =
             Some(mk_types::state::CooperativeAssaultProposal {
+                target: Default::default(),
                 proposer_idx: 0,
                 hex_coord: mk_types::hex::HexCoord::new(1, 0),
                 invited_player_idxs: vec![1],
@@ -3355,6 +3356,7 @@ mod tests {
         session.state.players[1].hand.clear();
         session.state.pending_cooperative_assault =
             Some(mk_types::state::CooperativeAssaultProposal {
+                target: Default::default(),
                 proposer_idx: 0,
                 hex_coord: mk_types::hex::HexCoord::new(1, 0),
                 invited_player_idxs: vec![1],
@@ -6259,6 +6261,7 @@ mod tests {
         session.state.current_player_index = 0;
         session.state.pending_cooperative_assault =
             Some(mk_types::state::CooperativeAssaultProposal {
+                target: Default::default(),
                 proposer_idx: 0,
                 hex_coord: mk_types::hex::HexCoord::new(1, 0),
                 invited_player_idxs: vec![1],

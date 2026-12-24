@@ -1,0 +1,366 @@
+//! Cooperative Faction Leader assault (#531): leader spaces as cooperative targets,
+//! deferred level-marker settlement, per-participant summons, and defeat repositioning.
+
+use super::*;
+use crate::combat_resolution::player_faces_enemy;
+use crate::legal_actions::combat::eligible_attack_targets;
+use crate::liberation::{
+    is_location_liberated, mark_location_for_liberation, LiberationConfig,
+};
+use crate::setup::create_multiplayer_game;
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::scenarios::{first_reconnaissance_2p, SCENARIO_FIRST_RECONNAISSANCE_2P};
+use mk_types::enums::Faction::DarkCrusaders;
+use mk_types::hex::HexCoord;
+use mk_types::state::{HexEnemy, HexState, Site};
+
+const POS: HexCoord = HexCoord { q: 2, r: 0 };
+
+struct Game {
+    state: GameState,
+    undo: UndoStack,
+    origins: [HexCoord; 2],
+}
+
+/// Two players adjacent to `POS`, a Dark Crusader leader at `level` standing there with
+/// `tokens` accompanying enemies on a plain hex (`site` optional).
+fn game(level: u8, tokens: usize, site: Option<SiteType>) -> Game {
+    let mut state = create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        first_reconnaissance_2p(),
+        SCENARIO_FIRST_RECONNAISSANCE_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    for player in &mut state.players {
+        player.selected_tactic = Some(TacticId::from(mk_data::tactics::TACTIC_PLANNING));
+        player.flags.insert(PlayerFlags::TACTIC_FLIPPED);
+    }
+    let mut hex = HexState {
+        coord: POS,
+        terrain: Terrain::Plains,
+        tile_id: TileId::StartingA,
+        site: site.map(|site_type| Site {
+            site_type,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+        rampaging_enemies: arrayvec::ArrayVec::new(),
+        enemies: arrayvec::ArrayVec::new(),
+        ruins_token: None,
+        shield_tokens: Vec::new(),
+    };
+    for copy in 1..=tokens as u32 {
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, copy)),
+            color: EnemyColor::Gray,
+            is_revealed: true,
+        });
+    }
+    state.map.hexes.insert(POS.key(), hex);
+    state.faction_leaders.insert(
+        DarkCrusaders,
+        FactionLeaderState {
+            faction: DarkCrusaders,
+            initial_level: level,
+            current_level: level,
+            marked_levels: Default::default(),
+            position: Some(POS),
+            defeated: false,
+        },
+    );
+    let neighbors = POS.neighbors();
+    let origins = [neighbors[0], neighbors[1]];
+    state.players[0].position = Some(origins[0]);
+    state.players[1].position = Some(origins[1]);
+    Game {
+        state,
+        undo: UndoStack::new(),
+        origins,
+    }
+}
+
+fn proposals(state: &GameState) -> Vec<LegalAction> {
+    crate::legal_actions::enumerate_legal_actions(state, 0)
+        .actions
+        .into_iter()
+        .filter(|a| matches!(a, LegalAction::ProposeCooperativeAssault { hex_coord, .. } if *hex_coord == POS))
+        .collect()
+}
+
+/// Propose with the first legal split and have player 1 accept: player 0 is now in Pre-Move.
+fn agree(game: &mut Game) {
+    apply_enumerated_for(&mut game.state, &mut game.undo, 0, |a| {
+        matches!(a, LegalAction::ProposeCooperativeAssault { hex_coord, .. } if *hex_coord == POS)
+    });
+    apply_enumerated_for(&mut game.state, &mut game.undo, 1, |a| {
+        matches!(a, LegalAction::RespondToCooperativeProposal { accept: true })
+    });
+}
+
+fn enter(game: &mut Game, idx: usize) {
+    game.state.players[idx].move_points = 10;
+    apply_enumerated_for(&mut game.state, &mut game.undo, idx, |a| {
+        matches!(a, LegalAction::Move { target, .. } if *target == POS)
+    });
+    assert!(game.state.combat.is_some(), "player {idx} must be in combat");
+}
+
+fn end_phase(game: &mut Game, idx: usize) {
+    apply_enumerated_for(&mut game.state, &mut game.undo, idx, |a| {
+        matches!(a, LegalAction::EndCombatPhase)
+    });
+}
+
+fn finish_combat(game: &mut Game, idx: usize) {
+    for _ in 0..8 {
+        if game.state.combat.is_none() {
+            return;
+        }
+        end_phase(game, idx);
+    }
+    assert!(game.state.combat.is_none(), "combat must end");
+}
+
+fn leader_instance(state: &GameState) -> CombatInstanceId {
+    state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .find(|e| e.is_faction_leader())
+        .unwrap()
+        .instance_id
+        .clone()
+}
+
+/// Select the leader and resolve a ranged Fire attack of `amount` as player `idx`.
+fn ranged_fire_at_leader(game: &mut Game, idx: usize, amount: u32) {
+    let leader = leader_instance(&game.state);
+    {
+        let attack = &mut game.state.players[idx].combat_accumulator.attack;
+        attack.ranged = amount;
+        attack.ranged_elements.fire = amount;
+    }
+    let pid = game.state.players[idx].id.clone();
+    let eligible = eligible_attack_targets(
+        game.state.combat.as_ref().unwrap(),
+        CombatType::Ranged,
+        &[],
+        Some(pid.as_str()),
+    );
+    let index = eligible.iter().position(|id| *id == leader).expect("leader targetable");
+    let epoch = game.state.action_epoch;
+    apply_legal_action(
+        &mut game.state,
+        &mut game.undo,
+        idx,
+        &LegalAction::SubsetSelect { index },
+        epoch,
+    )
+    .unwrap();
+    if game.state.players[idx].pending.has_active() {
+        let epoch = game.state.action_epoch;
+        apply_legal_action(
+            &mut game.state,
+            &mut game.undo,
+            idx,
+            &LegalAction::SubsetConfirm,
+            epoch,
+        )
+        .unwrap();
+    }
+    let epoch = game.state.action_epoch;
+    apply_legal_action(
+        &mut game.state,
+        &mut game.undo,
+        idx,
+        &LegalAction::ResolveAttack,
+        epoch,
+    )
+    .unwrap();
+}
+
+fn marked(state: &GameState) -> Vec<u8> {
+    state.faction_leaders[&DarkCrusaders]
+        .marked_levels
+        .keys()
+        .copied()
+        .collect()
+}
+
+#[test]
+fn leader_space_is_offered_but_a_graveyard_or_bare_hex_is_not() {
+    let game_with_leader = game(4, 2, None);
+    assert!(!proposals(&game_with_leader.state).is_empty());
+
+    // Graveyard guarded only by regular enemies: an adventure site, never a target.
+    let mut graveyard = game(4, 2, Some(SiteType::Graveyard));
+    graveyard.state.faction_leaders.clear();
+    assert!(proposals(&graveyard.state).is_empty());
+
+    // A defeated leader is not a target either.
+    let mut defeated = game(4, 2, None);
+    defeated.state.faction_leaders.get_mut(&DarkCrusaders).unwrap().defeated = true;
+    assert!(proposals(&defeated.state).is_empty());
+}
+
+#[test]
+fn leader_with_fewer_tokens_than_players_may_give_empty_shares() {
+    let g = game(4, 0, None);
+    let found = proposals(&g.state);
+    assert_eq!(found.len(), 1);
+    assert!(matches!(
+        &found[0],
+        LegalAction::ProposeCooperativeAssault { distribution, .. } if distribution == &[(0, 0), (1, 0)]
+    ));
+    // A city keeps its at-least-one-each rule.
+    assert!(crate::cooperative_assault::generate_distributions(0, &[1], 1).is_empty());
+}
+
+#[test]
+fn level_marker_waits_for_the_last_participant_and_the_initiator_stays_on_defeat() {
+    let mut g = game(2, 2, None);
+    agree(&mut g);
+    // Level-2 leader is Physical resistant; Fire 8 marks levels 2 and 1.
+    enter(&mut g, 0);
+    assert_eq!(g.state.players[0].reputation, 0, "unfortified entry costs no Reputation");
+    ranged_fire_at_leader(&mut g, 0, 8);
+    assert_eq!(marked(&g.state), vec![1, 2]);
+    finish_combat(&mut g, 0);
+
+    // The first participant is done, but the marker has not moved.
+    let leader = &g.state.faction_leaders[&DarkCrusaders];
+    assert!(!leader.defeated && leader.current_level == 2 && leader.position == Some(POS));
+
+    // The second participant still faces the leader, but cannot attack it.
+    enter(&mut g, 1);
+    let combat = g.state.combat.as_ref().unwrap();
+    let leader_enemy = combat.enemies.iter().find(|e| e.is_faction_leader()).unwrap();
+    assert!(!leader_enemy.is_defeated);
+    assert!(player_faces_enemy(combat, g.state.players[1].id.as_str(), leader_enemy));
+    assert!(combat.exhausted_leader_ids.contains(&leader_enemy.instance_id));
+    let pid = g.state.players[1].id.clone();
+    assert!(!eligible_attack_targets(combat, CombatType::Ranged, &[], Some(pid.as_str()))
+        .contains(&leader_enemy.instance_id));
+    finish_combat(&mut g, 1);
+
+    let leader = &g.state.faction_leaders[&DarkCrusaders];
+    assert!(leader.defeated && leader.current_level == 0 && leader.position.is_none());
+    assert_eq!(g.state.players[0].position, Some(POS), "initiator stays");
+    assert_eq!(g.state.players[1].position, Some(g.origins[1]), "invitee withdraws");
+}
+
+#[test]
+fn surviving_leader_sends_every_participant_home() {
+    let mut g = game(2, 2, None);
+    agree(&mut g);
+    enter(&mut g, 0);
+    ranged_fire_at_leader(&mut g, 0, 4); // marks level 2 only
+    assert_eq!(marked(&g.state), vec![2]);
+    finish_combat(&mut g, 0);
+    assert_eq!(g.state.faction_leaders[&DarkCrusaders].current_level, 2);
+    enter(&mut g, 1);
+    finish_combat(&mut g, 1);
+
+    let leader = &g.state.faction_leaders[&DarkCrusaders];
+    assert!(!leader.defeated && leader.current_level == 1);
+    assert_eq!(g.state.players[0].position, Some(g.origins[0]));
+    assert_eq!(g.state.players[1].position, Some(g.origins[1]));
+}
+
+#[test]
+fn a_last_participant_who_cannot_pay_still_settles_the_leader() {
+    let mut g = game(1, 0, None);
+    agree(&mut g);
+    enter(&mut g, 0);
+    ranged_fire_at_leader(&mut g, 0, 40);
+    finish_combat(&mut g, 0);
+    assert!(!g.state.faction_leaders[&DarkCrusaders].defeated);
+
+    // Player 1 has nothing playable and no Move: the exhaustion safeguard ends their entry.
+    g.state.players[1].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)].into();
+    g.state.players[1].move_points = 0;
+    apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| matches!(a, LegalAction::EndTurn));
+
+    let leader = &g.state.faction_leaders[&DarkCrusaders];
+    assert!(leader.defeated);
+    assert_eq!(g.state.players[0].position, Some(POS));
+    assert_eq!(g.state.players[1].position, Some(g.origins[1]));
+}
+
+#[test]
+fn each_participant_draws_their_own_summons_at_a_summon_only_level() {
+    let mut g = game(4, 0, None);
+    agree(&mut g);
+    for idx in 0..2 {
+        enter(&mut g, idx);
+        end_phase(&mut g, idx);
+        let combat = g.state.combat.as_ref().unwrap();
+        assert_eq!(combat.phase, CombatPhase::Block);
+        let summoned: Vec<_> = combat.enemies.iter().filter(|e| e.is_summoned()).collect();
+        assert_eq!(summoned.len(), 2, "player {idx} draws a fresh pair");
+        finish_combat(&mut g, idx);
+        assert!(g.state.combat.is_none());
+    }
+}
+
+fn liberation_game(tokens: usize) -> Game {
+    let mut g = game(1, tokens, Some(SiteType::Necropolis));
+    let mut config = LiberationConfig::for_site(SiteType::Necropolis, Vec::new());
+    config.spawn_immediately = false;
+    mark_location_for_liberation(&mut g.state, POS, config).unwrap();
+    g
+}
+
+#[test]
+fn defeating_the_leader_and_every_token_liberates_a_necropolis_for_the_initiator() {
+    let mut g = liberation_game(0);
+    agree(&mut g);
+    enter(&mut g, 0);
+    assert!(g.state.combat.as_ref().unwrap().night_mana_rules);
+    let rep = g.state.players[0].reputation;
+    ranged_fire_at_leader(&mut g, 0, 40);
+    finish_combat(&mut g, 0);
+    g.state.players[1].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)].into();
+    g.state.players[1].move_points = 0;
+    apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| matches!(a, LegalAction::EndTurn));
+
+    assert!(is_location_liberated(&g.state, POS));
+    let site = &g.state.map.liberation_sites[&POS.key()];
+    assert_eq!(site.liberated_by.as_ref(), Some(&g.state.players[0].id));
+    assert_eq!(g.state.players[0].reputation, rep + 1);
+    assert_eq!(g.state.players[0].position, Some(POS));
+}
+
+#[test]
+fn surviving_tokens_keep_the_necropolis_locked_even_after_the_leader_falls() {
+    let mut g = liberation_game(1);
+    agree(&mut g);
+    enter(&mut g, 0);
+    ranged_fire_at_leader(&mut g, 0, 40);
+    finish_combat(&mut g, 0);
+    g.state.players[1].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)].into();
+    g.state.players[1].move_points = 0;
+    apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| matches!(a, LegalAction::EndTurn));
+
+    assert!(g.state.faction_leaders[&DarkCrusaders].defeated);
+    assert!(!is_location_liberated(&g.state, POS));
+}
+
+#[test]
+fn proposals_and_state_without_a_target_load_as_city() {
+    let json = r#"{"proposer_idx":0,"hex_coord":{"q":0,"r":0},"invited_player_idxs":[1],"distribution":[[0,1],[1,1]],"accepted_player_idxs":[]}"#;
+    let proposal: CooperativeAssaultProposal = serde_json::from_str(json).unwrap();
+    assert_eq!(proposal.target, CooperativeAssaultTarget::City);
+    let leader = CooperativeAssaultTarget::FactionLeader { faction: DarkCrusaders };
+    let round_trip: CooperativeAssaultTarget =
+        serde_json::from_str(&serde_json::to_string(&leader).unwrap()).unwrap();
+    assert_eq!(round_trip, leader);
+}

@@ -45,8 +45,8 @@ pub fn apply_propose(
         ));
     }
 
-    // Validate city hex exists and has garrison
-    let garrison_size = get_garrison_size(state, hex_coord)?;
+    // Validate the target hex: an unconquered city, or an active Faction Leader's space
+    let (target, garrison_size) = resolve_cooperative_target(state, hex_coord)?;
 
     // Validate proposer is adjacent
     let proposer_pos = state.players[player_idx]
@@ -103,9 +103,16 @@ pub fn apply_propose(
     }
 
     // Validate distribution
-    validate_distribution(player_idx, invited_player_idxs, distribution, garrison_size)?;
+    validate_distribution(
+        player_idx,
+        invited_player_idxs,
+        distribution,
+        garrison_size,
+        target,
+    )?;
 
     state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+        target,
         proposer_idx: player_idx,
         hex_coord,
         invited_player_idxs: invited_player_idxs.to_vec(),
@@ -211,11 +218,15 @@ fn execute_agreement(
             .get(&hex_key)
             .ok_or_else(|| ApplyError::InternalError("CoopAssault: city hex not found".into()))?;
         (
-            hex_state.site.as_ref().and_then(|s| s.city_color),
+            hex_state
+                .site
+                .as_ref()
+                .and_then(|s| s.city_color)
+                .filter(|_| proposal.target == CooperativeAssaultTarget::City),
             hex_state.enemies.is_empty(),
         )
     };
-    if needs_city_draw {
+    if needs_city_draw && proposal.target == CooperativeAssaultTarget::City {
         let city_level = crate::movement::city_level_at(state, proposal.hex_coord);
         crate::movement::draw_city_defenders(state, proposal.hex_coord, city_color, city_level);
     }
@@ -269,13 +280,14 @@ fn execute_agreement(
             assigned_garrison_tokens,
             challenged_rampaging_hexes: Vec::new(),
             defeated_garrison_tokens: Vec::new(),
-            entered_city: false,
+            entered: false,
             completed: false,
         });
     }
 
     // Install sequential cooperative assault state; leave state.combat = None for Pre-Move window.
     state.cooperative_assault = Some(CooperativeAssaultState {
+        target: proposal.target,
         proposer_idx: proposal.proposer_idx,
         city_coord: proposal.hex_coord,
         city_color,
@@ -379,6 +391,87 @@ fn get_garrison_size(state: &GameState, hex_coord: HexCoord) -> Result<u32, Appl
     Ok(enemy_count)
 }
 
+/// The active (not defeated, level above 0) Faction Leader standing on `hex_coord`.
+pub fn active_faction_leader_at(state: &GameState, hex_coord: HexCoord) -> Option<&FactionLeaderState> {
+    state
+        .faction_leaders
+        .values()
+        .find(|l| !l.defeated && l.current_level > 0 && l.position == Some(hex_coord))
+}
+
+/// Resolve what a cooperative assault on `hex_coord` targets and how many accompanying
+/// or garrison tokens it must distribute. An unconquered city keeps the city rules;
+/// otherwise an active Faction Leader's space is a leader assault whose accompanying
+/// tokens are the enemies on the hex. Graveyards and other adventure sites are never targets.
+pub(crate) fn resolve_cooperative_target(
+    state: &GameState,
+    hex_coord: HexCoord,
+) -> Result<(CooperativeAssaultTarget, u32), ApplyError> {
+    if let Ok(size) = get_garrison_size(state, hex_coord) {
+        return Ok((CooperativeAssaultTarget::City, size));
+    }
+    let hex_state = state
+        .map
+        .hexes
+        .get(&hex_coord.key())
+        .ok_or_else(|| ApplyError::InternalError("CoopAssault: hex not found".into()))?;
+    if let Some(leader) = active_faction_leader_at(state, hex_coord) {
+        return Ok((
+            CooperativeAssaultTarget::FactionLeader {
+                faction: leader.faction,
+            },
+            hex_state.enemies.len() as u32,
+        ));
+    }
+    // Preserve the city-specific error for a bare city hex.
+    get_garrison_size(state, hex_coord).map(|size| (CooperativeAssaultTarget::City, size))
+}
+
+/// Minimum tokens each participant must receive. Cities require at least one each. A
+/// leader assault asks the same, but when the hex holds fewer tokens than participants
+/// everyone still fights the leader, so shares may be empty.
+pub(crate) fn distribution_min_share(
+    target: CooperativeAssaultTarget,
+    participant_count: usize,
+    token_count: u32,
+) -> u32 {
+    match target {
+        CooperativeAssaultTarget::City => 1,
+        CooperativeAssaultTarget::FactionLeader { .. } => {
+            u32::from(token_count as usize >= participant_count)
+        }
+    }
+}
+
+/// Move cost for the active participant to enter the target hex: the fixed `2` for a
+/// city (FAQ S10), the hex's effective cost (overlay-aware) for a Faction Leader.
+/// `u32::MAX` when the hex cannot be entered.
+pub(crate) fn entry_move_cost(
+    state: &GameState,
+    player_idx: usize,
+    coop: &CooperativeAssaultState,
+) -> u32 {
+    match coop.target {
+        CooperativeAssaultTarget::City => 2,
+        CooperativeAssaultTarget::FactionLeader { .. } => {
+            crate::movement::get_effective_hex_move_cost(state, player_idx, coop.city_coord)
+                .unwrap_or(u32::MAX)
+        }
+    }
+}
+
+/// Whether the target is assaulted as a fortified site (city, or a fortified site
+/// under the leader). Fortified assaults cost `-1` Reputation and withdraw on failure.
+fn target_is_fortified(state: &GameState, coop: &CooperativeAssaultState) -> bool {
+    match coop.target {
+        CooperativeAssaultTarget::City => true,
+        CooperativeAssaultTarget::FactionLeader { .. } => {
+            crate::movement::get_effective_site_type(state, coop.city_coord)
+                .is_some_and(|t| mk_data::sites::get_site_properties(t).fortified)
+        }
+    }
+}
+
 /// Validate an invitee for a cooperative assault.
 fn validate_invitee(
     state: &GameState,
@@ -430,6 +523,7 @@ fn validate_distribution(
     invited_player_idxs: &[usize],
     distribution: &[(usize, u32)],
     garrison_size: u32,
+    target: CooperativeAssaultTarget,
 ) -> Result<(), ApplyError> {
     // All participants must appear exactly once
     let mut all_participants = vec![proposer_idx];
@@ -441,6 +535,7 @@ fn validate_distribution(
         ));
     }
 
+    let min_share = distribution_min_share(target, all_participants.len(), garrison_size);
     let mut total_count = 0u32;
     for &(p_idx, count) in distribution {
         if !all_participants.contains(&p_idx) {
@@ -448,7 +543,7 @@ fn validate_distribution(
                 "CoopAssault: distribution contains unknown participant".into(),
             ));
         }
-        if count == 0 {
+        if count < min_share {
             return Err(ApplyError::InternalError(
                 "CoopAssault: each participant must get ≥1 enemy".into(),
             ));
@@ -507,10 +602,25 @@ pub fn find_eligible_invitees(
     eligible
 }
 
-/// Generate all valid distributions of `garrison_size` enemies among participants.
+/// Generate all valid city distributions of `garrison_size` enemies among participants.
 ///
-/// Each participant must get at least 1 enemy. Returns (invited_player_idxs, distribution) pairs.
+/// Each participant must get at least 1 enemy. Returns one distribution per valid split.
 pub fn generate_distributions(
+    initiator_idx: usize,
+    invitees: &[usize],
+    garrison_size: u32,
+) -> Vec<Vec<(usize, u32)>> {
+    generate_distributions_for(
+        CooperativeAssaultTarget::City,
+        initiator_idx,
+        invitees,
+        garrison_size,
+    )
+}
+
+/// Generate all valid distributions for `target` (see `distribution_min_share`).
+pub fn generate_distributions_for(
+    target: CooperativeAssaultTarget,
     initiator_idx: usize,
     invitees: &[usize],
     garrison_size: u32,
@@ -519,13 +629,15 @@ pub fn generate_distributions(
     all_participants.extend_from_slice(invitees);
     let n = all_participants.len();
 
-    if garrison_size < n as u32 {
-        return Vec::new(); // Can't give each participant at least 1
+    let min_share = distribution_min_share(target, n, garrison_size);
+    let reserved = min_share * n as u32;
+    if garrison_size < reserved {
+        return Vec::new(); // Can't give each participant the minimum share
     }
 
-    let remaining = garrison_size - n as u32; // After giving 1 each
+    let remaining = garrison_size - reserved;
     let mut results = Vec::new();
-    let mut counts = vec![1u32; n]; // Start with 1 each
+    let mut counts = vec![min_share; n];
 
     // Generate all ways to distribute `remaining` among `n` participants
     distribute_remaining(&all_participants, &mut counts, remaining, 0, &mut results);
@@ -729,7 +841,7 @@ pub fn apply_city_entry(
             .ok_or_else(|| {
                 ApplyError::InternalError("CoopAssault: active participant missing".into())
             })?;
-        if participant.entered_city {
+        if participant.entered {
             return Err(ApplyError::InternalError(
                 "CoopAssault: participant already entered city".into(),
             ));
@@ -749,10 +861,21 @@ pub fn apply_city_entry(
         )
     };
 
-    if state.players[player_idx].move_points < 2 {
-        return Err(ApplyError::InternalError(
-            "CoopAssault: need at least 2 Move to enter city".into(),
-        ));
+    let (entry_cost, fortified, target_kind) = {
+        let coop = state
+            .cooperative_assault
+            .as_ref()
+            .ok_or_else(|| ApplyError::InternalError("CoopAssault: no active assault".into()))?;
+        (
+            entry_move_cost(state, player_idx, coop),
+            target_is_fortified(state, coop),
+            coop.target,
+        )
+    };
+    if state.players[player_idx].move_points < entry_cost {
+        return Err(ApplyError::InternalError(format!(
+            "CoopAssault: need at least {entry_cost} Move to enter the target"
+        )));
     }
 
     // Collect provoked rampaging hexes from the participant's origin before moving position.
@@ -772,6 +895,14 @@ pub fn apply_city_entry(
         .iter()
         .map(|token| combat::CombatEnemyEntry::map_token(city_coord, token.clone(), true))
         .collect();
+    // Every participant faces the Faction Leader at its (frozen) current level.
+    if let CooperativeAssaultTarget::FactionLeader { faction } = target_kind {
+        entries.extend(
+            crate::liberation::leaders_at(state, city_coord).filter(|entry| {
+                matches!(entry.origin, CombatEnemyOrigin::FactionLeader { faction: f, .. } if f == faction)
+            }),
+        );
+    }
     for ramp_hex in &rampaging_hexes {
         let ramp_entries = crate::movement::collect_rampaging_entries_at_hex(state, *ramp_hex);
         crate::movement::extend_entries_dedup_pursuers(&mut entries, ramp_entries);
@@ -807,12 +938,14 @@ pub fn apply_city_entry(
         player.position = Some(city_coord);
         player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
         player.units_recruited_this_interaction.clear();
-        crate::effect_queue::change_reputation(player, -1);
+        if fortified {
+            crate::effect_queue::change_reputation(player, -1);
+        }
     }
 
     if let Some(coop) = state.cooperative_assault.as_mut() {
         if let Some(participant) = coop.participants.get_mut(active_idx) {
-            participant.entered_city = true;
+            participant.entered = true;
         }
     }
 
@@ -836,13 +969,17 @@ pub fn apply_city_entry(
     let instance_ids: Vec<String> = (0..entries.len()).map(|i| format!("enemy_{i}")).collect();
     assignments.insert(player_id.as_str().to_string(), instance_ids);
 
+    let night_mana_rules = matches!(target_kind, CooperativeAssaultTarget::FactionLeader { .. })
+        && crate::movement::get_effective_site_type(state, city_coord)
+            .is_some_and(mk_data::sites::is_dark_magic_site);
     combat::execute_enter_combat_entries(
         state,
         player_idx,
         &entries,
-        true,
+        fortified,
         Some(city_coord),
         combat::EnterCombatOptions {
+            night_mana_rules,
             assault_origin: Some(assault_origin),
             city_color,
             combat_context: CombatContext::CooperativeAssault,
@@ -853,6 +990,26 @@ pub fn apply_city_entry(
         },
     )
     .map_err(|e| ApplyError::InternalError(format!("CoopAssault: enter_combat failed: {:?}", e)))?;
+
+    // An earlier participant may already have marked every level: the leader still
+    // fights this participant, but there is nothing left for them to attack.
+    if let CooperativeAssaultTarget::FactionLeader { faction } = target_kind {
+        if state
+            .faction_leaders
+            .get(&faction)
+            .is_some_and(|l| l.remaining_unmarked_levels().is_empty())
+        {
+            if let Some(combat) = state.combat.as_deref_mut() {
+                let ids: Vec<_> = combat
+                    .enemies
+                    .iter()
+                    .filter(|e| e.is_faction_leader())
+                    .map(|e| e.instance_id.clone())
+                    .collect();
+                combat.exhausted_leader_ids.extend(ids);
+            }
+        }
+    }
 
     if let Some(snap) = pursuit_snapshot {
         let mover_ids = crate::movement::filter_unengaged_pursuer_movers(snap.mover_ids, &entries);
@@ -881,9 +1038,13 @@ pub fn skip_unaffordable_entry(
             "CoopAssault: not in cooperative Pre-Move window".into(),
         ));
     }
-    if state.players[player_idx].move_points >= 2 {
+    let can_afford = state
+        .cooperative_assault
+        .as_ref()
+        .is_some_and(|coop| state.players[player_idx].move_points >= entry_move_cost(state, player_idx, coop));
+    if can_afford {
         return Err(ApplyError::InternalError(
-            "CoopAssault: participant can still afford city entry".into(),
+            "CoopAssault: participant can still afford the entry".into(),
         ));
     }
     let next_player_idx = {
@@ -961,24 +1122,56 @@ fn finalize_cooperative_assault(state: &mut GameState, acting_player_idx: usize)
         return;
     };
 
+    // Participants who stay on the target hex instead of withdrawing to their origin.
+    let mut staying: Option<usize> = None;
     let mut conquered_city = false;
-    if let Some(hex) = state.map.hexes.get_mut(&coop.city_coord.key()) {
-        let is_city = hex
-            .site
-            .as_ref()
-            .is_some_and(|s| s.site_type == SiteType::City);
-        if is_city {
-            let was_already_conquered = hex
-                .site
-                .as_ref()
-                .is_some_and(|s| s.is_conquered);
-            if !was_already_conquered && hex.enemies.is_empty() {
-                let leader = crate::end_turn::resolve_city_leader(&hex.shield_tokens).cloned();
-                if let Some(ref mut site) = hex.site {
-                    site.is_conquered = true;
-                    site.owner = leader;
+    match coop.target {
+        CooperativeAssaultTarget::City => {
+            if let Some(hex) = state.map.hexes.get_mut(&coop.city_coord.key()) {
+                let is_city = hex
+                    .site
+                    .as_ref()
+                    .is_some_and(|s| s.site_type == SiteType::City);
+                if is_city {
+                    let was_already_conquered = hex.site.as_ref().is_some_and(|s| s.is_conquered);
+                    if !was_already_conquered && hex.enemies.is_empty() {
+                        let leader =
+                            crate::end_turn::resolve_city_leader(&hex.shield_tokens).cloned();
+                        if let Some(ref mut site) = hex.site {
+                            site.is_conquered = true;
+                            site.owner = leader;
+                        }
+                        conquered_city = true;
+                    }
                 }
-                conquered_city = true;
+            }
+        }
+        CooperativeAssaultTarget::FactionLeader { faction } => {
+            // Covers a last participant who skipped entry and never fought.
+            crate::action_pipeline::settle_faction_leader(state, faction);
+            let leader_defeated = state
+                .faction_leaders
+                .get(&faction)
+                .is_some_and(|l| l.defeated);
+            if leader_defeated {
+                // The initiator keeps the leader's space; everyone else withdraws.
+                staying = Some(coop.proposer_idx);
+                // A guarded location is liberated for the initiator once the leader and
+                // every accompanying token are gone.
+                let key = coop.city_coord.key();
+                let ready = state
+                    .map
+                    .liberation_sites
+                    .get(&key)
+                    .is_some_and(|l| !l.is_liberated && l.pending_spawns.is_empty())
+                    && state
+                        .map
+                        .hexes
+                        .get(&key)
+                        .is_some_and(|h| h.enemies.is_empty());
+                if ready {
+                    crate::liberation::complete_liberation(state, coop.proposer_idx, coop.city_coord);
+                }
             }
         }
     }
@@ -986,11 +1179,11 @@ fn finalize_cooperative_assault(state: &mut GameState, acting_player_idx: usize)
     if conquered_city {
         crate::action_pipeline::check_city_conquered_scenario_end(state);
     } else {
-        // Withdraw every participant who entered the city back to their individual assault origin.
+        // Withdraw every participant who entered back to their individual assault origin.
         // Emit PlayerMoved for earlier participants here; the acting player's move event is
         // synthesized automatically by event_synthesis.rs from pre_position -> post_position.
         for participant in &coop.participants {
-            if participant.entered_city {
+            if participant.entered && staying != Some(participant.player_idx) {
                 if let Some(player) = state.players.get_mut(participant.player_idx) {
                     let from = player.position;
                     player.position = Some(participant.assault_origin);
@@ -5225,6 +5418,7 @@ mod tests {
         state.round_phase = RoundPhase::TacticsSelection;
         state.current_tactic_selector = Some(p2_id.clone());
         state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            target: Default::default(),
             proposer_idx: 0,
             hex_coord: city_pos,
             invited_player_idxs: vec![1],
@@ -6584,7 +6778,7 @@ mod tests {
             state.pursuing_enemies[0].is_flipped,
             "Failed city entry must not unflip distant pursuers"
         );
-        assert!(!state.cooperative_assault.as_ref().unwrap().participants[0].entered_city);
+        assert!(!state.cooperative_assault.as_ref().unwrap().participants[0].entered);
         assert!(state
             .map
             .hexes

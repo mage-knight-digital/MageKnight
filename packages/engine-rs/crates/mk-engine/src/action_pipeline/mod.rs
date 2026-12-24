@@ -791,7 +791,10 @@ use combat_actions::resolve_soul_harvester_crystals;
 #[cfg(test)]
 use skills_interactive::{init_master_of_chaos_if_needed, rotate_clockwise};
 #[cfg(test)]
-use sites::{promote_site_reward, queue_site_reward};
+use sites::promote_site_reward;
+
+pub(crate) use combat_end::settle_faction_leader;
+pub(crate) use sites::queue_site_reward;
 
 #[cfg(test)]
 mod tests;

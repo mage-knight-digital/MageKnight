@@ -1458,6 +1458,7 @@ mod tests {
             },
         );
         state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            target: Default::default(),
             proposer_idx: 0,
             hex_coord: city_coord,
             invited_player_idxs: vec![1, 2],
@@ -1533,6 +1534,7 @@ mod tests {
 
         // Out-of-bounds proposer index yields None gracefully without panicking
         state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            target: Default::default(),
             proposer_idx: 99,
             hex_coord: city_coord,
             invited_player_idxs: vec![1],
@@ -1548,6 +1550,7 @@ mod tests {
         const UNKNOWN_PLAYER_IDX: usize = 9;
         let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            target: Default::default(),
             proposer_idx: 0,
             hex_coord: mk_types::hex::HexCoord::new(5, 5),
             invited_player_idxs: vec![UNKNOWN_PLAYER_IDX, 1],

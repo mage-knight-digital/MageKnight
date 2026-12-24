@@ -195,6 +195,7 @@ mod test_banners;
 mod test_artifacts;
 mod test_faction_leaders;
 mod test_faction_leader_combat;
+mod test_coop_faction_leader;
 mod test_faction_tokens;
 mod test_faction_token_abilities;
 mod test_roster_events;

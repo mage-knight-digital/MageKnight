@@ -267,12 +267,42 @@ pub fn apply_liberation_rules_on_coords(state: &mut GameState, coords: &[HexCoor
     }
 }
 
-fn leaders_at(state: &GameState, pos: HexCoord) -> impl Iterator<Item = CombatEnemyEntry> + '_ {
+pub(crate) fn leaders_at(state: &GameState, pos: HexCoord) -> impl Iterator<Item = CombatEnemyEntry> + '_ {
     state
         .faction_leaders
         .values()
         .filter(move |l| !l.defeated && l.position == Some(pos))
         .map(move |l| CombatEnemyEntry::faction_leader(l.faction, l.current_level, Some(pos), true))
+}
+
+/// Mark an unliberated location liberated by `player_idx`: ownership, optional Shield,
+/// Reputation bonus, `SiteConquered` event, and the configured reward. Shared by
+/// single-player liberation combat and cooperative Faction Leader assaults.
+pub(crate) fn complete_liberation(state: &mut GameState, player_idx: usize, coord: HexCoord) {
+    let key = coord.key();
+    let player_id = state.players[player_idx].id.clone();
+    let location = state.map.liberation_sites.get_mut(&key).expect("marked location");
+    let hex = state.map.hexes.get_mut(&key).expect("revealed location");
+    let site = hex.site.as_mut().expect("liberation site");
+    location.is_liberated = true;
+    location.pending_spawns.clear();
+    location.liberated_by = Some(player_id.clone());
+    site.is_conquered = true;
+    site.owner = Some(player_id.clone());
+    if location.shield_on_liberate {
+        hex.shield_tokens.push(player_id.clone());
+    }
+    crate::effect_queue::change_reputation(
+        &mut state.players[player_idx],
+        i32::from(location.reputation_bonus),
+    );
+    state.event_buffer.push(mk_types::events::GameEvent::SiteConquered {
+        player_id,
+        site_type: location.site_type,
+    });
+    if let Some(reward) = location.reward.clone() {
+        crate::action_pipeline::queue_site_reward(state, player_idx, reward);
+    }
 }
 
 pub(crate) fn can_enter(state: &GameState, pos: HexCoord) -> bool {

@@ -480,27 +480,7 @@ fn resolve_site_conquest(
                 {
                     return outcomes;
                 }
-                let hex = state.map.hexes.get_mut(&key).expect("revealed location");
-                let site = hex.site.as_mut().expect("liberation site");
-                location.is_liberated = true;
-                location.pending_spawns.clear();
-                location.liberated_by = Some(player_id.clone());
-                site.is_conquered = true;
-                site.owner = Some(player_id.clone());
-                if location.shield_on_liberate {
-                    hex.shield_tokens.push(player_id.clone());
-                }
-                crate::effect_queue::change_reputation(
-                    &mut state.players[player_idx],
-                    i32::from(location.reputation_bonus),
-                );
-                state.event_buffer.push(mk_types::events::GameEvent::SiteConquered {
-                    player_id,
-                    site_type: location.site_type,
-                });
-                if let Some(reward) = location.reward.clone() {
-                    sites::queue_site_reward(state, player_idx, reward);
-                }
+                crate::liberation::complete_liberation(state, player_idx, coord);
             }
         }
         CombatContext::BurnMonastery => {
@@ -614,7 +594,7 @@ fn resolve_site_conquest(
                                 }
                             }
                         }
-                    } else if summary.site_conquered {
+                    } else if summary.site_conquered && !defer_coop_city_resolution {
                         let mut conquered_mine_rep: i32 = 0;
                         let tile_id = hex.tile_id;
                         if let Some(ref mut site) = hex.site {
@@ -712,10 +692,34 @@ fn resolve_site_conquest(
     outcomes
 }
 
-/// Move each fought Faction Leader's level marker now that combat is over: down to the
-/// highest level without a Shield, or off the dial once level 1 is marked. Shield marks
-/// are kept for later combats and end-of-game scoring.
+/// Move one Faction Leader's level marker: down to the highest level without a Shield,
+/// or off the dial once level 1 is marked. Idempotent; Shield marks are kept for later
+/// combats and end-of-game scoring.
+pub(crate) fn settle_faction_leader(state: &mut GameState, faction: Faction) {
+    let Some(leader) = state.faction_leaders.get_mut(&faction) else {
+        return;
+    };
+    match leader.next_unmarked_level() {
+        Some(level) => leader.current_level = level,
+        None => {
+            leader.defeated = true;
+            leader.current_level = 0;
+            leader.position = None;
+        }
+    }
+}
+
+/// Move each fought Faction Leader's level marker now that combat is over. During a
+/// cooperative assault the marker only moves once the last participant finishes
+/// (`finalize_cooperative_assault` settles it when the last participant skips entry).
 fn settle_faction_leaders_combat_end(state: &mut GameState) {
+    if state
+        .cooperative_assault
+        .as_ref()
+        .is_some_and(|coop| coop.active_participant_idx + 1 < coop.participants.len())
+    {
+        return;
+    }
     let Some(combat) = state.combat.as_deref() else {
         return;
     };
@@ -728,17 +732,7 @@ fn settle_faction_leaders_combat_end(state: &mut GameState) {
         })
         .collect();
     for faction in factions {
-        let Some(leader) = state.faction_leaders.get_mut(&faction) else {
-            continue;
-        };
-        match leader.next_unmarked_level() {
-            Some(level) => leader.current_level = level,
-            None => {
-                leader.defeated = true;
-                leader.current_level = 0;
-                leader.position = None;
-            }
-        }
+        settle_faction_leader(state, faction);
     }
 }
 

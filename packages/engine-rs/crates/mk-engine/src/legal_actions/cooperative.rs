@@ -90,7 +90,8 @@ pub(super) fn enumerate_cooperative_pre_move(
     // Deadlock safeguard: emit EndTurn before optional voluntary challenges when unable
     // to afford entry and zero other non-Undo actions exist.
     let move_points = state.players[player_idx].move_points;
-    let can_skip_unaffordable = move_points < 2 && actions.is_empty();
+    let entry_cost = cooperative_assault::entry_move_cost(state, player_idx, coop);
+    let can_skip_unaffordable = move_points < entry_cost && actions.is_empty();
 
     // Voluntary rampaging challenges around the target city (FAQ S14).
     for hex in crate::movement::find_adjacent_rampaging_hexes(state, coop.city_coord) {
@@ -99,11 +100,12 @@ pub(super) fn enumerate_cooperative_pre_move(
         }
     }
 
-    // Fixed-cost city entry (2 Move, ignores Wasteland terrain cost per FAQ S10).
-    if move_points >= 2 && !participant.entered_city {
+    // City entry is a fixed 2 Move (FAQ S10); a Faction Leader's space costs its
+    // effective terrain cost.
+    if move_points >= entry_cost && !participant.entered {
         actions.push(LegalAction::Move {
             target: coop.city_coord,
-            cost: 2,
+            cost: entry_cost,
         });
     }
 
@@ -118,7 +120,8 @@ pub(super) fn enumerate_cooperative_pre_move(
 
 /// Enumerate cooperative assault proposals during a normal turn.
 ///
-/// Emits a Propose variant per valid split of each adjacent unconquered city.
+/// Emits a Propose variant per valid split of each adjacent unconquered city or
+/// active Faction Leader space.
 pub(super) fn enumerate_cooperative_actions(
     state: &GameState,
     player_idx: usize,
@@ -162,38 +165,26 @@ pub(super) fn enumerate_cooperative_actions(
     }
 
     for neighbor in player_pos.neighbors() {
-        let hex_key = neighbor.key();
-        let hex_state = match state.map.hexes.get(&hex_key) {
-            Some(h) => h,
-            None => continue,
+        // An unconquered city, or an active Faction Leader's space.
+        let Ok((target, garrison_size)) =
+            cooperative_assault::resolve_cooperative_target(state, neighbor)
+        else {
+            continue;
         };
 
-        let site = match hex_state.site.as_ref() {
-            Some(s) => s,
-            None => continue,
-        };
-
-        if site.site_type != SiteType::City
-            || site.is_conquered
-            || !state.scenario_config.cities_can_be_entered
-        {
-            continue;
-        }
-
-        let garrison_size = cooperative_assault::city_garrison_size(state, neighbor, hex_state);
-        if garrison_size == 0 {
-            continue;
-        }
-
-        // Find eligible invitees for this city
+        // Find eligible invitees for this target
         let invitees = cooperative_assault::find_eligible_invitees(state, player_idx, neighbor);
         if invitees.is_empty() {
             continue;
         }
 
         // Generate all valid distributions and emit a Propose action for each
-        let distributions =
-            cooperative_assault::generate_distributions(player_idx, &invitees, garrison_size);
+        let distributions = cooperative_assault::generate_distributions_for(
+            target,
+            player_idx,
+            &invitees,
+            garrison_size,
+        );
         for dist in distributions {
             actions.push(LegalAction::ProposeCooperativeAssault {
                 hex_coord: neighbor,

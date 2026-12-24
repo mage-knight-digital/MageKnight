@@ -808,6 +808,11 @@ pub struct CombatState {
     /// Faction Leader this combat phase. Cleared when a new attack phase opens.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub faction_leader_attacked_in_phase: BTreeSet<(CombatInstanceId, PlayerId)>,
+
+    /// Faction Leaders in this combat whose levels were all marked by an earlier
+    /// cooperative participant. They still fight (and attack) but cannot be targeted.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub exhausted_leader_ids: BTreeSet<CombatInstanceId>,
 }
 
 impl Default for CombatState {
@@ -851,6 +856,7 @@ impl Default for CombatState {
             city_color: None,
             defeat_order: Vec::new(),
             faction_leader_attacked_in_phase: BTreeSet::new(),
+            exhausted_leader_ids: BTreeSet::new(),
         }
     }
 }
@@ -1303,9 +1309,12 @@ pub struct CityState {
 /// Cooperative assault proposal.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CooperativeAssaultProposal {
+    /// What the group is assaulting (a city, or a Faction Leader's space).
+    #[serde(default)]
+    pub target: CooperativeAssaultTarget,
     /// Player index of the initiator.
     pub proposer_idx: usize,
-    /// City hex being targeted.
+    /// Hex being targeted (city or Faction Leader space).
     pub hex_coord: HexCoord,
     /// Invited player indices.
     pub invited_player_idxs: Vec<usize>,
@@ -1313,6 +1322,28 @@ pub struct CooperativeAssaultProposal {
     pub distribution: Vec<(usize, u32)>,
     /// Player indices that have accepted so far.
     pub accepted_player_idxs: Vec<usize>,
+}
+
+/// What a cooperative assault targets. A Faction Leader assault follows the city
+/// assault rules (#471) but the leader fights every participant and its level
+/// marker only moves once the last participant finishes (#531).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CooperativeAssaultTarget {
+    #[default]
+    City,
+    FactionLeader {
+        faction: Faction,
+    },
+}
+
+impl CooperativeAssaultTarget {
+    pub fn faction(&self) -> Option<Faction> {
+        match *self {
+            Self::City => None,
+            Self::FactionLeader { faction } => Some(faction),
+        }
+    }
 }
 
 /// Active participant state during sequential cooperative city assault.
@@ -1326,8 +1357,10 @@ pub struct CooperativeAssaultParticipant {
     pub challenged_rampaging_hexes: Vec<HexCoord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defeated_garrison_tokens: Vec<EnemyTokenId>,
+    /// True once this participant moved into the target hex and entered combat
+    /// (false if they skipped via the Pre-Move exhaustion `EndTurn`).
     #[serde(default)]
-    pub entered_city: bool,
+    pub entered: bool,
     #[serde(default)]
     pub completed: bool,
 }
@@ -1335,6 +1368,8 @@ pub struct CooperativeAssaultParticipant {
 /// Active sequential cooperative city assault state across all participants.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CooperativeAssaultState {
+    #[serde(default)]
+    pub target: CooperativeAssaultTarget,
     pub proposer_idx: usize,
     pub city_coord: HexCoord,
     pub city_color: Option<BasicManaColor>,

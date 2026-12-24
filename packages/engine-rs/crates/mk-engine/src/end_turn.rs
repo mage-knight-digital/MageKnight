@@ -6535,6 +6535,7 @@ mod tests {
         use mk_types::legal_action::LegalAction;
 
         let make_proposal = || CooperativeAssaultProposal {
+            target: Default::default(),
             proposer_idx: 0,
             hex_coord: mk_types::hex::HexCoord::new(2, 0),
             invited_player_idxs: vec![1],
@@ -7662,6 +7663,7 @@ mod tests {
         undo.save(&state);
         state.players[0].pending.active = Some(ActivePending::PlunderDecision);
         state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            target: Default::default(),
             proposer_idx: 0,
             hex_coord: mk_types::hex::HexCoord::new(0, 0),
             invited_player_idxs: vec![1],
