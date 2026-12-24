@@ -62,7 +62,7 @@ pub(super) struct EventContext {
     pre_wound_count: usize,
     pre_crystals: Vec<Crystals>,
     pre_defeated: Vec<CombatInstanceId>,
-    pre_reputation: i8,
+    pre_reputations: Vec<i8>,
     pre_units: Vec<RosterEntry>,
     pre_skills: Vec<SkillId>,
     pre_combat_phase: Option<CombatPhase>,
@@ -92,7 +92,7 @@ impl EventContext {
                     .collect()
             })
             .unwrap_or_default();
-        let pre_reputation = player.reputation;
+        let pre_reputations: Vec<i8> = state.players.iter().map(|p| p.reputation).collect();
         let pre_units = roster_snapshot(player);
         let pre_skills: Vec<SkillId> = player.skills.clone();
         let pre_combat_phase = state.combat.as_ref().map(|c| c.phase);
@@ -109,7 +109,7 @@ impl EventContext {
             pre_wound_count,
             pre_crystals,
             pre_defeated,
-            pre_reputation,
+            pre_reputations,
             pre_units,
             pre_skills,
             pre_combat_phase,
@@ -294,14 +294,17 @@ impl EventContext {
             }
         }
 
-        // Detect reputation change
-        let post_reputation = state.players[player_idx].reputation;
-        if post_reputation != self.pre_reputation {
-            delta_events.push(GameEvent::ReputationChanged {
-                player_id: self.player_id.clone(),
-                old_value: self.pre_reputation,
-                new_value: post_reputation,
-            });
+        // Detect reputation changes across all players (e.g. cooperative Necropolis
+        // liberation crediting the initiator on the final invitee's action).
+        for (player, &pre_reputation) in state.players.iter().zip(self.pre_reputations.iter()) {
+            let post_reputation = player.reputation;
+            if post_reputation != pre_reputation {
+                delta_events.push(GameEvent::ReputationChanged {
+                    player_id: player.id.clone(),
+                    old_value: pre_reputation,
+                    new_value: post_reputation,
+                });
+            }
         }
 
         roster_delta_events(

@@ -1337,15 +1337,6 @@ pub enum CooperativeAssaultTarget {
     },
 }
 
-impl CooperativeAssaultTarget {
-    pub fn faction(&self) -> Option<Faction> {
-        match *self {
-            Self::City => None,
-            Self::FactionLeader { faction } => Some(faction),
-        }
-    }
-}
-
 /// Active participant state during sequential cooperative city assault.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CooperativeAssaultParticipant {

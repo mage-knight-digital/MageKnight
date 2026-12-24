@@ -140,9 +140,8 @@ fn leader_instance(state: &GameState) -> CombatInstanceId {
         .clone()
 }
 
-/// Select the leader and resolve a ranged Fire attack of `amount` as player `idx`.
-fn ranged_fire_at_leader(game: &mut Game, idx: usize, amount: u32) {
-    let leader = leader_instance(&game.state);
+/// Select `target` and resolve a ranged Fire attack of `amount` as player `idx`.
+fn ranged_fire_at_target(game: &mut Game, idx: usize, target: CombatInstanceId, amount: u32) {
     {
         let attack = &mut game.state.players[idx].combat_accumulator.attack;
         attack.ranged = amount;
@@ -155,7 +154,7 @@ fn ranged_fire_at_leader(game: &mut Game, idx: usize, amount: u32) {
         &[],
         Some(pid.as_str()),
     );
-    let index = eligible.iter().position(|id| *id == leader).expect("leader targetable");
+    let index = eligible.iter().position(|id| *id == target).expect("target must be eligible");
     let epoch = game.state.action_epoch;
     apply_legal_action(
         &mut game.state,
@@ -185,6 +184,12 @@ fn ranged_fire_at_leader(game: &mut Game, idx: usize, amount: u32) {
         epoch,
     )
     .unwrap();
+}
+
+/// Select the leader and resolve a ranged Fire attack of `amount` as player `idx`.
+fn ranged_fire_at_leader(game: &mut Game, idx: usize, amount: u32) {
+    let leader = leader_instance(&game.state);
+    ranged_fire_at_target(game, idx, leader, amount);
 }
 
 fn marked(state: &GameState) -> Vec<u8> {
@@ -219,6 +224,11 @@ fn leader_space_is_offered_but_a_graveyard_or_bare_hex_is_not() {
     let mut defeated = game(4, 2, None);
     defeated.state.faction_leaders.get_mut(&DarkCrusaders).unwrap().defeated = true;
     assert!(proposals(&defeated.state).is_empty());
+
+    // A bare hex (no site, no leader) is never a target.
+    let mut bare = game(4, 0, None);
+    bare.state.faction_leaders.clear();
+    assert!(proposals(&bare.state).is_empty());
 }
 
 #[test]
@@ -231,7 +241,13 @@ fn leader_with_fewer_tokens_than_players_may_give_empty_shares() {
         LegalAction::ProposeCooperativeAssault { distribution, .. } if distribution == &[(0, 0), (1, 0)]
     ));
     // A city keeps its at-least-one-each rule.
-    assert!(crate::cooperative_assault::generate_distributions(0, &[1], 1).is_empty());
+    assert!(crate::cooperative_assault::generate_distributions(
+        CooperativeAssaultTarget::City,
+        0,
+        &[1],
+        1,
+    )
+    .is_empty());
 }
 
 #[test]
@@ -249,16 +265,54 @@ fn level_marker_waits_for_the_last_participant_and_the_initiator_stays_on_defeat
     let leader = &g.state.faction_leaders[&DarkCrusaders];
     assert!(!leader.defeated && leader.current_level == 2 && leader.position == Some(POS));
 
-    // The second participant still faces the leader, but cannot attack it.
+    // The second participant still faces the leader, cannot attack it, and still takes its damage.
     enter(&mut g, 1);
-    let combat = g.state.combat.as_ref().unwrap();
-    let leader_enemy = combat.enemies.iter().find(|e| e.is_faction_leader()).unwrap();
-    assert!(!leader_enemy.is_defeated);
-    assert!(player_faces_enemy(combat, g.state.players[1].id.as_str(), leader_enemy));
-    assert!(combat.exhausted_leader_ids.contains(&leader_enemy.instance_id));
-    let pid = g.state.players[1].id.clone();
-    assert!(!eligible_attack_targets(combat, CombatType::Ranged, &[], Some(pid.as_str()))
-        .contains(&leader_enemy.instance_id));
+    let (leader_idx, leader_id, p1_token_id) = {
+        let combat = g.state.combat.as_ref().unwrap();
+        let (idx, leader_enemy) = combat
+            .enemies
+            .iter()
+            .enumerate()
+            .find(|(_, e)| e.is_faction_leader())
+            .unwrap();
+        assert!(!leader_enemy.is_defeated);
+        assert!(player_faces_enemy(combat, g.state.players[1].id.as_str(), leader_enemy));
+        assert!(combat.exhausted_leader_ids.contains(&leader_enemy.instance_id));
+        let pid = g.state.players[1].id.clone();
+        assert!(!eligible_attack_targets(combat, CombatType::Ranged, &[], Some(pid.as_str()))
+            .contains(&leader_enemy.instance_id));
+        let token_id = combat
+            .enemies
+            .iter()
+            .find(|e| !e.is_faction_leader())
+            .unwrap()
+            .instance_id
+            .clone();
+        (idx, leader_enemy.instance_id.clone(), token_id)
+    };
+    // Defeat P1's accompanying token first so ONLY the exhausted leader remains to deal damage.
+    ranged_fire_at_target(&mut g, 1, p1_token_id, 10);
+    let wounds_before = g.state.players[1]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
+        .count();
+    // Advance RangedSiege -> Block -> AssignDamage without blocking; with no units, ending Block
+    // auto-assigns the exhausted leader's attack damage directly to P1.
+    end_phase(&mut g, 1);
+    assert_eq!(g.state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    end_phase(&mut g, 1);
+    assert_eq!(g.state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+    assert!(g.state.combat.as_ref().unwrap().enemies[leader_idx].damage_assigned);
+    let wounds_after = g.state.players[1]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
+        .count();
+    assert!(
+        wounds_after > wounds_before,
+        "exhausted leader {leader_id} must still wound the later participant"
+    );
     finish_combat(&mut g, 1);
 
     let leader = &g.state.faction_leaders[&DarkCrusaders];
@@ -331,22 +385,85 @@ fn liberation_game(tokens: usize) -> Game {
 
 #[test]
 fn defeating_the_leader_and_every_token_liberates_a_necropolis_for_the_initiator() {
-    let mut g = liberation_game(0);
+    let mut g = liberation_game(2);
+    let p0_id = g.state.players[0].id.clone();
     agree(&mut g);
     enter(&mut g, 0);
     assert!(g.state.combat.as_ref().unwrap().night_mana_rules);
     let rep = g.state.players[0].reputation;
+    let p0_token = g
+        .state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .find(|e| !e.is_faction_leader())
+        .unwrap()
+        .instance_id
+        .clone();
+    ranged_fire_at_target(&mut g, 0, p0_token, 10);
     ranged_fire_at_leader(&mut g, 0, 40);
     finish_combat(&mut g, 0);
-    g.state.players[1].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)].into();
-    g.state.players[1].move_points = 0;
-    apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| matches!(a, LegalAction::EndTurn));
+
+    // After P0 finishes, P0's token is gone, one token remains, and the Necropolis is NOT
+    // prematurely conquered or shielded during intermediate cooperative combat_end.
+    assert!(!is_location_liberated(&g.state, POS));
+    let hex_mid = &g.state.map.hexes[&POS.key()];
+    assert_eq!(hex_mid.enemies.len(), 1);
+    assert!(hex_mid.shield_tokens.is_empty());
+    assert!(!hex_mid.site.as_ref().unwrap().is_conquered);
+
+    // P1 defeats the last accompanying token; finalization liberates for the initiator and
+    // emits ReputationChanged for the initiator on P1's final action.
+    enter(&mut g, 1);
+    let p1_token = g
+        .state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .find(|e| !e.is_faction_leader())
+        .unwrap()
+        .instance_id
+        .clone();
+    ranged_fire_at_target(&mut g, 1, p1_token, 10);
+    let mut final_events = Vec::new();
+    for _ in 0..8 {
+        if g.state.combat.is_none() {
+            break;
+        }
+        let res = apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| {
+            matches!(a, LegalAction::EndCombatPhase)
+        });
+        final_events.extend(res.events);
+    }
+    assert!(g.state.combat.is_none());
 
     assert!(is_location_liberated(&g.state, POS));
+    let hex_after = &g.state.map.hexes[&POS.key()];
+    assert!(hex_after.enemies.is_empty(), "all accompanying tokens must be reconciled");
+    assert_eq!(
+        hex_after.shield_tokens,
+        vec![p0_id.clone()],
+        "must place exactly one liberation shield (no duplicate from combat_end)"
+    );
     let site = &g.state.map.liberation_sites[&POS.key()];
-    assert_eq!(site.liberated_by.as_ref(), Some(&g.state.players[0].id));
+    assert_eq!(site.liberated_by.as_ref(), Some(&p0_id));
     assert_eq!(g.state.players[0].reputation, rep + 1);
     assert_eq!(g.state.players[0].position, Some(POS));
+    assert!(
+        final_events.iter().any(|e| matches!(
+            e,
+            mk_types::events::GameEvent::ReputationChanged {
+                player_id,
+                old_value,
+                new_value,
+            } if *player_id == p0_id && *old_value == rep && *new_value == rep + 1
+        )),
+        "final invitee action must emit initiator's ReputationChanged event: {final_events:?}"
+    );
 }
 
 #[test]
@@ -626,4 +743,35 @@ fn pre_move_rampaging_challenge_and_undo_keep_leader_state_consistent() {
     assert_eq!(combat.enemies.len(), 2);
     assert!(combat.enemies.iter().any(|e| e.is_faction_leader()));
     assert!(combat.enemies.iter().any(|e| !e.is_required_for_conquest));
+}
+
+#[test]
+fn combat_search_key_distinguishes_exhausted_leader_ids() {
+    use crate::combat_search::combat_transposition_key;
+
+    let mut g = game(2, 0, None);
+    agree(&mut g);
+    enter(&mut g, 0);
+    let leader_id = leader_instance(&g.state);
+    let mut exhausted = g.state.clone();
+    exhausted
+        .combat
+        .as_mut()
+        .unwrap()
+        .exhausted_leader_ids
+        .insert(leader_id);
+    assert_ne!(
+        combat_transposition_key(&g.state),
+        combat_transposition_key(&exhausted)
+    );
+}
+
+#[test]
+fn fortified_leader_space_incurs_reputation_penalty_on_entry() {
+    let mut g = game(2, 0, Some(SiteType::Keep));
+    let rep_before = g.state.players[0].reputation;
+    agree(&mut g);
+    enter(&mut g, 0);
+    assert!(g.state.combat.as_ref().unwrap().is_at_fortified_site);
+    assert_eq!(g.state.players[0].reputation, rep_before - 1);
 }

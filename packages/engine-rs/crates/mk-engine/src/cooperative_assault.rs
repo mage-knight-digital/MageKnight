@@ -407,25 +407,24 @@ pub(crate) fn resolve_cooperative_target(
     state: &GameState,
     hex_coord: HexCoord,
 ) -> Result<(CooperativeAssaultTarget, u32), ApplyError> {
-    if let Ok(size) = get_garrison_size(state, hex_coord) {
-        return Ok((CooperativeAssaultTarget::City, size));
-    }
     let hex_state = state
         .map
         .hexes
         .get(&hex_coord.key())
         .ok_or_else(|| ApplyError::InternalError("CoopAssault: hex not found".into()))?;
     // An unconquered city keeps its own rules (including scenario entry restrictions).
-    let site = hex_state.site.as_ref();
-    if site.is_some_and(|s| s.site_type == SiteType::City && !s.is_conquered) {
+    if hex_state
+        .site
+        .as_ref()
+        .is_some_and(|s| s.site_type == SiteType::City && !s.is_conquered)
+    {
         return get_garrison_size(state, hex_coord)
             .map(|size| (CooperativeAssaultTarget::City, size));
     }
     // Graveyards and other adventure sites are entered by a single player only.
-    let effective_site = crate::movement::get_effective_site_type(state, hex_coord);
-    if effective_site.is_some_and(|t| {
-        t == SiteType::Graveyard || mk_data::sites::get_site_properties(t).adventure_site
-    }) {
+    if crate::movement::get_effective_site_type(state, hex_coord)
+        .is_some_and(|t| t == SiteType::Graveyard || mk_data::sites::is_adventure_site(t))
+    {
         return Err(ApplyError::InternalError(
             "CoopAssault: adventure sites cannot be assaulted cooperatively".into(),
         ));
@@ -438,7 +437,7 @@ pub(crate) fn resolve_cooperative_target(
             hex_state.enemies.len() as u32,
         ));
     }
-    // Preserve the city-specific error for a bare city hex.
+    // Preserve the city-specific error for non-leader hexes.
     get_garrison_size(state, hex_coord).map(|size| (CooperativeAssaultTarget::City, size))
 }
 
@@ -492,7 +491,7 @@ fn target_is_fortified(state: &GameState, coop: &CooperativeAssaultState) -> boo
         CooperativeAssaultTarget::City => true,
         CooperativeAssaultTarget::FactionLeader { .. } => {
             crate::movement::get_effective_site_type(state, coop.city_coord)
-                .is_some_and(|t| mk_data::sites::get_site_properties(t).fortified)
+                .is_some_and(mk_data::sites::is_fortified)
         }
     }
 }
@@ -627,24 +626,8 @@ pub fn find_eligible_invitees(
     eligible
 }
 
-/// Generate all valid city distributions of `garrison_size` enemies among participants.
-///
-/// Each participant must get at least 1 enemy. Returns one distribution per valid split.
-pub fn generate_distributions(
-    initiator_idx: usize,
-    invitees: &[usize],
-    garrison_size: u32,
-) -> Vec<Vec<(usize, u32)>> {
-    generate_distributions_for(
-        CooperativeAssaultTarget::City,
-        initiator_idx,
-        invitees,
-        garrison_size,
-    )
-}
-
 /// Generate all valid distributions for `target` (see `distribution_min_share`).
-pub fn generate_distributions_for(
+pub fn generate_distributions(
     target: CooperativeAssaultTarget,
     initiator_idx: usize,
     invitees: &[usize],
@@ -1984,14 +1967,14 @@ mod tests {
 
     #[test]
     fn generate_distributions_basic() {
-        let dists = generate_distributions(0, &[1], 2);
+        let dists = generate_distributions(CooperativeAssaultTarget::City, 0, &[1], 2);
         assert_eq!(dists.len(), 1);
         assert_eq!(dists[0], vec![(0, 1), (1, 1)]);
     }
 
     #[test]
     fn generate_distributions_three_enemies_two_players() {
-        let dists = generate_distributions(0, &[1], 3);
+        let dists = generate_distributions(CooperativeAssaultTarget::City, 0, &[1], 3);
         assert_eq!(dists.len(), 2);
         // (2,1) and (1,2)
         assert!(dists.contains(&vec![(0, 2), (1, 1)]));
@@ -2001,7 +1984,7 @@ mod tests {
     #[test]
     fn generate_distributions_fewer_than_participants() {
         // 1 enemy, 2 players — impossible
-        let dists = generate_distributions(0, &[1], 1);
+        let dists = generate_distributions(CooperativeAssaultTarget::City, 0, &[1], 1);
         assert!(dists.is_empty());
     }
 

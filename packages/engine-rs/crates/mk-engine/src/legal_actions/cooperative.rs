@@ -179,7 +179,7 @@ pub(super) fn enumerate_cooperative_actions(
         }
 
         // Generate all valid distributions and emit a Propose action for each
-        let distributions = cooperative_assault::generate_distributions_for(
+        let distributions = cooperative_assault::generate_distributions(
             target,
             player_idx,
             &invitees,
