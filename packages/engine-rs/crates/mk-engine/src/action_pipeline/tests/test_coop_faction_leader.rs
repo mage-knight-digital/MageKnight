@@ -12,7 +12,7 @@ use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::scenarios::{first_reconnaissance_2p, SCENARIO_FIRST_RECONNAISSANCE_2P};
 use mk_types::enums::Faction::DarkCrusaders;
-use mk_types::hex::HexCoord;
+use mk_types::hex::{HexCoord, HexEdge};
 use mk_types::state::{HexEnemy, HexState, Site};
 
 const POS: HexCoord = HexCoord { q: 2, r: 0 };
@@ -204,6 +204,16 @@ fn leader_space_is_offered_but_a_graveyard_or_bare_hex_is_not() {
     let mut graveyard = game(4, 2, Some(SiteType::Graveyard));
     graveyard.state.faction_leaders.clear();
     assert!(proposals(&graveyard.state).is_empty());
+    // Even a leader standing on a Graveyard or Dungeon cannot be assaulted cooperatively.
+    assert!(proposals(&game(4, 2, Some(SiteType::Graveyard)).state).is_empty());
+    assert!(proposals(&game(4, 2, Some(SiteType::Dungeon)).state).is_empty());
+    // A Necropolis (city-equivalent) can.
+    assert!(!proposals(&game(4, 2, Some(SiteType::Necropolis)).state).is_empty());
+
+    // A city the scenario has closed cannot be assaulted by way of a leader standing on it.
+    let mut closed = game(4, 2, Some(SiteType::City));
+    closed.state.scenario_config.cities_can_be_entered = false;
+    assert!(proposals(&closed.state).is_empty());
 
     // A defeated leader is not a target either.
     let mut defeated = game(4, 2, None);
@@ -407,4 +417,213 @@ fn a_pending_guard_batch_keeps_the_necropolis_locked_and_is_preserved() {
     assert!(g.state.faction_leaders[&DarkCrusaders].defeated);
     assert!(!is_location_liberated(&g.state, POS));
     assert_eq!(g.state.map.liberation_sites[&POS.key()].pending_spawns.len(), 1);
+}
+
+#[test]
+fn leader_entry_pays_the_wall_surcharge_like_ordinary_movement() {
+    let mut g = game(1, 0, None);
+    g.state.map.walls.insert(HexEdge::new(g.origins[0], POS));
+    agree(&mut g);
+    // Plains cost 2 plus 1 for the wall.
+    g.state.players[0].move_points = 10;
+    let legal = crate::legal_actions::enumerate_legal_actions(&g.state, 0);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::Move { target, cost: 3 } if *target == POS)));
+}
+
+#[test]
+fn a_second_leader_on_the_location_keeps_it_locked() {
+    let mut g = liberation_game(0);
+    g.state.faction_leaders.insert(
+        Faction::Elementalist,
+        FactionLeaderState {
+            faction: Faction::Elementalist,
+            initial_level: 1,
+            current_level: 1,
+            marked_levels: Default::default(),
+            position: Some(POS),
+            defeated: false,
+        },
+    );
+    agree(&mut g);
+    enter(&mut g, 0);
+    ranged_fire_at_leader(&mut g, 0, 40);
+    finish_combat(&mut g, 0);
+    g.state.players[1].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)].into();
+    g.state.players[1].move_points = 0;
+    apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert!(!is_location_liberated(&g.state, POS));
+}
+
+#[test]
+fn multi_player_level_sharing_splits_shields_and_fame_while_deferring_marker() {
+    // Level-5 Dark Crusader (Armor 4, no resistances) + 2 accompanying tokens.
+    let mut g = game(5, 2, None);
+    let p0_id = g.state.players[0].id.clone();
+    let p1_id = g.state.players[1].id.clone();
+    let p0_fame_before = g.state.players[0].fame;
+    let p1_fame_before = g.state.players[1].fame;
+    agree(&mut g);
+
+    // P0 marks level 5 (+3 Fame), marker stays at 5.
+    enter(&mut g, 0);
+    ranged_fire_at_leader(&mut g, 0, 4);
+    assert_eq!(g.state.players[0].fame, p0_fame_before + 3);
+    finish_combat(&mut g, 0);
+    assert_eq!(g.state.faction_leaders[&DarkCrusaders].current_level, 5);
+    assert!(!g.state.faction_leaders[&DarkCrusaders].defeated);
+
+    // P1 still sees frozen level 5 (Armor 4), marks levels 4 and 3 (+6 Fame).
+    enter(&mut g, 1);
+    ranged_fire_at_leader(&mut g, 1, 8);
+    assert_eq!(g.state.players[1].fame, p1_fame_before + 6);
+    finish_combat(&mut g, 1);
+
+    // After the final participant finishes, marker drops to 2 and both withdraw.
+    let leader = &g.state.faction_leaders[&DarkCrusaders];
+    assert_eq!(leader.current_level, 2);
+    assert!(!leader.defeated);
+    assert_eq!(leader.marked_levels.get(&5), Some(&p0_id));
+    assert_eq!(leader.marked_levels.get(&4), Some(&p1_id));
+    assert_eq!(leader.marked_levels.get(&3), Some(&p1_id));
+    assert_eq!(g.state.players[0].position, Some(g.origins[0]));
+    assert_eq!(g.state.players[1].position, Some(g.origins[1]));
+    // Invitees keep their flipped Round Order token; initiator does not.
+    assert!(!g.state.players[0].flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+    assert!(g.state.players[1].flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+}
+
+#[test]
+fn summon_only_level_falls_back_to_regular_enemies_when_faction_pile_exhausted() {
+    let mut g = game(4, 0, None);
+    // Exhaust all Dark Crusaders green tokens (both sorted faction piles and mixed piles)
+    // so the summon draw must fall back to regular non-faction green enemies.
+    if let Some(pile) = g.state.enemy_tokens.faction_piles.get_mut(&DarkCrusaders) {
+        pile.green_draw.clear();
+        pile.green_discard.clear();
+    }
+    let keep_non_crusader = |token: &EnemyTokenId| {
+        let id = mk_data::enemy_piles::enemy_id_from_token(token);
+        mk_data::enemies::get_enemy(&id)
+            .is_none_or(|d| d.faction != Some(DarkCrusaders))
+    };
+    g.state.enemy_tokens.green_draw.retain(keep_non_crusader);
+    g.state.enemy_tokens.green_discard.retain(keep_non_crusader);
+    agree(&mut g);
+    enter(&mut g, 0);
+    end_phase(&mut g, 0);
+    let combat = g.state.combat.as_ref().unwrap();
+    let summoned: Vec<_> = combat.enemies.iter().filter(|e| e.is_summoned()).collect();
+    assert_eq!(summoned.len(), 2);
+    for enemy in summoned {
+        let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
+        assert_eq!(def.color, EnemyColor::Green);
+        assert_eq!(def.faction, None, "must fall back to regular non-faction green enemy");
+    }
+    finish_combat(&mut g, 0);
+}
+
+#[test]
+fn necropolis_overlay_costs_two_move_and_step_8_hands_spell_reward_to_initiator() {
+    let mut g = liberation_game(0);
+    // Underlying Hills terrain costs 3, but the Necropolis overlay fixes entry cost at 2.
+    g.state.map.hexes.get_mut(&POS.key()).unwrap().terrain = Terrain::Hills;
+    g.state.map.overlay_tiles.insert(
+        POS.key(),
+        mk_types::state::OverlayTile {
+            coord: POS,
+            overlay_type: OverlayTileType::Necropolis,
+        },
+    );
+    agree(&mut g);
+
+    g.state.players[0].move_points = 2;
+    let legal = crate::legal_actions::enumerate_legal_actions(&g.state, 0);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::Move { target, cost: 2 } if *target == POS)));
+    apply_enumerated_for(&mut g.state, &mut g.undo, 0, |a| {
+        matches!(a, LegalAction::Move { target, cost: 2 } if *target == POS)
+    });
+    ranged_fire_at_leader(&mut g, 0, 40);
+    finish_combat(&mut g, 0);
+
+    // P1 skips via exhaustion; Step 8 hands control + Spell reward directly to initiator P0.
+    g.state.players[1].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)].into();
+    g.state.players[1].move_points = 0;
+    apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| matches!(a, LegalAction::EndTurn));
+
+    assert!(is_location_liberated(&g.state, POS));
+    assert!(g.state.players[0].pending.has_active());
+    let p0_legal = crate::legal_actions::enumerate_legal_actions(&g.state, 0);
+    assert!(
+        p0_legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::SelectReward { .. })),
+        "initiator must be able to claim the Necropolis Spell reward in Step 8: {:?}",
+        p0_legal.actions
+    );
+}
+
+#[test]
+fn pre_move_rampaging_challenge_and_undo_keep_leader_state_consistent() {
+    let mut g = game(2, 0, None);
+    let ramp_pos = POS
+        .neighbors()
+        .into_iter()
+        .find(|n| !g.origins.contains(n))
+        .unwrap();
+    let mut ramp_hex = HexState {
+        coord: ramp_pos,
+        terrain: Terrain::Plains,
+        tile_id: TileId::StartingA,
+        site: None,
+        rampaging_enemies: arrayvec::ArrayVec::new(),
+        enemies: arrayvec::ArrayVec::new(),
+        ruins_token: None,
+        shield_tokens: Vec::new(),
+    };
+    ramp_hex
+        .rampaging_enemies
+        .push(RampagingEnemyType::OrcMarauder);
+    ramp_hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        color: EnemyColor::Green,
+        is_revealed: true,
+    });
+    g.state.map.hexes.insert(ramp_pos.key(), ramp_hex);
+
+    agree(&mut g);
+    // Challenge adjacent rampaging hex in Pre-Move, then undo it, then challenge again and enter.
+    apply_enumerated_for(&mut g.state, &mut g.undo, 0, |a| {
+        matches!(a, LegalAction::ChallengeRampaging { hex } if *hex == ramp_pos)
+    });
+    assert_eq!(
+        g.state.cooperative_assault.as_ref().unwrap().participants[0]
+            .challenged_rampaging_hexes,
+        vec![ramp_pos]
+    );
+    apply_enumerated_for(&mut g.state, &mut g.undo, 0, |a| {
+        matches!(a, LegalAction::Undo)
+    });
+    assert!(
+        g.state.cooperative_assault.as_ref().unwrap().participants[0]
+            .challenged_rampaging_hexes
+            .is_empty()
+    );
+    apply_enumerated_for(&mut g.state, &mut g.undo, 0, |a| {
+        matches!(a, LegalAction::ChallengeRampaging { hex } if *hex == ramp_pos)
+    });
+    enter(&mut g, 0);
+
+    // Combat entry is an irreversible checkpoint and includes both the leader and the rampager.
+    assert!(!g.undo.can_undo());
+    let combat = g.state.combat.as_ref().unwrap();
+    assert_eq!(combat.enemies.len(), 2);
+    assert!(combat.enemies.iter().any(|e| e.is_faction_leader()));
+    assert!(combat.enemies.iter().any(|e| !e.is_required_for_conquest));
 }

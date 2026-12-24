@@ -415,6 +415,21 @@ pub(crate) fn resolve_cooperative_target(
         .hexes
         .get(&hex_coord.key())
         .ok_or_else(|| ApplyError::InternalError("CoopAssault: hex not found".into()))?;
+    // An unconquered city keeps its own rules (including scenario entry restrictions).
+    let site = hex_state.site.as_ref();
+    if site.is_some_and(|s| s.site_type == SiteType::City && !s.is_conquered) {
+        return get_garrison_size(state, hex_coord)
+            .map(|size| (CooperativeAssaultTarget::City, size));
+    }
+    // Graveyards and other adventure sites are entered by a single player only.
+    let effective_site = crate::movement::get_effective_site_type(state, hex_coord);
+    if effective_site.is_some_and(|t| {
+        t == SiteType::Graveyard || mk_data::sites::get_site_properties(t).adventure_site
+    }) {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: adventure sites cannot be assaulted cooperatively".into(),
+        ));
+    }
     if let Some(leader) = active_faction_leader_at(state, hex_coord) {
         return Ok((
             CooperativeAssaultTarget::FactionLeader {
@@ -453,10 +468,20 @@ pub(crate) fn entry_move_cost(
 ) -> u32 {
     match coop.target {
         CooperativeAssaultTarget::City => 2,
-        CooperativeAssaultTarget::FactionLeader { .. } => {
-            crate::movement::get_effective_hex_move_cost(state, player_idx, coop.city_coord)
-                .unwrap_or(u32::MAX)
-        }
+        CooperativeAssaultTarget::FactionLeader { .. } => coop
+            .participants
+            .get(coop.active_participant_idx)
+            .and_then(|p| {
+                // Same step cost as ordinary movement, including wall surcharges.
+                crate::movement::evaluate_move_step(
+                    state,
+                    player_idx,
+                    p.assault_origin,
+                    coop.city_coord,
+                )
+                .cost
+            })
+            .unwrap_or(u32::MAX),
     }
 }
 
@@ -1168,7 +1193,8 @@ fn finalize_cooperative_assault(state: &mut GameState, acting_player_idx: usize)
                         .map
                         .hexes
                         .get(&key)
-                        .is_some_and(|h| h.enemies.is_empty());
+                        .is_some_and(|h| h.enemies.is_empty())
+                    && active_faction_leader_at(state, coop.city_coord).is_none();
                 if ready {
                     crate::liberation::complete_liberation(state, coop.proposer_idx, coop.city_coord);
                 }
