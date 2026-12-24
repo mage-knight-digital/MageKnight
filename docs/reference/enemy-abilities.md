@@ -107,7 +107,7 @@ The [dial tables in #529](https://github.com/mage-knight-digital/MageKnight/issu
 
 Combat uses the level at entry. A leader counts as one enemy for `PerEnemy` and, once blocked, for `PerEnemyBlocked` for the player facing it. Normal Arcane Immunity protects its Armor and resistances while allowing attack reductions. The Elementalist has Armor 3 with Elusive Armor 6 at levels 1, 5 and 9. The Dark Crusader has two summons instead of personal attacks at levels 4 (green), 7 (brown) and 10 (red).
 
-Leaders never enter enemy discard piles or award faction tokens. Resolving a Dark Crusader's summons is tracked in [#1559](https://github.com/mage-knight-digital/MageKnight/issues/1559).
+Leaders never enter enemy discard piles or award faction tokens. At the start of Block, each summon-only level draws one faction enemy per listed color entry (two each at levels 4, 7 and 10) through `resolve_summons` ([#1559](https://github.com/mage-knight-digital/MageKnight/issues/1559)); the leader is hidden during Block/Assign Damage like other summoners and returns for Attack. Summoned tokens award no Fame and are discarded.
 
 **Attacking a leader.** One attack beats the leader's Armor to mark its current level with your Shield token; every further multiple of that Armor marks the next unmarked level down. The Armor is the level the leader had when combat began. Fortification and resistances of other enemies in the same attack are handled normally, and their Armor is paid once, not per level. You may target only one leader per attack, and each player gets one attack on a given leader per combat phase (Ranged/Siege, then Attack). Each marked level pays the printed 3 Fame as soon as the attack resolves.
 
