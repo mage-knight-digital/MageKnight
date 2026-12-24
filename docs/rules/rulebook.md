@@ -1155,7 +1155,7 @@ This scenario book has three parts. First, there are some general principles tha
 4. **Every participant suffers the leader's attacks** at the level it had when the assault began. Against a summon-only Dark Crusader level (4, 7, 10) each participant draws their own summons at their own Block; they are discarded when that participant's combat ends.
 5. **Attacking the leader is optional for each participant.** Shield marks and Fame accrue to whoever marks each level. Once every level is marked, later participants still face the leader but cannot attack it.
 6. **The leader's level marker moves only after the last participant finishes** (or skips entry).
-7. **If the leader is defeated,** the player who initiated the assault stays on its space; everyone else returns to the space they attacked from. If the leader survives, every participant returns. Defeating the leader does not clear its accompanying tokens. A Necropolis is liberated, for the initiator, only once the leader and every token are gone.
+7. **If the leader is defeated,** the player who initiated the assault stays on its space (if they entered it; an initiator who skipped entry stays where they were); everyone else returns to the space they attacked from. If the leader survives, every participant returns. Defeating the leader does not clear its accompanying tokens. A Necropolis is liberated, for the initiator, only once the leader and every token are gone.
 
 ## I. General Principles
 

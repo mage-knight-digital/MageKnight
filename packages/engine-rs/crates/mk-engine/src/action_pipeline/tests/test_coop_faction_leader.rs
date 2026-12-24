@@ -364,3 +364,47 @@ fn proposals_and_state_without_a_target_load_as_city() {
         serde_json::from_str(&serde_json::to_string(&leader).unwrap()).unwrap();
     assert_eq!(round_trip, leader);
 }
+
+#[test]
+fn a_proposer_who_skips_entry_does_not_take_the_space_when_the_invitee_wins() {
+    let mut g = game(1, 0, None);
+    agree(&mut g);
+    // The initiator cannot pay and skips; only entered participants ever move.
+    g.state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)].into();
+    g.state.players[0].move_points = 0;
+    apply_enumerated_for(&mut g.state, &mut g.undo, 0, |a| matches!(a, LegalAction::EndTurn));
+    enter(&mut g, 1);
+    ranged_fire_at_leader(&mut g, 1, 40);
+    finish_combat(&mut g, 1);
+
+    assert!(g.state.faction_leaders[&DarkCrusaders].defeated);
+    assert_eq!(g.state.players[0].position, Some(g.origins[0]));
+    assert_eq!(g.state.players[1].position, Some(g.origins[1]));
+}
+
+#[test]
+fn a_pending_guard_batch_keeps_the_necropolis_locked_and_is_preserved() {
+    let mut g = game(1, 0, Some(SiteType::Necropolis));
+    let mut config = LiberationConfig::for_site(
+        SiteType::Necropolis,
+        vec![mk_types::state::LiberationEnemySpawn {
+            color: EnemyColor::Green,
+            faction: None,
+            count: 1,
+            is_revealed: false,
+        }],
+    );
+    config.spawn_immediately = false;
+    mark_location_for_liberation(&mut g.state, POS, config).unwrap();
+    agree(&mut g);
+    enter(&mut g, 0);
+    ranged_fire_at_leader(&mut g, 0, 40);
+    finish_combat(&mut g, 0);
+    g.state.players[1].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)].into();
+    g.state.players[1].move_points = 0;
+    apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| matches!(a, LegalAction::EndTurn));
+
+    assert!(g.state.faction_leaders[&DarkCrusaders].defeated);
+    assert!(!is_location_liberated(&g.state, POS));
+    assert_eq!(g.state.map.liberation_sites[&POS.key()].pending_spawns.len(), 1);
+}
