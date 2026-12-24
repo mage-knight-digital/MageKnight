@@ -110,13 +110,11 @@ describe("HexTooltip wall-crossing indicator", () => {
 });
 
 describe("CombatPhaseTrack fortification badge", () => {
-  it("distinguishes fortified site, wall fortified, and double fortification", () => {
+  it("distinguishes fortified site, wall fortified, and site + wall sources", () => {
     expect(getFortificationBadgeLabel(false, false)).toBeNull();
     expect(getFortificationBadgeLabel(true, false)).toBe("Fortified Site");
     expect(getFortificationBadgeLabel(false, true)).toBe("Wall Fortified");
-    expect(getFortificationBadgeLabel(true, true)).toBe(
-      "Fortified Site + Wall (Double Fortified)"
-    );
+    expect(getFortificationBadgeLabel(true, true)).toBe("Fortified Site + Wall");
 
     const wallOnlyHtml = renderToStaticMarkup(
       createElement(CombatPhaseTrack, {
@@ -128,14 +126,15 @@ describe("CombatPhaseTrack fortification badge", () => {
     expect(wallOnlyHtml).toContain("Wall Fortified");
     expect(wallOnlyHtml).toContain('data-testid="combat-fortification-badge"');
 
-    const doubleHtml = renderToStaticMarkup(
+    const siteAndWallHtml = renderToStaticMarkup(
       createElement(CombatPhaseTrack, {
         phase: COMBAT_PHASE_RANGED_SIEGE,
         isAtFortifiedSite: true,
         isWallFortified: true,
       })
     );
-    expect(doubleHtml).toContain("Fortified Site + Wall (Double Fortified)");
+    expect(siteAndWallHtml).toContain("Fortified Site + Wall");
+    expect(siteAndWallHtml).not.toContain("Double Fortified");
 
     const wonHtml = renderToStaticMarkup(
       createElement(CombatPhaseTrack, {

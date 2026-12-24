@@ -910,3 +910,48 @@ fn triple_fortification_know_your_prey_expose_underground_attack_and_unfortified
         );
     }
 }
+
+#[test]
+fn unwalled_site_assault_with_optional_walled_rampager_isolates_site_and_wall() {
+    // Mirrors unrotated Countryside 13 geometry:
+    // SW (-1, 1) -> CENTER (0, 0) Keep (no wall), with NE (1, -1) rampaging Orc behind a wall
+    // from CENTER and E (1, 0) rampaging Orc without a wall from CENTER.
+    let sw = HexCoord::new(-1, 1);
+    let center = HexCoord::new(0, 0);
+    let ne_walled = HexCoord::new(1, -1);
+    let e_open = HexCoord::new(1, 0);
+
+    let (mut state, mut undo) = setup_flat_map(Hero::Arythea);
+    state.players[0].position = Some(sw);
+    state.players[0].move_points = 4;
+    place_keep(&mut state, center, &[(ENEMY_CROSSBOWMEN, 1, EnemyColor::Gray)]);
+    place_rampaging(&mut state, ne_walled, ENEMY_PROWLERS, 1);
+    place_rampaging(&mut state, e_open, ENEMY_PROWLERS, 2);
+    state.map.walls.insert(HexEdge::new(center, ne_walled));
+
+    // Move SW -> CENTER (no wall crossed; neither NE nor E is adjacent to SW, so neither provokes).
+    apply(&mut state, &mut undo, LegalAction::Move { target: center, cost: 2 });
+    // Voluntarily add both adjacent rampagers (one behind a wall, one open).
+    apply(&mut state, &mut undo, LegalAction::AddRampagingHex { hex: ne_walled });
+    apply(&mut state, &mut undo, LegalAction::AddRampagingHex { hex: e_open });
+
+    let combat = state.combat.as_ref().expect("in assault + optional rampaging combat");
+    assert!(combat.is_at_fortified_site);
+    assert!(combat.is_wall_fortified);
+    assert_eq!(combat.enemies.len(), 3);
+
+    let garrison_id = combat.enemies[0].instance_id.as_str().to_string();
+    let walled_orc_id = combat.enemies[1].instance_id.as_str().to_string();
+    let open_orc_id = combat.enemies[2].instance_id.as_str().to_string();
+
+    // Garrison: Site-only (1x) -> Ranged blocked, Siege allowed (NOT double-fortified).
+    assert!(!can_target_enemy_with(&state, &undo, CombatType::Ranged, &garrison_id));
+    assert!(can_target_enemy_with(&state, &undo, CombatType::Siege, &garrison_id));
+
+    // Optional walled Orc: Wall-only (1x) -> Ranged blocked, Siege allowed.
+    assert!(!can_target_enemy_with(&state, &undo, CombatType::Ranged, &walled_orc_id));
+    assert!(can_target_enemy_with(&state, &undo, CombatType::Siege, &walled_orc_id));
+
+    // Optional open Orc: Unfortified (0x) -> Ranged allowed.
+    assert!(can_target_enemy_with(&state, &undo, CombatType::Ranged, &open_orc_id));
+}
