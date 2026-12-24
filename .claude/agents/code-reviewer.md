@@ -23,7 +23,7 @@ Perform a shallow scan for obvious bugs in the changed code:
 
 ### REVIEW_TYPE = "conventions"
 
-Check adherence to `AGENTS.md` (and `packages/engine-rs/AGENTS.md` when touching Rust) and codebase conventions:
+Check adherence to `AGENTS.md`, any applicable scoped `AGENTS.md` (`packages/engine-rs/AGENTS.md`, `packages/python-sdk/AGENTS.md`, `e2e/AGENTS.md`), and codebase conventions:
 - No magic strings (use exported constants)
 - Branded ID types used correctly (CardId, UnitId, etc.)
 - Import patterns match existing code

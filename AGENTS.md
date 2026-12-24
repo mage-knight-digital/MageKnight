@@ -20,10 +20,10 @@ Shared instructions for coding agents working in this repository.
 
 ```bash
 # Rust engine (excludes mk-python cdylib, which requires .venv + maturin)
-bun run test:fast                                         # Fast workspace tests (dev-opt)
-bun run test                                              # Full workspace tests (matches CI)
-cd packages/engine-rs && cargo test -p mk-engine <filter> # Targeted crate/test run
-cd packages/engine-rs && cargo clippy --workspace --exclude mk-python -- -D warnings
+bun run test:fast                                                                                      # Fast workspace tests (dev-opt)
+bun run test                                                                                           # Full workspace tests (matches CI)
+cargo test --manifest-path packages/engine-rs/Cargo.toml -p mk-engine <filter>                         # Targeted crate/test run
+cargo clippy --manifest-path packages/engine-rs/Cargo.toml --workspace --exclude mk-python -- -D warnings
 
 # Client, shared & type generation
 bun run build                                             # Build all JS/TS packages

@@ -38,7 +38,7 @@ This monorepo uses a Rust engine and a TypeScript client.
 **`AGENTS.md` Rules:**
 - No magic strings - use exported constants
 - Branded ID types (CardId, UnitId, etc.)
-- Before pushing, run `bun run test:fast` (or `bun run test`) and `cargo clippy --workspace --exclude mk-python -- -D warnings` in `packages/engine-rs`. For client or shared changes, also run `bun run build && bun run typecheck && bun run lint` from the repository root.
+- Before pushing, run from the repo root: `bun run test:fast` (or `bun run test`, both run `cargo test --workspace --exclude mk-python`) and `cargo clippy --manifest-path packages/engine-rs/Cargo.toml --workspace --exclude mk-python -- -D warnings`. For client or shared changes, also run `bun run build && bun run typecheck && bun run lint`.
 
 ## Output Guidance
 
