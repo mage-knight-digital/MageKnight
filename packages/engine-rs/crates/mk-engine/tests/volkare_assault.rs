@@ -14,7 +14,7 @@
 
 use mk_data::{
     cards::{
-        CARD_MARCH, CARD_MOUNTAIN_LORE, CARD_SPACE_BENDING, CARD_TRANQUILITY,
+        CARD_MARCH, CARD_MIST_FORM, CARD_MOUNTAIN_LORE, CARD_SPACE_BENDING, CARD_TRANQUILITY,
         CARD_UNDERGROUND_TRAVEL, CARD_WOUND,
     },
     enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_PROWLERS},
@@ -27,7 +27,7 @@ use mk_engine::{
     action_pipeline::apply_checked_action,
     client_state::to_client_state,
     legal_actions::enumerate_legal_actions_with_undo,
-    movement::is_safe_space,
+    movement::{is_safe_space, place_overlay_tile},
     setup::{create_solo_game_with_scenario, create_two_player_game},
     undo::UndoStack,
     volkare::spawn_volkare,
@@ -35,7 +35,8 @@ use mk_engine::{
 use mk_types::{
     enums::{
         BasicManaColor, CombatContext, CombatPhase, CombatType, EnemyColor, Hero, ManaColor,
-        RampagingEnemyType, RoundPhase, SidewaysAs, SiteType, Terrain, TileId, UnitState,
+        OverlayTileType, RampagingEnemyType, RoundPhase, SidewaysAs, SiteType, Terrain, TileId,
+        UnitState,
     },
     hex::{HexCoord, HexEdge},
     ids::{CardId, EnemyTokenId, SkillId, UnitId, UnitInstanceId},
@@ -1349,6 +1350,288 @@ fn volkare_assault_from_colocated_hero_and_space_bending_over_wall() {
         assert!(
             can_target_enemy_with(&state, &undo, CombatType::Ranged, &prowler_id),
             "Space Bending from distance >= 2 leaves Volkare's non-Fortified troop unfortified"
+        );
+    }
+}
+
+// =============================================================================
+// 9. Regression: TerrainProhibition (Mist Form / Underground Attack) on Safe Terrain
+// =============================================================================
+
+#[test]
+fn forced_withdrawal_ignores_terrain_prohibition_on_hills_and_swamp() {
+    // Part A: Plains -> Swamp -> play Underground Attack (TerrainProhibition([Swamp, Lake])) ->
+    // assault Volkare -> fail -> free return to Swamp -> EndTurn stays on Swamp with 0 FW wounds.
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Arythea);
+        let swamp = HexCoord::new(1, 0);
+        let volkare_hex = HexCoord::new(2, 0);
+        state
+            .map
+            .hexes
+            .insert(swamp.key(), make_hex(swamp, Terrain::Swamp, None));
+        place_volkare(
+            &mut state,
+            volkare_hex,
+            vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        );
+
+        state.players[0].hand = vec![CardId::from(CARD_UNDERGROUND_TRAVEL)];
+        state.players[0].move_points = 5;
+        give_mana(&mut state, ManaColor::Green);
+        give_mana(&mut state, ManaColor::Black);
+        state.time_of_day = mk_types::enums::TimeOfDay::Night;
+
+        apply(&mut state, &mut undo, LegalAction::Move { target: swamp, cost: 5 });
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_UNDERGROUND_TRAVEL),
+                mana_color: Some(BasicManaColor::Green),
+            },
+        );
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::Move {
+                target: volkare_hex,
+                cost: 1,
+            },
+        );
+        skip_remaining_combat_phases(&mut state, &mut undo);
+        assert_eq!(state.players[0].position, Some(swamp));
+
+        let wounds_before = count_all_wounds(&state, 0);
+        apply(&mut state, &mut undo, LegalAction::EndTurn);
+        assert_eq!(
+            state.players[0].position,
+            Some(swamp),
+            "Underground Attack TerrainProhibition([Swamp, Lake]) must not force withdrawal off safe Swamp"
+        );
+        assert_eq!(count_all_wounds(&state, 0), wounds_before);
+    }
+
+    // Part B: Plains -> Hills -> play Mist Form basic (TerrainProhibition([Hills, Mountain])) ->
+    // EndTurn stays on safe Hills with 0 FW wounds.
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Arythea);
+        let hills = HexCoord::new(1, 0);
+        state
+            .map
+            .hexes
+            .insert(hills.key(), make_hex(hills, Terrain::Hills, None));
+        state.players[0].hand = vec![CardId::from(CARD_MIST_FORM)];
+        state.players[0].move_points = 3;
+        give_mana(&mut state, ManaColor::Blue);
+
+        apply(&mut state, &mut undo, LegalAction::Move { target: hills, cost: 3 });
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MIST_FORM),
+            },
+        );
+        apply(&mut state, &mut undo, LegalAction::EndTurn);
+
+        assert_eq!(
+            state.players[0].position,
+            Some(hills),
+            "Mist Form TerrainProhibition([Hills, Mountain]) must not force withdrawal off safe Hills"
+        );
+        assert_eq!(count_all_wounds(&state, 0), 0);
+    }
+}
+
+// =============================================================================
+// 10. Regression: ForfeitTurn Runs Forced Withdrawal When Hand & Deck Empty
+// =============================================================================
+
+#[test]
+fn forced_withdrawal_runs_on_forfeit_turn_when_hand_and_deck_empty() {
+    let (mut state, mut undo) = setup_solo_flat_map(Hero::Arythea);
+    let plains = HexCoord::new(0, 0);
+    let mtn = HexCoord::new(1, 0);
+    let volkare_hex = HexCoord::new(2, 0);
+    state
+        .map
+        .hexes
+        .insert(mtn.key(), make_hex(mtn, Terrain::Mountain, None));
+    place_volkare(
+        &mut state,
+        volkare_hex,
+        vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+    );
+
+    // Empty deck and 2-card hand so playing Underground Attack + March leaves hand & deck empty.
+    state.players[0].deck.clear();
+    state.players[0].hand = vec![
+        CardId::from(CARD_UNDERGROUND_TRAVEL),
+        CardId::from(CARD_MARCH),
+    ];
+    give_mana(&mut state, ManaColor::Green);
+    give_mana(&mut state, ManaColor::Black);
+    state.time_of_day = mk_types::enums::TimeOfDay::Night;
+
+    apply(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_UNDERGROUND_TRAVEL),
+            mana_color: Some(BasicManaColor::Green),
+        },
+    );
+    apply(&mut state, &mut undo, LegalAction::Move { target: mtn, cost: 1 });
+    apply(
+        &mut state,
+        &mut undo,
+        LegalAction::Move {
+            target: volkare_hex,
+            cost: 1,
+        },
+    );
+
+    // Advance to Block, spend the final card sideways, and block all attacks so 0 combat wounds land.
+    apply(&mut state, &mut undo, LegalAction::EndCombatPhase);
+    apply(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Block,
+        },
+    );
+    let block_targets: Vec<(mk_types::ids::CombatInstanceId, usize)> = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .map(|e| (e.instance_id.clone(), 0usize))
+        .collect();
+    for (enemy_instance_id, attack_index) in block_targets {
+        state.players[0].combat_accumulator.block = 30;
+        state.players[0].combat_accumulator.block_elements.cold_fire = 30;
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::DeclareBlock {
+                enemy_instance_id,
+                attack_index,
+            },
+        );
+    }
+    skip_remaining_combat_phases(&mut state, &mut undo);
+
+    // Returned freely to Mountain with empty hand + empty deck -> ForfeitTurn is forced.
+    assert_eq!(state.players[0].position, Some(mtn));
+    assert!(state.players[0].hand.is_empty());
+    assert!(state.players[0].deck.is_empty());
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::ForfeitTurn));
+    assert!(!legal.actions.contains(&LegalAction::EndTurn));
+
+    apply(&mut state, &mut undo, LegalAction::ForfeitTurn);
+
+    assert_eq!(
+        state.players[0].position,
+        Some(plains),
+        "ForfeitTurn must still run Forced Withdrawal off unsafe Mountain"
+    );
+    assert_eq!(
+        count_all_wounds(&state, 0),
+        1,
+        "ForfeitTurn Forced Withdrawal must add 1 Wound per step backtracked"
+    );
+    assert!(
+        state.players[0].play_area.is_empty(),
+        "ForfeitTurn must flush play_area into discard"
+    );
+    assert!(state.players[0].turn_move_history.is_empty());
+}
+
+// =============================================================================
+// 11. Regression: Fixed-Cost Overlay Safety & UndergroundTravel Skips Volkare
+// =============================================================================
+
+#[test]
+fn forced_withdrawal_honors_fixed_cost_overlays_and_underground_travel_skips_volkare() {
+    // Part A: HiddenValley overlay placed over Lake is safe at EndTurn (0 FW wounds,
+    // and Hidden Valley's end-of-turn wound removal triggers normally).
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Arythea);
+        let overlay_hex = HexCoord::new(1, 0);
+        state
+            .map
+            .hexes
+            .insert(overlay_hex.key(), make_hex(overlay_hex, Terrain::Lake, None));
+        place_overlay_tile(&mut state, OverlayTileType::HiddenValley, overlay_hex).unwrap();
+        assert!(is_safe_space(&state, 0, overlay_hex));
+
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
+        state.players[0].move_points = 2;
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+        );
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::Move {
+                target: overlay_hex,
+                cost: 2,
+            },
+        );
+        apply(&mut state, &mut undo, LegalAction::EndTurn);
+
+        // Hero stays on HiddenValley overlay (not withdrawn off Lake) and HiddenValley
+        // automatically throws away the Wound from hand instead of adding a Forced Withdrawal wound.
+        assert_eq!(state.players[0].position, Some(overlay_hex));
+        assert_eq!(
+            count_all_wounds(&state, 0),
+            0,
+            "HiddenValley end-of-turn wound removal must remove the Wound instead of Forced Withdrawal"
+        );
+    }
+
+    // Part B: UndergroundTravel network does not emit a target occupied by active Volkare.
+    {
+        let (mut state, undo) = setup_solo_flat_map(Hero::Arythea);
+        let origin = HexCoord::new(0, 0);
+        let tomb = HexCoord::new(2, 0);
+        state.scenario_config.underground_travel_enabled = true;
+        state.map.hexes.insert(
+            origin.key(),
+            make_hex(origin, Terrain::Plains, Some(make_site(SiteType::Dungeon, true))),
+        );
+        state.map.hexes.insert(
+            tomb.key(),
+            make_hex(tomb, Terrain::Plains, Some(make_site(SiteType::Tomb, true))),
+        );
+        place_volkare(
+            &mut state,
+            tomb,
+            vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        );
+        state.players[0].position = Some(origin);
+        state.players[0].move_points = 5;
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::UndergroundTravel { target, .. } if *target == tomb
+            )),
+            "UndergroundTravel must not land on active Volkare without combat"
         );
     }
 }

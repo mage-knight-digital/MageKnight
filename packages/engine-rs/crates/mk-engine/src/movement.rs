@@ -412,6 +412,40 @@ pub fn get_effective_terrain_cost(
     apply_terrain_cost_modifiers(base_cost, Some(terrain), coord, modifiers, player_id)
 }
 
+/// Whether `coord` has a fixed-cost site override (overlay like `HiddenValley`/`Necropolis`
+/// or a destroyed city in Lost Relic), which covers the printed terrain underneath.
+fn has_fixed_cost_site(state: &GameState, coord: HexCoord) -> bool {
+    matches!(
+        get_overlay_at(state, coord).map(|o| get_overlay_properties(o.overlay_type).move_cost),
+        Some(OverlayMoveCost::Fixed(_))
+    ) || state
+        .map
+        .hexes
+        .get(&coord.key())
+        .and_then(|h| h.site.as_ref())
+        .is_some_and(|s| state.scenario_config.is_destroyed_city(s.site_type))
+}
+
+/// Whether `player_idx` is barred from entering `coord` by an active `TerrainProhibition`
+/// modifier (respecting fixed-cost sites that physically cover printed terrain).
+pub(crate) fn is_hex_prohibited_by_modifiers(
+    state: &GameState,
+    player_idx: usize,
+    coord: HexCoord,
+) -> bool {
+    if has_fixed_cost_site(state, coord) {
+        return false;
+    }
+    let Some(hex) = state.map.hexes.get(&coord.key()) else {
+        return false;
+    };
+    is_terrain_prohibited_by_modifiers(
+        hex.terrain,
+        &state.active_modifiers,
+        &state.players[player_idx].id,
+    )
+}
+
 fn is_terrain_prohibited_by_modifiers(
     terrain: Terrain,
     modifiers: &[mk_types::modifier::ActiveModifier],
@@ -1223,10 +1257,12 @@ pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: u
     !allows_hero_stacking(state, hex) && another_hero_at(state, player_idx, pos)
 }
 
-/// Whether Volkare receives site fortification on `coord` (`Keep`, `MageTower`, or `City`,
-/// conquered or unconquered — never `VolkaresCamp`, whose `fortified` property is `false`).
+/// Whether Volkare receives site fortification on `coord` (`Keep`, `MageTower`, or intact
+/// `City`, conquered or unconquered — never `VolkaresCamp` or a destroyed city).
 pub(crate) fn is_volkare_hex_fortified(state: &GameState, coord: HexCoord) -> bool {
-    get_effective_site_type(state, coord).is_some_and(|st| get_site_properties(st).fortified)
+    get_effective_site_type(state, coord).is_some_and(|st| {
+        get_site_properties(st).fortified && !state.scenario_config.is_destroyed_city(st)
+    })
 }
 
 /// Append a `from -> to` movement transition to `player.turn_move_history` for Forced Withdrawal.
@@ -1323,7 +1359,9 @@ fn apply_forced_withdrawal_from_ally_hex(
                 destination = Some((next, next_dist));
                 break;
             }
-            if get_terrain_cost(next_hex.terrain, state.time_of_day).is_some() {
+            if get_terrain_cost(next_hex.terrain, state.time_of_day).is_some()
+                || has_fixed_cost_site(state, next)
+            {
                 queue.push_back((next, next_dist));
             }
         }
@@ -1341,39 +1379,35 @@ fn apply_forced_withdrawal_from_ally_hex(
     steps
 }
 
-/// Whether `coord` is a safe space for `player_idx` to end movement on.
+/// Whether `coord` is a safe space for `player_idx` to end a turn on.
 ///
-/// Requires the hex to be revealed, passable (`get_terrain_cost` is `Some` or an
-/// active `TerrainSafe` modifier matches the terrain, and not blocked by an active
-/// `TerrainProhibition`), free of active rampaging enemies and assault targets
-/// (`detect_assault` is `None`), unoccupied by Volkare, and unoccupied by other
-/// heroes unless the hex is a Portal or conquered City.
+/// Requires the hex to be revealed, accessible (`get_terrain_cost` is `Some`, a fixed-cost
+/// overlay covers the printed terrain, or an active `TerrainSafe` modifier matches the
+/// terrain), free of active rampaging enemies and assault targets (`detect_assault` is
+/// `None`), unoccupied by Volkare, and unoccupied by other heroes unless the hex is an open
+/// Portal or conquered City.
+///
+/// Note: `TerrainProhibition` (e.g. `Mist Form`, `Underground Travel`) restricts *entering*
+/// prohibited terrains during movement/Flight rather than making `Hills`/`Swamp` unsafe at
+/// Forced Withdrawal; callers entering a hex check `is_hex_prohibited_by_modifiers` separately.
 pub fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> bool {
     let Some(hex) = state.map.hexes.get(&coord.key()) else {
         return false;
     };
     let player_id = &state.players[player_idx].id;
-    let terrain_safe = state.active_modifiers.iter().any(|m| {
-        crate::modifiers::modifier_applies_to_player(m, player_id)
-            && matches!(
-                m.effect,
-                mk_types::modifier::ModifierEffect::TerrainSafe { terrain }
-                    if terrain == mk_types::modifier::TerrainOrAll::All
-                        || terrain == mk_types::modifier::TerrainOrAll::Specific(hex.terrain)
-            )
-    });
-    if get_terrain_cost(hex.terrain, state.time_of_day).is_none() && !terrain_safe {
-        return false;
-    }
-    if modifiers_for(&state.active_modifiers, ModifierTarget::Player(player_id)).any(|m| {
-        matches!(
-            &m.effect,
-            mk_types::modifier::ModifierEffect::TerrainProhibition {
-                prohibited_terrains
-            } if prohibited_terrains.contains(&hex.terrain)
-        )
-    }) {
-        return false;
+    if !has_fixed_cost_site(state, coord) {
+        let terrain_safe = state.active_modifiers.iter().any(|m| {
+            crate::modifiers::modifier_applies_to_player(m, player_id)
+                && matches!(
+                    m.effect,
+                    mk_types::modifier::ModifierEffect::TerrainSafe { terrain }
+                        if terrain == mk_types::modifier::TerrainOrAll::All
+                            || terrain == mk_types::modifier::TerrainOrAll::Specific(hex.terrain)
+                )
+        });
+        if get_terrain_cost(hex.terrain, state.time_of_day).is_none() && !terrain_safe {
+            return false;
+        }
     }
     if hex_has_active_rampaging(state, coord) {
         return false;

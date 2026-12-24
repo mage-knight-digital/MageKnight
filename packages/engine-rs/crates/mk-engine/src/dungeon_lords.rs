@@ -283,7 +283,9 @@ pub(crate) fn compute_underground_travel_targets(
                 continue;
             }
             visited.insert(neighbor);
-            if is_conquered_dungeon_or_tomb(state, neighbor) {
+            if is_conquered_dungeon_or_tomb(state, neighbor)
+                && !crate::volkare::is_volkare_at(state, neighbor)
+            {
                 targets.push((neighbor, next_cost));
             }
             queue.push_back((neighbor, next_edges));

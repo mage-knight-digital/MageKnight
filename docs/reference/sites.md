@@ -356,7 +356,7 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 ### Volkare's Camp
 
-**Site Type:** Volkare's Camp (Lost Legion expansion); `SiteType::VolkaresCamp` has `fortified: false` (Volkare's troops at the Camp are fortified only when assaulted across one of the tile's wall edges per `#490`).
+**Site Type:** Volkare's Camp (Lost Legion expansion); `SiteType::VolkaresCamp` has `fortified: false` and grants no site fortification (troops with printed `Fortified` remain fortified, and assaulting across one of the tile's wall edges adds wall fortification per `#490`).
 
 **Tile:** `TileId::CoreVolkare` contains `SiteType::VolkaresCamp`. Scenario configuration can exclude it, require it in the non-city core section, or replace a city tile using guaranteed, final challenge, or random placement. Player-initiated assaults on Volkare are implemented (`#490`); Camp shield tracking, leader benefits, and straggler pursuit remain `#499`.
 

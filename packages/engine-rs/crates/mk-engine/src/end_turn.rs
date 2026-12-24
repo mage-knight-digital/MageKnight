@@ -516,6 +516,16 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
     // Clear any unanswered cooperative assault proposal before forfeiting turn.
     state.pending_cooperative_assault = None;
 
+    // Rulebook "End of the Turn" step 2 (Forced Withdrawal) still applies when a turn
+    // ends via ForfeitTurn after moving onto an unsafe space earlier in the turn
+    // (e.g., hand and deck emptied during combat after assaulting from an unsafe hex).
+    crate::movement::apply_forced_withdrawal(state, player_idx);
+
+    // Flush any cards played earlier this turn to discard so they never linger in
+    // play_area if Forced Withdrawal added Wound(s) to hand.
+    let player = &mut state.players[player_idx];
+    player.discard.append(&mut player.play_area);
+
     // Minimal turn cleanup (return dice, expire Turn modifiers, reset flags/mana) —
     // no site benefits and no card draw.
     cleanup_turn_without_draw(state, player_idx);

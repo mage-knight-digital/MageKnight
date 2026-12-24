@@ -837,12 +837,21 @@ pub(crate) fn has_shapeshift_eligible_cards_excluding(
 // Goldyx Flight, Secret Ways, Regenerate, Dueling skill handlers
 // =============================================================================
 
+fn is_valid_flight_destination(
+    state: &GameState,
+    player_idx: usize,
+    coord: mk_types::hex::HexCoord,
+) -> bool {
+    crate::movement::is_safe_space(state, player_idx, coord)
+        && !crate::movement::is_hex_prohibited_by_modifiers(state, player_idx, coord)
+}
+
 /// Compute all legal destination options for Goldyx's Flight, sorted deterministically
 /// by `(move_cost, coord.q, coord.r)`.
 ///
-/// - Distance 1 (`neighbors`): `move_cost: 0` if `is_safe_space`.
+/// - Distance 1 (`neighbors`): `move_cost: 0` if `is_safe_space` and not terrain-prohibited.
 /// - Distance 2 (`hexes_within_distance_2` minus distance <= 1): `move_cost: 2` only when
-///   `player.move_points >= 2`, destination is `is_safe_space`, and at least one common
+///   `player.move_points >= 2`, destination is a valid flight space, and at least one common
 ///   neighbor exists in `state.map.hexes` (revealed intermediate hex).
 pub(crate) fn flight_destinations(
     state: &GameState,
@@ -859,7 +868,7 @@ pub(crate) fn flight_destinations(
     let pos_neighbors = pos.neighbors();
 
     for coord in pos_neighbors {
-        if crate::movement::is_safe_space(state, player_idx, coord) {
+        if is_valid_flight_destination(state, player_idx, coord) {
             options.push(FlightOption {
                 coord,
                 move_cost: 0,
@@ -872,7 +881,7 @@ pub(crate) fn flight_destinations(
             if pos.distance(coord) != 2 {
                 continue;
             }
-            if !crate::movement::is_safe_space(state, player_idx, coord) {
+            if !is_valid_flight_destination(state, player_idx, coord) {
                 continue;
             }
             let has_revealed_bridge = coord
@@ -939,7 +948,7 @@ pub(crate) fn execute_flight_destination(
     if state.players[player_idx].move_points < option.move_cost {
         return Err("Flight: insufficient move points".to_string());
     }
-    if !crate::movement::is_safe_space(state, player_idx, option.coord) {
+    if !is_valid_flight_destination(state, player_idx, option.coord) {
         return Err("Flight: destination is not a safe space".to_string());
     }
 
