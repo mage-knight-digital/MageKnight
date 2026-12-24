@@ -44,6 +44,49 @@ function makeHex(site: ClientSite, overrides: Partial<ClientHexState> = {}): Cli
 }
 
 describe("SitePanel and SiteTooltipContent parity after shared siteInfo migration", () => {
+  it("shows the guard and relic claim instead of city benefits in both views", () => {
+    const views = (isConquered: boolean) => {
+      const site = makeSite("city", { isDestroyed: true, isConquered, owner: isConquered ? "player_0" : null });
+      const hex = makeHex(site, {
+        shieldTokens: isConquered ? ["player_0"] : [],
+        enemies: isConquered ? [] : [{ color: "red", isRevealed: false, tokenId: null }],
+      });
+      return (
+        <OverlayProvider>
+          <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+            <SitePanel isOpen siteOptions={null} hex={hex} onClose={() => {}} timeOfDay={TIME_OF_DAY_NIGHT} />
+            <SiteTooltipContent site={site} isAnimating={false} enemies={hex.enemies}
+              shieldTokens={hex.shieldTokens} timeOfDay={TIME_OF_DAY_NIGHT} />
+          </GameContext.Provider>
+        </OverlayProvider>
+      );
+    };
+    const dom = mountInDom(views(false));
+    try {
+      for (const selector of [".site-panel", ".site-tooltip"]) {
+        const text = dom.query(selector)?.textContent;
+        expect(text).toContain("Destroyed City");
+        expect(text).toContain("2 Move to enter");
+        expect(text).toContain("One hero per space");
+        expect(text).toContain("red Draconum");
+        expect(text).toContain("adjacent, day or night");
+        expect(text).toContain("1 relic piece");
+        expect(text).not.toContain("Fortified Site");
+        expect(text).not.toContain("Assault");
+      }
+      dom.render(views(true));
+      for (const selector of [".site-panel", ".site-tooltip"]) {
+        const text = dom.query(selector)?.textContent;
+        expect(text).toContain("Relic claimed");
+        expect(text).not.toContain("Draconum");
+        expect(text).not.toContain("city services");
+        expect(text).not.toContain("City Shields");
+      }
+    } finally {
+      dom.unmount();
+    }
+  });
+
   it("replaces the liberation notice with active glade effects in both views", () => {
     const state = createMinimalState();
     state.offers.units = [UNIT_MAGIC_FAMILIARS];

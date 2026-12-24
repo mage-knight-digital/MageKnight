@@ -479,18 +479,7 @@ pub(crate) fn check_city_conquered_scenario_end(state: &mut GameState) {
     {
         return;
     }
-    let conquered_city_count = state
-        .map
-        .hexes
-        .values()
-        .filter(|h| {
-            h.site
-                .as_ref()
-                .map(|s| s.site_type == SiteType::City && s.is_conquered)
-                .unwrap_or(false)
-        })
-        .count() as u32;
-    if conquered_city_count >= state.scenario_config.city_tile_count {
+    if crate::scoring::city_objective_completed(state) {
         state.scenario_end_triggered = true;
         state.final_turns_remaining = Some(final_turns_after_scenario_objective(state));
     }
@@ -536,6 +525,20 @@ fn resolve_site_conquest(
     let player_id = state.players[player_idx].id.clone();
 
     match summary.combat_context {
+        CombatContext::DestroyedCity => {
+            if !summary.site_conquered {
+                outcomes.withdraw_to = summary.assault_origin;
+            } else if let Some(coord) = summary.combat_hex_coord {
+                if let Some(site_type) = claim_single_shield_site(state, player_idx, coord) {
+                    state.players[player_idx].relic_pieces += 1;
+                    state.event_buffer.push(mk_types::events::GameEvent::SiteConquered {
+                        player_id,
+                        site_type,
+                    });
+                    check_city_conquered_scenario_end(state);
+                }
+            }
+        }
         CombatContext::LiberateLocation => {
             if summary.site_conquered {
                 let coord = summary.combat_hex_coord.expect("liberation combat location");
@@ -664,7 +667,7 @@ fn resolve_site_conquest(
                         }
                     } else if summary.site_conquered && !defer_coop_city_resolution {
                         outcomes.conquered_site_type =
-                            apply_non_city_conquest(state, player_idx, hex_coord);
+                            claim_single_shield_site(state, player_idx, hex_coord);
                     }
                 }
             }
@@ -744,9 +747,9 @@ fn resolve_site_conquest(
     outcomes
 }
 
-/// Mark a non-city site conquered by `player_idx`, place their Shield, and apply any
+/// Mark a single-shield site conquered by `player_idx`, place their Shield, and apply any
 /// Mines Liberation Reputation bonus. Returns the newly conquered `SiteType`, if any.
-fn apply_non_city_conquest(
+fn claim_single_shield_site(
     state: &mut GameState,
     player_idx: usize,
     hex_coord: HexCoord,
@@ -798,7 +801,7 @@ pub(crate) fn conquer_non_city_site(
     player_idx: usize,
     hex_coord: HexCoord,
 ) {
-    if let Some(site_type) = apply_non_city_conquest(state, player_idx, hex_coord) {
+    if let Some(site_type) = claim_single_shield_site(state, player_idx, hex_coord) {
         check_mines_liberation_scenario_end(state);
         crate::dungeon_lords::check_dungeon_lords_scenario_end(state);
         queue_conquered_site_reward(state, player_idx, site_type);

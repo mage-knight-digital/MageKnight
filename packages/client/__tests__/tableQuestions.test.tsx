@@ -5,6 +5,8 @@ import {
   CARD_RAGE,
   CARD_WOUND,
   MANA_RED,
+  ROUND_PHASE_TACTICS_SELECTION,
+  SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   UNIT_PEASANTS,
   UNIT_STATE_READY,
   UNIT_STATE_SPENT,
@@ -678,6 +680,41 @@ describe("overlay, mat, and layout regressions", () => {
       expect(table.sendAction).toHaveBeenLastCalledWith(UNDO);
     } finally {
       table.unmount();
+    }
+  });
+
+  it("presents the pre-tactic skill choice only to its owner in The Lost Relic", () => {
+    const choice: LegalAction = { ChooseLevelUpSkill: { skill_index: 0, from_common_pool: false } };
+    const pending = pendingOf("level_up_reward", {
+      levelUpData: { level: 2, drawnSkills: ["arythea_dark_paths"], commonPoolSkills: [] },
+    });
+    const state = createMinimalState({
+      scenarioId: SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+      roundPhase: ROUND_PHASE_TACTICS_SELECTION,
+      players: [
+        createMinimalPlayer({ id: "player_0", level: 3, pending }),
+        createMinimalPlayer({ id: "player_1", level: 3 }),
+      ],
+    });
+    const send = mock((_action: LegalAction) => {});
+    const screen = (myPlayerId: string, actions: LegalAction[]) => (
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(state, actions, send, { myPlayerId })}>
+          <WaitingOverlay />
+          <LevelUpRewardSelection />
+        </GameContext.Provider>
+      </OverlayProvider>
+    );
+    const dom = mountInDom(screen("player_1", []));
+    try {
+      expect(dom.query(".waiting-overlay")).not.toBeNull();
+      expect(dom.query("[data-skill-id]")).toBeNull();
+      dom.render(screen("player_0", [choice]));
+      expect(dom.query(".waiting-overlay")).toBeNull();
+      act(() => dom.query("[data-skill-id]")?.click());
+      expect(send).toHaveBeenCalledWith(choice);
+    } finally {
+      dom.unmount();
     }
   });
 

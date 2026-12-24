@@ -2243,6 +2243,7 @@ fn build_combat_transposition_key(
         hero: _,
         position: _,
         fame,
+        relic_pieces,
         level,
         reputation,
         armor,
@@ -2344,6 +2345,7 @@ fn build_combat_transposition_key(
         e.write_str(id.as_str());
     });
     enc.write_u32(*fame);
+    enc.write_u32(*relic_pieces);
     enc.write_u32(*level);
     enc.write_i8(*reputation);
     enc.write_u32(*armor);
@@ -2774,6 +2776,7 @@ fn build_combat_transposition_key(
             CombatContext::Pursuit => 7,
             CombatContext::LiberateLocation => 8,
             CombatContext::Incantation => 9,
+            CombatContext::DestroyedCity => 10,
         });
         e.write_u32(*fame_multiplier);
 

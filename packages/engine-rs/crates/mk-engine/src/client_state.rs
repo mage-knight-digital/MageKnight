@@ -232,6 +232,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
         position: player.position,
 
         fame: player.fame,
+        relic_pieces: state.scenario_config.destroyed_cities.then_some(player.relic_pieces),
         level: player.level,
         reputation: player.reputation,
         armor: player.armor,
@@ -553,7 +554,9 @@ fn to_client_map(state: &GameState) -> ClientMapState {
                         let site_type = overlay_tile
                             .map(mk_data::sites::overlay_site_type)
                             .unwrap_or(s.site_type);
+                        let destroyed = state.scenario_config.is_destroyed_city(site_type);
                         ClientSite {
+                            is_destroyed: destroyed.then_some(true),
                             requires_liberation: map.liberation_sites.contains_key(&key).then_some(true),
                             site_type,
                             owner: s.owner.clone(),
@@ -561,7 +564,7 @@ fn to_client_map(state: &GameState) -> ClientMapState {
                             is_burned: s.is_burned,
                             is_secret: s.is_secret,
                             city_color: s.city_color,
-                            city_level: (site_type == SiteType::City)
+                            city_level: (site_type == SiteType::City && !destroyed)
                                 .then(|| crate::movement::city_level_at(state, hex.coord)),
                             mine_color: s.mine_color,
                             maze_paths: map

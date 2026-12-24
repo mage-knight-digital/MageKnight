@@ -19,7 +19,7 @@ import type { TacticId } from "./TacticId";
 /**
  * Filtered player state. Other players' hands show count only.
  */
-export type ClientPlayer = { id: PlayerId, hero: Hero, position: HexCoord | null, fame: number, level: number, reputation: number, armor: number, handLimit: number, commandTokens: number, 
+export type ClientPlayer = { id: PlayerId, hero: Hero, position: HexCoord | null, fame: number, relicPieces?: number, level: number, reputation: number, armor: number, handLimit: number, commandTokens: number, 
 /**
  * Full card list for self, empty for other players.
  */

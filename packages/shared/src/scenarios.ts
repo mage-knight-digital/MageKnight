@@ -18,6 +18,10 @@ export const SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 export const SCENARIO_BLITZ_CONQUEST_2P = "blitz_conquest_2p" as const;
 export const SCENARIO_BLITZ_CONQUEST_3P = "blitz_conquest_3p" as const;
 export const SCENARIO_BLITZ_CONQUEST_4P = "blitz_conquest_4p" as const;
+export const SCENARIO_LOST_RELIC_COMPETITIVE = "lost_relic_competitive" as const;
+export const SCENARIO_LOST_RELIC_COMPETITIVE_2P = "lost_relic_competitive_2p" as const;
+export const SCENARIO_LOST_RELIC_COMPETITIVE_3P = "lost_relic_competitive_3p" as const;
+export const SCENARIO_LOST_RELIC_COMPETITIVE_4P = "lost_relic_competitive_4p" as const;
 export const SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 export const SCENARIO_MINE_LIBERATION_2P = "mine_liberation_2p" as const;
 export const SCENARIO_MINE_LIBERATION_3P = "mine_liberation_3p" as const;
@@ -71,6 +75,10 @@ export type ScenarioId =
   | typeof SCENARIO_BLITZ_CONQUEST_2P
   | typeof SCENARIO_BLITZ_CONQUEST_3P
   | typeof SCENARIO_BLITZ_CONQUEST_4P
+  | typeof SCENARIO_LOST_RELIC_COMPETITIVE
+  | typeof SCENARIO_LOST_RELIC_COMPETITIVE_2P
+  | typeof SCENARIO_LOST_RELIC_COMPETITIVE_3P
+  | typeof SCENARIO_LOST_RELIC_COMPETITIVE_4P
   | typeof SCENARIO_MINE_LIBERATION
   | typeof SCENARIO_MINE_LIBERATION_2P
   | typeof SCENARIO_MINE_LIBERATION_3P
@@ -121,6 +129,10 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_BLITZ_CONQUEST_2P]: "Blitz Conquest",
   [SCENARIO_BLITZ_CONQUEST_3P]: "Blitz Conquest",
   [SCENARIO_BLITZ_CONQUEST_4P]: "Blitz Conquest",
+  [SCENARIO_LOST_RELIC_COMPETITIVE]: "The Lost Relic (Competitive)",
+  [SCENARIO_LOST_RELIC_COMPETITIVE_2P]: "The Lost Relic (Competitive)",
+  [SCENARIO_LOST_RELIC_COMPETITIVE_3P]: "The Lost Relic (Competitive)",
+  [SCENARIO_LOST_RELIC_COMPETITIVE_4P]: "The Lost Relic (Competitive)",
   [SCENARIO_MINE_LIBERATION]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_2P]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_3P]: "Mine Liberation",
@@ -205,6 +217,21 @@ export const ALL_EXPANSIONS: readonly ExpansionId[] = [
   EXPANSION_KRANG,
   EXPANSION_SHADES_OF_TEZLA,
 ] as const;
+
+/** Add the preset's required expansions without changing manual setup preferences. */
+export function getScenarioExpansions(
+  scenarioId: string | undefined,
+  selected: readonly ExpansionId[] = [],
+): readonly ExpansionId[] {
+  const needsTezla =
+    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE ||
+    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE_2P ||
+    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE_3P ||
+    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE_4P;
+  return needsTezla && !selected.includes(EXPANSION_SHADES_OF_TEZLA)
+    ? [...selected, EXPANSION_SHADES_OF_TEZLA]
+    : selected;
+}
 
 export const EXPANSION_DISPLAY_NAMES: Record<ExpansionId, string> = {
   [EXPANSION_LOST_LEGION]: "The Lost Legion",

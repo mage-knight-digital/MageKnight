@@ -132,7 +132,7 @@ export function computeMapRenderSignatures(
       const hex = map.hexes[k];
       if (!hex || hex.shieldTokens.length === 0) return "";
       const siteState = hex.site
-        ? `${hex.site.siteType}:${hex.site.isConquered ? 1 : 0}:${hex.site.owner ?? ""}`
+        ? `${hex.site.siteType}:${hex.site.isConquered ? 1 : 0}:${hex.site.isDestroyed ? 1 : 0}:${hex.site.owner ?? ""}`
         : "";
       return `${k}:${siteState}:${hex.shieldTokens.join(",")}`;
     })

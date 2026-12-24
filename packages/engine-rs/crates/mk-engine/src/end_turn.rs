@@ -230,7 +230,7 @@ pub(crate) fn finish_end_turn_after_level_ups(
     state: &mut GameState,
     player_idx: usize,
 ) -> EndTurnResult {
-    if promote_level_up_reward(state, player_idx) {
+    if promote_level_up_reward(&mut state.players[player_idx]) {
         return EndTurnResult::AwaitingLevelUpRewards;
     }
 
@@ -548,32 +548,7 @@ fn process_level_ups(state: &mut GameState, player_idx: usize) {
         player.hand_limit = stats.hand_limit;
         player.command_tokens = stats.command_slots;
 
-        // Queue skill choices for each even level crossed
-        let mut rewards: Vec<PendingLevelUpReward> = Vec::new();
-        for level in (old_level + 1)..=new_level {
-            if is_skill_level_up(level) {
-                let player = &mut state.players[player_idx];
-                state.rng.shuffle(&mut player.remaining_hero_skills);
-                let draw_count = player.remaining_hero_skills.len().min(MAX_DRAWN_SKILLS);
-                let mut drawn: ArrayVec<SkillId, MAX_DRAWN_SKILLS> = ArrayVec::new();
-                for _ in 0..draw_count {
-                    drawn.push(player.remaining_hero_skills.pop().unwrap());
-                }
-                rewards.push(PendingLevelUpReward {
-                    level: level as u8,
-                    drawn_skills: drawn,
-                    phase: mk_types::pending::LevelUpRewardPhase::SelectSkill,
-                });
-            }
-        }
-
-        // Add as deferred pending — promoted to active when end_turn flow processes them
-        if !rewards.is_empty() {
-            state.players[player_idx]
-                .pending
-                .deferred
-                .push(DeferredPending::LevelUpRewards(rewards));
-        }
+        queue_level_up_rewards(player, old_level, new_level, &mut state.rng);
 
         // Blitz: grant bonus fame per line crossed, then loop to catch cascading level-ups
         if bonus_per_line > 0 {
@@ -584,10 +559,36 @@ fn process_level_ups(state: &mut GameState, player_idx: usize) {
     }
 }
 
+/// Draw after scenario skill exclusions, using the same order at setup and during play.
+pub(crate) fn queue_level_up_rewards(
+    player: &mut PlayerState,
+    old_level: u32,
+    new_level: u32,
+    rng: &mut mk_types::rng::RngState,
+) {
+    let mut rewards = Vec::new();
+    for level in (old_level + 1)..=new_level {
+        if !is_skill_level_up(level) {
+            continue;
+        }
+        rng.shuffle(&mut player.remaining_hero_skills);
+        let drawn_skills = std::iter::from_fn(|| player.remaining_hero_skills.pop())
+            .take(MAX_DRAWN_SKILLS)
+            .collect();
+        rewards.push(PendingLevelUpReward {
+            level: level as u8,
+            drawn_skills,
+            phase: mk_types::pending::LevelUpRewardPhase::SelectSkill,
+        });
+    }
+    if !rewards.is_empty() {
+        player.pending.deferred.push(DeferredPending::LevelUpRewards(rewards));
+    }
+}
+
 /// Promote the first deferred level-up reward to active pending.
 /// Returns true if a reward was promoted (caller should defer card draw).
-fn promote_level_up_reward(state: &mut GameState, player_idx: usize) -> bool {
-    let player = &mut state.players[player_idx];
+pub(crate) fn promote_level_up_reward(player: &mut PlayerState) -> bool {
 
     // Find the LevelUpRewards entry in deferred
     let deferred_idx = player
@@ -680,7 +681,10 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                     SiteType::Keep if hex_state.shield_tokens.contains(player_id) => {
                         bonus += 1;
                     }
-                    SiteType::City if hex_state.shield_tokens.contains(player_id) => {
+                    SiteType::City
+                        if !state.scenario_config.is_destroyed_city(site.site_type)
+                            && hex_state.shield_tokens.contains(player_id) =>
+                    {
                         if state.scenario_config.cities_friendly_no_leader {
                             bonus += 1;
                         } else {
@@ -2004,8 +2008,10 @@ pub(crate) fn end_round_with_offer_choices(
         true,
         remove_middle_spell && had_spell_middle,
     );
-    // Unit offer: clear and redraw (player_count + 2)
-    let unit_offer_size = state.players.len() + 2;
+    let unit_offer_size = mk_data::unit_offers::unit_offer_size(
+        state.players.len(),
+        state.scenario_config.extra_unit_offer_slots,
+    );
     let deal_elites = should_deal_elite_units(state);
     mk_data::unit_offers::refresh_unit_offer(
         &mut state.offers.units,
@@ -5613,6 +5619,20 @@ mod tests {
     // =========================================================================
     // Gap 1: Unit offer — dual deck alternation
     // =========================================================================
+
+    #[test]
+    fn blitz_refresh_keeps_extra_unit_offer_slot() {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::blitz_conquest_2p(),
+            mk_data::scenarios::SCENARIO_BLITZ_CONQUEST_2P,
+        );
+        assert_eq!(state.offers.units.len(), 5);
+        end_round(&mut state);
+        assert_eq!(state.time_of_day, TimeOfDay::Night);
+        assert_eq!(state.offers.units.len(), 5);
+    }
 
     #[test]
     fn end_round_unit_offer_regular_only_without_core_tile() {

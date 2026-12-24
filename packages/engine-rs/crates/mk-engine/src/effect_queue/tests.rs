@@ -105,6 +105,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             hero: Hero::Arythea,
             position: Some(HexCoord::new(0, 0)),
             fame: 0,
+            relic_pieces: 0,
             level: 1,
             reputation: 0,
             armor: 2,

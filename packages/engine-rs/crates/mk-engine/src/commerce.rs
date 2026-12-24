@@ -111,7 +111,7 @@ fn pending_interaction_bonus_with_rep_sign(
     let hex_state = state.map.hexes.get(&pos.key())?;
     let site = hex_state.site.as_ref()?;
 
-    if !is_inhabited(site.site_type) {
+    if !is_inhabited(site.site_type) || state.scenario_config.is_destroyed_city(site.site_type) {
         return None;
     }
 
@@ -203,7 +203,7 @@ pub(crate) fn site_accessible_for_interaction(
                 && (!state.scenario_config.mage_towers_are_ownable
                     || crate::movement::is_friendly_site(state, player_id, site))
         }
-        SiteType::City => site.is_conquered,
+        SiteType::City => site.is_conquered && !state.scenario_config.destroyed_cities,
         _ => true,
     }
 }
@@ -698,6 +698,7 @@ pub(crate) fn site_accessible_for_recruitment_at(
 ) -> bool {
     let allow_allied_keep = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
     !crate::liberation::is_location_unliberated(state, coord)
+        && !state.scenario_config.is_destroyed_city(site.site_type)
         && site_accessible_for_recruitment(site, player_id, allow_allied_keep)
 }
 

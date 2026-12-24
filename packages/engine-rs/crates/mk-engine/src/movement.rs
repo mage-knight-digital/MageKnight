@@ -187,10 +187,9 @@ pub enum MoveBlockReason {
     Rampaging,
     /// City entry is blocked by scenario config (cities_can_be_entered == false).
     CityEntryBlocked,
-    /// Owner is currently on this rival-owned Keep/Mage Tower, or another active
-    /// player occupies the closed Portal, and PvP is not supported yet.
+    /// A closed Portal, destroyed city or rival-owned fortification is occupied.
     PvPOccupied,
-    /// Rival-owned Keep/Mage Tower assault has no garrison tokens left in draw+discard piles.
+    /// A guarded site has no defenders available for the assault.
     NoGarrisonTokens,
 }
 
@@ -272,7 +271,7 @@ pub struct MoveResult {
     pub cost: u32,
     /// Whether any rampaging enemies were provoked (skirted past).
     pub provocation: Option<ProvocationInfo>,
-    /// Whether an assault on a fortified site was triggered.
+    /// Whether an assault on a guarded site was triggered.
     pub assault: bool,
     /// Whether the move revealed hidden information or consumed RNG.
     pub revealed_information: bool,
@@ -436,12 +435,17 @@ fn hex_move_cost_without_prohibition(
     hex: &HexState,
 ) -> (Option<u32>, bool) {
     let player_id = &state.players[player_idx].id;
-    let overlay_cost =
-        get_overlay_at(state, coord).map(|o| get_overlay_properties(o.overlay_type).move_cost);
+    let site_cost = get_overlay_at(state, coord)
+        .map(|o| get_overlay_properties(o.overlay_type).move_cost)
+        .or_else(|| {
+            let site = hex.site.as_ref()?;
+            state.scenario_config.is_destroyed_city(site.site_type)
+                .then_some(OverlayMoveCost::Fixed(2))
+        });
 
-    match overlay_cost {
+    match site_cost {
         Some(OverlayMoveCost::Fixed(fixed_cost)) => {
-            // Fixed-cost overlays physically cover the printed terrain, so
+            // Fixed-cost sites override the printed terrain, so
             // terrain-specific modifiers and TerrainProhibition do not apply.
             let cost = apply_terrain_cost_modifiers(
                 Some(fixed_cost),
@@ -549,6 +553,14 @@ pub fn evaluate_move_entry(
     if let Some(ref site) = hex.site {
         if site.site_type == SiteType::City && !state.scenario_config.cities_can_be_entered {
             return MoveEntryResult::blocked(MoveBlockReason::CityEntryBlocked);
+        }
+        if state.scenario_config.is_destroyed_city(site.site_type) {
+            if another_hero_at(state, player_idx, coord) {
+                return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+            }
+            if !site.is_conquered && hex.enemies.is_empty() {
+                return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
+            }
         }
         // Enemy-owned Keep / ownable Mage Tower checks (PvP seam + empty-pile guard).
         if let Some(owner_id) = enemy_site_owner(state, player_idx, site) {
@@ -771,9 +783,9 @@ pub fn find_provoked_rampaging_enemies(
 // Assault helpers
 // =============================================================================
 
-/// Info about a detected assault on a fortified site.
+/// Info about a detected assault on a guarded site.
 pub(crate) struct AssaultInfo {
-    /// Whether city defenders need to be drawn (cities don't get enemies at tile reveal).
+    /// Whether city defenders need to be drawn (ordinary cities defer garrison draws).
     needs_city_draw: bool,
     /// City color for garrison lookup (only set for cities).
     city_color: Option<BasicManaColor>,
@@ -785,9 +797,9 @@ pub(crate) struct AssaultInfo {
     site_type: SiteType,
 }
 
-/// Detect whether moving to `target` triggers a fortified site assault.
+/// Detect whether moving to `target` triggers a site assault.
 ///
-/// Returns `Some(AssaultInfo)` if the target hex has an unconquered fortified site,
+/// Returns `Some(AssaultInfo)` for an unconquered fortified site or destroyed city,
 /// or if it's a conquered Keep (or ownable Mage Tower) owned by a non-friendly player.
 pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Option<AssaultInfo> {
     let hex = state.map.hexes.get(&target.key())?;
@@ -812,7 +824,9 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
     }
 
     Some(AssaultInfo {
-        needs_city_draw: site.site_type == SiteType::City && hex.enemies.is_empty(),
+        needs_city_draw: site.site_type == SiteType::City
+            && !state.scenario_config.destroyed_cities
+            && hex.enemies.is_empty(),
         city_color: site.city_color,
         city_level: city_level_at(state, target),
         is_other_player_fortified_site: false,
@@ -841,7 +855,7 @@ pub(crate) fn rotated_world_coord(center: HexCoord, local: HexCoord, rotation: u
 
 /// Resolve the city color for a revealed tile.
 ///
-/// Returns `None` if `tile_hexes` has no `SiteType::City` hex.
+/// Returns `None` for destroyed cities or tiles without a `SiteType::City` hex.
 /// When `state.scenario_config.random_cities` is enabled, pops the next color from
 /// `state.map.tile_deck.city_colors`, falling back to `city_color_for_tile(tile_id)`
 /// only if the pool is already empty.
@@ -850,7 +864,9 @@ pub(crate) fn resolve_revealed_city_color(
     tile_id: TileId,
     tile_hexes: &[mk_data::tiles::TileHex],
 ) -> Option<BasicManaColor> {
-    if !tile_hexes.iter().any(|h| h.site_type == Some(SiteType::City)) {
+    if state.scenario_config.destroyed_cities
+        || !tile_hexes.iter().any(|h| h.site_type == Some(SiteType::City))
+    {
         return None;
     }
     if state.scenario_config.random_cities {
@@ -874,22 +890,19 @@ pub(crate) fn register_revealed_cities(
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
 ) {
-    register_revealed_cities_with_color(state, tile_id, center, tile_hexes, rotation, None);
+    let color = resolve_revealed_city_color(state, tile_id, tile_hexes);
+    register_revealed_cities_with_color(state, center, tile_hexes, rotation, color);
 }
 
-/// Record cities on a newly revealed tile using an explicit resolved `city_color`
-/// override when provided (used by the Random Cities variant so `Site.city_color`
-/// and `CityState.color` always agree).
+/// Only cities with a resolved color have a city card and garrison.
 pub(crate) fn register_revealed_cities_with_color(
     state: &mut GameState,
-    tile_id: TileId,
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
-    city_color_override: Option<BasicManaColor>,
+    city_color: Option<BasicManaColor>,
 ) {
-    let Some(color) = city_color_override.or_else(|| mk_data::tiles::city_color_for_tile(tile_id))
-    else {
+    let Some(color) = city_color else {
         return;
     };
     for tile_hex in tile_hexes {
@@ -1106,10 +1119,9 @@ fn optional_adjacent_rampaging_hexes(
         .collect()
 }
 
-/// Enter combat for a fortified site assault.
+/// Enter combat for both immediate assaults and assaults resumed after a challenge.
 ///
-/// Creates combat with `is_fortified=true`, sets `assault_origin`, and preserves
-/// per-entry provenance (`is_required_for_conquest` and `origin`).
+/// Derive the site rule from the target so the pending challenge needs no extra flags.
 pub(crate) fn enter_assault_combat(
     state: &mut GameState,
     player_idx: usize,
@@ -1120,11 +1132,15 @@ pub(crate) fn enter_assault_combat(
     is_other_player_fortified_site: bool,
 ) -> Result<(), CombatError> {
     let is_wall_fortified = has_wall_between(&state.map, assault_origin, combat_hex);
+    let destroyed = get_effective_site_type(state, combat_hex)
+        .is_some_and(|site_type| state.scenario_config.is_destroyed_city(site_type));
     let options = combat::EnterCombatOptions {
         is_wall_fortified,
         assault_origin: Some(assault_origin),
         city_color,
-        combat_context: if is_other_player_fortified_site {
+        combat_context: if destroyed {
+            CombatContext::DestroyedCity
+        } else if is_other_player_fortified_site {
             CombatContext::OtherPlayerFortifiedSite
         } else {
             CombatContext::Standard
@@ -1136,17 +1152,17 @@ pub(crate) fn enter_assault_combat(
         state,
         player_idx,
         entries,
-        true,
+        !destroyed,
         Some(combat_hex),
         options,
     )
 }
 
 /// Whether multiple heroes may share `hex` at the end of a turn (open Portal or conquered City).
-pub(crate) fn allows_hero_stacking(hex: &HexState, portal_closed: bool) -> bool {
+fn allows_hero_stacking(state: &GameState, hex: &HexState) -> bool {
     hex.site.as_ref().is_some_and(|s| {
-        (s.site_type == SiteType::Portal && !portal_closed)
-            || (s.site_type == SiteType::City && s.is_conquered)
+        (s.site_type == SiteType::Portal && !state.portal_closed)
+            || (s.site_type == SiteType::City && s.is_conquered && !state.scenario_config.destroyed_cities)
     })
 }
 
@@ -1157,7 +1173,7 @@ pub fn is_multi_hero_space(state: &GameState, coord: HexCoord) -> bool {
         .map
         .hexes
         .get(&coord.key())
-        .is_some_and(|hex| allows_hero_stacking(hex, state.portal_closed))
+        .is_some_and(|hex| allows_hero_stacking(state, hex))
 }
 
 /// Whether `attacker_idx` may initiate PvP combat against an active rival on `target`
@@ -1184,7 +1200,12 @@ pub fn can_initiate_pvp(state: &GameState, attacker_idx: usize, target: HexCoord
     })
 }
 
-/// Whether `player_idx` shares a non-City, non-open-Portal hex with an active ally in a
+fn another_hero_at(state: &GameState, player_idx: usize, coord: HexCoord) -> bool {
+    state.players.iter().enumerate()
+        .any(|(idx, p)| idx != player_idx && !p.flags.contains(PlayerFlags::ELIMINATED) && p.position == Some(coord))
+}
+
+/// Whether `player_idx` shares a single-occupancy hex with an ally in a
 /// cooperative scenario and must perform Forced Withdrawal when ending their turn.
 pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: usize) -> bool {
     if !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config) {
@@ -1196,14 +1217,7 @@ pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: u
     let Some(hex) = state.map.hexes.get(&pos.key()) else {
         return false;
     };
-    if allows_hero_stacking(hex, state.portal_closed) {
-        return false;
-    }
-    state.players.iter().enumerate().any(|(idx, p)| {
-        idx != player_idx
-            && !p.flags.contains(PlayerFlags::ELIMINATED)
-            && p.position == Some(pos)
-    })
+    !allows_hero_stacking(state, hex) && another_hero_at(state, player_idx, pos)
 }
 
 /// Apply Forced Withdrawal when ending a turn on an ally-occupied non-City,
@@ -1315,13 +1329,7 @@ pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoor
     if detect_assault(state, player_idx, coord).is_some() {
         return false;
     }
-    if !allows_hero_stacking(hex, state.portal_closed)
-        && state.players.iter().enumerate().any(|(idx, p)| {
-            idx != player_idx
-                && !p.flags.contains(PlayerFlags::ELIMINATED)
-                && p.position == Some(coord)
-        })
-    {
+    if !allows_hero_stacking(state, hex) && another_hero_at(state, player_idx, coord) {
         return false;
     }
     if state
@@ -1334,7 +1342,7 @@ pub(crate) fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoor
     true
 }
 
-/// Reveal face-down garrison enemies at fortified sites newly adjacent to the player.
+/// Reveal face-down guards as a hero moves into range.
 ///
 /// During daytime: reveals garrison at all fortified sites (Keeps, Mage Towers, Cities).
 /// At night: only Cities reveal their garrison (Cities are always visible).
@@ -1349,12 +1357,6 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
     let is_day = state.time_of_day == TimeOfDay::Day;
     let mut revealed_any = false;
 
-    // At night, only cities reveal. If not day and no cities could reveal, skip entirely.
-    // (We still need to check individual hexes for city type at night.)
-    if !is_day {
-        // Continue — we'll filter per-hex below for cities only.
-    }
-
     let distance_2 = is_rule_active(
         state,
         player_idx,
@@ -1367,45 +1369,25 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
         to.neighbors().to_vec()
     };
 
-    let from_set: Vec<(i32, i32)> = if distance_2 {
-        from.hexes_within_distance_2()
-            .iter()
-            .map(|c| (c.q, c.r))
-            .collect()
-    } else {
-        from.neighbors().iter().map(|c| (c.q, c.r)).collect()
-    };
-
-    for neighbor in &to_hexes {
-        // Skip hexes that were already within reveal distance before the move
-        if from_set.contains(&(neighbor.q, neighbor.r)) {
+    for neighbor in to_hexes {
+        let Some(hex) = state.map.hexes.get_mut(&neighbor.key()) else {
             continue;
-        }
-
-        let key = neighbor.key();
-        if let Some(hex) = state.map.hexes.get(&key) {
-            let site_type = hex.site.as_ref().map(|s| s.site_type);
-            let is_fortified = site_type
-                .map(|st| get_site_properties(st).fortified)
-                .unwrap_or(false);
-
-            // At night, only cities reveal garrison
-            if !is_day && site_type != Some(SiteType::City) {
-                continue;
-            }
-
-            let has_unrevealed = hex.enemies.iter().any(|e| !e.is_revealed);
-
-            if is_fortified && has_unrevealed {
-                // Reveal all enemies at this hex
-                if let Some(hex) = state.map.hexes.get_mut(&key) {
-                    for enemy in &mut hex.enemies {
-                        if !enemy.is_revealed {
-                            enemy.is_revealed = true;
-                            revealed_any = true;
-                        }
-                    }
-                }
+        };
+        let Some(site) = &hex.site else { continue };
+        // A relic guard is not a garrison. Its reveal requires actual adjacency.
+        let reveal = if state.scenario_config.is_destroyed_city(site.site_type) {
+            to.distance(neighbor) == 1
+        } else {
+            let distance = from.distance(neighbor);
+            let already_in_range = distance == 1 || (distance_2 && distance == 2);
+            !already_in_range
+                && (is_day || site.site_type == SiteType::City)
+                && get_site_properties(site.site_type).fortified
+        };
+        if reveal {
+            for enemy in &mut hex.enemies {
+                revealed_any |= !enemy.is_revealed;
+                enemy.is_revealed = true;
             }
         }
     }
@@ -1528,9 +1510,10 @@ pub fn execute_move(
             }
         }
 
-        // Apply -1 reputation penalty for assault (unless scenario waives it for Keeps/Mage Towers)
-        let skip_rep_loss = state.scenario_config.no_rep_loss_for_keeps_and_towers
-            && matches!(info.site_type, SiteType::Keep | SiteType::MageTower);
+        // Destroyed cities and exempt Keeps/Mage Towers have no assault penalty.
+        let skip_rep_loss = state.scenario_config.is_destroyed_city(info.site_type)
+            || (state.scenario_config.no_rep_loss_for_keeps_and_towers
+                && matches!(info.site_type, SiteType::Keep | SiteType::MageTower));
         if !skip_rep_loss {
             let player = &mut state.players[player_idx];
             player.reputation = (player.reputation - 1).max(-7);
@@ -1664,7 +1647,7 @@ pub fn execute_move(
         }
     }
 
-    // During daytime, reveal face-down enemies at newly adjacent fortified sites
+    // Adjacent city guards are also revealed by night.
     if reveal_garrison_at_adjacent_sites(state, player_idx, from, target) {
         revealed_information = true;
     }
@@ -1735,18 +1718,18 @@ pub(crate) fn place_tile_on_map(
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
 ) {
-    place_tile_on_map_with_city_color(map, tile_id, center, tile_hexes, rotation, None);
+    let color = mk_data::tiles::city_color_for_tile(tile_id);
+    place_tile_on_map_with_city_color(map, tile_id, center, tile_hexes, rotation, color);
 }
 
-/// Place a tile's hexes onto the map using an explicit `city_color_override` for
-/// any `SiteType::City` hex (falling back to `city_color_for_tile(tile_id)` when `None`).
+/// Use the resolved color directly. Destroyed cities have no city color.
 pub(crate) fn place_tile_on_map_with_city_color(
     map: &mut MapState,
     tile_id: TileId,
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
     rotation: u8,
-    city_color_override: Option<BasicManaColor>,
+    city_color: Option<BasicManaColor>,
 ) {
     for tile_hex in tile_hexes {
         let coord = rotated_world_coord(center, tile_hex.local, rotation);
@@ -1757,7 +1740,7 @@ pub(crate) fn place_tile_on_map_with_city_color(
             is_burned: false,
             is_secret: false,
             city_color: if st == SiteType::City {
-                city_color_override.or_else(|| mk_data::tiles::city_color_for_tile(tile_id))
+                city_color
             } else {
                 None
             },
@@ -1828,42 +1811,49 @@ pub(crate) fn draw_enemies_on_tile(
 
         let mut drawn: ArrayVec<HexEnemy, MAX_HEX_ENEMIES> = ArrayVec::new();
 
-        // 1. Draw for rampaging enemy types
-        if let Some(target_player_id) = pursuit_target {
-            if !tile_hex.rampaging.is_empty() {
-                for &ramp_type in tile_hex.rampaging {
-                    let color = rampaging_enemy_color(ramp_type);
-                    if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
-                        crate::pursuit::assign_rampaging_pursuer(
-                            state,
-                            token_id,
-                            coord,
-                            target_player_id.clone(),
-                            ramp_type,
-                        )
-                        .expect("drawn rampaging enemy token must resolve");
-                    }
+        // Draw from the tile definition even for simulations without a placed hex.
+        if !tile_hex.rampaging.is_empty() {
+            let replace_dragons = state.scenario_config.destroyed_cities && is_core_tile(tile_id);
+            let rampagers = tile_hex.rampaging.iter().copied().map(|kind| {
+                if replace_dragons && kind == RampagingEnemyType::Draconum {
+                    RampagingEnemyType::OrcMarauder
+                } else {
+                    kind
                 }
-                if let Some(hex) = state.map.hexes.get_mut(&coord.key()) {
+            });
+            if let Some(hex) = state.map.hexes.get_mut(&coord.key()) {
+                if pursuit_target.is_some() {
                     hex.rampaging_enemies.clear();
+                } else if replace_dragons {
+                    hex.rampaging_enemies = rampagers.clone().collect();
                 }
             }
-        } else {
-            for &ramp_type in tile_hex.rampaging {
-                let color = rampaging_enemy_color(ramp_type);
-                if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
-                    drawn.push(HexEnemy {
-                        token_id,
-                        color,
-                        is_revealed: true, // rampaging always face-up
-                    });
+            for kind in rampagers {
+                let color = rampaging_enemy_color(kind);
+                let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) else {
+                    continue;
+                };
+                if let Some(target_player_id) = pursuit_target {
+                    crate::pursuit::assign_rampaging_pursuer(
+                        state, token_id, coord, target_player_id.clone(), kind,
+                    )
+                    .expect("drawn rampaging enemy token must resolve");
+                } else {
+                    drawn.push(HexEnemy { token_id, color, is_revealed: true });
                 }
             }
         }
 
         // 2. Draw for site defenders
         if let Some(site_type) = tile_hex.site_type {
-            if state.scenario_config.mines_require_liberation && site_type == SiteType::Mine {
+            if state.scenario_config.is_destroyed_city(site_type) {
+                if let Some(token_id) = state.enemy_tokens.draw_token(EnemyColor::Red, &mut state.rng) {
+                    let is_revealed = state.players.iter().any(|player| {
+                        player.position.is_some_and(|pos| pos.distance(coord) == 1)
+                    });
+                    drawn.push(HexEnemy { token_id, color: EnemyColor::Red, is_revealed });
+                }
+            } else if state.scenario_config.mines_require_liberation && site_type == SiteType::Mine {
                 let primary_color = if is_core_tile(tile_id) {
                     EnemyColor::Red
                 } else {
@@ -2179,7 +2169,6 @@ pub(crate) fn execute_explore_with_params(
     );
     register_revealed_cities_with_color(
         state,
-        tile_id,
         new_center,
         tile_hexes,
         rotation,
@@ -2228,8 +2217,11 @@ pub(crate) fn execute_explore_with_params(
     // Draw 1 Advanced Action per monastery on the new tile.
     draw_monastery_aas_on_tile(state, tile_hexes);
 
-    // Fame award for exploring (scenarioConfig.famePerTileExplored)
-    let fame = state.scenario_config.fame_per_tile_explored;
+    let city_tile = mk_data::tiles::is_city_tile(tile_id);
+    let mut fame = state.scenario_config.fame_per_tile_explored;
+    if city_tile {
+        fame += state.scenario_config.fame_per_city_tile_explored;
+    }
     if fame > 0 {
         state.players[player_idx].fame += fame;
         crate::end_turn::process_level_ups_pub(state, player_idx);
@@ -2250,7 +2242,7 @@ pub(crate) fn execute_explore_with_params(
     // Scenario end trigger for city tiles
     if !state.scenario_end_triggered
         && state.scenario_config.end_trigger == ScenarioEndTrigger::CityRevealed
-        && mk_data::tiles::is_city_tile(tile_id)
+        && city_tile
     {
         state.scenario_end_triggered = true;
         state.final_turns_remaining = Some(state.players.len() as u32);
@@ -3268,6 +3260,178 @@ pub(crate) mod tests {
         let expected = get_city_garrison(BasicManaColor::Blue, 8).len();
         assert!(expected > get_city_garrison(BasicManaColor::Blue, 1).len());
         assert_eq!(state.combat.as_ref().unwrap().enemies.len(), expected);
+    }
+
+    mod lost_relic {
+        use super::*;
+        use crate::action_pipeline::apply_checked_action;
+        use crate::client_state::to_client_state;
+        use crate::undo::UndoStack;
+        use mk_data::scenarios::{lost_relic_competitive_2p, SCENARIO_LOST_RELIC_COMPETITIVE_2P};
+        use mk_types::legal_action::LegalAction;
+
+        // First core slot between the NE and E countryside tiles on the open map.
+        const CENTER: HexCoord = HexCoord::new(4, -5);
+
+        fn at_frontier(tile: TileId) -> GameState {
+            let mut state = crate::setup::create_multiplayer_game(
+                42,
+                &[Hero::Arythea, Hero::Tovak],
+                lost_relic_competitive_2p(),
+                SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+            );
+            state.map.tile_deck.countryside =
+                vec![TileId::Countryside1, TileId::Countryside3, TileId::Countryside4];
+            state.map.tile_deck.core = vec![tile];
+            crate::setup::place_initial_tiles(&mut state);
+            state.round_phase = RoundPhase::PlayerTurns;
+            for player in &mut state.players {
+                player.pending = Default::default();
+            }
+            state.players[0].position = Some(HexCoord::new(3, -3));
+            state.players[0].move_points = 12;
+            state
+        }
+
+        #[track_caller]
+        fn apply(state: &mut GameState, undo: &mut UndoStack, action: LegalAction) {
+            let epoch = state.action_epoch;
+            apply_checked_action(state, undo, 0, &action, epoch).unwrap();
+        }
+
+        #[test]
+        fn guards_reveal_on_approach_and_provoked_orcs_are_not_required() {
+            for time in [TimeOfDay::Day, TimeOfDay::Night] {
+                let mut state = at_frontier(TileId::Core6BlueCity);
+                state.time_of_day = time;
+                state.players[0].fame = 13;
+                let mut undo = UndoStack::new();
+                apply(&mut state, &mut undo, LegalAction::Explore { target_center: CENTER });
+                assert_eq!(state.players[0].fame, 16);
+                assert_eq!(state.players[0].level, 4);
+                assert!(matches!(
+                    state.players[0].pending.deferred.as_slice(),
+                    [mk_types::pending::DeferredPending::LevelUpRewards(rewards)] if rewards.len() == 1
+                ));
+                let guard = &state.map.hexes[&CENTER.key()];
+                assert!(state.cities.is_empty());
+                assert!(guard.site.as_ref().unwrap().city_color.is_none());
+                assert!(guard.rampaging_enemies.is_empty());
+                assert_eq!(guard.enemies.len(), 1);
+                assert_eq!(guard.enemies[0].color, EnemyColor::Red);
+                let token = guard.enemies[0].token_id.clone();
+                let view = to_client_state(&state, &state.players[1].id);
+                let city = &view.map.hexes[&CENTER.key()];
+                assert!(city.enemies[0].token_id.is_none());
+                assert_eq!(city.site.as_ref().unwrap().is_destroyed, Some(true));
+                assert!(city.site.as_ref().unwrap().city_level.is_none());
+                let orc = &state.map.hexes[&CENTER.neighbor(HexDirection::W).key()];
+                assert_eq!(orc.rampaging_enemies.as_slice(), &[RampagingEnemyType::OrcMarauder]);
+                assert_eq!(orc.enemies[0].color, EnemyColor::Green);
+                assert!(orc.enemies[0].is_revealed);
+
+                let origin = CENTER.neighbor(HexDirection::SW);
+                undo.save(&state);
+                let cost = get_terrain_cost(Terrain::Hills, time).unwrap();
+                apply(&mut state, &mut undo, LegalAction::Move { target: origin, cost });
+                assert!(!undo.can_undo());
+                let view = to_client_state(&state, &state.players[1].id);
+                assert_eq!(view.map.hexes[&CENTER.key()].enemies[0].token_id, Some(token));
+
+                apply(&mut state, &mut undo, LegalAction::Move { target: CENTER, cost: 2 });
+                let combat = state.combat.as_ref().unwrap();
+                assert_eq!(combat.assault_origin, Some(origin));
+                assert_eq!(combat.combat_context, CombatContext::DestroyedCity);
+                assert!(!combat.is_at_fortified_site);
+                assert!(combat.city_color.is_none());
+                assert_eq!(combat.enemies.len(), 2);
+                assert!(combat.enemies[0].is_required_for_conquest);
+                assert!(!combat.enemies[1].is_required_for_conquest);
+                assert_eq!(state.players[0].reputation, 0);
+                assert_eq!(state.players[0].move_points, 0);
+            }
+        }
+
+        #[test]
+        fn direct_entry_and_optional_challenge_only_require_defeating_the_guard() {
+            let mut state = at_frontier(TileId::Core8RedCity);
+            let mut undo = UndoStack::new();
+            apply(&mut state, &mut undo, LegalAction::Explore { target_center: CENTER });
+            let origin = HexCoord::new(0, 0);
+            state.players[0].position = Some(origin);
+            add_rule_override(&mut state, mk_types::modifier::RuleOverride::SpaceBendingAdjacency);
+            undo.save(&state);
+            assert_eq!(get_effective_hex_move_cost(&state, 0, CENTER), Some(2));
+            apply(&mut state, &mut undo, LegalAction::Move { target: CENTER, cost: 2 });
+            assert!(!undo.can_undo());
+            assert!(state.map.hexes[&CENTER.key()].enemies[0].is_revealed);
+            assert_eq!(state.players[0].move_points, 0);
+            let west = CENTER.neighbor(HexDirection::W);
+            let rampager = state.map.hexes[&west.key()].enemies[0].token_id.clone();
+            apply(&mut state, &mut undo, LegalAction::AddRampagingHex { hex: west });
+            apply(&mut state, &mut undo, LegalAction::ConfirmRampagingChallenge);
+            let combat = state.combat.as_ref().unwrap();
+            assert_eq!(combat.assault_origin, Some(origin));
+            assert_eq!(combat.combat_hex_coord, Some(CENTER));
+            assert_eq!(combat.combat_context, CombatContext::DestroyedCity);
+            assert!(!combat.is_at_fortified_site);
+            assert!(combat.city_color.is_none());
+            assert_eq!(combat.enemies.len(), 2);
+            assert!(combat.enemies[0].is_required_for_conquest);
+            assert!(!combat.enemies[1].is_required_for_conquest);
+            assert_eq!(state.players[0].reputation, 0);
+
+            // Start at Attack with enough physical damage for any drawn guard.
+            state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+            let attack = &mut state.players[0].combat_accumulator.attack;
+            attack.normal = 40;
+            attack.normal_elements.physical = 40;
+            apply(&mut state, &mut undo, LegalAction::SubsetSelect { index: 0 });
+            apply(&mut state, &mut undo, LegalAction::SubsetConfirm);
+            apply(&mut state, &mut undo, LegalAction::ResolveAttack);
+            apply(&mut state, &mut undo, LegalAction::EndCombatPhase);
+            assert_eq!(state.players[0].position, Some(CENTER));
+            assert_eq!(state.players[0].relic_pieces, 1);
+            assert_eq!(state.players[0].reputation, 0);
+            assert!(state.map.hexes[&CENTER.key()].enemies.is_empty());
+            assert_eq!(state.map.hexes[&CENTER.key()].shield_tokens.len(), 1);
+            assert_eq!(state.map.hexes[&west.key()].enemies[0].token_id, rampager);
+        }
+
+        #[test]
+        fn another_hero_reveals_guard_at_discovery_and_blocks_stacking_after_claim() {
+            let mut state = at_frontier(TileId::Core7WhiteCity);
+            state.players[1].position = Some(CENTER.neighbor(HexDirection::NE));
+            state.time_of_day = TimeOfDay::Night;
+            let mut undo = UndoStack::new();
+            apply(&mut state, &mut undo, LegalAction::Explore { target_center: CENTER });
+            let city = state.map.hexes.get_mut(&CENTER.key()).unwrap();
+            assert!(city.enemies[0].is_revealed);
+            city.site.as_mut().unwrap().is_conquered = true;
+            city.enemies.clear();
+            state.players[0].position = Some(CENTER.neighbor(HexDirection::NE));
+            state.players[1].position = Some(CENTER);
+            let enter = LegalAction::Move { target: CENTER, cost: 2 };
+            assert!(!is_safe_space(&state, 0, CENTER));
+            assert!(!crate::legal_actions::enumerate_legal_actions(&state, 0).actions.contains(&enter));
+            state.players[1].position = Some(HexCoord::new(0, 0));
+            assert!(is_safe_space(&state, 0, CENTER));
+            apply(&mut state, &mut undo, enter);
+            assert!(state.combat.is_none());
+            assert!(state.map.hexes[&CENTER.key()].enemies.is_empty());
+            assert_eq!(state.players[0].relic_pieces, 0);
+        }
+
+        #[test]
+        fn non_city_core_from_mystical_map_awards_one_and_substitutes_green() {
+            let mut state = at_frontier(TileId::Core4);
+            assert_eq!(state.players[0].fame, 9);
+            execute_explore_with_params(&mut state, 0, CENTER, None, 3, 0).unwrap();
+            assert_eq!(state.players[0].fame, 10);
+            let rampager = &state.map.hexes[&CENTER.key()];
+            assert_eq!(rampager.rampaging_enemies.as_slice(), &[RampagingEnemyType::OrcMarauder]);
+            assert_eq!(rampager.enemies[0].color, EnemyColor::Green);
+        }
     }
 
     #[test]
@@ -5436,7 +5600,7 @@ pub(crate) mod tests {
             let color = resolve_revealed_city_color(&mut state, tile_id, hexes);
             assert!(color.is_some());
             place_tile_on_map_with_city_color(&mut state.map, tile_id, center, hexes, 0, color);
-            register_revealed_cities_with_color(&mut state, tile_id, center, hexes, 0, color);
+            register_revealed_cities_with_color(&mut state, center, hexes, 0, color);
             let hex_color = state.map.hexes[&center.key()]
                 .site
                 .as_ref()
@@ -5491,7 +5655,6 @@ pub(crate) mod tests {
         );
         register_revealed_cities_with_color(
             &mut state,
-            TileId::Core5GreenCity,
             center,
             tile_hexes,
             0,

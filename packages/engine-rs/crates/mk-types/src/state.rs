@@ -435,6 +435,8 @@ pub struct PlayerState {
 
     // Fame & Level
     pub fame: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub relic_pieces: u32,
     pub level: u32,
     pub reputation: i8,
 
@@ -1583,6 +1585,8 @@ pub struct ScenarioConfig {
     pub min_players: u32,
     pub max_players: u32,
     pub starting_fame: u32,
+    #[serde(default = "default_starting_level", skip_serializing_if = "is_default_starting_level")]
+    pub starting_level: u32,
     pub starting_reputation: i8,
 
     // Special rules
@@ -1594,6 +1598,10 @@ pub struct ScenarioConfig {
     pub advanced_actions_available: bool,
     pub enabled_expansions: Vec<crate::scoring::ExpansionId>,
     pub fame_per_tile_explored: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub fame_per_city_tile_explored: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub destroyed_cities: bool,
     pub cities_can_be_entered: bool,
     pub default_city_level: u32,
     /// Extra fame granted each time the player crosses a fame track line (Blitz scenarios).
@@ -1740,6 +1748,20 @@ pub struct ScenarioConfig {
 
     // Scoring
     pub scoring_config: Option<crate::scoring::ScenarioScoringConfig>,
+}
+
+fn default_starting_level() -> u32 {
+    1
+}
+
+fn is_default_starting_level(level: &u32) -> bool {
+    *level == default_starting_level()
+}
+
+impl ScenarioConfig {
+    pub fn is_destroyed_city(&self, site_type: SiteType) -> bool {
+        self.destroyed_cities && site_type == SiteType::City
+    }
 }
 
 // =============================================================================

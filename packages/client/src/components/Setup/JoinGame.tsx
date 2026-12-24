@@ -12,6 +12,7 @@ import {
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
+  getScenarioExpansions,
 } from "@mage-knight/shared";
 import type { LobbyState, OnlineSessionParams } from "../../rust";
 import {
@@ -62,7 +63,10 @@ export function JoinGame({
   const selectedHeroRef = useRef<HeroId | null>(selectedHero);
   const mountedRef = useRef(true);
 
-  const availableHeroes = useMemo(() => getAvailableHeroes([]), []);
+  const availableHeroes = useMemo(
+    () => getAvailableHeroes(getScenarioExpansions(lobby?.scenarioId)),
+    [lobby?.scenarioId]
+  );
   const mySeatIndex = lobby?.slots.findIndex((slot) => slot.playerId === null) ?? -1;
   /** The room as it will look once this player has joined with the hero they picked. */
   const slots = useMemo(

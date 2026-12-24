@@ -274,6 +274,16 @@ describe("SitePanel city shield stack display", () => {
 });
 
 describe("Pixi renderShieldTokens", () => {
+  it("marks the relic collector's shield without awarding a city leader crown", () => {
+    const { layers } = createWorldLayers();
+    const hex = createCityHexState({ isConquered: true, owner: PLAYER_0, shieldTokens: [PLAYER_0] });
+    hex.site = { ...hex.site!, isDestroyed: true, cityColor: null };
+    renderShieldTokens(layers, { [CITY_HEX_KEY]: hex }, PLAYERS);
+    const shield = layers.shields.children[0]!.children[0]!;
+    expect(shield.label).toBe(`shield-token-0-${PLAYER_0}`);
+    expect(shield.children.some((c) => c.label === "shield-leader-marker")).toBe(false);
+  });
+
   it("renders shields above heroes (non-interactive) in chronological order and marks authoritative site.owner", () => {
     const { world, layers } = createWorldLayers();
     expect(world.getChildIndex(layers.shields)).toBeGreaterThan(

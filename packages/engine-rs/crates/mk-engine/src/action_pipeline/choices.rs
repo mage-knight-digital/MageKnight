@@ -399,6 +399,20 @@ fn finish_level_up(
     player_idx: usize,
     mut events: Vec<mk_types::events::GameEvent>,
 ) -> Result<ApplyResult, ApplyError> {
+    if state.round_phase == mk_types::enums::RoundPhase::TacticsSelection {
+        // Initial rewards advance in seat order without touching the reversed tactic order.
+        for player in &mut state.players[player_idx..] {
+            if end_turn::promote_level_up_reward(player) {
+                break;
+            }
+        }
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events,
+        });
+    }
+
     let turn_result = end_turn::finish_end_turn_after_level_ups(state, player_idx);
     let mut result = turn_flow::end_turn_result_to_apply(Ok(turn_result), state)?;
     events.append(&mut result.events);

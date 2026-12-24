@@ -465,6 +465,16 @@ fn conquered_city_count(state: &GameState) -> u32 {
         .count() as u32
 }
 
+pub(crate) fn city_objective_completed(state: &GameState) -> bool {
+    let config = &state.scenario_config;
+    let collected = if config.destroyed_cities {
+        state.players.iter().map(|p| p.relic_pieces).sum()
+    } else {
+        conquered_city_count(state)
+    };
+    config.city_tile_count > 0 && collected >= config.city_tile_count
+}
+
 /// Returns true when both tile decks are empty and all mines on the map are conquered.
 pub(crate) fn are_all_tiles_revealed_and_mines_liberated(state: &GameState) -> bool {
     let all_tiles_revealed =
@@ -486,10 +496,7 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
     match state.scenario_config.end_trigger {
         ScenarioEndTrigger::RoundLimit | ScenarioEndTrigger::PortalReturn => None,
         ScenarioEndTrigger::CityRevealed => Some(state.scenario_end_triggered),
-        ScenarioEndTrigger::CityConquered => {
-            let total = state.scenario_config.city_tile_count;
-            Some(total > 0 && conquered_city_count(state) >= total)
-        }
+        ScenarioEndTrigger::CityConquered => Some(city_objective_completed(state)),
         ScenarioEndTrigger::TilesRevealedAndMinesLiberated => {
             Some(are_all_tiles_revealed_and_mines_liberated(state))
         }
@@ -550,9 +557,24 @@ fn calculate_module_results(
                     results.push(vp_result);
                 }
             }
+            ScoringModuleConfig::Relic(config) => {
+                let counts: Vec<_> = state.players.iter().map(|p| p.relic_pieces).collect();
+                let scores = score_competitive_counted_module(
+                    ScoringModuleType::Relic,
+                    [("Relic pieces", &counts, config.points_per_piece)],
+                    "No relic pieces found",
+                    CompetitiveTitleSpec {
+                        name: config.title_name.as_deref(),
+                        bonus: config.title_bonus.unwrap_or_default(),
+                        tied_bonus: config.title_tied_bonus.unwrap_or_default(),
+                    },
+                );
+                for (results, score) in per_player.iter_mut().zip(scores) {
+                    results.push(score);
+                }
+            }
             // Not yet implemented — contribute no points.
-            ScoringModuleConfig::Relic(_)
-            | ScoringModuleConfig::Faction(_)
+            ScoringModuleConfig::Faction(_)
             | ScoringModuleConfig::Volkare(_) => {}
         }
     }
@@ -561,18 +583,18 @@ fn calculate_module_results(
 }
 
 struct CompetitiveTitleSpec<'a> {
-    name: &'a str,
+    name: Option<&'a str>,
     bonus: i32,
     tied_bonus: i32,
 }
 
-/// Shared scoring assembly for competitive counted modules (`CityConquest`, `Mine`):
+/// Shared scoring assembly for competitive counted modules (`CityConquest`, `Mine`, `Relic`):
 /// computes per-player base points, emits non-zero category rows, awards the
 /// competitive title (single winner or non-zero tie), applies empty fallback, and
 /// constructs each player's `ModuleScoreResult`.
-fn score_competitive_counted_module(
+fn score_competitive_counted_module<const N: usize>(
     module_type: ScoringModuleType,
-    categories: [(&str, &[u32], i32); 2],
+    categories: [(&str, &[u32], i32); N],
     empty_fallback: &str,
     title_spec: CompetitiveTitleSpec<'_>,
 ) -> Vec<ModuleScoreResult> {
@@ -601,7 +623,8 @@ fn score_competitive_counted_module(
                 }
             }
 
-            let title = (max_base > 0 && base_points[i] == max_base).then(|| {
+            let winning_title = title_spec.name.filter(|_| max_base > 0 && base_points[i] == max_base);
+            let title = winning_title.map(|name| {
                 let is_tied = max_count > 1;
                 let bonus = if is_tied {
                     title_spec.tied_bonus
@@ -609,9 +632,9 @@ fn score_competitive_counted_module(
                     title_spec.bonus
                 };
                 let description = if is_tied {
-                    format!("{} (tied)", title_spec.name)
+                    format!("{name} (tied)")
                 } else {
-                    title_spec.name.to_string()
+                    name.to_string()
                 };
                 breakdown.push(ModuleScoreBreakdown {
                     description,
@@ -619,7 +642,7 @@ fn score_competitive_counted_module(
                     quantity: None,
                 });
                 ModuleTitle {
-                    name: title_spec.name.to_string(),
+                    name: name.to_string(),
                     bonus,
                     is_tied,
                 }
@@ -684,7 +707,7 @@ fn score_city_conquest(
         ],
         "No cities conquered",
         CompetitiveTitleSpec {
-            name: &config.title_name,
+            name: Some(&config.title_name),
             bonus: config.title_bonus,
             tied_bonus: config.title_tied_bonus,
         },
@@ -771,7 +794,7 @@ fn score_mine(state: &GameState, config: &MineModuleConfig) -> Vec<ModuleScoreRe
         ],
         "No mines liberated",
         CompetitiveTitleSpec {
-            name: &config.title_name,
+            name: Some(&config.title_name),
             bonus: config.title_bonus,
             tied_bonus: config.title_tied_bonus,
         },

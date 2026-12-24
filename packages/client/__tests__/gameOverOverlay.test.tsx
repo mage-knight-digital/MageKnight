@@ -16,6 +16,7 @@ import {
   HERO_GOLDYX,
   HERO_TOVAK,
   SCORING_MODULE_CITY_CONQUEST,
+  SCORING_MODULE_RELIC,
   SCORING_MODULE_VICTORY_POINTS,
 } from "@mage-knight/shared";
 import type { FinalScoreResult } from "../src/rust";
@@ -263,6 +264,50 @@ function createTwoOrThreePlayerEndedState(options: {
 }
 
 describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
+  it("ranks players with an incomplete relic and shows piece counts, bonuses and title", () => {
+    const state = createTwoOrThreePlayerEndedState({ gameEnded: true, objectiveCompleted: false });
+    const score = state.finalScoreResult!;
+    const titleName = "Greatest Relic Hunter";
+    score.config.modules = [{
+      type: SCORING_MODULE_RELIC, pointsPerPiece: 4, titleName, titleBonus: 4, titleTiedBonus: 2,
+    }];
+    for (const player of state.players) {
+      player.relicPieces = player.id === state.winningPlayerId ? 2 : 0;
+      const result = score.playerResults.find((entry) => entry.playerId === player.id)!;
+      result.moduleResults = [{
+        moduleType: SCORING_MODULE_RELIC,
+        points: player.relicPieces ? 12 : 0,
+        breakdown: player.relicPieces
+          ? [{ description: "Relic pieces", quantity: 2, points: 8 }, { description: titleName, points: 4 }]
+          : [{ description: "No relic pieces found", quantity: 0, points: 0 }],
+        ...(player.relicPieces && { title: { name: titleName, bonus: 4, isTied: false } }),
+      }];
+      result.totalScore = result.baseScore + (result.achievements?.totalAchievementPoints ?? 0)
+        + result.moduleResults[0]!.points;
+    }
+    const dom = mountInDom(
+      <GameContext.Provider value={createMockGameContext(state, [])}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      expect(dom.query('[data-testid="game-over-objective-banner"]')?.textContent).toContain("Mission Incomplete");
+      expect(dom.query('[data-testid="game-over-headline"]')?.textContent).toBe("Tovak Wins!");
+      const table = '[data-testid="game-over-standings-table"]';
+      expect(dom.query(`${table} th:nth-child(3)`)?.textContent).toBe("Relic Pieces");
+      expect(dom.queryAll(`${table} tbody td:nth-child(3)`).map((cell) => cell.textContent)).toEqual(["2", "0", "0"]);
+      expect(dom.query(".game-over-module__title")?.textContent).toBe("Relic Hunting");
+      const winner = dom.query('[data-testid="game-over-module-relic-player_1"]')?.textContent;
+      expect(winner).toContain("Greatest Relic Hunter +4");
+      expect(winner).toContain("Relic pieces (×2)");
+      expect(winner).toContain("+12");
+    } finally {
+      dom.unmount();
+    }
+  });
+
   it("renders sole winner standings, achievements, CityConquest title breakdown, and return-to-menu action", () => {
     const onReturnToMenu = mock(() => {});
     const state = createTwoOrThreePlayerEndedState({

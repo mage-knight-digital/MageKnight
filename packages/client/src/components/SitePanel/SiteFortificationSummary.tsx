@@ -17,8 +17,9 @@ export function computeFortificationInfo(
   siteType: string,
   enemies: readonly ClientHexEnemy[] | undefined,
   isConquered: boolean,
+  isDestroyed = false,
 ): FortificationInfo | null {
-  const siteIsFortified = FORTIFIED_SITE_TYPES.includes(siteType) && !isConquered;
+  const siteIsFortified = !isDestroyed && !isConquered && FORTIFIED_SITE_TYPES.includes(siteType);
 
   let hasFortifiedEnemy = false;
   if (enemies) {

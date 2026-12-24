@@ -301,12 +301,10 @@ pub fn build_starting_deck(hero: Hero) -> Vec<CardId> {
     build_starting_deck_for_expansions(hero, &[])
 }
 
-/// Get the 3 starting crystal colors for a hero (for dummy player).
-///
-/// Returns a BTreeMap of crystal counts per basic mana color.
-pub fn hero_starting_crystals(hero: Hero) -> std::collections::BTreeMap<BasicManaColor, u32> {
-    use std::collections::BTreeMap;
-    let colors: [BasicManaColor; 3] = match hero {
+/// Printed crystal icons in order. Higher-level starts use the first two,
+/// while a dummy player gets all three.
+pub const fn hero_crystal_colors(hero: Hero) -> [BasicManaColor; 3] {
+    match hero {
         Hero::Arythea => [BasicManaColor::Red, BasicManaColor::Red, BasicManaColor::White],
         Hero::Tovak => [BasicManaColor::Blue, BasicManaColor::Red, BasicManaColor::White],
         Hero::Goldyx => [BasicManaColor::Blue, BasicManaColor::Blue, BasicManaColor::White],
@@ -314,10 +312,17 @@ pub fn hero_starting_crystals(hero: Hero) -> std::collections::BTreeMap<BasicMan
         Hero::Wolfhawk => [BasicManaColor::Green, BasicManaColor::White, BasicManaColor::White],
         Hero::Krang => [BasicManaColor::Red, BasicManaColor::Green, BasicManaColor::White],
         Hero::Braevalar => [BasicManaColor::Green, BasicManaColor::Blue, BasicManaColor::White],
-    };
+    }
+}
+
+/// Get the 3 starting crystal colors for a hero (for dummy player).
+///
+/// Returns a BTreeMap of crystal counts per basic mana color.
+pub fn hero_starting_crystals(hero: Hero) -> std::collections::BTreeMap<BasicManaColor, u32> {
+    use std::collections::BTreeMap;
     let mut map = BTreeMap::new();
-    for c in &colors {
-        *map.entry(*c).or_insert(0) += 1;
+    for c in hero_crystal_colors(hero) {
+        *map.entry(c).or_insert(0) += 1;
     }
     map
 }

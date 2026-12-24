@@ -124,7 +124,7 @@ pub fn apply_city_level_override(
     if !mk_data::city_garrison::is_valid_city_level(level) {
         return Err(LobbyError::InvalidCityLevel(level));
     }
-    if !config.cities_can_be_entered || config.cities_friendly_no_leader {
+    if !config.cities_can_be_entered || config.cities_friendly_no_leader || config.destroyed_cities {
         return Err(LobbyError::InvalidScenario(
             "City level override is only available for scenarios with assaultable cities."
                 .to_string(),
@@ -140,9 +140,8 @@ pub fn build_multiplayer_initial_events(
     seed: u32,
     first_hero: Hero,
 ) -> Vec<GameEvent> {
-    let active_player_id = state
-        .current_tactic_selector
-        .clone()
+    let active_player_id = mk_engine::legal_actions::active_player_id(state)
+        .cloned()
         .or_else(|| state.turn_order.first().cloned())
         .unwrap_or_else(|| PlayerId::from(DEFAULT_PLAYER_ID));
     vec![
@@ -1639,6 +1638,106 @@ mod tests {
     }
 
     #[test]
+    fn lost_relic_online_routes_private_setup_choices_before_tactics() {
+        let mut reg = RoomRegistry::new();
+        let scenario = mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P;
+        let host = reg
+            .create_room_with_balanced(
+                2,
+                Some(scenario.to_owned()),
+                Some(42),
+                Some(Hero::Tovak),
+                None,
+                false,
+            )
+            .unwrap();
+        let (guest, _) = reg.join_or_rejoin_room(&host.game_id, None).unwrap();
+        let (c0, mut rx0) = connect_player(&mut reg, &host.game_id, &host.session_token);
+        let (c1, mut rx1) = connect_player(&mut reg, &host.game_id, &guest.session_token);
+        reg.select_hero(&host.game_id, &guest.player_id, c1.conn_id, Hero::Braevalar)
+            .unwrap();
+
+        for step in 0..4 {
+            let [ServerMessage::StateUpdate {
+                state: host_view,
+                legal_actions: host_actions,
+                epoch,
+                events,
+            }, ServerMessage::StateUpdate {
+                state: guest_view,
+                legal_actions: guest_actions,
+                ..
+            }] = [
+                drain_messages(&mut rx0).pop().unwrap(),
+                drain_messages(&mut rx1).pop().unwrap(),
+            ]
+            else {
+                panic!("expected both seat updates")
+            };
+            if step == 0 {
+                assert!(events
+                    .iter()
+                    .any(|e| matches!(e, GameEvent::TurnStarted { player_id, .. }
+                    if player_id.as_str() == DEFAULT_PLAYER_ID)));
+                assert_eq!(host_view.players[1].hero, Hero::Braevalar);
+                assert!(host_view.players.iter().all(|p| p.relic_pieces == Some(0)));
+                assert_eq!(
+                    host_view.players[0]
+                        .pending
+                        .as_ref()
+                        .unwrap()
+                        .level_up_data
+                        .as_ref()
+                        .unwrap()
+                        .drawn_skills
+                        .len(),
+                    2
+                );
+                assert!(guest_view.players[0]
+                    .pending
+                    .as_ref()
+                    .and_then(|p| p.level_up_data.as_ref())
+                    .is_none());
+            }
+            let (owner, conn, actions, waiting) = if step < 2 {
+                (&host, &c0, host_actions, guest_actions)
+            } else {
+                (&guest, &c1, guest_actions, host_actions)
+            };
+            assert!(waiting.is_empty());
+            let selected = actions
+                .iter()
+                .find(|a| match step {
+                    0 => matches!(
+                        a,
+                        LegalAction::ChooseLevelUpSkill {
+                            from_common_pool: false,
+                            ..
+                        }
+                    ),
+                    1 => matches!(a, LegalAction::ChooseLevelUpAdvancedAction { .. }),
+                    2 => matches!(
+                        a,
+                        LegalAction::ChooseLevelUpSkill {
+                            from_common_pool: true,
+                            ..
+                        }
+                    ),
+                    _ => matches!(a, LegalAction::SelectTactic { .. }),
+                })
+                .unwrap();
+            reg.apply_action(
+                &host.game_id,
+                &owner.player_id,
+                conn.conn_id,
+                selected,
+                epoch,
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
     fn late_joins_and_lobby_phase_actions_are_rejected() {
         let mut reg = RoomRegistry::new();
         let p0 = reg
@@ -2764,6 +2863,7 @@ mod tests {
             SCENARIO_FIRST_RECONNAISSANCE_2P,
             SCENARIO_CONQUER_AND_HOLD_2P,
             SCENARIO_MINE_LIBERATION_2P,
+            mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P,
         ] {
             let err = reg
                 .create_room_with_options(CreateRoomOptions {

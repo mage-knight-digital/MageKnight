@@ -1629,6 +1629,57 @@ mod tests {
     }
 
     #[test]
+    fn lost_relic_hotseat_hands_off_starting_rewards_then_tactics() {
+        let mut session = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P.to_owned()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_owned(),
+                    hero: Hero::Braevalar,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_owned(),
+                    hero: Hero::Tovak,
+                },
+            ]),
+            ..Default::default()
+        })
+        .unwrap();
+        for (step, seat) in [0, 0, 1, 1, 1].into_iter().enumerate() {
+            assert_eq!(session.view_player_idx(), seat);
+            let ServerMessage::StateUpdate {
+                legal_actions,
+                epoch,
+                state,
+                ..
+            } = session.make_update()
+            else {
+                panic!("expected hotseat update")
+            };
+            assert_eq!(state.current_player_id, state.players[seat].id);
+            assert!(state.players[1 - seat].hand.is_empty());
+            let choice = legal_actions
+                .iter()
+                .find(|a| match step {
+                    0 | 2 => matches!(
+                        a,
+                        LegalAction::ChooseLevelUpSkill {
+                            from_common_pool: false,
+                            ..
+                        }
+                    ),
+                    1 | 3 => matches!(a, LegalAction::ChooseLevelUpAdvancedAction { .. }),
+                    _ => matches!(a, LegalAction::SelectTactic { .. }),
+                })
+                .unwrap();
+            session.apply_action(choice, epoch).unwrap();
+        }
+        assert_eq!(session.view_player_idx(), 0);
+    }
+
+    #[test]
     fn hotseat_updates_use_current_tactic_selector() {
         let mut session = create_session_from_new_game(NewGameParams {
             seed: Some(42),

@@ -427,6 +427,7 @@ pub enum CombatContext {
     LiberateLocation,
     /// Druid Nights Incantation combat (2x Fame, tokens return to discard, crystal rolls at turn end).
     Incantation,
+    DestroyedCity,
 }
 
 // =============================================================================

@@ -1520,6 +1520,18 @@ You score Achievements and conquered Cities, as with the standard Conquest scena
 **Variants:**
 You can adjust the level of the cities according to your preferences.
 
+### The Lost Relic (Competitive)
+
+Two to four players have one Day and one Night to recover a relic. Use Starting B and three initial countryside tiles. For two, three or four players respectively, use three, four or five columns, six, seven or eight countryside tiles in total, and one, two or three non-city core tiles. Include one city tile per player.
+
+**Digital quick start.** Start at Level 3 with 9 Fame, 0 Reputation and the first two crystals printed on your hero. Before tactics, resolve one skill and Advanced Action reward in seat order. Taking a common skill gives you the bottom Advanced Action. This simplified start omits the tabletop Influence draft (#546).
+
+Add a Source die and a Unit offer slot each round. Remove city-only elites. Earn 1 extra Fame when crossing a Fame line. Exploration earns 1 Fame, or 2 for a city tile. Replace rampaging dragons on core tiles with green rampagers.
+
+**Destroyed cities.** Each costs 2 Move and holds one hero at most. Its red guard starts hidden until a hero is adjacent, even at Night. Entering starts an unfortified fight with no city bonuses or Reputation cost. The guard does not rampage. Defeat it to claim one piece and mark the space with a shield. Otherwise withdraw, leaving the revealed guard in place. The site offers no city services, bonuses or cooperative assault.
+
+After the last piece is claimed, every player gets one final turn, including the collector. A round ending during those turns ends the game immediately. Score regular achievements and 4 per piece. The largest positive collection earns 4 more, or 2 each for tied leaders. Highest score wins even if the mission remains incomplete.
+
 ### Solo Conquest
 
 - **Players:** 1

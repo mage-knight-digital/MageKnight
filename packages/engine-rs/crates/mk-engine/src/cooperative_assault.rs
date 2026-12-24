@@ -369,7 +369,7 @@ fn get_garrison_size(state: &GameState, hex_coord: HexCoord) -> Result<u32, Appl
         ));
     }
 
-    if !state.scenario_config.cities_can_be_entered {
+    if !state.scenario_config.cities_can_be_entered || state.scenario_config.destroyed_cities {
         return Err(ApplyError::InternalError(
             "CoopAssault: city entry is blocked by scenario".into(),
         ));
@@ -1451,6 +1451,24 @@ mod tests {
     }
 
     // ---- Proposal validation ----
+
+    #[test]
+    fn destroyed_city_cannot_be_proposed_even_with_enough_defenders() {
+        let city = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city, 2);
+        place_players_adjacent(&mut state, city);
+        let offered = |s: &GameState| {
+            crate::legal_actions::enumerate_legal_actions(s, 0).actions.iter().any(
+                |a| matches!(a, LegalAction::ProposeCooperativeAssault { hex_coord, .. } if *hex_coord == city),
+            )
+        };
+        assert!(offered(&state));
+        state.scenario_config.destroyed_cities = true;
+        assert!(!offered(&state));
+        let before = serde_json::to_value(&state).unwrap();
+        assert!(apply_propose(&mut state, 0, city, &[1], &[(0, 1), (1, 1)]).is_err());
+        assert_eq!(serde_json::to_value(&state).unwrap(), before);
+    }
 
     #[test]
     fn propose_succeeds_with_valid_state() {

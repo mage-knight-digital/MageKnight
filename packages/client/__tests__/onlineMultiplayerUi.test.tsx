@@ -12,6 +12,7 @@ import {
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
   SCENARIO_FULL_COOPERATION_2P,
+  SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
 } from "@mage-knight/shared";
@@ -337,6 +338,29 @@ describe("online setup & lobby UI rendering", () => {
     expect(html).toContain("Join Game");
     expect(html).toContain("Room code or invite link");
     expect(html).toContain("Find room");
+  });
+
+  it("offers Braevalar in both the Lost Relic join and lobby hero pickers", () => {
+    const lobby: LobbyState = {
+      gameId: "ABC123",
+      scenarioId: SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    for (const view of [
+      <JoinGame serverUrl="ws://localhost:3030/ws" initialLobby={lobby} onJoined={() => {}} onBackToMenu={() => {}} />,
+      <LobbyScreen lobby={lobby} myPlayerId="player_0" connectionStatus="connected"
+        errorMessage={null} onSelectHero={() => {}} onLeave={() => {}} />,
+    ]) {
+      const html = renderToStaticMarkup(view);
+      expect(html).toContain("The Lost Relic (Competitive)");
+      expect(html).toContain("Braevalar");
+      expect(html).not.toContain("Wolfhawk");
+    }
   });
 
   it("renders JoinGame hero picker with taken hero disabled", () => {
