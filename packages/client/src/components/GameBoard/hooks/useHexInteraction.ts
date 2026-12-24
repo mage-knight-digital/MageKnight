@@ -79,13 +79,13 @@ export function useHexInteraction({
         return { type: "secret_site" };
       }
 
-      // Check Underground Travel targets
+      // Check Underground Travel targets (prefer normal Move when strictly cheaper)
       const undergroundTarget = undergroundTravelTargets.find(
         (t) => t.hex.q === coord.q && t.hex.r === coord.r
       );
-      if (undergroundTarget) {
-        return { type: "underground_travel", cost: undergroundTarget.cost };
-      }
+      const adjacentTarget = validMoveTargets.find(
+        (t) => t.hex.q === coord.q && t.hex.r === coord.r
+      );
 
       // Check hex cost reduction targets first (takes precedence when in that mode)
       const isCostReductionTarget = hexCostReductionTargets.some(
@@ -103,9 +103,13 @@ export function useHexInteraction({
         return { type: "challenge" };
       }
 
-      const adjacentTarget = validMoveTargets.find(
-        (t) => t.hex.q === coord.q && t.hex.r === coord.r
-      );
+      if (
+        undergroundTarget &&
+        (!adjacentTarget || undergroundTarget.cost <= adjacentTarget.cost)
+      ) {
+        return { type: "underground_travel", cost: undergroundTarget.cost };
+      }
+
       if (adjacentTarget) {
         if (adjacentTarget.isTerminal) {
           return { type: "terminal", cost: adjacentTarget.cost };
@@ -133,6 +137,14 @@ export function useHexInteraction({
     (coord: HexCoord) => {
       if (isInteractionBlocked) return;
 
+      // Check for Secret Dungeon/Tomb placement target before turn check so the
+      // legal chooser can always place during TacticsSelection setup.
+      const secretSiteAction = rustSecretSiteHexActions?.get(hexKey(coord));
+      if (secretSiteAction) {
+        sendAction(secretSiteAction, epoch);
+        return;
+      }
+
       // Block interaction if not player's turn
       if (!isMyTurn) return;
 
@@ -140,13 +152,6 @@ export function useHexInteraction({
       const pursuitMoveAction = rustPursuitMoveActions?.get(hexKey(coord));
       if (pursuitMoveAction) {
         sendAction(pursuitMoveAction, epoch);
-        return;
-      }
-
-      // Check for Secret Dungeon/Tomb placement target
-      const secretSiteAction = rustSecretSiteHexActions?.get(hexKey(coord));
-      if (secretSiteAction) {
-        sendAction(secretSiteAction, epoch);
         return;
       }
 
@@ -159,13 +164,6 @@ export function useHexInteraction({
 
       if (!playerPosition) return;
 
-      // Check for Underground Travel target
-      const undergroundAction = rustUndergroundTravelActions?.get(hexKey(coord));
-      if (undergroundAction) {
-        sendAction(undergroundAction, epoch);
-        return;
-      }
-
       // Check for challenge action first
       const isChallengeTarget = challengeTargetHexes.some(
         (t) => t.q === coord.q && t.r === coord.r
@@ -174,6 +172,23 @@ export function useHexInteraction({
       if (isChallengeTarget) {
         const action = rustChallengeActions?.get(hexKey(coord));
         if (action) sendAction(action, epoch);
+        return;
+      }
+
+      // Check for Underground Travel target (prefer normal Move when strictly cheaper)
+      const undergroundAction = rustUndergroundTravelActions?.get(hexKey(coord));
+      const undergroundTarget = undergroundTravelTargets.find(
+        (t) => t.hex.q === coord.q && t.hex.r === coord.r
+      );
+      const adjacentTarget = validMoveTargets.find(
+        (t) => t.hex.q === coord.q && t.hex.r === coord.r
+      );
+      if (
+        undergroundAction &&
+        undergroundTarget &&
+        (!adjacentTarget || undergroundTarget.cost <= adjacentTarget.cost)
+      ) {
+        sendAction(undergroundAction, epoch);
         return;
       }
 
@@ -214,6 +229,7 @@ export function useHexInteraction({
       rustPursuitMoveActions,
       rustUndergroundTravelActions,
       rustSecretSiteHexActions,
+      undergroundTravelTargets,
     ]
   );
 

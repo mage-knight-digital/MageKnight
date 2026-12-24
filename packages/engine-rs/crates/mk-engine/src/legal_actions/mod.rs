@@ -392,7 +392,12 @@ pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize>
 /// cooperative damage-assignment handoffs.
 pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
     match state.round_phase {
-        RoundPhase::TacticsSelection => state.current_tactic_selector.as_ref(),
+        RoundPhase::TacticsSelection => {
+            if let Some(idx) = crate::dungeon_lords::secret_site_pending_player_idx(state) {
+                return state.players.get(idx).map(|p| &p.id);
+            }
+            state.current_tactic_selector.as_ref()
+        }
         RoundPhase::TacticRemoval => state.players.first().map(|p| &p.id),
         RoundPhase::PlayerTurns => {
             if let Some(idx) = crate::volkare::volkare_attack_active_player(state) {

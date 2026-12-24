@@ -165,9 +165,14 @@ fn setup_initial_monastery_draws_aa_and_secret_sites_block_tactics() {
         );
     }
 
-    // Before resolving secret sites, TacticsSelection is blocked by SelectSecretSiteHex for player 0.
+    // Before resolving secret sites, TacticsSelection is blocked by SelectSecretSiteHex for player 0,
+    // and client current_player_id points at player 0 (not the tactic selector player 1).
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
     assert_eq!(interactive_player_id(&state), Some(&PlayerId::from("player_0")));
+    assert_eq!(
+        to_client_state(&state, &PlayerId::from("player_0")).current_player_id,
+        PlayerId::from("player_0")
+    );
     let p0_actions = enumerate_legal_actions(&state, 0).actions;
     assert!(!p0_actions.is_empty());
     assert!(
