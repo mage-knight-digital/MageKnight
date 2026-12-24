@@ -153,7 +153,7 @@ export function ClientStateTab() {
   const combatSummary = combat
     ? `${combat.phase} (${combat.enemies.length} enemies, ${combat.woundsThisCombat} wounds${
         combat.isAtFortifiedSite ? ", fortified" : ""
-      })`
+      }${combat.isWallFortified ? ", wall-fortified" : ""})`
     : "None";
 
   const seedLabel =

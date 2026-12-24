@@ -53,11 +53,40 @@ interface CombatPhaseTrackProps {
   readonly isWon?: boolean;
   /** Active participant label shown during sequential cooperative city assault. */
   readonly activeFighterLabel?: string;
+  /** True when assaulting a fortified site (Keep, Mage Tower, City). */
+  readonly isAtFortifiedSite?: boolean;
+  /** True when combat crosses a Lost Legion wall. */
+  readonly isWallFortified?: boolean;
+}
+
+export function getFortificationBadgeLabel(
+  isAtFortifiedSite: boolean,
+  isWallFortified: boolean,
+): string | null {
+  if (isAtFortifiedSite && isWallFortified) {
+    return "Fortified Site + Wall";
+  }
+  if (isWallFortified) {
+    return "Wall Fortified";
+  }
+  if (isAtFortifiedSite) {
+    return "Fortified Site";
+  }
+  return null;
 }
 
 /** The four steps of a fight, along the top edge of the table, and what to do in this one. */
-export function CombatPhaseTrack({ phase, isWon = false, activeFighterLabel }: CombatPhaseTrackProps) {
+export function CombatPhaseTrack({
+  phase,
+  isWon = false,
+  activeFighterLabel,
+  isAtFortifiedSite = false,
+  isWallFortified = false,
+}: CombatPhaseTrackProps) {
   const currentIndex = PHASE_STEPS.findIndex((step) => step.phase === phase);
+  const fortificationLabel = !isWon
+    ? getFortificationBadgeLabel(isAtFortifiedSite, isWallFortified)
+    : null;
 
   return (
     <section className="phase-track" aria-label="Combat phase">
@@ -81,6 +110,11 @@ export function CombatPhaseTrack({ phase, isWon = false, activeFighterLabel }: C
         {activeFighterLabel ? `${activeFighterLabel} — ` : ""}
         {isWon ? FIGHT_WON : PHASE_STEPS[currentIndex]?.instruction}
       </p>
+      {fortificationLabel && (
+        <p className="phase-track__fortification" data-testid="combat-fortification-badge">
+          {fortificationLabel}
+        </p>
+      )}
     </section>
   );
 }

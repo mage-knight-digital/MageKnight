@@ -39,6 +39,7 @@ import {
   renderTiles,
   renderCityMarkers,
   renderOverlayTiles,
+  renderWalls,
   renderEnemies,
   renderPursuingEnemies,
   renderRuinsTokens,
@@ -523,6 +524,7 @@ export function useGameBoardRenderer({
 
         const hexKeysToReveal = new Set(revealingHexKeysRef.current);
         let revealingTileCount = 0;
+        let tileRevealWallsDrawn = false;
 
         if (layerPlan.renderTiles) {
           const { revealingTileCoords } = await renderTiles(
@@ -563,12 +565,16 @@ export function useGameBoardRenderer({
                 );
                 if (isCancelledOrReset()) return;
 
+                renderWalls(layers, currentMap.walls);
+                tileRevealWallsDrawn = true;
+
                 if (prevMapSignaturesRef.current) {
                   prevMapSignaturesRef.current = {
                     ...prevMapSignaturesRef.current,
                     cityMarkers: revealCityMarkersResult.complete
                       ? currentSignatures.cityMarkers
                       : INCOMPLETE_LAYER_SIGNATURE,
+                    walls: currentSignatures.walls,
                   };
                 }
 
@@ -691,6 +697,19 @@ export function useGameBoardRenderer({
           }
         }
 
+        if (layerPlan.renderWalls) {
+          const wallExcludeKeys = tileRevealWallsDrawn
+            ? undefined
+            : revealingHexKeysRef.current;
+          renderWalls(layers, currentMap.walls, wallExcludeKeys);
+          if ((!deferredEnemiesToReveal || tileRevealWallsDrawn) && prevMapSignaturesRef.current) {
+            prevMapSignaturesRef.current = {
+              ...prevMapSignaturesRef.current,
+              walls: currentSignatures.walls,
+            };
+          }
+        }
+
         if (!deferredEnemiesToReveal && !wasFlipInProgress) {
           if (layerPlan.renderEnemies) {
             const enemyResult = await renderEnemies(
@@ -768,6 +787,7 @@ export function useGameBoardRenderer({
           layerPlan,
           {
             deferEnemyCommit: wasFlipInProgress || deferredEnemiesToReveal,
+            deferWallCommit: deferredEnemiesToReveal && !tileRevealWallsDrawn,
             cityMarkersRenderIncomplete,
             overlayRenderIncomplete,
             enemyRenderIncomplete,

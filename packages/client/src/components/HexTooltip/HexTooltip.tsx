@@ -99,6 +99,8 @@ export interface HexTooltipProps {
   portalClosed?: boolean;
   /** True when Shades of Tezla Ambush Variant is active */
   ambushVariant?: boolean;
+  /** True when a Lost Legion wall separates the local hero from this adjacent hex */
+  isSeparatedByWall?: boolean;
   /** Show site information (default true) */
   showSite?: boolean;
   /** Show enemy information (default true) */
@@ -120,6 +122,7 @@ export function HexTooltip({
   isConquerAndHold,
   portalClosed,
   ambushVariant,
+  isSeparatedByWall = false,
   showSite = true,
   showEnemies = true,
   onMouseEnter,
@@ -134,12 +137,14 @@ export function HexTooltip({
   const hasEnemies = showEnemies && hex.enemies && hex.enemies.length > 0;
 
   // Don't show empty tooltip
-  if (!hasSite && !hasEnemies) {
+  if (!hasSite && !hasEnemies && !isSeparatedByWall) {
     return null;
   }
 
-  // Calculate starting index for enemy content (after site lines)
-  const enemyStartIndex = hasSite && hex.site ? countSiteLines(hex.site, hex.shieldTokens) : 0;
+  // Calculate starting index for enemy content (after wall badge and site lines)
+  const wallLineOffset = isSeparatedByWall ? 1 : 0;
+  const enemyStartIndex =
+    wallLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex.shieldTokens) : 0);
 
   // Position tooltip directly adjacent to the right edge of the hex
   // Use actual hex radius (accounts for zoom) + tiny gap
@@ -160,6 +165,15 @@ export function HexTooltip({
       onMouseLeave={onMouseLeave}
     >
       <div className="hex-tooltip__content">
+        {isSeparatedByWall && (
+          <div
+            className="hex-tooltip__wall-badge"
+            data-testid="hex-tooltip-wall-badge"
+            style={getTooltipLineStyle(0)}
+          >
+            Wall: normally +1 Move / Fortified
+          </div>
+        )}
         {hasSite && hex.site && (
           <SiteTooltipContent
             site={hex.site}

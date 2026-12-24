@@ -2697,6 +2697,7 @@ fn build_combat_transposition_key(
             fame_gained,
             is_at_fortified_site,
             is_wall_fortified,
+            wall_fortified_enemy_ids,
             units_allowed,
             allowed_unit_instance_id,
             maze_path,
@@ -2744,6 +2745,10 @@ fn build_combat_transposition_key(
         e.write_u32(*fame_gained);
         e.write_bool(*is_at_fortified_site);
         e.write_bool(*is_wall_fortified);
+        e.write_usize(wall_fortified_enemy_ids.len());
+        for id in wall_fortified_enemy_ids {
+            e.write_str(id.as_str());
+        }
         e.write_bool(*units_allowed);
         e.write_option(allowed_unit_instance_id, |e, id| e.write_str(id.as_str()));
         e.write_option(maze_path, |e, p| {

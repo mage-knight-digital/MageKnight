@@ -129,6 +129,7 @@ export function createCombatState(
     woundsThisCombat: 0,
     fameGained: 0,
     isAtFortifiedSite: false,
+    isWallFortified: false,
     declaredAttackTargets: null,
     declaredAttackType: null,
     declaredAttackArmorNeeded: null,

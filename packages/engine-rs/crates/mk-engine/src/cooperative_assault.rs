@@ -912,7 +912,10 @@ pub fn apply_city_entry(
         );
     }
     for ramp_hex in &rampaging_hexes {
-        let ramp_entries = crate::movement::collect_rampaging_entries_at_hex(state, *ramp_hex);
+        let walled = crate::movement::has_wall_between(&state.map, city_coord, *ramp_hex);
+        let ramp_entries = crate::movement::collect_rampaging_entries_at_hex(state, *ramp_hex)
+            .into_iter()
+            .map(move |entry| entry.with_wall_fortified(walled));
         crate::movement::extend_entries_dedup_pursuers(&mut entries, ramp_entries);
     }
 
@@ -980,6 +983,7 @@ pub fn apply_city_entry(
     let night_mana_rules = matches!(target_kind, CooperativeAssaultTarget::FactionLeader { .. })
         && crate::movement::get_effective_site_type(state, city_coord)
             .is_some_and(mk_data::sites::is_dark_magic_site);
+    let is_wall_fortified = crate::movement::has_wall_between(&state.map, assault_origin, city_coord);
     combat::execute_enter_combat_entries(
         state,
         player_idx,
@@ -988,6 +992,7 @@ pub fn apply_city_entry(
         Some(city_coord),
         combat::EnterCombatOptions {
             night_mana_rules,
+            is_wall_fortified,
             assault_origin: Some(assault_origin),
             city_color,
             combat_context: CombatContext::CooperativeAssault,

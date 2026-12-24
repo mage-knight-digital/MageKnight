@@ -751,6 +751,7 @@ fn to_client_combat(
         wounds_this_combat: combat.wounds_this_combat,
         fame_gained: combat.fame_gained,
         is_at_fortified_site: combat.is_at_fortified_site,
+        is_wall_fortified: combat.is_wall_fortified,
         declared_attack_targets: combat.declared_attack_targets.clone(),
         declared_attack_type: combat.declared_attack_type,
         declared_attack_armor_needed,

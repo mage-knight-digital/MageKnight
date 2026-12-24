@@ -8,7 +8,7 @@ import type { PlayerId } from "./PlayerId";
 /**
  * Filtered combat state — enemy definitions hydrated, internals stripped.
  */
-export type ClientCombatState = { phase: CombatPhase, enemies: Array<ClientCombatEnemy>, woundsThisCombat: number, fameGained: number, isAtFortifiedSite: boolean, 
+export type ClientCombatState = { phase: CombatPhase, enemies: Array<ClientCombatEnemy>, woundsThisCombat: number, fameGained: number, isAtFortifiedSite: boolean, isWallFortified: boolean, 
 /**
  * Instance IDs of enemies targeted by the current attack declaration.
  */

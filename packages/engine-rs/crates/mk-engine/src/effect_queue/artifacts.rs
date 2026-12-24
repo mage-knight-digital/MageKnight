@@ -393,6 +393,13 @@ pub(super) fn apply_druidic_staff_basic(
                             duration: ModifierDuration::Turn,
                             scope: ModifierScope::SelfScope,
                         },
+                        CardEffect::ApplyModifier {
+                            effect: ModifierEffect::RuleOverride {
+                                rule: RuleOverride::IgnoreWallCost,
+                            },
+                            duration: ModifierDuration::Turn,
+                            scope: ModifierScope::SelfScope,
+                        },
                     ],
                 },
                 Some(BasicManaColor::Blue) => CardEffect::Compound {
@@ -444,6 +451,13 @@ pub(super) fn apply_druidic_staff_powered(
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RuleOverride {
+                        rule: RuleOverride::IgnoreWallCost,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
                 CardEffect::GainCrystal { color: None },
                 CardEffect::GainCrystal { color: None },
             ],
@@ -463,6 +477,13 @@ pub(super) fn apply_druidic_staff_powered(
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RuleOverride {
+                        rule: RuleOverride::IgnoreWallCost,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
                 CardEffect::ReadyUnit { max_level: 255 },
             ],
         },
@@ -477,6 +498,13 @@ pub(super) fn apply_druidic_staff_powered(
                         minimum: 1,
                         replace_cost: None,
                         coordinate: None,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RuleOverride {
+                        rule: RuleOverride::IgnoreWallCost,
                     },
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,

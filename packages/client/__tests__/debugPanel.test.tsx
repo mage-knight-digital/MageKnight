@@ -248,6 +248,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
         woundsThisCombat: 1,
         fameGained: 0,
         isAtFortifiedSite: false,
+        isWallFortified: false,
         declaredAttackTargets: null,
         declaredAttackType: null,
         declaredAttackArmorNeeded: null,

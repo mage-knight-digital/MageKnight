@@ -552,6 +552,26 @@ fn leader_entry_pays_the_wall_surcharge_like_ordinary_movement() {
 }
 
 #[test]
+fn leader_entry_across_wall_fortifies_leader_in_combat() {
+    let mut g = game(1, 0, None);
+    g.state.map.walls.insert(HexEdge::new(g.origins[0], POS));
+    agree(&mut g);
+    enter(&mut g, 0);
+    let combat = g.state.combat.as_ref().expect("in combat after leader entry");
+    assert!(combat.is_wall_fortified);
+    let ranged = crate::legal_actions::combat::eligible_attack_targets(
+        combat,
+        CombatType::Ranged,
+        &g.state.active_modifiers,
+        Some(g.state.players[0].id.as_str()),
+    );
+    assert!(
+        ranged.is_empty(),
+        "Assaulting a Faction Leader across a wall must fortify it against Ranged attacks"
+    );
+}
+
+#[test]
 fn a_second_leader_on_the_location_keeps_it_locked() {
     let mut g = liberation_game(0);
     g.state.faction_leaders.insert(

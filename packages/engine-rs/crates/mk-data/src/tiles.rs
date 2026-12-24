@@ -6,7 +6,7 @@
 //!   SW(-1,1) SE(0,1)
 
 use mk_types::enums::{BasicManaColor, RampagingEnemyType, SiteType, Terrain, TileId, VolkareCampTileMode};
-use mk_types::hex::HexCoord;
+use mk_types::hex::{HexCoord, HexDirection};
 
 /// A hex within a tile definition (local coordinates + terrain + optional site).
 pub struct TileHex {
@@ -679,6 +679,40 @@ pub fn get_tile_hexes(tile_id: TileId) -> Option<&'static [TileHex]> {
     }
 }
 
+/// Returns the static interior wall edges for a tile in local unrotated coordinates.
+///
+/// Each entry `(local, dir)` denotes an undirected wall between `local` and `local.neighbor(dir)`.
+/// All official Lost Legion walls lie strictly on interior edges within a 7-hex tile.
+pub fn get_tile_walls(tile_id: TileId) -> &'static [(HexCoord, HexDirection)] {
+    match tile_id {
+        TileId::Countryside12 => &[
+            (CENTER, HexDirection::W),
+            (CENTER, HexDirection::SW),
+            (CENTER, HexDirection::E),
+        ],
+        TileId::Countryside13 => &[
+            (CENTER, HexDirection::NE),
+            (NW, HexDirection::E),
+        ],
+        TileId::Countryside14 => &[
+            (CENTER, HexDirection::NE),
+        ],
+        TileId::Core9 => &[
+            (NW, HexDirection::SW),
+            (CENTER, HexDirection::W),
+            (CENTER, HexDirection::SW),
+            (CENTER, HexDirection::SE),
+            (E, HexDirection::SW),
+        ],
+        TileId::CoreVolkare => &[
+            (CENTER, HexDirection::SW),
+            (CENTER, HexDirection::SE),
+            (E, HexDirection::SW),
+        ],
+        _ => &[],
+    }
+}
+
 /// Returns true if this tile is a starting tile (Starting A or Starting B).
 pub fn is_starting_tile(tile_id: TileId) -> bool {
     matches!(tile_id, TileId::StartingA | TileId::StartingB)
@@ -1178,5 +1212,90 @@ mod tests {
         }
         let blue_city = get_tile_hexes(TileId::Core6BlueCity).unwrap();
         assert!(blue_city.iter().any(|h| h.local == NE && h.site_type == Some(SiteType::Monastery)));
+    }
+
+    #[test]
+    fn get_tile_walls_matches_lost_legion_table_and_interior_invariants() {
+        use std::collections::BTreeSet;
+        use mk_types::hex::HexEdge;
+
+        let expected_tables: &[(TileId, &[HexEdge])] = &[
+            (
+                TileId::Countryside12,
+                &[
+                    HexEdge::new(CENTER, W),
+                    HexEdge::new(CENTER, SW),
+                    HexEdge::new(CENTER, E),
+                ],
+            ),
+            (
+                TileId::Countryside13,
+                &[HexEdge::new(CENTER, NE), HexEdge::new(NW, NE)],
+            ),
+            (TileId::Countryside14, &[HexEdge::new(CENTER, NE)]),
+            (
+                TileId::Core9,
+                &[
+                    HexEdge::new(NW, W),
+                    HexEdge::new(CENTER, W),
+                    HexEdge::new(CENTER, SW),
+                    HexEdge::new(CENTER, SE),
+                    HexEdge::new(E, SE),
+                ],
+            ),
+            (
+                TileId::CoreVolkare,
+                &[
+                    HexEdge::new(CENTER, SW),
+                    HexEdge::new(CENTER, SE),
+                    HexEdge::new(E, SE),
+                ],
+            ),
+        ];
+
+        for &(tile_id, expected_edges) in expected_tables {
+            let actual: BTreeSet<HexEdge> = get_tile_walls(tile_id)
+                .iter()
+                .map(|&(local, dir)| HexEdge::new(local, local.neighbor(dir)))
+                .collect();
+            let expected: BTreeSet<HexEdge> = expected_edges.iter().copied().collect();
+            assert_eq!(actual, expected, "Exact wall edge mismatch for {tile_id:?}");
+        }
+        assert!(get_tile_walls(TileId::Core10).is_empty());
+
+        for &tile_id in ALL_TILE_IDS {
+            let walls = get_tile_walls(tile_id);
+            let is_walled_ll_tile = matches!(
+                tile_id,
+                TileId::Countryside12
+                    | TileId::Countryside13
+                    | TileId::Countryside14
+                    | TileId::Core9
+                    | TileId::CoreVolkare
+            );
+            assert_eq!(
+                !walls.is_empty(),
+                is_walled_ll_tile,
+                "Unexpected wall presence on {tile_id:?}"
+            );
+
+            let tile_hexes: BTreeSet<HexCoord> = get_tile_hexes(tile_id)
+                .unwrap()
+                .iter()
+                .map(|h| h.local)
+                .collect();
+            let mut seen_edges = BTreeSet::new();
+            for &(local, dir) in walls {
+                let neighbor = local.neighbor(dir);
+                assert!(
+                    tile_hexes.contains(&local) && tile_hexes.contains(&neighbor),
+                    "Wall ({local:?}, {dir:?}) on {tile_id:?} must connect two interior tile hexes"
+                );
+                assert!(
+                    seen_edges.insert(HexEdge::new(local, neighbor)),
+                    "Duplicate undirected wall edge on {tile_id:?}: ({local:?}, {dir:?})"
+                );
+            }
+        }
     }
 }

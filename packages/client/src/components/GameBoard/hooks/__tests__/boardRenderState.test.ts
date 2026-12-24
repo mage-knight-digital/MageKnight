@@ -86,6 +86,7 @@ describe("boardRenderState", () => {
       tiles: "",
       cityMarkers: "",
       overlays: "",
+      walls: "",
       tileSlots: "",
       enemies: "",
       ruins: "",
@@ -101,6 +102,7 @@ describe("boardRenderState", () => {
       renderTiles: true,
       renderCityMarkers: true,
       renderOverlays: true,
+      renderWalls: true,
       renderEnemies: true,
       renderRuins: true,
       renderShields: true,
@@ -110,6 +112,7 @@ describe("boardRenderState", () => {
       renderTiles: true,
       renderCityMarkers: true,
       renderOverlays: true,
+      renderWalls: true,
       renderEnemies: true,
       renderRuins: true,
       renderShields: true,
@@ -247,6 +250,7 @@ describe("boardRenderState", () => {
       renderTiles: true,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: false,
@@ -293,6 +297,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -322,6 +327,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -348,6 +354,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -391,6 +398,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: true,
@@ -426,6 +434,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: true,
@@ -463,6 +472,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: true,
@@ -477,6 +487,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: true,
@@ -556,6 +567,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -612,6 +624,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -664,6 +677,7 @@ describe("boardRenderState", () => {
         renderTiles: true,
         renderCityMarkers: false,
         renderOverlays: false,
+        renderWalls: false,
         renderEnemies: false,
         renderRuins: false,
         renderShields: false,
@@ -720,6 +734,7 @@ describe("boardRenderState", () => {
         renderTiles: false,
         renderCityMarkers: false,
         renderOverlays: false,
+        renderWalls: false,
         renderEnemies: false,
         renderRuins: true,
         renderShields: false,
@@ -742,6 +757,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: false,
       renderRuins: true,
       renderShields: false,
@@ -768,6 +784,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: true,
       renderRuins: true,
       renderShields: false,
@@ -808,6 +825,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: false,
+      renderWalls: false,
       renderEnemies: true,
       renderRuins: false,
       renderShields: false,
@@ -836,6 +854,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: true,
+      renderWalls: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: false,
@@ -857,6 +876,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: true,
+      renderWalls: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: false,
@@ -875,6 +895,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderCityMarkers: false,
       renderOverlays: true,
+      renderWalls: false,
       renderEnemies: false,
       renderRuins: false,
       renderShields: false,
@@ -940,5 +961,49 @@ describe("boardRenderState", () => {
     });
     expect(incompleteCitySig.cityMarkers).toBe(INCOMPLETE_LAYER_SIGNATURE);
     expect(planBoardLayerUpdates(incompleteCitySig, redSig).renderCityMarkers).toBe(true);
+  });
+
+  it("tracks wall edge changes independently and preserves deferred wall commits", () => {
+    const baseMap = createBaseMap();
+    const baseSig = computeMapRenderSignatures(baseMap);
+    expect(baseSig.walls).toBe("");
+
+    const walledMap: ClientMapState = {
+      ...baseMap,
+      walls: [
+        { a: { q: 0, r: 0 }, b: { q: 1, r: 0 } },
+        { a: { q: 0, r: 0 }, b: { q: 0, r: 1 } },
+      ],
+    };
+    const walledSig = computeMapRenderSignatures(walledMap);
+    expect(walledSig.walls).toBe("0,0:0,1|0,0:1,0");
+
+    const wallPlan = planBoardLayerUpdates(baseSig, walledSig);
+    expect(wallPlan).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderCityMarkers: false,
+      renderOverlays: false,
+      renderWalls: true,
+      renderEnemies: false,
+      renderRuins: false,
+      renderShields: false,
+    });
+
+    // Deferring wall commit during exploration reveal keeps prev.walls so follow-up redraws if cancelled,
+    // while enemy-only flip deferral still commits fully-rendered walls.
+    const deferredDuringReveal = resolvePostRenderMapSignatures(baseSig, walledSig, wallPlan, {
+      deferEnemyCommit: true,
+      deferWallCommit: true,
+    });
+    expect(deferredDuringReveal.walls).toBe(baseSig.walls);
+    expect(planBoardLayerUpdates(deferredDuringReveal, walledSig).renderWalls).toBe(true);
+
+    const committedDuringEnemyFlip = resolvePostRenderMapSignatures(baseSig, walledSig, wallPlan, {
+      deferEnemyCommit: true,
+      deferWallCommit: false,
+    });
+    expect(committedDuringEnemyFlip.walls).toBe(walledSig.walls);
+    expect(planBoardLayerUpdates(committedDuringEnemyFlip, walledSig).renderWalls).toBe(false);
   });
 });

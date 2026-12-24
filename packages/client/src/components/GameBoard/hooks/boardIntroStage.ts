@@ -29,6 +29,7 @@ import {
   renderEnemies,
   renderHeroIntoContainer,
   renderOverlayTiles,
+  renderWalls,
   renderRuinsTokens,
   renderStaticTileOutlines,
   renderTiles,
@@ -251,6 +252,11 @@ export function runBoardIntroStage(
             isCancelledOrReset
           );
           if (isCancelledOrReset()) return;
+
+          void tilesDonePromise.then(() => {
+            if (isCancelledOrReset() || layers.walls.destroyed) return;
+            renderWalls(layers, currentMap.walls);
+          });
 
           let resolveEnemiesDone!: () => void;
           let enemiesDoneResolved = false;

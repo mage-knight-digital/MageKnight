@@ -69,6 +69,7 @@ import {
   renderPathPreview,
   renderGhostHexes,
   renderReachabilityBoundary,
+  hasWallBetween,
   type HexHoverEvent,
 } from "./pixi/rendering";
 
@@ -665,6 +666,7 @@ export function PixiHexGrid({
         isConquerAndHold={isConquerAndHoldScenario(state?.scenarioId)}
         portalClosed={state?.portalClosed}
         ambushVariant={state?.ambushVariant}
+        isSeparatedByWall={hasWallBetween(state?.map.walls, playerPosition, tooltipHoveredHex)}
         onMouseEnter={handleTooltipMouseEnter}
         onMouseLeave={handleTooltipMouseLeave}
       />

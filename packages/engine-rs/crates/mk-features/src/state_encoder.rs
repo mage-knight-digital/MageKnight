@@ -548,7 +548,11 @@ fn extract_combat(
         enemy_scalars.push(scalars);
     }
 
-    let is_fortified = if combat.is_at_fortified_site { 1.0 } else { 0.0 };
+    let is_fortified = if combat.is_at_fortified_site || combat.is_wall_fortified {
+        1.0
+    } else {
+        0.0
+    };
 
     let combat_scalars = [
         1.0, // in_combat
@@ -1219,6 +1223,49 @@ mod tests {
             (walled_cost_scalar - base_cost_scalar - 0.1).abs() < 1e-6,
             "Expected +0.1 (+1 / 10.0) move-cost scalar for walled neighbor: before={base_cost_scalar}, after={walled_cost_scalar}"
         );
+    }
+
+    #[test]
+    fn state_encoder_reflects_wall_fortified_combat_without_changing_shape() {
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
+        use mk_engine::setup::create_solo_game;
+        use mk_types::ids::EnemyTokenId;
+
+        let mut open_state = create_solo_game(42, Hero::Arythea);
+        let tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        execute_enter_combat_entries(
+            &mut open_state,
+            0,
+            &[CombatEnemyEntry::encounter_only(tok.clone(), false)],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+
+        let mut walled_state = create_solo_game(42, Hero::Arythea);
+        execute_enter_combat_entries(
+            &mut walled_state,
+            0,
+            &[CombatEnemyEntry::encounter_only(tok, false)],
+            false,
+            None,
+            EnterCombatOptions {
+                is_wall_fortified: true,
+                ..EnterCombatOptions::default()
+            },
+        )
+        .unwrap();
+
+        let open_features = encode_state(&open_state, 0);
+        let walled_features = encode_state(&walled_state, 0);
+        assert_eq!(open_features.scalars.len(), crate::types::STATE_SCALAR_DIM);
+        assert_eq!(walled_features.scalars.len(), crate::types::STATE_SCALAR_DIM);
+        // combat_scalars starts at index 35 (10 + 13 + 12); is_fortified is offset 8 => index 43.
+        assert_eq!(open_features.scalars[43], 0.0);
+        assert_eq!(walled_features.scalars[43], 1.0);
     }
 
     #[test]

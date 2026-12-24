@@ -702,6 +702,7 @@ describe("cooperative assault legal action extractors", () => {
       woundsThisCombat: 0,
       fameGained: 0,
       isAtFortifiedSite: true,
+      isWallFortified: false,
       declaredAttackTargets: null,
       declaredAttackType: null,
       declaredAttackArmorNeeded: null,

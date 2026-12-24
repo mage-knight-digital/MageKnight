@@ -762,6 +762,12 @@ pub struct CombatState {
     pub is_at_fortified_site: bool,
     #[serde(default)]
     pub is_wall_fortified: bool,
+    /// When non-empty, scopes wall fortification to these specific enemy instances
+    /// (used when a combat mixes walled and unwalled enemies, e.g. multi-rampaging
+    /// challenges or an unwalled assault with an optionally added walled rampager).
+    /// When empty, `is_wall_fortified` applies at combat scope.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub wall_fortified_enemy_ids: BTreeSet<CombatInstanceId>,
     pub units_allowed: bool,
     /// When set (Maze/Labyrinth with a chosen unit), only this unit instance may participate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -858,6 +864,7 @@ impl Default for CombatState {
             fame_gained: 0,
             is_at_fortified_site: false,
             is_wall_fortified: false,
+            wall_fortified_enemy_ids: BTreeSet::new(),
             units_allowed: true,
             allowed_unit_instance_id: None,
             maze_path: None,
