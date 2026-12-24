@@ -82,6 +82,7 @@ function getSiteInfo({
   const sharedInfo = getSiteTooltipInfo({
     siteType: site.siteType,
     isConquered: site.isConquered,
+    isDestroyed: site.isDestroyed,
     requiresLiberation: site.requiresLiberation,
     isBurned: site.isBurned,
     timeOfDay,
@@ -205,7 +206,7 @@ export function SiteTooltipContent({
             style={getTooltipLineStyle(specialBaseIndex + i, isAnimating)}
           >
             <span className="site-tooltip__line-icon">
-              <GameIcon type="fortified" size={20} />
+              <GameIcon type={site.isDestroyed ? "unfortified" : "fortified"} size={20} />
             </span>
             <span className="site-tooltip__line-text">{rule}</span>
           </div>

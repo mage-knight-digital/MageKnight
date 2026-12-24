@@ -42,6 +42,10 @@ import {
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_FULL_COOPERATION_3P,
+  SCENARIO_LOST_RELIC_COMPETITIVE,
+  SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+  SCENARIO_LOST_RELIC_COMPETITIVE_3P,
+  SCENARIO_LOST_RELIC_COMPETITIVE_4P,
   SCENARIO_MINE_LIBERATION_2P,
   VARIANT_PURSUIT_LABEL,
   SCENARIO_MINE_LIBERATION_3P,
@@ -65,6 +69,7 @@ import {
   SetupScreen,
   createGameConfigForSetup,
   getSetupScenarioLaunchConfig,
+  getSetupScenarioMap,
   type CreateOnlineRoomParams,
   type SetupScenarioFilter,
 } from "../src/components/Setup/SetupScreen";
@@ -343,6 +348,79 @@ function mountPartyStep(scenarioFilter: SetupScenarioFilter = SETUP_FILTER_HOTSE
   controls.click("Take your seats");
   return { dom, launched, ...controls };
 }
+
+describe("The Lost Relic (Competitive)", () => {
+  it("selects a map and preset for each supported player count", () => {
+    expect(getSetupScenarioLaunchConfig(SCENARIO_LOST_RELIC_COMPETITIVE, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_LOST_RELIC_COMPETITIVE_2P, 10],
+      [3, SCENARIO_LOST_RELIC_COMPETITIVE_3P, 13],
+      [4, SCENARIO_LOST_RELIC_COMPETITIVE_4P, 16],
+    ] as const) {
+      const launch = getSetupScenarioLaunchConfig(SCENARIO_LOST_RELIC_COMPETITIVE, count);
+      expect(launch?.scenarioId).toBe(scenarioId);
+      expect(getSetupScenarioMap(SCENARIO_LOST_RELIC_COMPETITIVE, count)).toHaveLength(tileCount);
+    }
+  });
+
+  it("merges required Tezla with manual expansions and clears unavailable heroes on switching", () => {
+    const launches: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} onComplete={(config) => launches.push(config)} />
+    );
+    const { click, button } = setupControls(dom);
+    try {
+      click("The Lost Legion");
+      click(VARIANT_LABEL_RANDOM_CITIES);
+      click("The Lost Relic");
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+      expect(dom.container.textContent).not.toContain("City level");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      click("Take your seats");
+      click("Braevalar");
+      click("Wolfhawk");
+      click("Review the muster");
+      expect(dom.container.textContent).toContain("The Lost Legion, Shades of Tezla");
+      click("March out");
+      expect(launches[0]?.enabledExpansions).toEqual([EXPANSION_LOST_LEGION, EXPANSION_SHADES_OF_TEZLA]);
+      expect(launches[0]?.randomCities).toBeUndefined();
+      expect(launches[0]?.cityLevel).toBeUndefined();
+      click("IAdventure");
+      click("Full Conquest");
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("false");
+      click("Take your seats");
+      expect(dom.container.textContent).not.toContain("Braevalar");
+      expect(button("Review the muster").disabled).toBe(true);
+      click("Arythea");
+      click("Review the muster");
+      click("March out");
+      expect(launches[1]?.heroIds).toEqual([HERO_ARYTHEA, HERO_WOLFHAWK]);
+      expect(launches[1]?.enabledExpansions).toEqual([EXPANSION_LOST_LEGION]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("lets the host choose Braevalar without a manual expansion selector", () => {
+    const created: CreateOnlineRoomParams[] = [];
+    const dom = mountInDom(
+      <SetupScreen mode={SETUP_MODE_CREATE_ONLINE} onCreateOnlineRoom={(params) => void created.push(params)} />
+    );
+    const { click } = setupControls(dom);
+    try {
+      click("The Lost Relic");
+      click("Choose your hero");
+      click("Braevalar");
+      click("Create room");
+      expect(created).toEqual([{
+        playerCount: 2, scenarioId: SCENARIO_LOST_RELIC_COMPETITIVE_2P, heroId: HERO_BRAEVALAR,
+      }]);
+    } finally {
+      dom.unmount();
+    }
+  });
+});
 
 describe("solo party step", () => {
   it("launches with the hero picked last", () => {

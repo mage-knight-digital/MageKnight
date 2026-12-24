@@ -12,6 +12,7 @@ export interface SiteInfoContext {
   siteType: string;
   isConquered: boolean;
   readonly requiresLiberation?: boolean;
+  readonly isDestroyed?: boolean;
   isBurned?: boolean;
   timeOfDay?: TimeOfDay;
   hasUnrevealedEnemies?: boolean;
@@ -69,6 +70,17 @@ function getCityGarrisonFightLabel(context: SiteInfoContext): string {
   return `${prefix}City garrison${getEnemyRevealNote(context)}`;
 }
 
+function getDestroyedCityInfo({ isConquered, hasUnrevealedEnemies }: SiteInfoContext) {
+  const special = ["2 Move to enter · One hero per space"];
+  if (isConquered) return { special };
+  if (hasUnrevealedEnemies) special.push("Reveal the guard when adjacent, day or night");
+  return {
+    fight: "Fight one red Draconum on entry. The city provides no fortification.",
+    reward: "1 relic piece",
+    special,
+  };
+}
+
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
@@ -93,8 +105,9 @@ export const SITE_NECROPOLIS = "necropolis" as const;
 export const SITE_GRAVEYARD = "graveyard" as const;
 
 export function getSiteStatus(
-  site: Pick<SiteInfoContext, "isConquered" | "requiresLiberation">
+  site: Pick<SiteInfoContext, "isConquered" | "requiresLiberation" | "isDestroyed">
 ): string | null {
+  if (site.isDestroyed) return site.isConquered ? "Relic claimed" : "Guarded";
   if (site.requiresLiberation) return site.isConquered ? "Liberated" : "Unliberated";
   return site.isConquered ? "Conquered" : null;
 }
@@ -720,8 +733,9 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
     }),
   },
   city: {
-    name: (context) => `${capitalize(context.cityColor || "blue")} City`,
+    name: (context) => context.isDestroyed ? "Destroyed City" : `${capitalize(context.cityColor || "blue")} City`,
     tooltip: (context) => {
+      if (context.isDestroyed) return getDestroyedCityInfo(context);
       if (context.isConquered) {
         return {
           interaction: "Full city services",
@@ -733,6 +747,7 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
       };
     },
     panel: (context) => {
+      if (context.isDestroyed) return { ...getDestroyedCityInfo(context), isFortified: false };
       if (context.isConquered) {
         return {
           services: ["Full city services available"],

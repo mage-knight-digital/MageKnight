@@ -96,7 +96,7 @@ export function SitePanel({
 
   const site = hex?.site;
   const isUnliberated = site?.requiresLiberation && !site.isConquered;
-  const siteOptions = isUnliberated ? null : arrivalOptions;
+  const siteOptions = isUnliberated || site?.isDestroyed ? null : arrivalOptions;
   const isEffectivelyOpen = isOpen && Boolean(siteOptions || site);
   const { isOverlayActive: isBlockedByOverlay } = useOverlay();
 
@@ -112,8 +112,8 @@ export function SitePanel({
   const isConquered = site?.requiresLiberation
     ? site.isConquered
     : siteOptions?.isConquered ?? site?.isConquered ?? false;
-  const status = getSiteStatus({ isConquered, requiresLiberation: site?.requiresLiberation });
-  const siteIconType = getSiteIconType(siteType, site?.cityColor);
+  const status = getSiteStatus({ isConquered, requiresLiberation: site?.requiresLiberation, isDestroyed: site?.isDestroyed });
+  const siteIconType = site?.isDestroyed ? "ancient_ruins" : getSiteIconType(siteType, site?.cityColor);
   const isConquerAndHold = isConquerAndHoldScenario(state?.scenarioId);
   const hasVariantAmbush = Boolean(
     state?.ambushVariant &&
@@ -126,6 +126,7 @@ export function SitePanel({
     ? getSitePanelInfo({
         siteType: site.siteType,
         isConquered: site.isConquered,
+        isDestroyed: site.isDestroyed,
         requiresLiberation: site.requiresLiberation,
         isBurned: site.isBurned,
         timeOfDay,
@@ -143,9 +144,9 @@ export function SitePanel({
   const panelSections = scoutingInfo?.sections ?? sharedPanelInfo?.sections ?? null;
   const shouldShowSpecial = !panelSections || panelSections.length === 0;
 
-  const fortificationInfo = computeFortificationInfo(siteType, hex?.enemies, isConquered);
+  const fortificationInfo = computeFortificationInfo(siteType, hex?.enemies, isConquered, site?.isDestroyed);
 
-  const recruitSite = getRecruitSiteFromType(siteType);
+  const recruitSite = site?.isDestroyed ? null : getRecruitSiteFromType(siteType);
   const recruitableUnits =
     !isUnliberated && recruitSite && state?.offers.units
       ? getUnitsRecruitableAtSite(state.offers.units, recruitSite, isConquerAndHold)
@@ -256,13 +257,13 @@ export function SitePanel({
           ))}
       </div>
 
-      <div className="site-panel__footer">
+      {!site?.isDestroyed && <div className="site-panel__footer">
         {isArrivalMode ? (
           <div className="site-panel__mode-indicator">Use radial menu to select action</div>
         ) : (
           <div className="site-panel__mode-indicator">Scouting mode - move here to interact</div>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

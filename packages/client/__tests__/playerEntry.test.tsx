@@ -9,6 +9,16 @@ import {
 } from "./helpers/clientStateFixtures";
 
 describe("PlayerEntry round-order token flipped indicator", () => {
+  it("shows public relic counts including zero only for participating scenarios", () => {
+    const render = (relicPieces?: number) => renderToStaticMarkup(
+      <PlayerEntry player={createMinimalPlayer({ relicPieces })} isActive={false} isLocalPlayer={false} />
+    );
+    expect(render()).not.toContain("relic");
+    expect(render(0)).toContain("0 relic pieces");
+    expect(render(1)).toContain("1 relic piece");
+    expect(render(2)).toContain("2 relic pieces");
+  });
+
   it("says the next turn is skipped when roundOrderTokenFlipped is true", () => {
     const player = createMinimalPlayer({
       id: TEST_PLAYER_1,

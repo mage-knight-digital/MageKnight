@@ -65,6 +65,7 @@ interface AdventureStepProps {
   readonly isLaunchable: boolean;
   readonly nextLabel?: string;
   readonly enabledExpansions?: readonly ExpansionId[];
+  readonly requiredExpansions?: readonly ExpansionId[];
   readonly onToggleExpansion?: (expansionId: ExpansionId) => void;
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly savedCustomPattern?: readonly TimeOfDay[];
@@ -108,6 +109,7 @@ export function AdventureStep({
   isLaunchable,
   nextLabel = "Take your seats",
   enabledExpansions,
+  requiredExpansions,
   onToggleExpansion,
   dayNightSequence,
   savedCustomPattern = DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
@@ -294,6 +296,7 @@ export function AdventureStep({
             <span className="setup-feature__option-label">Expansions</span>
             {ALL_EXPANSIONS.map((expansionId) => {
               const enabled = enabledExpansions.includes(expansionId);
+              const required = requiredExpansions?.includes(expansionId);
               return (
                 <button
                   key={expansionId}
@@ -301,8 +304,9 @@ export function AdventureStep({
                   className={`setup-toggle ${enabled ? "is-on" : ""}`}
                   onClick={() => onToggleExpansion(expansionId)}
                   aria-pressed={enabled}
+                  disabled={required}
                 >
-                  {EXPANSION_DISPLAY_NAMES[expansionId]}
+                  {EXPANSION_DISPLAY_NAMES[expansionId]}{required && " (required)"}
                 </button>
               );
             })}

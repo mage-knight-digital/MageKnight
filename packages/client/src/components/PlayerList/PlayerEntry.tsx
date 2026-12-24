@@ -40,6 +40,11 @@ export function PlayerEntry({ player, isActive, isLocalPlayer }: PlayerEntryProp
         {isLocalPlayer && <small className="player-entry__you">you</small>}
       </span>
       <span className="player-entry__standing">{describeStanding(player)}</span>
+      {player.relicPieces !== undefined && (
+        <span className="player-entry__standing">
+          {player.relicPieces} relic {player.relicPieces === 1 ? "piece" : "pieces"}
+        </span>
+      )}
       {gathered && <span className="player-entry__standing">{gathered}</span>}
       {isEliminated && <span className="player-entry__eliminated">{ELIMINATED_NOTE}</span>}
       {isTokenFlipped && <span className="player-entry__skip">{SKIP_NOTE}</span>}

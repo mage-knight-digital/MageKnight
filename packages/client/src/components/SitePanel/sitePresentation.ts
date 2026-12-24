@@ -68,12 +68,14 @@ export function formatSiteName(
     cityColor?: string | null;
     mineColor?: string | null;
     isConquered?: boolean;
+    isDestroyed?: boolean;
     isBurned?: boolean;
   } | null,
 ): string {
   const shared = getSiteTooltipInfo({
     siteType,
     isConquered: site?.isConquered ?? false,
+    isDestroyed: site?.isDestroyed,
     isBurned: site?.isBurned ?? false,
     cityColor: (site?.cityColor ?? undefined) as "white" | "green" | "red" | "blue" | undefined,
     mineColor: (site?.mineColor ?? undefined) as "white" | "green" | "red" | "blue" | undefined,

@@ -10,7 +10,7 @@ import { getHeroDisplayName, HERO_COLOR_PALETTE } from "../components/Setup/hero
 
 const SITE_TYPE_CITY = "city";
 
-export type ShieldSiteSummaryInput = Pick<ClientSite, "siteType" | "isConquered" | "owner">;
+export type ShieldSiteSummaryInput = Pick<ClientSite, "siteType" | "isConquered" | "owner" | "isDestroyed">;
 
 export interface ShieldAppearance {
   readonly displayName: string;
@@ -35,7 +35,7 @@ const FALLBACK_SHIELD_COLOR = { fillColor: 0x6b7280, colorHex: "#8b95a5" };
 export function getConqueredCityLeaderId(
   site: ShieldSiteSummaryInput | null | undefined
 ): string | null {
-  return site?.siteType === SITE_TYPE_CITY && site.isConquered
+  return site?.siteType === SITE_TYPE_CITY && !site.isDestroyed && site.isConquered
     ? (site.owner ?? null)
     : null;
 }
@@ -82,7 +82,7 @@ export function summarizeCityShields(
   shieldTokens: readonly string[] | undefined,
   players?: readonly Pick<ClientPlayer, "id" | "hero">[]
 ): readonly CityShieldEntry[] {
-  if (site?.siteType !== SITE_TYPE_CITY || !shieldTokens || shieldTokens.length === 0) {
+  if (site?.siteType !== SITE_TYPE_CITY || site.isDestroyed || !shieldTokens || shieldTokens.length === 0) {
     return [];
   }
 

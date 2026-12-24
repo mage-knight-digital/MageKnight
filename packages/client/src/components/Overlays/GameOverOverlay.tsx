@@ -325,6 +325,7 @@ function GameOverScoreboard({
     }
   }
   const hasModules = moduleTypes.length > 0;
+  const showRelicPieces = players.some((player) => player.relicPieces !== undefined);
   const hideBaseColumn = isVictoryPointsMode && moduleTypes.includes(SCORING_MODULE_VICTORY_POINTS);
 
   return (
@@ -371,6 +372,7 @@ function GameOverScoreboard({
                   <tr>
                     <th>Rank</th>
                     <th>Hero</th>
+                    {showRelicPieces && <th className="game-over-table__num">Relic Pieces</th>}
                     {!hideBaseColumn && (
                       <th className="game-over-table__num">
                         {isVictoryPointsMode ? "Victory Points" : "Base Fame"}
@@ -414,6 +416,11 @@ function GameOverScoreboard({
                             </span>
                           )}
                         </td>
+                        {showRelicPieces && (
+                          <td className="game-over-table__num">
+                            {players.find((player) => player.id === entry.playerId)?.relicPieces ?? "—"}
+                          </td>
+                        )}
                         {!hideBaseColumn && (
                           <td className="game-over-table__num">{entry.score.baseScore}</td>
                         )}

@@ -6,7 +6,7 @@ import { EnemyDetails } from "./SiteEnemyDetails";
 
 export interface SiteScoutingSectionsProps {
   info: SitePanelInfo;
-  site?: Pick<ClientSite, "siteType" | "mazePaths"> | null;
+  site?: Pick<ClientSite, "siteType" | "mazePaths" | "isDestroyed"> | null;
   players?: readonly Pick<ClientPlayer, "id" | "hero">[];
   enemies?: readonly ClientHexEnemy[];
   hasVariantAmbush?: boolean;
@@ -152,7 +152,7 @@ export function SiteScoutingSections({
       {shouldShowSpecial && info.special && info.special.length > 0 && (
         <section className="site-panel__section">
           <h3 className="site-panel__section-title">
-            <GameIcon type="fortified" size={20} className="site-panel__section-icon" />
+            <GameIcon type={site?.isDestroyed ? "unfortified" : "fortified"} size={20} className="site-panel__section-icon" />
             Rules
           </h3>
           <div className="site-panel__section-content">

@@ -58,6 +58,10 @@ import {
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_FULL_COOPERATION_3P,
+  SCENARIO_LOST_RELIC_COMPETITIVE,
+  SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+  SCENARIO_LOST_RELIC_COMPETITIVE_3P,
+  SCENARIO_LOST_RELIC_COMPETITIVE_4P,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -70,6 +74,7 @@ import {
   SCENARIO_SOLO_CONQUEST,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
+  getScenarioExpansions,
   isHeroAvailable,
   isValidCityLevel,
   supportsBalancedDevelopment,
@@ -127,6 +132,7 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_FULL_CONQUEST
   | typeof SETUP_SCENARIO_FULL_COOPERATION
   | typeof SETUP_SCENARIO_BLITZ_CONQUEST
+  | typeof SCENARIO_LOST_RELIC_COMPETITIVE
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -282,6 +288,24 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 4,
     tableLength: "60 to 90 minutes",
     objective: "First to conquer",
+  },
+  {
+    key: SCENARIO_LOST_RELIC_COMPETITIVE,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LOST_RELIC_COMPETITIVE],
+    tagline: "Hunt for relic pieces in 2 rounds",
+    premise:
+      "Each ruined city hides a piece of the relic under a dragon’s guard. Start at Level 3 with a skill and an Advanced Action, then race your rivals for the highest score. Each piece earns 4 Fame.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_LOST_RELIC_COMPETITIVE_2P },
+      3: { scenarioId: SCENARIO_LOST_RELIC_COMPETITIVE_3P },
+      4: { scenarioId: SCENARIO_LOST_RELIC_COMPETITIVE_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 2,
+    tableLength: "Short game",
+    objective: "Recover all relic pieces",
   },
   {
     key: SETUP_SCENARIO_MINE_LIBERATION,
@@ -545,7 +569,7 @@ export function createGameConfigForSetup(
   playerCount: number,
   selectedHeroes: readonly (HeroId | null)[],
   launchConfig: SetupScenarioLaunchConfig,
-  enabledExpansions: readonly ExpansionId[] = [],
+  selectedExpansions: readonly ExpansionId[] = [],
   dayNightSequence?: DayNightSequenceConfig,
   balancedDevelopment = false,
   justFameVariant = false,
@@ -556,6 +580,7 @@ export function createGameConfigForSetup(
   pursuitVariant = false,
   controlOverOffers = false
 ): GameConfig | null {
+  const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
   }
@@ -699,7 +724,7 @@ export function SetupScreen({
   const [competitiveGlades, setCompetitiveGlades] = useState(false);
   const [epicDruidNights, setEpicDruidNights] = useState(false);
   const [justFameVariant, setJustFameVariant] = useState(false);
-  const [randomCities, setRandomCities] = useState(false);
+  const [randomCitiesRequested, setRandomCities] = useState(false);
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
@@ -708,28 +733,7 @@ export function SetupScreen({
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
-  const effectiveExpansions = useMemo(
-    () => (isOnlineCreate ? [] : enabledExpansions),
-    [isOnlineCreate, enabledExpansions]
-  );
-  const availableHeroes = useMemo(
-    () => getAvailableHeroes(effectiveExpansions),
-    [effectiveExpansions]
-  );
-
   const scenario = getSetupScenario(selectedScenarioKey);
-  const requiredSeatCount = isOnlineCreate ? 1 : playerCount;
-  const stepOrder = isOnlineCreate ? CREATE_ONLINE_STEPS : undefined;
-  const stepIndex = STEP_ORDER.indexOf(step);
-
-  const allSelected = useMemo(
-    () =>
-      selectedHeroes.length === requiredSeatCount &&
-      selectedHeroes.every((h) => h !== null),
-    [selectedHeroes, requiredSeatCount]
-  );
-  /** A party that has since gained an empty seat cannot jump ahead to March. */
-  const reachableStep = allSelected ? maxStep : Math.min(maxStep, 1);
   const supportsRevealedMap = Boolean(scenario.launchVariantsRevealed);
   const supportsCompetitiveGlades = Boolean(scenario.launchVariantsCompetitive);
   const supportsEpicDruidNights = Boolean(
@@ -742,6 +746,24 @@ export function SetupScreen({
     supportsCompetitiveGlades && competitiveGlades,
     supportsEpicDruidNights && epicDruidNights
   );
+  const scenarioId = launchConfig?.scenarioId;
+  const supportsRandomCities = selectedScenarioKey !== SCENARIO_LOST_RELIC_COMPETITIVE;
+  const randomCities = supportsRandomCities && randomCitiesRequested;
+  const effectiveExpansions = getScenarioExpansions(scenarioId, isOnlineCreate ? [] : enabledExpansions);
+  const availableHeroes = getAvailableHeroes(effectiveExpansions);
+
+  const requiredSeatCount = isOnlineCreate ? 1 : playerCount;
+  const stepOrder = isOnlineCreate ? CREATE_ONLINE_STEPS : undefined;
+  const stepIndex = STEP_ORDER.indexOf(step);
+
+  const allSelected = useMemo(
+    () =>
+      selectedHeroes.length === requiredSeatCount &&
+      selectedHeroes.every((h) => h !== null),
+    [selectedHeroes, requiredSeatCount]
+  );
+  /** A party that has since gained an empty seat cannot jump ahead to March. */
+  const reachableStep = allSelected ? maxStep : Math.min(maxStep, 1);
   const isLaunchable = Boolean(launchConfig);
   const allowsDayNightSequence = Boolean(launchConfig && supportsDayNightSequence(launchConfig));
   const effectiveDayNightSequence = allowsDayNightSequence
@@ -755,7 +777,7 @@ export function SetupScreen({
   const effectiveControlOverOffers = supportsControlOverOffers && controlOverOffers;
   const effectiveJustFame =
     !isOnlineCreate &&
-    enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA) &&
+    effectiveExpansions.includes(EXPANSION_SHADES_OF_TEZLA) &&
     justFameVariant;
   const cityLevelInfo = getSetupScenarioCityLevelInfo(scenario, playerCount);
   const effectiveCityLevel = cityLevelInfo ? cityLevelOverride : undefined;
@@ -768,13 +790,16 @@ export function SetupScreen({
   );
 
   const resizeSeats = useCallback(
-    (count: number) => {
+    (count: number, expansions = effectiveExpansions) => {
       const targetLength = isOnlineCreate ? 1 : count;
       setSelectedHeroes((prev) =>
-        Array.from({ length: targetLength }, (_, index) => prev[index] ?? null)
+        Array.from({ length: targetLength }, (_, index) => {
+          const hero = prev[index];
+          return hero && isHeroAvailable(hero, expansions) ? hero : null;
+        })
       );
     },
-    [isOnlineCreate]
+    [isOnlineCreate, effectiveExpansions]
   );
 
   const handleScenarioChange = useCallback(
@@ -784,7 +809,9 @@ export function SetupScreen({
       const nextLaunch = getLaunchConfig(next, nextCount);
       setSelectedScenarioKey(key);
       setPlayerCount(nextCount);
-      resizeSeats(nextCount);
+      const nextExpansions = getScenarioExpansions(nextLaunch?.scenarioId, isOnlineCreate ? [] : enabledExpansions);
+      resizeSeats(nextCount, nextExpansions);
+      if (!nextExpansions.includes(EXPANSION_SHADES_OF_TEZLA)) setJustFameVariant(false);
       if (!nextLaunch || !supportsBalancedDevelopment(nextLaunch.scenarioId)) {
         setBalancedDevelopment(false);
       }
@@ -799,7 +826,7 @@ export function SetupScreen({
       }
       setCityLevelOverride(undefined);
     },
-    [playerCount, resizeSeats]
+    [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
   );
 
   const handleToggleBalancedDevelopment = useCallback(() => {
@@ -941,22 +968,14 @@ export function SetupScreen({
         nextSet.add(expansionId);
       }
       const nextExpansions = ALL_EXPANSIONS.filter((exp) => nextSet.has(exp));
-      const nextAvailable = getAvailableHeroes(nextExpansions);
-      const hasDisallowed = selectedHeroes.some(
-        (hero) => hero !== null && !nextAvailable.includes(hero)
-      );
+      const effective = getScenarioExpansions(scenarioId, nextExpansions);
       setEnabledExpansions(nextExpansions);
-      if (!nextSet.has(EXPANSION_SHADES_OF_TEZLA)) {
+      if (!effective.includes(EXPANSION_SHADES_OF_TEZLA)) {
         setJustFameVariant(false);
       }
-      if (hasDisallowed) {
-        const nextSeats = selectedHeroes.map((hero) =>
-          hero && !nextAvailable.includes(hero) ? null : hero
-        );
-        setSelectedHeroes(nextSeats);
-      }
+      resizeSeats(playerCount, effective);
     },
-    [enabledExpansions, selectedHeroes]
+    [enabledExpansions, scenarioId, playerCount, resizeSeats]
   );
 
   const handleDayNightSequenceChange = useCallback((next: DayNightSequenceConfig) => {
@@ -1025,7 +1044,8 @@ export function SetupScreen({
           mapTiles={mapTiles}
           isLaunchable={isLaunchable}
           nextLabel={isOnlineCreate ? "Choose your hero" : undefined}
-          enabledExpansions={!isOnlineCreate ? enabledExpansions : undefined}
+          enabledExpansions={!isOnlineCreate ? effectiveExpansions : undefined}
+          requiredExpansions={getScenarioExpansions(scenarioId)}
           onToggleExpansion={!isOnlineCreate ? toggleExpansion : undefined}
           dayNightSequence={allowsDayNightSequence ? dayNightSequence : undefined}
           savedCustomPattern={savedCustomPattern}
@@ -1048,7 +1068,7 @@ export function SetupScreen({
           }
           justFameVariant={!isOnlineCreate ? justFameVariant : undefined}
           onToggleJustFameVariant={!isOnlineCreate ? handleToggleJustFameVariant : undefined}
-          randomCities={randomCities}
+          randomCities={supportsRandomCities ? randomCities : undefined}
           onToggleRandomCities={handleToggleRandomCities}
           randomTileOrientation={randomTileOrientation}
           onToggleRandomTileOrientation={handleToggleRandomTileOrientation}
@@ -1090,7 +1110,7 @@ export function SetupScreen({
           scenario={scenario}
           seats={selectedHeroes}
           mapTiles={mapTiles}
-          enabledExpansions={enabledExpansions}
+          enabledExpansions={effectiveExpansions}
           dayNightSequence={effectiveDayNightSequence}
           balancedDevelopment={effectiveBalanced}
           justFameVariant={effectiveJustFame}

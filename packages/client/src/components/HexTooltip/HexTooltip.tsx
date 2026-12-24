@@ -29,7 +29,7 @@ import "./HexTooltip.css";
  * Count how many animated lines the site tooltip will have.
  * Used to chain enemy tooltip animation after site content.
  */
-function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): number {
+function countSiteLines(site: ClientSite, hex: ClientHexState): number {
   // Header + divider = 2 lines always
   let count = 2;
 
@@ -37,9 +37,15 @@ function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): num
   // fight, reward, interaction each add 1 if present
   // special rules add 1 each
   const type = site.siteType;
-  if (site.requiresLiberation && !site.isConquered) {
-    const info = getSiteTooltipInfo({ siteType: type, requiresLiberation: true, isConquered: false });
-    return count + 2 + (info?.special?.length ?? 0); // guards, reward and locked rules
+  if (site.isDestroyed || (site.requiresLiberation && !site.isConquered)) {
+    const info = getSiteTooltipInfo({
+      siteType: type,
+      requiresLiberation: site.requiresLiberation,
+      isConquered: site.isConquered,
+      isDestroyed: site.isDestroyed,
+      hasUnrevealedEnemies: hex.enemies.some((enemy) => !enemy.isRevealed),
+    });
+    return count + [info?.fight, info?.reward].filter(Boolean).length + (info?.special?.length ?? 0);
   }
 
   // Adventure sites typically have: fight + reward + special rules
@@ -71,7 +77,7 @@ function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): num
     count += 1; // fallback
   }
 
-  if (type === "city" && shieldTokens && shieldTokens.length > 0) {
+  if (type === "city" && hex.shieldTokens.length > 0) {
     count += 1;
   }
 
@@ -144,7 +150,7 @@ export function HexTooltip({
   // Calculate starting index for enemy content (after wall badge and site lines)
   const wallLineOffset = isSeparatedByWall ? 1 : 0;
   const enemyStartIndex =
-    wallLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex.shieldTokens) : 0);
+    wallLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex) : 0);
 
   // Position tooltip directly adjacent to the right edge of the hex
   // Use actual hex radius (accounts for zoom) + tiny gap
@@ -209,7 +215,7 @@ export function HexTooltip({
               enemyStartIndex + (hasEnemies ? hex.enemies.length + 2 : 0)
             )}
           >
-            Space for actions &bull; Right-click for details
+            {!hex.site?.isDestroyed && "Space for actions • "}Right-click for details
           </div>
         )}
       </div>

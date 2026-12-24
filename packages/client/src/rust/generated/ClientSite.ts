@@ -11,7 +11,7 @@ export type ClientSite = { siteType: SiteType, owner: PlayerId | null, isConquer
 /**
  * True for Secret Dungeon Entrances / Secret Tombs spawned adjacent to Villages/Monasteries.
  */
-isSecret?: boolean, cityColor: BasicManaColor | null, 
+isSecret?: boolean, cityColor: BasicManaColor | null, isDestroyed?: boolean, 
 /**
  * Effective city level (reveal-order or scenario default). Only set for cities.
  */
