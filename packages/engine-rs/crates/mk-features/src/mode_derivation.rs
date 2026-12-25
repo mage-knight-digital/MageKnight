@@ -98,8 +98,8 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
         return MODE_PVP_DEFENDER_ATTENDANCE;
     }
 
-    // Combat mode
-    if state.combat.is_some() {
+    // Combat mode (PvE or PvP Ranged/Siege/Melee)
+    if mk_engine::pvp::is_in_any_combat(state) {
         return "combat";
     }
 
@@ -424,6 +424,9 @@ mod tests {
             defender_attendance: None,
             consecutive_passes: 0,
             pre_attendance_plunder_checked: false,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: Vec::new(),
         }));
         cases.push((pvp_att, MODE_PVP_DEFENDER_ATTENDANCE));
         // Every active pending branch

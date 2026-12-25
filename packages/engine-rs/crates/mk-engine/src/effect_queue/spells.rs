@@ -64,7 +64,7 @@ pub(super) fn mana_bolt_payable_colors(
     state: &GameState,
     is_payable: impl Fn(ManaColor) -> bool,
 ) -> impl Iterator<Item = BasicManaColor> {
-    let in_combat = state.combat.is_some();
+    let in_combat = crate::pvp::is_in_any_combat(state);
     ALL_BASIC_MANA_COLORS
         .into_iter()
         .filter(move |&color| in_combat && is_payable(ManaColor::from(color)))
@@ -209,7 +209,7 @@ pub(super) fn apply_discard_for_crystal(
 
 /// Sacrifice (Offering powered): choose crystal pair combo → convert to tokens + attack per pair.
 pub(super) fn apply_sacrifice(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    if state.combat.is_none() {
+    if !crate::pvp::is_in_any_combat(state) {
         // Sacrifice produces attacks — only in combat
         return ResolveResult::Skipped;
     }

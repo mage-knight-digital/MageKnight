@@ -440,7 +440,47 @@ fn extract_combat(
 ) -> ([f32; 10], Vec<u16>, Vec<Vec<f32>>) {
     let combat = match &state.combat {
         Some(c) => c,
-        None => return ([0.0; 10], vec![], vec![]),
+        None => {
+            if let Some(pvp) = state.pvp_combat.as_deref() {
+                if let Some(phase) = mk_engine::pvp::pvp_phase_as_combat_phase(pvp) {
+                    let phase_one_hot = match phase {
+                        CombatPhase::RangedSiege => [1.0, 0.0, 0.0, 0.0],
+                        CombatPhase::Block => [0.0, 1.0, 0.0, 0.0],
+                        CombatPhase::AssignDamage => [0.0, 0.0, 1.0, 0.0],
+                        CombatPhase::Attack => [0.0, 0.0, 0.0, 1.0],
+                    };
+                    let total_attack = pvp
+                        .pending_attack
+                        .as_ref()
+                        .map_or(0.0, |pa| pa.remaining_damage as f32);
+                    let is_fortified = if pvp.is_at_fortified_site
+                        && pvp.aggressor_id == player.id
+                        && pvp.phase == mk_types::enums::PvpCombatPhase::RangedSiege
+                    {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    return (
+                        [
+                            1.0,
+                            phase_one_hot[0],
+                            phase_one_hot[1],
+                            phase_one_hot[2],
+                            phase_one_hot[3],
+                            0.0,
+                            0.0,
+                            scale(total_attack, 20.0),
+                            is_fortified,
+                            0.0,
+                        ],
+                        vec![],
+                        vec![],
+                    );
+                }
+            }
+            return ([0.0; 10], vec![], vec![]);
+        }
     };
 
     let phase_one_hot = match combat.phase {
@@ -1348,5 +1388,101 @@ mod tests {
         assert!(n >= 2);
         assert_eq!(features.map_enemy_scalars[n - 2][10], 0.0);
         assert_eq!(features.map_enemy_scalars[n - 1][10], 1.0);
+    }
+
+    #[test]
+    fn encode_pvp_combat_mode_source_and_scalars() {
+        let mut state = mk_engine::setup::create_multiplayer_game(
+            7,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::full_conquest_2p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+        );
+        mk_engine::setup::place_initial_tiles(&mut state);
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
+        state.pvp_combat = Some(Box::new(mk_types::state::PvpCombatState {
+            aggressor_id: state.players[0].id.clone(),
+            aggressor_idx: 0,
+            defender_id: state.players[1].id.clone(),
+            defender_idx: 1,
+            combat_hex_coord: mk_types::hex::HexCoord::new(1, 0),
+            aggressor_origin: Some(mk_types::hex::HexCoord::new(0, 0)),
+            is_at_fortified_site: true,
+            phase: mk_types::enums::PvpCombatPhase::RangedSiege,
+            sub_phase: mk_types::enums::PvpSubPhase::Block,
+            current_attacker_id: Some(state.players[1].id.clone()),
+            defender_attendance: Some(mk_types::enums::PvpDefenderAttendance::Partial),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: Some(mk_types::state::PvpPendingAttack {
+                elements: mk_types::state::ElementalValues {
+                    fire: 4,
+                    ..Default::default()
+                },
+                total_attack: 4,
+                remaining_damage: 4,
+                block_applied: 0,
+                is_melee: false,
+                attacking_unit_ids: vec![],
+            }),
+            swiftness_removed: false,
+            current_attack_unit_ids: vec![],
+        }));
+
+        assert_eq!(crate::mode_derivation::derive_mode_str(&state, 0), "combat");
+        assert_eq!(
+            crate::source_derivation::derive_source_str(
+                &mk_types::legal_action::LegalAction::PlayCardBasic {
+                    hand_index: 0,
+                    card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MARCH),
+                },
+                &state,
+                0,
+            ),
+            "combat.play_card.basic"
+        );
+        let (combat_scalars, enemy_ids, _) = extract_combat(&state, &state.players[0]);
+        assert_eq!(combat_scalars[0], 1.0, "in_combat");
+        assert_eq!(combat_scalars[2], 1.0, "Block phase one-hot");
+        assert!((combat_scalars[7] - scale(4.0, 20.0)).abs() < 1e-6);
+        assert_eq!(combat_scalars[8], 1.0, "is_fortified for aggressor in RangedSiege");
+        let (defender_scalars, _, _) = extract_combat(&state, &state.players[1]);
+        assert_eq!(defender_scalars[8], 0.0, "is_fortified must be 0.0 for defender");
+        assert!(enemy_ids.is_empty());
+
+        let features = encode_state(&state, 0);
+        assert_eq!(
+            crate::vocab::MODE_VOCAB.decode(features.mode_id),
+            Some("combat")
+        );
+        assert!(features.combat_enemy_ids.is_empty());
+
+        state.pvp_combat.as_mut().unwrap().phase = mk_types::enums::PvpCombatPhase::Melee;
+        state.pvp_combat.as_mut().unwrap().sub_phase = mk_types::enums::PvpSubPhase::Attack;
+        let (melee_scalars, _, _) = extract_combat(&state, &state.players[0]);
+        assert_eq!(melee_scalars[0], 1.0, "in_combat");
+        assert_eq!(melee_scalars[4], 1.0, "Attack phase one-hot");
+        assert_eq!(melee_scalars[8], 0.0, "is_fortified must be 0.0 in Melee");
+
+        // Verify partial-block AssignDamage encodes remaining_damage (not total_attack).
+        let pvp = state.pvp_combat.as_mut().unwrap();
+        pvp.sub_phase = mk_types::enums::PvpSubPhase::AssignDamage;
+        pvp.pending_attack = Some(mk_types::state::PvpPendingAttack {
+            elements: mk_types::state::ElementalValues {
+                fire: 4,
+                ..Default::default()
+            },
+            total_attack: 4,
+            remaining_damage: 2,
+            block_applied: 2,
+            is_melee: true,
+            attacking_unit_ids: vec![],
+        });
+        let assign_features = encode_state(&state, 0);
+        assert!(
+            (assign_features.scalars[42] - scale(2.0, 20.0)).abs() < 1e-6,
+            "scalars[42] must encode remaining_damage=2, got {}",
+            assign_features.scalars[42]
+        );
     }
 }

@@ -11,11 +11,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::{
-    BasicManaColor, CombatPhase, CombatType, Faction, Hero, ManaColor, PvpDefenderAttendance,
-    SidewaysAs, SiteType, TileId, TimeOfDay,
+    BasicManaColor, CombatPhase, CombatType, Faction, Hero, ManaColor, PvpCombatPhase,
+    PvpDefenderAttendance, PvpSubPhase, SidewaysAs, SiteType, TileId, TimeOfDay,
 };
 use crate::hex::HexCoord;
 use crate::ids::{CardId, EnemyId, FactionTokenId, PlayerId, SkillId, TacticId, UnitId};
+use crate::state::ElementalValues;
 
 /// A game event emitted by the engine.
 ///
@@ -396,6 +397,40 @@ pub enum GameEvent {
     PvpAttendanceChosen {
         player_id: PlayerId,
         attendance: PvpDefenderAttendance,
+    },
+
+    /// A PvP attacker committed an attack.
+    PvpAttackDeclared {
+        attacker_id: PlayerId,
+        blocker_id: PlayerId,
+        phase: PvpCombatPhase,
+        total_attack: u32,
+        attack_elements: ElementalValues,
+    },
+
+    /// A PvP attacker passed on attacking.
+    PvpAttackPassed {
+        player_id: PlayerId,
+        phase: PvpCombatPhase,
+        consecutive_passes: u8,
+    },
+
+    /// A PvP blocker finished blocking a committed attack.
+    PvpBlockResolved {
+        blocker_id: PlayerId,
+        attacker_id: PlayerId,
+        phase: PvpCombatPhase,
+        effective_block: u32,
+        damage_reduction: u32,
+        remaining_damage: u32,
+        swiftness_removed: bool,
+    },
+
+    /// PvP combat transitioned to a new phase, sub-phase, or active participant.
+    PvpPhaseChanged {
+        phase: PvpCombatPhase,
+        sub_phase: PvpSubPhase,
+        active_player_id: PlayerId,
     },
 
     /// The game has ended.

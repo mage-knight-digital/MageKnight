@@ -137,27 +137,64 @@ pub fn enumerate_legal_actions_with_undo(
 
     // Active PvP combat gates normal turn and out-of-turn actions.
     if let Some(ref pvp) = state.pvp_combat {
-        if pvp.phase == PvpCombatPhase::DefenderAttendance && player_idx == pvp.defender_idx {
-            let defender = &state.players[player_idx];
-            if let Some(ref active) = defender.pending.active {
-                let empty_undo = UndoStack::new();
-                enumerate_pending(active, state, player_idx, &empty_undo, &mut actions);
-            } else {
-                returnable_skills::enumerate_returnable_skills(state, player_idx, &mut actions);
-                skills::enumerate_motivation_skills(state, player_idx, &mut actions);
-                if turn_options::can_initiate_mana_search(state, player_idx) {
-                    actions.push(LegalAction::InitiateManaSearch);
+        match pvp.phase {
+            PvpCombatPhase::DefenderAttendance => {
+                if player_idx == pvp.defender_idx {
+                    let defender = &state.players[player_idx];
+                    if let Some(ref active) = defender.pending.active {
+                        let empty_undo = UndoStack::new();
+                        enumerate_pending(active, state, player_idx, &empty_undo, &mut actions);
+                    } else {
+                        returnable_skills::enumerate_returnable_skills(
+                            state,
+                            player_idx,
+                            &mut actions,
+                        );
+                        skills::enumerate_motivation_skills(state, player_idx, &mut actions);
+                        if turn_options::can_initiate_mana_search(state, player_idx) {
+                            actions.push(LegalAction::InitiateManaSearch);
+                        }
+                    }
+                    if pvp.defender_attendance.is_none() {
+                        if crate::pvp::defender_can_fully_attend(defender) {
+                            actions.push(LegalAction::ChoosePvpAttendance {
+                                attendance: PvpDefenderAttendance::Full,
+                            });
+                        }
+                        actions.push(LegalAction::ChoosePvpAttendance {
+                            attendance: PvpDefenderAttendance::Partial,
+                        });
+                    }
                 }
             }
-            if pvp.defender_attendance.is_none() {
-                if crate::pvp::defender_can_fully_attend(defender) {
-                    actions.push(LegalAction::ChoosePvpAttendance {
-                        attendance: PvpDefenderAttendance::Full,
-                    });
+            PvpCombatPhase::RangedSiege | PvpCombatPhase::Melee => {
+                if crate::pvp::is_pvp_active_player(state, player_idx)
+                    && matches!(pvp.sub_phase, PvpSubPhase::Attack | PvpSubPhase::Block)
+                {
+                    let combat_phase = crate::pvp::pvp_phase_as_combat_phase(pvp)
+                        .expect("RangedSiege/Melee Attack/Block maps to CombatPhase");
+                    enumerate_combat_cards(state, player_idx, combat_phase, &mut actions);
+                    enumerate_unit_activations(state, player_idx, &mut actions);
+                    enumerate_skill_activations(state, player_idx, &mut actions);
+                    enumerate_returnable_skills(state, player_idx, &mut actions);
+                    if pvp.sub_phase == PvpSubPhase::Block {
+                        enumerate_block_boost(state, player_idx, &mut actions);
+                    }
+                    enumerate_conversion_actions(state, player_idx, &mut actions);
+                    if can_activate_tactic_in_combat(state, player_idx) {
+                        actions.push(LegalAction::ActivateTactic);
+                    }
+                    if pvp.sub_phase == PvpSubPhase::Attack
+                        && crate::pvp::pvp_eligible_attack_elements(state, pvp, player_idx).total()
+                            > 0
+                    {
+                        actions.push(LegalAction::ResolveAttack);
+                    }
+                    actions.push(LegalAction::EndCombatPhase);
+                    if is_active_player(state, player_idx) && undo.can_undo() {
+                        actions.push(LegalAction::Undo);
+                    }
                 }
-                actions.push(LegalAction::ChoosePvpAttendance {
-                    attendance: PvpDefenderAttendance::Partial,
-                });
             }
         }
         return LegalActionSet {
@@ -512,9 +549,17 @@ pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx
         return false;
     }
     if let Some(ref pvp) = state.pvp_combat {
-        return pvp.phase == PvpCombatPhase::DefenderAttendance
-            && player_idx == pvp.defender_idx
-            && state.players[player_idx].pending.active.is_none();
+        return match pvp.phase {
+            PvpCombatPhase::DefenderAttendance => {
+                player_idx == pvp.defender_idx
+                    && state.players[player_idx].pending.active.is_none()
+            }
+            PvpCombatPhase::RangedSiege | PvpCombatPhase::Melee => {
+                pvp.sub_phase != PvpSubPhase::AssignDamage
+                    && crate::pvp::is_pvp_active_player(state, player_idx)
+                    && state.players[player_idx].pending.active.is_none()
+            }
+        };
     }
     if !is_active_player(state, player_idx) {
         return true;

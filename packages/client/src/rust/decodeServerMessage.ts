@@ -193,6 +193,30 @@ export function isCombatCooperativeFields(value: Record<string, unknown>): boole
   return true;
 }
 
+function isElementalValues(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    isCounter(value["physical"]) &&
+    isCounter(value["fire"]) &&
+    isCounter(value["ice"]) &&
+    isCounter(value["coldFire"])
+  );
+}
+
+function isPvpPendingAttack(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { elements, totalAttack, remainingDamage, blockApplied, isMelee, attackingUnitIds } = value;
+  return (
+    isElementalValues(elements) &&
+    isCounter(totalAttack) &&
+    isCounter(remainingDamage) &&
+    isCounter(blockApplied) &&
+    typeof isMelee === "boolean" &&
+    (attackingUnitIds === undefined ||
+      (Array.isArray(attackingUnitIds) && attackingUnitIds.every(isId)))
+  );
+}
+
 export function isClientPvpCombatState(value: unknown): boolean {
   if (!isRecord(value)) return false;
   const {
@@ -204,6 +228,9 @@ export function isClientPvpCombatState(value: unknown): boolean {
     subPhase,
     currentAttackerId,
     defenderAttendance,
+    pendingAttack,
+    swiftnessRemoved,
+    consecutivePasses,
   } = value;
   const validPhase =
     phase === "defender_attendance" || phase === "ranged_siege" || phase === "melee";
@@ -219,7 +246,10 @@ export function isClientPvpCombatState(value: unknown): boolean {
     (currentAttackerId === undefined || isId(currentAttackerId)) &&
     (defenderAttendance === undefined ||
       defenderAttendance === PVP_ATTENDANCE_FULL ||
-      defenderAttendance === PVP_ATTENDANCE_PARTIAL)
+      defenderAttendance === PVP_ATTENDANCE_PARTIAL) &&
+    (pendingAttack === undefined || isPvpPendingAttack(pendingAttack)) &&
+    (swiftnessRemoved === undefined || typeof swiftnessRemoved === "boolean") &&
+    (consecutivePasses === undefined || isCounter(consecutivePasses))
   );
 }
 

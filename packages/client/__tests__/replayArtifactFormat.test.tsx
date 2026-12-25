@@ -1136,4 +1136,79 @@ describe("replay artifact boundary validation and format fixtures", () => {
       expect(bad.message).toContain("cooperativeAssault");
     }
   });
+
+  it("validates KNOWN_EVENT_STRING_FIELDS for PvP combat events in ReplayProvider", () => {
+    const baseState = createMinimalState({
+      turnOrder: ["player_0", "player_1"],
+      players: [
+        createMinimalPlayer({ id: "player_0" }),
+        createMinimalPlayer({ id: "player_1" }),
+      ],
+    });
+    const wrapEvents = (events: unknown[]) =>
+      validateReplayArtifact({
+        artifact_version: REPLAY_ARTIFACT_VERSION,
+        run: { seed: 1, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: { events, state: baseState },
+          },
+        ],
+      });
+
+    const validEvents = [
+      {
+        type: "pvpAttackDeclared",
+        attacker_id: "player_0",
+        blocker_id: "player_1",
+        phase: "rangedSiege",
+      },
+      { type: "pvpAttackPassed", player_id: "player_1", phase: "rangedSiege" },
+      {
+        type: "pvpBlockResolved",
+        blocker_id: "player_1",
+        attacker_id: "player_0",
+        phase: "melee",
+      },
+      {
+        type: "pvpPhaseChanged",
+        phase: "melee",
+        sub_phase: "attack",
+        active_player_id: "player_0",
+      },
+    ];
+    expect(wrapEvents(validEvents).ok).toBe(true);
+
+    const invalidCases: Array<{ label: string; event: Record<string, unknown> }> = [
+      {
+        label: "pvpAttackDeclared non-string attacker_id",
+        event: { ...validEvents[0], attacker_id: 123 },
+      },
+      {
+        label: "pvpAttackPassed non-string phase",
+        event: { ...validEvents[1], phase: 99 },
+      },
+      {
+        label: "pvpBlockResolved non-string blocker_id",
+        event: { ...validEvents[2], blocker_id: 42 },
+      },
+      {
+        label: "pvpPhaseChanged non-string sub_phase",
+        event: { ...validEvents[3], sub_phase: 7 },
+      },
+      {
+        label: "pvpPhaseChanged non-string camelCase subPhase",
+        event: { ...validEvents[3], subPhase: 7 },
+      },
+    ];
+    for (const { label, event } of invalidCases) {
+      const result = wrapEvents([event]);
+      expect(result.ok, label).toBe(false);
+      if (!result.ok) {
+        expect(result.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+      }
+    }
+  });
 });

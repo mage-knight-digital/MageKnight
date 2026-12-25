@@ -20,10 +20,8 @@ pub(super) fn enumerate_pending(
             // Category 7: ResolveChoice by index.
             let player = &state.players[player_idx];
             let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
-            let combat_ctx = state
-                .combat
-                .as_ref()
-                .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
+            let combat_ctx = crate::pvp::combat_phase_for_state(state)
+                .map(|phase| CombatPlayabilityContext::from_state(state, player_idx, phase));
             let pre_filter_len = actions.len();
 
             let skip_domination = matches!(
@@ -118,9 +116,15 @@ pub(super) fn enumerate_pending(
             }
         }
         ActivePending::UnitAbilityChoice { options, .. } => {
-            let combat_phase = state.combat.as_ref().map(|c| c.phase);
+            let combat_phase = crate::pvp::combat_phase_for_state(state);
+            let allow_pvp_ranged_siege_melee =
+                crate::pvp::pvp_ranged_siege_allows_melee_unit_attack(state, player_idx);
             for (i, option) in options.iter().enumerate() {
-                if super::units::unit_ability_choice_option_allowed(option, combat_phase) {
+                if super::units::unit_ability_choice_option_allowed(
+                    option,
+                    combat_phase,
+                    allow_pvp_ranged_siege_melee,
+                ) {
                     actions.push(LegalAction::ResolveChoice { choice_index: i });
                 }
             }

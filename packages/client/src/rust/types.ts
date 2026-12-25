@@ -47,6 +47,7 @@ export type {
   ClientPlayerUnit,
   ClientPursuingEnemy,
   ClientPvpCombatState,
+  PvpPendingAttack,
   ClientRuinsToken,
   ClientSite,
   ClientTilePlacement,

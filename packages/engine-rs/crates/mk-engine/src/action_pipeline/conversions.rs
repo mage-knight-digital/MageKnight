@@ -31,17 +31,47 @@ pub(super) fn apply_convert_move_to_attack(
         ApplyError::InternalError("ConvertMoveToAttack: no matching modifier for amount".into())
     })?;
 
+    if attack_type == mk_types::modifier::CombatValueType::Ranged
+        && crate::pvp::is_pvp_ranged_blocked(state, player_idx)
+    {
+        return Err(ApplyError::InternalError(
+            "ConvertMoveToAttack: ranged attacks blocked by PvP fortification".into(),
+        ));
+    }
+
     let attack_points = move_points / cost_per_point;
-    let player = &mut state.players[player_idx];
-    player.move_points -= move_points;
+    let in_pvp = state.pvp_combat.is_some();
+    state.players[player_idx].move_points -= move_points;
     match attack_type {
         mk_types::modifier::CombatValueType::Attack => {
-            player.combat_accumulator.attack.normal += attack_points;
-            player.combat_accumulator.attack.normal_elements.physical += attack_points;
+            if in_pvp {
+                crate::combat::apply_attack_with_modifiers(
+                    state,
+                    player_idx,
+                    attack_points,
+                    CombatType::Melee,
+                    Element::Physical,
+                );
+            } else {
+                let player = &mut state.players[player_idx];
+                player.combat_accumulator.attack.normal += attack_points;
+                player.combat_accumulator.attack.normal_elements.physical += attack_points;
+            }
         }
         mk_types::modifier::CombatValueType::Ranged => {
-            player.combat_accumulator.attack.ranged += attack_points;
-            player.combat_accumulator.attack.ranged_elements.physical += attack_points;
+            if in_pvp {
+                crate::combat::apply_attack_with_modifiers(
+                    state,
+                    player_idx,
+                    attack_points,
+                    CombatType::Ranged,
+                    Element::Physical,
+                );
+            } else {
+                let player = &mut state.players[player_idx];
+                player.combat_accumulator.attack.ranged += attack_points;
+                player.combat_accumulator.attack.ranged_elements.physical += attack_points;
+            }
         }
         _ => {
             return Err(ApplyError::InternalError(format!(

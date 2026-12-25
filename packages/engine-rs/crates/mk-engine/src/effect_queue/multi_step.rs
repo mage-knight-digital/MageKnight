@@ -62,7 +62,7 @@ pub(super) fn apply_discard_for_attack(
     player_idx: usize,
     attacks_by_color: &[(BasicManaColor, CardEffect)],
 ) -> ResolveResult {
-    if state.combat.is_none() {
+    if !crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
     }
 
@@ -109,7 +109,7 @@ pub(super) fn pure_magic_payable_colors(
     state: &GameState,
     is_payable: impl Fn(ManaColor) -> bool,
 ) -> impl Iterator<Item = BasicManaColor> {
-    let in_combat = state.combat.is_some();
+    let in_combat = crate::pvp::is_in_any_combat(state);
     ALL_BASIC_MANA_COLORS.into_iter().filter(move |&color| {
         pure_magic_effect_for_color(color, 0, in_combat).is_some()
             && is_payable(ManaColor::from(color))
@@ -127,7 +127,7 @@ pub(super) fn apply_pure_magic(
     player_idx: usize,
     amount: u32,
 ) -> ResolveResult {
-    let in_combat = state.combat.is_some();
+    let in_combat = crate::pvp::is_in_any_combat(state);
     let (paid_colors, options): (Vec<ManaColor>, Vec<CardEffect>) =
         pure_magic_payable_colors(state, |color| {
             crate::mana::can_afford_mana_cost(state, player_idx, color)

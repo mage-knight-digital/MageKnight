@@ -292,6 +292,22 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
     ["defender_id", "defenderId"],
   ],
   pvpAttendanceChosen: [["player_id", "playerId"], ["attendance"]],
+  pvpAttackDeclared: [
+    ["attacker_id", "attackerId"],
+    ["blocker_id", "blockerId"],
+    ["phase"],
+  ],
+  pvpAttackPassed: [["player_id", "playerId"], ["phase"]],
+  pvpBlockResolved: [
+    ["blocker_id", "blockerId"],
+    ["attacker_id", "attackerId"],
+    ["phase"],
+  ],
+  pvpPhaseChanged: [
+    ["phase"],
+    ["sub_phase", "subPhase"],
+    ["active_player_id", "activePlayerId"],
+  ],
   combatPhaseChanged: [["phase"], ["summary"]],
   combatPhaseEnded: [["player_id", "playerId"], ["phase"], ["summary"]],
   blockDeclared: [["player_id", "playerId"], ["enemy_id", "enemyId"]],

@@ -541,6 +541,10 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::PlayerEliminated { .. } => "playerEliminated",
         GameEvent::PvpCombatStarted { .. } => "pvpCombatStarted",
         GameEvent::PvpAttendanceChosen { .. } => "pvpAttendanceChosen",
+        GameEvent::PvpAttackDeclared { .. } => "pvpAttackDeclared",
+        GameEvent::PvpAttackPassed { .. } => "pvpAttackPassed",
+        GameEvent::PvpBlockResolved { .. } => "pvpBlockResolved",
+        GameEvent::PvpPhaseChanged { .. } => "pvpPhaseChanged",
         GameEvent::GameEnded { .. } => "gameEnded",
     }
 }
@@ -861,6 +865,35 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             player_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
             attendance: mk_types::enums::PvpDefenderAttendance::Partial,
         },
+        GameEvent::PvpAttackDeclared {
+            attacker_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            blocker_id: player_id.clone(),
+            phase: mk_types::enums::PvpCombatPhase::RangedSiege,
+            total_attack: 4,
+            attack_elements: mk_types::state::ElementalValues {
+                fire: 4,
+                ..Default::default()
+            },
+        },
+        GameEvent::PvpAttackPassed {
+            player_id: player_id.clone(),
+            phase: mk_types::enums::PvpCombatPhase::RangedSiege,
+            consecutive_passes: 1,
+        },
+        GameEvent::PvpBlockResolved {
+            blocker_id: player_id.clone(),
+            attacker_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            phase: mk_types::enums::PvpCombatPhase::RangedSiege,
+            effective_block: 4,
+            damage_reduction: 2,
+            remaining_damage: 2,
+            swiftness_removed: false,
+        },
+        GameEvent::PvpPhaseChanged {
+            phase: mk_types::enums::PvpCombatPhase::Melee,
+            sub_phase: mk_types::enums::PvpSubPhase::Attack,
+            active_player_id: player_id.clone(),
+        },
         GameEvent::GameEnded {
             reason: SAMPLE_REASON.to_string(),
             winning_player_id: Some(player_id),
@@ -868,7 +901,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 47);
+    assert_eq!(unique_tags.len(), 51);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();

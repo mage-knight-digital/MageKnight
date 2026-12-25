@@ -37,6 +37,7 @@ pub enum CardPlayError {
     ManaSourceRequired,
     InvalidManaSource,
     NotInCombat,
+    SidewaysNotAllowed,
 }
 
 // =============================================================================
@@ -486,6 +487,9 @@ pub(crate) fn play_card_sideways_with_value(
     if hand_index >= player.hand.len() {
         return Err(CardPlayError::InvalidHandIndex);
     }
+    if !crate::pvp::is_pvp_sideways_allowed(state, sideways_as) {
+        return Err(CardPlayError::SidewaysNotAllowed);
+    }
 
     let card_id = player.hand[hand_index].clone();
 
@@ -596,7 +600,7 @@ where
 /// consumed.
 pub(crate) fn consume_attack_card_bonus(state: &mut GameState, player_idx: usize) -> u32 {
     let pid = state.players[player_idx].id.clone();
-    let combat_phase = state.combat.as_ref().map(|c| c.phase);
+    let combat_phase = crate::pvp::combat_phase_for_state(state);
     consume_first_player_bonus(state, &pid, |effect| {
         let ModifierEffect::AttackBlockCardBonus {
             attack_bonus,

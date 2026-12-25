@@ -16,7 +16,7 @@ use crate::hex::{HexCoord, HexEdge};
 use crate::ids::*;
 use crate::state::{
     AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, KeptEnemyToken,
-    MazeEntryState, VolkareMovementMode,
+    MazeEntryState, PvpPendingAttack, VolkareMovementMode,
 };
 
 // =============================================================================
@@ -724,6 +724,13 @@ pub struct ClientPvpCombatState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub defender_attendance: Option<PvpDefenderAttendance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pending_attack: Option<PvpPendingAttack>,
+    #[serde(default)]
+    pub swiftness_removed: bool,
+    #[serde(default)]
+    pub consecutive_passes: u8,
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ pub(super) fn apply_peaceful_moment_action(
 ) -> ResolveResult {
     // Influence is already granted by the preceding GainInfluence in the Compound.
     // In combat, healing is not allowed — skip so only the influence portion applies.
-    if state.combat.is_some() {
+    if crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
     }
 

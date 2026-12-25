@@ -150,35 +150,43 @@ pub fn calculate_effective_block(
     block_elements: &ElementalValues,
     attack_element: Element,
 ) -> u32 {
+    let mut attack_elements = ElementalValues::default();
+    crate::combat::add_to_elemental(&mut attack_elements, attack_element, 1);
+    calculate_effective_pvp_block(block_elements, &attack_elements)
+}
+
+/// Whether `block_element` is efficient against at least one non-zero element
+/// present in `attack_elements` (rulebook p. 11 multi-element PvP rule).
+pub fn is_block_efficient_against_elements(
+    block_element: Element,
+    attack_elements: &ElementalValues,
+) -> bool {
+    (attack_elements.physical > 0 && is_block_efficient(block_element, Element::Physical))
+        || (attack_elements.fire > 0 && is_block_efficient(block_element, Element::Fire))
+        || (attack_elements.ice > 0 && is_block_efficient(block_element, Element::Ice))
+        || (attack_elements.cold_fire > 0 && is_block_efficient(block_element, Element::ColdFire))
+}
+
+/// Calculate effective PvP block value against a multi-element attack:
+/// `efficient_total + floor(inefficient_total / 2)`.
+pub fn calculate_effective_pvp_block(
+    block_elements: &ElementalValues,
+    attack_elements: &ElementalValues,
+) -> u32 {
     let mut efficient = 0u32;
     let mut inefficient = 0u32;
 
-    // Physical block
-    if is_block_efficient(Element::Physical, attack_element) {
-        efficient += block_elements.physical;
-    } else {
-        inefficient += block_elements.physical;
-    }
-
-    // Fire block
-    if is_block_efficient(Element::Fire, attack_element) {
-        efficient += block_elements.fire;
-    } else {
-        inefficient += block_elements.fire;
-    }
-
-    // Ice block
-    if is_block_efficient(Element::Ice, attack_element) {
-        efficient += block_elements.ice;
-    } else {
-        inefficient += block_elements.ice;
-    }
-
-    // ColdFire block
-    if is_block_efficient(Element::ColdFire, attack_element) {
-        efficient += block_elements.cold_fire;
-    } else {
-        inefficient += block_elements.cold_fire;
+    for (element, value) in [
+        (Element::Physical, block_elements.physical),
+        (Element::Fire, block_elements.fire),
+        (Element::Ice, block_elements.ice),
+        (Element::ColdFire, block_elements.cold_fire),
+    ] {
+        if is_block_efficient_against_elements(element, attack_elements) {
+            efficient += value;
+        } else {
+            inefficient += value;
+        }
     }
 
     efficient + inefficient / 2

@@ -60,12 +60,14 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         | CardEffect::GainBlock { .. }
         | CardEffect::GainBlockElement { .. }
         | CardEffect::AttackWithDefeatBonus { .. }
-        | CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => state.combat.is_some(),
+        | CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
+            crate::pvp::is_in_any_combat(state)
+        }
         CardEffect::ScheduleEndTurn { .. } => true,
 
         // Need wounds in hand (or an allowed wounded unit); healing is not usable during combat (MK rules).
         CardEffect::GainHealing { .. } => {
-            state.combat.is_none()
+            !crate::pvp::is_in_any_combat(state)
                 && (player.hand.iter().any(|c| c.as_str() == CARD_WOUND)
                     || has_allowed_wounded_unit(state, player_idx))
         }
@@ -202,7 +204,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             )
             .is_empty()
         }
-        CardEffect::PowerOfCrystalsPowered => state.combat.is_none(),
+        CardEffect::PowerOfCrystalsPowered => !crate::pvp::is_in_any_combat(state),
         CardEffect::CrystalMasteryBasic => {
             !eligible_crystal_gain_colors(
                 &player.crystals,
@@ -224,7 +226,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             super::blood_of_ancients::is_basic_resolvable(state, player_idx)
         }
         CardEffect::BloodOfAncientsPowered => super::blood_of_ancients::is_powered_resolvable(state),
-        CardEffect::PeacefulMomentAction { .. } => state.combat.is_none(),
+        CardEffect::PeacefulMomentAction { .. } => !crate::pvp::is_in_any_combat(state),
         CardEffect::PeacefulMomentConvert { .. } => true,
 
         // === Spell effects (new) ===
@@ -280,7 +282,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::ActivateBannerProtection => true,
         CardEffect::FamePerEnemyDefeated { .. } => state.combat.is_some(),
         CardEffect::RollDieForWound { .. } => true,
-        CardEffect::ChooseBonusWithRisk { .. } => state.combat.is_some(),
+        CardEffect::ChooseBonusWithRisk { .. } => crate::pvp::is_in_any_combat(state),
         CardEffect::RollForCrystals { .. } => true,
         CardEffect::BookOfWisdom { .. } => super::book_of_wisdom::is_resolvable(state, player_idx),
         CardEffect::TomeOfAllSpells { mode } => {
@@ -312,7 +314,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             .is_empty()
         }
         CardEffect::DruidicStaffPowered => true, // Always has 6 choices
-        CardEffect::GainAttackBowResolved { .. } => state.combat.is_some(),
+        CardEffect::GainAttackBowResolved { .. } => crate::pvp::is_in_any_combat(state),
 
         // Unknown: default resolvable
         CardEffect::Other { .. } => true,
@@ -481,12 +483,10 @@ pub(crate) fn evaluate_condition(state: &GameState, player_idx: usize, condition
     match condition {
         EffectCondition::TimeOfDay { time } => state.time_of_day == *time,
 
-        EffectCondition::InCombat => state.combat.is_some(),
+        EffectCondition::InCombat => crate::pvp::is_in_any_combat(state),
 
-        EffectCondition::InPhase { phases } => state
-            .combat
-            .as_ref()
-            .is_some_and(|c| phases.contains(&c.phase)),
+        EffectCondition::InPhase { phases } => crate::pvp::combat_phase_for_state(state)
+            .is_some_and(|p| phases.contains(&p)),
 
         EffectCondition::OnTerrain { terrain } => player.position.as_ref().is_some_and(|pos| {
             state

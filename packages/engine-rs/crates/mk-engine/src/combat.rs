@@ -961,7 +961,7 @@ pub(crate) fn has_add_siege_to_attacks(state: &GameState, player_idx: usize) -> 
 /// Whether the current combat phase allows melee attack additions (Attack, or
 /// Ranged/Siege when `AddSiegeToAttacks` mirrors melee attacks to Siege).
 pub(crate) fn phase_allows_melee_attack(state: &GameState, player_idx: usize) -> bool {
-    match state.combat.as_ref().map(|c| c.phase) {
+    match crate::pvp::combat_phase_for_state(state) {
         Some(CombatPhase::Attack) => true,
         Some(CombatPhase::RangedSiege) => has_add_siege_to_attacks(state, player_idx),
         _ => false,
@@ -1041,26 +1041,34 @@ pub(crate) fn apply_attack_with_modifiers(
         }
     }
 
+    let in_pvp = state.pvp_combat.is_some();
     let acc = &mut state.players[player_idx].combat_accumulator.attack;
-    match combat_type {
-        CombatType::Melee => {
-            acc.normal += total_amount;
-            add_to_elemental(&mut acc.normal_elements, effective_element, total_amount);
+    if has_siege_add && in_pvp {
+        // In PvP, eligible pools sum ranged+siege (or normal+ranged+siege in Melee);
+        // route directly into siege so AddSiegeToAttacks never double-counts.
+        acc.siege += total_amount;
+        add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
+    } else {
+        match combat_type {
+            CombatType::Melee => {
+                acc.normal += total_amount;
+                add_to_elemental(&mut acc.normal_elements, effective_element, total_amount);
+            }
+            CombatType::Ranged => {
+                acc.ranged += total_amount;
+                add_to_elemental(&mut acc.ranged_elements, effective_element, total_amount);
+            }
+            CombatType::Siege => {
+                acc.siege += total_amount;
+                add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
+            }
         }
-        CombatType::Ranged => {
-            acc.ranged += total_amount;
-            add_to_elemental(&mut acc.ranged_elements, effective_element, total_amount);
-        }
-        CombatType::Siege => {
+
+        // AddSiegeToAttacks: mirror non-Siege attacks into the siege pool (PvE).
+        if has_siege_add && combat_type != CombatType::Siege {
             acc.siege += total_amount;
             add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
         }
-    }
-
-    // AddSiegeToAttacks: mirror non-Siege attacks into the siege pool.
-    if has_siege_add && combat_type != CombatType::Siege {
-        acc.siege += total_amount;
-        add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
     }
 
     effective_element

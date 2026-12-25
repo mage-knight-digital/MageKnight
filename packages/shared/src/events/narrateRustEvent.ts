@@ -516,6 +516,50 @@ export function narrateRustEvent(
       return msg(`${name} defends with ${label}`, EVENT_CATEGORY.COMBAT, pid);
     }
 
+    case "pvpAttackDeclared": {
+      const aggId = field(event, "attacker_id", "attackerId") as string | undefined;
+      const defId = field(event, "blocker_id", "blockerId") as string | undefined;
+      const aggName = aggId ? heroName(players, aggId) : "Attacker";
+      const defName = defId ? heroName(players, defId) : "Blocker";
+      const total = field(event, "total_attack", "totalAttack") as number | undefined;
+      const valueText = total != null ? ` for ${total}` : "";
+      return msg(`${aggName} declares attack against ${defName}${valueText}`, EVENT_CATEGORY.COMBAT, aggId);
+    }
+
+    case "pvpAttackPassed": {
+      const name = pid ? heroName(players, pid) : "Hero";
+      return msg(`${name} passes in PvP combat`, EVENT_CATEGORY.COMBAT, pid);
+    }
+
+    case "pvpBlockResolved": {
+      const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
+      const name = blockerId ? heroName(players, blockerId) : "Blocker";
+      const remaining = field(event, "remaining_damage", "remainingDamage") as number | undefined;
+      const summary =
+        remaining === 0
+          ? `${name} fully blocks the attack`
+          : remaining != null
+            ? `${name} blocks, leaving ${remaining} damage`
+            : `${name} finishes blocking`;
+      return msg(summary, EVENT_CATEGORY.COMBAT, blockerId);
+    }
+
+    case "pvpPhaseChanged": {
+      const phase = event["phase"] as string | undefined;
+      const subPhase = field(event, "sub_phase", "subPhase") as string | undefined;
+      const activeId = field(event, "active_player_id", "activePlayerId") as string | undefined;
+      const activeName = activeId ? heroName(players, activeId) : undefined;
+      const phaseLabel = phase === "melee" ? "Melee" : phase === "ranged_siege" ? "Ranged & Siege" : "PvP";
+      const subLabel =
+        subPhase === "block"
+          ? "Block"
+          : subPhase === "assign_damage"
+            ? "Assign Damage"
+            : "Attack";
+      const suffix = activeName ? ` — ${activeName}` : "";
+      return msg(`PvP ${phaseLabel}: ${subLabel}${suffix}`, EVENT_CATEGORY.COMBAT, activeId);
+    }
+
     case "combatEnded": {
       const totalFame = field(event, "total_fame_gained", "totalFameGained") as number | undefined;
       const defeated = field(event, "enemies_defeated", "enemiesDefeated") as number | undefined;

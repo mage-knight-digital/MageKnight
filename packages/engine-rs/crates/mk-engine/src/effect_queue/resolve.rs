@@ -362,20 +362,21 @@ fn is_useful_in_current_combat_phase(
     player_idx: usize,
     effect: &CardEffect,
 ) -> bool {
-    let combat = match &state.combat {
-        Some(c) => c,
-        None => return true,
+    let Some(phase) = crate::pvp::combat_phase_for_state(state) else {
+        return true;
     };
 
     match effect {
         CardEffect::GainMove { .. } => {
-            // Move is usable in Block phase with cumbersome enemies
-            if combat.phase == CombatPhase::Block
-                && crate::combat_resolution::has_cumbersome_enemy_in_combat(
-                    combat,
-                    &state.active_modifiers,
-                    &state.players[player_idx].id,
-                )
+            // Move is usable in Block phase with cumbersome enemies (PvE only)
+            if phase == CombatPhase::Block
+                && state.combat.as_ref().is_some_and(|combat| {
+                    crate::combat_resolution::has_cumbersome_enemy_in_combat(
+                        combat,
+                        &state.active_modifiers,
+                        &state.players[player_idx].id,
+                    )
+                })
             {
                 return true;
             }

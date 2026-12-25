@@ -164,6 +164,10 @@ impl NormalPlayabilityContext {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CombatPlayabilityContext {
     phase: CombatPhase,
+    allow_sideways: bool,
+    siege_only: bool,
+    has_siege_add: bool,
+    has_ranged_to_siege: bool,
     has_attack_conversion: bool,
     has_single_card_ranged: bool,
     allow_single_card_ranged: bool,
@@ -182,10 +186,17 @@ impl CombatPlayabilityContext {
     ) -> Self {
         let in_ranged_siege = phase == CombatPhase::RangedSiege;
         let in_block = phase == CombatPhase::Block;
+        let has_siege_add =
+            in_ranged_siege && crate::combat::has_add_siege_to_attacks(state, player_idx);
         let has_ranged_to_siege = in_ranged_siege && has_ranged_to_siege_modifier(state, player_idx);
+        let pvp_fortified_attack = in_ranged_siege
+            && state.pvp_combat.as_deref().is_some_and(|pvp| {
+                pvp.sub_phase == mk_types::enums::PvpSubPhase::Attack
+                    && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
+            });
         let combat = state.combat.as_deref();
         let has_ranged_hittable_enemy = in_ranged_siege
-            && combat.is_some_and(|c| {
+            && (combat.is_some_and(|c| {
                 let attack_type = if has_ranged_to_siege {
                     CombatType::Siege
                 } else {
@@ -198,7 +209,8 @@ impl CombatPlayabilityContext {
                     Some(state.players[player_idx].id.as_str()),
                 )
                 .is_empty()
-            });
+            }) || (state.pvp_combat.is_some()
+                && (!pvp_fortified_attack || has_ranged_to_siege)));
         let has_non_arcane_immune_enemy = matches!(
             phase,
             CombatPhase::RangedSiege | CombatPhase::Block | CombatPhase::Attack
@@ -212,8 +224,18 @@ impl CombatPlayabilityContext {
         });
         Self {
             phase,
+            allow_sideways: !crate::pvp::is_pvp_sideways_blocked(state),
+            siege_only: pvp_fortified_attack,
+            has_siege_add,
+            has_ranged_to_siege,
             has_attack_conversion: in_ranged_siege
-                && has_attack_conversion_modifier(state, player_idx),
+                && if state.pvp_combat.is_some() {
+                    // Bare TransformAttacksColdFire leaves Melee attacks in `normal_elements`,
+                    // which PvP RangedSiege ignores; only AddSiegeToAttacks makes them eligible.
+                    has_siege_add
+                } else {
+                    has_attack_conversion_modifier(state, player_idx)
+                },
             has_single_card_ranged: in_ranged_siege
                 && has_single_card_ranged_modifier(state, player_idx),
             allow_single_card_ranged: false,
@@ -238,6 +260,9 @@ impl CombatPlayabilityContext {
     /// - Block phase: Block.
     /// - AssignDamage phase: none.
     fn allowed_sideways(&self) -> Option<SidewaysAs> {
+        if !self.allow_sideways {
+            return None;
+        }
         match self.phase {
             CombatPhase::Attack => Some(SidewaysAs::Attack),
             CombatPhase::RangedSiege if self.has_attack_conversion => Some(SidewaysAs::Attack),
@@ -764,8 +789,12 @@ enum EffectLeafClass {
     InfluenceWithUtility,
     /// Pure movement (`GainMove`, `SongOfWindPowered`).
     Move,
-    /// Direct attack of a specific `CombatType`.
-    Attack(CombatType),
+    /// Direct attack of a specific `CombatType` (`bow_resolved` distinguishes already-split
+    /// *Bow of Starsdawn* choice options so ineffective Ranged options stay filtered out).
+    Attack {
+        combat_type: CombatType,
+        bow_resolved: bool,
+    },
     /// Ranged/general attack spells (`ManaBolt`, `PureMagic`): useful in RangedSiege & Attack.
     RangedOrMeleeSpellAttack,
     /// Block (`GainBlock`, `GainBlockElement`): useful in Block only.
@@ -821,7 +850,7 @@ impl EffectLeafClass {
     fn is_combat_leaf(self) -> bool {
         matches!(
             self,
-            Self::Attack(_)
+            Self::Attack { .. }
                 | Self::RangedOrMeleeSpellAttack
                 | Self::Block
                 | Self::SkipEnemyAttack
@@ -838,9 +867,27 @@ impl EffectLeafClass {
     fn is_useful_in_combat_phase(self, ctx: &CombatPlayabilityContext) -> bool {
         match ctx.phase {
             CombatPhase::RangedSiege => match self {
-                Self::Attack(CombatType::Ranged | CombatType::Siege) => true,
-                Self::Attack(CombatType::Melee) => {
-                    ctx.has_attack_conversion || ctx.allow_single_card_ranged
+                Self::Attack {
+                    combat_type: CombatType::Siege,
+                    ..
+                } => true,
+                Self::Attack {
+                    combat_type: CombatType::Ranged,
+                    bow_resolved,
+                } => {
+                    !ctx.siege_only
+                        || ctx.has_siege_add
+                        || (!bow_resolved && ctx.has_ranged_to_siege)
+                }
+                Self::Attack {
+                    combat_type: CombatType::Melee,
+                    ..
+                } => {
+                    if ctx.siege_only {
+                        ctx.has_siege_add
+                    } else {
+                        ctx.has_attack_conversion || ctx.allow_single_card_ranged
+                    }
                 }
                 Self::RangedOrMeleeSpellAttack
                 | Self::SkipEnemyAttack
@@ -864,13 +911,13 @@ impl EffectLeafClass {
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Move => ctx.has_cumbersome_enemy || ctx.move_cards_in_combat,
                 Self::Influence | Self::InfluenceWithUtility => ctx.influence_cards_in_combat,
-                Self::Attack(_)
+                Self::Attack { .. }
                 | Self::RangedOrMeleeSpellAttack
                 | Self::Healing
                 | Self::Neutral => false,
             },
             CombatPhase::Attack => match self {
-                Self::Attack(_)
+                Self::Attack { .. }
                 | Self::RangedOrMeleeSpellAttack
                 | Self::Disease
                 | Self::SelectCombatEnemy { .. }
@@ -946,9 +993,17 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
 
         // === Combat attack / block / targeting leaves ===
         CardEffect::GainAttack { combat_type, .. }
-        | CardEffect::AttackWithDefeatBonus { combat_type, .. }
-        | CardEffect::GainAttackBowResolved { combat_type, .. } => {
-            ClassifiedEffect::Leaf(EffectLeafClass::Attack(*combat_type))
+        | CardEffect::AttackWithDefeatBonus { combat_type, .. } => {
+            ClassifiedEffect::Leaf(EffectLeafClass::Attack {
+                combat_type: *combat_type,
+                bow_resolved: false,
+            })
+        }
+        CardEffect::GainAttackBowResolved { combat_type, .. } => {
+            ClassifiedEffect::Leaf(EffectLeafClass::Attack {
+                combat_type: *combat_type,
+                bow_resolved: true,
+            })
         }
         CardEffect::ManaBolt { .. } | CardEffect::PureMagic { .. } => {
             ClassifiedEffect::Leaf(EffectLeafClass::RangedOrMeleeSpellAttack)
@@ -1218,7 +1273,10 @@ fn is_expose_style_compound(effects: &[CardEffect]) -> bool {
             ClassifiedEffect::Leaf(EffectLeafClass::StripFortificationOrResistance) => {
                 has_strip = true;
             }
-            ClassifiedEffect::Leaf(EffectLeafClass::Attack(CombatType::Ranged)) => {
+            ClassifiedEffect::Leaf(EffectLeafClass::Attack {
+                combat_type: CombatType::Ranged,
+                ..
+            }) => {
                 has_ranged_attack = true;
             }
             ClassifiedEffect::Choice(options)
