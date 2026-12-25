@@ -40,6 +40,7 @@ pub(crate) use choices::on_skill_acquired;
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use combat_end::{check_city_conquered_scenario_end, check_mines_liberation_scenario_end};
 pub(crate) use conversions::can_disband_in_unit_maintenance;
+pub(crate) use combat_actions::discard_non_wounds_from_hand;
 pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
 pub(crate) use tactics::{
     assign_dummy_tactic, build_turn_start_tactic_pending, eligible_removable_tactics,
@@ -406,6 +407,26 @@ fn dispatch_action(
         }
         LegalAction::ChoosePvpAttendance { attendance } => {
             crate::pvp::apply_choose_pvp_attendance(state, player_idx, *attendance)
+        }
+        LegalAction::AssignPvpDamageToHero => {
+            crate::pvp::apply_assign_pvp_damage_to_hero(state, player_idx)
+        }
+        LegalAction::AssignPvpDamageToUnit { unit_instance_id } => {
+            crate::pvp::apply_assign_pvp_damage_to_unit(state, player_idx, unit_instance_id)
+        }
+        LegalAction::StealPvpArtifact {
+            card_id,
+            location,
+            unit_instance_id,
+        } => crate::pvp::apply_steal_pvp_artifact(
+            state,
+            player_idx,
+            card_id,
+            *location,
+            unit_instance_id.as_ref(),
+        ),
+        LegalAction::ForcePvpRetreat { destination, cost } => {
+            crate::pvp::apply_force_pvp_retreat(state, player_idx, *destination, *cost)
         }
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
@@ -795,7 +816,11 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::ConfirmRampagingChallenge
         | LegalAction::ResolveControlOverOffers { .. }
         | LegalAction::ResolveGladeWound { .. }
-        | LegalAction::ChoosePvpAttendance { .. } => false,
+        | LegalAction::ChoosePvpAttendance { .. }
+        | LegalAction::AssignPvpDamageToHero
+        | LegalAction::AssignPvpDamageToUnit { .. }
+        | LegalAction::StealPvpArtifact { .. }
+        | LegalAction::ForcePvpRetreat { .. } => false,
         LegalAction::InitiatePvp { .. } => true,
     }
 }

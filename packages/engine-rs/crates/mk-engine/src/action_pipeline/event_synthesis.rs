@@ -206,7 +206,14 @@ impl EventContext {
 
         let mut delta_events = Vec::new();
         let post_position = state.players[player_idx].position;
-        if post_position != self.pre_position {
+        if post_position != self.pre_position
+            && !result.events.iter().any(|e| {
+                matches!(
+                    e,
+                    GameEvent::PlayerMoved { player_id, .. } if *player_id == self.player_id
+                )
+            })
+        {
             if let (Some(from), Some(to)) = (self.pre_position, post_position) {
                 delta_events.push(GameEvent::PlayerMoved {
                     player_id: self.player_id.clone(),
@@ -821,6 +828,10 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::CancelCooperativeProposal => "CancelCooperativeProposal".to_string(),
         LegalAction::InitiatePvp { .. } => "InitiatePvp".to_string(),
         LegalAction::ChoosePvpAttendance { .. } => "ChoosePvpAttendance".to_string(),
+        LegalAction::AssignPvpDamageToHero => "AssignPvpDamageToHero".to_string(),
+        LegalAction::AssignPvpDamageToUnit { .. } => "AssignPvpDamageToUnit".to_string(),
+        LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact".to_string(),
+        LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat".to_string(),
     }
 }
 
@@ -874,6 +885,16 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::AssignDamageToUnit {
             unit_instance_id, ..
         } => Some(format!("to {unit_instance_id}")),
+        LegalAction::AssignPvpDamageToHero => Some("to rival hero".to_string()),
+        LegalAction::AssignPvpDamageToUnit { unit_instance_id } => {
+            Some(format!("to rival unit {unit_instance_id}"))
+        }
+        LegalAction::StealPvpArtifact {
+            card_id, location, ..
+        } => Some(format!("{card_id} from {location:?}")),
+        LegalAction::ForcePvpRetreat { destination, cost } => {
+            Some(format!("to ({}, {}) cost {cost}", destination.q, destination.r))
+        }
         LegalAction::ResolveBannerProtection { remove_all } => Some(if *remove_all {
             "remove wounds".to_string()
         } else {

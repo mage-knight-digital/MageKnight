@@ -168,7 +168,9 @@ pub fn enumerate_legal_actions_with_undo(
                 }
             }
             PvpCombatPhase::RangedSiege | PvpCombatPhase::Melee => {
-                if crate::pvp::is_pvp_active_player(state, player_idx)
+                if pvp.sub_phase == PvpSubPhase::AssignDamage {
+                    crate::pvp::enumerate_pvp_assign_damage(state, player_idx, undo, &mut actions);
+                } else if crate::pvp::is_pvp_active_player(state, player_idx)
                     && matches!(pvp.sub_phase, PvpSubPhase::Attack | PvpSubPhase::Block)
                 {
                     let combat_phase = crate::pvp::pvp_phase_as_combat_phase(pvp)
