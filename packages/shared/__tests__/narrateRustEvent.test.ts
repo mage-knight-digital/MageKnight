@@ -833,5 +833,39 @@ describe("narrateRustEvent", () => {
       text: "PvP ended in a draw — aggressor withdrew to (0, 0)",
       category: "combat",
     });
+
+    // Malformed runtime fields fall back safely without throwing or coercing "false" to true.
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpDamageAssigned",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          damage: { toString: 0 },
+          knocked_out: "false",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang assigns 0 damage to Arythea",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpForcedRetreat",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          destination: { q: { toString: 0 }, r: 0 },
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang forces Arythea to retreat",
+      category: "combat",
+      playerId: "player_0",
+    });
   });
 });

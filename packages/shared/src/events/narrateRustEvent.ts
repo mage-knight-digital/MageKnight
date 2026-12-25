@@ -565,10 +565,11 @@ export function narrateRustEvent(
       const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
       const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
       const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
-      const damage = (event["damage"] as number | undefined) ?? 0;
+      const rawDamage = event["damage"];
+      const damage = typeof rawDamage === "number" && Number.isFinite(rawDamage) ? rawDamage : 0;
       const targetUnitId = field(event, "target_unit_id", "targetUnitId") as string | undefined;
-      const fortitudeNegated = Boolean(field(event, "fortitude_negated", "fortitudeNegated"));
-      const knockedOut = Boolean(field(event, "knocked_out", "knockedOut"));
+      const fortitudeNegated = field(event, "fortitude_negated", "fortitudeNegated") === true;
+      const knockedOut = field(event, "knocked_out", "knockedOut") === true;
       if (targetUnitId) {
         const unitLabel = formatEntityName(targetUnitId);
         const outcome = fortitudeNegated ? " (negated by Banner of Fortitude)" : " (wounded)";
@@ -605,9 +606,14 @@ export function narrateRustEvent(
       const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
       const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
       const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
-      const dest = event["destination"] as { q?: number; r?: number } | undefined;
+      const dest = event["destination"];
       const where =
-        dest?.q != null && dest?.r != null ? ` to (${dest.q}, ${dest.r})` : "";
+        typeof dest === "object" &&
+        dest !== null &&
+        Number.isSafeInteger((dest as { q?: unknown }).q) &&
+        Number.isSafeInteger((dest as { r?: unknown }).r)
+          ? ` to (${(dest as { q: number }).q}, ${(dest as { r: number }).r})`
+          : "";
       return msg(
         `${attackerName} forces ${blockerName} to retreat${where}`,
         EVENT_CATEGORY.COMBAT,
@@ -619,10 +625,9 @@ export function narrateRustEvent(
       const outcome = event["outcome"] as string | undefined;
       const victorId = field(event, "victor_id", "victorId") as string | undefined;
       const loserId = field(event, "loser_id", "loserId") as string | undefined;
-      const fameGained = (field(event, "fame_gained", "fameGained") as number | undefined) ?? 0;
-      const withdrew = field(event, "aggressor_withdrew_to", "aggressorWithdrewTo") as
-        | { q?: number; r?: number }
-        | undefined;
+      const rawFame = field(event, "fame_gained", "fameGained");
+      const fameGained = typeof rawFame === "number" && Number.isFinite(rawFame) ? rawFame : 0;
+      const withdrew = field(event, "aggressor_withdrew_to", "aggressorWithdrewTo");
       if (outcome === "victory_by_retreat") {
         const victorName = victorId ? heroName(players, victorId) : "Victor";
         const loserName = loserId ? heroName(players, loserId) : "Opponent";
@@ -634,8 +639,11 @@ export function narrateRustEvent(
         );
       }
       const withdrawSuffix =
-        withdrew?.q != null && withdrew?.r != null
-          ? ` — aggressor withdrew to (${withdrew.q}, ${withdrew.r})`
+        typeof withdrew === "object" &&
+        withdrew !== null &&
+        Number.isSafeInteger((withdrew as { q?: unknown }).q) &&
+        Number.isSafeInteger((withdrew as { r?: unknown }).r)
+          ? ` — aggressor withdrew to (${(withdrew as { q: number }).q}, ${(withdrew as { r: number }).r})`
           : "";
       return msg(`PvP ended in a draw${withdrawSuffix}`, EVENT_CATEGORY.COMBAT);
     }
