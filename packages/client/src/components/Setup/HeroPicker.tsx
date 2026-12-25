@@ -57,25 +57,41 @@ export function SeatList({ seats, onPointAway, onBlur }: SeatListProps) {
         );
         return (
           <li className="setup-party__seat" key={name}>
-            {onSelect ? (
-              <button
-                type="button"
-                className={className}
-                aria-current={current}
-                onClick={onSelect}
-                onMouseEnter={onPointAt}
-                onFocus={(event) => {
-                  if (isKeyboardFocus(event)) onFocus?.();
-                }}
-                onBlur={onBlur}
-              >
-                {text}
-              </button>
-            ) : (
-              <div className={className} aria-current={current}>
-                {text}
-              </div>
-            )}
+            <div className="setup-party__seat-row">
+              {onSelect ? (
+                <button
+                  type="button"
+                  className={className}
+                  aria-current={current}
+                  onClick={onSelect}
+                  onMouseEnter={onPointAt}
+                  onFocus={(event) => {
+                    if (isKeyboardFocus(event)) onFocus?.();
+                  }}
+                  onBlur={onBlur}
+                >
+                  {text}
+                </button>
+              ) : (
+                <div className={className} aria-current={current}>
+                  {text}
+                </div>
+              )}
+              {onClear && (
+                <button
+                  type="button"
+                  className="setup-button setup-button--ghost setup-party__clear"
+                  aria-label={`Clear ${name}'s hero`}
+                  onClick={(event) => {
+                    // This button goes away with the hero, so hand its focus to the seat.
+                    event.currentTarget.parentElement?.querySelector("button")?.focus();
+                    onClear();
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
             {team && onSelectTeam && (
               <div className="setup-party__team-toggle" role="group" aria-label={`Team for ${name}`}>
                 {([TEAM_A, TEAM_B] as const).map((option: TeamId) => (
@@ -90,20 +106,6 @@ export function SeatList({ seats, onPointAway, onBlur }: SeatListProps) {
                   </button>
                 ))}
               </div>
-            )}
-            {onClear && (
-              <button
-                type="button"
-                className="setup-button setup-button--ghost setup-party__clear"
-                aria-label={`Clear ${name}'s hero`}
-                onClick={(event) => {
-                  // This button goes away with the hero, so hand its focus to the seat.
-                  event.currentTarget.parentElement?.querySelector("button")?.focus();
-                  onClear();
-                }}
-              >
-                Clear
-              </button>
             )}
           </li>
         );

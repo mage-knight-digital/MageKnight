@@ -581,14 +581,14 @@ export class RustGameConnection {
       this.awaitingLocalResume = true;
       this.sendResumeLocalGame(this.localSession);
     }
-    // Send queued hero/team selection if set before handshake completed (online join flow)
-    if (this.pendingHeroSelection) {
-      this.sendRaw({ type: CLIENT_MSG_SELECT_HERO, heroId: this.pendingHeroSelection });
-      this.pendingHeroSelection = null;
-    }
+    // Send queued team selection before hero selection so select_hero cannot auto-start on default teams.
     if (this.pendingTeamSelection) {
       this.sendRaw({ type: CLIENT_MSG_SELECT_TEAM, team: this.pendingTeamSelection });
       this.pendingTeamSelection = null;
+    }
+    if (this.pendingHeroSelection) {
+      this.sendRaw({ type: CLIENT_MSG_SELECT_HERO, heroId: this.pendingHeroSelection });
+      this.pendingHeroSelection = null;
     }
   }
 

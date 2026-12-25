@@ -352,6 +352,7 @@ button.setup-choice:hover,
   list-style: none;
 }
 .setup-party__seat { position: relative; }
+.setup-party__seat-row { position: relative; }
 .setup-party__clear { position: absolute; right: 0.5rem; top: 50%; translate: 0 -50%; }
 .setup-party__team-toggle {
   display: flex;

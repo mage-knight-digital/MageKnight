@@ -873,6 +873,7 @@ fn full_conquest_team_scoring() -> ScenarioScoringConfig {
 pub fn full_conquest_4p_teams() -> ScenarioConfig {
     ScenarioConfig {
         teams_enabled: true,
+        allows_concede: true,
         scoring_config: Some(full_conquest_team_scoring()),
         ..full_conquest_4p()
     }
@@ -2758,12 +2759,14 @@ mod tests {
     }
 
     #[test]
-    fn allows_concede_enabled_only_for_two_player_competitive_scenarios() {
+    fn allows_concede_enabled_only_for_two_sided_competitive_scenarios() {
         for &id in ALL_SCENARIO_IDS {
             let cfg = get_scenario(id).expect("scenario must exist");
             let expected = matches!(
                 id,
                 SCENARIO_FULL_CONQUEST_2P
+                    | SCENARIO_FULL_CONQUEST_4P_TEAMS
+                    | SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES
                     | SCENARIO_BLITZ_CONQUEST_2P
                     | SCENARIO_LOST_RELIC_COMPETITIVE_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P

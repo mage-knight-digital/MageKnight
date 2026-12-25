@@ -507,7 +507,10 @@ fn interactive_skills_ignore_teammates_while_mana_meltdown_hits_teammate() {
 #[test]
 fn team_concede_awards_opposing_team() {
     let mut state = setup_team_game();
-    state.scenario_config.allows_concede = true;
+    assert!(
+        state.scenario_config.allows_concede,
+        "2v2 team scenario must enable allows_concede by default"
+    );
     let mut undo = UndoStack::new();
 
     assert_eq!(
@@ -643,7 +646,7 @@ fn end_turn_works_via_apply_legal_action_in_team_game() {
     let mut undo = UndoStack::new();
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     let epoch = state.action_epoch;
-    let res = apply_legal_action(
+    apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -652,6 +655,11 @@ fn end_turn_works_via_apply_legal_action_in_team_game() {
             card_id: CardId::from(CARD_MARCH),
         },
         epoch,
-    );
-    assert!(res.is_ok());
+    )
+    .expect("PlayCardBasic succeeds");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch)
+        .expect("EndTurn succeeds");
+    assert_eq!(state.current_player_index, 1);
 }

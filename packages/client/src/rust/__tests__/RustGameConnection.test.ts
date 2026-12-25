@@ -3008,16 +3008,18 @@ test("sendNewGame forwards hotseat teams, sendSelectTeam queues before handshake
     local.connection.disconnect();
   }
 
-  // Online: sendSelectTeam queues before handshake and flushes on hello, and lobby slot.team is validated.
+  // Online: sendSelectTeam flushes BEFORE queued sendSelectHero on hello, and lobby slot.team is validated.
   const onlinePending = openConnection(SESSION_MODE_ONLINE, { autoHello: false });
   try {
+    onlinePending.connection.sendSelectHero("arythea");
     onlinePending.connection.sendSelectTeam("team_b");
     expect(onlinePending.sent.length).toBe(0);
     onlinePending.deliver(JSON.stringify({ type: SERVER_MSG_HELLO, protocolVersion: PROTOCOL_VERSION }));
     expect(JSON.parse(onlinePending.sent[0]!)).toEqual({ type: "select_team", team: "team_b" });
+    expect(JSON.parse(onlinePending.sent[1]!)).toEqual({ type: "select_hero", heroId: "arythea" });
 
     onlinePending.connection.sendSelectTeam("team_a");
-    expect(JSON.parse(onlinePending.sent[1]!)).toEqual({ type: "select_team", team: "team_a" });
+    expect(JSON.parse(onlinePending.sent[2]!)).toEqual({ type: "select_team", team: "team_a" });
 
     const errorsBefore = onlinePending.options.onError.mock.calls.length;
     onlinePending.deliver(

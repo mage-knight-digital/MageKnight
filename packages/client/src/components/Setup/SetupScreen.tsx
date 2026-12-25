@@ -886,6 +886,10 @@ export function SetupScreen({
       if (!next.launchVariantsEpic?.[toSetupPlayerCount(nextCount)]) {
         setEpicDruidNights(false);
       }
+      if (!nextLaunch || !isTeamScenario(nextLaunch.scenarioId)) {
+        setSelectedTeams([...DEFAULT_2V2_TEAMS]);
+        setRandomizeTeams(false);
+      }
       setCityLevelOverride(undefined);
     },
     [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]

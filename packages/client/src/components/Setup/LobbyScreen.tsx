@@ -177,8 +177,9 @@ export function LobbyScreen({
             </div>
           )}
           <p className="setup-feature__premise">
-            The game starts by itself once everyone has a hero. Until then you can switch to any
-            hero nobody has taken.
+            {isTeamLobby
+              ? "The game starts by itself once everyone has a hero and teams are balanced (2 vs 2). Until then you can switch to any open hero or team."
+              : "The game starts by itself once everyone has a hero. Until then you can switch to any hero nobody has taken."}
           </p>
           {isTeamLobby && myTeam && onSelectTeam && (
             <div className="setup-feature__option">
