@@ -30,6 +30,25 @@ pub fn is_volkare_actor(id: &str) -> bool {
     id == VOLKARE_ACTOR_ID
 }
 
+/// Whether undefeated General Volkare's figure currently occupies `coord`.
+pub(crate) fn is_volkare_figure_at(state: &GameState, coord: HexCoord) -> bool {
+    state
+        .volkare
+        .as_ref()
+        .is_some_and(|v| !v.is_defeated && v.position == Some(coord))
+}
+
+/// Whether active, undefeated General Volkare with remaining army troops occupies `coord`
+/// and can be engaged in combat.
+pub(crate) fn is_volkare_at(state: &GameState, coord: HexCoord) -> bool {
+    is_volkare_figure_at(state, coord)
+        && state
+            .volkare
+            .as_ref()
+            .and_then(|v| v.army.as_ref())
+            .is_some_and(|a| !a.is_defeated())
+}
+
 /// Errors from Volkare step movement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VolkareMoveError {

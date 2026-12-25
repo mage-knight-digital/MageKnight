@@ -310,7 +310,7 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 **Movement:** To cross a wall on the map, you have to pay 1 extra Move point. Terrain discounts cannot negate this extra cost. Walls have no effect on movement invoked directly by an effect (`Underground Travel`, `Underground Attack`, `Wings of Wind`, `Druidic Staff`, `Flight`, `Temporal Portal`) or when `Space Bending` is active.
 
-**Combat:** When challenging rampaging enemies across a wall, consider the enemies to be fortified (walls count as site fortifications, without treating the combat as a fortified-site assault for `Heroes`). When attacking another player or Volkare across a wall, consider the target to be fortified. When assaulting a fortified site across a wall, consider the garrison to be double fortified—or **triple fortified** if a defender also has the printed `Fortified` ability (so stripping printed `Fortified` alone via `Know Your Prey` still leaves double fortification, whereas `Expose` removes all fortification and `Underground Attack`/`Demolish` suppress site + wall).
+**Combat:** When challenging rampaging enemies across a wall, consider the enemies to be fortified (walls count as site fortifications, without treating the combat as a fortified-site assault for `Heroes`). When attacking another player or Volkare across a wall, consider the target to be fortified (player-initiated assaults on Volkare incur no Reputation loss, whether across a wall or at a fortified site). When assaulting a fortified site across a wall, consider the garrison to be double fortified—or **triple fortified** if a defender also has the printed `Fortified` ability (so stripping printed `Fortified` alone via `Know Your Prey` still leaves double fortification, whereas `Expose` removes all fortification and `Underground Attack`/`Demolish` suppress site + wall).
 
 **Provoking:** Your move does not provoke rampaging enemies if the target space of that move is separated from the enemy by a wall (i.e. rampaging enemies never attack you across a wall). Starting behind a wall and moving to a space not separated from them by a wall provokes normally.
 
@@ -356,9 +356,9 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 ### Volkare's Camp
 
-**Site Type:** Volkare's Camp (Lost Legion expansion); currently not treated as fortified by the engine.
+**Site Type:** Volkare's Camp (Lost Legion expansion); `SiteType::VolkaresCamp` has `fortified: false` and grants no site fortification (troops with printed `Fortified` remain fortified, and assaulting across one of the tile's wall edges adds wall fortification per `#490`).
 
-**Tile:** `TileId::CoreVolkare` contains `SiteType::VolkaresCamp`. Scenario configuration can exclude it, require it in the non-city core section, or replace a city tile using guaranteed, final challenge, or random placement. Camp assault mechanics are pending (#490 and #499).
+**Tile:** `TileId::CoreVolkare` contains `SiteType::VolkaresCamp`. Scenario configuration can exclude it, require it in the non-city core section, or replace a city tile using guaranteed, final challenge, or random placement. Player-initiated assaults on Volkare are implemented (`#490`); Camp shield tracking, leader benefits, and straggler pursuit remain `#499`.
 
 ---
 

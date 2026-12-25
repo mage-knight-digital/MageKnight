@@ -112,8 +112,9 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                     return Err(EndTurnError::MinimumTurnRequirementNotMet);
                 }
                 // Rulebook "End of the Turn" step 2 (Forced Withdrawal) runs before
-                // Pursuit / step 4 site benefits so they apply to the destination space.
-                crate::movement::apply_forced_withdrawal_from_ally_hex(state, player_idx);
+                // Pursuit / step 4 site benefits and before `expire_modifiers_turn_end`
+                // so `TerrainSafe` is honored and site benefits apply to the destination space.
+                crate::movement::apply_forced_withdrawal(state, player_idx);
 
                 let is_coop_step8_invitee = state
                     .pending_cooperative_assault_end_turn
@@ -514,6 +515,33 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
 
     // Clear any unanswered cooperative assault proposal before forfeiting turn.
     state.pending_cooperative_assault = None;
+
+    // Rulebook "End of the Turn" step 2 (Forced Withdrawal) still applies when a turn
+    // ends via ForfeitTurn after moving onto an unsafe space earlier in the turn
+    // (e.g., hand and deck emptied during combat after assaulting from an unsafe hex).
+    crate::movement::apply_forced_withdrawal(state, player_idx);
+
+    // If Banner of Protection is active and wounds were received this turn (including from
+    // Forced Withdrawal), pause for BannerProtectionChoice while `play_area` and turn flags
+    // are still intact. Leaving `end_turn_step == EndTurnStage::Start` signals
+    // `apply_resolve_banner_protection` to resume via `finish_forfeit_turn_after_banner`.
+    if apply_banner_protection_choice(state, player_idx) {
+        return Ok(EndTurnResult::AwaitingEndTurnChoice);
+    }
+
+    finish_forfeit_turn_after_banner(state, player_idx)
+}
+
+/// Complete turn forfeiture after any pending `BannerProtectionChoice` resolves,
+/// preserving `ForfeitTurn`'s no-draw and no-site-benefits cleanup.
+pub(crate) fn finish_forfeit_turn_after_banner(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<EndTurnResult, EndTurnError> {
+    // Flush any cards played earlier this turn to discard so they never linger in
+    // play_area if Forced Withdrawal added Wound(s) to hand.
+    let player = &mut state.players[player_idx];
+    player.discard.append(&mut player.play_area);
 
     // Minimal turn cleanup (return dice, expire Turn modifiers, reset flags/mana) —
     // no site benefits and no card draw.
@@ -1001,6 +1029,7 @@ fn reset_player_turn_inner(
     player.mysterious_box_state = None;
     player.end_turn_step = EndTurnStage::Start;
     player.scheduled_card_effects.clear();
+    player.turn_move_history.clear();
 }
 
 // =============================================================================

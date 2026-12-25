@@ -120,6 +120,7 @@ fn create_player(
         id: PlayerId::from(id),
         hero,
         position: Some(position),
+        turn_move_history: Vec::new(),
 
         fame,
         relic_pieces: 0,
