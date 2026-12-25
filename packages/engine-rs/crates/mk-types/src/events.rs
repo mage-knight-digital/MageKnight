@@ -11,8 +11,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::{
-    BasicManaColor, CombatPhase, CombatType, Faction, Hero, ManaColor, PvpCombatPhase,
-    PvpDefenderAttendance, PvpSubPhase, SidewaysAs, SiteType, TileId, TimeOfDay,
+    BasicManaColor, CombatPhase, CombatType, Faction, Hero, ManaColor, PvpArtifactLocation,
+    PvpCombatOutcome, PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase, SidewaysAs, SiteType,
+    TileId, TimeOfDay,
 };
 use crate::hex::HexCoord;
 use crate::ids::{CardId, EnemyId, FactionTokenId, PlayerId, SkillId, TacticId, UnitId};
@@ -431,6 +432,54 @@ pub enum GameEvent {
         phase: PvpCombatPhase,
         sub_phase: PvpSubPhase,
         active_player_id: PlayerId,
+    },
+
+    /// A PvP attacker assigned damage to the blocker's Hero or Unit.
+    PvpDamageAssigned {
+        attacker_id: PlayerId,
+        blocker_id: PlayerId,
+        damage: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        target_unit_id: Option<UnitId>,
+        wounds: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fortitude_negated: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        knocked_out: bool,
+    },
+
+    /// A PvP attacker spent 5 damage during Melee `AssignDamage` to steal an Artifact.
+    PvpArtifactStolen {
+        attacker_id: PlayerId,
+        blocker_id: PlayerId,
+        card_id: CardId,
+        location: PvpArtifactLocation,
+    },
+
+    /// A PvP attacker forced the blocker to retreat to an adjacent safe hex during Melee `AssignDamage`.
+    PvpForcedRetreat {
+        attacker_id: PlayerId,
+        blocker_id: PlayerId,
+        destination: HexCoord,
+        damage_spent: u32,
+    },
+
+    /// PvP combat has ended (by forced retreat or double-pass draw).
+    PvpCombatEnded {
+        aggressor_id: PlayerId,
+        defender_id: PlayerId,
+        outcome: PvpCombatOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        victor_id: Option<PlayerId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        loser_id: Option<PlayerId>,
+        fame_gained: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        aggressor_withdrew_to: Option<HexCoord>,
     },
 
     /// The game has ended.

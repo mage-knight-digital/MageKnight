@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::enums::{
     BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, ManaColor, ManaSourceType,
-    MazePath, PvpDefenderAttendance, SidewaysAs, Terrain,
+    MazePath, PvpArtifactLocation, PvpDefenderAttendance, SidewaysAs, Terrain,
 };
 use crate::hex::HexCoord;
 use crate::ids::{
@@ -437,6 +437,25 @@ pub enum LegalAction {
     /// Choose Full or Partial attendance as the Defender in PvP combat.
     ChoosePvpAttendance {
         attendance: PvpDefenderAttendance,
+    },
+    /// Assign full blocker-Hero Armor damage to deal 1 Wound to the PvP blocker's Hero.
+    AssignPvpDamageToHero,
+    /// Assign full effective (possibly resistance-doubled) Unit Armor damage to wound a PvP blocker's Unit.
+    AssignPvpDamageToUnit {
+        unit_instance_id: UnitInstanceId,
+    },
+    /// Spend 5 damage during PvP Melee `AssignDamage` to steal an Artifact from the blocker.
+    StealPvpArtifact {
+        card_id: CardId,
+        location: PvpArtifactLocation,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        unit_instance_id: Option<UnitInstanceId>,
+    },
+    /// Spend unmodified Move cost damage during PvP Melee `AssignDamage` to force the blocker to retreat.
+    ForcePvpRetreat {
+        destination: HexCoord,
+        cost: u32,
     },
     Undo,
 }

@@ -1351,6 +1351,25 @@ pub enum PvpDefenderAttendance {
     Partial,
 }
 
+/// Blocker zone from which an Artifact can be stolen during PvP Melee `AssignDamage`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PvpArtifactLocation {
+    Discard,
+    PlayArea,
+    WoundedUnit,
+}
+
+/// How a PvP combat ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PvpCombatOutcome {
+    VictoryByRetreat,
+    Draw,
+}
+
 /// Reasons PvP combat initiation or entering an owner-occupied Keep/Tower is disallowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

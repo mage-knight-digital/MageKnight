@@ -287,6 +287,7 @@ pub fn enter_pvp_combat(
         pending_attack: None,
         swiftness_removed: false,
         current_attack_unit_ids: Vec::new(),
+        wounds_to_hand_by_player: Default::default(),
     }));
 
     prepare_defender_pre_attendance(state);
