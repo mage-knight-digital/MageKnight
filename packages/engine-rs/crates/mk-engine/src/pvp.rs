@@ -948,8 +948,8 @@ pub fn validate_retreat_destination(
         return None;
     }
     let hex = state.map.hexes.get(&destination.key())?;
-    // Rulebook p. 12: unmodified terrain passability & cost (ignores movement modifiers/TerrainSafe).
-    let base_cost = movement::get_terrain_cost(hex.terrain, state.time_of_day)?;
+    // Rulebook p. 12: unmodified site/terrain passability & cost (ignores movement modifiers/TerrainSafe).
+    let base_cost = movement::unmodified_site_or_terrain_cost(state, destination, hex)?;
     if hex
         .site
         .as_ref()
@@ -1134,6 +1134,7 @@ pub(crate) fn enumerate_pvp_assign_damage(
 pub fn apply_assign_pvp_damage_to_hero(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let (attacker_id, blocker_idx, blocker_id, blocker_armor, remaining_damage) = {
         let pvp = state.pvp_combat.as_deref().ok_or_else(|| {
@@ -1203,6 +1204,13 @@ pub fn apply_assign_pvp_damage_to_hero(
         *pile = pile.saturating_sub(1);
     }
 
+    let newly_knocked_out = triggered && !was_knocked_out;
+    if newly_knocked_out {
+        // Discarding the blocker's private hand reveals card count (and any stolen Artifacts
+        // via StealPvpArtifact), so the aggressor must not undo past this reveal.
+        undo_stack.set_checkpoint();
+    }
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
@@ -1213,7 +1221,7 @@ pub fn apply_assign_pvp_damage_to_hero(
             target_unit_id: None,
             wounds: 1,
             fortitude_negated: false,
-            knocked_out: triggered && !was_knocked_out,
+            knocked_out: newly_knocked_out,
         }],
     })
 }

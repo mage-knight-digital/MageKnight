@@ -409,7 +409,7 @@ fn dispatch_action(
             crate::pvp::apply_choose_pvp_attendance(state, player_idx, *attendance)
         }
         LegalAction::AssignPvpDamageToHero => {
-            crate::pvp::apply_assign_pvp_damage_to_hero(state, player_idx)
+            crate::pvp::apply_assign_pvp_damage_to_hero(state, player_idx, undo_stack)
         }
         LegalAction::AssignPvpDamageToUnit { unit_instance_id } => {
             crate::pvp::apply_assign_pvp_damage_to_unit(state, player_idx, unit_instance_id)

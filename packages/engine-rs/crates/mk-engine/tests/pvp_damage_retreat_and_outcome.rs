@@ -531,6 +531,20 @@ fn cumulative_knockout_ignores_modified_hand_limit_and_clears_on_partial_cleanup
             e,
             GameEvent::PvpDamageAssigned { knocked_out, .. } if *knocked_out == expected_ko_event
         )));
+        if step < 2 {
+            assert!(undo.can_undo(), "non-knockout hero wound must remain undoable");
+        } else if step == 2 {
+            assert!(
+                undo.is_checkpoint_active() && !undo.can_undo(),
+                "knockout reveals private hand and must checkpoint undo"
+            );
+            assert!(
+                !enumerate_legal_actions_with_undo(&state, 0, &undo)
+                    .actions
+                    .contains(&LegalAction::Undo),
+                "Undo must not be offered after knockout reveal"
+            );
+        }
     }
     assert!(state.players[1].flags.contains(PlayerFlags::KNOCKED_OUT));
     assert!(state.players[1].hand.iter().all(|c| c.as_str() == CARD_WOUND));
@@ -786,6 +800,14 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
     assert_eq!(validate_retreat_destination(&state, 1, combat_hex, walled_plains), Some(4));
     assert_eq!(validate_retreat_destination(&state, 1, combat_hex, plains_ramp_adj), Some(3));
     assert_eq!(validate_retreat_destination(&state, 1, combat_hex, portal_hex), Some(3));
+
+    // Destroyed city over impassable Lake has fixed unmodified move cost 2.
+    state.scenario_config.destroyed_cities = true;
+    state.map.hexes.get_mut(&lake.key()).unwrap().site =
+        Some(make_site(SiteType::City, true, None));
+    assert_eq!(validate_retreat_destination(&state, 1, combat_hex, lake), Some(2));
+    state.map.hexes.get_mut(&lake.key()).unwrap().site = None;
+    state.scenario_config.destroyed_cities = false;
 
     // Unconquered Keep / rival Keep / closed City / pursuing rampaging / Volkare / 3rd player on Plains are excluded.
     let origin = HexCoord::new(0, 0);
