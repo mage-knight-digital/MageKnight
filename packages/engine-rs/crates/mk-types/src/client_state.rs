@@ -46,6 +46,9 @@ pub struct ClientGameState {
     pub offers: ClientOffers,
     pub deck_counts: ClientDeckCounts,
     pub combat: Option<ClientCombatState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pvp_combat: Option<ClientPvpCombatState>,
 
     pub wound_pile_count: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -702,6 +705,25 @@ pub struct ClientVolkareState {
     pub deed_deck_count: usize,
     #[serde(default)]
     pub deed_discard: Vec<CardId>,
+}
+
+/// Filtered Player vs. Player combat state sent to clients.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientPvpCombatState {
+    pub aggressor_id: PlayerId,
+    pub defender_id: PlayerId,
+    pub combat_hex_coord: HexCoord,
+    pub is_at_fortified_site: bool,
+    pub phase: PvpCombatPhase,
+    pub sub_phase: PvpSubPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub current_attacker_id: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub defender_attendance: Option<PvpDefenderAttendance>,
 }
 
 #[cfg(test)]

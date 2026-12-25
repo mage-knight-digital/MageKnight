@@ -92,6 +92,8 @@ bitflags! {
         /// further Move/Explore/ChallengeRampaging this turn while keeping Actions legal.
         const MOVEMENT_ENDED_THIS_TURN          = 1 << 25;
         const ELIMINATED                        = 1 << 26;
+        /// Set when Sparing Power is used (stash or take) during the current turn or pre-attendance window.
+        const SPARING_POWER_USED_THIS_TURN      = 1 << 27;
     }
 }
 
@@ -524,6 +526,10 @@ pub struct PlayerState {
     // Maze / Labyrinth pre-combat Move-spending state
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maze_entry: Option<MazeEntryState>,
+
+    /// Origin hex of the player's most recent move this turn (used for PvP draw withdrawal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_move_from: Option<HexCoord>,
 
     // End-turn artifact tracking
     pub end_turn_step: EndTurnStage,
@@ -1791,6 +1797,9 @@ pub struct GameState {
     pub players: Vec<PlayerState>,
     pub map: MapState,
     pub combat: Option<Box<CombatState>>,
+    /// Active Player vs. Player combat state (mutually exclusive with `combat`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pvp_combat: Option<Box<PvpCombatState>>,
 
     // Tactics selection
     pub round_phase: RoundPhase,
@@ -1887,6 +1896,29 @@ pub struct GameState {
     /// scenario/assault/coop hooks until cleared on the next combat entry. Not persisted or serialized.
     #[serde(skip)]
     pub completed_combat: Option<CompletedCombat>,
+}
+
+/// Active Player vs. Player combat state (mutually exclusive with `GameState::combat`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PvpCombatState {
+    pub aggressor_id: PlayerId,
+    pub aggressor_idx: usize,
+    pub defender_id: PlayerId,
+    pub defender_idx: usize,
+    pub combat_hex_coord: HexCoord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggressor_origin: Option<HexCoord>,
+    pub is_at_fortified_site: bool,
+    pub phase: PvpCombatPhase,
+    pub sub_phase: PvpSubPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_attacker_id: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defender_attendance: Option<PvpDefenderAttendance>,
+    #[serde(default)]
+    pub consecutive_passes: u8,
+    #[serde(default)]
+    pub pre_attendance_plunder_checked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
