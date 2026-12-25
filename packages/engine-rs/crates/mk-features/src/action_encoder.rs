@@ -1845,6 +1845,47 @@ mod tests {
         assert!((retreat.scalars[SLOT_TARGET_DR] - scale(0.0, 10.0)).abs() < 1e-6);
         assert!((retreat.scalars[SLOT_COST] - scale(2.0, 10.0)).abs() < 1e-6);
         assert_eq!(retreat.scalars[SLOT_MOVE_HAS_SITE], 0.0);
+        assert_eq!(
+            retreat.scalars[SLOT_MOVE_TERRAIN_DIFFICULTY],
+            terrain_difficulty(mk_types::enums::Terrain::Plains)
+        );
+
+        let site_dest = mk_types::hex::HexCoord::new(1, 1);
+        state.map.hexes.insert(
+            site_dest.key(),
+            mk_types::state::HexState {
+                coord: site_dest,
+                terrain: mk_types::enums::Terrain::Hills,
+                tile_id: mk_types::enums::TileId::StartingA,
+                site: Some(mk_types::state::Site {
+                    site_type: mk_types::enums::SiteType::Village,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: None,
+                    is_secret: false,
+                    deep_mine_colors: None,
+                }),
+                enemies: Default::default(),
+                rampaging_enemies: Default::default(),
+                shield_tokens: Vec::new(),
+                ruins_token: None,
+            },
+        );
+        let site_retreat = encode_single_action(
+            &state,
+            0,
+            &LegalAction::ForcePvpRetreat {
+                destination: site_dest,
+                cost: 3,
+            },
+        );
+        assert_eq!(site_retreat.scalars[SLOT_MOVE_HAS_SITE], 1.0);
+        assert_eq!(
+            site_retreat.scalars[SLOT_MOVE_TERRAIN_DIFFICULTY],
+            terrain_difficulty(mk_types::enums::Terrain::Hills)
+        );
     }
 
     // =========================================================================

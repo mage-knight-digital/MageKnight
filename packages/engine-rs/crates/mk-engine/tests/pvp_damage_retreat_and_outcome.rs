@@ -222,6 +222,11 @@ fn armor_thresholds_partial_rejection_unassignable_damage_and_undo_policies() {
     .is_err());
 
     // Ending AssignDamage leaves 2 unassigned, swaps attacker to defender, and checkpoints undo.
+    // Non-attacker (player_1) must see zero actions and be rejected on direct apply.
+    assert!(enumerate_legal_actions_with_undo(&state, 1, &undo).actions.is_empty());
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(&mut state, &mut undo, 1, &LegalAction::AssignPvpDamageToHero, epoch).is_err());
+
     let epoch = state.action_epoch;
     apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
     assert!(undo.is_checkpoint_active());
@@ -618,16 +623,30 @@ fn artifact_stealing_zones_wound_then_steal_mysterious_box_and_ranged_exclusion(
     )
     .is_err());
 
-    // Melee with 13 damage: initially only Discard Ruby Ring is stealable.
+    // Melee with 15 damage: initially only Discard Ruby Ring is stealable.
+    // Non-attacker cannot steal.
     enter_assign_damage(
         &mut state,
         PvpCombatPhase::Melee,
         0,
         ElementalValues {
-            physical: 13,
+            physical: 15,
             ..Default::default()
         },
     );
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::StealPvpArtifact {
+            card_id: CardId::from(CARD_RUBY_RING),
+            location: PvpArtifactLocation::Discard,
+            unit_instance_id: None,
+        },
+        epoch
+    )
+    .is_err());
     let melee_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(melee_legal.actions.contains(&LegalAction::StealPvpArtifact {
         card_id: CardId::from(CARD_RUBY_RING),
@@ -639,7 +658,7 @@ fn artifact_stealing_zones_wound_then_steal_mysterious_box_and_ranged_exclusion(
         .iter()
         .any(|a| matches!(a, LegalAction::StealPvpArtifact { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_COURAGE || card_id.as_str() == CARD_MYSTERIOUS_BOX)));
 
-    // Wound Peasants (3 dmg -> 10 left): Banner of Courage becomes stealable.
+    // Wound Peasants (3 dmg -> 12 left): Banner of Courage becomes stealable.
     let epoch = state.action_epoch;
     apply_checked_action(
         &mut state,
@@ -661,10 +680,18 @@ fn artifact_stealing_zones_wound_then_steal_mysterious_box_and_ranged_exclusion(
         .contains(&steal_courage));
     let epoch = state.action_epoch;
     apply_checked_action(&mut state, &mut undo, 0, &steal_courage, epoch).unwrap();
-    assert_eq!(state.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().remaining_damage, 10 - PVP_ARTIFACT_STEAL_COST);
+    assert_eq!(state.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().remaining_damage, 12 - PVP_ARTIFACT_STEAL_COST);
     assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_BANNER_OF_COURAGE));
+    assert!(
+        state.players[1]
+            .attached_banners
+            .iter()
+            .all(|b| b.banner_id.as_str() != CARD_BANNER_OF_COURAGE),
+        "Banner of Courage attachment must be removed from blocker"
+    );
+    assert!(undo.can_undo(), "aggressor StealPvpArtifact must be Save/undoable");
 
-    // Wound Scouts (cost 2 for Scouts) -> steal Mysterious Box once, returning revealed artifact to deck.
+    // Wound Scouts (cost 2 -> 5 left) -> steal Mysterious Box once, returning revealed Ruby Ring to deck.
     let deck_len_before = state.decks.artifact_deck.len();
     let epoch = state.action_epoch;
     apply_checked_action(
@@ -677,7 +704,7 @@ fn artifact_stealing_zones_wound_then_steal_mysterious_box_and_ranged_exclusion(
         epoch,
     )
     .unwrap();
-    state.pvp_combat.as_mut().unwrap().pending_attack.as_mut().unwrap().remaining_damage = 5;
+    assert_eq!(state.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().remaining_damage, 5);
     let steal_box = LegalAction::StealPvpArtifact {
         card_id: CardId::from(CARD_MYSTERIOUS_BOX),
         location: PvpArtifactLocation::WoundedUnit,
@@ -693,11 +720,32 @@ fn artifact_stealing_zones_wound_then_steal_mysterious_box_and_ranged_exclusion(
             .count(),
         1
     );
+    assert!(
+        state.players[1]
+            .attached_banners
+            .iter()
+            .all(|b| b.banner_id.as_str() != CARD_MYSTERIOUS_BOX),
+        "Mysterious Box attachment must be removed from blocker"
+    );
     assert!(state.players[1].play_area.iter().all(|c| c.as_str() != CARD_MYSTERIOUS_BOX));
     assert!(state.players[1].mysterious_box_state.is_none());
     assert_eq!(state.decks.artifact_deck.len(), deck_len_before + 1);
+    assert_eq!(
+        state.decks.artifact_deck.last().map(|c| c.as_str()),
+        Some(CARD_RUBY_RING),
+        "revealed artifact must return to artifact_deck"
+    );
 
-    // Mysterious Box in PlayArea: Basic is stealable; Powered and Unused are not.
+    // Mysterious Box in PlayArea: Basic is stealable; Powered and Unused are not (natural 5 dmg).
+    enter_assign_damage(
+        &mut state,
+        PvpCombatPhase::Melee,
+        0,
+        ElementalValues {
+            physical: 5,
+            ..Default::default()
+        },
+    );
     for (usage, expected) in [
         (MysteriousBoxUsage::Basic, true),
         (MysteriousBoxUsage::Powered, false),
@@ -709,7 +757,6 @@ fn artifact_stealing_zones_wound_then_steal_mysterious_box_and_ranged_exclusion(
             used_as: usage,
             played_card_from_hand_before_play: false,
         });
-        state.pvp_combat.as_mut().unwrap().pending_attack.as_mut().unwrap().remaining_damage = 5;
         let steal_pa = LegalAction::StealPvpArtifact {
             card_id: CardId::from(CARD_MYSTERIOUS_BOX),
             location: PvpArtifactLocation::PlayArea,
@@ -761,12 +808,12 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
     );
     state.players[2].position = Some(portal_hex);
 
-    // TerrainCost / TerrainSafe modifiers MUST be ignored by ForcePvpRetreat.
+    // TerrainCost / TerrainSafe modifiers on retreating player (player_1) MUST be ignored by ForcePvpRetreat.
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("mod_swamp_1"),
         source: ModifierSource::Card {
             card_id: CardId::from(CARD_FROST_BRIDGE),
-            player_id: state.players[0].id.clone(),
+            player_id: state.players[1].id.clone(),
         },
         duration: ModifierDuration::Turn,
         scope: ModifierScope::SelfScope,
@@ -778,7 +825,7 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
             replace_cost: None,
         },
         created_at_round: 1,
-        created_by_player_id: state.players[0].id.clone(),
+        created_by_player_id: state.players[1].id.clone(),
     });
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("mod_lake_safe"),
@@ -876,6 +923,7 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
     )
     .unwrap();
     assert!(state.pvp_combat.is_none());
+    assert!(undo.is_checkpoint_active() && !undo.can_undo(), "ForcePvpRetreat must checkpoint undo");
     assert!(state.combat.is_none(), "forced retreat must not provoke rampaging");
     assert_eq!(state.players[1].position, Some(plains_ramp_adj));
     assert!(res.events.iter().any(|e| matches!(
@@ -1015,11 +1063,17 @@ fn fame_matrix_keep_capture_and_partial_vs_full_defender_victor() {
 #[test]
 fn draw_withdrawal_both_pass_orders_event_dedup_and_unsafe_origin_forced_withdrawal() {
     for aggressor_passes_second in [false, true] {
-        let (mut state, mut undo) =
-            setup_pvp_3p_or_2p(9, &[Hero::Arythea, Hero::Tovak], PvpDefenderAttendance::Partial, None);
+        let (mut state, mut undo) = setup_pvp_3p_or_2p(
+            9,
+            &[Hero::Arythea, Hero::Tovak],
+            PvpDefenderAttendance::Partial,
+            Some(make_site(SiteType::Keep, true, Some(PlayerId::from("player_1")))),
+        );
         let safe = HexCoord::new(-1, 0);
         let lake = HexCoord::new(0, 0);
         let combat_hex = HexCoord::new(1, 0);
+        state.map.hexes.get_mut(&combat_hex.key()).unwrap().shield_tokens =
+            vec![PlayerId::from("player_1")];
         state.map.hexes.insert(safe.key(), make_hex(safe, Terrain::Plains, None));
         state.map.hexes.insert(lake.key(), make_hex(lake, Terrain::Lake, None));
         state.players[0].turn_move_history = vec![safe, lake, combat_hex];
@@ -1038,6 +1092,13 @@ fn draw_withdrawal_both_pass_orders_event_dedup_and_unsafe_origin_forced_withdra
             .unwrap();
 
         assert!(state.pvp_combat.is_none());
+        let keep_hex = state.map.hexes.get(&combat_hex.key()).unwrap();
+        assert_eq!(
+            keep_hex.site.as_ref().unwrap().owner.as_ref().map(|p| p.as_str()),
+            Some("player_1"),
+            "Draw must not transfer Keep ownership"
+        );
+        assert_eq!(keep_hex.shield_tokens, vec![PlayerId::from("player_1")]);
         assert_eq!(state.players[0].position, Some(lake));
         assert_eq!(state.players[0].wounds_received_this_turn.hand, 0, "no immediate Wound on draw withdrawal");
         assert!(!res.events.iter().any(|e| matches!(e, GameEvent::FameGained { .. })));

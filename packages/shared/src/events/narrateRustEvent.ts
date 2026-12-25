@@ -94,6 +94,18 @@ function heroName(
   return player ? capitalize(player.hero) : playerId;
 }
 
+/** Validate and format a hex coordinate payload from untrusted replay events. */
+function formatSafeHexCoord(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const { q, r } = value as { q?: unknown; r?: unknown };
+  if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) {
+    return null;
+  }
+  return `(${q}, ${r})`;
+}
+
 /** Format time of day for display */
 export function formatTimeOfDay(tod: string): string {
   switch (tod) {
@@ -606,14 +618,8 @@ export function narrateRustEvent(
       const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
       const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
       const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
-      const dest = event["destination"];
-      const where =
-        typeof dest === "object" &&
-        dest !== null &&
-        Number.isSafeInteger((dest as { q?: unknown }).q) &&
-        Number.isSafeInteger((dest as { r?: unknown }).r)
-          ? ` to (${(dest as { q: number }).q}, ${(dest as { r: number }).r})`
-          : "";
+      const coord = formatSafeHexCoord(event["destination"]);
+      const where = coord ? ` to ${coord}` : "";
       return msg(
         `${attackerName} forces ${blockerName} to retreat${where}`,
         EVENT_CATEGORY.COMBAT,
@@ -627,7 +633,9 @@ export function narrateRustEvent(
       const loserId = field(event, "loser_id", "loserId") as string | undefined;
       const rawFame = field(event, "fame_gained", "fameGained");
       const fameGained = typeof rawFame === "number" && Number.isFinite(rawFame) ? rawFame : 0;
-      const withdrew = field(event, "aggressor_withdrew_to", "aggressorWithdrewTo");
+      const withdrewCoord = formatSafeHexCoord(
+        field(event, "aggressor_withdrew_to", "aggressorWithdrewTo"),
+      );
       if (outcome === "victory_by_retreat") {
         const victorName = victorId ? heroName(players, victorId) : "Victor";
         const loserName = loserId ? heroName(players, loserId) : "Opponent";
@@ -638,13 +646,7 @@ export function narrateRustEvent(
           victorId,
         );
       }
-      const withdrawSuffix =
-        typeof withdrew === "object" &&
-        withdrew !== null &&
-        Number.isSafeInteger((withdrew as { q?: unknown }).q) &&
-        Number.isSafeInteger((withdrew as { r?: unknown }).r)
-          ? ` — aggressor withdrew to (${(withdrew as { q: number }).q}, ${(withdrew as { r: number }).r})`
-          : "";
+      const withdrawSuffix = withdrewCoord ? ` — aggressor withdrew to ${withdrewCoord}` : "";
       return msg(`PvP ended in a draw${withdrawSuffix}`, EVENT_CATEGORY.COMBAT);
     }
 

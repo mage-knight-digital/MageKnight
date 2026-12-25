@@ -867,5 +867,56 @@ describe("narrateRustEvent", () => {
       category: "combat",
       playerId: "player_0",
     });
+
+    // Additional fallback branches: unit wound without Fortitude, missing card_id, unknown outcome.
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpDamageAssigned",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          damage: 4,
+          target_unit_id: "scouts",
+          wounds: 1,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang assigns 4 damage to Arythea's Scouts (wounded)",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpArtifactStolen",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          location: "discard",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang steals an artifact from Arythea",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpCombatEnded",
+          aggressor_id: "player_0",
+          defender_id: "player_1",
+          outcome: "unexpected_future_outcome",
+          fame_gained: 0,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "PvP ended in a draw",
+      category: "combat",
+    });
   });
 });
