@@ -427,6 +427,7 @@ mod tests {
             pending_attack: None,
             swiftness_removed: false,
             current_attack_unit_ids: Vec::new(),
+            wounds_to_hand_by_player: Default::default(),
         }));
         cases.push((pvp_att, MODE_PVP_DEFENDER_ATTENDANCE));
         // Every active pending branch

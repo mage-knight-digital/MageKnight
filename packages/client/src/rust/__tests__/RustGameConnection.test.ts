@@ -2899,6 +2899,51 @@ test("decodeServerMessage validates pvpCombat snapshots and PvP action tokens", 
     expect(isActionToken({ ChoosePvpAttendance: { attendance: "full" } })).toBe(true);
     expect(isActionToken({ ChoosePvpAttendance: { attendance: "partial" } })).toBe(true);
     expect(isActionToken({ ChoosePvpAttendance: { attendance: "none" } })).toBe(false);
+    expect(isActionToken("AssignPvpDamageToHero")).toBe(true);
+    expect(isActionToken({ AssignPvpDamageToUnit: { unit_instance_id: "u_0" } })).toBe(true);
+    expect(isActionToken({ AssignPvpDamageToUnit: { unit_instance_id: "" } })).toBe(false);
+    expect(
+      isActionToken({
+        StealPvpArtifact: { card_id: "ruby_ring", location: "discard" },
+      })
+    ).toBe(true);
+    expect(
+      isActionToken({
+        StealPvpArtifact: {
+          card_id: "banner_of_courage",
+          location: "wounded_unit",
+          unit_instance_id: "u_0",
+        },
+      })
+    ).toBe(true);
+    expect(
+      isActionToken({
+        StealPvpArtifact: { card_id: "banner_of_courage", location: "wounded_unit" },
+      })
+    ).toBe(false);
+    expect(
+      isActionToken({
+        StealPvpArtifact: {
+          card_id: "ruby_ring",
+          location: "play_area",
+          unit_instance_id: "u_0",
+        },
+      })
+    ).toBe(false);
+    expect(
+      isActionToken({
+        StealPvpArtifact: { card_id: "ruby_ring", location: "hand" },
+      })
+    ).toBe(false);
+    expect(
+      isActionToken({ ForcePvpRetreat: { destination: { q: 1, r: 0 }, cost: 2 } })
+    ).toBe(true);
+    expect(
+      isActionToken({ ForcePvpRetreat: { destination: { q: 1.5, r: 0 }, cost: 2 } })
+    ).toBe(false);
+    expect(
+      isActionToken({ ForcePvpRetreat: { destination: { q: 1, r: 0 }, cost: -1 } })
+    ).toBe(false);
   } finally {
     conn.connection.disconnect();
   }

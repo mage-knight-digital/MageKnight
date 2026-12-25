@@ -1427,6 +1427,7 @@ mod tests {
             }),
             swiftness_removed: false,
             current_attack_unit_ids: vec![],
+            wounds_to_hand_by_player: Default::default(),
         }));
 
         assert_eq!(crate::mode_derivation::derive_mode_str(&state, 0), "combat");

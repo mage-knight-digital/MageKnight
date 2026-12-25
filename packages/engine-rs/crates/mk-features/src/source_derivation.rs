@@ -234,6 +234,21 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
             mk_types::enums::PvpDefenderAttendance::Full => SOURCE_PVP_ATTENDANCE_FULL,
             mk_types::enums::PvpDefenderAttendance::Partial => SOURCE_PVP_ATTENDANCE_PARTIAL,
         },
+        LegalAction::AssignPvpDamageToHero | LegalAction::AssignPvpDamageToUnit { .. } => {
+            "combat.assign_damage"
+        }
+        LegalAction::StealPvpArtifact { location, .. } => match location {
+            mk_types::enums::PvpArtifactLocation::Discard => {
+                crate::vocab::SOURCE_PVP_MELEE_STEAL_DISCARD
+            }
+            mk_types::enums::PvpArtifactLocation::PlayArea => {
+                crate::vocab::SOURCE_PVP_MELEE_STEAL_PLAY_AREA
+            }
+            mk_types::enums::PvpArtifactLocation::WoundedUnit => {
+                crate::vocab::SOURCE_PVP_MELEE_STEAL_WOUNDED_UNIT
+            }
+        },
+        LegalAction::ForcePvpRetreat { .. } => crate::vocab::SOURCE_PVP_MELEE_FORCE_RETREAT,
     }
 }
 
@@ -529,6 +544,29 @@ mod tests {
             },
             LegalAction::ChoosePvpAttendance {
                 attendance: mk_types::enums::PvpDefenderAttendance::Partial,
+            },
+            LegalAction::AssignPvpDamageToHero,
+            LegalAction::AssignPvpDamageToUnit {
+                unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            },
+            LegalAction::StealPvpArtifact {
+                card_id: card_id.clone(),
+                location: mk_types::enums::PvpArtifactLocation::Discard,
+                unit_instance_id: None,
+            },
+            LegalAction::StealPvpArtifact {
+                card_id: card_id.clone(),
+                location: mk_types::enums::PvpArtifactLocation::PlayArea,
+                unit_instance_id: None,
+            },
+            LegalAction::StealPvpArtifact {
+                card_id: card_id.clone(),
+                location: mk_types::enums::PvpArtifactLocation::WoundedUnit,
+                unit_instance_id: Some(mk_types::ids::UnitInstanceId::from("unit_0")),
+            },
+            LegalAction::ForcePvpRetreat {
+                destination: hex,
+                cost: 2,
             },
             LegalAction::BuySpell {
                 card_id: card_id.clone(),
@@ -929,6 +967,70 @@ mod tests {
         assert_eq!(
             derive_source(&flip_action, &base_state(true), 0),
             SOURCE_VOCAB.encode(SOURCE_COMBAT_FLIP_SKILL_BACK)
+        );
+
+        // Verify each new PvP damage / steal / retreat action maps to its exact source (not swapped).
+        let dummy_card = CardId::from(mk_data::cards::CARD_RUBY_RING);
+        assert_eq!(
+            derive_source_str(&LegalAction::AssignPvpDamageToHero, &base_state(true), 0),
+            "combat.assign_damage"
+        );
+        assert_eq!(
+            derive_source_str(
+                &LegalAction::AssignPvpDamageToUnit {
+                    unit_instance_id: unit_inst.clone(),
+                },
+                &base_state(true),
+                0
+            ),
+            "combat.assign_damage"
+        );
+        assert_eq!(
+            derive_source_str(
+                &LegalAction::StealPvpArtifact {
+                    card_id: dummy_card.clone(),
+                    location: mk_types::enums::PvpArtifactLocation::Discard,
+                    unit_instance_id: None,
+                },
+                &base_state(true),
+                0
+            ),
+            crate::vocab::SOURCE_PVP_MELEE_STEAL_DISCARD
+        );
+        assert_eq!(
+            derive_source_str(
+                &LegalAction::StealPvpArtifact {
+                    card_id: dummy_card.clone(),
+                    location: mk_types::enums::PvpArtifactLocation::PlayArea,
+                    unit_instance_id: None,
+                },
+                &base_state(true),
+                0
+            ),
+            crate::vocab::SOURCE_PVP_MELEE_STEAL_PLAY_AREA
+        );
+        assert_eq!(
+            derive_source_str(
+                &LegalAction::StealPvpArtifact {
+                    card_id: dummy_card,
+                    location: mk_types::enums::PvpArtifactLocation::WoundedUnit,
+                    unit_instance_id: Some(unit_inst),
+                },
+                &base_state(true),
+                0
+            ),
+            crate::vocab::SOURCE_PVP_MELEE_STEAL_WOUNDED_UNIT
+        );
+        assert_eq!(
+            derive_source_str(
+                &LegalAction::ForcePvpRetreat {
+                    destination: hex,
+                    cost: 2,
+                },
+                &base_state(true),
+                0
+            ),
+            crate::vocab::SOURCE_PVP_MELEE_FORCE_RETREAT
         );
     }
 }

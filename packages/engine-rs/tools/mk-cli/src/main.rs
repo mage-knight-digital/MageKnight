@@ -1272,6 +1272,21 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ChoosePvpAttendance { attendance } => {
             format!("Choose PvP attendance: {:?}", attendance)
         }
+        LegalAction::AssignPvpDamageToHero => "Assign PvP damage to rival hero".into(),
+        LegalAction::AssignPvpDamageToUnit { unit_instance_id } => {
+            format!("Assign PvP damage to rival unit {}", unit_instance_id.as_str())
+        }
+        LegalAction::StealPvpArtifact {
+            card_id, location, ..
+        } => format!(
+            "Steal PvP artifact {} from {:?}",
+            card_id.as_str(),
+            location
+        ),
+        LegalAction::ForcePvpRetreat { destination, cost } => format!(
+            "Force PvP retreat to ({}, {}) (cost {})",
+            destination.q, destination.r, cost
+        ),
     }
 }
 

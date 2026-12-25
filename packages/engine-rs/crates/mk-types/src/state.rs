@@ -1941,6 +1941,9 @@ pub struct PvpCombatState {
     pub swiftness_removed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub current_attack_unit_ids: Vec<UnitInstanceId>,
+    /// Cumulative Hero wounds added to hand per player during this PvP combat (for knockout).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wounds_to_hand_by_player: BTreeMap<PlayerId, u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

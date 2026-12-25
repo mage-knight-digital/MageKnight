@@ -96,6 +96,8 @@ export type { ObjectiveConfig } from "./ObjectiveConfig";
 export type { OverlayTileType } from "./OverlayTileType";
 export type { PlayerId } from "./PlayerId";
 export type { PlayerScoreResult } from "./PlayerScoreResult";
+export type { PvpArtifactLocation } from "./PvpArtifactLocation";
+export type { PvpCombatOutcome } from "./PvpCombatOutcome";
 export type { PvpCombatPhase } from "./PvpCombatPhase";
 export type { PvpDefenderAttendance } from "./PvpDefenderAttendance";
 export type { PvpPendingAttack } from "./PvpPendingAttack";

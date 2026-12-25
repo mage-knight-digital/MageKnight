@@ -725,4 +725,198 @@ describe("narrateRustEvent", () => {
       playerId: "player_0",
     });
   });
+
+  it("narrates pvpDamageAssigned, pvpArtifactStolen, pvpForcedRetreat, and pvpCombatEnded events", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpDamageAssigned",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          damage: 3,
+          wounds: 1,
+          knocked_out: true,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang assigns 3 damage to Arythea — Arythea is knocked out!",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpDamageAssigned",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          damage: 3,
+          target_unit_id: "peasants",
+          wounds: 0,
+          fortitude_negated: true,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang assigns 3 damage to Arythea's Peasants (negated by Banner of Fortitude)",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpArtifactStolen",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          card_id: "ruby_ring",
+          location: "discard",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang steals Ruby Ring from Arythea",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpForcedRetreat",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          destination: { q: 2, r: 0 },
+          damage_spent: 2,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang forces Arythea to retreat to (2, 0)",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpCombatEnded",
+          aggressor_id: "player_0",
+          defender_id: "player_1",
+          outcome: "victory_by_retreat",
+          victor_id: "player_0",
+          loser_id: "player_1",
+          fame_gained: 5,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "PvP ended: Krang drove back Arythea (+5 Fame)",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpCombatEnded",
+          aggressor_id: "player_0",
+          defender_id: "player_1",
+          outcome: "draw",
+          fame_gained: 0,
+          aggressor_withdrew_to: { q: 0, r: 0 },
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "PvP ended in a draw — aggressor withdrew to (0, 0)",
+      category: "combat",
+    });
+
+    // Malformed runtime fields fall back safely without throwing or coercing "false" to true.
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpDamageAssigned",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          damage: { toString: 0 },
+          knocked_out: "false",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang assigns 0 damage to Arythea",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpForcedRetreat",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          destination: { q: { toString: 0 }, r: 0 },
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang forces Arythea to retreat",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    // Additional fallback branches: unit wound without Fortitude, missing card_id, unknown outcome.
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpDamageAssigned",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          damage: 4,
+          target_unit_id: "scouts",
+          wounds: 1,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang assigns 4 damage to Arythea's Scouts (wounded)",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpArtifactStolen",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          location: "discard",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang steals an artifact from Arythea",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpCombatEnded",
+          aggressor_id: "player_0",
+          defender_id: "player_1",
+          outcome: "unexpected_future_outcome",
+          fame_gained: 0,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "PvP ended in a draw",
+      category: "combat",
+    });
+  });
 });

@@ -128,6 +128,9 @@ impl UndoPolicy {
             | LegalAction::ActivateUnit { .. }
             | LegalAction::AssignDamageToHero { .. }
             | LegalAction::AssignDamageToUnit { .. }
+            | LegalAction::AssignPvpDamageToHero
+            | LegalAction::AssignPvpDamageToUnit { .. }
+            | LegalAction::StealPvpArtifact { .. }
             | LegalAction::DeclareRest
             | LegalAction::CompleteRest { .. }
             | LegalAction::UseSkill { .. }
@@ -197,7 +200,8 @@ impl UndoPolicy {
             | LegalAction::DisbandUnitForReward { .. }
             | LegalAction::ResolveControlOverOffers { .. }
             | LegalAction::InitiatePvp { .. }
-            | LegalAction::ChoosePvpAttendance { .. } => Self::Checkpoint,
+            | LegalAction::ChoosePvpAttendance { .. }
+            | LegalAction::ForcePvpRetreat { .. } => Self::Checkpoint,
         };
 
         if is_cross_player {

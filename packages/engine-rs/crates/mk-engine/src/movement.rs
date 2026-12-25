@@ -435,6 +435,19 @@ fn has_fixed_cost_site(state: &GameState, coord: HexCoord, hex: &HexState) -> bo
     )
 }
 
+/// Unmodified Move cost of `coord` using fixed site/overlay cost when present,
+/// otherwise printed terrain cost (ignoring movement cost/TerrainSafe modifiers).
+pub(crate) fn unmodified_site_or_terrain_cost(
+    state: &GameState,
+    coord: HexCoord,
+    hex: &HexState,
+) -> Option<u32> {
+    match site_move_cost_override(state, coord, hex) {
+        Some(OverlayMoveCost::Fixed(cost)) => Some(cost),
+        _ => get_terrain_cost(hex.terrain, state.time_of_day),
+    }
+}
+
 /// Whether `player_idx` is barred from entering `coord` by an active `TerrainProhibition`
 /// modifier (fixed-cost sites override the printed terrain, so prohibitions do not apply).
 pub(crate) fn is_hex_prohibited_by_modifiers(

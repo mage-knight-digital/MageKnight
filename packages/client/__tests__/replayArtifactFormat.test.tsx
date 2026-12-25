@@ -1178,6 +1178,37 @@ describe("replay artifact boundary validation and format fixtures", () => {
         sub_phase: "attack",
         active_player_id: "player_0",
       },
+      {
+        type: "pvpDamageAssigned",
+        attacker_id: "player_0",
+        blocker_id: "player_1",
+        damage: 3,
+        target_unit_id: "peasants",
+        wounds: 1,
+      },
+      {
+        type: "pvpArtifactStolen",
+        attacker_id: "player_0",
+        blocker_id: "player_1",
+        card_id: "ruby_ring",
+        location: "discard",
+      },
+      {
+        type: "pvpForcedRetreat",
+        attacker_id: "player_0",
+        blocker_id: "player_1",
+        destination: { q: 2, r: 0 },
+        damage_spent: 2,
+      },
+      {
+        type: "pvpCombatEnded",
+        aggressor_id: "player_0",
+        defender_id: "player_1",
+        outcome: "victory_by_retreat",
+        victor_id: "player_0",
+        loser_id: "player_1",
+        fame_gained: 3,
+      },
     ];
     expect(wrapEvents(validEvents).ok).toBe(true);
 
@@ -1201,6 +1232,22 @@ describe("replay artifact boundary validation and format fixtures", () => {
       {
         label: "pvpPhaseChanged non-string camelCase subPhase",
         event: { ...validEvents[3], subPhase: 7 },
+      },
+      {
+        label: "pvpDamageAssigned non-string target_unit_id",
+        event: { ...validEvents[4], target_unit_id: 99 },
+      },
+      {
+        label: "pvpArtifactStolen non-string location",
+        event: { ...validEvents[5], location: 12 },
+      },
+      {
+        label: "pvpForcedRetreat non-string blocker_id",
+        event: { ...validEvents[6], blocker_id: 12 },
+      },
+      {
+        label: "pvpCombatEnded non-string outcome",
+        event: { ...validEvents[7], outcome: 5 },
       },
     ];
     for (const { label, event } of invalidCases) {

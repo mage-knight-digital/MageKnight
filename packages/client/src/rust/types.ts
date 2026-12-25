@@ -70,6 +70,8 @@ export type {
   MazePath,
   OverlayTileType,
   PlayerScoreResult,
+  PvpArtifactLocation,
+  PvpCombatOutcome,
   PvpCombatPhase,
   PvpDefenderAttendance,
   PvpSubPhase,
@@ -141,8 +143,14 @@ export const ACTION_UNDERGROUND_TRAVEL = "UndergroundTravel" as const;
 export const ACTION_SELECT_SECRET_SITE_HEX = "SelectSecretSiteHex" as const;
 export const ACTION_INITIATE_PVP = "InitiatePvp" as const;
 export const ACTION_CHOOSE_PVP_ATTENDANCE = "ChoosePvpAttendance" as const;
+export const ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT = "AssignPvpDamageToUnit" as const;
+export const ACTION_STEAL_PVP_ARTIFACT = "StealPvpArtifact" as const;
+export const ACTION_FORCE_PVP_RETREAT = "ForcePvpRetreat" as const;
 export const PVP_ATTENDANCE_FULL = "full" as const;
 export const PVP_ATTENDANCE_PARTIAL = "partial" as const;
+export const PVP_ARTIFACT_LOCATION_DISCARD = "discard" as const;
+export const PVP_ARTIFACT_LOCATION_PLAY_AREA = "play_area" as const;
+export const PVP_ARTIFACT_LOCATION_WOUNDED_UNIT = "wounded_unit" as const;
 
 export const SERVER_MSG_HELLO = "hello" as const;
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;

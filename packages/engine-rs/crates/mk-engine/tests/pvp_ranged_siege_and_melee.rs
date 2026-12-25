@@ -954,9 +954,17 @@ fn partial_defender_restrictions_and_double_pass_draw_cleanup() {
 
     // Also verify finish_pvp_combat_draw is safe with Full attendance (sequences CooperativeAssaultEndTurn).
     let (mut state_full, _) = setup_pvp_in_ranged_siege(7, false, PvpDefenderAttendance::Full);
-    finish_pvp_combat_draw(&mut state_full);
+    let draw_events = finish_pvp_combat_draw(&mut state_full);
     assert!(state_full.pvp_combat.is_none());
     assert!(state_full.pending_cooperative_assault_end_turn.is_some());
+    assert!(draw_events.iter().any(|e| matches!(
+        e,
+        GameEvent::PvpCombatEnded {
+            outcome: mk_types::enums::PvpCombatOutcome::Draw,
+            fame_gained: 0,
+            ..
+        }
+    )));
 }
 
 #[test]

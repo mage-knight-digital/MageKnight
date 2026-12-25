@@ -167,6 +167,10 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::PerformIncantation => "PerformIncantation",
         LegalAction::InitiatePvp { .. } => "InitiatePvp",
         LegalAction::ChoosePvpAttendance { .. } => "ChoosePvpAttendance",
+        LegalAction::AssignPvpDamageToHero => "AssignPvpDamageToHero",
+        LegalAction::AssignPvpDamageToUnit { .. } => "AssignPvpDamageToUnit",
+        LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact",
+        LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat",
         LegalAction::Undo => "Undo",
     }
 }
@@ -262,6 +266,19 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::ChoosePvpAttendance {
             attendance: mk_types::enums::PvpDefenderAttendance::Partial,
+        },
+        LegalAction::AssignPvpDamageToHero,
+        LegalAction::AssignPvpDamageToUnit {
+            unit_instance_id: unit_instance_id.clone(),
+        },
+        LegalAction::StealPvpArtifact {
+            card_id: artifact_id.clone(),
+            location: mk_types::enums::PvpArtifactLocation::WoundedUnit,
+            unit_instance_id: Some(unit_instance_id.clone()),
+        },
+        LegalAction::ForcePvpRetreat {
+            destination: coord,
+            cost: 2,
         },
         LegalAction::InteractSite { healing: 1 },
         LegalAction::HealUnitAtSite {
@@ -481,7 +498,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 95);
+    assert_eq!(unique_tags.len(), 99);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -545,6 +562,10 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::PvpAttackPassed { .. } => "pvpAttackPassed",
         GameEvent::PvpBlockResolved { .. } => "pvpBlockResolved",
         GameEvent::PvpPhaseChanged { .. } => "pvpPhaseChanged",
+        GameEvent::PvpDamageAssigned { .. } => "pvpDamageAssigned",
+        GameEvent::PvpArtifactStolen { .. } => "pvpArtifactStolen",
+        GameEvent::PvpForcedRetreat { .. } => "pvpForcedRetreat",
+        GameEvent::PvpCombatEnded { .. } => "pvpCombatEnded",
         GameEvent::GameEnded { .. } => "gameEnded",
     }
 }
@@ -782,7 +803,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             enemy_id,
             attack_index: 0,
             damage: 4,
-            target_unit_id: Some(unit_id),
+            target_unit_id: Some(unit_id.clone()),
             wounds: 2,
             unit_destroyed: true,
             poison: true,
@@ -798,7 +819,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
         },
         GameEvent::CardGained {
             player_id: player_id.clone(),
-            card_id,
+            card_id: card_id.clone(),
         },
         GameEvent::Rested {
             player_id: player_id.clone(),
@@ -894,6 +915,54 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             sub_phase: mk_types::enums::PvpSubPhase::Attack,
             active_player_id: player_id.clone(),
         },
+        GameEvent::PvpDamageAssigned {
+            attacker_id: player_id.clone(),
+            blocker_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            damage: 3,
+            target_unit_id: Some(unit_id.clone()),
+            wounds: 0,
+            fortitude_negated: true,
+            knocked_out: false,
+        },
+        GameEvent::PvpDamageAssigned {
+            attacker_id: player_id.clone(),
+            blocker_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            damage: 2,
+            target_unit_id: None,
+            wounds: 1,
+            fortitude_negated: false,
+            knocked_out: true,
+        },
+        GameEvent::PvpArtifactStolen {
+            attacker_id: player_id.clone(),
+            blocker_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            card_id,
+            location: mk_types::enums::PvpArtifactLocation::Discard,
+        },
+        GameEvent::PvpForcedRetreat {
+            attacker_id: player_id.clone(),
+            blocker_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            destination: to,
+            damage_spent: 2,
+        },
+        GameEvent::PvpCombatEnded {
+            aggressor_id: player_id.clone(),
+            defender_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            outcome: mk_types::enums::PvpCombatOutcome::VictoryByRetreat,
+            victor_id: Some(player_id.clone()),
+            loser_id: Some(PlayerId::from(SAMPLE_PLAYER_1_ID)),
+            fame_gained: 3,
+            aggressor_withdrew_to: None,
+        },
+        GameEvent::PvpCombatEnded {
+            aggressor_id: player_id.clone(),
+            defender_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            outcome: mk_types::enums::PvpCombatOutcome::Draw,
+            victor_id: None,
+            loser_id: None,
+            fame_gained: 0,
+            aggressor_withdrew_to: Some(from),
+        },
         GameEvent::GameEnded {
             reason: SAMPLE_REASON.to_string(),
             winning_player_id: Some(player_id),
@@ -901,7 +970,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 51);
+    assert_eq!(unique_tags.len(), 55);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();

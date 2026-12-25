@@ -271,6 +271,11 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::DiscardFactionTokenForBonus { .. } => "DISCARD_FACTION_TOKEN_FOR_BONUS",
         LegalAction::InitiatePvp { .. } => crate::vocab::ACTION_INITIATE_PVP,
         LegalAction::ChoosePvpAttendance { .. } => crate::vocab::ACTION_CHOOSE_PVP_ATTENDANCE,
+        LegalAction::AssignPvpDamageToHero | LegalAction::AssignPvpDamageToUnit { .. } => {
+            "ASSIGN_DAMAGE"
+        }
+        LegalAction::StealPvpArtifact { .. } => crate::vocab::ACTION_STEAL_PVP_ARTIFACT,
+        LegalAction::ForcePvpRetreat { .. } => crate::vocab::ACTION_FORCE_PVP_RETREAT,
         LegalAction::Undo => "UNDO",
     };
     ACTION_TYPE_VOCAB.encode(type_str)
@@ -808,6 +813,60 @@ fn populate_action_features(
         LegalAction::InitiatePvp { target_player_id } => {
             if let Some(target_idx) = state.players.iter().position(|p| p.id == *target_player_id) {
                 scalars[SLOT_CHOICE_INDEX] = scale(target_idx as f32, 5.0);
+            }
+        }
+        LegalAction::AssignPvpDamageToHero => {
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+        }
+        LegalAction::AssignPvpDamageToUnit { unit_instance_id } => {
+            if let Some(pvp) = state.pvp_combat.as_deref() {
+                let (_, blocker_idx) = mk_engine::pvp::pvp_attacker_and_blocker_idx(pvp);
+                if let Some(u) = state
+                    .players
+                    .get(blocker_idx)
+                    .and_then(|p| p.units.iter().find(|u| u.instance_id == *unit_instance_id))
+                {
+                    entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+                }
+            }
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+            scalars[SLOT_HAS_UNIT] = 1.0;
+        }
+        LegalAction::StealPvpArtifact {
+            card_id,
+            location,
+            unit_instance_id,
+        } => {
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_HAS_CARD] = 1.0;
+            scalars[SLOT_COST] = scale(mk_engine::pvp::PVP_ARTIFACT_STEAL_COST as f32, 10.0);
+            if *location == mk_types::enums::PvpArtifactLocation::WoundedUnit {
+                if let (Some(uid), Some(pvp)) = (unit_instance_id.as_ref(), state.pvp_combat.as_deref()) {
+                    let (_, blocker_idx) = mk_engine::pvp::pvp_attacker_and_blocker_idx(pvp);
+                    if let Some(u) = state
+                        .players
+                        .get(blocker_idx)
+                        .and_then(|p| p.units.iter().find(|u| u.instance_id == *uid))
+                    {
+                        entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+                    }
+                }
+                scalars[SLOT_HAS_UNIT] = 1.0;
+            }
+        }
+        LegalAction::ForcePvpRetreat { destination, cost } => {
+            let origin = state
+                .pvp_combat
+                .as_deref()
+                .map(|pvp| pvp.combat_hex_coord)
+                .or(player.position)
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((destination.q - origin.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((destination.r - origin.r) as f32, 10.0);
+            scalars[SLOT_COST] = scale(*cost as f32, 10.0);
+            if let Some(hex) = state.map.hexes.get(&destination.key()) {
+                scalars[SLOT_MOVE_TERRAIN_DIFFICULTY] = terrain_difficulty(hex.terrain);
+                scalars[SLOT_MOVE_HAS_SITE] = if hex.site.is_some() { 1.0 } else { 0.0 };
             }
         }
     }
@@ -1575,7 +1634,7 @@ mod tests {
             LegalAction::ResolveBookOfWisdom { selection_index: 0 },
             LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
             LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
-            LegalAction::AssignBanner { hand_index: 0, card_id: card, unit_instance_id: unit_inst.clone() },
+            LegalAction::AssignBanner { hand_index: 0, card_id: card.clone(), unit_instance_id: unit_inst.clone() },
             LegalAction::UseBannerCourage { unit_instance_id: unit_inst.clone() },
             LegalAction::UseBannerFear { unit_instance_id: unit_inst.clone(), enemy_instance_id: enemy_inst, attack_index: 0 },
             LegalAction::ConvertMoveToAttack { move_points: 1, attack_type: CombatValueType::Attack },
@@ -1588,7 +1647,7 @@ mod tests {
             LegalAction::ResolveTerrainCostReduction { terrain: Terrain::Plains },
             LegalAction::ResolveCrystalRollColor { color: BasicManaColor::Red },
             LegalAction::ForfeitUnitReward,
-            LegalAction::DisbandUnitForReward { unit_instance_id: unit_inst, reward_unit_id: unit },
+            LegalAction::DisbandUnitForReward { unit_instance_id: unit_inst.clone(), reward_unit_id: unit },
             LegalAction::ForfeitTurn,
             LegalAction::UseFactionToken { token_id: FactionTokenId::from(FIRE_GEM) },
             LegalAction::DiscardFactionTokenForBonus {
@@ -1600,6 +1659,19 @@ mod tests {
             },
             LegalAction::ChoosePvpAttendance {
                 attendance: mk_types::enums::PvpDefenderAttendance::Full,
+            },
+            LegalAction::AssignPvpDamageToHero,
+            LegalAction::AssignPvpDamageToUnit {
+                unit_instance_id: unit_inst.clone(),
+            },
+            LegalAction::StealPvpArtifact {
+                card_id: card.clone(),
+                location: mk_types::enums::PvpArtifactLocation::WoundedUnit,
+                unit_instance_id: Some(unit_inst.clone()),
+            },
+            LegalAction::ForcePvpRetreat {
+                destination: hex,
+                cost: 2,
             },
             LegalAction::Undo,
         ];
@@ -1670,6 +1742,149 @@ mod tests {
             initiate[SLOT_CHOICE_INDEX],
             scale(1.0, 5.0),
             "initiate pvp encodes target player index"
+        );
+
+        // Set up active PvP Melee AssignDamage state to verify blocker unit & retreat encoding.
+        let origin = mk_types::hex::HexCoord::new(1, 0);
+        let dest = mk_types::hex::HexCoord::new(2, 0);
+        state.map.hexes.insert(
+            dest.key(),
+            mk_types::state::HexState {
+                coord: dest,
+                terrain: mk_types::enums::Terrain::Plains,
+                tile_id: mk_types::enums::TileId::StartingA,
+                site: None,
+                enemies: Default::default(),
+                rampaging_enemies: Default::default(),
+                shield_tokens: Vec::new(),
+                ruins_token: None,
+            },
+        );
+        state.players[1].units.push(mk_types::state::PlayerUnit {
+            instance_id: mk_types::ids::UnitInstanceId::from("u_blk_0"),
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_PEASANTS),
+            level: 1,
+            state: mk_types::enums::UnitState::Ready,
+            wounded: true,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+            poisoned: false,
+        });
+        state.pvp_combat = Some(Box::new(mk_types::state::PvpCombatState {
+            aggressor_id: state.players[0].id.clone(),
+            aggressor_idx: 0,
+            defender_id: state.players[1].id.clone(),
+            defender_idx: 1,
+            combat_hex_coord: origin,
+            aggressor_origin: Some(mk_types::hex::HexCoord::new(0, 0)),
+            is_at_fortified_site: false,
+            phase: mk_types::enums::PvpCombatPhase::Melee,
+            sub_phase: mk_types::enums::PvpSubPhase::AssignDamage,
+            current_attacker_id: Some(state.players[0].id.clone()),
+            defender_attendance: Some(mk_types::enums::PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: Some(mk_types::state::PvpPendingAttack {
+                elements: mk_types::state::ElementalValues {
+                    physical: 5,
+                    ..Default::default()
+                },
+                total_attack: 5,
+                remaining_damage: 5,
+                block_applied: 0,
+                is_melee: true,
+                attacking_unit_ids: Vec::new(),
+            }),
+            swiftness_removed: false,
+            current_attack_unit_ids: Vec::new(),
+            wounds_to_hand_by_player: Default::default(),
+        }));
+
+        let hero_dmg = encode_single_action(&state, 0, &LegalAction::AssignPvpDamageToHero);
+        assert_eq!(hero_dmg.scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+
+        let unit_dmg = encode_single_action(
+            &state,
+            0,
+            &LegalAction::AssignPvpDamageToUnit {
+                unit_instance_id: mk_types::ids::UnitInstanceId::from("u_blk_0"),
+            },
+        );
+        assert_eq!(
+            unit_dmg.unit_id,
+            UNIT_VOCAB.encode(mk_data::units::UNIT_PEASANTS)
+        );
+        assert_eq!(unit_dmg.scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
+        assert_eq!(unit_dmg.scalars[SLOT_HAS_UNIT], 1.0);
+
+        let steal = encode_single_action(
+            &state,
+            0,
+            &LegalAction::StealPvpArtifact {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_RUBY_RING),
+                location: mk_types::enums::PvpArtifactLocation::WoundedUnit,
+                unit_instance_id: Some(mk_types::ids::UnitInstanceId::from("u_blk_0")),
+            },
+        );
+        assert_eq!(steal.card_id, CARD_VOCAB.encode(mk_data::cards::CARD_RUBY_RING));
+        assert_eq!(steal.unit_id, UNIT_VOCAB.encode(mk_data::units::UNIT_PEASANTS));
+        assert_eq!(steal.scalars[SLOT_HAS_CARD], 1.0);
+        assert_eq!(steal.scalars[SLOT_HAS_UNIT], 1.0);
+        assert!((steal.scalars[SLOT_COST] - scale(5.0, 10.0)).abs() < 1e-6);
+
+        let retreat = encode_single_action(
+            &state,
+            0,
+            &LegalAction::ForcePvpRetreat {
+                destination: dest,
+                cost: 2,
+            },
+        );
+        assert!((retreat.scalars[SLOT_TARGET_DQ] - scale(1.0, 10.0)).abs() < 1e-6);
+        assert!((retreat.scalars[SLOT_TARGET_DR] - scale(0.0, 10.0)).abs() < 1e-6);
+        assert!((retreat.scalars[SLOT_COST] - scale(2.0, 10.0)).abs() < 1e-6);
+        assert_eq!(retreat.scalars[SLOT_MOVE_HAS_SITE], 0.0);
+        assert_eq!(
+            retreat.scalars[SLOT_MOVE_TERRAIN_DIFFICULTY],
+            terrain_difficulty(mk_types::enums::Terrain::Plains)
+        );
+
+        let site_dest = mk_types::hex::HexCoord::new(1, 1);
+        state.map.hexes.insert(
+            site_dest.key(),
+            mk_types::state::HexState {
+                coord: site_dest,
+                terrain: mk_types::enums::Terrain::Hills,
+                tile_id: mk_types::enums::TileId::StartingA,
+                site: Some(mk_types::state::Site {
+                    site_type: mk_types::enums::SiteType::Village,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: None,
+                    is_secret: false,
+                    deep_mine_colors: None,
+                }),
+                enemies: Default::default(),
+                rampaging_enemies: Default::default(),
+                shield_tokens: Vec::new(),
+                ruins_token: None,
+            },
+        );
+        let site_retreat = encode_single_action(
+            &state,
+            0,
+            &LegalAction::ForcePvpRetreat {
+                destination: site_dest,
+                cost: 3,
+            },
+        );
+        assert_eq!(site_retreat.scalars[SLOT_MOVE_HAS_SITE], 1.0);
+        assert_eq!(
+            site_retreat.scalars[SLOT_MOVE_TERRAIN_DIFFICULTY],
+            terrain_difficulty(mk_types::enums::Terrain::Hills)
         );
     }
 

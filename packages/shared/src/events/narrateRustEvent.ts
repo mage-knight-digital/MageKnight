@@ -94,6 +94,18 @@ function heroName(
   return player ? capitalize(player.hero) : playerId;
 }
 
+/** Validate and format a hex coordinate payload from untrusted replay events. */
+function formatSafeHexCoord(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const { q, r } = value as { q?: unknown; r?: unknown };
+  if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) {
+    return null;
+  }
+  return `(${q}, ${r})`;
+}
+
 /** Format time of day for display */
 export function formatTimeOfDay(tod: string): string {
   switch (tod) {
@@ -558,6 +570,84 @@ export function narrateRustEvent(
             : "Attack";
       const suffix = activeName ? ` — ${activeName}` : "";
       return msg(`PvP ${phaseLabel}: ${subLabel}${suffix}`, EVENT_CATEGORY.COMBAT, activeId);
+    }
+
+    case "pvpDamageAssigned": {
+      const attackerId = field(event, "attacker_id", "attackerId") as string | undefined;
+      const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
+      const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
+      const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
+      const rawDamage = event["damage"];
+      const damage = typeof rawDamage === "number" && Number.isFinite(rawDamage) ? rawDamage : 0;
+      const targetUnitId = field(event, "target_unit_id", "targetUnitId") as string | undefined;
+      const fortitudeNegated = field(event, "fortitude_negated", "fortitudeNegated") === true;
+      const knockedOut = field(event, "knocked_out", "knockedOut") === true;
+      if (targetUnitId) {
+        const unitLabel = formatEntityName(targetUnitId);
+        const outcome = fortitudeNegated ? " (negated by Banner of Fortitude)" : " (wounded)";
+        return msg(
+          `${attackerName} assigns ${damage} damage to ${blockerName}'s ${unitLabel}${outcome}`,
+          EVENT_CATEGORY.COMBAT,
+          attackerId,
+        );
+      }
+      const koSuffix = knockedOut ? ` — ${blockerName} is knocked out!` : "";
+      return msg(
+        `${attackerName} assigns ${damage} damage to ${blockerName}${koSuffix}`,
+        EVENT_CATEGORY.COMBAT,
+        attackerId,
+      );
+    }
+
+    case "pvpArtifactStolen": {
+      const attackerId = field(event, "attacker_id", "attackerId") as string | undefined;
+      const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
+      const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
+      const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
+      const cardId = field(event, "card_id", "cardId") as string | undefined;
+      const cardLabel = cardId ? formatEntityName(cardId) : "an artifact";
+      return msg(
+        `${attackerName} steals ${cardLabel} from ${blockerName}`,
+        EVENT_CATEGORY.COMBAT,
+        attackerId,
+      );
+    }
+
+    case "pvpForcedRetreat": {
+      const attackerId = field(event, "attacker_id", "attackerId") as string | undefined;
+      const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
+      const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
+      const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
+      const coord = formatSafeHexCoord(event["destination"]);
+      const where = coord ? ` to ${coord}` : "";
+      return msg(
+        `${attackerName} forces ${blockerName} to retreat${where}`,
+        EVENT_CATEGORY.COMBAT,
+        attackerId,
+      );
+    }
+
+    case "pvpCombatEnded": {
+      const outcome = event["outcome"] as string | undefined;
+      const victorId = field(event, "victor_id", "victorId") as string | undefined;
+      const loserId = field(event, "loser_id", "loserId") as string | undefined;
+      const rawFame = field(event, "fame_gained", "fameGained");
+      const fameGained = typeof rawFame === "number" && Number.isFinite(rawFame) ? rawFame : 0;
+      const withdrewCoord = formatSafeHexCoord(
+        field(event, "aggressor_withdrew_to", "aggressorWithdrewTo"),
+      );
+      if (outcome === "victory_by_retreat") {
+        const victorName = victorId ? heroName(players, victorId) : "Victor";
+        const loserName = loserId ? heroName(players, loserId) : "Opponent";
+        const fameSuffix = fameGained > 0 ? ` (+${fameGained} Fame)` : "";
+        return msg(
+          `PvP ended: ${victorName} drove back ${loserName}${fameSuffix}`,
+          EVENT_CATEGORY.COMBAT,
+          victorId,
+        );
+      }
+      const withdrawSuffix = withdrewCoord ? ` — aggressor withdrew to ${withdrewCoord}` : "";
+      return msg(`PvP ended in a draw${withdrawSuffix}`, EVENT_CATEGORY.COMBAT);
     }
 
     case "combatEnded": {

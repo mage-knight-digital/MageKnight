@@ -1355,7 +1355,7 @@ pub(crate) fn apply_auto_damage(
 }
 
 
-fn discard_non_wounds_from_hand(player: &mut PlayerState) {
+pub(crate) fn discard_non_wounds_from_hand(player: &mut PlayerState) {
     let non_wounds: Vec<_> = player
         .hand
         .iter()
