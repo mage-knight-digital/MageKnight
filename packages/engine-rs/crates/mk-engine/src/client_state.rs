@@ -148,6 +148,9 @@ fn to_client_pvp_combat(pvp: &PvpCombatState) -> ClientPvpCombatState {
         sub_phase: pvp.sub_phase,
         current_attacker_id: pvp.current_attacker_id.clone(),
         defender_attendance: pvp.defender_attendance,
+        pending_attack: pvp.pending_attack.clone(),
+        swiftness_removed: pvp.swiftness_removed,
+        consecutive_passes: pvp.consecutive_passes,
     }
 }
 

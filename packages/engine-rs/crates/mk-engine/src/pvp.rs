@@ -280,6 +280,9 @@ pub fn enter_pvp_combat(
         defender_attendance: None,
         consecutive_passes: 0,
         pre_attendance_plunder_checked: false,
+        pending_attack: None,
+        swiftness_removed: false,
+        current_attack_unit_ids: Vec::new(),
     }));
 
     prepare_defender_pre_attendance(state);

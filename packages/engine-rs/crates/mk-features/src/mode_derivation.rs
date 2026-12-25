@@ -424,6 +424,9 @@ mod tests {
             defender_attendance: None,
             consecutive_passes: 0,
             pre_attendance_plunder_checked: false,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: Vec::new(),
         }));
         cases.push((pvp_att, MODE_PVP_DEFENDER_ATTENDANCE));
         // Every active pending branch

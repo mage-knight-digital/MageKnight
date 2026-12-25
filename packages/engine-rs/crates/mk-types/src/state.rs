@@ -1898,6 +1898,22 @@ pub struct GameState {
     pub completed_combat: Option<CompletedCombat>,
 }
 
+/// Snapshot of a committed PvP attack awaiting blocking and/or damage assignment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PvpPendingAttack {
+    pub elements: ElementalValues,
+    pub total_attack: u32,
+    pub remaining_damage: u32,
+    #[serde(default)]
+    pub block_applied: u32,
+    #[serde(default)]
+    pub is_melee: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attacking_unit_ids: Vec<UnitInstanceId>,
+}
+
 /// Active Player vs. Player combat state (mutually exclusive with `GameState::combat`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PvpCombatState {
@@ -1919,6 +1935,12 @@ pub struct PvpCombatState {
     pub consecutive_passes: u8,
     #[serde(default)]
     pub pre_attendance_plunder_checked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_attack: Option<PvpPendingAttack>,
+    #[serde(default)]
+    pub swiftness_removed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub current_attack_unit_ids: Vec<UnitInstanceId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
