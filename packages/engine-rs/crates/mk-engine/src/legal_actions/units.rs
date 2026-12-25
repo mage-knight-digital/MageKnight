@@ -397,10 +397,7 @@ fn ability_is_playable_in_pvp_combat_with(
     let Some(combat_phase) = crate::pvp::pvp_phase_as_combat_phase(pvp) else {
         return false;
     };
-    let ranged_blocked = pvp.phase == mk_types::enums::PvpCombatPhase::RangedSiege
-        && pvp.sub_phase == mk_types::enums::PvpSubPhase::Attack
-        && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
-        && !crate::combat::has_add_siege_to_attacks(state, player_idx);
+    let ranged_blocked = crate::pvp::is_pvp_ranged_blocked(state, player_idx);
     if !phase_allows_ability(&slot.ability, combat_phase, ranged_blocked) {
         return false;
     }

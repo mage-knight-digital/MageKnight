@@ -453,7 +453,14 @@ fn extract_combat(
                         .pending_attack
                         .as_ref()
                         .map_or(0.0, |pa| pa.remaining_damage as f32);
-                    let is_fortified = if pvp.is_at_fortified_site { 1.0 } else { 0.0 };
+                    let is_fortified = if pvp.is_at_fortified_site
+                        && pvp.aggressor_id == player.id
+                        && pvp.phase == mk_types::enums::PvpCombatPhase::RangedSiege
+                    {
+                        1.0
+                    } else {
+                        0.0
+                    };
                     return (
                         [
                             1.0,
@@ -1392,6 +1399,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
         );
         mk_engine::setup::place_initial_tiles(&mut state);
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
         state.pvp_combat = Some(Box::new(mk_types::state::PvpCombatState {
             aggressor_id: state.players[0].id.clone(),
             aggressor_idx: 0,
@@ -1433,17 +1441,27 @@ mod tests {
             ),
             "combat.play_card.basic"
         );
+        let (combat_scalars, enemy_ids, _) = extract_combat(&state, &state.players[0]);
+        assert_eq!(combat_scalars[0], 1.0, "in_combat");
+        assert_eq!(combat_scalars[2], 1.0, "Block phase one-hot");
+        assert!((combat_scalars[7] - scale(4.0, 20.0)).abs() < 1e-6);
+        assert_eq!(combat_scalars[8], 1.0, "is_fortified for aggressor in RangedSiege");
+        let (defender_scalars, _, _) = extract_combat(&state, &state.players[1]);
+        assert_eq!(defender_scalars[8], 0.0, "is_fortified must be 0.0 for defender");
+        assert!(enemy_ids.is_empty());
+
         let features = encode_state(&state, 0);
-        assert_eq!(features.combat_scalars[0], 1.0, "in_combat");
-        assert_eq!(features.combat_scalars[2], 1.0, "Block phase one-hot");
-        assert!((features.combat_scalars[7] - scale(4.0, 20.0)).abs() < 1e-6);
-        assert_eq!(features.combat_scalars[8], 1.0, "is_fortified");
+        assert_eq!(
+            crate::vocab::MODE_VOCAB.decode(features.mode_id),
+            Some("combat")
+        );
         assert!(features.combat_enemy_ids.is_empty());
 
         state.pvp_combat.as_mut().unwrap().phase = mk_types::enums::PvpCombatPhase::Melee;
         state.pvp_combat.as_mut().unwrap().sub_phase = mk_types::enums::PvpSubPhase::Attack;
-        let melee_features = encode_state(&state, 0);
-        assert_eq!(melee_features.combat_scalars[0], 1.0, "in_combat");
-        assert_eq!(melee_features.combat_scalars[4], 1.0, "Attack phase one-hot");
+        let (melee_scalars, _, _) = extract_combat(&state, &state.players[0]);
+        assert_eq!(melee_scalars[0], 1.0, "in_combat");
+        assert_eq!(melee_scalars[4], 1.0, "Attack phase one-hot");
+        assert_eq!(melee_scalars[8], 0.0, "is_fortified must be 0.0 in Melee");
     }
 }

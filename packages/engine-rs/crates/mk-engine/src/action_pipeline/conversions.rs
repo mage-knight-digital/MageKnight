@@ -31,18 +31,12 @@ pub(super) fn apply_convert_move_to_attack(
         ApplyError::InternalError("ConvertMoveToAttack: no matching modifier for amount".into())
     })?;
 
-    if attack_type == mk_types::modifier::CombatValueType::Ranged {
-        let pvp_ranged_blocked = state.pvp_combat.as_deref().is_some_and(|pvp| {
-            pvp.phase == PvpCombatPhase::RangedSiege
-                && pvp.sub_phase == PvpSubPhase::Attack
-                && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
-                && !crate::combat::has_add_siege_to_attacks(state, player_idx)
-        });
-        if pvp_ranged_blocked {
-            return Err(ApplyError::InternalError(
-                "ConvertMoveToAttack: ranged attacks blocked by PvP fortification".into(),
-            ));
-        }
+    if attack_type == mk_types::modifier::CombatValueType::Ranged
+        && crate::pvp::is_pvp_ranged_blocked(state, player_idx)
+    {
+        return Err(ApplyError::InternalError(
+            "ConvertMoveToAttack: ranged attacks blocked by PvP fortification".into(),
+        ));
     }
 
     let attack_points = move_points / cost_per_point;

@@ -602,15 +602,6 @@ pub fn pvp_attacker_and_blocker_idx(pvp: &PvpCombatState) -> (usize, usize) {
     }
 }
 
-/// Index of the other participant in `pvp`.
-pub fn pvp_opponent_idx(pvp: &PvpCombatState, player_idx: usize) -> usize {
-    if player_idx == pvp.aggressor_idx {
-        pvp.defender_idx
-    } else {
-        pvp.aggressor_idx
-    }
-}
-
 /// Whether `player_idx` is attacking against a fortified defender without `IgnoreFortification`.
 pub fn is_pvp_fortified_for_player(
     state: &GameState,
@@ -620,6 +611,16 @@ pub fn is_pvp_fortified_for_player(
     pvp.is_at_fortified_site
         && player_idx == pvp.aggressor_idx
         && !modifiers::is_rule_active(state, player_idx, RuleOverride::IgnoreFortification)
+}
+
+/// Whether PvP fortification currently blocks non-Siege Ranged attacks for `player_idx`.
+pub fn is_pvp_ranged_blocked(state: &GameState, player_idx: usize) -> bool {
+    state.pvp_combat.as_deref().is_some_and(|pvp| {
+        pvp.phase == PvpCombatPhase::RangedSiege
+            && pvp.sub_phase == PvpSubPhase::Attack
+            && is_pvp_fortified_for_player(state, pvp, player_idx)
+            && !crate::combat::has_add_siege_to_attacks(state, player_idx)
+    })
 }
 
 /// Whether sideways cards are blocked in the current PvP sub-phase (`RangedSiege` + `Attack`).
@@ -1065,14 +1066,12 @@ pub fn can_player_activate_skill(
             player_idx == pvp.defender_idx && def.is_motivation
         }
         PvpCombatPhase::RangedSiege | PvpCombatPhase::Melee => {
-            if player_idx == pvp.defender_idx
-                && pvp.defender_attendance == Some(PvpDefenderAttendance::Partial)
-            {
-                // Motivation has SkillPhaseRestriction::NoCombat so phase checks block it once combat begins.
-                def.is_motivation
-            } else {
-                player_idx == pvp.aggressor_idx || player_idx == pvp.defender_idx
-            }
+            // Motivation has SkillPhaseRestriction::NoCombat and is only valid during DefenderAttendance.
+            let is_partial_defender = player_idx == pvp.defender_idx
+                && pvp.defender_attendance == Some(PvpDefenderAttendance::Partial);
+            !def.is_motivation
+                && !is_partial_defender
+                && (player_idx == pvp.aggressor_idx || player_idx == pvp.defender_idx)
         }
     }
 }

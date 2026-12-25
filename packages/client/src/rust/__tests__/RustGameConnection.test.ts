@@ -2804,6 +2804,8 @@ test("decodeServerMessage validates pvpCombat snapshots and PvP action tokens", 
       isAtFortifiedSite: false,
       phase: "defender_attendance" as const,
       subPhase: "attack" as const,
+      swiftnessRemoved: false,
+      consecutivePasses: 0,
     };
 
     const beforeValid = conn.options.onGameUpdate.mock.calls.length;

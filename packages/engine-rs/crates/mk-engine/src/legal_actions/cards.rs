@@ -227,7 +227,13 @@ impl CombatPlayabilityContext {
             siege_only: pvp_fortified_attack,
             has_siege_add,
             has_attack_conversion: in_ranged_siege
-                && has_attack_conversion_modifier(state, player_idx),
+                && if state.pvp_combat.is_some() {
+                    // Bare TransformAttacksColdFire leaves Melee attacks in `normal_elements`,
+                    // which PvP RangedSiege ignores; only AddSiegeToAttacks makes them eligible.
+                    has_siege_add
+                } else {
+                    has_attack_conversion_modifier(state, player_idx)
+                },
             has_single_card_ranged: in_ranged_siege
                 && has_single_card_ranged_modifier(state, player_idx),
             allow_single_card_ranged: false,

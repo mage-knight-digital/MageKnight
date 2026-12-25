@@ -209,7 +209,7 @@ pub(super) fn apply_discard_for_crystal(
 
 /// Sacrifice (Offering powered): choose crystal pair combo → convert to tokens + attack per pair.
 pub(super) fn apply_sacrifice(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    if state.combat.is_none() {
+    if !crate::pvp::is_in_any_combat(state) {
         // Sacrifice produces attacks — only in combat
         return ResolveResult::Skipped;
     }

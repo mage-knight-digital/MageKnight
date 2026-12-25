@@ -548,7 +548,7 @@ pub(super) fn apply_terrain_based_block(
     state: &mut GameState,
     player_idx: usize,
 ) -> ResolveResult {
-    if state.combat.is_none() {
+    if !crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
     }
 

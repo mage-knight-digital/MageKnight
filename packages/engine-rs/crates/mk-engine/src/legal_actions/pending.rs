@@ -116,7 +116,7 @@ pub(super) fn enumerate_pending(
             }
         }
         ActivePending::UnitAbilityChoice { options, .. } => {
-            let combat_phase = state.combat.as_ref().map(|c| c.phase);
+            let combat_phase = crate::pvp::combat_phase_for_state(state);
             for (i, option) in options.iter().enumerate() {
                 if super::units::unit_ability_choice_option_allowed(option, combat_phase) {
                     actions.push(LegalAction::ResolveChoice { choice_index: i });

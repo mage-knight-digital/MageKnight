@@ -46,7 +46,7 @@ pub(crate) fn compute_puppet_master_attacks(token: &KeptEnemyToken) -> Elemental
 /// Phase-legal `(allow_attack, allow_block)` flags for expending a kept token with Puppet Master.
 pub(crate) fn puppet_master_expend_modes(state: &GameState, player_idx: usize) -> (bool, bool) {
     let allow_attack = crate::combat::phase_allows_melee_attack(state, player_idx);
-    let allow_block = state.combat.as_ref().map(|c| c.phase) == Some(CombatPhase::Block);
+    let allow_block = crate::pvp::combat_phase_for_state(state) == Some(CombatPhase::Block);
     (allow_attack, allow_block)
 }
 
@@ -670,14 +670,12 @@ fn find_transforming_shapeshift(
                         .filter_map(classify_shapeshift_leaf)
                         .collect();
                     let has_useful_new_option = new_opts.iter().any(|opt| {
-                        let phase_useful = state.combat.as_ref().is_none_or(|combat| {
-                            !crate::legal_actions::cards::is_combat_effect_dominated(
-                                state,
-                                player_idx,
-                                combat.phase,
-                                opt,
-                            )
-                        });
+                        let phase_useful =
+                            crate::pvp::combat_phase_for_state(state).is_none_or(|phase| {
+                                !crate::legal_actions::cards::is_combat_effect_dominated(
+                                    state, player_idx, phase, opt,
+                                )
+                            });
                         phase_useful
                             && classify_shapeshift_leaf(opt)
                                 .is_some_and(|leaf| !orig_leaves.contains(&leaf))

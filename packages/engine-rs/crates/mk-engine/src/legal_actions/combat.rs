@@ -366,12 +366,7 @@ pub(super) fn enumerate_conversion_actions(
         return;
     };
 
-    let pvp_ranged_blocked = state.pvp_combat.as_deref().is_some_and(|pvp| {
-        pvp.phase == mk_types::enums::PvpCombatPhase::RangedSiege
-            && pvp.sub_phase == mk_types::enums::PvpSubPhase::Attack
-            && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
-            && !crate::combat::has_add_siege_to_attacks(state, player_idx)
-    });
+    let pvp_ranged_blocked = crate::pvp::is_pvp_ranged_blocked(state, player_idx);
 
     let player = &state.players[player_idx];
     let player_id = &player.id;

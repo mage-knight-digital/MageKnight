@@ -1,13 +1,18 @@
 //! Integration tests for PvP Ranged & Siege (`#454`) and Melee (`#455`) combat phases.
 
 use arrayvec::ArrayVec;
-use mk_data::cards::{CARD_FIREBALL, CARD_ICE_SHIELD, CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS};
+use mk_data::cards::{
+    CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_FIREBALL, CARD_ICE_SHIELD, CARD_MARCH, CARD_OFFERING,
+    CARD_RAGE, CARD_SWIFTNESS,
+};
+use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::scenarios::{full_conquest_2p, SCENARIO_FULL_CONQUEST_2P};
 use mk_data::skills::{
-    SKILL_ARYTHEA_MOTIVATION, SKILL_KRANG_BATTLE_FRENZY, SKILL_TOVAK_SHIELD_MASTERY,
+    SKILL_ARYTHEA_MOTIVATION, SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_PUPPET_MASTER,
+    SKILL_TOVAK_SHIELD_MASTERY,
 };
 use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
-use mk_data::units::{UNIT_CATAPULTS, UNIT_FORESTERS, UNIT_PEASANTS};
+use mk_data::units::{UNIT_CATAPULTS, UNIT_UTEM_SWORDSMEN};
 use mk_engine::action_pipeline::{apply_checked_action, apply_legal_action};
 use mk_engine::card_play::{play_card_sideways, CardPlayError};
 use mk_engine::client_state::to_client_state;
@@ -27,7 +32,9 @@ use mk_types::enums::{
 };
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, ModifierId, PlayerId, SkillId, TacticId, UnitId, UnitInstanceId};
+use mk_types::ids::{
+    CardId, EnemyId, ModifierId, PlayerId, SkillId, TacticId, UnitId, UnitInstanceId,
+};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::{
     ActiveModifier, CombatValueType, ModifierDuration, ModifierEffect, ModifierScope,
@@ -35,8 +42,8 @@ use mk_types::modifier::{
 };
 use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::{
-    ElementalValues, HexState, InteractiveSkillPlacement, InteractiveSkillPayload, ManaToken,
-    ManaTokenSource, PlayerFlags, PlayerUnit, Site,
+    ElementalValues, HexState, InteractiveSkillPlacement, InteractiveSkillPayload, KeptEnemyToken,
+    ManaToken, ManaTokenSource, PlayerFlags, PlayerUnit, Site,
 };
 
 fn setup_pvp_in_ranged_siege(
@@ -725,14 +732,9 @@ fn contributing_unit_recorded_and_defender_out_of_turn_tools_work() {
     let (mut state, mut undo) =
         setup_pvp_in_ranged_siege(5, false, PvpDefenderAttendance::Full);
 
-    // Give Defender (player_1, NOT turn_owner_player_id) Catapults, Peasants, Foresters,
-    // Battle Frenzy, a returnable center skill, and move/influence conversions.
+    // Give Defender (player_1, NOT turn_owner_player_id) Catapults, a returnable center skill,
+    // and move/influence conversions.
     give_unit(&mut state, 1, "u_catapults", UNIT_CATAPULTS, 3);
-    give_unit(&mut state, 1, "u_peasants", UNIT_PEASANTS, 1);
-    give_unit(&mut state, 1, "u_foresters", UNIT_FORESTERS, 1);
-    state.players[1]
-        .skills
-        .push(SkillId::from(SKILL_KRANG_BATTLE_FRENZY));
     state.players[1].move_points = 1;
     state.players[1].influence_points = 1;
     push_player_modifier(
@@ -754,15 +756,23 @@ fn contributing_unit_recorded_and_defender_out_of_turn_tools_work() {
             payload: InteractiveSkillPayload::PrayerOfWeather,
         });
 
-    let def_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
-    assert!(def_legal.actions.iter().any(|a| matches!(
-        a,
-        LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_SHIELD_MASTERY
-    )));
-    assert!(def_legal.actions.contains(&LegalAction::ConvertMoveToAttack {
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: SkillId::from(SKILL_TOVAK_SHIELD_MASTERY),
+    };
+    let convert_move_action = LegalAction::ConvertMoveToAttack {
         move_points: 1,
         attack_type: CombatValueType::Ranged,
-    }));
+    };
+    let def_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(def_legal.actions.contains(&return_action));
+    assert!(def_legal.actions.contains(&convert_move_action));
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 1, &return_action, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 1, &convert_move_action, epoch).unwrap();
+    assert_eq!(state.players[1].move_points, 0);
+
+    let def_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
     let catapults_action = def_legal
         .actions
         .iter()
@@ -822,7 +832,7 @@ fn contributing_unit_recorded_and_defender_out_of_turn_tools_work() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
 
-    // Defender in Block can use InfluenceToBlock conversion and ApplyBlockBoost.
+    // Defender in Block can execute InfluenceToBlock conversion and ApplyBlockBoost.
     push_player_modifier(
         &mut state,
         1,
@@ -846,16 +856,21 @@ fn contributing_unit_recorded_and_defender_out_of_turn_tools_work() {
     );
     state.players[1].combat_accumulator.block = 2;
     state.players[1].combat_accumulator.block_elements.physical = 2;
-    let blk_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
-    assert!(blk_legal
-        .actions
-        .contains(&LegalAction::ConvertInfluenceToBlock {
-            influence_points: 1,
-            element: None,
-        }));
-    assert!(blk_legal.actions.contains(&LegalAction::ApplyBlockBoost {
+    let convert_inf_action = LegalAction::ConvertInfluenceToBlock {
+        influence_points: 1,
+        element: None,
+    };
+    let boost_action = LegalAction::ApplyBlockBoost {
         element: Element::Physical,
-    }));
+    };
+    let blk_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(blk_legal.actions.contains(&convert_inf_action));
+    assert!(blk_legal.actions.contains(&boost_action));
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 1, &convert_inf_action, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 1, &boost_action, epoch).unwrap();
+    assert_eq!(state.players[1].combat_accumulator.block_elements.physical, 4);
 }
 
 #[test]
@@ -990,4 +1005,232 @@ fn cross_player_undo_checkpoints_and_empty_hand_melee_pass() {
     assert!(def_blk.actions.contains(&LegalAction::EndCombatPhase));
     assert!(!def_blk.actions.contains(&LegalAction::AnnounceEndOfRound));
     assert!(!def_blk.actions.contains(&LegalAction::ForfeitTurn));
+}
+
+#[test]
+fn unit_ability_choice_works_in_pvp_attack_and_block_without_softlock() {
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(9, false, PvpDefenderAttendance::Full);
+
+    // Move to Melee Attack for player_0 and activate Utem Swordsmen ability 2 (AttackOrBlockWoundSelf).
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    give_unit(&mut state, 0, "u_swords_0", UNIT_UTEM_SWORDSMEN, 2);
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from("u_swords_0"),
+            ability_index: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+    let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(choice_legal
+        .actions
+        .contains(&LegalAction::ResolveChoice { choice_index: 0 }));
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+    assert!(state.players[0].units[0].wounded);
+
+    // Commit attack -> player_1 Block also resolves AttackOrBlockWoundSelf cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    give_unit(&mut state, 1, "u_swords_1", UNIT_UTEM_SWORDSMEN, 2);
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from("u_swords_1"),
+            ability_index: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+    let blk_choice_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(blk_choice_legal
+        .actions
+        .contains(&LegalAction::ResolveChoice { choice_index: 0 }));
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[1].combat_accumulator.block, 6);
+    assert!(state.players[1].units[0].wounded);
+}
+
+#[test]
+fn terrain_based_block_and_sacrifice_execute_in_pvp_combat() {
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(10, false, PvpDefenderAttendance::Full);
+    // Double pass to Melee Attack for player_0.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    // Offering powered (Sacrifice) at Night with 1 Red + 1 Green crystal grants Siege attack > 0.
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].hand = vec![CardId::from(CARD_OFFERING)];
+    set_exact_mana(&mut state, 0, &[ManaColor::Red, ManaColor::Black]);
+    state.players[0].crystals.red = 1;
+    state.players[0].crystals.green = 1;
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_OFFERING),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    resolve_any_choice(&mut state, &mut undo, 0, 0);
+    assert!(
+        pvp_eligible_attack_elements(&state, state.pvp_combat.as_ref().unwrap(), 0).total() > 0,
+        "Sacrifice must produce eligible PvP attack"
+    );
+
+    // Commit attack -> player_1 plays One With The Land powered (TerrainBasedBlock) in Block.
+    // Note: uses apply_legal_action matching test_skills_batch3 (pre-existing contains_healing_effect
+    // filter in legal_actions/cards.rs excludes Choice cards containing GainHealing in combat).
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    state.players[1].hand = vec![CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)];
+    set_exact_mana(&mut state, 1, &[ManaColor::Green]);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Without wounds in combat, Move and Heal are filtered out -> TerrainBasedBlock auto-resolves.
+    assert!(state.players[1].pending.active.is_none());
+    assert!(
+        state.players[1].combat_accumulator.block > 0,
+        "TerrainBasedBlock must add block during PvP Block"
+    );
+}
+
+#[test]
+fn puppet_master_block_full_defender_tactic_coldfire_melee_gate_and_motivation_reject() {
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(11, false, PvpDefenderAttendance::Full);
+    // Full-attendance defender has ROUND_ORDER_TOKEN_FLIPPED, so The Right Moment is blocked.
+    state.players[1].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+    state.players[1]
+        .skills
+        .push(SkillId::from(SKILL_ARYTHEA_MOTIVATION));
+
+    // Bare TransformAttacksColdFire (no AddSiegeToAttacks) must NOT enumerate melee-only Rage.
+    push_player_modifier(
+        &mut state,
+        1,
+        "mod_coldfire_only",
+        ModifierEffect::TransformAttacksColdFire,
+        ModifierDuration::Combat,
+    );
+    state.players[1].hand = vec![CardId::from(CARD_RAGE)];
+    let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(!legal.actions.contains(&LegalAction::ActivateTactic));
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { card_id, .. } | LegalAction::PlayCardPowered { card_id, .. }
+            if card_id.as_str() == CARD_RAGE
+    )));
+
+    // Direct apply_use_skill for Motivation must be rejected during RangedSiege.
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_MOTIVATION),
+        },
+        epoch,
+    )
+    .is_err());
+
+    // Enter Block -> Puppet Master can expend a kept enemy token for Block (armor 4 -> block 2).
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_KRANG_PUPPET_MASTER));
+    state.players[0].kept_enemy_tokens.push(KeptEnemyToken {
+        enemy_id: EnemyId::from(ENEMY_PROWLERS),
+        token_id: None,
+        name: "Prowlers".to_string(),
+        attack: 4,
+        attack_element: Element::Physical,
+        armor: 4,
+    });
+    state.players[1].combat_accumulator.attack.ranged = 3;
+    state.players[1].combat_accumulator.attack.ranged_elements.physical = 3;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::ResolveAttack, epoch).unwrap();
+    let pm_action = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_KRANG_PUPPET_MASTER),
+    };
+    let blk_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(blk_legal.actions.contains(&pm_action));
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &pm_action, epoch).unwrap();
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            mk_types::pending::ChoiceResolution::PuppetMasterUseMode {
+                allow_attack,
+                allow_block,
+                block_value,
+                ..
+            } => {
+                assert!(!*allow_attack);
+                assert!(*allow_block);
+                assert_eq!(*block_value, 2);
+            }
+            other => panic!("Expected PuppetMasterUseMode, got {other:?}"),
+        },
+        other => panic!("Expected ActivePending::Choice, got {other:?}"),
+    }
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 2);
+    assert!(state.players[0].kept_enemy_tokens.is_empty());
 }
