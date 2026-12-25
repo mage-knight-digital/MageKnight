@@ -3021,6 +3021,7 @@ test("sendNewGame forwards hotseat teams, sendSelectTeam queues before handshake
     onlinePending.connection.sendSelectTeam("team_a");
     expect(JSON.parse(onlinePending.sent[2]!)).toEqual({ type: "select_team", team: "team_a" });
 
+    const lobbyBefore = onlinePending.options.onLobbyUpdate.mock.calls.length;
     const errorsBefore = onlinePending.options.onError.mock.calls.length;
     onlinePending.deliver(
       JSON.stringify({
@@ -3031,15 +3032,43 @@ test("sendNewGame forwards hotseat teams, sendSelectTeam queues before handshake
           playerCount: 4,
           status: "lobby",
           slots: [
-            { playerId: "player_0", heroId: "arythea", team: "team_a", ready: true },
-            { playerId: null, heroId: null, team: "team_b", ready: false },
-            { playerId: null, heroId: null, team: "team_a", ready: false },
-            { playerId: null, heroId: null, team: "team_b", ready: false },
+            { playerId: "player_0", heroId: "arythea", team: "team_a", teamConfirmed: true, ready: true },
+            { playerId: null, heroId: null, team: "team_b", teamConfirmed: false, ready: false },
+            { playerId: null, heroId: null, team: "team_a", teamConfirmed: false, ready: false },
+            { playerId: null, heroId: null, team: "team_b", teamConfirmed: false, ready: false },
           ],
         },
       })
     );
     expect(onlinePending.options.onError.mock.calls.length).toBe(errorsBefore);
+    expect(onlinePending.options.onLobbyUpdate.mock.calls.length).toBe(lobbyBefore + 1);
+    const deliveredLobby = onlinePending.options.onLobbyUpdate.mock.calls[lobbyBefore]?.[0];
+    expect(deliveredLobby?.slots.map((s) => s.team)).toEqual([
+      "team_a",
+      "team_b",
+      "team_a",
+      "team_b",
+    ]);
+    expect(deliveredLobby?.slots.map((s) => s.teamConfirmed)).toEqual([true, false, false, false]);
+
+    onlinePending.deliver(
+      JSON.stringify({
+        type: "lobby_update",
+        lobby: {
+          gameId: "TEAM01",
+          scenarioId: "full_conquest_4p_teams",
+          playerCount: 4,
+          status: "lobby",
+          slots: [
+            { playerId: "player_0", heroId: "arythea", team: "team_a", teamConfirmed: "yes", ready: true },
+            { playerId: null, heroId: null, team: "team_b", teamConfirmed: false, ready: false },
+            { playerId: null, heroId: null, team: "team_a", teamConfirmed: false, ready: false },
+            { playerId: null, heroId: null, team: "team_b", teamConfirmed: false, ready: false },
+          ],
+        },
+      })
+    );
+    expect(onlinePending.options.onError.mock.calls.length).toBe(errorsBefore + 1);
 
     onlinePending.deliver(
       JSON.stringify({
@@ -3058,7 +3087,7 @@ test("sendNewGame forwards hotseat teams, sendSelectTeam queues before handshake
         },
       })
     );
-    expect(onlinePending.options.onError.mock.calls.length).toBe(errorsBefore + 1);
+    expect(onlinePending.options.onError.mock.calls.length).toBe(errorsBefore + 2);
   } finally {
     onlinePending.connection.disconnect();
   }

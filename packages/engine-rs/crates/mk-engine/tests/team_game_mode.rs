@@ -30,8 +30,8 @@ use mk_types::modifier::{
     ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
 };
 use mk_types::scoring::{
-    AchievementCategory, BaseScoreMode, ScoringModuleConfig, ScoringModuleType,
-    VictoryPointsModuleConfig,
+    AchievementCategory, BaseScoreMode, MineModuleConfig, RelicModuleConfig, ScoringModuleConfig,
+    ScoringModuleType, VictoryPointsModuleConfig,
 };
 use mk_types::state::{
     GameState, HexState, InteractiveSkillPayload, InteractiveSkillPlacement, PlayerFlags, Site,
@@ -288,6 +288,42 @@ fn pass_through_and_forced_withdrawal_from_ally_hex_with_site_suppression() {
     );
     ensure_hex(&mut state, clear_plains, Terrain::Plains, None);
 
+    // Unconquered Dungeon offers EnterSite when alone, and suppresses it when teammate shares hex.
+    let dungeon = HexCoord::new(5, 0);
+    ensure_hex(
+        &mut state,
+        dungeon,
+        Terrain::Hills,
+        Some(Site {
+            site_type: SiteType::Dungeon,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    state.players[0].position = Some(dungeon);
+    state.players[1].position = Some(HexCoord::new(-1, 0));
+    state.players[0]
+        .flags
+        .remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    assert!(
+        enumerate_legal_actions(&state, 0)
+            .actions
+            .contains(&LegalAction::EnterSite),
+        "EnterSite must be available at unconquered Dungeon when alone"
+    );
+    state.players[1].position = Some(dungeon);
+    assert!(
+        !enumerate_legal_actions(&state, 0)
+            .actions
+            .contains(&LegalAction::EnterSite),
+        "EnterSite must be suppressed when teammate shares Dungeon hex"
+    );
+
     // Passing through ally-occupied hex to a clear hex -> 0 wounds, no Forced Withdrawal.
     state.players[0].position = Some(p0_start);
     state.players[0].move_points = 10;
@@ -541,8 +577,10 @@ fn team_scoring_lowest_fame_best_achievements_and_city_conquest() {
         p.units.clear();
     }
 
-    // Team A: P0 (Fame 40, 0 Spells, 0 Wounds), P1 (Fame 10, 3 Spells, 4 Wounds)
+    // Team A: P0 (Fame 40, 1 Spell, 1 Wound), P1 (Fame 10, 3 Spells, 4 Wounds)
+    // Distinct nonzero contributions distinguish max/min selection from summation.
     state.players[0].fame = 40;
+    state.players[0].hand = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_WOUND)];
     state.players[1].fame = 10;
     state.players[1].hand = vec![
         CardId::from(CARD_FIREBALL),
@@ -554,10 +592,15 @@ fn team_scoring_lowest_fame_best_achievements_and_city_conquest() {
         CardId::from(CARD_WOUND),
     ];
 
-    // Team B: P2 (Fame 15, 1 Spell, 1 Wound), P3 (Fame 15, 1 Spell, 1 Wound)
+    // Team B: P2 (Fame 15, 2 Spells, 2 Wounds), P3 (Fame 15, 1 Spell, 1 Wound)
     state.players[2].fame = 15;
     state.players[3].fame = 15;
-    state.players[2].hand = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_WOUND)];
+    state.players[2].hand = vec![
+        CardId::from(CARD_FIREBALL),
+        CardId::from(CARD_FIREBALL),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+    ];
     state.players[3].hand = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_WOUND)];
 
     let result = calculate_final_scores(&state);
@@ -583,6 +626,18 @@ fn team_scoring_lowest_fame_best_achievements_and_city_conquest() {
     assert_eq!(a_knowledge.title_bonus, 3);
     assert_eq!(a_knowledge.total_points, 9);
 
+    let b_knowledge = team_b
+        .achievements
+        .as_ref()
+        .unwrap()
+        .category_scores
+        .iter()
+        .find(|c| c.category == AchievementCategory::GreatestKnowledge)
+        .unwrap();
+    assert_eq!(b_knowledge.base_points, 4);
+    assert_eq!(b_knowledge.title_bonus, 0);
+    assert_eq!(b_knowledge.total_points, 4);
+
     let a_beating = team_a
         .achievements
         .as_ref()
@@ -595,7 +650,20 @@ fn team_scoring_lowest_fame_best_achievements_and_city_conquest() {
     assert_eq!(a_beating.title_bonus, -3);
     assert_eq!(a_beating.total_points, -11);
 
+    let b_beating = team_b
+        .achievements
+        .as_ref()
+        .unwrap()
+        .category_scores
+        .iter()
+        .find(|c| c.category == AchievementCategory::GreatestBeating)
+        .unwrap();
+    assert_eq!(b_beating.base_points, -4);
+    assert_eq!(b_beating.title_bonus, 0);
+    assert_eq!(b_beating.total_points, -4);
+
     // Verify tie state when Team A and Team B end up equal.
+    state.players[0].hand.clear();
     state.players[1].hand.clear();
     state.players[2].hand.clear();
     state.players[3].hand.clear();
@@ -662,4 +730,158 @@ fn end_turn_works_via_apply_legal_action_in_team_game() {
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch)
         .expect("EndTurn succeeds");
     assert_eq!(state.current_player_index, 1);
+}
+
+#[test]
+fn team_scoring_mine_and_relic_modules_pick_best_teammate_and_award_titles() {
+    let mut state = setup_team_game();
+    for p in &mut state.players {
+        p.fame = 0;
+    }
+    let sc = state.scenario_config.scoring_config.as_mut().unwrap();
+    sc.achievements.enabled = false;
+    sc.modules = vec![
+        ScoringModuleConfig::Mine(MineModuleConfig {
+            countryside_points: 2,
+            core_points: 4,
+            title_name: "Greatest Liberator".to_string(),
+            title_bonus: 5,
+            title_tied_bonus: 2,
+        }),
+        ScoringModuleConfig::Relic(RelicModuleConfig {
+            points_per_piece: 4,
+            every_player_found_bonus: None,
+            all_pieces_found_bonus: None,
+            title_name: Some("Greatest Relic Hunter".to_string()),
+            title_bonus: Some(5),
+            title_tied_bonus: Some(2),
+        }),
+    ];
+
+    let conquered_mine = |owner: PlayerId| Site {
+        site_type: SiteType::Mine,
+        owner: Some(owner),
+        is_conquered: true,
+        is_burned: false,
+        is_secret: false,
+        city_color: None,
+        mine_color: Some(BasicManaColor::Green),
+        deep_mine_colors: None,
+    };
+    let insert_mine = |state: &mut GameState, coord: HexCoord, tile_id: TileId, owner: PlayerId| {
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Hills,
+                tile_id,
+                site: Some(conquered_mine(owner)),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    };
+
+    // Team A: P0 has 1 countryside mine (2), P1 has 1 countryside + 1 core mine (6).
+    // Team B: P2 has 1 core mine (4), P3 has 1 countryside mine (2).
+    insert_mine(&mut state, HexCoord::new(10, 0), TileId::StartingB, PlayerId::from("player_0"));
+    insert_mine(&mut state, HexCoord::new(11, 0), TileId::StartingB, PlayerId::from("player_1"));
+    insert_mine(&mut state, HexCoord::new(12, 0), TileId::Core1, PlayerId::from("player_1"));
+    insert_mine(&mut state, HexCoord::new(13, 0), TileId::Core1, PlayerId::from("player_2"));
+    insert_mine(&mut state, HexCoord::new(14, 0), TileId::StartingB, PlayerId::from("player_3"));
+
+    // Relic pieces: Team A (P0=1, P1=3 -> best 3), Team B (P2=2, P3=1 -> best 2).
+    state.players[0].relic_pieces = 1;
+    state.players[1].relic_pieces = 3;
+    state.players[2].relic_pieces = 2;
+    state.players[3].relic_pieces = 1;
+
+    let result = calculate_final_scores(&state);
+    let teams = result.team_results.expect("team_results present");
+    let team_a_mine = teams[0]
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::Mine)
+        .unwrap();
+    let team_b_mine = teams[1]
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::Mine)
+        .unwrap();
+    assert_eq!(team_a_mine.points, 6 + 5);
+    assert_eq!(
+        team_a_mine.title.as_ref().map(|t| (t.name.as_str(), t.bonus, t.is_tied)),
+        Some(("Greatest Liberator", 5, false))
+    );
+    assert_eq!(team_b_mine.points, 4);
+    assert!(team_b_mine.title.is_none());
+
+    let team_a_relic = teams[0]
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::Relic)
+        .unwrap();
+    let team_b_relic = teams[1]
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::Relic)
+        .unwrap();
+    assert_eq!(team_a_relic.points, 3 * 4 + 5);
+    assert_eq!(
+        team_a_relic.title.as_ref().map(|t| (t.name.as_str(), t.bonus, t.is_tied)),
+        Some(("Greatest Relic Hunter", 5, false))
+    );
+    assert_eq!(team_b_relic.points, 2 * 4);
+    assert!(team_b_relic.title.is_none());
+}
+
+#[test]
+fn team_hand_limit_takes_max_of_owned_keeps_and_adjacent_city() {
+    let setup_with_owned_keeps = |owned_keep_count: usize| -> GameState {
+        let mut state = setup_team_game();
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        let ally_keep = HexCoord::new(1, 0);
+        let adj_city = HexCoord::new(2, 0);
+
+        ensure_hex(&mut state, ally_keep, Terrain::Plains, Some(conquered_keep(p1.clone())));
+        state.map.hexes.get_mut(&ally_keep.key()).unwrap().shield_tokens = vec![p1];
+        ensure_hex(&mut state, adj_city, Terrain::Plains, Some(conquered_city(p0.clone())));
+        state.map.hexes.get_mut(&adj_city.key()).unwrap().shield_tokens = vec![p0.clone()];
+
+        for i in 0..owned_keep_count {
+            ensure_hex(
+                &mut state,
+                HexCoord::new(10 + i as i32, 0),
+                Terrain::Plains,
+                Some(conquered_keep(p0.clone())),
+            );
+        }
+
+        state.players[0].position = Some(ally_keep);
+        state.players[1].position = Some(HexCoord::new(-1, 0));
+        state.players[2].position = Some(HexCoord::new(-2, 0));
+        state.players[3].position = Some(HexCoord::new(-3, 0));
+        state.players[0].hand.clear();
+        state.players[0].deck = vec![CardId::from(CARD_MARCH); 12];
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state
+    };
+
+    // keep_bonus (1) < city_bonus (2) -> max is +2.
+    let mut one_keep = setup_with_owned_keeps(1);
+    let _ = end_turn(&mut one_keep, 0).expect("end turn with 1 keep adjacent to led city");
+    assert_eq!(one_keep.players[0].hand.len(), one_keep.players[0].hand_limit as usize + 2);
+
+    // keep_bonus (3) > city_bonus (2) -> max is +3.
+    let mut three_keeps = setup_with_owned_keeps(3);
+    let _ = end_turn(&mut three_keeps, 0).expect("end turn with 3 keeps adjacent to led city");
+    assert_eq!(
+        three_keeps.players[0].hand.len(),
+        three_keeps.players[0].hand_limit as usize + 3
+    );
 }

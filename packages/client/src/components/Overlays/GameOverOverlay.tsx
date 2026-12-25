@@ -257,12 +257,7 @@ function GameOverScoreboard({
       if (index > 0 && teamResult.totalScore < sorted[index - 1]!.totalScore) {
         currentRank = index + 1;
       }
-      const isWinner =
-        concededByPlayerId != null
-          ? finalScore.winningTeam === teamResult.team
-          : finalScore.isTied
-            ? teamResult.totalScore === sorted[0]!.totalScore
-            : finalScore.winningTeam === teamResult.team;
+      const isWinner = finalScore.winningTeam === teamResult.team;
       return {
         rank: currentRank,
         teamResult,
@@ -274,7 +269,7 @@ function GameOverScoreboard({
         isWinner,
       };
     });
-  }, [finalScore, concededByPlayerId, players, myPlayerId]);
+  }, [finalScore, players, myPlayerId]);
 
   const isTeamMode = rankedTeamEntries.length > 0;
   const objectiveBanner = finalScore ? formatObjectiveBanner(finalScore) : null;
@@ -289,9 +284,10 @@ function GameOverScoreboard({
       headline = `${TEAM_LABELS[finalScore.winningTeam]} Wins!`;
       subheadline = `${concederName} conceded`;
     } else if (finalScore.isTied) {
-      headline = isVictoryPointsMode ? "No Winner (Tie)" : "Shared Victory (Tie)";
+      headline = "No Winner (Tie)";
+      const topScore = rankedTeamEntries[0]?.teamResult.totalScore;
       const tiedLabels = rankedTeamEntries
-        .filter((entry) => entry.isWinner)
+        .filter((entry) => entry.teamResult.totalScore === topScore)
         .map((entry) => entry.label);
       if (tiedLabels.length > 0) {
         subheadline = isVictoryPointsMode
@@ -508,9 +504,7 @@ function GameOverScoreboard({
                               )}
                               {entry.isWinner && (
                                 <span className="game-over-badge game-over-badge--winner">
-                                  {finalScore?.isTied && concededByPlayerId == null
-                                    ? "Tied"
-                                    : "Winner"}
+                                  Winner
                                 </span>
                               )}
                               {teamConceded && (

@@ -2,4 +2,4 @@
 import type { Hero } from "./Hero";
 import type { Team } from "./Team";
 
-export type LobbySlot = { playerId: string | null, heroId: Hero | null, team?: Team, ready: boolean, };
+export type LobbySlot = { playerId: string | null, heroId: Hero | null, team?: Team, teamConfirmed?: boolean, ready: boolean, };

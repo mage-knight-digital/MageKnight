@@ -6425,4 +6425,10 @@ pub(crate) mod tests {
         assert!(!crate::volkare::is_volkare_figure_at(&state, plains));
         assert!(is_safe_space(&state, 0, plains));
     }
+
+    #[test]
+    fn needs_forced_withdrawal_from_ally_handles_out_of_bounds_index() {
+        let state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        assert!(!needs_forced_withdrawal_from_ally(&state, state.players.len()));
+    }
 }

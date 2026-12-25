@@ -454,6 +454,7 @@ struct RoomSlot {
     session_token: Option<String>,
     hero_id: Option<Hero>,
     team: Option<Team>,
+    team_confirmed: bool,
     last_disconnect_reason: Option<(u64, ConnectionCloseReason)>,
 }
 
@@ -464,6 +465,7 @@ impl RoomSlot {
             session_token: None,
             hero_id: None,
             team,
+            team_confirmed: false,
             last_disconnect_reason: None,
         }
     }
@@ -473,7 +475,10 @@ impl RoomSlot {
             player_id: self.player_id.clone(),
             hero_id: self.hero_id,
             team: self.team,
-            ready: self.player_id.is_some() && self.hero_id.is_some(),
+            team_confirmed: self.team.map(|_| self.team_confirmed),
+            ready: self.player_id.is_some()
+                && self.hero_id.is_some()
+                && (self.team.is_none() || self.team_confirmed),
         }
     }
 }
@@ -593,6 +598,9 @@ impl GameRoom {
         let mut scenario_config = mk_data::scenarios::get_scenario(&self.scenario_id)
             .expect("validated scenario must exist");
         let teams: Option<Vec<Team>> = if scenario_config.teams_enabled {
+            if !self.slots.iter().all(|slot| slot.team_confirmed) {
+                return None;
+            }
             let collected: Vec<Team> = self.slots.iter().filter_map(|slot| slot.team).collect();
             if !mk_engine::teams::is_balanced_2v2(&collected) {
                 return None;
@@ -1196,13 +1204,16 @@ impl RoomRegistry {
             .slot_index_for_player(player_id)
             .ok_or(LobbyError::PlayerNotInRoom)?;
 
-        if entry.room.slots[slot_idx].team == Some(team) {
+        if entry.room.slots[slot_idx].team == Some(team)
+            && entry.room.slots[slot_idx].team_confirmed
+        {
             return Ok(());
         }
 
         // Allow temporary unbalanced states (e.g. 3v1) so players can swap freely;
-        // start_game_if_ready() gates launch on balanced 2v2 teams.
+        // start_game_if_ready() gates launch on confirmed, balanced 2v2 teams.
         entry.room.slots[slot_idx].team = Some(team);
+        entry.room.slots[slot_idx].team_confirmed = true;
         let started_events = entry.room.start_game_if_ready();
 
         let lobby = entry.room.lobby_state();
@@ -3092,8 +3103,27 @@ mod tests {
         // Drain earlier messages on p0 socket.
         while rx0.try_recv().is_ok() {}
 
-        // P2 switches to TeamB -> now balanced 2v2 -> game starts automatically!
+        // P2 switches to TeamB -> balanced 2v2, but P0 and P3 have not yet confirmed teams.
         reg.select_team(&p0.game_id, &p2.player_id, c2.conn_id, Team::TeamB)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap().status,
+            LobbyStatus::Lobby
+        );
+
+        // P0 confirms default TeamA -> still waiting on P3.
+        reg.select_team(&p0.game_id, &p0.player_id, c0.conn_id, Team::TeamA)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap().status,
+            LobbyStatus::Lobby
+        );
+
+        // Drain earlier messages on p0 socket.
+        while rx0.try_recv().is_ok() {}
+
+        // P3 confirms default TeamB -> all teams confirmed and balanced 2v2 -> game starts!
+        reg.select_team(&p0.game_id, &p3.player_id, c3.conn_id, Team::TeamB)
             .unwrap();
         let entry = reg.rooms.get(&p0.game_id).unwrap();
         assert_eq!(entry.room.status, LobbyStatus::Started);
@@ -3134,7 +3164,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code(), ERR_TEAMS_NOT_SUPPORTED);
 
-        // Deterministic randomize_teams keeps 2 TeamA and 2 TeamB.
+        // Deterministic randomize_teams keeps 2 TeamA and 2 TeamB and actually shuffles.
         let rand_a = reg
             .create_room_with_options(CreateRoomOptions {
                 player_count: 4,
@@ -3157,7 +3187,89 @@ mod tests {
         let teams_b: Vec<Team> = rand_b.lobby.slots.iter().filter_map(|s| s.team).collect();
         assert!(mk_engine::teams::is_balanced_2v2(&teams_a));
         assert_eq!(teams_a, teams_b);
-        let _ = c0;
+
+        let mut saw_non_default = false;
+        for seed in 1u32..=16 {
+            let room = reg
+                .create_room_with_options(CreateRoomOptions {
+                    player_count: 4,
+                    scenario_id: Some(SCENARIO_FULL_CONQUEST_4P_TEAMS.to_string()),
+                    seed: Some(seed),
+                    randomize_teams: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            let assigned: Vec<Team> = room.lobby.slots.iter().filter_map(|s| s.team).collect();
+            assert!(mk_engine::teams::is_balanced_2v2(&assigned));
+            if assigned.as_slice() != mk_engine::teams::DEFAULT_2V2_TEAMS {
+                saw_non_default = true;
+            }
+        }
+        assert!(
+            saw_non_default,
+            "expected randomize_teams to differ from DEFAULT_2V2_TEAMS for at least one seed in 1..=16"
+        );
+    }
+
+    #[test]
+    fn online_team_lobby_requires_team_confirmation_even_with_balanced_defaults() {
+        use mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P_TEAMS;
+
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 4,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_4P_TEAMS.to_string()),
+                seed: Some(77),
+                hero_id: Some(Hero::Arythea),
+                ..Default::default()
+            })
+            .unwrap();
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (p2, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (p3, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        let (c2, _rx2) = connect_player(&mut reg, &p0.game_id, &p2.session_token);
+        let (c3, _rx3) = connect_player(&mut reg, &p0.game_id, &p3.session_token);
+
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+        reg.select_hero(&p0.game_id, &p2.player_id, c2.conn_id, Hero::Goldyx)
+            .unwrap();
+        reg.select_hero(&p0.game_id, &p3.player_id, c3.conn_id, Hero::Norowas)
+            .unwrap();
+
+        let lobby = reg.get_lobby(&p0.game_id).unwrap();
+        assert_eq!(lobby.status, LobbyStatus::Lobby);
+        assert!(lobby.slots.iter().all(|s| s.team_confirmed == Some(false)));
+        assert!(lobby.slots.iter().all(|s| !s.ready));
+
+        reg.select_team(&p0.game_id, &p0.player_id, c0.conn_id, Team::TeamA)
+            .unwrap();
+        // Idempotent re-confirm on already confirmed team stays in lobby.
+        reg.select_team(&p0.game_id, &p0.player_id, c0.conn_id, Team::TeamA)
+            .unwrap();
+        let lobby = reg.get_lobby(&p0.game_id).unwrap();
+        assert_eq!(lobby.slots[0].team_confirmed, Some(true));
+        assert!(lobby.slots[0].ready);
+        assert_eq!(lobby.status, LobbyStatus::Lobby);
+
+        reg.select_team(&p0.game_id, &p1.player_id, c1.conn_id, Team::TeamB)
+            .unwrap();
+        reg.select_team(&p0.game_id, &p2.player_id, c2.conn_id, Team::TeamA)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap().status,
+            LobbyStatus::Lobby
+        );
+
+        reg.select_team(&p0.game_id, &p3.player_id, c3.conn_id, Team::TeamB)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap().status,
+            LobbyStatus::Started
+        );
     }
 
     #[test]

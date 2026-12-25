@@ -2118,12 +2118,12 @@ mod tests {
             Err(SetupError::InvalidTeamAssignment(_))
         ));
 
-        // Non-4p rejected
+        // Non-4p rejected (pass None so player-count validation is isolated)
         assert!(matches!(
             try_create_multiplayer_game_with_teams(
                 42,
                 &heroes_4[..2],
-                Some(&[Team::TeamA, Team::TeamB]),
+                None,
                 full_conquest_4p_teams(),
                 SCENARIO_FULL_CONQUEST_4P_TEAMS,
             ),

@@ -155,17 +155,36 @@ function makeFinalScore(overrides: Partial<FinalScoreResult> = {}): FinalScoreRe
   };
 }
 
+function extractRow(html: string, testId: string): string {
+  const marker = `data-testid="${testId}"`;
+  const markerIdx = html.indexOf(marker);
+  expect(markerIdx).toBeGreaterThan(-1);
+  const startIdx = html.lastIndexOf("<tr", markerIdx);
+  const endIdx = html.indexOf("</tr>", markerIdx);
+  expect(startIdx).toBeGreaterThan(-1);
+  expect(endIdx).toBeGreaterThan(startIdx);
+  return html.slice(startIdx, endIdx + "</tr>".length);
+}
+
 describe("GameOverOverlay team scoring", () => {
   test("renders team standings, winning team headline, and member names", () => {
     mockState = makeTeamState(makeFinalScore());
     const html = renderToStaticMarkup(<GameOverOverlay />);
 
     expect(html).toContain("Team A Wins!");
-    expect(html).toContain("Arythea &amp; Tovak");
-    expect(html).toContain('data-testid="game-over-team-standing-team_a"');
-    expect(html).toContain('data-testid="game-over-team-standing-team_b"');
-    expect(html).toContain("19");
-    expect(html).toContain("17");
+    const teamARow = extractRow(html, "game-over-team-standing-team_a");
+    expect(teamARow).toContain("Arythea &amp; Tovak");
+    expect(teamARow).toContain("game-over-table__row--winner");
+    expect(teamARow).toContain(">10<");
+    expect(teamARow).toContain(">+9<");
+    expect(teamARow).toContain(">19<");
+
+    const teamBRow = extractRow(html, "game-over-team-standing-team_b");
+    expect(teamBRow).toContain("Goldyx &amp; Norowas");
+    expect(teamBRow).not.toContain("game-over-table__row--winner");
+    expect(teamBRow).toContain(">15<");
+    expect(teamBRow).toContain(">+2<");
+    expect(teamBRow).toContain(">17<");
   });
 
   test("renders tied teams headline when teams tie", () => {
@@ -174,7 +193,11 @@ describe("GameOverOverlay team scoring", () => {
     mockState = makeTeamState(score);
     const html = renderToStaticMarkup(<GameOverOverlay />);
 
-    expect(html).toContain("Shared Victory (Tie)");
+    expect(html).toContain("No Winner (Tie)");
+    expect(html).not.toContain("Shared Victory");
+    expect(html).not.toContain("game-over-table__row--winner");
+    expect(html).not.toContain(">Winner<");
+    expect(html).toContain("#1");
     expect(html).toContain("Team A &amp; Team B tied for highest total score");
   });
 

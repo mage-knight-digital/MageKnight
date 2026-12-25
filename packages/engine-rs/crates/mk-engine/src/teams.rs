@@ -30,6 +30,18 @@ pub fn player_team(state: &GameState, player_id: &PlayerId) -> Option<Team> {
         .and_then(|p| p.team)
 }
 
+/// Map a player's assigned [`Team`] to index `0` (`TeamA`) or `1` (`TeamB`),
+/// falling back to [`DEFAULT_2V2_TEAMS`] by seat index when unassigned.
+pub fn team_slot(player: &mk_types::state::PlayerState, player_idx: usize) -> usize {
+    match player
+        .team
+        .unwrap_or(DEFAULT_2V2_TEAMS[player_idx % DEFAULT_2V2_TEAMS.len()])
+    {
+        Team::TeamA => 0,
+        Team::TeamB => 1,
+    }
+}
+
 /// Return `true` when `a` and `b` are distinct teammates on the same team in a team scenario.
 pub fn are_teammates(state: &GameState, a: &PlayerId, b: &PlayerId) -> bool {
     a != b
@@ -167,5 +179,32 @@ mod tests {
         assert!(!are_allies(&ffa, &p0, &p1));
         assert!(can_pvp(&ffa, &p0, &p1));
         assert_eq!(opposing_team_on_concede(&ffa, 0), None);
+    }
+
+    #[test]
+    fn team_slot_maps_explicit_and_fallback_assignments() {
+        let mut state = crate::setup::try_create_multiplayer_game_with_teams(
+            42,
+            &HEROES_4,
+            Some(&[Team::TeamB, Team::TeamA, Team::TeamB, Team::TeamA]),
+            full_conquest_4p_teams(),
+            SCENARIO_FULL_CONQUEST_4P_TEAMS,
+        )
+        .unwrap();
+
+        assert_eq!(team_slot(&state.players[0], 0), 1);
+        assert_eq!(team_slot(&state.players[1], 1), 0);
+        assert_eq!(team_slot(&state.players[2], 2), 1);
+        assert_eq!(team_slot(&state.players[3], 3), 0);
+
+        for player in &mut state.players {
+            player.team = None;
+        }
+        assert_eq!(
+            (0..4)
+                .map(|i| team_slot(&state.players[i], i))
+                .collect::<Vec<_>>(),
+            vec![0, 1, 0, 1]
+        );
     }
 }

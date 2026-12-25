@@ -140,6 +140,7 @@ function isLobby(value: unknown): boolean {
       (slot["playerId"] === null || isId(slot["playerId"])) &&
       (slot["heroId"] === null || isId(slot["heroId"])) &&
       (slot["team"] === undefined || isTeam(slot["team"])) &&
+      (slot["teamConfirmed"] === undefined || typeof slot["teamConfirmed"] === "boolean") &&
       typeof slot["ready"] === "boolean"
     );
 }

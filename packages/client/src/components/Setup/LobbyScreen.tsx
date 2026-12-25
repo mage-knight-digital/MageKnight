@@ -72,13 +72,20 @@ function getWaitingMessage(lobby: LobbyState, openSeats: number): string {
   if (openSeats > 0) {
     return `Waiting for ${COUNT_WORDS[openSeats] ?? openSeats} more ${openSeats === 1 ? "player" : "players"}`;
   }
-  // The last pick starts the game, so here at least one player is still choosing or teams are imbalanced.
+  // The last ready confirmation starts the game, so here at least one player is still choosing, teams are imbalanced, or teams are unconfirmed.
   const choosing = lobby.slots.filter((slot) => slot.heroId === null).length;
   if (choosing > 0) {
     return `Waiting for ${COUNT_WORDS[choosing] ?? choosing} ${choosing === 1 ? "player" : "players"} to pick a hero`;
   }
   if (!isLobbyTeamsBalanced(lobby)) {
     return "Waiting for balanced teams (2 vs 2)";
+  }
+  const isTeamLobby = lobby.slots.some((slot) => slot.team !== undefined);
+  if (isTeamLobby) {
+    const unconfirmed = lobby.slots.filter((slot) => !slot.teamConfirmed).length;
+    if (unconfirmed > 0) {
+      return `Waiting for ${COUNT_WORDS[unconfirmed] ?? unconfirmed} ${unconfirmed === 1 ? "player" : "players"} to confirm teams`;
+    }
   }
   return "Starting game";
 }
@@ -124,6 +131,7 @@ export function LobbyScreen({
 
   const mySlotIndex = lobby.slots.findIndex((slot) => slot.playerId === myPlayerId);
   const myTeam = lobby.slots[mySlotIndex]?.team;
+  const myTeamConfirmed = Boolean(lobby.slots[mySlotIndex]?.teamConfirmed);
   const isTeamLobby = lobby.slots.some((slot) => slot.team !== undefined);
   const hasHero = Boolean(lobby.slots[mySlotIndex]?.heroId);
   const openSeats = lobby.slots.filter((slot) => slot.playerId === null).length;
@@ -168,7 +176,11 @@ export function LobbyScreen({
         <section className="setup-feature">
           <div role="status">
             <h1 className="setup-feature__title">
-              {hasHero ? getWaitingMessage(lobby, openSeats) : "Pick your hero"}
+              {!hasHero
+                ? "Pick your hero"
+                : isTeamLobby && !myTeamConfirmed
+                  ? "Confirm your team"
+                  : getWaitingMessage(lobby, openSeats)}
             </h1>
           </div>
           {errorMessage && (
@@ -178,7 +190,7 @@ export function LobbyScreen({
           )}
           <p className="setup-feature__premise">
             {isTeamLobby
-              ? "The game starts by itself once everyone has a hero and teams are balanced (2 vs 2). Until then you can switch to any open hero or team."
+              ? "The game starts by itself once everyone has a hero, teams are balanced (2 vs 2), and everyone has confirmed their team. Until then you can switch to any open hero or team."
               : "The game starts by itself once everyone has a hero. Until then you can switch to any hero nobody has taken."}
           </p>
           {isTeamLobby && myTeam && onSelectTeam && (
@@ -196,6 +208,18 @@ export function LobbyScreen({
                   {TEAM_LABELS[option]}
                 </button>
               ))}
+              {myTeamConfirmed ? (
+                <span className="setup-feature__option-status">Confirmed</span>
+              ) : (
+                <button
+                  type="button"
+                  className="setup-button setup-button--primary"
+                  disabled={!isConnected}
+                  onClick={() => onSelectTeam(myTeam)}
+                >
+                  {`Confirm ${TEAM_LABELS[myTeam]}`}
+                </button>
+              )}
             </div>
           )}
           {nonStandardDayNight && (

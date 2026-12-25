@@ -34,16 +34,22 @@ export function onlineSeatNote(index: number, mySeatIndex: number): string {
 
 /** The seats of an online room, where each player picks on their own device. */
 export function onlineSeatRows(
-  slots: readonly Pick<LobbySlot, "playerId" | "heroId" | "team">[],
+  slots: readonly Pick<LobbySlot, "playerId" | "heroId" | "team" | "teamConfirmed">[],
   mySeatIndex: number
 ): SeatRow[] {
-  return slots.map(({ playerId, heroId, team }, index) => {
+  return slots.map(({ playerId, heroId, team, teamConfirmed }, index) => {
     const isMine = index === mySeatIndex;
     const waitingNote = playerId || isMine ? "Choosing a hero" : "Open seat";
     const baseNote = heroId ? getHeroDisplayName(heroId) : waitingNote;
+    const teamSuffix =
+      team && playerId && teamConfirmed
+        ? `${TEAM_LABELS[team]} (confirmed)`
+        : team
+          ? TEAM_LABELS[team]
+          : null;
     return {
       name: isMine ? `${seatName(index)} (you)` : seatName(index),
-      note: team ? `${baseNote} · ${TEAM_LABELS[team]}` : baseNote,
+      note: teamSuffix ? `${baseNote} · ${teamSuffix}` : baseNote,
       isActive: isMine,
       ...(team ? { team } : {}),
     };

@@ -85,6 +85,9 @@ pub struct LobbySlot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub team: Option<Team>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub team_confirmed: Option<bool>,
     pub ready: bool,
 }
 
