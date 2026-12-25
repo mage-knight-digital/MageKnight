@@ -174,6 +174,9 @@ pub struct ClientCooperativeDistributionEntry {
 pub struct ClientPlayer {
     pub id: PlayerId,
     pub hero: Hero,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub team: Option<Team>,
     pub position: Option<HexCoord>,
 
     // Fame & level

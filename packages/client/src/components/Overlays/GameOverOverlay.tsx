@@ -18,6 +18,8 @@ import {
   SCORING_MODULE_TIME_EFFICIENCY,
   SCORING_MODULE_VICTORY_POINTS,
   SCORING_MODULE_VOLKARE,
+  TEAM_A,
+  TEAM_LABELS,
   isOneToReturnScenario,
 } from "@mage-knight/shared";
 import type {
@@ -26,6 +28,7 @@ import type {
   FinalScoreResult,
   PlayerScoreResult,
   ScoringModuleType,
+  TeamScoreResult,
 } from "../../rust";
 import { useGame } from "../../hooks/useGame";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
@@ -64,6 +67,15 @@ interface RankedEntry {
   readonly isMe: boolean;
   readonly isWinner: boolean;
   readonly score: PlayerScoreResult;
+}
+
+interface RankedTeamEntry {
+  readonly rank: number;
+  readonly teamResult: TeamScoreResult;
+  readonly label: string;
+  readonly memberNames: string;
+  readonly isMyTeam: boolean;
+  readonly isWinner: boolean;
 }
 
 function formatSignedPoints(points: number): string {
@@ -234,13 +246,64 @@ function GameOverScoreboard({
     });
   }, [finalScore, isSoloFailure, concededByPlayerId, players, myPlayerId, winningPlayerId]);
 
+  const rankedTeamEntries = useMemo<readonly RankedTeamEntry[]>(() => {
+    const teamResults = finalScore?.teamResults;
+    if (!teamResults || teamResults.length === 0) return [];
+    const sorted = [...teamResults].sort(
+      (a, b) => b.totalScore - a.totalScore || (a.team === TEAM_A ? -1 : 1)
+    );
+    let currentRank = 1;
+    return sorted.map((teamResult, index) => {
+      if (index > 0 && teamResult.totalScore < sorted[index - 1]!.totalScore) {
+        currentRank = index + 1;
+      }
+      const isWinner = finalScore.winningTeam === teamResult.team;
+      return {
+        rank: currentRank,
+        teamResult,
+        label: TEAM_LABELS[teamResult.team],
+        memberNames: teamResult.playerIds
+          .map((id) => resolvePlayerName(id, players))
+          .join(" & "),
+        isMyTeam: teamResult.playerIds.includes(myPlayerId),
+        isWinner,
+      };
+    });
+  }, [finalScore, players, myPlayerId]);
+
+  const isTeamMode = rankedTeamEntries.length > 0;
   const objectiveBanner = finalScore ? formatObjectiveBanner(finalScore) : null;
 
   const isVictoryPointsMode =
     finalScore?.config.baseScoreMode === BASE_SCORE_VICTORY_POINTS;
   let headline = "Game Over";
   let subheadline: string | null = null;
-  if (isSoloFailure) {
+  if (isTeamMode && finalScore) {
+    if (concededByPlayerId != null && finalScore.winningTeam) {
+      const concederName = resolvePlayerName(concededByPlayerId, players);
+      headline = `${TEAM_LABELS[finalScore.winningTeam]} Wins!`;
+      subheadline = `${concederName} conceded`;
+    } else if (finalScore.isTied) {
+      headline = "No Winner (Tie)";
+      const topScore = rankedTeamEntries[0]?.teamResult.totalScore;
+      const tiedLabels = rankedTeamEntries
+        .filter((entry) => entry.teamResult.totalScore === topScore)
+        .map((entry) => entry.label);
+      if (tiedLabels.length > 0) {
+        subheadline = isVictoryPointsMode
+          ? `${tiedLabels.join(" & ")} tied on Victory Points`
+          : `${tiedLabels.join(" & ")} tied for highest total score`;
+      }
+    } else if (finalScore.winningTeam) {
+      const winnerEntry = rankedTeamEntries.find(
+        (entry) => entry.teamResult.team === finalScore.winningTeam
+      );
+      headline = `${TEAM_LABELS[finalScore.winningTeam]} Wins!`;
+      if (winnerEntry) {
+        subheadline = winnerEntry.memberNames;
+      }
+    }
+  } else if (isSoloFailure) {
     const soloName = resolvePlayerName(players[0]!.id, players);
     headline = `Defeat — ${soloName}`;
   } else if (concededByPlayerId != null && winningPlayerId) {
@@ -315,18 +378,44 @@ function GameOverScoreboard({
     );
   }
 
-  const hasAchievements = rankedEntries.some((entry) => entry.score.achievements != null);
+  const hasAchievements = isTeamMode
+    ? rankedTeamEntries.some((entry) => entry.teamResult.achievements != null)
+    : rankedEntries.some((entry) => entry.score.achievements != null);
   const moduleTypes: ScoringModuleType[] = [];
-  for (const entry of rankedEntries) {
-    for (const mod of entry.score.moduleResults) {
-      if (!moduleTypes.includes(mod.moduleType)) {
-        moduleTypes.push(mod.moduleType);
+  if (isTeamMode) {
+    for (const entry of rankedTeamEntries) {
+      for (const mod of entry.teamResult.moduleResults) {
+        if (!moduleTypes.includes(mod.moduleType)) {
+          moduleTypes.push(mod.moduleType);
+        }
+      }
+    }
+  } else {
+    for (const entry of rankedEntries) {
+      for (const mod of entry.score.moduleResults) {
+        if (!moduleTypes.includes(mod.moduleType)) {
+          moduleTypes.push(mod.moduleType);
+        }
       }
     }
   }
   const hasModules = moduleTypes.length > 0;
-  const showRelicPieces = players.some((player) => player.relicPieces !== undefined);
+  const showRelicPieces =
+    !isTeamMode && players.some((player) => player.relicPieces !== undefined);
   const hideBaseColumn = isVictoryPointsMode && moduleTypes.includes(SCORING_MODULE_VICTORY_POINTS);
+  const displayColumns = isTeamMode
+    ? rankedTeamEntries.map((entry) => ({
+        key: entry.teamResult.team,
+        name: entry.label,
+        achievements: entry.teamResult.achievements,
+        moduleResults: entry.teamResult.moduleResults,
+      }))
+    : rankedEntries.map((entry) => ({
+        key: entry.playerId,
+        name: entry.playerName,
+        achievements: entry.score.achievements,
+        moduleResults: entry.score.moduleResults,
+      }));
 
   return (
     <div
@@ -371,7 +460,7 @@ function GameOverScoreboard({
                 <thead>
                   <tr>
                     <th>Rank</th>
-                    <th>Hero</th>
+                    <th>{isTeamMode ? "Team" : "Hero"}</th>
                     {showRelicPieces && <th className="game-over-table__num">Relic Pieces</th>}
                     {!hideBaseColumn && (
                       <th className="game-over-table__num">
@@ -388,7 +477,62 @@ function GameOverScoreboard({
                   </tr>
                 </thead>
                 <tbody>
-                  {rankedEntries.map((entry) => {
+                  {isTeamMode
+                    ? rankedTeamEntries.map((entry) => {
+                        const achievementTotal =
+                          entry.teamResult.achievements?.totalAchievementPoints ?? 0;
+                        const moduleTotal = entry.teamResult.moduleResults.reduce(
+                          (sum, mod) => sum + mod.points,
+                          0
+                        );
+                        const teamConceded =
+                          concededByPlayerId != null &&
+                          entry.teamResult.playerIds.includes(concededByPlayerId);
+                        return (
+                          <tr
+                            key={entry.teamResult.team}
+                            className={entry.isWinner ? "game-over-table__row--winner" : undefined}
+                            data-testid={`game-over-team-standing-${entry.teamResult.team}`}
+                          >
+                            <td className="game-over-table__rank">#{entry.rank}</td>
+                            <td className="game-over-table__hero">
+                              <span>
+                                {entry.label} ({entry.memberNames})
+                              </span>
+                              {entry.isMyTeam && (
+                                <span className="game-over-badge game-over-badge--you">You</span>
+                              )}
+                              {entry.isWinner && (
+                                <span className="game-over-badge game-over-badge--winner">
+                                  Winner
+                                </span>
+                              )}
+                              {teamConceded && (
+                                <span className="game-over-badge game-over-badge--conceded">
+                                  Conceded
+                                </span>
+                              )}
+                            </td>
+                            {!hideBaseColumn && (
+                              <td className="game-over-table__num">{entry.teamResult.baseScore}</td>
+                            )}
+                            {hasAchievements && (
+                              <td className="game-over-table__num">
+                                {formatSignedPoints(achievementTotal)}
+                              </td>
+                            )}
+                            {hasModules && (
+                              <td className="game-over-table__num">
+                                {formatSignedPoints(moduleTotal)}
+                              </td>
+                            )}
+                            <td className="game-over-table__num game-over-table__total">
+                              {entry.teamResult.totalScore}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    : rankedEntries.map((entry) => {
                     const achievementTotal =
                       entry.score.achievements?.totalAchievementPoints ?? 0;
                     const moduleTotal = entry.score.moduleResults.reduce(
@@ -455,39 +599,38 @@ function GameOverScoreboard({
                   <thead>
                     <tr>
                       <th>Category</th>
-                      {rankedEntries.map((entry) => (
-                        <th key={entry.playerId} className="game-over-table__num">
-                          {entry.playerName}
+                      {displayColumns.map((col) => (
+                        <th key={col.key} className="game-over-table__num">
+                          {col.name}
                         </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
                     {ALL_ACHIEVEMENT_CATEGORIES.map((category) => {
-                      const overrideTitle = rankedEntries
+                      const overrideTitle = displayColumns
                         .map(
-                          (entry) =>
-                            entry.score.achievements?.categoryScores.find(
-                              (c) => c.category === category
-                            )?.titleName
+                          (col) =>
+                            col.achievements?.categoryScores.find((c) => c.category === category)
+                              ?.titleName
                         )
                         .find((name): name is string => Boolean(name));
                       return (
                       <tr key={category}>
                         <td>{overrideTitle ?? ACHIEVEMENT_LABELS[category]}</td>
-                        {rankedEntries.map((entry) => {
-                          const catScore = entry.score.achievements?.categoryScores.find(
+                        {displayColumns.map((col) => {
+                          const catScore = col.achievements?.categoryScores.find(
                             (c) => c.category === category
                           );
                           if (!catScore) {
                             return (
-                              <td key={entry.playerId} className="game-over-table__num">
+                              <td key={col.key} className="game-over-table__num">
                                 —
                               </td>
                             );
                           }
                           return (
-                            <td key={entry.playerId} className="game-over-table__num">
+                            <td key={col.key} className="game-over-table__num">
                               <span className="game-over-achievement-cell">
                                 <span>{catScore.totalPoints}</span>
                                 {catScore.hasTitle && (
@@ -513,11 +656,9 @@ function GameOverScoreboard({
                   <tfoot>
                     <tr className="game-over-table__footer">
                       <td>Total Achievements</td>
-                      {rankedEntries.map((entry) => (
-                        <td key={entry.playerId} className="game-over-table__num">
-                          {formatSignedPoints(
-                            entry.score.achievements?.totalAchievementPoints ?? 0
-                          )}
+                      {displayColumns.map((col) => (
+                        <td key={col.key} className="game-over-table__num">
+                          {formatSignedPoints(col.achievements?.totalAchievementPoints ?? 0)}
                         </td>
                       ))}
                     </tr>
@@ -540,20 +681,18 @@ function GameOverScoreboard({
                         {MODULE_LABELS[moduleType] ?? moduleType}
                       </h3>
                       <div className="game-over-module__players">
-                        {rankedEntries.map((entry) => {
-                          const mod = entry.score.moduleResults.find(
-                            (m) => m.moduleType === moduleType
-                          );
+                        {displayColumns.map((col) => {
+                          const mod = col.moduleResults.find((m) => m.moduleType === moduleType);
                           if (!mod) return null;
                           return (
                             <div
-                              key={entry.playerId}
+                              key={col.key}
                               className="game-over-module__player"
-                              data-testid={`game-over-module-${moduleType}-${entry.playerId}`}
+                              data-testid={`game-over-module-${moduleType}-${col.key}`}
                             >
                               <div className="game-over-module__player-header">
                                 <span className="game-over-module__player-name">
-                                  {entry.playerName}
+                                  {col.name}
                                   {mod.title && (
                                     <span className="game-over-badge game-over-badge--title">
                                       {mod.title.name}

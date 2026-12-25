@@ -2242,6 +2242,7 @@ fn build_combat_transposition_key(
     let mk_types::state::PlayerState {
         id,
         hero: _,
+        team: _,
         position: _,
         turn_move_history: _,
         fame,

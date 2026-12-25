@@ -7,8 +7,11 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HeroId } from "@mage-knight/shared";
+import type { HeroId, TeamId } from "@mage-knight/shared";
 import {
+  TEAM_A,
+  TEAM_B,
+  TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
@@ -31,6 +34,7 @@ interface LobbyScreenProps {
   readonly connectionStatus: ConnectionStatus | null;
   readonly errorMessage: string | null;
   readonly onSelectHero: (heroId: HeroId) => void;
+  readonly onSelectTeam?: (team: TeamId) => void;
   readonly onLeave: () => void;
 }
 
@@ -55,13 +59,35 @@ function connectionLabel(status: ConnectionStatus | null): string {
 /** In words, because the title typeface draws the figure 1 like a capital I. */
 const COUNT_WORDS = ["no", "one", "two", "three", "four"] as const;
 
+function isLobbyTeamsBalanced(lobby: LobbyState): boolean {
+  const assigned = lobby.slots.map((slot) => slot.team).filter((t): t is TeamId => t !== undefined);
+  if (assigned.length === 0) return true;
+  if (assigned.length !== 4) return false;
+  const teamA = assigned.filter((t) => t === TEAM_A).length;
+  const teamB = assigned.filter((t) => t === TEAM_B).length;
+  return teamA === 2 && teamB === 2;
+}
+
 function getWaitingMessage(lobby: LobbyState, openSeats: number): string {
   if (openSeats > 0) {
     return `Waiting for ${COUNT_WORDS[openSeats] ?? openSeats} more ${openSeats === 1 ? "player" : "players"}`;
   }
-  // The last pick starts the game, so here at least one player is still choosing.
+  // The last ready confirmation starts the game, so here at least one player is still choosing, teams are imbalanced, or teams are unconfirmed.
   const choosing = lobby.slots.filter((slot) => slot.heroId === null).length;
-  return `Waiting for ${COUNT_WORDS[choosing] ?? choosing} ${choosing === 1 ? "player" : "players"} to pick a hero`;
+  if (choosing > 0) {
+    return `Waiting for ${COUNT_WORDS[choosing] ?? choosing} ${choosing === 1 ? "player" : "players"} to pick a hero`;
+  }
+  if (!isLobbyTeamsBalanced(lobby)) {
+    return "Waiting for balanced teams (2 vs 2)";
+  }
+  const isTeamLobby = lobby.slots.some((slot) => slot.team !== undefined);
+  if (isTeamLobby) {
+    const unconfirmed = lobby.slots.filter((slot) => !slot.teamConfirmed).length;
+    if (unconfirmed > 0) {
+      return `Waiting for ${COUNT_WORDS[unconfirmed] ?? unconfirmed} ${unconfirmed === 1 ? "player" : "players"} to confirm teams`;
+    }
+  }
+  return "Starting game";
 }
 
 export function LobbyScreen({
@@ -70,6 +96,7 @@ export function LobbyScreen({
   connectionStatus,
   errorMessage,
   onSelectHero,
+  onSelectTeam,
   onLeave,
 }: LobbyScreenProps) {
   const [copied, setCopied] = useState(false);
@@ -103,6 +130,9 @@ export function LobbyScreen({
   }, [shareUrl]);
 
   const mySlotIndex = lobby.slots.findIndex((slot) => slot.playerId === myPlayerId);
+  const myTeam = lobby.slots[mySlotIndex]?.team;
+  const myTeamConfirmed = Boolean(lobby.slots[mySlotIndex]?.teamConfirmed);
+  const isTeamLobby = lobby.slots.some((slot) => slot.team !== undefined);
   const hasHero = Boolean(lobby.slots[mySlotIndex]?.heroId);
   const openSeats = lobby.slots.filter((slot) => slot.playerId === null).length;
   const isConnected = connectionStatus === "connected";
@@ -146,7 +176,11 @@ export function LobbyScreen({
         <section className="setup-feature">
           <div role="status">
             <h1 className="setup-feature__title">
-              {hasHero ? getWaitingMessage(lobby, openSeats) : "Pick your hero"}
+              {!hasHero
+                ? "Pick your hero"
+                : isTeamLobby && !myTeamConfirmed
+                  ? "Confirm your team"
+                  : getWaitingMessage(lobby, openSeats)}
             </h1>
           </div>
           {errorMessage && (
@@ -155,9 +189,39 @@ export function LobbyScreen({
             </div>
           )}
           <p className="setup-feature__premise">
-            The game starts by itself once everyone has a hero. Until then you can switch to any
-            hero nobody has taken.
+            {isTeamLobby
+              ? "The game starts by itself once everyone has a hero, teams are balanced (2 vs 2), and everyone has confirmed their team. Until then you can switch to any open hero or team."
+              : "The game starts by itself once everyone has a hero. Until then you can switch to any hero nobody has taken."}
           </p>
+          {isTeamLobby && myTeam && onSelectTeam && (
+            <div className="setup-feature__option">
+              <span className="setup-feature__option-label">Your team (2 vs 2 required to start)</span>
+              {([TEAM_A, TEAM_B] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className={`setup-toggle ${myTeam === option ? "is-selected" : ""}`}
+                  aria-pressed={myTeam === option}
+                  disabled={!isConnected}
+                  onClick={() => onSelectTeam(option)}
+                >
+                  {TEAM_LABELS[option]}
+                </button>
+              ))}
+              {myTeamConfirmed ? (
+                <span className="setup-feature__option-status">Confirmed</span>
+              ) : (
+                <button
+                  type="button"
+                  className="setup-button setup-button--primary"
+                  disabled={!isConnected}
+                  onClick={() => onSelectTeam(myTeam)}
+                >
+                  {`Confirm ${TEAM_LABELS[myTeam]}`}
+                </button>
+              )}
+            </div>
+          )}
           {nonStandardDayNight && (
             <dl className="setup-feature__facts">
               <div>

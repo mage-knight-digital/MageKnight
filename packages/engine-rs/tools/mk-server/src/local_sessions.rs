@@ -9,7 +9,8 @@ use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedAp
 use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::interactive_player_id;
 use mk_engine::setup::{
-    place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
+    place_initial_tiles, try_create_multiplayer_game, try_create_multiplayer_game_with_teams,
+    try_create_solo_game_with_scenario,
 };
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{try_create_training_game_with_options, TrainingScenario};
@@ -301,8 +302,38 @@ impl GameSession {
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
-        let mut state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
-            .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
+        let any_team = players.iter().any(|player| player.team.is_some());
+        let all_teams = players.iter().all(|player| player.team.is_some());
+        let mut state = if scenario_config.teams_enabled {
+            let assigned: Option<Vec<mk_types::enums::Team>> = if all_teams {
+                Some(players.iter().filter_map(|p| p.team).collect())
+            } else if any_team {
+                return Err(LobbyError::TeamNotBalanced(
+                    "All 4 players must specify a team when any team is set.".to_string(),
+                ));
+            } else {
+                None
+            };
+            try_create_multiplayer_game_with_teams(
+                seed,
+                &heroes,
+                assigned.as_deref(),
+                scenario_config,
+                scenario_id,
+            )
+            .map_err(|e| match e {
+                mk_engine::setup::SetupError::InvalidTeamAssignment(msg) => {
+                    LobbyError::TeamNotBalanced(msg)
+                }
+                other => LobbyError::InvalidPayload(other.to_string()),
+            })?
+        } else {
+            if any_team {
+                return Err(LobbyError::TeamsNotSupported);
+            }
+            try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
+                .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?
+        };
         place_initial_tiles(&mut state);
         let first_hero = heroes
             .first()

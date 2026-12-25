@@ -18,6 +18,7 @@ import type {
   ExpansionId,
   GameConfig,
   HeroId,
+  TeamId,
   TimeOfDay,
 } from "@mage-knight/shared";
 import {
@@ -56,6 +57,8 @@ import {
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_FULL_CONQUEST_4P_TEAMS,
+  SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES,
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_FULL_COOPERATION_3P,
   SCENARIO_LOST_RELIC_COMPETITIVE,
@@ -72,10 +75,13 @@ import {
   SCENARIO_ONE_TO_RETURN_EPIC_3P,
   SCENARIO_ONE_TO_RETURN_EPIC_4P,
   SCENARIO_SOLO_CONQUEST,
+  TEAM_A,
+  TEAM_B,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   getScenarioExpansions,
   isHeroAvailable,
+  isTeamScenario,
   isValidCityLevel,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
@@ -99,6 +105,8 @@ const SETUP_PLAYER_ID_PREFIX = "player_" as const;
 const SETUP_SCENARIO_STANDARD = "standard" as const;
 const SETUP_SCENARIO_SOLO_CONQUEST = "solo_conquest" as const;
 const SETUP_SCENARIO_FULL_CONQUEST = "full_conquest" as const;
+const SETUP_SCENARIO_FULL_CONQUEST_TEAMS = "full_conquest_teams" as const;
+const SETUP_SCENARIO_FULL_CONQUEST_TEAMS_2CITIES = "full_conquest_teams_2cities" as const;
 const SETUP_SCENARIO_FULL_COOPERATION = "full_cooperation" as const;
 const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
@@ -130,6 +138,8 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_STANDARD
   | typeof SETUP_SCENARIO_SOLO_CONQUEST
   | typeof SETUP_SCENARIO_FULL_CONQUEST
+  | typeof SETUP_SCENARIO_FULL_CONQUEST_TEAMS
+  | typeof SETUP_SCENARIO_FULL_CONQUEST_TEAMS_2CITIES
   | typeof SETUP_SCENARIO_FULL_COOPERATION
   | typeof SETUP_SCENARIO_BLITZ_CONQUEST
   | typeof SCENARIO_LOST_RELIC_COMPETITIVE
@@ -248,6 +258,36 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 6,
     tableLength: "2 to 3 hours",
     objective: "Conquer every city",
+  },
+  {
+    key: SETUP_SCENARIO_FULL_CONQUEST_TEAMS,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_FULL_CONQUEST_4P_TEAMS],
+    tagline: "2v2 teams conquer 4 cities in 6 rounds",
+    premise:
+      "Four Mage Knights divide into two teams of two. Coordinate around allied Keeps and cooperative city assaults while opposing teams contest every site — each team scores its lower Fame and best Achievements.",
+    launchConfig: { scenarioId: SCENARIO_FULL_CONQUEST_4P_TEAMS },
+    cityLevelInfo: { defaultLevel: 4, defaultLabel: "4" },
+    minPlayers: 4,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "2 to 3 hours",
+    objective: "Conquer every city (2v2)",
+  },
+  {
+    key: SETUP_SCENARIO_FULL_CONQUEST_TEAMS_2CITIES,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES],
+    tagline: "2v2 teams conquer 2 level-10 cities",
+    premise:
+      "A fierce 2v2 Full Conquest variant with two mighty level-10 cities. Build fast with your partner, defend key Keeps, and score the lower Fame and best Achievements of your team.",
+    launchConfig: { scenarioId: SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES },
+    cityLevelInfo: { defaultLevel: 10, defaultLabel: "10" },
+    minPlayers: 4,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "2 to 3 hours",
+    objective: "Conquer both cities (2v2)",
   },
   {
     key: SETUP_SCENARIO_FULL_COOPERATION,
@@ -565,6 +605,15 @@ export function getSetupScenarioCityLevelInfo(
   return scenario.cityLevelVariants?.[count] ?? scenario.cityLevelInfo;
 }
 
+const DEFAULT_2V2_TEAMS: readonly TeamId[] = [TEAM_A, TEAM_B, TEAM_A, TEAM_B];
+
+function isBalanced2v2(teams: readonly TeamId[]): boolean {
+  if (teams.length !== 4) return false;
+  const teamA = teams.filter((t) => t === TEAM_A).length;
+  const teamB = teams.filter((t) => t === TEAM_B).length;
+  return teamA === 2 && teamB === 2;
+}
+
 export function createGameConfigForSetup(
   playerCount: number,
   selectedHeroes: readonly (HeroId | null)[],
@@ -578,10 +627,16 @@ export function createGameConfigForSetup(
   randomTileOrientation = false,
   ambushVariant = false,
   pursuitVariant = false,
-  controlOverOffers = false
+  controlOverOffers = false,
+  selectedTeams?: readonly TeamId[]
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
+    return null;
+  }
+  const teamScenario = isTeamScenario(launchConfig.scenarioId);
+  const resolvedTeams = teamScenario ? (selectedTeams ?? DEFAULT_2V2_TEAMS) : undefined;
+  if (teamScenario && (!resolvedTeams || !isBalanced2v2(resolvedTeams))) {
     return null;
   }
   const heroIds = selectedHeroes.slice(0, playerCount);
@@ -600,6 +655,7 @@ export function createGameConfigForSetup(
     playerId: playerIds[index]!,
     heroId: heroId!,
     controller: GAME_SEAT_CONTROLLER_LOCAL,
+    ...(resolvedTeams ? { team: resolvedTeams[index]! } : {}),
   }));
   const nonStandardDayNight = supportsDayNightSequence(launchConfig)
     ? getNonStandardDayNightSequence(dayNightSequence)
@@ -640,6 +696,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly randomizeTeams?: boolean;
   readonly cityLevel?: number;
 }
 
@@ -729,6 +786,8 @@ export function SetupScreen({
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
   const [controlOverOffers, setControlOverOffers] = useState(false);
+  const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
+  const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
@@ -747,6 +806,8 @@ export function SetupScreen({
     supportsEpicDruidNights && epicDruidNights
   );
   const scenarioId = launchConfig?.scenarioId;
+  const isCurrentTeamScenario = isTeamScenario(scenarioId);
+  const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
   const supportsRandomCities = selectedScenarioKey !== SCENARIO_LOST_RELIC_COMPETITIVE;
   const randomCities = supportsRandomCities && randomCitiesRequested;
   const effectiveExpansions = getScenarioExpansions(scenarioId, isOnlineCreate ? [] : enabledExpansions);
@@ -762,8 +823,9 @@ export function SetupScreen({
       selectedHeroes.every((h) => h !== null),
     [selectedHeroes, requiredSeatCount]
   );
-  /** A party that has since gained an empty seat cannot jump ahead to March. */
-  const reachableStep = allSelected ? maxStep : Math.min(maxStep, 1);
+  /** A party that has since gained an empty seat or imbalanced teams cannot jump ahead to March. */
+  const reachableStep =
+    allSelected && (isOnlineCreate || teamsBalanced) ? maxStep : Math.min(maxStep, 1);
   const isLaunchable = Boolean(launchConfig);
   const allowsDayNightSequence = Boolean(launchConfig && supportsDayNightSequence(launchConfig));
   const effectiveDayNightSequence = allowsDayNightSequence
@@ -823,6 +885,10 @@ export function SetupScreen({
       }
       if (!next.launchVariantsEpic?.[toSetupPlayerCount(nextCount)]) {
         setEpicDruidNights(false);
+      }
+      if (!nextLaunch || !isTeamScenario(nextLaunch.scenarioId)) {
+        setSelectedTeams([...DEFAULT_2V2_TEAMS]);
+        setRandomizeTeams(false);
       }
       setCityLevelOverride(undefined);
     },
@@ -913,6 +979,25 @@ export function SetupScreen({
     setActiveSeatIndex(index);
   }, []);
 
+  const handleSelectTeam = useCallback((seatIndex: number, team: TeamId) => {
+    setSelectedTeams((prev) => prev.map((existing, idx) => (idx === seatIndex ? team : existing)));
+  }, []);
+
+  const handleRandomizeTeams = useCallback(() => {
+    const next: TeamId[] = [...DEFAULT_2V2_TEAMS];
+    for (let i = next.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = next[i]!;
+      next[i] = next[j]!;
+      next[j] = tmp;
+    }
+    setSelectedTeams(next);
+  }, []);
+
+  const handleToggleRandomizeTeams = useCallback(() => {
+    setRandomizeTeams((prev) => !prev);
+  }, []);
+
   const enterMarchOrCreate = useCallback(() => {
     if (isOnlineCreate) {
       const heroId = selectedHeroes[0];
@@ -927,26 +1012,31 @@ export function SetupScreen({
         ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
       });
       return;
     }
 
+    if (!teamsBalanced) return;
     setStep(SETUP_STEP_MARCH);
     setMaxStep((m) => Math.max(m, 2));
   }, [
     effectiveBalanced,
     effectiveCityLevel,
     effectiveDayNightSequence,
+    isCurrentTeamScenario,
     isOnlineCreate,
     launchConfig,
     onCreateOnlineRoom,
     playerCount,
     randomCities,
     randomTileOrientation,
+    randomizeTeams,
     ambushVariant,
     pursuitVariant,
     selectedHeroes,
+    teamsBalanced,
   ]);
 
   const goToStep = useCallback(
@@ -1000,7 +1090,8 @@ export function SetupScreen({
       randomTileOrientation,
       ambushVariant,
       pursuitVariant,
-      effectiveControlOverOffers
+      effectiveControlOverOffers,
+      isCurrentTeamScenario ? selectedTeams : undefined
     );
     if (config) onComplete(config);
   }, [
@@ -1011,6 +1102,7 @@ export function SetupScreen({
     effectiveControlOverOffers,
     effectiveJustFame,
     enabledExpansions,
+    isCurrentTeamScenario,
     launchConfig,
     playerCount,
     randomCities,
@@ -1018,6 +1110,7 @@ export function SetupScreen({
     ambushVariant,
     pursuitVariant,
     selectedHeroes,
+    selectedTeams,
     onComplete,
   ]);
 
@@ -1096,11 +1189,19 @@ export function SetupScreen({
           activeSeatIndex={activeSeatIndex}
           allSelected={allSelected}
           onlineRoomSize={isOnlineCreate ? playerCount : undefined}
+          teams={isCurrentTeamScenario && !isOnlineCreate ? selectedTeams : undefined}
+          teamsBalanced={teamsBalanced}
+          randomizeTeams={isCurrentTeamScenario && isOnlineCreate ? randomizeTeams : undefined}
           isSubmitting={isCreatingRoom}
           errorMessage={createError}
           onSelectSeat={setActiveSeatIndex}
           onAssignHero={assignHero}
           onClearSeat={clearSeat}
+          onSelectTeam={isCurrentTeamScenario && !isOnlineCreate ? handleSelectTeam : undefined}
+          onRandomizeTeams={isCurrentTeamScenario && !isOnlineCreate ? handleRandomizeTeams : undefined}
+          onToggleRandomizeTeams={
+            isCurrentTeamScenario && isOnlineCreate ? handleToggleRandomizeTeams : undefined
+          }
           onNext={enterMarchOrCreate}
         />
       )}
@@ -1109,6 +1210,7 @@ export function SetupScreen({
         <MarchReview
           scenario={scenario}
           seats={selectedHeroes}
+          teams={isCurrentTeamScenario ? selectedTeams : undefined}
           mapTiles={mapTiles}
           enabledExpansions={effectiveExpansions}
           dayNightSequence={effectiveDayNightSequence}

@@ -34,6 +34,8 @@ define_scenarios!(
     SCENARIO_FULL_CONQUEST_2P => ("full_conquest_2p", full_conquest_2p),
     SCENARIO_FULL_CONQUEST_3P => ("full_conquest_3p", full_conquest_3p),
     SCENARIO_FULL_CONQUEST_4P => ("full_conquest_4p", full_conquest_4p),
+    SCENARIO_FULL_CONQUEST_4P_TEAMS => ("full_conquest_4p_teams", full_conquest_4p_teams),
+    SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES => ("full_conquest_4p_teams_2cities", full_conquest_4p_teams_2cities),
     SCENARIO_BLITZ_CONQUEST_2P => ("blitz_conquest_2p", blitz_conquest_2p),
     SCENARIO_BLITZ_CONQUEST_3P => ("blitz_conquest_3p", blitz_conquest_3p),
     SCENARIO_BLITZ_CONQUEST_4P => ("blitz_conquest_4p", blitz_conquest_4p),
@@ -84,6 +86,7 @@ pub const SOLO_CONQUEST_SECOND_CITY_LEVEL: u32 = 8;
 /// co-op achievement mode, or lowest-fame base scoring.
 pub fn is_cooperative_scenario(config: &ScenarioConfig) -> bool {
     !config.pvp_enabled
+        && !config.teams_enabled
         && (config.dummy_tactic_order == DummyTacticOrder::BeforeHumans
             || config.tactic_removal_mode == TacticRemovalMode::VoteOne
             || config.scoring_config.as_ref().is_some_and(|s| {
@@ -167,6 +170,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -257,6 +261,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -339,6 +344,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -421,6 +427,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -519,6 +526,7 @@ fn build_one_to_return(
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -651,6 +659,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -733,6 +742,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -815,6 +825,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -835,6 +846,46 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
         scoring_config: Some(full_conquest_scoring()),
+    }
+}
+
+fn full_conquest_team_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::LowestFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Competitive,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![ScoringModuleConfig::CityConquest(
+            CityConquestModuleConfig {
+                leader_points: 7,
+                participant_points: 4,
+                title_name: "Greatest City Conqueror".to_string(),
+                title_bonus: 5,
+                title_tied_bonus: 2,
+            },
+        )],
+    }
+}
+
+/// Full Conquest — 4-player 2v2 Team Game variant (4 cities, level 4).
+pub fn full_conquest_4p_teams() -> ScenarioConfig {
+    ScenarioConfig {
+        teams_enabled: true,
+        allows_concede: true,
+        scoring_config: Some(full_conquest_team_scoring()),
+        ..full_conquest_4p()
+    }
+}
+
+/// Full Conquest — 4-player 2v2 Team Game variant (2 cities, level 10).
+pub fn full_conquest_4p_teams_2cities() -> ScenarioConfig {
+    ScenarioConfig {
+        city_tile_count: 2,
+        default_city_level: 10,
+        city_levels: vec![10, 10],
+        ..full_conquest_4p_teams()
     }
 }
 
@@ -917,6 +968,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -999,6 +1051,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1082,6 +1135,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1247,6 +1301,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1349,6 +1404,7 @@ fn mine_liberation_base(
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1484,6 +1540,7 @@ fn full_cooperation_base(
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1620,6 +1677,7 @@ fn conquer_and_hold_base(
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1766,6 +1824,7 @@ fn druid_nights_base(
         glade_token_limit,
         incantation_enabled: true,
         epic_third_night_pair_incantation: epic,
+        teams_enabled: false,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -1910,6 +1969,7 @@ fn dungeon_lords_base(
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
+        teams_enabled: false,
         required_core_tiles: vec![TileId::Core1],
         secret_dungeons_enabled: true,
         forbid_conquered_dungeon_reentry: true,
@@ -2159,6 +2219,8 @@ mod tests {
             (SCENARIO_FULL_CONQUEST_2P, "full_conquest_2p", full_conquest_2p),
             (SCENARIO_FULL_CONQUEST_3P, "full_conquest_3p", full_conquest_3p),
             (SCENARIO_FULL_CONQUEST_4P, "full_conquest_4p", full_conquest_4p),
+            (SCENARIO_FULL_CONQUEST_4P_TEAMS, "full_conquest_4p_teams", full_conquest_4p_teams),
+            (SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES, "full_conquest_4p_teams_2cities", full_conquest_4p_teams_2cities),
             (SCENARIO_BLITZ_CONQUEST_2P, "blitz_conquest_2p", blitz_conquest_2p),
             (SCENARIO_BLITZ_CONQUEST_3P, "blitz_conquest_3p", blitz_conquest_3p),
             (SCENARIO_BLITZ_CONQUEST_4P, "blitz_conquest_4p", blitz_conquest_4p),
@@ -2668,12 +2730,43 @@ mod tests {
     }
 
     #[test]
-    fn allows_concede_enabled_only_for_two_player_competitive_scenarios() {
+    fn full_conquest_4p_teams_config_values() {
+        assert!(ALL_SCENARIO_IDS.contains(&SCENARIO_FULL_CONQUEST_4P_TEAMS));
+        assert!(ALL_SCENARIO_IDS.contains(&SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES));
+
+        let teams_4 = get_scenario(SCENARIO_FULL_CONQUEST_4P_TEAMS).unwrap();
+        assert!(teams_4.teams_enabled);
+        assert!(teams_4.pvp_enabled);
+        assert!(!is_cooperative_scenario(&teams_4));
+        assert_eq!(teams_4.min_players, 4);
+        assert_eq!(teams_4.max_players, 4);
+        assert_eq!(teams_4.city_tile_count, 4);
+        assert_eq!(teams_4.default_city_level, 4);
+        assert!(teams_4.city_levels.is_empty());
+        assert_eq!(teams_4.tactic_removal_mode, TacticRemovalMode::None);
+        let scoring = teams_4.scoring_config.expect("team scoring config");
+        assert_eq!(scoring.base_score_mode, BaseScoreMode::LowestFame);
+        assert!(scoring.achievements.enabled);
+        assert_eq!(scoring.achievements.mode, AchievementMode::Competitive);
+
+        let teams_2 = get_scenario(SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES).unwrap();
+        assert!(teams_2.teams_enabled);
+        assert!(teams_2.pvp_enabled);
+        assert!(!is_cooperative_scenario(&teams_2));
+        assert_eq!(teams_2.city_tile_count, 2);
+        assert_eq!(teams_2.default_city_level, 10);
+        assert_eq!(teams_2.city_levels, vec![10, 10]);
+    }
+
+    #[test]
+    fn allows_concede_enabled_only_for_two_sided_competitive_scenarios() {
         for &id in ALL_SCENARIO_IDS {
             let cfg = get_scenario(id).expect("scenario must exist");
             let expected = matches!(
                 id,
                 SCENARIO_FULL_CONQUEST_2P
+                    | SCENARIO_FULL_CONQUEST_4P_TEAMS
+                    | SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES
                     | SCENARIO_BLITZ_CONQUEST_2P
                     | SCENARIO_LOST_RELIC_COMPETITIVE_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P

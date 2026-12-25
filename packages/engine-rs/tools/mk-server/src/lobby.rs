@@ -5,9 +5,11 @@ use mk_engine::action_pipeline::{apply_checked_action, CheckedApplyError};
 use mk_engine::client_state::to_client_state;
 use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
-use mk_engine::setup::{create_multiplayer_game, place_initial_tiles};
+use mk_engine::setup::{
+    create_multiplayer_game, place_initial_tiles, try_create_multiplayer_game_with_teams,
+};
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{DayNightSequence, Hero};
+use mk_types::enums::{DayNightSequence, Hero, Team};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -27,6 +29,7 @@ use crate::protocol::{
     ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL, ERR_INVALID_PAYLOAD, ERR_INVALID_PLAYER_COUNT,
     ERR_INVALID_SCENARIO, ERR_INVALID_SESSION, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM,
     ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, ERR_STALE_EPOCH,
+    ERR_TEAMS_NOT_SUPPORTED, ERR_TEAM_NOT_BALANCED,
     MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX, PROTOCOL_VERSION, REDACTED_ONLINE_SEED,
 };
 
@@ -194,6 +197,8 @@ pub enum LobbyError {
     SlowClient,
     HeroAlreadyTaken(Hero),
     HeroNotAvailable(mk_data::heroes::HeroSelectionError),
+    TeamsNotSupported,
+    TeamNotBalanced(String),
     NotInLobby,
     PlayerNotInRoom,
     StaleEpoch { expected: u64, got: u64 },
@@ -231,6 +236,8 @@ impl LobbyError {
             Self::SlowClient => ERR_SLOW_CLIENT,
             Self::HeroAlreadyTaken(_) => ERR_HERO_ALREADY_TAKEN,
             Self::HeroNotAvailable(_) => ERR_HERO_NOT_AVAILABLE,
+            Self::TeamsNotSupported => ERR_TEAMS_NOT_SUPPORTED,
+            Self::TeamNotBalanced(_) => ERR_TEAM_NOT_BALANCED,
             Self::NotInLobby => ERR_NOT_IN_LOBBY,
             Self::PlayerNotInRoom => ERR_NOT_IN_ROOM,
             Self::StaleEpoch { .. } => ERR_STALE_EPOCH,
@@ -277,6 +284,10 @@ impl LobbyError {
             }
             Self::HeroAlreadyTaken(hero) => format!("Hero '{hero:?}' is already taken."),
             Self::HeroNotAvailable(err) => err.to_string(),
+            Self::TeamsNotSupported => {
+                "Team selection is only available for team scenarios.".to_string()
+            }
+            Self::TeamNotBalanced(reason) => reason.clone(),
             Self::NotInLobby => "Room is no longer in the lobby phase.".to_string(),
             Self::PlayerNotInRoom => "Player is not part of this room.".to_string(),
             Self::StaleEpoch { expected, got } => {
@@ -297,6 +308,8 @@ impl LobbyError {
             | Self::InvalidScenario(_)
             | Self::HeroAlreadyTaken(_)
             | Self::HeroNotAvailable(_)
+            | Self::TeamsNotSupported
+            | Self::TeamNotBalanced(_)
             | Self::NotInLobby
             | Self::ActionNotLegal => StatusCode::BAD_REQUEST,
             Self::InvalidSession => StatusCode::UNAUTHORIZED,
@@ -440,15 +453,19 @@ struct RoomSlot {
     player_id: Option<String>,
     session_token: Option<String>,
     hero_id: Option<Hero>,
+    team: Option<Team>,
+    team_confirmed: bool,
     last_disconnect_reason: Option<(u64, ConnectionCloseReason)>,
 }
 
 impl RoomSlot {
-    fn open() -> Self {
+    fn open(team: Option<Team>) -> Self {
         Self {
             player_id: None,
             session_token: None,
             hero_id: None,
+            team,
+            team_confirmed: false,
             last_disconnect_reason: None,
         }
     }
@@ -457,7 +474,11 @@ impl RoomSlot {
         LobbySlot {
             player_id: self.player_id.clone(),
             hero_id: self.hero_id,
-            ready: self.player_id.is_some() && self.hero_id.is_some(),
+            team: self.team,
+            team_confirmed: self.team.map(|_| self.team_confirmed),
+            ready: self.player_id.is_some()
+                && self.hero_id.is_some()
+                && (self.team.is_none() || self.team_confirmed),
         }
     }
 }
@@ -475,6 +496,7 @@ pub struct CreateRoomOptions {
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
+    pub randomize_teams: bool,
 }
 
 #[derive(Debug)]
@@ -575,6 +597,18 @@ impl GameRoom {
             .collect();
         let mut scenario_config = mk_data::scenarios::get_scenario(&self.scenario_id)
             .expect("validated scenario must exist");
+        let teams: Option<Vec<Team>> = if scenario_config.teams_enabled {
+            if !self.slots.iter().all(|slot| slot.team_confirmed) {
+                return None;
+            }
+            let collected: Vec<Team> = self.slots.iter().filter_map(|slot| slot.team).collect();
+            if !mk_engine::teams::is_balanced_2v2(&collected) {
+                return None;
+            }
+            Some(collected)
+        } else {
+            None
+        };
         scenario_config.day_night_sequence = self.day_night_sequence.clone();
         scenario_config.random_cities = self.random_cities;
         scenario_config.ambush_variant |= self.ambush_variant;
@@ -585,8 +619,17 @@ impl GameRoom {
         apply_city_level_override(&mut scenario_config, self.city_level)
             .expect("validated city_level must apply");
 
-        let mut state =
-            create_multiplayer_game(self.seed, &heroes, scenario_config, &self.scenario_id);
+        let mut state = match teams.as_deref() {
+            Some(assigned) => try_create_multiplayer_game_with_teams(
+                self.seed,
+                &heroes,
+                Some(assigned),
+                scenario_config,
+                &self.scenario_id,
+            )
+            .expect("validated team game must build"),
+            None => create_multiplayer_game(self.seed, &heroes, scenario_config, &self.scenario_id),
+        };
         place_initial_tiles(&mut state);
 
         // Redact the server RNG seed from online client broadcasts so peers cannot
@@ -757,6 +800,7 @@ impl RoomRegistry {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            randomize_teams: false,
         })
     }
 
@@ -776,6 +820,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            randomize_teams,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
@@ -784,6 +829,9 @@ impl RoomRegistry {
         let scenario_id = GameRoom::resolve_scenario_id(player_count, scenario_id.as_deref())?;
         let mut scenario_config = mk_data::scenarios::get_scenario(&scenario_id)
             .expect("validated scenario must exist");
+        if !scenario_config.teams_enabled && randomize_teams {
+            return Err(LobbyError::TeamsNotSupported);
+        }
         apply_balanced_development(&mut scenario_config, balanced_development)?;
         apply_city_level_override(&mut scenario_config, city_level)?;
         if let Some(hero) = hero_id {
@@ -807,20 +855,31 @@ impl RoomRegistry {
         let game_id = generate_game_id(&self.rooms)?;
         let session_token = generate_session_token()?;
         let creator_id = DEFAULT_PLAYER_ID.to_string();
+        let resolved_seed = resolve_seed(seed);
 
-        let mut slots: Vec<RoomSlot> = (0..player_count).map(|_| RoomSlot::open()).collect();
-        slots[0] = RoomSlot {
-            player_id: Some(creator_id.clone()),
-            session_token: Some(session_token.clone()),
-            hero_id,
-            last_disconnect_reason: None,
+        let initial_teams: Vec<Option<Team>> = if scenario_config.teams_enabled {
+            let mut teams = mk_engine::teams::DEFAULT_2V2_TEAMS.to_vec();
+            if randomize_teams {
+                let mut rng = mk_types::rng::RngState::new(
+                    resolved_seed.wrapping_mul(0x9E37_79B9) ^ 0x5445_414D,
+                );
+                rng.shuffle(&mut teams);
+            }
+            teams.into_iter().map(Some).collect()
+        } else {
+            vec![None; player_count]
         };
+
+        let mut slots: Vec<RoomSlot> = initial_teams.into_iter().map(RoomSlot::open).collect();
+        slots[0].player_id = Some(creator_id.clone());
+        slots[0].session_token = Some(session_token.clone());
+        slots[0].hero_id = hero_id;
 
         let room = GameRoom {
             game_id: game_id.clone(),
             scenario_id,
             player_count,
-            seed: resolve_seed(seed),
+            seed: resolved_seed,
             day_night_sequence,
             balanced_development,
             random_cities,
@@ -1093,6 +1152,68 @@ impl RoomRegistry {
         }
 
         entry.room.slots[slot_idx].hero_id = Some(hero_id);
+        let started_events = entry.room.start_game_if_ready();
+
+        let lobby = entry.room.lobby_state();
+        broadcast_to_connections(entry, &ServerMessage::LobbyUpdate { lobby }, &self.clock);
+
+        if let Some(events) = started_events {
+            broadcast_to_connections(
+                entry,
+                &ServerMessage::GameStarted {
+                    game_id: entry.room.game_id.clone(),
+                },
+                &self.clock,
+            );
+            broadcast_state_updates(entry, &events, &self.clock);
+        }
+
+        Ok(())
+    }
+
+    pub fn select_team(
+        &mut self,
+        game_id: &str,
+        player_id: &str,
+        conn_id: u64,
+        team: Team,
+    ) -> Result<(), LobbyError> {
+        let now = self.clock.now();
+        let key = normalize_game_id(game_id);
+        self.remove_if_expired(&key, now);
+
+        let entry = self
+            .rooms
+            .get_mut(&key)
+            .ok_or(LobbyError::GameNotFound(key))?;
+
+        verify_active_connection(entry, player_id, conn_id)?;
+
+        if entry.room.status != LobbyStatus::Lobby {
+            return Err(LobbyError::NotInLobby);
+        }
+
+        let scenario_config = mk_data::scenarios::get_scenario(&entry.room.scenario_id)
+            .expect("validated scenario must exist");
+        if !scenario_config.teams_enabled {
+            return Err(LobbyError::TeamsNotSupported);
+        }
+
+        let slot_idx = entry
+            .room
+            .slot_index_for_player(player_id)
+            .ok_or(LobbyError::PlayerNotInRoom)?;
+
+        if entry.room.slots[slot_idx].team == Some(team)
+            && entry.room.slots[slot_idx].team_confirmed
+        {
+            return Ok(());
+        }
+
+        // Allow temporary unbalanced states (e.g. 3v1) so players can swap freely;
+        // start_game_if_ready() gates launch on confirmed, balanced 2v2 teams.
+        entry.room.slots[slot_idx].team = Some(team);
+        entry.room.slots[slot_idx].team_confirmed = true;
         let started_events = entry.room.start_game_if_ready();
 
         let lobby = entry.room.lobby_state();
@@ -2900,6 +3021,383 @@ mod tests {
 
     // Silence unused-import warning when TacticId is only used in match arms or future tests.
     fn _tactic_id_type_check(_: TacticId) {}
+
+    #[test]
+    fn team_lobby_swap_deadlock_prevention_and_randomize_teams() {
+        use mk_data::scenarios::{
+            SCENARIO_FULL_CONQUEST_4P, SCENARIO_FULL_CONQUEST_4P_TEAMS,
+        };
+
+        let mut reg = RoomRegistry::new();
+
+        // Non-team scenario rejects randomize_teams.
+        let err = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 4,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_4P.to_string()),
+                seed: Some(42),
+                randomize_teams: true,
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(err.code(), ERR_TEAMS_NOT_SUPPORTED);
+
+        // Default team lobby seeds [TeamA, TeamB, TeamA, TeamB].
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 4,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_4P_TEAMS.to_string()),
+                seed: Some(42),
+                hero_id: Some(Hero::Arythea),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            p0.lobby.slots.iter().map(|s| s.team).collect::<Vec<_>>(),
+            vec![
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+            ]
+        );
+
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (p2, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (p3, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (c0, mut rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        let (c2, _rx2) = connect_player(&mut reg, &p0.game_id, &p2.session_token);
+        let (c3, _rx3) = connect_player(&mut reg, &p0.game_id, &p3.session_token);
+
+        // P1 switches to TeamA BEFORE all heroes are picked -> temporarily 3v1 allowed!
+        reg.select_team(&p0.game_id, &p1.player_id, c1.conn_id, Team::TeamA)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id)
+                .unwrap()
+                .slots
+                .iter()
+                .map(|s| s.team)
+                .collect::<Vec<_>>(),
+            vec![
+                Some(Team::TeamA),
+                Some(Team::TeamA),
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+            ]
+        );
+
+        // All 4 players pick heroes while teams are 3v1 -> game must NOT start yet.
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+        reg.select_hero(&p0.game_id, &p2.player_id, c2.conn_id, Hero::Goldyx)
+            .unwrap();
+        reg.select_hero(&p0.game_id, &p3.player_id, c3.conn_id, Hero::Norowas)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap().status,
+            LobbyStatus::Lobby
+        );
+
+        // Drain earlier messages on p0 socket.
+        while rx0.try_recv().is_ok() {}
+
+        // P2 switches to TeamB -> balanced 2v2, but P0 and P3 have not yet confirmed teams.
+        reg.select_team(&p0.game_id, &p2.player_id, c2.conn_id, Team::TeamB)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap().status,
+            LobbyStatus::Lobby
+        );
+
+        // P0 confirms default TeamA -> still waiting on P3.
+        reg.select_team(&p0.game_id, &p0.player_id, c0.conn_id, Team::TeamA)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap().status,
+            LobbyStatus::Lobby
+        );
+
+        // Drain earlier messages on p0 socket.
+        while rx0.try_recv().is_ok() {}
+
+        // P3 confirms default TeamB -> all teams confirmed and balanced 2v2 -> game starts!
+        reg.select_team(&p0.game_id, &p3.player_id, c3.conn_id, Team::TeamB)
+            .unwrap();
+        let entry = reg.rooms.get(&p0.game_id).unwrap();
+        assert_eq!(entry.room.status, LobbyStatus::Started);
+        let started = entry.room.started_game.as_ref().unwrap();
+        assert_eq!(
+            started.state.players.iter().map(|p| p.team).collect::<Vec<_>>(),
+            vec![
+                Some(Team::TeamA),
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+                Some(Team::TeamB),
+            ]
+        );
+
+        let mut saw_started = false;
+        let mut saw_state = false;
+        while let Ok(msg) = rx0.try_recv() {
+            match msg {
+                ServerMessage::GameStarted { .. } => saw_started = true,
+                ServerMessage::StateUpdate { .. } => saw_state = true,
+                _ => {}
+            }
+        }
+        assert!(saw_started && saw_state);
+
+        // Non-team scenario rejects select_team.
+        let ffa = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 4,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_4P.to_string()),
+                seed: Some(99),
+                ..Default::default()
+            })
+            .unwrap();
+        let (fc0, _frx0) = connect_player(&mut reg, &ffa.game_id, &ffa.session_token);
+        let err = reg
+            .select_team(&ffa.game_id, &ffa.player_id, fc0.conn_id, Team::TeamB)
+            .unwrap_err();
+        assert_eq!(err.code(), ERR_TEAMS_NOT_SUPPORTED);
+
+        // Deterministic randomize_teams keeps 2 TeamA and 2 TeamB and actually shuffles.
+        let rand_a = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 4,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_4P_TEAMS.to_string()),
+                seed: Some(1234),
+                randomize_teams: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let rand_b = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 4,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_4P_TEAMS.to_string()),
+                seed: Some(1234),
+                randomize_teams: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let teams_a: Vec<Team> = rand_a.lobby.slots.iter().filter_map(|s| s.team).collect();
+        let teams_b: Vec<Team> = rand_b.lobby.slots.iter().filter_map(|s| s.team).collect();
+        assert!(mk_engine::teams::is_balanced_2v2(&teams_a));
+        assert_eq!(teams_a, teams_b);
+
+        let mut saw_non_default = false;
+        for seed in 1u32..=16 {
+            let room = reg
+                .create_room_with_options(CreateRoomOptions {
+                    player_count: 4,
+                    scenario_id: Some(SCENARIO_FULL_CONQUEST_4P_TEAMS.to_string()),
+                    seed: Some(seed),
+                    randomize_teams: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            let assigned: Vec<Team> = room.lobby.slots.iter().filter_map(|s| s.team).collect();
+            assert!(mk_engine::teams::is_balanced_2v2(&assigned));
+            if assigned.as_slice() != mk_engine::teams::DEFAULT_2V2_TEAMS {
+                saw_non_default = true;
+            }
+        }
+        assert!(
+            saw_non_default,
+            "expected randomize_teams to differ from DEFAULT_2V2_TEAMS for at least one seed in 1..=16"
+        );
+    }
+
+    #[test]
+    fn online_team_lobby_requires_team_confirmation_even_with_balanced_defaults() {
+        use mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P_TEAMS;
+
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 4,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_4P_TEAMS.to_string()),
+                seed: Some(77),
+                hero_id: Some(Hero::Arythea),
+                ..Default::default()
+            })
+            .unwrap();
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (p2, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (p3, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        let (c2, _rx2) = connect_player(&mut reg, &p0.game_id, &p2.session_token);
+        let (c3, _rx3) = connect_player(&mut reg, &p0.game_id, &p3.session_token);
+
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+        reg.select_hero(&p0.game_id, &p2.player_id, c2.conn_id, Hero::Goldyx)
+            .unwrap();
+        reg.select_hero(&p0.game_id, &p3.player_id, c3.conn_id, Hero::Norowas)
+            .unwrap();
+
+        let lobby = reg.get_lobby(&p0.game_id).unwrap();
+        assert_eq!(lobby.status, LobbyStatus::Lobby);
+        assert!(lobby.slots.iter().all(|s| s.team_confirmed == Some(false)));
+        assert!(lobby.slots.iter().all(|s| !s.ready));
+
+        reg.select_team(&p0.game_id, &p0.player_id, c0.conn_id, Team::TeamA)
+            .unwrap();
+        // Idempotent re-confirm on already confirmed team stays in lobby.
+        reg.select_team(&p0.game_id, &p0.player_id, c0.conn_id, Team::TeamA)
+            .unwrap();
+        let lobby = reg.get_lobby(&p0.game_id).unwrap();
+        assert_eq!(lobby.slots[0].team_confirmed, Some(true));
+        assert!(lobby.slots[0].ready);
+        assert_eq!(lobby.status, LobbyStatus::Lobby);
+
+        reg.select_team(&p0.game_id, &p1.player_id, c1.conn_id, Team::TeamB)
+            .unwrap();
+        reg.select_team(&p0.game_id, &p2.player_id, c2.conn_id, Team::TeamA)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap().status,
+            LobbyStatus::Lobby
+        );
+
+        reg.select_team(&p0.game_id, &p3.player_id, c3.conn_id, Team::TeamB)
+            .unwrap();
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap().status,
+            LobbyStatus::Started
+        );
+    }
+
+    #[test]
+    fn hotseat_team_validation_default_custom_unbalanced_and_non_team() {
+        use crate::local_sessions::GameSession;
+        use crate::protocol::NewGamePlayer;
+        use mk_data::scenarios::{
+            SCENARIO_FULL_CONQUEST_4P, SCENARIO_FULL_CONQUEST_4P_TEAMS,
+        };
+
+        let make_players = |teams: [Option<Team>; 4]| -> Vec<NewGamePlayer> {
+            [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas]
+                .into_iter()
+                .enumerate()
+                .map(|(i, hero)| NewGamePlayer {
+                    player_id: format!("player_{i}"),
+                    hero,
+                    team: teams[i],
+                })
+                .collect()
+        };
+
+        // Omitted teams default to [A, B, A, B].
+        let mut default_session = GameSession::new_hotseat(
+            42,
+            SCENARIO_FULL_CONQUEST_4P_TEAMS,
+            &make_players([None, None, None, None]),
+            &[],
+            DayNightSequence::Standard,
+            None,
+            false,
+        )
+        .unwrap();
+        match default_session.make_update() {
+            ServerMessage::StateUpdate { state, .. } => {
+                assert_eq!(
+                    state.players.iter().map(|p| p.team).collect::<Vec<_>>(),
+                    vec![
+                        Some(Team::TeamA),
+                        Some(Team::TeamB),
+                        Some(Team::TeamA),
+                        Some(Team::TeamB),
+                    ]
+                );
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+
+        // Custom balanced 2v2 accepted.
+        let mut custom_session = GameSession::new_hotseat(
+            42,
+            SCENARIO_FULL_CONQUEST_4P_TEAMS,
+            &make_players([
+                Some(Team::TeamA),
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+                Some(Team::TeamB),
+            ]),
+            &[],
+            DayNightSequence::Standard,
+            None,
+            false,
+        )
+        .unwrap();
+        match custom_session.make_update() {
+            ServerMessage::StateUpdate { state, .. } => {
+                assert_eq!(
+                    state.players.iter().map(|p| p.team).collect::<Vec<_>>(),
+                    vec![
+                        Some(Team::TeamA),
+                        Some(Team::TeamA),
+                        Some(Team::TeamB),
+                        Some(Team::TeamB),
+                    ]
+                );
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+
+        // Unbalanced 3v1 rejected.
+        let err = GameSession::new_hotseat(
+            42,
+            SCENARIO_FULL_CONQUEST_4P_TEAMS,
+            &make_players([
+                Some(Team::TeamA),
+                Some(Team::TeamA),
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+            ]),
+            &[],
+            DayNightSequence::Standard,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), ERR_TEAM_NOT_BALANCED);
+
+        // Partial team assignment rejected.
+        let err = GameSession::new_hotseat(
+            42,
+            SCENARIO_FULL_CONQUEST_4P_TEAMS,
+            &make_players([Some(Team::TeamA), None, Some(Team::TeamB), None]),
+            &[],
+            DayNightSequence::Standard,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), ERR_TEAM_NOT_BALANCED);
+
+        // Non-team scenario rejects explicit teams.
+        let err = GameSession::new_hotseat(
+            42,
+            SCENARIO_FULL_CONQUEST_4P,
+            &make_players([
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+            ]),
+            &[],
+            DayNightSequence::Standard,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), ERR_TEAMS_NOT_SUPPORTED);
+    }
 
     #[test]
     fn random_tile_orientation_propagates_to_started_room_game() {

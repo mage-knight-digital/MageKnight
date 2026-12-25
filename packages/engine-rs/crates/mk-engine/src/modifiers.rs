@@ -156,6 +156,41 @@ pub fn modifiers_for<'a>(
         .filter(move |modifier| modifier_applies_to(modifier, target))
 }
 
+/// Return true if `modifier` applies to `target` within `state`.
+///
+/// In 2v2 Team Game mode (`teams_enabled`), `ModifierScope::OtherPlayers` modifiers
+/// created by a Skill ignore teammates, while Spell/Card modifiers still affect them
+/// (*"Magic does not recognize friend from foe"*, rulebook p. 14).
+pub fn modifier_applies_to_in_state(
+    state: &GameState,
+    modifier: &ActiveModifier,
+    target: ModifierTarget<'_>,
+) -> bool {
+    if !modifier_applies_to(modifier, target) {
+        return false;
+    }
+    if let ModifierTarget::Player(player_id) = target {
+        if matches!(modifier.scope, ModifierScope::OtherPlayers)
+            && matches!(modifier.source, ModifierSource::Skill { .. })
+            && crate::teams::are_teammates(state, &modifier.created_by_player_id, player_id)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Iterate over modifiers applicable to `target` within `state`.
+pub fn modifiers_for_in_state<'a>(
+    state: &'a GameState,
+    target: ModifierTarget<'a>,
+) -> impl Iterator<Item = &'a ActiveModifier> + 'a {
+    state
+        .active_modifiers
+        .iter()
+        .filter(move |modifier| modifier_applies_to_in_state(state, modifier, target))
+}
+
 /// Iterate over modifiers created by `creator_id`.
 pub fn modifiers_created_by<'a>(
     modifiers: &'a [ActiveModifier],
@@ -169,7 +204,7 @@ pub fn modifiers_created_by<'a>(
 /// Check if a rule override is active for `player_idx`.
 pub fn is_rule_active(state: &GameState, player_idx: usize, rule: RuleOverride) -> bool {
     let player_id = &state.players[player_idx].id;
-    modifiers_for(&state.active_modifiers, ModifierTarget::Player(player_id)).any(|m| {
+    modifiers_for_in_state(state, ModifierTarget::Player(player_id)).any(|m| {
         matches!(&m.effect, ModifierEffect::RuleOverride { rule: r } if *r == rule)
     })
 }

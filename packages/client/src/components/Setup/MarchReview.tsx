@@ -5,9 +5,10 @@
  * button to begin.
  */
 
-import type { DayNightSequenceConfig, ExpansionId, HeroId } from "@mage-knight/shared";
+import type { DayNightSequenceConfig, ExpansionId, HeroId, TeamId } from "@mage-knight/shared";
 import {
   EXPANSION_DISPLAY_NAMES,
+  TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_RANDOM_CITIES,
@@ -26,6 +27,7 @@ import { seatName } from "./seats";
 interface MarchReviewProps {
   readonly scenario: SetupScenarioOption;
   readonly seats: readonly (HeroId | null)[];
+  readonly teams?: readonly TeamId[];
   readonly mapTiles: readonly ScenarioMapTile[] | undefined;
   readonly enabledExpansions?: readonly ExpansionId[];
   readonly dayNightSequence?: DayNightSequenceConfig;
@@ -45,6 +47,7 @@ interface MarchReviewProps {
 export function MarchReview({
   scenario,
   seats,
+  teams,
   mapTiles,
   enabledExpansions = [],
   dayNightSequence,
@@ -144,7 +147,16 @@ export function MarchReview({
         label="Your party"
         renderHero={(heroId, index, style) => (
           <div key={heroId} className="setup-hex is-seated" style={style}>
-            <HeroHexFace heroId={heroId} note={party.length > 1 ? seatName(index) : null} />
+            <HeroHexFace
+              heroId={heroId}
+              note={
+                party.length > 1
+                  ? teams?.[index]
+                    ? `${seatName(index)} · ${TEAM_LABELS[teams[index]!]}`
+                    : seatName(index)
+                  : null
+              }
+            />
           </div>
         )}
       />

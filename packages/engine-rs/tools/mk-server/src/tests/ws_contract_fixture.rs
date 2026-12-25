@@ -1516,11 +1516,15 @@ async fn websocket_contract_fixture() {
             LobbySlot {
                 player_id: Some(SAMPLE_PLAYER_ID.to_string()),
                 hero_id: Some(Hero::Arythea),
+                team: None,
+                team_confirmed: None,
                 ready: true,
             },
             LobbySlot {
                 player_id: None,
                 hero_id: None,
+                team: None,
+                team_confirmed: None,
                 ready: false,
             },
         ],

@@ -15,11 +15,12 @@ import type { MazeEntryState } from "./MazeEntryState";
 import type { PlayerId } from "./PlayerId";
 import type { SkillId } from "./SkillId";
 import type { TacticId } from "./TacticId";
+import type { Team } from "./Team";
 
 /**
  * Filtered player state. Other players' hands show count only.
  */
-export type ClientPlayer = { id: PlayerId, hero: Hero, position: HexCoord | null, fame: number, relicPieces?: number, level: number, reputation: number, armor: number, handLimit: number, commandTokens: number, 
+export type ClientPlayer = { id: PlayerId, hero: Hero, team?: Team, position: HexCoord | null, fame: number, relicPieces?: number, level: number, reputation: number, armor: number, handLimit: number, commandTokens: number, 
 /**
  * Full card list for self, empty for other players.
  */

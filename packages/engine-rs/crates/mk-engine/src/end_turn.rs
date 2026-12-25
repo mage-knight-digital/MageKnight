@@ -686,7 +686,18 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
     hexes_to_check.extend_from_slice(&player_pos.neighbors());
 
     let is_coop = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
-    let owned_keep_count = if is_coop {
+    let is_team_or_coop = is_coop || state.scenario_config.teams_enabled;
+    let is_friendly_keep = |hex_state: &HexState, site: &Site| -> bool {
+        if let Some(owner) = site.owner.as_ref() {
+            owner == player_id || crate::teams::are_allies(state, player_id, owner)
+        } else {
+            hex_state
+                .shield_tokens
+                .iter()
+                .any(|owner| owner == player_id || crate::teams::are_allies(state, player_id, owner))
+        }
+    };
+    let owned_keep_count = if is_team_or_coop {
         state
             .map
             .hexes
@@ -696,7 +707,7 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                     s.site_type == SiteType::Keep
                         && s.is_conquered
                         && (s.owner.as_ref() == Some(player_id)
-                            || h.shield_tokens.contains(player_id))
+                            || (s.owner.is_none() && h.shield_tokens.contains(player_id)))
                 })
             })
             .count()
@@ -704,6 +715,7 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
         0
     };
     let mut adjacent_to_friendly_keep = false;
+    let mut max_city_bonus = 0usize;
 
     let mut bonus = 0usize;
     for coord in &hexes_to_check {
@@ -714,23 +726,25 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                     continue;
                 }
                 match site.site_type {
-                    SiteType::Keep
-                        if is_coop
-                            && (site.owner.is_some() || !hex_state.shield_tokens.is_empty()) =>
-                    {
+                    SiteType::Keep if is_team_or_coop && is_friendly_keep(hex_state, site) => {
                         adjacent_to_friendly_keep = true;
                     }
-                    SiteType::Keep if hex_state.shield_tokens.contains(player_id) => {
+                    SiteType::Keep if !is_team_or_coop && hex_state.shield_tokens.contains(player_id) => {
                         bonus += 1;
                     }
                     SiteType::City
                         if !state.scenario_config.is_destroyed_city(site.site_type)
                             && hex_state.shield_tokens.contains(player_id) =>
                     {
-                        if state.scenario_config.cities_friendly_no_leader {
-                            bonus += 1;
+                        let city_bonus = if state.scenario_config.cities_friendly_no_leader {
+                            1
                         } else {
-                            bonus += city_leader_bonus(player_id, &hex_state.shield_tokens);
+                            city_leader_bonus(player_id, &hex_state.shield_tokens)
+                        };
+                        if is_team_or_coop {
+                            max_city_bonus = max_city_bonus.max(city_bonus);
+                        } else {
+                            bonus += city_bonus;
                         }
                     }
                     _ => {}
@@ -738,8 +752,14 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
             }
         }
     }
-    if adjacent_to_friendly_keep {
-        bonus += owned_keep_count;
+    if is_team_or_coop {
+        let keep_bonus = if adjacent_to_friendly_keep {
+            owned_keep_count
+        } else {
+            0
+        };
+        // Rulebook p. 10 & p. 14: when near both Keep and City, apply only the higher bonus.
+        return keep_bonus.max(max_city_bonus);
     }
     bonus
 }
@@ -1760,13 +1780,19 @@ impl std::fmt::Display for ConcedeError {
 
 /// Resolve the winning player when `conceding_player_idx` concedes.
 ///
-/// Single extension seam for future 2v2 team rosters (`#445`).
+/// In 2v2 Team Game mode (`teams_enabled`), resolves to the first player on the
+/// opposing team.
 pub fn resolve_concede_winner(
     state: &GameState,
     conceding_player_idx: usize,
 ) -> Result<PlayerId, ConcedeError> {
     if conceding_player_idx >= state.players.len() {
         return Err(ConcedeError::InvalidPlayer);
+    }
+    if state.scenario_config.teams_enabled {
+        return crate::teams::opposing_team_on_concede(state, conceding_player_idx)
+            .map(|(_, pid)| pid)
+            .ok_or(ConcedeError::RequiresTwoSides);
     }
     if state.players.len() != 2 {
         return Err(ConcedeError::RequiresTwoSides);
@@ -1804,6 +1830,8 @@ pub fn concede_game(
 ) -> Result<Vec<GameEvent>, ConcedeError> {
     can_concede(state, conceding_player_idx)?;
     let winner_id = resolve_concede_winner(state, conceding_player_idx)?;
+    let winning_team = crate::teams::opposing_team_on_concede(state, conceding_player_idx)
+        .map(|(team, _)| team);
     let conceder_id = state.players[conceding_player_idx].id.clone();
 
     undo_stack.clear();
@@ -1819,6 +1847,9 @@ pub fn concede_game(
     if let Some(score_result) = state.final_score_result.as_mut() {
         score_result.is_tied = false;
         score_result.conceded_by_player_id = Some(conceder_id.as_str().to_string());
+        if winning_team.is_some() {
+            score_result.winning_team = winning_team;
+        }
     }
     state.action_epoch += 1;
 

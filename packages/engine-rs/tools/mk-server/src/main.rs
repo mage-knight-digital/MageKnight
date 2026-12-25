@@ -122,6 +122,7 @@ async fn create_game_handler(
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
             pursuit_variant: req.pursuit_variant.unwrap_or(false),
+            randomize_teams: req.randomize_teams.unwrap_or(false),
         })
         .map_err(lobby_http_error)?;
     Ok((StatusCode::CREATED, Json(resp)))
@@ -1091,6 +1092,7 @@ async fn handle_ws_text_frame(
             random_tile_orientation,
             pursuit_variant,
             city_level,
+            randomize_teams,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
                 reg.create_room_with_options(CreateRoomOptions {
@@ -1105,6 +1107,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
                     pursuit_variant: pursuit_variant.unwrap_or(false),
+                    randomize_teams: randomize_teams.unwrap_or(false),
                 })
             })
             .await;
@@ -1140,6 +1143,27 @@ async fn handle_ws_text_frame(
                         &binding.player_id,
                         binding.conn_id,
                         hero_id,
+                    )
+                };
+                let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
+                close_after_error = close_reason;
+                msgs
+            }
+        },
+
+        ClientMessage::SelectTeam { team } => match slot.room_binding.as_ref() {
+            None => vec![ServerMessage::error_with_code(
+                "Not in an online room. Create or join a room first.",
+                ERR_NOT_IN_ROOM,
+            )],
+            Some(binding) => {
+                let res = {
+                    let mut reg = registry.lock().await;
+                    reg.select_team(
+                        &binding.game_id,
+                        &binding.player_id,
+                        binding.conn_id,
+                        team,
                     )
                 };
                 let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
@@ -1544,10 +1568,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             ..Default::default()
@@ -1566,10 +1592,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             ..Default::default()
@@ -1588,10 +1616,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             ..Default::default()
@@ -1613,10 +1643,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             ..Default::default()
@@ -1638,10 +1670,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_owned(),
                     hero: Hero::Braevalar,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_owned(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             ..Default::default()
@@ -1689,10 +1723,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             ..Default::default()
@@ -1822,10 +1858,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Krang,
+                    team: None,
                 },
             ]),
             ..Default::default()
@@ -1841,10 +1879,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Krang,
+                    team: None,
                 },
             ]),
             enabled_expansions: Some(vec![ExpansionId::Krang]),
@@ -1954,10 +1994,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             enabled_expansions: Some(vec![ExpansionId::ShadesOfTezla]),
@@ -1989,6 +2031,7 @@ mod tests {
                 random_tile_orientation,
                 pursuit_variant,
                 city_level,
+                randomize_teams,
             } => {
                 assert_eq!(player_count, 3);
                 assert_eq!(scenario_id.as_deref(), Some(SCENARIO_BLITZ_CONQUEST_3P));
@@ -2001,6 +2044,7 @@ mod tests {
                 assert!(random_tile_orientation.is_none());
                 assert!(pursuit_variant.is_none());
                 assert!(city_level.is_none());
+                assert!(randomize_teams.is_none());
             }
             _ => panic!("expected create_room"),
         }
@@ -2039,11 +2083,15 @@ mod tests {
                 LobbySlot {
                     player_id: Some(DEFAULT_PLAYER_ID.to_string()),
                     hero_id: Some(Hero::Arythea),
+                    team: None,
+                    team_confirmed: None,
                     ready: true,
                 },
                 LobbySlot {
                     player_id: None,
                     hero_id: None,
+                    team: None,
+                    team_confirmed: None,
                     ready: false,
                 },
             ],
@@ -2364,10 +2412,12 @@ mod tests {
             NewGamePlayer {
                 player_id: "player_0".to_string(),
                 hero: Hero::Arythea,
+                team: None,
             },
             NewGamePlayer {
                 player_id: "player_1".to_string(),
                 hero: Hero::Tovak,
+                team: None,
             },
         ];
         let session = GameSession::new_hotseat(
@@ -2393,10 +2443,12 @@ mod tests {
             NewGamePlayer {
                 player_id: "player_0".to_string(),
                 hero: Hero::Arythea,
+                team: None,
             },
             NewGamePlayer {
                 player_id: "player_1".to_string(),
                 hero: Hero::Tovak,
+                team: None,
             },
         ];
         let mut session = GameSession::new_hotseat(
@@ -3023,10 +3075,12 @@ mod tests {
             NewGamePlayer {
                 player_id: "player_0".to_string(),
                 hero: Hero::Arythea,
+                team: None,
             },
             NewGamePlayer {
                 player_id: "player_1".to_string(),
                 hero: Hero::Tovak,
+                team: None,
             },
         ];
         let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
@@ -3091,10 +3145,12 @@ mod tests {
             NewGamePlayer {
                 player_id: "player_0".to_owned(),
                 hero: Hero::Arythea,
+                team: None,
             },
             NewGamePlayer {
                 player_id: "player_1".to_owned(),
                 hero: Hero::Tovak,
+                team: None,
             },
         ];
         let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
@@ -3226,10 +3282,12 @@ mod tests {
             NewGamePlayer {
                 player_id: PLAYER_0.to_owned(),
                 hero: Hero::Arythea,
+                team: None,
             },
             NewGamePlayer {
                 player_id: PLAYER_1.to_owned(),
                 hero: Hero::Tovak,
+                team: None,
             },
         ];
         let mut session =
@@ -3345,10 +3403,12 @@ mod tests {
             NewGamePlayer {
                 player_id: "player_0".to_string(),
                 hero: Hero::Arythea,
+                team: None,
             },
             NewGamePlayer {
                 player_id: "player_1".to_string(),
                 hero: Hero::Tovak,
+                team: None,
             },
         ];
         let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
@@ -3428,10 +3488,12 @@ mod tests {
             NewGamePlayer {
                 player_id: "player_0".to_string(),
                 hero: Hero::Arythea,
+                team: None,
             },
             NewGamePlayer {
                 player_id: "player_1".to_string(),
                 hero: Hero::Tovak,
+                team: None,
             },
         ];
         let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[], mk_types::enums::DayNightSequence::Standard, None, false).unwrap();
@@ -6205,10 +6267,12 @@ mod tests {
             NewGamePlayer {
                 player_id: DEFAULT_PLAYER_ID.to_string(),
                 hero: Hero::Norowas,
+                team: None,
             },
             NewGamePlayer {
                 player_id: TEST_PLAYER_1.to_string(),
                 hero: Hero::Tovak,
+                team: None,
             },
         ];
         let mut session =
@@ -6359,6 +6423,7 @@ mod tests {
             .map(|(idx, &hero)| NewGamePlayer {
                 player_id: player_ids[idx].to_string(),
                 hero,
+                team: None,
             })
             .collect();
         let scenario_id = if heroes.len() == 2 {
@@ -7345,10 +7410,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             day_night_sequence: Some(DayNightSequence::Custom {
@@ -7498,10 +7565,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             balanced_development: Some(true),
@@ -8062,10 +8131,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             random_cities: Some(true),
@@ -8197,10 +8268,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             random_tile_orientation: Some(true),
@@ -8454,10 +8527,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             ambush_variant: Some(true),
@@ -8637,10 +8712,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             pursuit_variant: Some(true),
@@ -8801,10 +8878,12 @@ mod tests {
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
+                    team: None,
                 },
                 NewGamePlayer {
                     player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
+                    team: None,
                 },
             ]),
             control_over_offers: Some(true),

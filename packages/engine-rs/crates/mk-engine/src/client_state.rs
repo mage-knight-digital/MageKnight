@@ -246,6 +246,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
     ClientPlayer {
         id: player.id.clone(),
         hero: player.hero,
+        team: player.team,
         position: player.position,
 
         fame: player.fame,

@@ -119,6 +119,7 @@ fn create_player(
     let mut player = PlayerState {
         id: PlayerId::from(id),
         hero,
+        team: None,
         position: Some(position),
         turn_move_history: Vec::new(),
 
@@ -327,6 +328,7 @@ pub enum SetupError {
     Hero(HeroSelectionError),
     Liberation(crate::liberation::LiberationSetupError),
     InvalidFactionLeaderLevel { faction: Faction, level: u8 },
+    InvalidTeamAssignment(String),
 }
 
 impl std::fmt::Display for SetupError {
@@ -336,6 +338,7 @@ impl std::fmt::Display for SetupError {
             Self::Liberation(err) => write!(f, "Invalid liberation rule {err:?}"),
             Self::InvalidFactionLeaderLevel { faction, level } =>
                 write!(f, "Invalid {faction:?} leader level {level}"),
+            Self::InvalidTeamAssignment(reason) => write!(f, "Invalid team assignment: {reason}"),
         }
     }
 }
@@ -555,6 +558,18 @@ fn build_solo_game(
     })
 }
 
+/// Create a multiplayer game (2-4 players), validating heroes and optional 2v2 teams.
+pub fn try_create_multiplayer_game_with_teams(
+    seed: u32,
+    heroes: &[Hero],
+    teams: Option<&[Team]>,
+    scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> Result<GameState, SetupError> {
+    validate_heroes_available(heroes, &scenario_config.enabled_expansions).map_err(SetupError::Hero)?;
+    build_multiplayer_game(seed, heroes, teams, scenario_config, scenario_id)
+}
+
 /// Create a multiplayer game (2-4 players), validating that all chosen heroes
 /// are unlocked by `scenario_config.enabled_expansions`.
 pub fn try_create_multiplayer_game(
@@ -563,8 +578,7 @@ pub fn try_create_multiplayer_game(
     scenario_config: ScenarioConfig,
     scenario_id: &str,
 ) -> Result<GameState, SetupError> {
-    validate_heroes_available(heroes, &scenario_config.enabled_expansions).map_err(SetupError::Hero)?;
-    build_multiplayer_game(seed, heroes, scenario_config, scenario_id)
+    try_create_multiplayer_game_with_teams(seed, heroes, None, scenario_config, scenario_id)
 }
 
 /// Create a multiplayer game (2-4 players) with the given seed, heroes, and scenario.
@@ -582,19 +596,53 @@ pub fn create_multiplayer_game(
     scenario_config: ScenarioConfig,
     scenario_id: &str,
 ) -> GameState {
-    build_multiplayer_game(seed, heroes, scenario_config, scenario_id)
+    build_multiplayer_game(seed, heroes, None, scenario_config, scenario_id)
         .expect("valid multiplayer scenario")
+}
+
+fn resolve_team_assignments(
+    player_count: usize,
+    teams_enabled: bool,
+    teams: Option<&[Team]>,
+) -> Result<Option<[Team; 4]>, SetupError> {
+    if teams_enabled {
+        if player_count != 4 {
+            return Err(SetupError::InvalidTeamAssignment(format!(
+                "Team scenarios require exactly 4 players, got {player_count}."
+            )));
+        }
+        let resolved = match teams {
+            Some(assigned) => {
+                if !crate::teams::is_balanced_2v2(assigned) {
+                    return Err(SetupError::InvalidTeamAssignment(
+                        "Team scenarios require 2 TeamA and 2 TeamB players.".to_string(),
+                    ));
+                }
+                [assigned[0], assigned[1], assigned[2], assigned[3]]
+            }
+            None => crate::teams::DEFAULT_2V2_TEAMS,
+        };
+        Ok(Some(resolved))
+    } else if teams.is_some() {
+        Err(SetupError::InvalidTeamAssignment(
+            "Team assignments are not allowed when teams_enabled is false.".to_string(),
+        ))
+    } else {
+        Ok(None)
+    }
 }
 
 fn build_multiplayer_game(
     seed: u32,
     heroes: &[Hero],
+    teams: Option<&[Team]>,
     mut scenario_config: ScenarioConfig,
     scenario_id: &str,
 ) -> Result<GameState, SetupError> {
     crate::liberation::validate_rules(&scenario_config.liberation_rules).map_err(SetupError::Liberation)?;
     let faction_leaders = create_faction_leaders_for_scenario(&scenario_config)?;
     let player_count = heroes.len();
+    let resolved_teams = resolve_team_assignments(player_count, scenario_config.teams_enabled, teams)?;
     assert!(
         (2..=4).contains(&player_count),
         "Multiplayer requires 2-4 players, got {}",
@@ -627,7 +675,10 @@ fn build_multiplayer_game(
     let mut player_ids = Vec::with_capacity(player_count);
     for (i, &hero) in heroes.iter().enumerate() {
         let pid = format!("player_{}", i);
-        let player = create_player(&pid, hero, player_pos, &scenario_config, &mut rng);
+        let mut player = create_player(&pid, hero, player_pos, &scenario_config, &mut rng);
+        if let Some(team_arr) = resolved_teams {
+            player.team = Some(team_arr[i]);
+        }
         player_ids.push(PlayerId::from(pid.as_str()));
         players.push(player);
     }
@@ -2012,6 +2063,84 @@ mod tests {
         .unwrap();
         assert_eq!(state.players.len(), 2);
         assert_eq!(state.players[1].hero, Hero::Krang);
+    }
+
+    #[test]
+    fn try_create_multiplayer_game_with_teams_validation() {
+        use mk_data::scenarios::{
+            full_conquest_4p_teams, SCENARIO_FULL_CONQUEST_4P, SCENARIO_FULL_CONQUEST_4P_TEAMS,
+        };
+        let heroes_4 = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+
+        // Default assignment when None -> [TeamA, TeamB, TeamA, TeamB]
+        let default_state = try_create_multiplayer_game_with_teams(
+            42,
+            &heroes_4,
+            None,
+            full_conquest_4p_teams(),
+            SCENARIO_FULL_CONQUEST_4P_TEAMS,
+        )
+        .unwrap();
+        assert_eq!(
+            default_state.players.iter().map(|p| p.team).collect::<Vec<_>>(),
+            vec![
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+                Some(Team::TeamA),
+                Some(Team::TeamB),
+            ]
+        );
+
+        // Custom balanced 2v2 assignment
+        let custom = [Team::TeamA, Team::TeamA, Team::TeamB, Team::TeamB];
+        let custom_state = try_create_multiplayer_game_with_teams(
+            42,
+            &heroes_4,
+            Some(&custom),
+            full_conquest_4p_teams(),
+            SCENARIO_FULL_CONQUEST_4P_TEAMS,
+        )
+        .unwrap();
+        assert_eq!(
+            custom_state.players.iter().map(|p| p.team).collect::<Vec<_>>(),
+            custom.into_iter().map(Some).collect::<Vec<_>>()
+        );
+
+        // Unbalanced 3v1 rejected
+        assert!(matches!(
+            try_create_multiplayer_game_with_teams(
+                42,
+                &heroes_4,
+                Some(&[Team::TeamA, Team::TeamA, Team::TeamA, Team::TeamB]),
+                full_conquest_4p_teams(),
+                SCENARIO_FULL_CONQUEST_4P_TEAMS,
+            ),
+            Err(SetupError::InvalidTeamAssignment(_))
+        ));
+
+        // Non-4p rejected (pass None so player-count validation is isolated)
+        assert!(matches!(
+            try_create_multiplayer_game_with_teams(
+                42,
+                &heroes_4[..2],
+                None,
+                full_conquest_4p_teams(),
+                SCENARIO_FULL_CONQUEST_4P_TEAMS,
+            ),
+            Err(SetupError::InvalidTeamAssignment(_))
+        ));
+
+        // Non-team scenario with Some(teams) rejected
+        assert!(matches!(
+            try_create_multiplayer_game_with_teams(
+                42,
+                &heroes_4,
+                Some(&custom),
+                mk_data::scenarios::full_conquest_4p(),
+                SCENARIO_FULL_CONQUEST_4P,
+            ),
+            Err(SetupError::InvalidTeamAssignment(_))
+        ));
     }
 
     #[test]

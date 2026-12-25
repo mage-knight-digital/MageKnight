@@ -1370,11 +1370,31 @@ pub enum PvpCombatOutcome {
     Draw,
 }
 
+/// Team assignment for 4-player 2v2 Team Game mode (`#445`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Team {
+    TeamA,
+    TeamB,
+}
+
+impl Team {
+    /// Return the opposing team.
+    pub const fn opponent(self) -> Self {
+        match self {
+            Self::TeamA => Self::TeamB,
+            Self::TeamB => Self::TeamA,
+        }
+    }
+}
+
 /// Reasons PvP combat initiation or entering an owner-occupied Keep/Tower is disallowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PvpBlockReason {
     PvpDisabledByScenario,
+    AlliedTarget,
     EndOfRoundAnnounced,
     EndGameTriggered,
     ForbiddenSiteType(SiteType),
@@ -1391,6 +1411,7 @@ impl std::fmt::Display for PvpBlockReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::PvpDisabledByScenario => write!(f, "PvP is disabled in this scenario"),
+            Self::AlliedTarget => write!(f, "Cannot initiate PvP against an allied teammate"),
             Self::EndOfRoundAnnounced => write!(f, "End of Round has already been announced"),
             Self::EndGameTriggered => write!(f, "End game condition has been triggered"),
             Self::ForbiddenSiteType(site_type) => {

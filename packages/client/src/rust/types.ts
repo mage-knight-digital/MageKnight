@@ -83,6 +83,8 @@ export type {
   SiteType,
   SkillId,
   TacticId,
+  Team,
+  TeamScoreResult,
   TileId,
   UnitId,
   VolkareAttackDecision,
@@ -151,6 +153,8 @@ export const PVP_ATTENDANCE_PARTIAL = "partial" as const;
 export const PVP_ARTIFACT_LOCATION_DISCARD = "discard" as const;
 export const PVP_ARTIFACT_LOCATION_PLAY_AREA = "play_area" as const;
 export const PVP_ARTIFACT_LOCATION_WOUNDED_UNIT = "wounded_unit" as const;
+
+export const CLIENT_MSG_SELECT_TEAM = "select_team" as const;
 
 export const SERVER_MSG_HELLO = "hello" as const;
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;

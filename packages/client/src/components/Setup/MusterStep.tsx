@@ -6,7 +6,8 @@
  * left says who is choosing and lets anyone change their mind.
  */
 
-import type { HeroId } from "@mage-knight/shared";
+import type { HeroId, TeamId } from "@mage-knight/shared";
+import { TEAM_LABELS } from "@mage-knight/shared";
 import { HeroChoices, HeroIntro, SeatList } from "./HeroPicker";
 import { getHeroDisplayName } from "./heroMeta";
 import { seatName, useShownHero } from "./seats";
@@ -17,11 +18,17 @@ interface MusterStepProps {
   readonly activeSeatIndex: number;
   readonly allSelected: boolean;
   readonly onlineRoomSize?: number;
+  readonly teams?: readonly TeamId[];
+  readonly teamsBalanced?: boolean;
+  readonly randomizeTeams?: boolean;
   readonly isSubmitting?: boolean;
   readonly errorMessage?: string | null;
   readonly onSelectSeat: (index: number) => void;
   readonly onAssignHero: (hero: HeroId) => void;
   readonly onClearSeat: (index: number) => void;
+  readonly onSelectTeam?: (seatIndex: number, team: TeamId) => void;
+  readonly onRandomizeTeams?: () => void;
+  readonly onToggleRandomizeTeams?: () => void;
   readonly onNext: () => void;
 }
 
@@ -31,11 +38,17 @@ export function MusterStep({
   activeSeatIndex,
   allSelected,
   onlineRoomSize,
+  teams,
+  teamsBalanced = true,
+  randomizeTeams = false,
   isSubmitting = false,
   errorMessage = null,
   onSelectSeat,
   onAssignHero,
   onClearSeat,
+  onSelectTeam,
+  onRandomizeTeams,
+  onToggleRandomizeTeams,
   onNext,
 }: MusterStepProps) {
   const { shownHeroId, setPointedHeroId, setFocusedHeroId } = useShownHero({
@@ -46,6 +59,8 @@ export function MusterStep({
 
   const isOnlineCreator = onlineRoomSize !== undefined;
   const isShared = seats.length > 1;
+  const hasLocalTeams = Boolean(teams && teams.length === seats.length && !isOnlineCreator);
+  const canProceed = allSelected && (!hasLocalTeams || teamsBalanced);
   const pointAway = () => setPointedHeroId(null);
 
   return (
@@ -58,14 +73,20 @@ export function MusterStep({
           onBlur={() => setFocusedHeroId(null)}
           seats={seats.map((heroId, index) => {
             const isActive = index === activeSeatIndex;
+            const seatTeam = hasLocalTeams ? teams?.[index] : undefined;
+            const heroNote = heroId
+              ? getHeroDisplayName(heroId)
+              : isActive
+                ? "Choosing a hero"
+                : "No hero yet";
             return {
               name: seatName(index),
-              note: heroId
-                ? getHeroDisplayName(heroId)
-                : isActive
-                  ? "Choosing a hero"
-                  : "No hero yet",
+              note: seatTeam ? `${heroNote} · ${TEAM_LABELS[seatTeam]}` : heroNote,
               isActive,
+              ...(seatTeam ? { team: seatTeam } : {}),
+              ...(seatTeam && onSelectTeam
+                ? { onSelectTeam: (nextTeam: TeamId) => onSelectTeam(index, nextTeam) }
+                : {}),
               onSelect: () => {
                 pointAway();
                 onSelectSeat(index);
@@ -99,18 +120,45 @@ export function MusterStep({
       />
 
       <div className="setup-party__next">
+        {hasLocalTeams && onRandomizeTeams && (
+          <button
+            type="button"
+            className="setup-button setup-button--ghost"
+            disabled={isSubmitting}
+            onClick={onRandomizeTeams}
+          >
+            Randomize teams
+          </button>
+        )}
+        {isOnlineCreator && onToggleRandomizeTeams && (
+          <label className="setup-party__team-option">
+            <input
+              type="checkbox"
+              checked={randomizeTeams}
+              disabled={isSubmitting}
+              onChange={onToggleRandomizeTeams}
+            />
+            <span>Randomize teams on lobby creation</span>
+          </label>
+        )}
         {errorMessage && (
           <div className="setup-alert" role="alert">
             {errorMessage}
           </div>
         )}
         <p className="setup-party__status" role="status">
-          {statusText({ allSelected, activeSeatIndex, isShared, onlineRoomSize })}
+          {statusText({
+            allSelected,
+            activeSeatIndex,
+            isShared,
+            onlineRoomSize,
+            needsBalancedTeams: hasLocalTeams && !teamsBalanced,
+          })}
         </p>
         <button
           type="button"
           className="setup-button setup-button--primary"
-          disabled={!allSelected || isSubmitting}
+          disabled={!canProceed || isSubmitting}
           onClick={onNext}
         >
           {isOnlineCreator ? (isSubmitting ? "Creating room" : "Create room") : "Review the muster"}
@@ -125,6 +173,7 @@ interface StatusTextParams {
   readonly activeSeatIndex: number;
   readonly isShared: boolean;
   readonly onlineRoomSize?: number;
+  readonly needsBalancedTeams?: boolean;
 }
 
 function statusText({
@@ -132,12 +181,18 @@ function statusText({
   activeSeatIndex,
   isShared,
   onlineRoomSize,
+  needsBalancedTeams = false,
 }: StatusTextParams): string {
   if (onlineRoomSize !== undefined) {
     return allSelected
       ? "Next you get a link to invite the others."
       : "Pick your hero. The others pick theirs when they join.";
   }
-  if (allSelected) return "";
-  return isShared ? `${seatName(activeSeatIndex)}, pick a hero.` : "Pick a hero to continue.";
+  if (!allSelected) {
+    return isShared ? `${seatName(activeSeatIndex)}, pick a hero.` : "Pick a hero to continue.";
+  }
+  if (needsBalancedTeams) {
+    return "Assign 2 players to Team A and 2 players to Team B.";
+  }
+  return "";
 }

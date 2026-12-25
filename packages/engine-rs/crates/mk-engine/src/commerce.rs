@@ -250,6 +250,11 @@ fn validate_commerce_context<'a>(
     if state.combat.is_some() {
         return Err(format!("{action_name}: cannot interact during combat"));
     }
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(format!(
+            "{action_name}: cannot interact while sharing a non-exempt hex"
+        ));
+    }
 
     let player = &state.players[player_idx];
     if player.flags.contains(PlayerFlags::IS_RESTING)
@@ -696,7 +701,10 @@ pub(crate) fn site_accessible_for_recruitment_at(
     site: &Site,
     player_id: &PlayerId,
 ) -> bool {
-    let allow_allied_keep = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    let allow_allied_keep = site
+        .owner
+        .as_ref()
+        .is_some_and(|owner| crate::movement::is_ally(state, player_id, owner));
     !crate::liberation::is_location_unliberated(state, coord)
         && !state.scenario_config.is_destroyed_city(site.site_type)
         && site_accessible_for_recruitment(site, player_id, allow_allied_keep)
@@ -977,4 +985,83 @@ pub(crate) fn validate_recruit_unit(
         influence_cost: computed_cost,
         level: unit_def.level,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrayvec::ArrayVec;
+    use mk_data::scenarios::{full_conquest_4p_teams, SCENARIO_FULL_CONQUEST_4P_TEAMS};
+    use mk_data::units::{get_unit, UNIT_UTEM_GUARDSMEN};
+    use mk_types::enums::{Hero, RoundPhase, SiteType, Team, Terrain, TileId};
+    use mk_types::hex::HexCoord;
+    use mk_types::ids::UnitId;
+    use mk_types::state::{HexState, Site};
+
+    #[test]
+    fn validate_recruit_unit_rejects_sharing_non_exempt_hex() {
+        let heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+        let mut state = crate::setup::try_create_multiplayer_game_with_teams(
+            42,
+            &heroes,
+            Some(&[Team::TeamA, Team::TeamA, Team::TeamB, Team::TeamB]),
+            full_conquest_4p_teams(),
+            SCENARIO_FULL_CONQUEST_4P_TEAMS,
+        )
+        .expect("valid 2v2 game");
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 0;
+
+        let keep_hex = HexCoord::new(1, 0);
+        let p1_id = state.players[1].id.clone();
+        state.map.hexes.insert(
+            keep_hex.key(),
+            HexState {
+                coord: keep_hex,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingB,
+                site: Some(Site {
+                    site_type: SiteType::Keep,
+                    owner: Some(p1_id.clone()),
+                    is_conquered: true,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: vec![p1_id],
+            },
+        );
+        state.players[0].position = Some(keep_hex);
+        state.players[1].position = Some(HexCoord::new(2, 0));
+        state.players[2].position = Some(HexCoord::new(-2, 0));
+        state.players[3].position = Some(HexCoord::new(-3, 0));
+        state.players[0].influence_points = 10;
+        state.offers.units = vec![UnitId::from(UNIT_UTEM_GUARDSMEN)];
+        let unit_def = get_unit(UNIT_UTEM_GUARDSMEN).expect("Utem Guardsmen exists");
+        let cost = compute_unit_recruit_cost(
+            &state,
+            0,
+            state.map.hexes.get(&keep_hex.key()).unwrap().site.as_ref().unwrap(),
+            RecruitSite::Keep,
+            unit_def,
+            state.players[0].influence_points,
+        );
+
+        let unit_id = UnitId::from(UNIT_UTEM_GUARDSMEN);
+        assert!(validate_recruit_unit(&state, 0, &unit_id, 0, cost).is_ok());
+
+        // Teammate enters the same Keep -> shared non-exempt hex guard rejects recruitment.
+        state.players[1].position = Some(keep_hex);
+        let err = validate_recruit_unit(&state, 0, &unit_id, 0, cost)
+            .expect_err("recruitment must fail on shared non-exempt hex");
+        assert!(
+            err.contains("sharing a non-exempt hex"),
+            "unexpected error: {err}"
+        );
+    }
 }

@@ -14,6 +14,8 @@ export const SCENARIO_FULL_CONQUEST = "full_conquest" as const;
 export const SCENARIO_FULL_CONQUEST_2P = "full_conquest_2p" as const;
 export const SCENARIO_FULL_CONQUEST_3P = "full_conquest_3p" as const;
 export const SCENARIO_FULL_CONQUEST_4P = "full_conquest_4p" as const;
+export const SCENARIO_FULL_CONQUEST_4P_TEAMS = "full_conquest_4p_teams" as const;
+export const SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES = "full_conquest_4p_teams_2cities" as const;
 export const SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 export const SCENARIO_BLITZ_CONQUEST_2P = "blitz_conquest_2p" as const;
 export const SCENARIO_BLITZ_CONQUEST_3P = "blitz_conquest_3p" as const;
@@ -57,6 +59,16 @@ export const SCENARIO_DUNGEON_LORDS_2P = "dungeon_lords_2p" as const;
 export const SCENARIO_DUNGEON_LORDS_3P = "dungeon_lords_3p" as const;
 export const SCENARIO_DUNGEON_LORDS_4P = "dungeon_lords_4p" as const;
 
+export const TEAM_A = "team_a" as const;
+export const TEAM_B = "team_b" as const;
+
+export type TeamId = typeof TEAM_A | typeof TEAM_B;
+
+export const TEAM_LABELS: Record<TeamId, string> = {
+  [TEAM_A]: "Team A",
+  [TEAM_B]: "Team B",
+};
+
 export const VARIANT_PURSUIT_LABEL = "Pursuit Variant" as const;
 export const VARIANT_PURSUIT_DESCRIPTION =
   "Rampaging enemies on newly revealed tiles pursue the player who revealed them (while remaining rampaging for all players)." as const;
@@ -71,6 +83,8 @@ export type ScenarioId =
   | typeof SCENARIO_FULL_CONQUEST_2P
   | typeof SCENARIO_FULL_CONQUEST_3P
   | typeof SCENARIO_FULL_CONQUEST_4P
+  | typeof SCENARIO_FULL_CONQUEST_4P_TEAMS
+  | typeof SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES
   | typeof SCENARIO_BLITZ_CONQUEST
   | typeof SCENARIO_BLITZ_CONQUEST_2P
   | typeof SCENARIO_BLITZ_CONQUEST_3P
@@ -125,6 +139,8 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_FULL_CONQUEST_2P]: "Full Conquest",
   [SCENARIO_FULL_CONQUEST_3P]: "Full Conquest",
   [SCENARIO_FULL_CONQUEST_4P]: "Full Conquest",
+  [SCENARIO_FULL_CONQUEST_4P_TEAMS]: "Full Conquest (2v2 Teams)",
+  [SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES]: "Full Conquest — 2 Cities (2v2 Teams)",
   [SCENARIO_BLITZ_CONQUEST]: "Blitz Conquest",
   [SCENARIO_BLITZ_CONQUEST_2P]: "Blitz Conquest",
   [SCENARIO_BLITZ_CONQUEST_3P]: "Blitz Conquest",
@@ -191,6 +207,14 @@ export function isConquerAndHoldScenario(scenarioId: string | undefined): boolea
     scenarioId === SCENARIO_CONQUER_AND_HOLD_2P_REVEALED ||
     scenarioId === SCENARIO_CONQUER_AND_HOLD_3P_REVEALED ||
     scenarioId === SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
+  );
+}
+
+/** Returns `true` for 4-player 2v2 Team Game scenario IDs. */
+export function isTeamScenario(scenarioId: string | undefined): boolean {
+  return (
+    scenarioId === SCENARIO_FULL_CONQUEST_4P_TEAMS ||
+    scenarioId === SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES
   );
 }
 

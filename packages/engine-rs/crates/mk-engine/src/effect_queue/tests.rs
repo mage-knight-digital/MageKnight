@@ -104,6 +104,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         PlayerState {
             id: PlayerId::from("p1"),
             hero: Hero::Arythea,
+            team: None,
             position: Some(HexCoord::new(0, 0)),
             turn_move_history: vec![],
             fame: 0,

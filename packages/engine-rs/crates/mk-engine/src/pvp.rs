@@ -136,6 +136,9 @@ pub fn validate_pvp_conditions_at_hex(
     if defender.flags.contains(PlayerFlags::ELIMINATED) {
         return Err(PvpBlockReason::TargetEliminated);
     }
+    if crate::teams::are_allies(state, &aggressor.id, &defender.id) {
+        return Err(PvpBlockReason::AlliedTarget);
+    }
 
     if aggressor.flags.intersects(
         PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN

@@ -163,7 +163,7 @@ test("S4: two-player lobby creation, invite join, sequential tactics, per-viewer
   expect(await listOnlineSessionKeys(pageA)).toEqual([]);
 
   await pageA.getByRole("button", { name: /Create Game/i }).click();
-  await pageA.getByRole("button", { name: /Full Conquest/i }).click();
+  await pageA.getByRole("button", { name: /^Full Conquest Conquer every city/i }).click();
   await pageA.getByRole("button", { name: "2 players" }).click();
   await pageA.getByRole("button", { name: "Choose your hero" }).click();
   await pageA.getByRole("button", { name: /Arythea/i }).click();

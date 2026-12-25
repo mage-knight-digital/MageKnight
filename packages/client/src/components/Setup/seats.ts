@@ -4,7 +4,8 @@
  */
 
 import { useMemo, useState } from "react";
-import type { HeroId } from "@mage-knight/shared";
+import type { HeroId, TeamId } from "@mage-knight/shared";
+import { TEAM_LABELS } from "@mage-knight/shared";
 import type { LobbySlot } from "../../rust";
 import { getHeroDisplayName } from "./heroMeta";
 
@@ -12,8 +13,10 @@ export interface SeatRow {
   readonly name: string;
   readonly note: string;
   readonly isActive: boolean;
+  readonly team?: TeamId;
   /** Leave out for seats that only show who is there. */
   readonly onSelect?: () => void;
+  readonly onSelectTeam?: (team: TeamId) => void;
   readonly onPointAt?: () => void;
   /** Called when the keyboard reaches the seat. */
   readonly onFocus?: () => void;
@@ -31,16 +34,24 @@ export function onlineSeatNote(index: number, mySeatIndex: number): string {
 
 /** The seats of an online room, where each player picks on their own device. */
 export function onlineSeatRows(
-  slots: readonly Pick<LobbySlot, "playerId" | "heroId">[],
+  slots: readonly Pick<LobbySlot, "playerId" | "heroId" | "team" | "teamConfirmed">[],
   mySeatIndex: number
 ): SeatRow[] {
-  return slots.map(({ playerId, heroId }, index) => {
+  return slots.map(({ playerId, heroId, team, teamConfirmed }, index) => {
     const isMine = index === mySeatIndex;
     const waitingNote = playerId || isMine ? "Choosing a hero" : "Open seat";
+    const baseNote = heroId ? getHeroDisplayName(heroId) : waitingNote;
+    const teamSuffix =
+      team && playerId && teamConfirmed
+        ? `${TEAM_LABELS[team]} (confirmed)`
+        : team
+          ? TEAM_LABELS[team]
+          : null;
     return {
       name: isMine ? `${seatName(index)} (you)` : seatName(index),
-      note: heroId ? getHeroDisplayName(heroId) : waitingNote,
+      note: teamSuffix ? `${baseNote} · ${teamSuffix}` : baseNote,
       isActive: isMine,
+      ...(team ? { team } : {}),
     };
   });
 }
