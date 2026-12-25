@@ -150,38 +150,9 @@ pub fn calculate_effective_block(
     block_elements: &ElementalValues,
     attack_element: Element,
 ) -> u32 {
-    let mut efficient = 0u32;
-    let mut inefficient = 0u32;
-
-    // Physical block
-    if is_block_efficient(Element::Physical, attack_element) {
-        efficient += block_elements.physical;
-    } else {
-        inefficient += block_elements.physical;
-    }
-
-    // Fire block
-    if is_block_efficient(Element::Fire, attack_element) {
-        efficient += block_elements.fire;
-    } else {
-        inefficient += block_elements.fire;
-    }
-
-    // Ice block
-    if is_block_efficient(Element::Ice, attack_element) {
-        efficient += block_elements.ice;
-    } else {
-        inefficient += block_elements.ice;
-    }
-
-    // ColdFire block
-    if is_block_efficient(Element::ColdFire, attack_element) {
-        efficient += block_elements.cold_fire;
-    } else {
-        inefficient += block_elements.cold_fire;
-    }
-
-    efficient + inefficient / 2
+    let mut attack_elements = ElementalValues::default();
+    crate::combat::add_to_elemental(&mut attack_elements, attack_element, 1);
+    calculate_effective_pvp_block(block_elements, &attack_elements)
 }
 
 /// Whether `block_element` is efficient against at least one non-zero element

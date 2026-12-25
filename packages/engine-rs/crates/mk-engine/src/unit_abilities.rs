@@ -252,6 +252,11 @@ pub(crate) fn execute_unit_ability(
             use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
             let option = match crate::pvp::combat_phase_for_state(state) {
                 Some(CombatPhase::Attack) => UnitAbilityChoiceOption::GainAttack { value, element },
+                Some(CombatPhase::RangedSiege)
+                    if crate::pvp::pvp_ranged_siege_allows_melee_unit_attack(state, player_idx) =>
+                {
+                    UnitAbilityChoiceOption::GainAttack { value, element }
+                }
                 Some(CombatPhase::Block) => UnitAbilityChoiceOption::GainBlock { value, element },
                 other => {
                     return Err(ApplyError::InternalError(format!(

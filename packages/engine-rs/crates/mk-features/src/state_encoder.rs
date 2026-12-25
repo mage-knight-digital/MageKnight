@@ -1463,5 +1463,26 @@ mod tests {
         assert_eq!(melee_scalars[0], 1.0, "in_combat");
         assert_eq!(melee_scalars[4], 1.0, "Attack phase one-hot");
         assert_eq!(melee_scalars[8], 0.0, "is_fortified must be 0.0 in Melee");
+
+        // Verify partial-block AssignDamage encodes remaining_damage (not total_attack).
+        let pvp = state.pvp_combat.as_mut().unwrap();
+        pvp.sub_phase = mk_types::enums::PvpSubPhase::AssignDamage;
+        pvp.pending_attack = Some(mk_types::state::PvpPendingAttack {
+            elements: mk_types::state::ElementalValues {
+                fire: 4,
+                ..Default::default()
+            },
+            total_attack: 4,
+            remaining_damage: 2,
+            block_applied: 2,
+            is_melee: true,
+            attacking_unit_ids: vec![],
+        });
+        let assign_features = encode_state(&state, 0);
+        assert!(
+            (assign_features.scalars[42] - scale(2.0, 20.0)).abs() < 1e-6,
+            "scalars[42] must encode remaining_damage=2, got {}",
+            assign_features.scalars[42]
+        );
     }
 }

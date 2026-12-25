@@ -1076,6 +1076,19 @@ pub fn can_player_activate_skill(
     }
 }
 
+/// Whether `player_idx` may use melee unit attack abilities during PvP `RangedSiege`
+/// because `AddSiegeToAttacks` routes them into the Siege pool.
+pub fn pvp_ranged_siege_allows_melee_unit_attack(
+    state: &GameState,
+    player_idx: usize,
+) -> bool {
+    state.pvp_combat.as_deref().is_some_and(|pvp| {
+        pvp.phase == PvpCombatPhase::RangedSiege
+            && pvp.sub_phase == PvpSubPhase::Attack
+            && crate::combat::has_add_siege_to_attacks(state, player_idx)
+    })
+}
+
 /// Map the current PvP combat phase/sub-phase onto the equivalent PvE `CombatPhase`.
 pub fn pvp_phase_as_combat_phase(pvp: &PvpCombatState) -> Option<CombatPhase> {
     match (pvp.phase, pvp.sub_phase) {
@@ -1193,7 +1206,6 @@ fn cleanup_partial_defender_on_combat_end(
     defender.move_points = 0;
     defender.influence_points = 0;
     defender.healing_points = 0;
-    defender.combat_accumulator = CombatAccumulator::default();
     defender.spent_crystals_this_turn = Crystals::default();
     defender.spell_colors_cast_this_turn.clear();
     defender.spells_cast_by_color_this_turn.clear();

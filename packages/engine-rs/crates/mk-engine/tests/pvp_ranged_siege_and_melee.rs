@@ -965,10 +965,15 @@ fn cross_player_undo_checkpoints_and_empty_hand_melee_pass() {
         setup_pvp_in_ranged_siege(8, false, PvpDefenderAttendance::Full);
 
     // Transition to Melee so Aggressor (turn_owner) acts first with reversible cards.
+    // Defender's RangedSiege EndCombatPhase must checkpoint undo (prevents cross-player undo).
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(undo.is_checkpoint_active());
+    assert!(!undo.can_undo());
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(undo.is_checkpoint_active());
+    assert!(!undo.can_undo());
 
     state.players[0].hand = vec![CardId::from(CARD_RAGE)];
     let epoch = state.action_epoch;
@@ -988,6 +993,23 @@ fn cross_player_undo_checkpoints_and_empty_hand_melee_pass() {
     assert!(enumerate_legal_actions_with_undo(&state, 0, &undo)
         .actions
         .contains(&LegalAction::Undo));
+
+    // EndCombatPhase in Melee after a reversible card play MUST checkpoint undo.
+    {
+        let mut melee_pass_state = state.clone();
+        let mut melee_pass_undo = undo.clone();
+        let epoch = melee_pass_state.action_epoch;
+        apply_legal_action(
+            &mut melee_pass_state,
+            &mut melee_pass_undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            epoch,
+        )
+        .unwrap();
+        assert!(melee_pass_undo.is_checkpoint_active());
+        assert!(!melee_pass_undo.can_undo());
+    }
 
     // ResolveAttack immediately checkpoints undo so Defender cannot undo across the handoff.
     let epoch = state.action_epoch;
@@ -1110,9 +1132,29 @@ fn terrain_based_block_and_sacrifice_execute_in_pvp_combat() {
     )
     .unwrap();
     resolve_any_choice(&mut state, &mut undo, 0, 0);
-    assert!(
-        pvp_eligible_attack_elements(&state, state.pvp_combat.as_ref().unwrap(), 0).total() > 0,
-        "Sacrifice must produce eligible PvP attack"
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 4);
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.siege_elements.fire,
+        4,
+        "Sacrifice (Green+Red) must produce Siege Fire 4"
+    );
+    assert_eq!(
+        pvp_eligible_attack_elements(&state, state.pvp_combat.as_ref().unwrap(), 0).total(),
+        4
+    );
+    assert_eq!(state.players[0].crystals.red, 0);
+    assert_eq!(state.players[0].crystals.green, 0);
+    let mut token_colors: Vec<ManaColor> = state.players[0]
+        .pure_mana
+        .iter()
+        .map(|t| t.color)
+        .collect();
+    token_colors.sort_by_key(|c| format!("{c:?}"));
+    let mut expected_colors = vec![ManaColor::Green, ManaColor::Red];
+    expected_colors.sort_by_key(|c| format!("{c:?}"));
+    assert_eq!(
+        token_colors, expected_colors,
+        "Sacrifice must replace the sacrificed crystals with Green and Red mana tokens"
     );
 
     // Commit attack -> player_1 plays One With The Land powered (TerrainBasedBlock) in Block.
@@ -1136,10 +1178,17 @@ fn terrain_based_block_and_sacrifice_execute_in_pvp_combat() {
     )
     .unwrap();
     // Without wounds in combat, Move and Heal are filtered out -> TerrainBasedBlock auto-resolves.
+    // Plains at Night has move cost 3 and yields Ice Block.
     assert!(state.players[1].pending.active.is_none());
-    assert!(
-        state.players[1].combat_accumulator.block > 0,
-        "TerrainBasedBlock must add block during PvP Block"
+    assert_eq!(
+        state.players[1].combat_accumulator.block,
+        3,
+        "TerrainBasedBlock on Plains at Night must add Ice Block 3"
+    );
+    assert_eq!(
+        state.players[1].combat_accumulator.block_elements.ice,
+        3,
+        "TerrainBasedBlock at Night must produce Ice Block"
     );
 }
 
@@ -1233,4 +1282,127 @@ fn puppet_master_block_full_defender_tactic_coldfire_melee_gate_and_motivation_r
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.block, 2);
     assert!(state.players[0].kept_enemy_tokens.is_empty());
+}
+
+#[test]
+fn bow_of_starsdawn_allows_ranged_card_in_fortified_pvp_and_filters_non_siege_choice() {
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(12, true, PvpDefenderAttendance::Full);
+    // Defender passes so fortified aggressor attacks in RangedSiege.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    set_exact_mana(&mut state, 0, &[ManaColor::White]);
+    let play_swiftness = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_SWIFTNESS),
+        mana_color: Some(BasicManaColor::White),
+    };
+
+    // Without BowAttackTransformation, Ranged-only powered Swiftness is hidden while fortified.
+    assert!(!enumerate_legal_actions_with_undo(&state, 0, &undo)
+        .actions
+        .contains(&play_swiftness));
+
+    push_player_modifier(
+        &mut state,
+        0,
+        "mod_bow",
+        ModifierEffect::BowAttackTransformation,
+        ModifierDuration::Combat,
+    );
+    assert!(enumerate_legal_actions_with_undo(&state, 0, &undo)
+        .actions
+        .contains(&play_swiftness));
+
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &play_swiftness, epoch).unwrap();
+    // Resolved Ranged choice (index 0) is filtered out while fortified, leaving only Siege (index 1).
+    let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_indices: Vec<usize> = choice_legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(*choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        choice_indices,
+        vec![1],
+        "only Siege option (index 1) should remain legal"
+    );
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 3);
+}
+
+#[test]
+fn add_siege_to_attacks_enables_melee_unit_abilities_in_pvp_ranged_siege() {
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(13, false, PvpDefenderAttendance::Full);
+    // Defender passes so aggressor enters RangedSiege Attack.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    give_unit(&mut state, 0, "u_swords_a", UNIT_UTEM_SWORDSMEN, 2);
+    give_unit(&mut state, 0, "u_swords_b", UNIT_UTEM_SWORDSMEN, 2);
+    let atk_0 = LegalAction::ActivateUnit {
+        unit_instance_id: UnitInstanceId::from("u_swords_a"),
+        ability_index: 0,
+    };
+    let atk_2 = LegalAction::ActivateUnit {
+        unit_instance_id: UnitInstanceId::from("u_swords_b"),
+        ability_index: 2,
+    };
+
+    // Without AddSiegeToAttacks, melee unit abilities remain illegal in RangedSiege.
+    let legal_before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal_before.actions.contains(&atk_0));
+    assert!(!legal_before.actions.contains(&atk_2));
+
+    push_player_modifier(
+        &mut state,
+        0,
+        "mod_siege_add",
+        ModifierEffect::AddSiegeToAttacks,
+        ModifierDuration::Combat,
+    );
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal_after.actions.contains(&atk_0));
+    assert!(legal_after.actions.contains(&atk_2));
+
+    // Execute ability 0 (Attack 3) -> routed into Siege pool (3).
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &atk_0, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+
+    // Execute ability 2 (AttackOrBlockWoundSelf 6) -> GainAttack choice -> Siege +6 (total 9).
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &atk_2, epoch).unwrap();
+    let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(choice_legal
+        .actions
+        .contains(&LegalAction::ResolveChoice { choice_index: 0 }));
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 9);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    assert!(state.players[0].units[1].wounded);
 }

@@ -211,9 +211,13 @@ pub(crate) fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is
 pub(crate) fn unit_ability_choice_option_allowed(
     option: &UnitAbilityChoiceOption,
     combat_phase: Option<CombatPhase>,
+    allow_pvp_ranged_siege_melee: bool,
 ) -> bool {
     match option {
-        UnitAbilityChoiceOption::GainAttack { .. } => combat_phase == Some(CombatPhase::Attack),
+        UnitAbilityChoiceOption::GainAttack { .. } => {
+            combat_phase == Some(CombatPhase::Attack)
+                || (allow_pvp_ranged_siege_melee && combat_phase == Some(CombatPhase::RangedSiege))
+        }
         UnitAbilityChoiceOption::GainBlock { .. } => combat_phase == Some(CombatPhase::Block),
         _ => true,
     }
@@ -398,7 +402,14 @@ fn ability_is_playable_in_pvp_combat_with(
         return false;
     };
     let ranged_blocked = crate::pvp::is_pvp_ranged_blocked(state, player_idx);
-    if !phase_allows_ability(&slot.ability, combat_phase, ranged_blocked) {
+    let melee_as_siege = crate::pvp::pvp_ranged_siege_allows_melee_unit_attack(state, player_idx)
+        && matches!(
+            slot.ability,
+            UnitAbility::Attack { .. }
+                | UnitAbility::AttackWithRepCost { .. }
+                | UnitAbility::AttackOrBlockWoundSelf { .. }
+        );
+    if !melee_as_siege && !phase_allows_ability(&slot.ability, combat_phase, ranged_blocked) {
         return false;
     }
     if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
