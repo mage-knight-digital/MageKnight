@@ -1,0 +1,193 @@
+import { afterEach, describe, expect, mock, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  ACHIEVEMENT_GREATEST_KNOWLEDGE,
+  ACHIEVEMENT_MODE_COMPETITIVE,
+  BASE_SCORE_LOWEST_FAME,
+  TEAM_A,
+  TEAM_B,
+} from "@mage-knight/shared";
+import type { ClientGameState, FinalScoreResult } from "../../../rust";
+import { GameOverOverlay } from "../GameOverOverlay";
+
+let mockState: ClientGameState | null = null;
+const mockMyPlayerId = "player_0";
+
+mock.module("../../../hooks/useGame", () => ({
+  useGame: () => ({
+    state: mockState,
+    myPlayerId: mockMyPlayerId,
+  }),
+}));
+
+mock.module("../../../contexts/OverlayContext", () => ({
+  useRegisterOverlay: () => {},
+}));
+
+afterEach(() => {
+  mockState = null;
+});
+
+function makeTeamState(finalScoreResult: FinalScoreResult): ClientGameState {
+  const mkPlayer = (
+    id: string,
+    hero: "arythea" | "tovak" | "goldyx" | "norowas",
+    team: "team_a" | "team_b"
+  ) => ({
+    id,
+    hero,
+    team,
+    position: { q: 0, r: 0 },
+    fame: 10,
+    level: 1,
+    reputation: 0,
+    armor: 2,
+    handLimit: 5,
+    commandTokens: 1,
+    hand: [],
+    handCount: 0,
+    deckCount: 0,
+    discardCount: 0,
+    playArea: [],
+    units: [],
+    attachedBanners: [],
+    skills: [],
+    crystals: { red: 0, blue: 0, green: 0, white: 0 },
+    manaTokens: [],
+    keptEnemyTokens: [],
+    factionTokens: [],
+    movePoints: 0,
+    influencePoints: 0,
+    healingPoints: 0,
+    combatAccumulator: {
+      attack: 0,
+      block: 0,
+      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+    },
+    selectedTactic: null,
+    tacticFlipped: false,
+    stolenManaDie: null,
+    hasMovedThisTurn: false,
+    hasTakenActionThisTurn: false,
+    hasCombattedThisTurn: false,
+    usedManaFromSource: false,
+    playedCardFromHandThisTurn: false,
+    isResting: false,
+    knockedOut: false,
+    isInteracting: false,
+    reputationBonusAppliedThisTurn: false,
+    roundOrderTokenFlipped: false,
+    eliminated: false,
+    pending: null,
+  });
+
+  return {
+    gameEnded: true,
+    winningPlayerId: finalScoreResult.isTied ? null : finalScoreResult.rankings[0] ?? null,
+    finalScoreResult,
+    players: [
+      mkPlayer("player_0", "arythea", TEAM_A),
+      mkPlayer("player_1", "tovak", TEAM_A),
+      mkPlayer("player_2", "goldyx", TEAM_B),
+      mkPlayer("player_3", "norowas", TEAM_B),
+    ],
+  } as unknown as ClientGameState;
+}
+
+function makeFinalScore(overrides: Partial<FinalScoreResult> = {}): FinalScoreResult {
+  const baseTeamA = {
+    team: TEAM_A,
+    playerIds: ["player_0", "player_1"],
+    baseScore: 10,
+    achievements: {
+      categoryScores: [
+        {
+          category: ACHIEVEMENT_GREATEST_KNOWLEDGE,
+          basePoints: 6,
+          titleBonus: 3,
+          totalPoints: 9,
+          hasTitle: true,
+          isTied: false,
+        },
+      ],
+      totalAchievementPoints: 9,
+    },
+    moduleResults: [],
+    totalScore: 19,
+  };
+  const baseTeamB = {
+    team: TEAM_B,
+    playerIds: ["player_2", "player_3"],
+    baseScore: 15,
+    achievements: {
+      categoryScores: [
+        {
+          category: ACHIEVEMENT_GREATEST_KNOWLEDGE,
+          basePoints: 2,
+          titleBonus: 0,
+          totalPoints: 2,
+          hasTitle: false,
+          isTied: false,
+        },
+      ],
+      totalAchievementPoints: 2,
+    },
+    moduleResults: [],
+    totalScore: 17,
+  };
+  return {
+    config: {
+      baseScoreMode: BASE_SCORE_LOWEST_FAME,
+      achievements: { enabled: true, mode: ACHIEVEMENT_MODE_COMPETITIVE, overrides: {} },
+      modules: [],
+    },
+    playerResults: [
+      { playerId: "player_0", baseScore: 10, achievements: baseTeamA.achievements, moduleResults: [], totalScore: 19 },
+      { playerId: "player_1", baseScore: 10, achievements: baseTeamA.achievements, moduleResults: [], totalScore: 19 },
+      { playerId: "player_2", baseScore: 15, achievements: baseTeamB.achievements, moduleResults: [], totalScore: 17 },
+      { playerId: "player_3", baseScore: 15, achievements: baseTeamB.achievements, moduleResults: [], totalScore: 17 },
+    ],
+    rankings: ["player_0", "player_1", "player_2", "player_3"],
+    isTied: false,
+    teamResults: [baseTeamA, baseTeamB],
+    winningTeam: TEAM_A,
+    ...overrides,
+  };
+}
+
+describe("GameOverOverlay team scoring", () => {
+  test("renders team standings, winning team headline, and member names", () => {
+    mockState = makeTeamState(makeFinalScore());
+    const html = renderToStaticMarkup(<GameOverOverlay />);
+
+    expect(html).toContain("Team A Wins!");
+    expect(html).toContain("Arythea &amp; Tovak");
+    expect(html).toContain('data-testid="game-over-team-standing-team_a"');
+    expect(html).toContain('data-testid="game-over-team-standing-team_b"');
+    expect(html).toContain("19");
+    expect(html).toContain("17");
+  });
+
+  test("renders tied teams headline when teams tie", () => {
+    const score = makeFinalScore({ isTied: true, winningTeam: undefined });
+    score.teamResults![1]!.totalScore = 19;
+    mockState = makeTeamState(score);
+    const html = renderToStaticMarkup(<GameOverOverlay />);
+
+    expect(html).toContain("Shared Victory (Tie)");
+    expect(html).toContain("Team A &amp; Team B tied for highest total score");
+  });
+
+  test("renders opposing team winner on team concede", () => {
+    const score = makeFinalScore({
+      winningTeam: TEAM_B,
+      concededByPlayerId: "player_0",
+      isTied: false,
+    });
+    mockState = makeTeamState(score);
+    const html = renderToStaticMarkup(<GameOverOverlay />);
+
+    expect(html).toContain("Team B Wins!");
+    expect(html).toContain("Arythea conceded");
+  });
+});

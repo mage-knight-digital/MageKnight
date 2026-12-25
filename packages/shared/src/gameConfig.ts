@@ -7,7 +7,7 @@
 
 import { formatTimeOfDay } from "./events/narrateRustEvent.js";
 import type { HeroId } from "./hero.js";
-import type { ExpansionId, ScenarioId } from "./scenarios.js";
+import type { ExpansionId, ScenarioId, TeamId } from "./scenarios.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "./stateConstants.js";
 
 export const GAME_LAUNCH_MODE_SOLO = "solo" as const;
@@ -163,6 +163,7 @@ export interface GameSeatConfig {
   readonly playerId: string;
   readonly heroId: HeroId;
   readonly controller: GameSeatController;
+  readonly team?: TeamId;
 }
 
 /**

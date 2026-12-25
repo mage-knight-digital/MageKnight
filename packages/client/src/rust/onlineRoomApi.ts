@@ -36,6 +36,8 @@ export const ERR_LOCAL_SESSION_NOT_FOUND = "local_session_not_found" as const;
 export const ERR_SESSION_SUPERSEDED = "session_superseded" as const;
 export const ERR_HERO_ALREADY_TAKEN = "hero_already_taken" as const;
 export const ERR_HERO_NOT_AVAILABLE = "hero_not_available" as const;
+export const ERR_TEAMS_NOT_SUPPORTED = "teams_not_supported" as const;
+export const ERR_TEAM_NOT_BALANCED = "team_not_balanced" as const;
 export const ERR_NOT_IN_LOBBY = "not_in_lobby" as const;
 export const ERR_CONCEDE_NOT_ALLOWED = "concede_not_allowed" as const;
 export const ERR_INVALID_PAYLOAD = "invalid_payload" as const;
@@ -92,6 +94,10 @@ export function formatOnlineError(code: string | undefined, fallbackMessage?: st
       return "That hero was just claimed by another player. Choose another hero.";
     case ERR_HERO_NOT_AVAILABLE:
       return "That hero belongs to an expansion not enabled for this room.";
+    case ERR_TEAMS_NOT_SUPPORTED:
+      return "Team selection is only available for team scenarios.";
+    case ERR_TEAM_NOT_BALANCED:
+      return fallbackMessage?.trim() || "Teams must have 2 players on Team A and 2 players on Team B.";
     case ERR_INVALID_SESSION:
       return "Your session expired or is invalid. Try rejoining the room.";
     case ERR_SESSION_SUPERSEDED:

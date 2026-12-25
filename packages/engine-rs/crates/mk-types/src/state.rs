@@ -431,6 +431,9 @@ fn is_zero_u32(v: &u32) -> bool {
 pub struct PlayerState {
     pub id: PlayerId,
     pub hero: Hero,
+    /// Team assignment in 4-player 2v2 Team Game mode (`None` in solo/free-for-all/coop).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<Team>,
 
     // Position
     pub position: Option<HexCoord>,
@@ -1749,6 +1752,9 @@ pub struct ScenarioConfig {
     /// Epic Druid Nights Night 3: summon 1 Brown + 1 Red enemy pair per marked glade (3 crystal rolls/pair).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub epic_third_night_pair_incantation: bool,
+    /// Enable 4-player 2v2 Team Game rules (rulebook p. 14).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub teams_enabled: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

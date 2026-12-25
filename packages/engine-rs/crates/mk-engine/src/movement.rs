@@ -120,9 +120,9 @@ pub fn place_overlay_tile(
     Ok(())
 }
 
-/// Whether `player_a` and `player_b` are allied teammates (seam for #445 Team Game Mode).
-pub(crate) fn is_ally(state: &GameState, _player_a: &PlayerId, _player_b: &PlayerId) -> bool {
-    mk_data::scenarios::is_cooperative_scenario(&state.scenario_config)
+/// Whether `player_a` and `player_b` are allied teammates (2v2 team mode or cooperative scenario).
+pub(crate) fn is_ally(state: &GameState, player_a: &PlayerId, player_b: &PlayerId) -> bool {
+    crate::teams::are_allies(state, player_a, player_b)
 }
 
 /// Whether `site` is friendly to `player_id` (self-owned, or allied via `is_ally`).
@@ -1230,19 +1230,27 @@ fn another_hero_at(state: &GameState, player_idx: usize, coord: HexCoord) -> boo
         .any(|(idx, p)| idx != player_idx && !p.flags.contains(PlayerFlags::ELIMINATED) && p.position == Some(coord))
 }
 
-/// Whether `player_idx` shares a single-occupancy hex with an ally in a
-/// cooperative scenario and must perform Forced Withdrawal when ending their turn.
+/// Whether `player_idx` shares a single-occupancy hex with an ally (2v2 teammate or
+/// cooperative ally) and must perform Forced Withdrawal when ending their turn.
 pub(crate) fn needs_forced_withdrawal_from_ally(state: &GameState, player_idx: usize) -> bool {
-    if !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config) {
+    let Some(player) = state.players.get(player_idx) else {
         return false;
-    }
-    let Some(pos) = state.players[player_idx].position else {
+    };
+    let Some(pos) = player.position else {
         return false;
     };
     let Some(hex) = state.map.hexes.get(&pos.key()) else {
         return false;
     };
-    !allows_hero_stacking(state, hex) && another_hero_at(state, player_idx, pos)
+    if allows_hero_stacking(state, hex) {
+        return false;
+    }
+    state.players.iter().enumerate().any(|(idx, other)| {
+        idx != player_idx
+            && !other.flags.contains(PlayerFlags::ELIMINATED)
+            && other.position == Some(pos)
+            && crate::teams::are_allies(state, &player.id, &other.id)
+    })
 }
 
 /// Whether Volkare receives site fortification on `coord` (`Keep`, `MageTower`, or intact

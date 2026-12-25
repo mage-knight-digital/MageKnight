@@ -2950,3 +2950,114 @@ test("decodeServerMessage validates pvpCombat snapshots and PvP action tokens", 
     conn.connection.disconnect();
   }
 });
+
+test("sendNewGame forwards hotseat teams, sendSelectTeam queues before handshake, and decodeServerMessage validates team fields", () => {
+  const local = openConnection(SESSION_MODE_LOCAL);
+  try {
+    local.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      playerIds: ["player_0", "player_1", "player_2", "player_3"],
+      heroIds: ["arythea", "tovak", "goldyx", "norowas"],
+      seats: [
+        { playerId: "player_0", heroId: "arythea", controller: "local", team: "team_a" },
+        { playerId: "player_1", heroId: "tovak", controller: "local", team: "team_a" },
+        { playerId: "player_2", heroId: "goldyx", controller: "local", team: "team_b" },
+        { playerId: "player_3", heroId: "norowas", controller: "local", team: "team_b" },
+      ],
+      scenarioId: "full_conquest_4p_teams",
+    });
+    const sentNewGame = JSON.parse(local.sent[local.sent.length - 1]!);
+    expect(sentNewGame.players.map((p: { team?: string }) => p.team)).toEqual([
+      "team_a",
+      "team_a",
+      "team_b",
+      "team_b",
+    ]);
+
+    // Valid player.team values pass; invalid team rejected.
+    const validState = {
+      ...createMinimalState(),
+      players: [{ id: "player_0", team: "team_a" }],
+    };
+    const beforeValid = local.options.onGameUpdate.mock.calls.length;
+    local.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: validState,
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(local.options.onGameUpdate.mock.calls[beforeValid]?.[0].players[0]?.team).toBe("team_a");
+
+    const invalidBefore = local.options.onGameUpdate.mock.calls.length;
+    const errorsBefore = local.options.onError.mock.calls.length;
+    local.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: { ...createMinimalState(), players: [{ id: "player_0", team: "team_z" }] },
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(local.options.onGameUpdate.mock.calls.length).toBe(invalidBefore);
+    expect(local.options.onError.mock.calls.length).toBe(errorsBefore + 1);
+  } finally {
+    local.connection.disconnect();
+  }
+
+  // Online: sendSelectTeam queues before handshake and flushes on hello, and lobby slot.team is validated.
+  const onlinePending = openConnection(SESSION_MODE_ONLINE, { autoHello: false });
+  try {
+    onlinePending.connection.sendSelectTeam("team_b");
+    expect(onlinePending.sent.length).toBe(0);
+    onlinePending.deliver(JSON.stringify({ type: SERVER_MSG_HELLO, protocolVersion: PROTOCOL_VERSION }));
+    expect(JSON.parse(onlinePending.sent[0]!)).toEqual({ type: "select_team", team: "team_b" });
+
+    onlinePending.connection.sendSelectTeam("team_a");
+    expect(JSON.parse(onlinePending.sent[1]!)).toEqual({ type: "select_team", team: "team_a" });
+
+    const errorsBefore = onlinePending.options.onError.mock.calls.length;
+    onlinePending.deliver(
+      JSON.stringify({
+        type: "lobby_update",
+        lobby: {
+          gameId: "TEAM01",
+          scenarioId: "full_conquest_4p_teams",
+          playerCount: 4,
+          status: "lobby",
+          slots: [
+            { playerId: "player_0", heroId: "arythea", team: "team_a", ready: true },
+            { playerId: null, heroId: null, team: "team_b", ready: false },
+            { playerId: null, heroId: null, team: "team_a", ready: false },
+            { playerId: null, heroId: null, team: "team_b", ready: false },
+          ],
+        },
+      })
+    );
+    expect(onlinePending.options.onError.mock.calls.length).toBe(errorsBefore);
+
+    onlinePending.deliver(
+      JSON.stringify({
+        type: "lobby_update",
+        lobby: {
+          gameId: "TEAM01",
+          scenarioId: "full_conquest_4p_teams",
+          playerCount: 4,
+          status: "lobby",
+          slots: [
+            { playerId: "player_0", heroId: "arythea", team: "invalid_team", ready: true },
+            { playerId: null, heroId: null, team: "team_b", ready: false },
+            { playerId: null, heroId: null, team: "team_a", ready: false },
+            { playerId: null, heroId: null, team: "team_b", ready: false },
+          ],
+        },
+      })
+    );
+    expect(onlinePending.options.onError.mock.calls.length).toBe(errorsBefore + 1);
+  } finally {
+    onlinePending.connection.disconnect();
+  }
+});

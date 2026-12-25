@@ -27,6 +27,7 @@ import {
   WS_CLOSE_SESSION_SUPERSEDED,
 } from "./onlineRoomApi";
 import {
+  CLIENT_MSG_SELECT_TEAM,
   PROTOCOL_VERSION,
   SERVER_MSG_ERROR,
   SERVER_MSG_GAME_STARTED,
@@ -46,6 +47,7 @@ import {
   type LegalAction,
   type LiveSessionMode,
   type LobbyState,
+  type Team,
 } from "./types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected" | "error";
@@ -124,6 +126,7 @@ export class RustGameConnection {
   private protocolMismatch = false;
   private pendingNewGame: NewGameMessage | null = null;
   private pendingHeroSelection: Hero | null = null;
+  private pendingTeamSelection: Team | null = null;
   private localSession: LocalSessionCredentials | null = null;
   private lastLocalEpoch: number | null = null;
   private previousLocalSession: LocalSessionCredentials | null = null;
@@ -412,6 +415,7 @@ export class RustGameConnection {
     this.stopHeartbeat();
     this.pendingNewGame = null;
     this.pendingHeroSelection = null;
+    this.pendingTeamSelection = null;
     this.awaitingLocalResume = false;
     this.awaitingNewGameStart = false;
     if (this.ws) {
@@ -529,6 +533,15 @@ export class RustGameConnection {
     this.pendingHeroSelection = heroId;
   }
 
+  sendSelectTeam(team: Team): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.protocolVerified) {
+      this.pendingTeamSelection = null;
+      this.sendRaw({ type: CLIENT_MSG_SELECT_TEAM, team });
+      return;
+    }
+    this.pendingTeamSelection = team;
+  }
+
   sendAction(action: LegalAction, epoch: number): boolean {
     if (!this.protocolVerified) {
       return false;
@@ -568,10 +581,14 @@ export class RustGameConnection {
       this.awaitingLocalResume = true;
       this.sendResumeLocalGame(this.localSession);
     }
-    // Send queued hero selection if set before handshake completed (online join flow)
+    // Send queued hero/team selection if set before handshake completed (online join flow)
     if (this.pendingHeroSelection) {
       this.sendRaw({ type: CLIENT_MSG_SELECT_HERO, heroId: this.pendingHeroSelection });
       this.pendingHeroSelection = null;
+    }
+    if (this.pendingTeamSelection) {
+      this.sendRaw({ type: CLIENT_MSG_SELECT_TEAM, team: this.pendingTeamSelection });
+      this.pendingTeamSelection = null;
     }
   }
 
@@ -603,6 +620,7 @@ export class RustGameConnection {
     }
     this.pendingNewGame = null;
     this.pendingHeroSelection = null;
+    this.pendingTeamSelection = null;
     this.awaitingLocalResume = false;
     this.awaitingNewGameStart = false;
     if (this.ws) {
@@ -737,6 +755,7 @@ function buildDevLaunchFixtureMessage(
       players: config.seats.map((seat) => ({
         playerId: seat.playerId,
         hero: seat.heroId,
+        ...(seat.team ? { team: seat.team } : {}),
       })),
       ...(enabledExpansions ? { enabledExpansions } : {}),
       ...(dayNightSequence ? { dayNightSequence } : {}),
@@ -784,6 +803,7 @@ function buildNewGameMessage(
       players: config.seats.map((seat) => ({
         playerId: seat.playerId,
         hero: seat.heroId,
+        ...(seat.team ? { team: seat.team } : {}),
       })),
       ...(enabledExpansions ? { enabledExpansions } : {}),
       ...(dayNightSequence ? { dayNightSequence } : {}),

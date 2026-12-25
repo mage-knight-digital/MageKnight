@@ -353,6 +353,24 @@ button.setup-choice:hover,
 }
 .setup-party__seat { position: relative; }
 .setup-party__clear { position: absolute; right: 0.5rem; top: 50%; translate: 0 -50%; }
+.setup-party__team-toggle {
+  display: flex;
+  gap: 0.35rem;
+  padding: 0 0.75rem 0.5rem var(--day-gutter);
+}
+.setup-toggle--compact {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.875rem;
+}
+.setup-party__team-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--day-font-text);
+  font-size: 1rem;
+  color: var(--day-text);
+  cursor: pointer;
+}
 
 .setup-party__title { margin: 0.5rem 0 0; font-family: var(--day-font-text); font-size: 1.375rem; line-height: 1.3; color: var(--day-text-soft); }
 .setup-party__mana { margin: 0; display: flex; align-items: center; gap: 0.6rem; font-family: var(--day-font-text); font-size: 1.125rem; color: var(--day-text); }

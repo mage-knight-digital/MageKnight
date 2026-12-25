@@ -5,6 +5,8 @@ import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
+  TEAM_A,
+  TEAM_B,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   isValidCityLevel,
@@ -113,6 +115,10 @@ function isDayNightSequence(value: unknown): boolean {
   }
 }
 
+function isTeam(value: unknown): boolean {
+  return value === TEAM_A || value === TEAM_B;
+}
+
 function isLobby(value: unknown): boolean {
   return isRecord(value) &&
     isId(value["gameId"]) &&
@@ -133,6 +139,7 @@ function isLobby(value: unknown): boolean {
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&
       (slot["heroId"] === null || isId(slot["heroId"])) &&
+      (slot["team"] === undefined || isTeam(slot["team"])) &&
       typeof slot["ready"] === "boolean"
     );
 }
@@ -277,7 +284,12 @@ function isSnapshot(value: unknown): boolean {
     (viewerPlayerId === undefined || isId(viewerPlayerId)) &&
     Array.isArray(turnOrder) && turnOrder.every(isId) &&
     Array.isArray(players) &&
-    players.every((player: unknown) => isRecord(player) && isId(player["id"])) &&
+    players.every(
+      (player: unknown) =>
+        isRecord(player) &&
+        isId(player["id"]) &&
+        (player["team"] === undefined || isTeam(player["team"]))
+    ) &&
     isClientMap(map) &&
     isRecord(source) && Array.isArray(source["dice"]) &&
     isClientOffers(offers) &&

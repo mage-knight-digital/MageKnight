@@ -121,6 +121,8 @@ export type { SkillId } from "./SkillId";
 export type { SourceDieId } from "./SourceDieId";
 export type { TacticDecisionData } from "./TacticDecisionData";
 export type { TacticId } from "./TacticId";
+export type { Team } from "./Team";
+export type { TeamScoreResult } from "./TeamScoreResult";
 export type { Terrain } from "./Terrain";
 export type { TileId } from "./TileId";
 export type { TimeEfficiencyModuleConfig } from "./TimeEfficiencyModuleConfig";

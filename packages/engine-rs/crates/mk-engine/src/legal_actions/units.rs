@@ -49,8 +49,11 @@ pub(super) fn enumerate_unit_actions(
 ) {
     let player = &state.players[player_idx];
 
-    // Guard: not in combat, not resting
+    // Guard: not in combat, not resting, not sharing a non-exempt hex
     if crate::pvp::is_in_any_combat(state) {
+        return;
+    }
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
         return;
     }
     if player.flags.contains(PlayerFlags::IS_RESTING)

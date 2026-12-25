@@ -651,6 +651,11 @@ export function GameProvider(props: GameProviderProps) {
     rustConnectionRef.current?.sendSelectHero(heroId);
   }, []);
 
+  const handleSelectLobbyTeam = useCallback((team: import("../rust").Team) => {
+    setOnlineError(null);
+    rustConnectionRef.current?.sendSelectTeam(team);
+  }, []);
+
   const sendAction = useCallback((action: GameAction, actionEpoch?: number): boolean => {
     if (devFixtureInFlightRef.current) {
       return false;
@@ -866,6 +871,7 @@ export function GameProvider(props: GameProviderProps) {
         connectionStatus={rustConnectionStatus}
         errorMessage={lobbyErrorMessage}
         onSelectHero={handleSelectLobbyHero}
+        onSelectTeam={handleSelectLobbyTeam}
         onLeave={onExitOnline ?? (() => {})}
       />
     );

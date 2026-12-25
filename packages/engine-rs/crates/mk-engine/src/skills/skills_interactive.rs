@@ -69,6 +69,7 @@ pub(crate) fn is_center_placement_usable_by(
             && state.turn_number == placement.placement_turn.saturating_add(1)
     } else {
         placement.owner_id != *player_id
+            && !crate::teams::are_teammates(state, &placement.owner_id, player_id)
     }
 }
 

@@ -4,7 +4,7 @@ use mk_data::scenarios::{
     SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
 };
 use mk_types::client_state::ClientGameState;
-use mk_types::enums::{DayNightSequence, Hero};
+use mk_types::enums::{DayNightSequence, Hero, Team};
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
@@ -42,6 +42,8 @@ pub const ERR_LOCAL_SESSION_NOT_FOUND: &str = "local_session_not_found";
 pub const ERR_SESSION_SUPERSEDED: &str = "session_superseded";
 pub const ERR_HERO_ALREADY_TAKEN: &str = "hero_already_taken";
 pub const ERR_HERO_NOT_AVAILABLE: &str = "hero_not_available";
+pub const ERR_TEAMS_NOT_SUPPORTED: &str = "teams_not_supported";
+pub const ERR_TEAM_NOT_BALANCED: &str = "team_not_balanced";
 pub const ERR_NOT_IN_LOBBY: &str = "not_in_lobby";
 pub const ERR_NOT_IN_ROOM: &str = "not_in_room";
 pub const ERR_ACTION_NOT_LEGAL: &str = "action_not_legal";
@@ -80,6 +82,9 @@ pub enum LobbyStatus {
 pub struct LobbySlot {
     pub player_id: Option<String>,
     pub hero_id: Option<Hero>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub team: Option<Team>,
     pub ready: bool,
 }
 
@@ -163,6 +168,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub city_level: Option<u32>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub randomize_teams: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -201,6 +209,9 @@ pub enum LaunchMode {
 pub struct NewGamePlayer {
     pub player_id: String,
     pub hero: Hero,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub team: Option<Team>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -341,6 +352,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "cityLevel")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         city_level: Option<u32>,
+        #[serde(default, rename = "randomizeTeams")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        randomize_teams: Option<bool>,
     },
     JoinGame {
         #[serde(rename = "gameId")]
@@ -352,6 +366,9 @@ pub enum ClientMessage {
     SelectHero {
         #[serde(rename = "heroId")]
         hero_id: Hero,
+    },
+    SelectTeam {
+        team: Team,
     },
     ResumeLocalGame {
         #[serde(rename = "sessionId")]

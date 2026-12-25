@@ -417,6 +417,21 @@ pub struct PlayerScoreResult {
     pub total_score: i32,
 }
 
+/// Full scoring result for one team in 2v2 Team Game mode (`#445`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TeamScoreResult {
+    pub team: crate::enums::Team,
+    pub player_ids: Vec<String>,
+    pub base_score: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub achievements: Option<AchievementScoreResult>,
+    pub module_results: Vec<ModuleScoreResult>,
+    pub total_score: i32,
+}
+
 /// Complete final scoring result for the game.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -436,6 +451,14 @@ pub struct FinalScoreResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub conceded_by_player_id: Option<String>,
+    /// Team-level aggregated score results in 2v2 Team Game mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub team_results: Option<Vec<TeamScoreResult>>,
+    /// Winning team in 2v2 Team Game mode (`None` when tied or non-team game).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub winning_team: Option<crate::enums::Team>,
 }
 
 // =============================================================================

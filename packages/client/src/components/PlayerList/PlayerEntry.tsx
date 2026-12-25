@@ -1,4 +1,4 @@
-import { HERO_NAMES } from "@mage-knight/shared";
+import { HERO_NAMES, TEAM_LABELS } from "@mage-knight/shared";
 import type { ClientPlayer } from "../../rust/types";
 import "./PlayerEntry.css";
 
@@ -37,6 +37,11 @@ export function PlayerEntry({ player, isActive, isLocalPlayer }: PlayerEntryProp
     <div className={className} role="listitem" aria-current={isActive && !isEliminated ? "true" : undefined}>
       <span className="player-entry__hero">
         {HERO_NAMES[player.hero] ?? player.hero}
+        {player.team && (
+          <small className={`player-entry__team player-entry__team--${player.team}`}>
+            {TEAM_LABELS[player.team]}
+          </small>
+        )}
         {isLocalPlayer && <small className="player-entry__you">you</small>}
       </span>
       <span className="player-entry__standing">{describeStanding(player)}</span>

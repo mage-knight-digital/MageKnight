@@ -250,6 +250,11 @@ fn validate_commerce_context<'a>(
     if state.combat.is_some() {
         return Err(format!("{action_name}: cannot interact during combat"));
     }
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(format!(
+            "{action_name}: cannot interact while sharing a non-exempt hex"
+        ));
+    }
 
     let player = &state.players[player_idx];
     if player.flags.contains(PlayerFlags::IS_RESTING)
@@ -696,7 +701,10 @@ pub(crate) fn site_accessible_for_recruitment_at(
     site: &Site,
     player_id: &PlayerId,
 ) -> bool {
-    let allow_allied_keep = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    let allow_allied_keep = site
+        .owner
+        .as_ref()
+        .is_some_and(|owner| crate::movement::is_ally(state, player_id, owner));
     !crate::liberation::is_location_unliberated(state, coord)
         && !state.scenario_config.is_destroyed_city(site.site_type)
         && site_accessible_for_recruitment(site, player_id, allow_allied_keep)

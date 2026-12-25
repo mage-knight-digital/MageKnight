@@ -6,7 +6,7 @@
 //! - `core/src/engine/scoring/baseScore.ts`
 
 use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_WOUND};
-use mk_types::enums::{DeedCardType, ScenarioEndTrigger, SiteType};
+use mk_types::enums::{DeedCardType, ScenarioEndTrigger, SiteType, Team};
 use mk_types::scoring::*;
 use mk_types::state::{GameState, PlayerState};
 
@@ -673,27 +673,7 @@ fn score_city_conquest(
     state: &GameState,
     config: &CityConquestModuleConfig,
 ) -> Vec<ModuleScoreResult> {
-    let player_count = state.players.len();
-    let mut cities_led = vec![0u32; player_count];
-    let mut cities_participated = vec![0u32; player_count];
-
-    for hex in state.map.hexes.values() {
-        let is_conquered_city = hex
-            .site
-            .as_ref()
-            .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered);
-        if !is_conquered_city || hex.shield_tokens.is_empty() {
-            continue;
-        }
-        let leader = crate::end_turn::resolve_city_leader(&hex.shield_tokens);
-        for (i, player) in state.players.iter().enumerate() {
-            if leader == Some(&player.id) {
-                cities_led[i] += 1;
-            } else if hex.shield_tokens.contains(&player.id) {
-                cities_participated[i] += 1;
-            }
-        }
-    }
+    let (cities_led, cities_participated) = count_city_conquest_per_player(state);
 
     score_competitive_counted_module(
         ScoringModuleType::CityConquest,
@@ -721,66 +701,14 @@ fn score_victory_points(
 ) -> Vec<ModuleScoreResult> {
     count_owned_keeps_and_towers(state)
         .into_iter()
-        .map(|(keeps, towers)| {
-            let keep_total = keeps as i32 * config.keep_points;
-            let tower_total = towers as i32 * config.mage_tower_points;
-            let mut breakdown = Vec::new();
-            if keeps > 0 {
-                breakdown.push(ModuleScoreBreakdown {
-                    description: "Controlled Keeps".to_string(),
-                    points: keep_total,
-                    quantity: Some(keeps),
-                });
-            }
-            if towers > 0 {
-                breakdown.push(ModuleScoreBreakdown {
-                    description: "Controlled Mage Towers".to_string(),
-                    points: tower_total,
-                    quantity: Some(towers),
-                });
-            }
-            if breakdown.is_empty() {
-                breakdown.push(ModuleScoreBreakdown {
-                    description: "No controlled Keeps or Mage Towers".to_string(),
-                    points: 0,
-                    quantity: None,
-                });
-            }
-            ModuleScoreResult {
-                module_type: ScoringModuleType::VictoryPoints,
-                points: keep_total + tower_total,
-                breakdown,
-                title: None,
-            }
-        })
+        .map(|(keeps, towers)| build_victory_points_module_result(keeps, towers, config))
         .collect()
 }
 
 /// Mine liberation scoring: +countryside_points per liberated countryside mine,
 /// +core_points per liberated core mine, and Greatest Liberator title across players.
 fn score_mine(state: &GameState, config: &MineModuleConfig) -> Vec<ModuleScoreResult> {
-    let player_count = state.players.len();
-    let mut countryside_mines = vec![0u32; player_count];
-    let mut core_mines = vec![0u32; player_count];
-
-    for hex in state.map.hexes.values() {
-        let Some(site) = hex.site.as_ref() else {
-            continue;
-        };
-        if site.site_type != SiteType::Mine || !site.is_conquered {
-            continue;
-        }
-        let Some(owner) = site.owner.as_ref() else {
-            continue;
-        };
-        if let Some(player_idx) = state.players.iter().position(|p| &p.id == owner) {
-            if mk_data::tiles::is_core_tile(hex.tile_id) {
-                core_mines[player_idx] += 1;
-            } else {
-                countryside_mines[player_idx] += 1;
-            }
-        }
-    }
+    let (countryside_mines, core_mines) = count_mines_per_player(state);
 
     score_competitive_counted_module(
         ScoringModuleType::Mine,
@@ -925,14 +853,24 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
         .clone()
         .unwrap_or_else(default_scoring_config);
 
-    let players = &state.players;
     let objective_completed = scenario_objective_completed(state);
-
-    // Step 1: Base scores
     let has_vp_module = scoring_config
         .modules
         .iter()
         .any(|m| matches!(m, ScoringModuleConfig::VictoryPoints(_)));
+
+    if state.scenario_config.teams_enabled {
+        return calculate_team_final_scores(
+            state,
+            scoring_config,
+            objective_completed,
+            has_vp_module,
+        );
+    }
+
+    let players = &state.players;
+
+    // Step 1: Base scores
     let base_scores = calculate_base_scores(state, scoring_config.base_score_mode, has_vp_module);
 
     // Step 2: Achievement scores
@@ -1001,6 +939,401 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
         is_tied,
         objective_completed,
         conceded_by_player_id: None,
+        team_results: None,
+        winning_team: None,
+    }
+}
+
+fn count_city_conquest_per_player(state: &GameState) -> (Vec<u32>, Vec<u32>) {
+    let player_count = state.players.len();
+    let mut cities_led = vec![0u32; player_count];
+    let mut cities_participated = vec![0u32; player_count];
+    for hex in state.map.hexes.values() {
+        let is_conquered_city = hex
+            .site
+            .as_ref()
+            .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered);
+        if !is_conquered_city || hex.shield_tokens.is_empty() {
+            continue;
+        }
+        let leader = crate::end_turn::resolve_city_leader(&hex.shield_tokens);
+        for (i, player) in state.players.iter().enumerate() {
+            if leader == Some(&player.id) {
+                cities_led[i] += 1;
+            } else if hex.shield_tokens.contains(&player.id) {
+                cities_participated[i] += 1;
+            }
+        }
+    }
+    (cities_led, cities_participated)
+}
+
+fn count_mines_per_player(state: &GameState) -> (Vec<u32>, Vec<u32>) {
+    let player_count = state.players.len();
+    let mut countryside_mines = vec![0u32; player_count];
+    let mut core_mines = vec![0u32; player_count];
+    for hex in state.map.hexes.values() {
+        let Some(site) = hex.site.as_ref() else {
+            continue;
+        };
+        if site.site_type != SiteType::Mine || !site.is_conquered {
+            continue;
+        }
+        let Some(owner) = site.owner.as_ref() else {
+            continue;
+        };
+        if let Some(player_idx) = state.players.iter().position(|p| &p.id == owner) {
+            if mk_data::tiles::is_core_tile(hex.tile_id) {
+                core_mines[player_idx] += 1;
+            } else {
+                countryside_mines[player_idx] += 1;
+            }
+        }
+    }
+    (countryside_mines, core_mines)
+}
+
+fn build_victory_points_module_result(
+    keeps: u32,
+    towers: u32,
+    config: &VictoryPointsModuleConfig,
+) -> ModuleScoreResult {
+    let keep_total = keeps as i32 * config.keep_points;
+    let tower_total = towers as i32 * config.mage_tower_points;
+    let mut breakdown = Vec::new();
+    if keeps > 0 {
+        breakdown.push(ModuleScoreBreakdown {
+            description: "Controlled Keeps".to_string(),
+            points: keep_total,
+            quantity: Some(keeps),
+        });
+    }
+    if towers > 0 {
+        breakdown.push(ModuleScoreBreakdown {
+            description: "Controlled Mage Towers".to_string(),
+            points: tower_total,
+            quantity: Some(towers),
+        });
+    }
+    if breakdown.is_empty() {
+        breakdown.push(ModuleScoreBreakdown {
+            description: "No controlled Keeps or Mage Towers".to_string(),
+            points: 0,
+            quantity: None,
+        });
+    }
+    ModuleScoreResult {
+        module_type: ScoringModuleType::VictoryPoints,
+        points: keep_total + tower_total,
+        breakdown,
+        title: None,
+    }
+}
+
+fn pick_best_team_pair(
+    members: &[usize],
+    primary: &[u32],
+    secondary: &[u32],
+    primary_pts: i32,
+    secondary_pts: i32,
+) -> (u32, u32) {
+    members
+        .iter()
+        .copied()
+        .max_by_key(|&idx| {
+            let total = primary[idx] as i32 * primary_pts + secondary[idx] as i32 * secondary_pts;
+            (total, primary[idx], std::cmp::Reverse(idx))
+        })
+        .map_or((0, 0), |idx| (primary[idx], secondary[idx]))
+}
+
+fn calculate_team_final_scores(
+    state: &GameState,
+    scoring_config: ScenarioScoringConfig,
+    objective_completed: Option<bool>,
+    has_vp_module: bool,
+) -> FinalScoreResult {
+    let teams = [Team::TeamA, Team::TeamB];
+    let mut team_indices: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
+    for (idx, player) in state.players.iter().enumerate() {
+        let slot = match player.team {
+            Some(Team::TeamA) => 0,
+            Some(Team::TeamB) => 1,
+            None => idx % 2,
+        };
+        team_indices[slot].push(idx);
+    }
+
+    let effective_fame = |p: &PlayerState| p.fame as i32 + p.faction_tokens.len() as i32;
+    let vp_counts = count_owned_keeps_and_towers(state);
+
+    // Step 1: Team base scores
+    let team_base_scores: [i32; 2] = std::array::from_fn(|t| {
+        let members = &team_indices[t];
+        match scoring_config.base_score_mode {
+            BaseScoreMode::LowestFame => members
+                .iter()
+                .map(|&i| effective_fame(&state.players[i]))
+                .min()
+                .unwrap_or(0),
+            BaseScoreMode::VictoryPoints if !has_vp_module => members
+                .iter()
+                .map(|&i| vp_counts[i].0 as i32 * 3 + vp_counts[i].1 as i32 * 2)
+                .sum(),
+            BaseScoreMode::VictoryPoints | BaseScoreMode::None => 0,
+            BaseScoreMode::IndividualFame => members
+                .iter()
+                .map(|&i| effective_fame(&state.players[i]))
+                .sum(),
+        }
+    });
+
+    // Step 2: Team achievements (best teammate per category; most negative for Greatest Beating)
+    let team_achievements: Option<[AchievementScoreResult; 2]> =
+        if scoring_config.achievements.enabled {
+            let mut results: [AchievementScoreResult; 2] = std::array::from_fn(|_| {
+                AchievementScoreResult {
+                    category_scores: Vec::new(),
+                    total_achievement_points: 0,
+                }
+            });
+            for &category in &ALL_ACHIEVEMENT_CATEGORIES {
+                let per_player: Vec<i32> = state
+                    .players
+                    .iter()
+                    .map(|p| calculate_category_base_points(category, p, state))
+                    .collect();
+                let is_negative = get_title_config(category).is_negative;
+                let team_bases: [i32; 2] = std::array::from_fn(|t| {
+                    let iter = team_indices[t].iter().map(|&i| per_player[i]);
+                    if is_negative {
+                        iter.min().unwrap_or(0)
+                    } else {
+                        iter.max().unwrap_or(0)
+                    }
+                });
+                let title_bonuses =
+                    if scoring_config.achievements.mode == AchievementMode::Competitive {
+                        determine_title_bonuses(category, &team_bases, &scoring_config.achievements)
+                    } else {
+                        vec![(0, false, false), (0, false, false)]
+                    };
+                let title_name = scoring_config
+                    .achievements
+                    .overrides
+                    .get(&category)
+                    .and_then(|ovr| ovr.title_name.clone());
+                for t in 0..2 {
+                    let (bonus, has_title, is_tied) = title_bonuses[t];
+                    let total = team_bases[t] + bonus;
+                    results[t].category_scores.push(AchievementCategoryScore {
+                        category,
+                        base_points: team_bases[t],
+                        title_bonus: bonus,
+                        total_points: total,
+                        has_title,
+                        is_tied,
+                        title_name: title_name.clone(),
+                    });
+                    results[t].total_achievement_points += total;
+                }
+            }
+            Some(results)
+        } else {
+            None
+        };
+
+    // Step 3: Team modules
+    let mut team_modules: [Vec<ModuleScoreResult>; 2] = [Vec::new(), Vec::new()];
+    for module in &scoring_config.modules {
+        match module {
+            ScoringModuleConfig::ObjectiveCompletion(config) => {
+                let shared = score_objective_completion(state, config);
+                team_modules[0].push(shared.clone());
+                team_modules[1].push(shared);
+            }
+            ScoringModuleConfig::TimeEfficiency(config) => {
+                let shared =
+                    score_time_efficiency(state, config, objective_completed == Some(true));
+                team_modules[0].push(shared.clone());
+                team_modules[1].push(shared);
+            }
+            ScoringModuleConfig::CityConquest(config) => {
+                let (led, participated) = count_city_conquest_per_player(state);
+                let team_a = pick_best_team_pair(
+                    &team_indices[0],
+                    &led,
+                    &participated,
+                    config.leader_points,
+                    config.participant_points,
+                );
+                let team_b = pick_best_team_pair(
+                    &team_indices[1],
+                    &led,
+                    &participated,
+                    config.leader_points,
+                    config.participant_points,
+                );
+                let scores = score_competitive_counted_module(
+                    ScoringModuleType::CityConquest,
+                    [
+                        ("City leader", &[team_a.0, team_b.0], config.leader_points),
+                        (
+                            "City participant",
+                            &[team_a.1, team_b.1],
+                            config.participant_points,
+                        ),
+                    ],
+                    "No cities conquered",
+                    CompetitiveTitleSpec {
+                        name: Some(&config.title_name),
+                        bonus: config.title_bonus,
+                        tied_bonus: config.title_tied_bonus,
+                    },
+                );
+                team_modules[0].push(scores[0].clone());
+                team_modules[1].push(scores[1].clone());
+            }
+            ScoringModuleConfig::Mine(config) => {
+                let (countryside, core) = count_mines_per_player(state);
+                let team_a = pick_best_team_pair(
+                    &team_indices[0],
+                    &countryside,
+                    &core,
+                    config.countryside_points,
+                    config.core_points,
+                );
+                let team_b = pick_best_team_pair(
+                    &team_indices[1],
+                    &countryside,
+                    &core,
+                    config.countryside_points,
+                    config.core_points,
+                );
+                let scores = score_competitive_counted_module(
+                    ScoringModuleType::Mine,
+                    [
+                        (
+                            "Countryside mines",
+                            &[team_a.0, team_b.0],
+                            config.countryside_points,
+                        ),
+                        ("Core mines", &[team_a.1, team_b.1], config.core_points),
+                    ],
+                    "No mines liberated",
+                    CompetitiveTitleSpec {
+                        name: Some(&config.title_name),
+                        bonus: config.title_bonus,
+                        tied_bonus: config.title_tied_bonus,
+                    },
+                );
+                team_modules[0].push(scores[0].clone());
+                team_modules[1].push(scores[1].clone());
+            }
+            ScoringModuleConfig::Relic(config) => {
+                let team_counts: [u32; 2] = std::array::from_fn(|t| {
+                    team_indices[t]
+                        .iter()
+                        .map(|&i| state.players[i].relic_pieces)
+                        .max()
+                        .unwrap_or(0)
+                });
+                let scores = score_competitive_counted_module(
+                    ScoringModuleType::Relic,
+                    [("Relic pieces", &team_counts, config.points_per_piece)],
+                    "No relic pieces found",
+                    CompetitiveTitleSpec {
+                        name: config.title_name.as_deref(),
+                        bonus: config.title_bonus.unwrap_or_default(),
+                        tied_bonus: config.title_tied_bonus.unwrap_or_default(),
+                    },
+                );
+                team_modules[0].push(scores[0].clone());
+                team_modules[1].push(scores[1].clone());
+            }
+            ScoringModuleConfig::VictoryPoints(config) => {
+                for t in 0..2 {
+                    let keeps: u32 = team_indices[t].iter().map(|&i| vp_counts[i].0).sum();
+                    let towers: u32 = team_indices[t].iter().map(|&i| vp_counts[i].1).sum();
+                    team_modules[t].push(build_victory_points_module_result(keeps, towers, config));
+                }
+            }
+            ScoringModuleConfig::Faction(_) | ScoringModuleConfig::Volkare(_) => {}
+        }
+    }
+
+    // Step 4: Assemble TeamScoreResult + mirrored PlayerScoreResult entries
+    let team_results_vec: Vec<TeamScoreResult> = (0..2)
+        .map(|t| {
+            let achievements = team_achievements.as_ref().map(|a| a[t].clone());
+            let achievement_pts = achievements
+                .as_ref()
+                .map_or(0, |a| a.total_achievement_points);
+            let module_pts: i32 = team_modules[t].iter().map(|m| m.points).sum();
+            let base_score = team_base_scores[t];
+            TeamScoreResult {
+                team: teams[t],
+                player_ids: team_indices[t]
+                    .iter()
+                    .map(|&i| state.players[i].id.as_str().to_string())
+                    .collect(),
+                base_score,
+                achievements,
+                module_results: team_modules[t].clone(),
+                total_score: base_score + achievement_pts + module_pts,
+            }
+        })
+        .collect();
+
+    let mut player_results = Vec::with_capacity(state.players.len());
+    for (idx, player) in state.players.iter().enumerate() {
+        let slot = match player.team {
+            Some(Team::TeamA) => 0,
+            Some(Team::TeamB) => 1,
+            None => idx % 2,
+        };
+        let tr = &team_results_vec[slot];
+        player_results.push(PlayerScoreResult {
+            player_id: player.id.as_str().to_string(),
+            base_score: tr.base_score,
+            achievements: tr.achievements.clone(),
+            module_results: tr.module_results.clone(),
+            total_score: tr.total_score,
+        });
+    }
+
+    let team_order = if team_results_vec[1].total_score > team_results_vec[0].total_score {
+        [1, 0]
+    } else {
+        [0, 1]
+    };
+    let rankings: Vec<String> = team_order
+        .into_iter()
+        .flat_map(|t| {
+            team_indices[t]
+                .iter()
+                .map(|&i| state.players[i].id.as_str().to_string())
+        })
+        .collect();
+
+    let is_tied = team_results_vec[0].total_score == team_results_vec[1].total_score;
+    let winning_team = if is_tied {
+        None
+    } else if team_results_vec[0].total_score > team_results_vec[1].total_score {
+        Some(Team::TeamA)
+    } else {
+        Some(Team::TeamB)
+    };
+
+    FinalScoreResult {
+        config: scoring_config,
+        player_results,
+        rankings,
+        is_tied,
+        objective_completed,
+        conceded_by_player_id: None,
+        team_results: Some(team_results_vec),
+        winning_team,
     }
 }
 
