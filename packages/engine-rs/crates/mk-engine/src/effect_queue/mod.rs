@@ -41,6 +41,7 @@ mod conditions;
 pub(crate) use conditions::{
     evaluate_condition as evaluate_condition_pub, evaluate_scaling as evaluate_scaling_pub,
 };
+pub(crate) use conditions::is_resolvable_with_context;
 pub(crate) use atomic::{
     add_wounds_to_hand, apply_golden_grail_draw_on_heal_direct, change_reputation,
     consume_golden_grail_fame, remove_wounds_from_hand,
@@ -175,6 +176,7 @@ enum ResolveResult {
     PendingSet,
     /// SelectCombatEnemy needs player to choose a target. Queue should stop + save continuation.
     NeedsSelectCombatEnemy {
+        card_id: Option<CardId>,
         eligible_enemy_ids: Vec<String>,
         template: mk_types::pending::SelectEnemyTemplate,
     },
@@ -374,7 +376,7 @@ impl EffectQueue {
                     );
                     return DrainResult::PendingSet;
                 }
-                ResolveResult::NeedsSelectCombatEnemy { eligible_enemy_ids, template } => {
+                ResolveResult::NeedsSelectCombatEnemy { card_id, eligible_enemy_ids, template } => {
                     // Save remaining queue as continuation before setting pending.
                     let continuation: Vec<ContinuationEntry> = self
                         .queue
@@ -387,6 +389,8 @@ impl EffectQueue {
                     state.players[player_idx].pending.active =
                         Some(ActivePending::SelectCombatEnemy {
                             unit_instance_id: None,
+                            card_id,
+                            unit_mana_cost: None,
                             eligible_enemy_ids,
                             template,
                             continuation,

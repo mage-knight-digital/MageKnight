@@ -720,7 +720,21 @@ fn enemy_name_from_instance(instance_id: &str, state: &GameState) -> String {
         Some(enemy) => crate::combat_resolution::enemy_definition(enemy)
             .map(|definition| definition.name.to_string())
             .unwrap_or_else(|| instance_id.to_string()),
-        None => instance_id.to_string(),
+        None => state
+            .players
+            .iter()
+            .flat_map(|p| p.units.iter())
+            .find(|u| u.instance_id.as_str() == instance_id)
+            .and_then(|u| mk_data::units::get_unit(u.unit_id.as_str()))
+            .map(|def| def.name.to_string())
+            .or_else(|| {
+                state
+                    .players
+                    .iter()
+                    .any(|p| p.id.as_str() == instance_id)
+                    .then(|| "Opponent Attack".to_string())
+            })
+            .unwrap_or_else(|| instance_id.to_string()),
     }
 }
 
@@ -1448,6 +1462,21 @@ pub fn describe_choice_resolution_semantics(
                 },
             },
         }),
+        ChoiceResolution::PvpBlockEffectTarget {
+            eligible_unit_ids, ..
+        } => eligible_unit_ids
+            .get(choice_index)
+            .and_then(|uid| {
+                state
+                    .players
+                    .iter()
+                    .flat_map(|p| p.units.iter())
+                    .find(|u| u.instance_id == *uid)
+            })
+            .map(|u| Sem::UnitTarget {
+                unit_id: u.unit_id.clone(),
+                action: ChoiceUnitAction::Select,
+            }),
         ChoiceResolution::Standard
         | ChoiceResolution::BorrowedSkill
         | ChoiceResolution::CrystallizeConsume

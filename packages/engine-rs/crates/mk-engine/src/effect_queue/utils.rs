@@ -273,6 +273,10 @@ pub(super) fn scale_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
             amount: amount + bonus,
             element: *element,
         },
+        CardEffect::GainBlockElement { amount, element } => CardEffect::GainBlockElement {
+            amount: amount + bonus,
+            element: *element,
+        },
         CardEffect::GainHealing { amount } => CardEffect::GainHealing {
             amount: amount + bonus,
         },

@@ -1021,6 +1021,7 @@ pub(crate) fn consume_mana_payment_plan(
         }
     }
 
+    crate::pvp::record_pvp_attack_mana_spent(state, player_idx, plan.len() as u32);
     Ok(consumed_colors)
 }
 

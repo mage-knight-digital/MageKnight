@@ -37,6 +37,18 @@ pub(crate) fn is_resolvable_excluding_hand_index(
     effect: &CardEffect,
     excluded_hand_index: Option<usize>,
 ) -> bool {
+    is_resolvable_with_context(state, player_idx, effect, excluded_hand_index, None)
+}
+
+/// Check if an effect can currently be resolved with optional `source_card_color`
+/// (enforces Red/Blue resistance exclusions on PvP `SelectCombatEnemy` enumeration).
+pub(crate) fn is_resolvable_with_context(
+    state: &GameState,
+    player_idx: usize,
+    effect: &CardEffect,
+    excluded_hand_index: Option<usize>,
+    source_card_color: Option<CardColor>,
+) -> bool {
     let player = &state.players[player_idx];
 
     match effect {
@@ -76,14 +88,26 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::DrawCards { .. } => !player.deck.is_empty(),
 
         // Compound: at least one sub-effect resolvable
-        CardEffect::Compound { effects } => effects
-            .iter()
-            .any(|e| is_resolvable_excluding_hand_index(state, player_idx, e, excluded_hand_index)),
+        CardEffect::Compound { effects } => effects.iter().any(|e| {
+            is_resolvable_with_context(
+                state,
+                player_idx,
+                e,
+                excluded_hand_index,
+                source_card_color,
+            )
+        }),
 
         // Choice: at least one option resolvable
-        CardEffect::Choice { options } => options
-            .iter()
-            .any(|o| is_resolvable_excluding_hand_index(state, player_idx, o, excluded_hand_index)),
+        CardEffect::Choice { options } => options.iter().any(|o| {
+            is_resolvable_with_context(
+                state,
+                player_idx,
+                o,
+                excluded_hand_index,
+                source_card_color,
+            )
+        }),
 
         // Conditional: always resolvable (condition evaluated at resolve time)
         CardEffect::Conditional { .. } => true,
@@ -137,14 +161,39 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             eligible_count >= 2
         }
 
-        // SelectCombatEnemy: only in combat
-        CardEffect::SelectCombatEnemy { .. } => state.combat.is_some(),
+        // SelectCombatEnemy: only in combat (with eligible PvP or PvE target)
+        CardEffect::SelectCombatEnemy { template } => {
+            if state.pvp_combat.is_some() {
+                crate::pvp::pvp_select_enemy_has_target(
+                    state,
+                    player_idx,
+                    template,
+                    source_card_color,
+                    None,
+                )
+            } else {
+                state.combat.is_some()
+            }
+        }
 
         // Cure: need wounds in hand
         CardEffect::Cure { .. } => player.hand.iter().any(|c| c.as_str() == CARD_WOUND),
 
-        // Disease: only in combat (sets armor for blocked enemies)
-        CardEffect::Disease => state.combat.is_some(),
+        // Disease: only in combat (sets armor for blocked enemies / opponent units)
+        CardEffect::Disease => {
+            if state.pvp_combat.is_some() {
+                !crate::pvp::pvp_disease_eligible_unit_ids(state, player_idx).is_empty()
+            } else {
+                state.combat.is_some()
+            }
+        }
+
+        // PvP phase-skip: only while blocking a pending PvP attack
+        CardEffect::SkipBlockAndDamage => state.pvp_combat.as_deref().is_some_and(|pvp| {
+            pvp.phase != PvpCombatPhase::DefenderAttendance
+                && pvp.sub_phase == PvpSubPhase::Block
+                && pvp.pending_attack.is_some()
+        }),
 
         // Energy Flow: need at least one spent (and allowed) unit
         CardEffect::EnergyFlow { .. } => player.units.iter().any(|u| {
@@ -256,12 +305,22 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::WingsOfNight => {
             !super::spells::wings_of_night_eligible_enemies(state, player_idx).is_empty()
         }
-        CardEffect::PossessEnemy => state.combat.as_ref().is_some_and(|combat| {
-            combat.enemies.iter().any(|e| {
-                is_spell_targetable_enemy(e)
-                    && crate::combat_resolution::player_faces_enemy(combat, player.id.as_str(), e)
-            })
-        }),
+        CardEffect::PossessEnemy => {
+            if state.pvp_combat.is_some() {
+                !crate::pvp::pvp_preventable_contributing_unit_ids(state, player_idx).is_empty()
+            } else {
+                state.combat.as_ref().is_some_and(|combat| {
+                    combat.enemies.iter().any(|e| {
+                        is_spell_targetable_enemy(e)
+                            && crate::combat_resolution::player_faces_enemy(
+                                combat,
+                                player.id.as_str(),
+                                e,
+                            )
+                    })
+                })
+            }
+        }
         CardEffect::Meditation { .. } => true,
         CardEffect::ReadyUnitsBudget { .. } => {
             // Need at least one spent (and allowed) unit
@@ -485,6 +544,8 @@ pub(crate) fn evaluate_condition(state: &GameState, player_idx: usize, condition
 
         EffectCondition::InCombat => crate::pvp::is_in_any_combat(state),
 
+        EffectCondition::InPvpCombat => state.pvp_combat.is_some(),
+
         EffectCondition::InPhase { phases } => crate::pvp::combat_phase_for_state(state)
             .is_some_and(|p| phases.contains(&p)),
 
@@ -496,10 +557,16 @@ pub(crate) fn evaluate_condition(state: &GameState, player_idx: usize, condition
                 .is_some_and(|hex| terrain.contains(&hex.terrain))
         }),
 
-        EffectCondition::BlockedSuccessfully => state
-            .combat
-            .as_ref()
-            .is_some_and(|c| c.all_damage_blocked_this_phase),
+        EffectCondition::BlockedSuccessfully => {
+            if state.pvp_combat.is_some() {
+                crate::pvp::pvp_blocked_successfully(state, player_idx)
+            } else {
+                state
+                    .combat
+                    .as_ref()
+                    .is_some_and(|c| c.all_damage_blocked_this_phase)
+            }
+        }
 
         EffectCondition::EnemyDefeatedThisCombat => state.combat.as_ref().is_some_and(|c| {
             c.enemies.iter().any(|e| {
@@ -555,25 +622,37 @@ pub(crate) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &Sc
     let player = &state.players[player_idx];
 
     match factor {
-        ScalingFactor::PerEnemy => state
-            .combat
-            .as_ref()
-            .map(|c| {
-                c.enemies
-                    .iter()
-                    .filter(|e| {
-                        !e.is_defeated
-                            && !e.is_volkare()
-                            && e.summoned_by_instance_id.is_none()
-                            && crate::combat_resolution::player_faces_enemy(
-                                c,
-                                player.id.as_str(),
-                                e,
-                            )
+        ScalingFactor::PerEnemy => {
+            if state.pvp_combat.is_some() {
+                crate::pvp::pvp_enemy_count(state, player_idx)
+            } else {
+                state
+                    .combat
+                    .as_ref()
+                    .map(|c| {
+                        c.enemies
+                            .iter()
+                            .filter(|e| {
+                                !e.is_defeated
+                                    && !e.is_volkare()
+                                    && e.summoned_by_instance_id.is_none()
+                                    && crate::combat_resolution::player_faces_enemy(
+                                        c,
+                                        player.id.as_str(),
+                                        e,
+                                    )
+                            })
+                            .count() as u32
                     })
-                    .count() as u32
-            })
-            .unwrap_or(0),
+                    .unwrap_or(0)
+            }
+        }
+
+        ScalingFactor::PerOpponentAttackMana => state
+            .pvp_combat
+            .as_deref()
+            .and_then(|p| p.pending_attack.as_ref())
+            .map_or(0, |a| a.mana_spent),
 
         ScalingFactor::PerWoundInHand => player
             .hand
@@ -626,24 +705,30 @@ pub(crate) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &Sc
             in_hand + wounded_units
         }
 
-        ScalingFactor::PerEnemyBlocked => state
-            .combat
-            .as_ref()
-            .map(|c| {
-                c.enemies
-                    .iter()
-                    .filter(|e| {
-                        e.is_blocked
-                            && e.summoned_by_instance_id.is_none()
-                            && crate::combat_resolution::player_faces_enemy(
-                                c,
-                                player.id.as_str(),
-                                e,
-                            )
+        ScalingFactor::PerEnemyBlocked => {
+            if state.pvp_combat.is_some() {
+                crate::pvp::pvp_blocked_enemy_count(state, player_idx)
+            } else {
+                state
+                    .combat
+                    .as_ref()
+                    .map(|c| {
+                        c.enemies
+                            .iter()
+                            .filter(|e| {
+                                e.is_blocked
+                                    && e.summoned_by_instance_id.is_none()
+                                    && crate::combat_resolution::player_faces_enemy(
+                                        c,
+                                        player.id.as_str(),
+                                        e,
+                                    )
+                            })
+                            .count() as u32
                     })
-                    .count() as u32
-            })
-            .unwrap_or(0),
+                    .unwrap_or(0)
+            }
+        }
     }
 }
 

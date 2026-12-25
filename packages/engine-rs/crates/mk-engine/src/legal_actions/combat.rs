@@ -3,6 +3,7 @@
 use mk_data::cards::CARD_BANNER_OF_FEAR;
 use mk_data::enemies::attack_count;
 use mk_types::enums::*;
+use mk_types::ids::CombatInstanceId;
 use mk_types::legal_action::LegalAction;
 use mk_types::state::*;
 
@@ -510,6 +511,34 @@ pub(super) fn enumerate_banner_fear(
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
+    if state.pvp_combat.is_some() {
+        let player = &state.players[player_idx];
+        let contributing_ids = crate::pvp::pvp_preventable_contributing_unit_ids(state, player_idx);
+        if contributing_ids.is_empty() {
+            return;
+        }
+        for banner in player
+            .attached_banners
+            .iter()
+            .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR && !b.is_used_this_round)
+            .filter(|b| {
+                player
+                    .units
+                    .iter()
+                    .any(|u| u.instance_id == b.unit_instance_id && u.state == UnitState::Ready)
+            })
+        {
+            for contrib_id in &contributing_ids {
+                actions.push(LegalAction::UseBannerFear {
+                    unit_instance_id: banner.unit_instance_id.clone(),
+                    enemy_instance_id: CombatInstanceId::from(contrib_id.as_str()),
+                    attack_index: 0,
+                });
+            }
+        }
+        return;
+    }
+
     let combat = match state.combat.as_ref() {
         Some(c) => c,
         None => return,

@@ -80,6 +80,7 @@ pub(super) fn apply_song_of_wind_powered(state: &mut GameState, player_idx: usiz
             },
             &ModifierDuration::Turn,
             &ModifierScope::SelfScope,
+            None,
         );
     }
 

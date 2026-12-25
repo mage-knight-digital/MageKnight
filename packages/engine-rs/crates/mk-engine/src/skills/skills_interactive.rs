@@ -91,6 +91,10 @@ fn can_player_return_interactive_skills(state: &GameState, player_id: &PlayerId)
 /// - Otherwise, only the turn/combat owner (`turn_owner_player_id`, covering solo next-turn,
 ///   multiplayer active-turn combat, and Volkare defenders) may return it.
 fn can_return_wolfs_howl_in_combat(state: &GameState, player_id: &PlayerId) -> bool {
+    if let Some(pvp) = state.pvp_combat.as_deref() {
+        return pvp.phase != PvpCombatPhase::DefenderAttendance
+            && crate::pvp::pvp_active_player_id(pvp) == player_id;
+    }
     let Some(combat) = state.combat.as_ref() else {
         return false;
     };
@@ -110,7 +114,7 @@ pub(crate) fn is_center_placement_returnable_by(
 ) -> bool {
     can_player_return_interactive_skills(state, player_id)
         && placement.payload.is_manually_returnable()
-        && (!placement.payload.requires_combat_to_return() || state.combat.is_some())
+        && (!placement.payload.requires_combat_to_return() || crate::pvp::is_in_any_combat(state))
         && (placement.payload != InteractiveSkillPayload::WolfsHowl
             || can_return_wolfs_howl_in_combat(state, player_id))
         && is_center_placement_usable_by(state, placement, player_id)
@@ -362,18 +366,30 @@ fn resolve_natures_vengeance_combat(
 ) -> Result<(), ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
-    let combat = state.combat.as_ref().ok_or_else(|| {
-        ApplyError::InternalError(if is_return {
-            "ReturnNaturesVengeance: no combat".into()
-        } else {
-            "Nature's Vengeance: no combat".into()
-        })
-    })?;
+    let eligible: Vec<String> = if let Some(pvp) = state.pvp_combat.as_deref() {
+        let opp_idx = crate::pvp::pvp_opponent_idx(pvp, player_idx).ok_or_else(|| {
+            ApplyError::InternalError("Nature's Vengeance: player not in PvP combat".into())
+        })?;
+        state.players[opp_idx]
+            .units
+            .iter()
+            .filter(|u| !u.wounded)
+            .map(|u| u.instance_id.as_str().to_string())
+            .collect()
+    } else {
+        let combat = state.combat.as_ref().ok_or_else(|| {
+            ApplyError::InternalError(if is_return {
+                "ReturnNaturesVengeance: no combat".into()
+            } else {
+                "Nature's Vengeance: no combat".into()
+            })
+        })?;
 
-    let player_id = state.players[player_idx].id.as_str();
-    let eligible: Vec<String> = natures_vengeance_eligible_enemies(combat, player_id)
-        .map(|e| e.instance_id.as_str().to_string())
-        .collect();
+        let player_id = state.players[player_idx].id.as_str();
+        natures_vengeance_eligible_enemies(combat, player_id)
+            .map(|e| e.instance_id.as_str().to_string())
+            .collect()
+    };
 
     match eligible.len() {
         0 => {} // Fizzle — don't place in center
@@ -470,6 +486,15 @@ pub(crate) fn apply_natures_vengeance_effects(
 ) {
     let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
 
+    if state.pvp_combat.is_some() {
+        crate::pvp::adjust_pvp_unit_pending_attack(
+            state,
+            &mk_types::ids::UnitInstanceId::from(enemy_instance_id),
+            -(NATURES_VENGEANCE_ATTACK_REDUCTION as i32),
+            0,
+        );
+    }
+
     // Attack -1 modifier
     skills::push_enemy_attack_modifier(
         state,
@@ -480,13 +505,21 @@ pub(crate) fn apply_natures_vengeance_effects(
         attack_index.map(|idx| idx as u32),
     );
 
-    // GrantEnemyAbility(Cumbersome) modifier
-    skills::push_skill_modifier(state, player_idx, &skill_id,
-        mk_types::modifier::ModifierDuration::Combat,
-        mk_types::modifier::ModifierScope::OneEnemy { enemy_id: enemy_instance_id.to_string() },
-        mk_types::modifier::ModifierEffect::GrantEnemyAbility {
-            ability: EnemyAbilityType::Cumbersome,
-        });
+    if state.pvp_combat.is_none() {
+        // GrantEnemyAbility(Cumbersome) modifier (PvE only)
+        skills::push_skill_modifier(
+            state,
+            player_idx,
+            &skill_id,
+            mk_types::modifier::ModifierDuration::Combat,
+            mk_types::modifier::ModifierScope::OneEnemy {
+                enemy_id: enemy_instance_id.to_string(),
+            },
+            mk_types::modifier::ModifierEffect::GrantEnemyAbility {
+                ability: EnemyAbilityType::Cumbersome,
+            },
+        );
+    }
 }
 
 
@@ -984,15 +1017,26 @@ fn resolve_wolfs_howl_return(
 ) -> Result<(), ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
-    let player_id = state.players[player_idx].id.as_str();
-    let combat = state
-        .combat
-        .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("ReturnWolfsHowl: no combat".into()))?;
-
-    let armor_eligible: Vec<String> = wolfs_howl_armor_eligible_enemies(combat, player_id)
-        .map(|e| e.instance_id.as_str().to_string())
-        .collect();
+    let armor_eligible: Vec<String> = if let Some(pvp) = state.pvp_combat.as_deref() {
+        let opp_idx = crate::pvp::pvp_opponent_idx(pvp, player_idx).ok_or_else(|| {
+            ApplyError::InternalError("ReturnWolfsHowl: player not in PvP combat".into())
+        })?;
+        state.players[opp_idx]
+            .units
+            .iter()
+            .filter(|u| !u.wounded)
+            .map(|u| u.instance_id.as_str().to_string())
+            .collect()
+    } else {
+        let player_id = state.players[player_idx].id.as_str();
+        let combat = state
+            .combat
+            .as_ref()
+            .ok_or_else(|| ApplyError::InternalError("ReturnWolfsHowl: no combat".into()))?;
+        wolfs_howl_armor_eligible_enemies(combat, player_id)
+            .map(|e| e.instance_id.as_str().to_string())
+            .collect()
+    };
 
     match armor_eligible.len() {
         0 => resolve_wolfs_howl_attack_step(state, player_idx, skill_id),
@@ -1023,13 +1067,25 @@ fn resolve_wolfs_howl_attack_step(
 ) {
     use mk_types::pending::ChoiceResolution;
 
-    let player_id = state.players[player_idx].id.as_str();
-    let Some(combat) = state.combat.as_ref() else {
-        return;
+    let attack_eligible: Vec<String> = if let Some(pvp) = state.pvp_combat.as_deref() {
+        let Some(opp_idx) = crate::pvp::pvp_opponent_idx(pvp, player_idx) else {
+            return;
+        };
+        state.players[opp_idx]
+            .units
+            .iter()
+            .filter(|u| !u.wounded)
+            .map(|u| u.instance_id.as_str().to_string())
+            .collect()
+    } else {
+        let player_id = state.players[player_idx].id.as_str();
+        let Some(combat) = state.combat.as_ref() else {
+            return;
+        };
+        natures_vengeance_eligible_enemies(combat, player_id)
+            .map(|e| e.instance_id.as_str().to_string())
+            .collect()
     };
-    let attack_eligible: Vec<String> = natures_vengeance_eligible_enemies(combat, player_id)
-        .map(|e| e.instance_id.as_str().to_string())
-        .collect();
 
     match attack_eligible.len() {
         0 => {}
@@ -1061,6 +1117,14 @@ fn resolve_wolfs_howl_attack_on_enemy(
         enemy_instance_id,
         mk_types::pending::EnemyAttackIndexTarget::WolfsHowl,
         |state| {
+            if state.pvp_combat.is_some() {
+                crate::pvp::adjust_pvp_unit_pending_attack(
+                    state,
+                    &mk_types::ids::UnitInstanceId::from(enemy_instance_id),
+                    -(WOLFS_HOWL_ATTACK_REDUCTION as i32),
+                    0,
+                );
+            }
             skills::push_enemy_attack_modifier(
                 state,
                 player_idx,

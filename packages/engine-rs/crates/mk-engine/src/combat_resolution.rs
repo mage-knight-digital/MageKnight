@@ -1226,6 +1226,77 @@ pub(crate) fn effective_unit_resistances(
     resistances
 }
 
+/// Determine the Red/Blue element restriction implied by a PvP modifier source
+/// (Red cards cannot affect Fire-resistant units; Blue cards cannot affect Ice-resistant units).
+pub(crate) fn pvp_source_excluded_resistance(
+    source: &mk_types::modifier::ModifierSource,
+    explicit_exclude: Option<ResistanceElement>,
+) -> Option<ResistanceElement> {
+    if let mk_types::modifier::ModifierSource::Card { card_id, .. } = source {
+        if let Some(def) = mk_data::cards::get_card(card_id.as_str()) {
+            match def.color {
+                mk_types::enums::CardColor::Red => return Some(ResistanceElement::Fire),
+                mk_types::enums::CardColor::Blue => return Some(ResistanceElement::Ice),
+                _ => {}
+            }
+        }
+    }
+    explicit_exclude
+}
+
+/// Compute effective unit resistances in PvP (subtracting opponent `Remove*Resistance`
+/// modifiers while honoring Red/Blue card color exclusions against base resistances).
+pub(crate) fn pvp_effective_unit_resistances(
+    state: &GameState,
+    owner_idx: usize,
+    unit_idx: usize,
+) -> Vec<ResistanceElement> {
+    let Some(owner) = state.players.get(owner_idx) else {
+        return Vec::new();
+    };
+    let Some(unit) = owner.units.get(unit_idx) else {
+        return Vec::new();
+    };
+    let Some(unit_def) = mk_data::units::get_unit(unit.unit_id.as_str()) else {
+        return Vec::new();
+    };
+    let base = effective_unit_resistances(owner, unit_idx, unit_def.resistances, &state.active_modifiers);
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return base;
+    };
+    let Some(opponent_idx) = crate::pvp::pvp_opponent_idx(pvp, owner_idx) else {
+        return base;
+    };
+    let opponent_id = &state.players[opponent_idx].id;
+
+    let mut resistances = base.clone();
+    for m in crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Enemy {
+            enemy_instance_id: unit.instance_id.as_str(),
+            acting_player_id: Some(opponent_id),
+        },
+    ) {
+        if pvp_source_excluded_resistance(&m.source, None).is_some_and(|r| base.contains(&r)) {
+            continue;
+        }
+        match &m.effect {
+            ModifierEffect::RemoveResistances => resistances.clear(),
+            ModifierEffect::RemovePhysicalResistance => {
+                resistances.retain(|&r| r != ResistanceElement::Physical);
+            }
+            ModifierEffect::RemoveFireResistance => {
+                resistances.retain(|&r| r != ResistanceElement::Fire);
+            }
+            ModifierEffect::RemoveIceResistance => {
+                resistances.retain(|&r| r != ResistanceElement::Ice);
+            }
+            _ => {}
+        }
+    }
+    resistances
+}
+
 /// Compute effective unit armor after `UnitArmorBonus` modifiers and attached Banner of Glory.
 pub(crate) fn effective_unit_armor(
     player: &PlayerState,
@@ -1248,6 +1319,115 @@ pub(crate) fn effective_unit_armor(
     let attached_bonus =
         attached_banner_of_glory_count(player, &player.units[unit_idx].instance_id) as i32;
     (base_armor as i32 + modifier_bonus + attached_bonus).max(0) as u32
+}
+
+/// Compute effective unit armor in PvP, applying opponent `EnemyStat(Armor)` modifiers
+/// (clamped to minimum `>= 1`) after owner armor buffs, honoring post-removal resistances
+/// for Red/Blue exclusions so resistance strips unlock subsequent effects.
+pub fn pvp_effective_unit_armor(
+    state: &GameState,
+    owner_idx: usize,
+    unit_idx: usize,
+) -> Option<u32> {
+    let owner = state.players.get(owner_idx)?;
+    let unit = owner.units.get(unit_idx)?;
+    let unit_def = mk_data::units::get_unit(unit.unit_id.as_str())?;
+    let base = effective_unit_armor(owner, unit_idx, unit_def.armor, &state.active_modifiers);
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return Some(base);
+    };
+    let Some(opponent_idx) = crate::pvp::pvp_opponent_idx(pvp, owner_idx) else {
+        return Some(base);
+    };
+    let opponent_id = &state.players[opponent_idx].id;
+    let resists = pvp_effective_unit_resistances(state, owner_idx, unit_idx);
+    let is_fortified = crate::pvp::is_pvp_fortified_for_player(state, pvp, opponent_idx);
+
+    let mut any_applied = false;
+    let mut total_change = 0i32;
+    let mut min_floor = 1u32;
+    for m in crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Enemy {
+            enemy_instance_id: unit.instance_id.as_str(),
+            acting_player_id: Some(opponent_id),
+        },
+    ) {
+        if let ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Armor,
+            amount,
+            fortified_amount,
+            minimum,
+            exclude_resistance,
+            ..
+        } = &m.effect
+        {
+            if pvp_source_excluded_resistance(&m.source, *exclude_resistance)
+                .is_some_and(|r| resists.contains(&r))
+            {
+                continue;
+            }
+            let effective_amt = if is_fortified {
+                fortified_amount.unwrap_or(*amount)
+            } else {
+                *amount
+            };
+            total_change += effective_amt;
+            min_floor = min_floor.max((*minimum).max(1));
+            any_applied = true;
+        }
+    }
+
+    if any_applied {
+        Some((base as i32 + total_change).max(min_floor as i32) as u32)
+    } else {
+        Some(base)
+    }
+}
+
+/// Aggregate opponent `EnemyStat(Attack)` modifiers targeting `owner_idx`'s unit in PvP.
+/// Returns `Some((delta, floor))` if at least one matching modifier applies.
+pub(crate) fn pvp_unit_attack_modifier(
+    state: &GameState,
+    owner_idx: usize,
+    unit_idx: usize,
+) -> Option<(i32, u32)> {
+    let pvp = state.pvp_combat.as_deref()?;
+    let opponent_idx = crate::pvp::pvp_opponent_idx(pvp, owner_idx)?;
+    let owner = state.players.get(owner_idx)?;
+    let unit = owner.units.get(unit_idx)?;
+    let opponent_id = &state.players[opponent_idx].id;
+    let resists = pvp_effective_unit_resistances(state, owner_idx, unit_idx);
+
+    let mut any_applied = false;
+    let mut delta = 0i32;
+    let mut max_min = 0u32;
+    for m in crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Enemy {
+            enemy_instance_id: unit.instance_id.as_str(),
+            acting_player_id: Some(opponent_id),
+        },
+    ) {
+        if let ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Attack,
+            amount,
+            minimum,
+            exclude_resistance,
+            ..
+        } = &m.effect
+        {
+            if pvp_source_excluded_resistance(&m.source, *exclude_resistance)
+                .is_some_and(|r| resists.contains(&r))
+            {
+                continue;
+            }
+            delta += *amount;
+            max_min = max_min.max(*minimum);
+            any_applied = true;
+        }
+    }
+    any_applied.then_some((delta, max_min))
 }
 
 /// Whether any non-zero element in `attack_elements` is resisted by `unit_resistances`.
@@ -1280,23 +1460,15 @@ pub fn pvp_unit_wound_damage_cost(
 }
 
 /// Compute the full PvP damage required to wound `state.players[blocker_idx].units[unit_idx]`,
-/// applying `effective_unit_armor` and `effective_unit_resistances` before resistance doubling.
-pub(crate) fn pvp_unit_effective_damage_cost(
+/// applying `pvp_effective_unit_armor` and `pvp_effective_unit_resistances` before doubling.
+pub fn pvp_unit_effective_damage_cost(
     state: &GameState,
     blocker_idx: usize,
     unit_idx: usize,
     attack_elements: &ElementalValues,
 ) -> Option<u32> {
-    let blocker = state.players.get(blocker_idx)?;
-    let unit = blocker.units.get(unit_idx)?;
-    let unit_def = mk_data::units::get_unit(unit.unit_id.as_str())?;
-    let armor = effective_unit_armor(blocker, unit_idx, unit_def.armor, &state.active_modifiers);
-    let resists = effective_unit_resistances(
-        blocker,
-        unit_idx,
-        unit_def.resistances,
-        &state.active_modifiers,
-    );
+    let armor = pvp_effective_unit_armor(state, blocker_idx, unit_idx)?;
+    let resists = pvp_effective_unit_resistances(state, blocker_idx, unit_idx);
     Some(pvp_unit_wound_damage_cost(armor, attack_elements, &resists))
 }
 

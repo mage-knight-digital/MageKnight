@@ -8114,6 +8114,8 @@ fn issue_474_all_four_defeat_mechanics_attribute_defeat_order_and_city_shields()
     // 4. SelectCombatEnemy template.defeat (non-initiator P1 defeats assigned enemy_3 via ResolveChoice)
     state.players[1].pending.active = Some(ActivePending::SelectCombatEnemy {
         unit_instance_id: None,
+        card_id: None,
+        unit_mana_cost: None,
         eligible_enemy_ids: vec![INSTANCE_3.to_string()],
         template: mk_types::pending::SelectEnemyTemplate {
             defeat: true,

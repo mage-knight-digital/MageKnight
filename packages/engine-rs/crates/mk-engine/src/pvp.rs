@@ -1,25 +1,32 @@
 //! Player vs. Player (PvP) combat initiation, conditions, Defender Attendance,
 //! Ranged & Siege phase, Melee phase, Damage Assignment, Artifact Stealing,
-//! Forced Retreat, and Outcome & Fame (`#452`–`#458`).
-//!
-//! Subsequent milestone (`#459`) adds Special Combat Effects.
+//! Forced Retreat, Outcome & Fame, and Special Combat Effects (`#452`–`#459`, `#135`).
 
 use std::collections::BTreeSet;
 
-use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_WOUND};
+use mk_data::cards::{CARD_BURNING_SHIELD, CARD_MYSTERIOUS_BOX, CARD_SHIELD_BASH, CARD_WOUND};
+use mk_types::effect::CardEffect;
 use mk_types::enums::{
-    CombatPhase, DeedCardType, PvpArtifactLocation, PvpBlockReason, PvpCombatOutcome,
-    PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase, SidewaysAs, SiteType, UnitState,
+    BasicManaColor, CardColor, CombatPhase, CombatType, DeedCardType, Element, EnemyAbilityType,
+    PvpArtifactLocation, PvpBlockReason, PvpCombatOutcome, PvpCombatPhase, PvpDefenderAttendance,
+    PvpSubPhase, ResistanceElement, SidewaysAs, SiteType, UnitState,
 };
 use mk_types::events::GameEvent;
 use mk_types::hex::{HexCoord, HexDirection};
 use mk_types::ids::{CardId, PlayerId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
-use mk_types::modifier::{ModifierEffect, RuleOverride};
-use mk_types::pending::{ActivePending, PendingTacticDecision};
+use mk_types::modifier::{
+    BurningShieldMode, EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect, ModifierScope,
+    ModifierSource, RuleOverride,
+};
+use mk_types::pending::{
+    ActivePending, ChoiceResolution, PendingChoice, PendingTacticDecision, PvpBlockEffectTargetKind,
+    SelectEnemyTemplate,
+};
 use mk_types::state::{
-    CombatAccumulator, CooperativeAssaultEndTurn, Crystals, ElementalValues, GameState,
-    MysteriousBoxUsage, PlayerFlags, PlayerState, PvpCombatState, PvpPendingAttack, WoundsReceived,
+    AccumulatedAttack, CombatAccumulator, CooperativeAssaultEndTurn, Crystals, ElementalValues,
+    GameState, MysteriousBoxUsage, PlayerFlags, PlayerState, PvpCombatState, PvpPendingAttack,
+    PvpUnitContribution, WoundsReceived,
 };
 
 use crate::action_result::{ApplyError, ApplyResult};
@@ -32,6 +39,10 @@ use crate::undo::UndoStack;
 
 /// Damage required to steal an Artifact during PvP Melee `AssignDamage` (rulebook p. 12).
 pub const PVP_ARTIFACT_STEAL_COST: u32 = 5;
+
+const PVP_SELECT_COMBAT_ENEMY_CARD_ID: &str = "select_combat_enemy";
+const MOD_PVP_SELECT_ENEMY: &str = "pvp_select_enemy";
+const MOD_PVP_SHIELD_BASH_ARMOR: &str = "pvp_shield_bash_armor";
 
 // =============================================================================
 // Hex Exemption & Player Presence Queries
@@ -293,6 +304,14 @@ pub fn enter_pvp_combat(
         pending_attack: None,
         swiftness_removed: false,
         current_attack_unit_ids: Vec::new(),
+        current_attack_unit_pools: Default::default(),
+        current_block_unit_ids: Vec::new(),
+        current_attack_mana_spent: 0,
+        last_block_reduced_to_zero_by: None,
+        blocked_units_by_player: Default::default(),
+        blocked_enemy_counts_by_player: Default::default(),
+        possessed_attacks: Default::default(),
+        deferred_melee_attacks: Default::default(),
         wounds_to_hand_by_player: Default::default(),
     }));
 
@@ -554,6 +573,10 @@ fn begin_pvp_ranged_siege(state: &mut GameState) {
     pvp.pending_attack = None;
     pvp.swiftness_removed = false;
     pvp.current_attack_unit_ids.clear();
+    pvp.current_attack_unit_pools.clear();
+    pvp.current_block_unit_ids.clear();
+    pvp.current_attack_mana_spent = 0;
+    pvp.last_block_reduced_to_zero_by = None;
 }
 
 // =============================================================================
@@ -609,15 +632,75 @@ pub fn pvp_attacker_and_blocker_idx(pvp: &PvpCombatState) -> (usize, usize) {
     }
 }
 
-/// Whether `player_idx` is attacking against a fortified defender without `IgnoreFortification`.
+/// Return the opposing participant's player index if `player_idx` is in this PvP combat.
+pub fn pvp_opponent_idx(pvp: &PvpCombatState, player_idx: usize) -> Option<usize> {
+    if player_idx == pvp.aggressor_idx {
+        Some(pvp.defender_idx)
+    } else if player_idx == pvp.defender_idx {
+        Some(pvp.aggressor_idx)
+    } else {
+        None
+    }
+}
+
+/// Whether `player_idx`'s opponent currently has at least one unwounded unit.
+pub fn pvp_has_any_unwounded_opponent_unit(
+    state: &GameState,
+    pvp: &PvpCombatState,
+    player_idx: usize,
+) -> bool {
+    pvp_opponent_idx(pvp, player_idx)
+        .and_then(|opp_idx| state.players.get(opp_idx))
+        .is_some_and(|opp| opp.units.iter().any(|u| !u.wounded))
+}
+
+/// Accumulate mana spent by the current PvP attacker during `PvpSubPhase::Attack` (#135).
+pub(crate) fn record_pvp_attack_mana_spent(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+) {
+    if amount == 0 {
+        return;
+    }
+    let Some(player_id) = state.players.get(player_idx).map(|p| p.id.clone()) else {
+        return;
+    };
+    let Some(pvp) = state.pvp_combat.as_deref_mut() else {
+        return;
+    };
+    if pvp.phase != PvpCombatPhase::DefenderAttendance
+        && pvp.sub_phase == PvpSubPhase::Attack
+        && pvp.current_attacker_id.as_ref() == Some(&player_id)
+    {
+        pvp.current_attack_mana_spent = pvp.current_attack_mana_spent.saturating_add(amount);
+    }
+}
+
+/// Whether `player_idx` is attacking against a fortified defender without `IgnoreFortification`
+/// or a player-created `AbilityNullifier(Fortified)` modifier.
 pub fn is_pvp_fortified_for_player(
     state: &GameState,
     pvp: &PvpCombatState,
     player_idx: usize,
 ) -> bool {
-    pvp.is_at_fortified_site
-        && player_idx == pvp.aggressor_idx
-        && !modifiers::is_rule_active(state, player_idx, RuleOverride::IgnoreFortification)
+    if !pvp.is_at_fortified_site || player_idx != pvp.aggressor_idx {
+        return false;
+    }
+    if modifiers::is_rule_active(state, player_idx, RuleOverride::IgnoreFortification) {
+        return false;
+    }
+    let player_id = &state.players[player_idx].id;
+    !state.active_modifiers.iter().any(|m| {
+        m.created_by_player_id == *player_id
+            && matches!(
+                m.effect,
+                ModifierEffect::AbilityNullifier {
+                    ability: Some(EnemyAbilityType::Fortified),
+                    ..
+                }
+            )
+    })
 }
 
 /// Whether PvP fortification currently blocks non-Siege Ranged attacks for `player_idx`.
@@ -662,28 +745,55 @@ pub fn set_pvp_swiftness_removed(state: &mut GameState) {
     }
 }
 
-/// Record a unit that contributed to the current PvP attack (for #459 Prevent Attack / block effects).
-pub(crate) fn record_pvp_contributing_unit(
+/// Record exact elemental attack deltas contributed by `unit_instance_id` during PvP `Attack`.
+pub(crate) fn record_pvp_unit_attack_delta(
+    state: &mut GameState,
+    unit_instance_id: &UnitInstanceId,
+    delta: AccumulatedAttack,
+) {
+    let Some(ref mut pvp) = state.pvp_combat else {
+        return;
+    };
+    if pvp.sub_phase != PvpSubPhase::Attack {
+        return;
+    }
+    if !pvp.current_attack_unit_ids.contains(unit_instance_id) {
+        pvp.current_attack_unit_ids.push(unit_instance_id.clone());
+    }
+    let entry = pvp
+        .current_attack_unit_pools
+        .entry(unit_instance_id.clone())
+        .or_default();
+    entry.normal = entry.normal.saturating_add(delta.normal);
+    entry.normal_elements = combat_resolution::add_elements(&entry.normal_elements, &delta.normal_elements);
+    entry.ranged = entry.ranged.saturating_add(delta.ranged);
+    entry.ranged_elements = combat_resolution::add_elements(&entry.ranged_elements, &delta.ranged_elements);
+    entry.siege = entry.siege.saturating_add(delta.siege);
+    entry.siege_elements = combat_resolution::add_elements(&entry.siege_elements, &delta.siege_elements);
+}
+
+/// Record a unit that contributed to the current PvP `Block` (for `ScalingFactor::PerEnemy`).
+pub(crate) fn record_pvp_blocking_unit(
     state: &mut GameState,
     unit_instance_id: &UnitInstanceId,
 ) {
     let Some(ref mut pvp) = state.pvp_combat else {
         return;
     };
-    if pvp.sub_phase == PvpSubPhase::Attack
-        && !pvp.current_attack_unit_ids.contains(unit_instance_id)
+    if pvp.sub_phase == PvpSubPhase::Block
+        && !pvp.current_block_unit_ids.contains(unit_instance_id)
     {
-        pvp.current_attack_unit_ids.push(unit_instance_id.clone());
+        pvp.current_block_unit_ids.push(unit_instance_id.clone());
     }
 }
 
-/// Eligible accumulated attack elements for `player_idx` in the current PvP phase.
-pub fn pvp_eligible_attack_elements(
+/// Eligible elemental attack values from a specific `AccumulatedAttack` pool for the current PvP phase.
+fn eligible_attack_elements_from_pool(
     state: &GameState,
     pvp: &PvpCombatState,
     player_idx: usize,
+    acc: &AccumulatedAttack,
 ) -> ElementalValues {
-    let acc = &state.players[player_idx].combat_accumulator.attack;
     let mut elements = match pvp.phase {
         PvpCombatPhase::DefenderAttendance => return ElementalValues::default(),
         PvpCombatPhase::RangedSiege => {
@@ -707,6 +817,20 @@ pub fn pvp_eligible_attack_elements(
     }
 
     elements
+}
+
+/// Eligible accumulated attack elements for `player_idx` in the current PvP phase.
+pub fn pvp_eligible_attack_elements(
+    state: &GameState,
+    pvp: &PvpCombatState,
+    player_idx: usize,
+) -> ElementalValues {
+    eligible_attack_elements_from_pool(
+        state,
+        pvp,
+        player_idx,
+        &state.players[player_idx].combat_accumulator.attack,
+    )
 }
 
 /// Evaluate accumulated normal and swift block elements against a committed PvP attack.
@@ -746,6 +870,45 @@ fn clear_pvp_participant_accumulators(state: &mut GameState, aggressor_idx: usiz
     }
 }
 
+/// Drain deferred Melee attacks (`PossessEnemy`, `BurningShield` Attack from `RangedSiege`)
+/// and apply pending `Dueling` attack bonus when `attacker_idx` enters `(Melee, Attack)`.
+pub(crate) fn grant_pending_melee_attack_bonuses(state: &mut GameState, attacker_idx: usize) {
+    let Some(attacker_id) = state.players.get(attacker_idx).map(|p| p.id.clone()) else {
+        return;
+    };
+    let (possessed, deferred) = {
+        let Some(pvp) = state.pvp_combat.as_deref_mut() else {
+            return;
+        };
+        if pvp.phase != PvpCombatPhase::Melee || pvp.sub_phase != PvpSubPhase::Attack {
+            return;
+        }
+        (
+            pvp.possessed_attacks.remove(&attacker_id),
+            pvp.deferred_melee_attacks.remove(&attacker_id),
+        )
+    };
+    for pool in [possessed, deferred].into_iter().flatten() {
+        for (elem, amt) in [
+            (Element::Physical, pool.physical),
+            (Element::Fire, pool.fire),
+            (Element::Ice, pool.ice),
+            (Element::ColdFire, pool.cold_fire),
+        ] {
+            if amt > 0 {
+                crate::combat::apply_attack_with_modifiers(
+                    state,
+                    attacker_idx,
+                    amt,
+                    CombatType::Melee,
+                    elem,
+                );
+            }
+        }
+    }
+    crate::skills::skills_complex::apply_dueling_attack_bonus(state, attacker_idx);
+}
+
 /// Transition PvP combat from `RangedSiege` to `Melee` (Aggressor attacks first).
 pub fn begin_pvp_melee(state: &mut GameState) -> Vec<GameEvent> {
     let Some(ref mut pvp) = state.pvp_combat else {
@@ -762,8 +925,13 @@ pub fn begin_pvp_melee(state: &mut GameState) -> Vec<GameEvent> {
     pvp.pending_attack = None;
     pvp.swiftness_removed = false;
     pvp.current_attack_unit_ids.clear();
+    pvp.current_attack_unit_pools.clear();
+    pvp.current_block_unit_ids.clear();
+    pvp.current_attack_mana_spent = 0;
+    pvp.last_block_reduced_to_zero_by = None;
 
     clear_pvp_participant_accumulators(state, aggressor_idx, defender_idx);
+    grant_pending_melee_attack_bonuses(state, aggressor_idx);
 
     vec![GameEvent::PvpPhaseChanged {
         phase: PvpCombatPhase::Melee,
@@ -791,17 +959,76 @@ pub fn advance_after_pvp_damage_assignment(state: &mut GameState) -> Vec<GameEve
     pvp.pending_attack = None;
     pvp.swiftness_removed = false;
     pvp.current_attack_unit_ids.clear();
+    pvp.current_attack_unit_pools.clear();
+    pvp.current_block_unit_ids.clear();
+    pvp.current_attack_mana_spent = 0;
+    pvp.last_block_reduced_to_zero_by = None;
     pvp.sub_phase = PvpSubPhase::Attack;
     pvp.consecutive_passes = 0;
     pvp.current_attacker_id = Some(next_attacker_id.clone());
 
     clear_pvp_participant_accumulators(state, aggressor_idx, defender_idx);
+    if phase == PvpCombatPhase::Melee {
+        grant_pending_melee_attack_bonuses(state, blocker_idx);
+    }
 
     vec![GameEvent::PvpPhaseChanged {
         phase,
         sub_phase: PvpSubPhase::Attack,
         active_player_id: next_attacker_id,
     }]
+}
+
+/// Cancel the active PvP attack (skipping Block and Damage phases, rulebook p. 12).
+///
+/// Attacker cards remain in `play_area`, attacker Units remain `Spent`, `0` damage
+/// is dealt, and PvP combat continues with the blocker entering `PvpSubPhase::Attack`.
+pub fn cancel_current_pvp_attack(state: &mut GameState) -> Vec<GameEvent> {
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return Vec::new();
+    };
+    if pvp.phase == PvpCombatPhase::DefenderAttendance
+        || !matches!(pvp.sub_phase, PvpSubPhase::Block | PvpSubPhase::AssignDamage)
+        || pvp.pending_attack.is_none()
+    {
+        return Vec::new();
+    }
+    let phase = pvp.phase;
+    let aggressor_idx = pvp.aggressor_idx;
+    let defender_idx = pvp.defender_idx;
+    let (attacker_idx, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
+    let attacker_id = state.players[attacker_idx].id.clone();
+    let blocker_id = state.players[blocker_idx].id.clone();
+
+    let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
+    pvp.pending_attack = None;
+    pvp.swiftness_removed = false;
+    pvp.consecutive_passes = 0;
+    pvp.current_attack_unit_ids.clear();
+    pvp.current_attack_unit_pools.clear();
+    pvp.current_block_unit_ids.clear();
+    pvp.current_attack_mana_spent = 0;
+    pvp.last_block_reduced_to_zero_by = None;
+    pvp.sub_phase = PvpSubPhase::Attack;
+    pvp.current_attacker_id = Some(blocker_id.clone());
+
+    clear_pvp_participant_accumulators(state, aggressor_idx, defender_idx);
+    if phase == PvpCombatPhase::Melee {
+        grant_pending_melee_attack_bonuses(state, blocker_idx);
+    }
+
+    vec![
+        GameEvent::PvpAttackCancelled {
+            attacker_id,
+            blocker_id: blocker_id.clone(),
+            phase,
+        },
+        GameEvent::PvpPhaseChanged {
+            phase,
+            sub_phase: PvpSubPhase::Attack,
+            active_player_id: blocker_id,
+        },
+    ]
 }
 
 /// End PvP combat as a draw after two consecutive passes in `Melee`.
@@ -1053,6 +1280,1059 @@ pub(crate) fn end_pvp_by_forced_retreat(
     }]
 }
 
+/// Return the active `taunt_redirect_unit_id` if it points to an unwounded, non-locked-out
+/// unit on `blocker_idx` whose PvP damage cost is affordable with `pending.remaining_damage`.
+pub(crate) fn pvp_active_taunt_redirect_unit(
+    state: &GameState,
+    pvp: &PvpCombatState,
+    blocker_idx: usize,
+) -> Option<UnitInstanceId> {
+    let pending = pvp.pending_attack.as_ref()?;
+    let taunt_uid = pending.taunt_redirect_unit_id.as_ref()?;
+    let blocker = state.players.get(blocker_idx)?;
+    let unit_idx = blocker.units.iter().position(|u| u.instance_id == *taunt_uid)?;
+    let unit = &blocker.units[unit_idx];
+    if unit.wounded
+        || unit.used_resistance_this_combat
+        || !matches!(unit.state, UnitState::Ready | UnitState::Spent)
+    {
+        return None;
+    }
+    let cost = combat_resolution::pvp_unit_effective_damage_cost(
+        state,
+        blocker_idx,
+        unit_idx,
+        &pending.elements,
+    )?;
+    (cost > 0 && pending.remaining_damage >= cost).then(|| taunt_uid.clone())
+}
+
+/// Wound an opponent's unit due to a PvP special effect ("Destroy" → Wound, rulebook p. 12).
+/// Honors `Banner of Fortitude` and emits `GameEvent::UnitWounded` to `state.event_buffer`.
+pub(crate) fn pvp_wound_opponent_unit(
+    state: &mut GameState,
+    opponent_idx: usize,
+    unit_instance_id: &UnitInstanceId,
+) -> bool {
+    let (unit_idx, unit_id, opponent_id) = {
+        let Some(opponent) = state.players.get(opponent_idx) else {
+            return false;
+        };
+        let Some(idx) = opponent
+            .units
+            .iter()
+            .position(|u| u.instance_id == *unit_instance_id && !u.wounded)
+        else {
+            return false;
+        };
+        (idx, opponent.units[idx].unit_id.clone(), opponent.id.clone())
+    };
+
+    if crate::action_pipeline::try_negate_wound_with_fortitude(
+        state,
+        opponent_idx,
+        unit_instance_id,
+    ) {
+        state.players[opponent_idx].units[unit_idx].used_resistance_this_combat = true;
+        return false;
+    }
+    state.players[opponent_idx].units[unit_idx].wounded = true;
+    state.event_buffer.push(GameEvent::UnitWounded {
+        player_id: opponent_id,
+        unit_id,
+    });
+    true
+}
+
+/// Subtract one unit's elemental contribution from the pending PvP attack (unit stays `Spent`).
+pub(crate) fn deduct_pvp_unit_contribution(
+    state: &mut GameState,
+    unit_instance_id: &UnitInstanceId,
+) -> Option<ElementalValues> {
+    let pvp = state.pvp_combat.as_deref_mut()?;
+    if pvp.sub_phase != PvpSubPhase::Block {
+        return None;
+    }
+    let pending = pvp.pending_attack.as_mut()?;
+    let contrib = pending
+        .contributions
+        .iter_mut()
+        .find(|c| c.unit_instance_id == *unit_instance_id && !c.prevented)?;
+    let deducted = contrib.elements;
+    contrib.prevented = true;
+    pending.elements = combat_resolution::subtract_elements(&pending.elements, &deducted);
+    let new_total = pending.elements.total();
+    pending.total_attack = new_total;
+    pending.remaining_damage = new_total;
+    Some(deducted)
+}
+
+/// Adjust a contributing unit's elemental contribution in `pending_attack` during `Block`.
+pub(crate) fn adjust_pvp_unit_pending_attack(
+    state: &mut GameState,
+    unit_instance_id: &UnitInstanceId,
+    attack_change: i32,
+    attack_minimum: u32,
+) {
+    let Some(pvp) = state.pvp_combat.as_deref_mut() else {
+        return;
+    };
+    if pvp.sub_phase != PvpSubPhase::Block {
+        return;
+    }
+    let Some(pending) = pvp.pending_attack.as_mut() else {
+        return;
+    };
+    let Some(contrib) = pending
+        .contributions
+        .iter_mut()
+        .find(|c| c.unit_instance_id == *unit_instance_id && !c.prevented)
+    else {
+        return;
+    };
+    if attack_change < 0 {
+        let current_total = contrib.elements.total();
+        let target_total = (current_total as i32 + attack_change).max(attack_minimum as i32) as u32;
+        let mut to_remove = current_total.saturating_sub(target_total);
+        let mut removed = ElementalValues::default();
+        for (src, dst) in [
+            (&mut contrib.elements.physical, &mut removed.physical),
+            (&mut contrib.elements.fire, &mut removed.fire),
+            (&mut contrib.elements.ice, &mut removed.ice),
+            (&mut contrib.elements.cold_fire, &mut removed.cold_fire),
+        ] {
+            let take = (*src).min(to_remove);
+            *src -= take;
+            *dst += take;
+            to_remove -= take;
+        }
+        pending.elements = combat_resolution::subtract_elements(&pending.elements, &removed);
+    } else if attack_change > 0 {
+        let add = attack_change as u32;
+        contrib.elements.physical = contrib.elements.physical.saturating_add(add);
+        pending.elements.physical = pending.elements.physical.saturating_add(add);
+    }
+    let new_total = pending.elements.total();
+    pending.total_attack = new_total;
+    pending.remaining_damage = new_total;
+}
+
+fn element_slot_mut(pool: &mut ElementalValues, elem: Element) -> &mut u32 {
+    match elem {
+        Element::Physical => &mut pool.physical,
+        Element::Fire => &mut pool.fire,
+        Element::Ice => &mut pool.ice,
+        Element::ColdFire => &mut pool.cold_fire,
+    }
+}
+
+fn convert_element_pool(pool: &mut ElementalValues, from: Element, to: Element) {
+    let amount = {
+        let src = element_slot_mut(pool, from);
+        let a = *src;
+        *src = 0;
+        a
+    };
+    if amount > 0 {
+        let dst = element_slot_mut(pool, to);
+        *dst = dst.saturating_add(amount);
+    }
+}
+
+/// Convert `from` attack element to `to` on `pending_attack` and its non-prevented contributions.
+pub(crate) fn convert_pvp_pending_attack_element(
+    state: &mut GameState,
+    from: Element,
+    to: Element,
+) {
+    let Some(pvp) = state.pvp_combat.as_deref_mut() else {
+        return;
+    };
+    if pvp.sub_phase != PvpSubPhase::Block {
+        return;
+    }
+    let Some(pending) = pvp.pending_attack.as_mut() else {
+        return;
+    };
+    convert_element_pool(&mut pending.elements, from, to);
+    for c in &mut pending.contributions {
+        if !c.prevented {
+            convert_element_pool(&mut c.elements, from, to);
+        }
+    }
+}
+
+/// PvP `ScalingFactor::PerEnemy` (rulebook p. 12): unique opponent Ready unwounded units
+/// unioned with opponent units contributing to the current attack or block, plus 1 for the Hero.
+pub fn pvp_enemy_count(state: &GameState, player_idx: usize) -> u32 {
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return 0;
+    };
+    let Some(opp_idx) = pvp_opponent_idx(pvp, player_idx) else {
+        return 0;
+    };
+    let opp = &state.players[opp_idx];
+    let mut ids = BTreeSet::new();
+    for unit in &opp.units {
+        if unit.state == UnitState::Ready && !unit.wounded {
+            ids.insert(unit.instance_id.as_str());
+        }
+    }
+    let opp_is_attacker = pvp.current_attacker_id.as_ref() == Some(&opp.id);
+    if opp_is_attacker {
+        if let Some(pending) = pvp.pending_attack.as_ref() {
+            for c in &pending.contributions {
+                if !c.prevented {
+                    ids.insert(c.unit_instance_id.as_str());
+                }
+            }
+        }
+        if pvp.sub_phase == PvpSubPhase::Attack {
+            for uid in &pvp.current_attack_unit_ids {
+                ids.insert(uid.as_str());
+            }
+        }
+    } else if pvp.sub_phase == PvpSubPhase::Block {
+        for uid in &pvp.current_block_unit_ids {
+            ids.insert(uid.as_str());
+        }
+    }
+    ids.len() as u32 + 1
+}
+
+/// Whether `player_idx` reduced the most recent PvP attack to 0 damage.
+pub(crate) fn pvp_blocked_successfully(state: &GameState, player_idx: usize) -> bool {
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return false;
+    };
+    let Some(player) = state.players.get(player_idx) else {
+        return false;
+    };
+    pvp.last_block_reduced_to_zero_by.as_ref() == Some(&player.id)
+}
+
+/// Cumulative blocked enemy count for `player_idx` across successful PvP blocks.
+pub(crate) fn pvp_blocked_enemy_count(state: &GameState, player_idx: usize) -> u32 {
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return 0;
+    };
+    let Some(player) = state.players.get(player_idx) else {
+        return 0;
+    };
+    pvp.blocked_enemy_counts_by_player
+        .get(&player.id)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Unwounded opponent units eligible for `Disease` (*Cure* powered) in PvP.
+pub(crate) fn pvp_disease_eligible_unit_ids(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<UnitInstanceId> {
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return Vec::new();
+    };
+    let Some(opp_idx) = pvp_opponent_idx(pvp, player_idx) else {
+        return Vec::new();
+    };
+    let player_id = &state.players[player_idx].id;
+    let Some(recorded) = pvp.blocked_units_by_player.get(player_id) else {
+        return Vec::new();
+    };
+    let opp = &state.players[opp_idx];
+    recorded
+        .iter()
+        .filter(|uid| opp.units.iter().any(|u| u.instance_id == **uid && !u.wounded))
+        .cloned()
+        .collect()
+}
+
+/// Non-prevented contributing opponent units eligible for `PossessEnemy` / `WingsOfNight` in PvP `Block`.
+pub(crate) fn pvp_preventable_contributing_unit_ids(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<String> {
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return Vec::new();
+    };
+    if pvp.phase == PvpCombatPhase::DefenderAttendance || pvp.sub_phase != PvpSubPhase::Block {
+        return Vec::new();
+    }
+    let (_, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
+    if player_idx != blocker_idx {
+        return Vec::new();
+    }
+    pvp.pending_attack
+        .as_ref()
+        .map(|pending| {
+            pending
+                .contributions
+                .iter()
+                .filter(|c| !c.prevented)
+                .map(|c| c.unit_instance_id.as_str().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Opponent units targetable by `Know Your Prey` in PvP (unwounded units with resistances,
+/// or any unwounded opponent unit during `RangedSiege + Block` when Swiftness/element can be stripped).
+pub(crate) fn pvp_know_your_prey_targets(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<String> {
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return Vec::new();
+    };
+    let Some(opp_idx) = pvp_opponent_idx(pvp, player_idx) else {
+        return Vec::new();
+    };
+    let (_, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
+    let in_block = pvp.sub_phase == PvpSubPhase::Block && player_idx == blocker_idx;
+    let can_strip_swift = in_block && pvp.phase == PvpCombatPhase::RangedSiege && !pvp.swiftness_removed;
+    let can_convert_elem = in_block
+        && pvp.pending_attack.as_ref().is_some_and(|a| {
+            a.elements.fire > 0 || a.elements.ice > 0 || a.elements.cold_fire > 0
+        });
+    let mut ids: Vec<String> = state.players[opp_idx]
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(idx, u)| {
+            !u.wounded
+                && !combat_resolution::pvp_effective_unit_resistances(state, opp_idx, *idx)
+                    .is_empty()
+        })
+        .map(|(_, u)| u.instance_id.as_str().to_string())
+        .collect();
+    if can_strip_swift || can_convert_elem {
+        ids.push(state.players[opp_idx].id.as_str().to_string());
+    }
+    ids
+}
+
+/// Resolve the effective resistance exclusion for a PvP `SelectCombatEnemy` source
+/// (Red card / Red mana → Fire; Blue card / Blue mana → Ice).
+pub(crate) fn pvp_effective_exclude_resistance(
+    source_card_color: Option<CardColor>,
+    source_unit_mana_cost: Option<BasicManaColor>,
+    explicit: Option<ResistanceElement>,
+) -> Option<ResistanceElement> {
+    match (source_card_color, source_unit_mana_cost) {
+        (Some(CardColor::Red), _) | (_, Some(BasicManaColor::Red)) => Some(ResistanceElement::Fire),
+        (Some(CardColor::Blue), _) | (_, Some(BasicManaColor::Blue)) => Some(ResistanceElement::Ice),
+        _ => explicit,
+    }
+}
+
+/// Instance IDs of PvP targets eligible for `SelectEnemyTemplate`.
+pub(crate) fn pvp_select_enemy_eligible_ids(
+    state: &GameState,
+    player_idx: usize,
+    template: &SelectEnemyTemplate,
+    source_card_color: Option<CardColor>,
+    source_unit_mana_cost: Option<BasicManaColor>,
+) -> Vec<String> {
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return Vec::new();
+    };
+    if pvp.phase == PvpCombatPhase::DefenderAttendance {
+        return Vec::new();
+    }
+    let Some(opp_idx) = pvp_opponent_idx(pvp, player_idx) else {
+        return Vec::new();
+    };
+    let (_, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
+    let effective_exclude = pvp_effective_exclude_resistance(
+        source_card_color,
+        source_unit_mana_cost,
+        template.exclude_resistance,
+    );
+    let is_fortified = is_pvp_fortified_for_player(state, pvp, player_idx);
+
+    let unit_not_excluded = |uid: &UnitInstanceId| {
+        if let Some(excluded) = effective_exclude {
+            let Some(unit_idx) = state.players[opp_idx]
+                .units
+                .iter()
+                .position(|u| u.instance_id == *uid)
+            else {
+                return false;
+            };
+            !combat_resolution::pvp_effective_unit_resistances(state, opp_idx, unit_idx)
+                .contains(&excluded)
+        } else {
+            true
+        }
+    };
+
+    if template.skip_attack {
+        if pvp.sub_phase != PvpSubPhase::Block || player_idx != blocker_idx {
+            return Vec::new();
+        }
+        if template.exclude_fortified && is_fortified {
+            return Vec::new();
+        }
+        return pvp
+            .pending_attack
+            .as_ref()
+            .map(|pending| {
+                pending
+                    .contributions
+                    .iter()
+                    .filter(|c| !c.prevented && unit_not_excluded(&c.unit_instance_id))
+                    .map(|c| c.unit_instance_id.as_str().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    if template.nullify_all_attack_abilities {
+        if pvp.phase != PvpCombatPhase::RangedSiege
+            || pvp.sub_phase != PvpSubPhase::Block
+            || player_idx != blocker_idx
+            || pvp.swiftness_removed
+        {
+            return Vec::new();
+        }
+        let Some(pending) = pvp.pending_attack.as_ref() else {
+            return Vec::new();
+        };
+        let matching_units: Vec<String> = pending
+            .contributions
+            .iter()
+            .filter(|c| !c.prevented && unit_not_excluded(&c.unit_instance_id))
+            .map(|c| c.unit_instance_id.as_str().to_string())
+            .collect();
+        if !matching_units.is_empty() {
+            return vec![matching_units[0].clone()];
+        }
+        if pending.hero_contributed {
+            return vec![state.players[opp_idx].id.as_str().to_string()];
+        }
+        return Vec::new();
+    }
+
+    if template.defeat_if_blocked {
+        if pvp.sub_phase != PvpSubPhase::Block || player_idx != blocker_idx {
+            return Vec::new();
+        }
+        return pvp
+            .pending_attack
+            .as_ref()
+            .map(|pending| {
+                pending
+                    .contributions
+                    .iter()
+                    .filter(|c| {
+                        !c.prevented
+                            && state.players[opp_idx]
+                                .units
+                                .iter()
+                                .any(|u| u.instance_id == c.unit_instance_id && !u.wounded)
+                            && unit_not_excluded(&c.unit_instance_id)
+                    })
+                    .map(|c| c.unit_instance_id.as_str().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    if template.exclude_fortified && is_fortified {
+        return Vec::new();
+    }
+
+    let ids: Vec<String> = state.players[opp_idx]
+        .units
+        .iter()
+        .filter(|u| !u.wounded && unit_not_excluded(&u.instance_id))
+        .map(|u| u.instance_id.as_str().to_string())
+        .collect();
+    if ids.is_empty() && template.nullify_fortified && is_fortified {
+        return vec![state.players[opp_idx].id.as_str().to_string()];
+    }
+    ids
+}
+
+/// Whether `template` has at least one eligible PvP target for `player_idx`.
+pub(crate) fn pvp_select_enemy_has_target(
+    state: &GameState,
+    player_idx: usize,
+    template: &SelectEnemyTemplate,
+    source_card_color: Option<CardColor>,
+    source_unit_mana_cost: Option<BasicManaColor>,
+) -> bool {
+    !pvp_select_enemy_eligible_ids(
+        state,
+        player_idx,
+        template,
+        source_card_color,
+        source_unit_mana_cost,
+    )
+    .is_empty()
+}
+
+/// Apply `SelectEnemyTemplate` effects in PvP against a chosen opponent unit (or attack sentinel).
+pub(crate) fn apply_pvp_select_enemy_effects(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &Option<UnitInstanceId>,
+    card_id: Option<&CardId>,
+    unit_mana_cost: Option<BasicManaColor>,
+    target_id: &str,
+    template: &SelectEnemyTemplate,
+) -> Result<(), ApplyError> {
+    let (opp_idx, sub_phase) = {
+        let pvp = state
+            .pvp_combat
+            .as_deref()
+            .ok_or_else(|| ApplyError::InternalError("PvP SelectCombatEnemy: no PvP combat".into()))?;
+        let opp_idx = pvp_opponent_idx(pvp, player_idx).ok_or_else(|| {
+            ApplyError::InternalError("PvP SelectCombatEnemy: player not in PvP combat".into())
+        })?;
+        (opp_idx, pvp.sub_phase)
+    };
+
+    let player_id = state.players[player_idx].id.clone();
+    let source_card_color = card_id
+        .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
+        .map(|def| def.color);
+    let effective_exclude =
+        pvp_effective_exclude_resistance(source_card_color, unit_mana_cost, template.exclude_resistance);
+
+    let source = if let Some(uid) = unit_instance_id {
+        let unit_idx = state.players[player_idx]
+            .units
+            .iter()
+            .position(|u| u.instance_id == *uid)
+            .unwrap_or(0) as u32;
+        ModifierSource::Unit {
+            unit_index: unit_idx,
+            player_id: player_id.clone(),
+        }
+    } else {
+        ModifierSource::Card {
+            card_id: card_id
+                .cloned()
+                .unwrap_or_else(|| CardId::from(PVP_SELECT_COMBAT_ENEMY_CARD_ID)),
+            player_id: player_id.clone(),
+        }
+    };
+
+    let push_mod = |state: &mut GameState, effect: ModifierEffect| {
+        modifiers::push_modifier(
+            state,
+            player_idx,
+            MOD_PVP_SELECT_ENEMY,
+            source.clone(),
+            ModifierDuration::Combat,
+            ModifierScope::OneEnemy {
+                enemy_id: target_id.to_string(),
+            },
+            effect,
+        );
+    };
+
+    let target_uid = UnitInstanceId::from(target_id);
+
+    if template.nullify_all_attack_abilities {
+        set_pvp_swiftness_removed(state);
+        return Ok(());
+    }
+
+    if template.skip_attack {
+        deduct_pvp_unit_contribution(state, &target_uid);
+        if template.remove_fire_resistance {
+            push_mod(state, ModifierEffect::RemoveFireResistance);
+        }
+        if template.armor_change != 0 {
+            push_mod(
+                state,
+                ModifierEffect::EnemyStat {
+                    stat: ModEnemyStat::Armor,
+                    amount: template.armor_change,
+                    minimum: template.armor_minimum.max(1),
+                    attack_index: None,
+                    per_resistance: false,
+                    fortified_amount: template.fortified_armor_change,
+                    exclude_resistance: effective_exclude,
+                },
+            );
+        }
+        return Ok(());
+    }
+
+    if template.defeat {
+        pvp_wound_opponent_unit(state, opp_idx, &target_uid);
+    }
+
+    if template.armor_per_resistance {
+        let num_resists = state.players[opp_idx]
+            .units
+            .iter()
+            .position(|u| u.instance_id == target_uid)
+            .map(|idx| combat_resolution::pvp_effective_unit_resistances(state, opp_idx, idx).len() as i32)
+            .unwrap_or(0);
+        let effective_armor_change = template.armor_change * num_resists;
+        if effective_armor_change != 0 {
+            push_mod(
+                state,
+                ModifierEffect::EnemyStat {
+                    stat: ModEnemyStat::Armor,
+                    amount: effective_armor_change,
+                    minimum: template.armor_minimum.max(1),
+                    attack_index: None,
+                    per_resistance: true,
+                    fortified_amount: None,
+                    exclude_resistance: effective_exclude,
+                },
+            );
+        }
+    } else if template.armor_change != 0 || template.fortified_armor_change.is_some() {
+        push_mod(
+            state,
+            ModifierEffect::EnemyStat {
+                stat: ModEnemyStat::Armor,
+                amount: template.armor_change,
+                minimum: template.armor_minimum.max(1),
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: template.fortified_armor_change,
+                exclude_resistance: effective_exclude,
+            },
+        );
+    }
+
+    if template.attack_change != 0 {
+        if sub_phase == PvpSubPhase::Block {
+            adjust_pvp_unit_pending_attack(
+                state,
+                &target_uid,
+                template.attack_change,
+                template.attack_minimum,
+            );
+        }
+        push_mod(
+            state,
+            ModifierEffect::EnemyStat {
+                stat: ModEnemyStat::Attack,
+                amount: template.attack_change,
+                minimum: template.attack_minimum,
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: None,
+                exclude_resistance: effective_exclude,
+            },
+        );
+    }
+
+    if template.damage_redirect_from_unit && sub_phase == PvpSubPhase::Block {
+        if let Some(uid) = unit_instance_id {
+            if let Some(pending) = state.pvp_combat.as_deref_mut().and_then(|p| p.pending_attack.as_mut()) {
+                pending.taunt_redirect_unit_id = Some(uid.clone());
+            }
+        }
+    }
+
+    if template.nullify_fortified {
+        push_mod(
+            state,
+            ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Fortified),
+                ignore_arcane_immunity: false,
+            },
+        );
+    }
+    if template.remove_resistances {
+        push_mod(state, ModifierEffect::RemoveResistances);
+    }
+    if template.remove_fire_resistance {
+        push_mod(state, ModifierEffect::RemoveFireResistance);
+    }
+    if template.defeat_if_blocked {
+        push_mod(state, ModifierEffect::DefeatIfBlocked);
+    }
+
+    if template.bundled_ranged_attack > 0 {
+        let (unit_bonus, atk_mod) = unit_instance_id
+            .as_ref()
+            .map(|uid| {
+                let unit_idx = state.players[player_idx]
+                    .units
+                    .iter()
+                    .position(|u| u.instance_id == *uid);
+                let bonus = crate::select_enemy::compute_unit_combat_bonuses(
+                    state,
+                    player_idx,
+                    unit_idx,
+                    uid,
+                )
+                .0;
+                let mod_info = unit_idx.and_then(|idx| {
+                    combat_resolution::pvp_unit_attack_modifier(state, player_idx, idx)
+                });
+                (bonus, mod_info)
+            })
+            .unwrap_or((0, None));
+        let leadership_bonus = modifiers::consume_leadership_bonus(
+            state,
+            player_idx,
+            mk_types::modifier::LeadershipBonusType::RangedAttack,
+        );
+        let mut boosted = (template.bundled_ranged_attack as i32 + unit_bonus + leadership_bonus).max(0);
+        if let Some((delta, floor)) = atk_mod {
+            boosted = (boosted + delta).max(floor as i32);
+        }
+        let boosted = boosted as u32;
+        if boosted > 0 {
+            let pre_acc = state.players[player_idx].combat_accumulator.attack;
+            crate::combat::apply_attack_with_modifiers(
+                state,
+                player_idx,
+                boosted,
+                CombatType::Ranged,
+                Element::Physical,
+            );
+            let post_acc = state.players[player_idx].combat_accumulator.attack;
+            if let Some(uid) = unit_instance_id {
+                let delta = AccumulatedAttack {
+                    normal: post_acc.normal.saturating_sub(pre_acc.normal),
+                    normal_elements: combat_resolution::subtract_elements(
+                        &post_acc.normal_elements,
+                        &pre_acc.normal_elements,
+                    ),
+                    ranged: post_acc.ranged.saturating_sub(pre_acc.ranged),
+                    ranged_elements: combat_resolution::subtract_elements(
+                        &post_acc.ranged_elements,
+                        &pre_acc.ranged_elements,
+                    ),
+                    siege: post_acc.siege.saturating_sub(pre_acc.siege),
+                    siege_elements: combat_resolution::subtract_elements(
+                        &post_acc.siege_elements,
+                        &pre_acc.siege_elements,
+                    ),
+                };
+                record_pvp_unit_attack_delta(state, uid, delta);
+                crate::select_enemy::record_unit_attack_or_block(state, player_idx, uid);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Apply `Burning Shield` (Destroy) or `Shield Bash` (Armor reduction) to a chosen unit
+/// in PvP, chaining any deferred `Shield Bash` choice against remaining unwounded units.
+pub(crate) fn resolve_pvp_block_effect_target(
+    state: &mut GameState,
+    player_idx: usize,
+    kind: PvpBlockEffectTargetKind,
+    eligible_unit_ids: &[UnitInstanceId],
+    follow_up_shield_bash: Option<(u32, Vec<UnitInstanceId>)>,
+    choice_index: usize,
+) -> Result<(), String> {
+    let Some(target_uid) = eligible_unit_ids.get(choice_index) else {
+        return Err("PvpBlockEffectTarget: invalid choice index".into());
+    };
+    let Some(opp_idx) = state
+        .pvp_combat
+        .as_deref()
+        .and_then(|pvp| pvp_opponent_idx(pvp, player_idx))
+    else {
+        return Err("PvpBlockEffectTarget: no active PvP combat".into());
+    };
+    match kind {
+        PvpBlockEffectTargetKind::BurningShieldWound => {
+            pvp_wound_opponent_unit(state, opp_idx, target_uid);
+        }
+        PvpBlockEffectTargetKind::ShieldBashArmor { excess } => {
+            push_pvp_shield_bash_armor(state, player_idx, target_uid, excess);
+        }
+    }
+    if let Some((excess, candidates)) = follow_up_shield_bash {
+        let remaining: Vec<UnitInstanceId> = candidates
+            .into_iter()
+            .filter(|uid| {
+                state.players[opp_idx]
+                    .units
+                    .iter()
+                    .any(|u| u.instance_id == *uid && !u.wounded)
+            })
+            .collect();
+        apply_or_prompt_pvp_shield_bash(state, player_idx, excess, remaining);
+    }
+    Ok(())
+}
+
+fn push_pvp_shield_bash_armor(
+    state: &mut GameState,
+    player_idx: usize,
+    target_uid: &UnitInstanceId,
+    excess: u32,
+) {
+    if excess == 0 {
+        return;
+    }
+    let pid = state.players[player_idx].id.clone();
+    modifiers::push_modifier(
+        state,
+        player_idx,
+        MOD_PVP_SHIELD_BASH_ARMOR,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_SHIELD_BASH),
+            player_id: pid,
+        },
+        ModifierDuration::Combat,
+        ModifierScope::OneEnemy {
+            enemy_id: target_uid.as_str().to_string(),
+        },
+        ModifierEffect::EnemyStat {
+            stat: ModEnemyStat::Armor,
+            amount: -(excess as i32),
+            minimum: 1,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: Some(ResistanceElement::Ice),
+        },
+    );
+}
+
+fn apply_or_prompt_pvp_shield_bash(
+    state: &mut GameState,
+    blocker_idx: usize,
+    excess: u32,
+    eligible: Vec<UnitInstanceId>,
+) {
+    if excess == 0 || eligible.is_empty() {
+        return;
+    }
+    if eligible.len() == 1 {
+        push_pvp_shield_bash_armor(state, blocker_idx, &eligible[0], excess);
+    } else {
+        let options = vec![CardEffect::Noop; eligible.len()];
+        state.players[blocker_idx].pending.active =
+            Some(ActivePending::Choice(PendingChoice {
+                card_id: Some(CardId::from(CARD_SHIELD_BASH)),
+                skill_id: None,
+                unit_instance_id: None,
+                options,
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::PvpBlockEffectTarget {
+                    kind: PvpBlockEffectTargetKind::ShieldBashArmor { excess },
+                    eligible_unit_ids: eligible,
+                    follow_up_shield_bash: None,
+                },
+            }));
+    }
+}
+
+fn resolve_pvp_block_specials(
+    state: &mut GameState,
+    blocker_idx: usize,
+    attacker_idx: usize,
+    phase: PvpCombatPhase,
+    unprevented_ids: &[UnitInstanceId],
+    excess: u32,
+) {
+    let blocker_id = state.players[blocker_idx].id.clone();
+
+    // 1. DefeatIfBlocked (e.g. Delphana Masters Red mana): remove modifiers & wound non-Fire-resistant units.
+    let mut defeat_targets = Vec::new();
+    let mut kept_mods = Vec::with_capacity(state.active_modifiers.len());
+    for m in state.active_modifiers.drain(..) {
+        if m.created_by_player_id == blocker_id
+            && matches!(m.effect, ModifierEffect::DefeatIfBlocked)
+        {
+            if let ModifierScope::OneEnemy { ref enemy_id } = m.scope {
+                let uid = UnitInstanceId::from(enemy_id.as_str());
+                if unprevented_ids.contains(&uid) {
+                    defeat_targets.push(uid);
+                    continue;
+                }
+            }
+        }
+        kept_mods.push(m);
+    }
+    state.active_modifiers = kept_mods;
+    for uid in defeat_targets {
+        let eligible = state.players[attacker_idx]
+            .units
+            .iter()
+            .position(|u| u.instance_id == uid && !u.wounded)
+            .is_some_and(|idx| {
+                !combat_resolution::pvp_effective_unit_resistances(state, attacker_idx, idx)
+                    .contains(&ResistanceElement::Fire)
+            });
+        if eligible {
+            pvp_wound_opponent_unit(state, attacker_idx, &uid);
+        }
+    }
+
+    // 2. BurningShieldActive: consume all for blocker_idx.
+    let mut burning_shields = Vec::new();
+    let mut remaining_mods = Vec::with_capacity(state.active_modifiers.len());
+    for m in state.active_modifiers.drain(..) {
+        if m.created_by_player_id == blocker_id {
+            if let ModifierEffect::BurningShieldActive {
+                mode, attack_value, ..
+            } = m.effect
+            {
+                burning_shields.push((mode, attack_value));
+                continue;
+            }
+        }
+        remaining_mods.push(m);
+    }
+    state.active_modifiers = remaining_mods;
+
+    let mut prompt_burning_targets: Option<Vec<UnitInstanceId>> = None;
+    for (mode, attack_value) in burning_shields {
+        match mode {
+            BurningShieldMode::Attack => {
+                if phase == PvpCombatPhase::Melee {
+                    crate::combat::apply_attack_with_modifiers(
+                        state,
+                        blocker_idx,
+                        attack_value,
+                        CombatType::Melee,
+                        Element::Fire,
+                    );
+                } else if let Some(pvp) = state.pvp_combat.as_deref_mut() {
+                    let entry = pvp
+                        .deferred_melee_attacks
+                        .entry(blocker_id.clone())
+                        .or_default();
+                    entry.fire = entry.fire.saturating_add(attack_value);
+                }
+            }
+            BurningShieldMode::Destroy => {
+                let eligible: Vec<UnitInstanceId> = unprevented_ids
+                    .iter()
+                    .filter(|uid| {
+                        state.players[attacker_idx]
+                            .units
+                            .iter()
+                            .position(|u| u.instance_id == **uid && !u.wounded)
+                            .is_some_and(|idx| {
+                                !combat_resolution::pvp_effective_unit_resistances(
+                                    state,
+                                    attacker_idx,
+                                    idx,
+                                )
+                                .contains(&ResistanceElement::Fire)
+                            })
+                    })
+                    .cloned()
+                    .collect();
+                if eligible.len() == 1 {
+                    pvp_wound_opponent_unit(state, attacker_idx, &eligible[0]);
+                } else if eligible.len() > 1 {
+                    prompt_burning_targets = Some(eligible);
+                }
+            }
+        }
+    }
+
+    // 3. ShieldBashArmorReduction: persistent across combat; fires on excess > 0.
+    let has_shield_bash = modifiers::modifiers_for(
+        &state.active_modifiers,
+        modifiers::ModifierTarget::Player(&blocker_id),
+    )
+    .any(|m| matches!(m.effect, ModifierEffect::ShieldBashArmorReduction));
+    let shield_bash_eligible: Vec<UnitInstanceId> = if has_shield_bash && excess > 0 {
+        unprevented_ids
+            .iter()
+            .filter(|uid| {
+                state.players[attacker_idx]
+                    .units
+                    .iter()
+                    .position(|u| u.instance_id == **uid && !u.wounded)
+                    .is_some_and(|idx| {
+                        !combat_resolution::pvp_effective_unit_resistances(
+                            state,
+                            attacker_idx,
+                            idx,
+                        )
+                        .contains(&ResistanceElement::Ice)
+                    })
+            })
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    if let Some(burning_eligible) = prompt_burning_targets {
+        let follow_up_shield_bash = (!shield_bash_eligible.is_empty())
+            .then_some((excess, shield_bash_eligible));
+        let options = vec![CardEffect::Noop; burning_eligible.len()];
+        state.players[blocker_idx].pending.active =
+            Some(ActivePending::Choice(PendingChoice {
+                card_id: Some(CardId::from(CARD_BURNING_SHIELD)),
+                skill_id: None,
+                unit_instance_id: None,
+                options,
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::PvpBlockEffectTarget {
+                    kind: PvpBlockEffectTargetKind::BurningShieldWound,
+                    eligible_unit_ids: burning_eligible,
+                    follow_up_shield_bash,
+                },
+            }));
+    } else {
+        apply_or_prompt_pvp_shield_bash(
+            state,
+            blocker_idx,
+            excess,
+            shield_bash_eligible,
+        );
+    }
+}
+
+fn remove_untriggered_burning_shields(state: &mut GameState, blocker_id: &PlayerId) {
+    state.active_modifiers.retain(|m| {
+        !(m.created_by_player_id == *blocker_id
+            && matches!(m.effect, ModifierEffect::BurningShieldActive { .. }))
+    });
+}
+
+/// Apply `HeroDamageReduction` (if any matches `attack_elements`) when entering `AssignDamage`.
+/// Returns `true` if `remaining_damage` dropped to `0` and `AssignDamage` should be skipped.
+fn apply_pvp_hero_damage_reduction(
+    state: &mut GameState,
+    blocker_idx: usize,
+    attack_elements: &ElementalValues,
+    remaining_damage: &mut u32,
+) -> bool {
+    let blocker_id = state.players[blocker_idx].id.clone();
+    let matches_any = |elements: &[Element]| {
+        (attack_elements.physical > 0 && elements.contains(&Element::Physical))
+            || (attack_elements.fire > 0 && elements.contains(&Element::Fire))
+            || (attack_elements.ice > 0 && elements.contains(&Element::Ice))
+            || (attack_elements.cold_fire > 0 && elements.contains(&Element::ColdFire))
+    };
+    let found = state.active_modifiers.iter().enumerate().find_map(|(idx, m)| {
+        if !modifiers::modifier_applies_to_player(m, &blocker_id) {
+            return None;
+        }
+        if let ModifierEffect::HeroDamageReduction { amount, elements } = &m.effect {
+            if matches_any(elements) {
+                return Some((idx, (*amount).max(0) as u32));
+            }
+        }
+        None
+    });
+    if let Some((idx, reduction)) = found {
+        state.active_modifiers.remove(idx);
+        *remaining_damage = remaining_damage.saturating_sub(reduction);
+    }
+    *remaining_damage == 0
+}
+
 /// Enumerate legal actions during PvP `AssignDamage` (attacker chooses damage allocation).
 pub(crate) fn enumerate_pvp_assign_damage(
     state: &GameState,
@@ -1075,6 +2355,15 @@ pub(crate) fn enumerate_pvp_assign_damage(
     let Some(pending) = pvp.pending_attack.as_ref() else {
         return;
     };
+    if let Some(taunt_uid) = pvp_active_taunt_redirect_unit(state, pvp, blocker_idx) {
+        actions.push(LegalAction::AssignPvpDamageToUnit {
+            unit_instance_id: taunt_uid,
+        });
+        if crate::legal_actions::is_active_player(state, player_idx) && undo.can_undo() {
+            actions.push(LegalAction::Undo);
+        }
+        return;
+    }
     let blocker = &state.players[blocker_idx];
 
     if blocker.armor > 0 && pending.remaining_damage >= blocker.armor {
@@ -1156,6 +2445,11 @@ pub fn apply_assign_pvp_damage_to_hero(
         let pending = pvp.pending_attack.as_ref().ok_or_else(|| {
             ApplyError::InternalError("AssignPvpDamageToHero: no pending PvP attack".into())
         })?;
+        if pvp_active_taunt_redirect_unit(state, pvp, blocker_idx).is_some() {
+            return Err(ApplyError::InternalError(
+                "AssignPvpDamageToHero: damage must be assigned to Taunt unit first".into(),
+            ));
+        }
         (
             state.players[attacker_idx].id.clone(),
             blocker_idx,
@@ -1171,12 +2465,61 @@ pub fn apply_assign_pvp_damage_to_hero(
         )));
     }
 
+    state
+        .pvp_combat
+        .as_deref_mut()
+        .expect("validated above")
+        .pending_attack
+        .as_mut()
+        .expect("validated above")
+        .remaining_damage -= blocker_armor;
+
+    // Mist Form powered (`WOUND_IMMUNITY_ACTIVE`) ignores the first Wound.
+    if state.players[blocker_idx]
+        .flags
+        .contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE)
+    {
+        state.players[blocker_idx]
+            .flags
+            .remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: vec![GameEvent::PvpDamageAssigned {
+                attacker_id,
+                blocker_id,
+                damage: blocker_armor,
+                target_unit_id: None,
+                wounds: 0,
+                fortitude_negated: false,
+                knocked_out: false,
+            }],
+        });
+    }
+
+    // Cloak of Shielding (`IgnoreNextWound`) ignores strictly one Wound.
+    if let Some(mod_id) = combat_resolution::find_ignore_next_wound_modifier(
+        &state.active_modifiers,
+        &blocker_id,
+    ) {
+        state.active_modifiers.retain(|m| m.id != mod_id);
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: vec![GameEvent::PvpDamageAssigned {
+                attacker_id,
+                blocker_id,
+                damage: blocker_armor,
+                target_unit_id: None,
+                wounds: 0,
+                fortitude_negated: false,
+                knocked_out: false,
+            }],
+        });
+    }
+
     let wounds_to_hand = {
         let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
-        pvp.pending_attack
-            .as_mut()
-            .expect("validated above")
-            .remaining_damage -= blocker_armor;
         let entry = pvp
             .wounds_to_hand_by_player
             .entry(blocker_id.clone())
@@ -1252,6 +2595,13 @@ pub fn apply_assign_pvp_damage_to_unit(
         let pending = pvp.pending_attack.as_ref().ok_or_else(|| {
             ApplyError::InternalError("AssignPvpDamageToUnit: no pending PvP attack".into())
         })?;
+        if let Some(taunt_uid) = pvp_active_taunt_redirect_unit(state, pvp, blocker_idx) {
+            if taunt_uid != *unit_instance_id {
+                return Err(ApplyError::InternalError(
+                    "AssignPvpDamageToUnit: damage must be assigned to Taunt unit first".into(),
+                ));
+            }
+        }
         (
             state.players[attacker_idx].id.clone(),
             blocker_idx,
@@ -1365,6 +2715,11 @@ pub fn apply_steal_pvp_artifact(
                 "StealPvpArtifact: insufficient damage ({} < {PVP_ARTIFACT_STEAL_COST})",
                 pending.remaining_damage
             )));
+        }
+        if pvp_active_taunt_redirect_unit(state, pvp, blocker_idx).is_some() {
+            return Err(ApplyError::InternalError(
+                "StealPvpArtifact: damage must be assigned to Taunt unit first".into(),
+            ));
         }
         (
             state.players[attacker_idx].id.clone(),
@@ -1521,6 +2876,11 @@ pub fn apply_force_pvp_retreat(
         let pending = pvp.pending_attack.as_ref().ok_or_else(|| {
             ApplyError::InternalError("ForcePvpRetreat: no pending PvP attack".into())
         })?;
+        if pvp_active_taunt_redirect_unit(state, pvp, blocker_idx).is_some() {
+            return Err(ApplyError::InternalError(
+                "ForcePvpRetreat: damage must be assigned to Taunt unit first".into(),
+            ));
+        }
         (
             state.players[attacker_idx].id.clone(),
             blocker_idx,
@@ -1636,10 +2996,42 @@ pub fn apply_pvp_resolve_attack(
     attacker_acc.attack = Default::default();
     attacker_acc.assigned_attack = Default::default();
 
+    let (unit_ids, pools, mana_spent) = {
+        let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
+        (
+            std::mem::take(&mut pvp.current_attack_unit_ids),
+            std::mem::take(&mut pvp.current_attack_unit_pools),
+            std::mem::take(&mut pvp.current_attack_mana_spent),
+        )
+    };
+    let (contributions, hero_contributed) = {
+        let pvp = state.pvp_combat.as_deref().expect("validated above");
+        let mut contributions = Vec::new();
+        let mut contributions_total = 0u32;
+        for uid in &unit_ids {
+            if let Some(pool) = pools.get(uid) {
+                let unit_elems = eligible_attack_elements_from_pool(state, pvp, attacker_idx, pool);
+                let unit_total = unit_elems.total();
+                if unit_total > 0 {
+                    contributions_total = contributions_total.saturating_add(unit_total);
+                    contributions.push(PvpUnitContribution {
+                        unit_instance_id: uid.clone(),
+                        elements: unit_elems,
+                        prevented: false,
+                    });
+                }
+            }
+        }
+        let hero_contributed = total_attack > contributions_total;
+        (contributions, hero_contributed)
+    };
+    let attacking_unit_ids = unit_ids;
+
     let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
-    let attacking_unit_ids = std::mem::take(&mut pvp.current_attack_unit_ids);
     pvp.consecutive_passes = 0;
     pvp.swiftness_removed = false;
+    pvp.last_block_reduced_to_zero_by = None;
+    pvp.current_block_unit_ids.clear();
     pvp.pending_attack = Some(PvpPendingAttack {
         elements: attack_elements,
         total_attack,
@@ -1647,6 +3039,10 @@ pub fn apply_pvp_resolve_attack(
         block_applied: 0,
         is_melee: phase == PvpCombatPhase::Melee,
         attacking_unit_ids,
+        contributions,
+        hero_contributed,
+        taunt_redirect_unit_id: None,
+        mana_spent,
     });
     pvp.sub_phase = PvpSubPhase::Block;
     let _ = blocker_idx;
@@ -1710,6 +3106,9 @@ pub fn apply_pvp_end_combat_phase(
             let consecutive_passes = {
                 let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
                 pvp.current_attack_unit_ids.clear();
+                pvp.current_attack_unit_pools.clear();
+                pvp.current_attack_mana_spent = 0;
+                pvp.last_block_reduced_to_zero_by = None;
                 pvp.consecutive_passes = pvp.consecutive_passes.saturating_add(1);
                 pvp.consecutive_passes
             };
@@ -1729,6 +3128,9 @@ pub fn apply_pvp_end_combat_phase(
             } else {
                 let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
                 pvp.current_attacker_id = Some(blocker_id.clone());
+                if phase == PvpCombatPhase::Melee {
+                    grant_pending_melee_attack_bonuses(state, blocker_idx);
+                }
                 events.push(GameEvent::PvpPhaseChanged {
                     phase,
                     sub_phase: PvpSubPhase::Attack,
@@ -1748,12 +3150,24 @@ pub fn apply_pvp_end_combat_phase(
                     "EndCombatPhase: not the current PvP blocker".into(),
                 ));
             }
-            let (attack_elements, swiftness_removed) = {
+            let (attack_elements, attack_total, swiftness_removed, unprevented_ids, hero_contributed) = {
                 let pvp = state.pvp_combat.as_deref().expect("validated above");
                 let pending = pvp.pending_attack.as_ref().ok_or_else(|| {
                     ApplyError::InternalError("EndCombatPhase: no pending PvP attack to block".into())
                 })?;
-                (pending.elements, pvp.swiftness_removed)
+                let unprevented_ids: Vec<UnitInstanceId> = pending
+                    .contributions
+                    .iter()
+                    .filter(|c| !c.prevented)
+                    .map(|c| c.unit_instance_id.clone())
+                    .collect();
+                (
+                    pending.elements,
+                    pending.total_attack,
+                    pvp.swiftness_removed,
+                    unprevented_ids,
+                    pending.hero_contributed,
+                )
             };
 
             let is_swift_like = phase == PvpCombatPhase::RangedSiege && !swiftness_removed;
@@ -1784,29 +3198,109 @@ pub fn apply_pvp_end_combat_phase(
                 swiftness_removed,
             }];
 
-            let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
-            if eval.remaining_damage == 0 {
+            if let Some(pvp) = state.pvp_combat.as_deref_mut() {
+                pvp.current_block_unit_ids.clear();
+                pvp.current_attack_mana_spent = 0;
+            }
+
+            if attack_total > 0 && eval.remaining_damage == 0 {
+                let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
+                pvp.last_block_reduced_to_zero_by = Some(blocker_id.clone());
+                let blocked_list = pvp
+                    .blocked_units_by_player
+                    .entry(blocker_id.clone())
+                    .or_default();
+                for uid in &unprevented_ids {
+                    if !blocked_list.contains(uid) {
+                        blocked_list.push(uid.clone());
+                    }
+                }
+                let count_inc = u32::from(hero_contributed || unprevented_ids.is_empty())
+                    + unprevented_ids.len() as u32;
+                *pvp.blocked_enemy_counts_by_player
+                    .entry(blocker_id.clone())
+                    .or_insert(0) += count_inc;
+
                 pvp.pending_attack = None;
                 pvp.swiftness_removed = false;
                 pvp.current_attack_unit_ids.clear();
+                pvp.current_attack_unit_pools.clear();
                 pvp.sub_phase = PvpSubPhase::Attack;
                 pvp.current_attacker_id = Some(blocker_id.clone());
+                if phase == PvpCombatPhase::Melee {
+                    grant_pending_melee_attack_bonuses(state, blocker_idx);
+                }
+                let excess = eval.damage_reduction.saturating_sub(attack_total);
+                resolve_pvp_block_specials(
+                    state,
+                    blocker_idx,
+                    attacker_idx,
+                    phase,
+                    &unprevented_ids,
+                    excess,
+                );
+                events.push(GameEvent::PvpPhaseChanged {
+                    phase,
+                    sub_phase: PvpSubPhase::Attack,
+                    active_player_id: blocker_id,
+                });
+            } else if attack_total == 0 {
+                remove_untriggered_burning_shields(state, &blocker_id);
+                let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
+                pvp.last_block_reduced_to_zero_by = None;
+                pvp.pending_attack = None;
+                pvp.swiftness_removed = false;
+                pvp.current_attack_unit_ids.clear();
+                pvp.current_attack_unit_pools.clear();
+                pvp.sub_phase = PvpSubPhase::Attack;
+                pvp.current_attacker_id = Some(blocker_id.clone());
+                if phase == PvpCombatPhase::Melee {
+                    grant_pending_melee_attack_bonuses(state, blocker_idx);
+                }
                 events.push(GameEvent::PvpPhaseChanged {
                     phase,
                     sub_phase: PvpSubPhase::Attack,
                     active_player_id: blocker_id,
                 });
             } else {
-                if let Some(ref mut pending) = pvp.pending_attack {
-                    pending.block_applied = eval.damage_reduction;
-                    pending.remaining_damage = eval.remaining_damage;
+                remove_untriggered_burning_shields(state, &blocker_id);
+                let mut remaining = eval.remaining_damage;
+                if apply_pvp_hero_damage_reduction(
+                    state,
+                    blocker_idx,
+                    &attack_elements,
+                    &mut remaining,
+                ) {
+                    let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
+                    pvp.last_block_reduced_to_zero_by = None;
+                    pvp.pending_attack = None;
+                    pvp.swiftness_removed = false;
+                    pvp.current_attack_unit_ids.clear();
+                    pvp.current_attack_unit_pools.clear();
+                    pvp.sub_phase = PvpSubPhase::Attack;
+                    pvp.current_attacker_id = Some(blocker_id.clone());
+                    if phase == PvpCombatPhase::Melee {
+                        grant_pending_melee_attack_bonuses(state, blocker_idx);
+                    }
+                    events.push(GameEvent::PvpPhaseChanged {
+                        phase,
+                        sub_phase: PvpSubPhase::Attack,
+                        active_player_id: blocker_id,
+                    });
+                } else {
+                    let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
+                    pvp.last_block_reduced_to_zero_by = None;
+                    if let Some(ref mut pending) = pvp.pending_attack {
+                        pending.block_applied = eval.damage_reduction;
+                        pending.remaining_damage = remaining;
+                    }
+                    pvp.sub_phase = PvpSubPhase::AssignDamage;
+                    events.push(GameEvent::PvpPhaseChanged {
+                        phase,
+                        sub_phase: PvpSubPhase::AssignDamage,
+                        active_player_id: attacker_id,
+                    });
                 }
-                pvp.sub_phase = PvpSubPhase::AssignDamage;
-                events.push(GameEvent::PvpPhaseChanged {
-                    phase,
-                    sub_phase: PvpSubPhase::AssignDamage,
-                    active_player_id: attacker_id,
-                });
             }
 
             Ok(ApplyResult {
@@ -1819,6 +3313,15 @@ pub fn apply_pvp_end_combat_phase(
             if player_idx != attacker_idx {
                 return Err(ApplyError::InternalError(
                     "EndCombatPhase: not the current PvP attacker".into(),
+                ));
+            }
+            let has_taunt = state
+                .pvp_combat
+                .as_deref()
+                .is_some_and(|pvp| pvp_active_taunt_redirect_unit(state, pvp, blocker_idx).is_some());
+            if has_taunt {
+                return Err(ApplyError::InternalError(
+                    "EndCombatPhase: damage must be assigned to Taunt unit first".into(),
                 ));
             }
             let events = advance_after_pvp_damage_assignment(state);

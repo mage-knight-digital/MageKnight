@@ -1201,6 +1201,12 @@ describe("replay artifact boundary validation and format fixtures", () => {
         damage_spent: 2,
       },
       {
+        type: "pvpAttackCancelled",
+        attacker_id: "player_0",
+        blocker_id: "player_1",
+        phase: "melee",
+      },
+      {
         type: "pvpCombatEnded",
         aggressor_id: "player_0",
         defender_id: "player_1",
@@ -1246,8 +1252,12 @@ describe("replay artifact boundary validation and format fixtures", () => {
         event: { ...validEvents[6], blocker_id: 12 },
       },
       {
+        label: "pvpAttackCancelled non-string phase",
+        event: { ...validEvents[7], phase: 3 },
+      },
+      {
         label: "pvpCombatEnded non-string outcome",
-        event: { ...validEvents[7], outcome: 5 },
+        event: { ...validEvents[8], outcome: 5 },
       },
     ];
     for (const { label, event } of invalidCases) {

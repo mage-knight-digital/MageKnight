@@ -1898,6 +1898,17 @@ pub struct GameState {
     pub completed_combat: Option<CompletedCombat>,
 }
 
+/// Per-unit elemental attack contribution committed during a PvP exchange.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PvpUnitContribution {
+    pub unit_instance_id: UnitInstanceId,
+    pub elements: ElementalValues,
+    #[serde(default)]
+    pub prevented: bool,
+}
+
 /// Snapshot of a committed PvP attack awaiting blocking and/or damage assignment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -1912,6 +1923,15 @@ pub struct PvpPendingAttack {
     pub is_melee: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attacking_unit_ids: Vec<UnitInstanceId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contributions: Vec<PvpUnitContribution>,
+    #[serde(default)]
+    pub hero_contributed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub taunt_redirect_unit_id: Option<UnitInstanceId>,
+    #[serde(default)]
+    pub mana_spent: u32,
 }
 
 /// Active Player vs. Player combat state (mutually exclusive with `GameState::combat`).
@@ -1941,6 +1961,30 @@ pub struct PvpCombatState {
     pub swiftness_removed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub current_attack_unit_ids: Vec<UnitInstanceId>,
+    /// Per-unit accumulated attack deltas during the current `PvpSubPhase::Attack`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub current_attack_unit_pools: BTreeMap<UnitInstanceId, AccumulatedAttack>,
+    /// Units that contributed to the current `PvpSubPhase::Block` (for `PerEnemy`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub current_block_unit_ids: Vec<UnitInstanceId>,
+    /// Mana spent by `current_attacker_id` during the current `PvpSubPhase::Attack` (#135).
+    #[serde(default)]
+    pub current_attack_mana_spent: u32,
+    /// Player who reduced the most recent PvP attack to 0 damage (for `BlockedSuccessfully`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_block_reduced_to_zero_by: Option<PlayerId>,
+    /// Unprevented opponent units from attacks reduced to 0 by each player (for `Disease`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocked_units_by_player: BTreeMap<PlayerId, Vec<UnitInstanceId>>,
+    /// Cumulative blocked enemy count per player across successful blocks (for `PerEnemyBlocked`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocked_enemy_counts_by_player: BTreeMap<PlayerId, u32>,
+    /// Deferred Melee elemental attacks granted by `PossessEnemy` (#459).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub possessed_attacks: BTreeMap<PlayerId, ElementalValues>,
+    /// Deferred Melee elemental attacks granted by `Burning Shield` Attack mode in `RangedSiege`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deferred_melee_attacks: BTreeMap<PlayerId, ElementalValues>,
     /// Cumulative Hero wounds added to hand per player during this PvP combat (for knockout).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wounds_to_hand_by_player: BTreeMap<PlayerId, u32>,

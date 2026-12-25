@@ -605,6 +605,22 @@ pub enum ChoiceResolution {
         site_type: SiteType,
         eligible_unit_indices: Vec<Option<usize>>,
     },
+    /// PvP block special effect (Burning Shield destroy / Shield Bash armor reduction):
+    /// choose which contributing opponent unit to affect.
+    PvpBlockEffectTarget {
+        kind: PvpBlockEffectTargetKind,
+        eligible_unit_ids: Vec<UnitInstanceId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follow_up_shield_bash: Option<(u32, Vec<UnitInstanceId>)>,
+    },
+}
+
+/// Which PvP successful-block special effect is choosing a contributing opponent unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PvpBlockEffectTargetKind {
+    BurningShieldWound,
+    ShieldBashArmor { excess: u32 },
 }
 
 /// Pending choice — when a card, skill, or unit ability requires player selection.
@@ -1016,6 +1032,12 @@ pub enum ActivePending {
     SelectCombatEnemy {
         /// None for card-sourced, Some for unit-sourced.
         unit_instance_id: Option<UnitInstanceId>,
+        /// Source card ID for card-sourced effects (preserves color restrictions in PvP).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_id: Option<CardId>,
+        /// Mana color paid for unit-sourced abilities (preserves Red/Blue restrictions in PvP).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit_mana_cost: Option<BasicManaColor>,
         eligible_enemy_ids: Vec<String>,
         template: SelectEnemyTemplate,
         /// Remaining effect queue entries to replay after resolution.

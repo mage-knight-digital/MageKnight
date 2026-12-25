@@ -71,10 +71,42 @@ pub(crate) fn apply_unit_attack(
         ),
         CombatType::Siege => 0,
     };
-    let boosted = (value as i32 + unit_attack_bonus + leadership_bonus).max(0) as u32;
+    let pvp_atk_mod = state.players[player_idx]
+        .units
+        .iter()
+        .position(|u| u.instance_id == *unit_instance_id)
+        .and_then(|unit_idx| {
+            combat_resolution::pvp_unit_attack_modifier(state, player_idx, unit_idx)
+        });
+    let mut boosted = value as i32 + unit_attack_bonus + leadership_bonus;
+    if let Some((delta, floor)) = pvp_atk_mod {
+        boosted = (boosted + delta).max(floor as i32);
+    } else {
+        boosted = boosted.max(0);
+    }
+    let boosted = boosted as u32;
+    let pre_acc = state.players[player_idx].combat_accumulator.attack;
     apply_attack_with_modifiers(state, player_idx, boosted, combat_type, element);
+    let post_acc = state.players[player_idx].combat_accumulator.attack;
+    let delta = AccumulatedAttack {
+        normal: post_acc.normal.saturating_sub(pre_acc.normal),
+        normal_elements: combat_resolution::subtract_elements(
+            &post_acc.normal_elements,
+            &pre_acc.normal_elements,
+        ),
+        ranged: post_acc.ranged.saturating_sub(pre_acc.ranged),
+        ranged_elements: combat_resolution::subtract_elements(
+            &post_acc.ranged_elements,
+            &pre_acc.ranged_elements,
+        ),
+        siege: post_acc.siege.saturating_sub(pre_acc.siege),
+        siege_elements: combat_resolution::subtract_elements(
+            &post_acc.siege_elements,
+            &pre_acc.siege_elements,
+        ),
+    };
     record_unit_attack_or_block(state, player_idx, unit_instance_id);
-    crate::pvp::record_pvp_contributing_unit(state, unit_instance_id);
+    crate::pvp::record_pvp_unit_attack_delta(state, unit_instance_id, delta);
 }
 
 /// Apply a unit block (base `value` + `unit_block_bonus` + one-shot `LeadershipBonus`),
@@ -97,6 +129,7 @@ pub(crate) fn apply_unit_block(
     acc.block += boosted;
     add_to_elemental(&mut acc.block_elements, element, boosted);
     record_unit_attack_or_block(state, player_idx, unit_instance_id);
+    crate::pvp::record_pvp_blocking_unit(state, unit_instance_id);
 }
 
 /// Apply the canonical primary stat effect of a unit ability before any
@@ -320,6 +353,7 @@ pub(crate) fn execute_unit_ability(
                 state,
                 player_idx,
                 unit_instance_id,
+                slot.mana_cost,
                 template,
                 undo_stack,
             )?;
@@ -568,14 +602,52 @@ pub(crate) fn execute_unit_ability(
     Ok(())
 }
 
-/// Activate a SelectCombatEnemy ability: filter eligible enemies, auto-resolve or create pending.
+/// Activate a SelectCombatEnemy ability: filter eligible enemies (or PvP units), auto-resolve or create pending.
 fn apply_select_combat_enemy_activation(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &UnitInstanceId,
+    unit_mana_cost: Option<BasicManaColor>,
     template: mk_types::pending::SelectEnemyTemplate,
     undo_stack: Option<&mut UndoStack>,
 ) -> Result<(), ApplyError> {
+    if state.pvp_combat.is_some() {
+        let eligible_ids = crate::pvp::pvp_select_enemy_eligible_ids(
+            state,
+            player_idx,
+            &template,
+            None,
+            unit_mana_cost,
+        );
+        match eligible_ids.len() {
+            0 => {}
+            1 => {
+                let uid_opt = Some(unit_instance_id.clone());
+                crate::pvp::apply_pvp_select_enemy_effects(
+                    state,
+                    player_idx,
+                    &uid_opt,
+                    None,
+                    unit_mana_cost,
+                    &eligible_ids[0],
+                    &template,
+                )?;
+            }
+            _ => {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::SelectCombatEnemy {
+                        unit_instance_id: Some(unit_instance_id.clone()),
+                        card_id: None,
+                        unit_mana_cost,
+                        eligible_enemy_ids: eligible_ids,
+                        template,
+                        continuation: Vec::new(),
+                    });
+            }
+        }
+        return Ok(());
+    }
+
     let combat = state
         .combat
         .as_ref()
@@ -605,6 +677,8 @@ fn apply_select_combat_enemy_activation(
             state.players[player_idx].pending.active =
                 Some(ActivePending::SelectCombatEnemy {
                     unit_instance_id: Some(unit_instance_id.clone()),
+                    card_id: None,
+                    unit_mana_cost,
                     eligible_enemy_ids: eligible_ids,
                     template,
                     continuation: Vec::new(),

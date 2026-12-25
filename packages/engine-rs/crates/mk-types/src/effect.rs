@@ -265,6 +265,9 @@ pub enum EffectType {
     DruidicStaffBasic,
     DruidicStaffPowered,
     ResolveDruidicStaffDiscard,
+
+    // === PvP Phase Skip ===
+    SkipBlockAndDamage,
 }
 
 // =============================================================================
@@ -289,6 +292,7 @@ pub enum EffectCondition {
     InInteraction,
     AtFortifiedSite,
     AtMagicalGlade,
+    InPvpCombat,
 }
 
 // =============================================================================
@@ -316,6 +320,7 @@ pub enum ScalingFactor {
     PerEmptyCommandToken,
     PerWoundTotal,
     PerEnemyBlocked,
+    PerOpponentAttackMana,
 }
 
 // =============================================================================
@@ -649,6 +654,9 @@ pub enum CardEffect {
         minimum_cost: u32,
     },
 
+    /// PvP phase-skip effect: cancel the current attack (skip Block and Damage phases).
+    SkipBlockAndDamage,
+
     /// Catch-all for effect types not yet fully modeled.
     /// Stores the effect type discriminant for routing.
     Other {
@@ -828,6 +836,9 @@ impl CardEffect {
                 } else {
                     Some(parts.join(", "))
                 }
+            }
+            CardEffect::SkipBlockAndDamage => {
+                Some("Cancel attack (skip Block and Damage)".to_string())
             }
             CardEffect::ManaBolt { base_value } => Some(format!("Mana Bolt (base {base_value})")),
             CardEffect::ManaClaim { with_curse } => Some(if *with_curse {

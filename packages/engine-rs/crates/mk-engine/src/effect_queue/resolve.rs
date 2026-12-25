@@ -108,7 +108,7 @@ pub(super) fn resolve_one(
             effect,
             duration,
             scope,
-        } => apply_modifier(state, player_idx, effect, duration, scope),
+        } => apply_modifier(state, player_idx, effect, duration, scope, source_card_id),
         CardEffect::GainBlockElement { amount, element } => {
             apply_gain_block(state, player_idx, *amount, *element, source_card_id)
         }
@@ -175,7 +175,19 @@ pub(super) fn resolve_one(
 
         // === Combat targeting ===
         CardEffect::SelectCombatEnemy { template } => {
-            resolve_select_combat_enemy(state, player_idx, template, undo)
+            resolve_select_combat_enemy(state, player_idx, template, source_card_id, undo)
+        }
+        CardEffect::SkipBlockAndDamage => {
+            let events = crate::pvp::cancel_current_pvp_attack(state);
+            if events.is_empty() {
+                ResolveResult::Skipped
+            } else {
+                state.event_buffer.extend(events);
+                if let Some(stack) = undo.as_mut() {
+                    stack.set_checkpoint();
+                }
+                ResolveResult::Applied
+            }
         }
 
         // === Healing spells ===

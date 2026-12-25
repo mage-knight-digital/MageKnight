@@ -3185,7 +3185,11 @@ fn extract_max_block(effect: &mk_types::effect::CardEffect) -> Option<u32> {
             (total > 0).then_some(total)
         }
         CardEffect::DiscardCost { then_effect, .. } => extract_max_block(then_effect),
-        CardEffect::Conditional { then_effect, .. } => extract_max_block(then_effect),
+        CardEffect::Conditional {
+            then_effect,
+            else_effect,
+            ..
+        } => extract_max_block(then_effect).max(else_effect.as_deref().and_then(extract_max_block)),
         CardEffect::Scaling { base_effect, .. } => extract_max_block(base_effect),
         _ => None,
     }

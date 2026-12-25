@@ -465,6 +465,13 @@ pub enum GameEvent {
         damage_spent: u32,
     },
 
+    /// A PvP attack was cancelled by a phase-skip effect (Block and Damage skipped).
+    PvpAttackCancelled {
+        attacker_id: PlayerId,
+        blocker_id: PlayerId,
+        phase: PvpCombatPhase,
+    },
+
     /// PvP combat has ended (by forced retreat or double-pass draw).
     PvpCombatEnded {
         aggressor_id: PlayerId,

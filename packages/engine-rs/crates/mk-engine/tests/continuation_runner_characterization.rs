@@ -307,6 +307,8 @@ fn select_combat_enemy_with_continuation_characterization() {
     };
     state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
         unit_instance_id: None,
+        card_id: None,
+        unit_mana_cost: None,
         eligible_enemy_ids: vec![ENEMY_0.to_string(), ENEMY_1.to_string()],
         template: SelectEnemyTemplate {
             armor_change: -1,
@@ -378,6 +380,8 @@ fn select_combat_enemy_draw_continuation_sets_undo_checkpoint() {
     );
     state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
         unit_instance_id: None,
+        card_id: None,
+        unit_mana_cost: None,
         eligible_enemy_ids: vec![ENEMY_0.to_string(), ENEMY_1.to_string()],
         template: SelectEnemyTemplate {
             armor_change: -1,
