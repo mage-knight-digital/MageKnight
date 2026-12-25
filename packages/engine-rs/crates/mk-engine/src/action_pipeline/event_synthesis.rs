@@ -59,6 +59,7 @@ pub(super) struct EventContext {
     pre_position: Option<HexCoord>,
     pre_fame: u32,
     pre_combat: bool,
+    pre_pvp_combat: bool,
     pre_level: u32,
     pre_wound_count: usize,
     pre_crystals: Vec<Crystals>,
@@ -80,6 +81,7 @@ impl EventContext {
         let pre_position = player.position;
         let pre_fame = player.fame;
         let pre_combat = state.combat.is_some();
+        let pre_pvp_combat = state.pvp_combat.is_some();
         let pre_level = player.level;
         let pre_wound_count = count_player_wounds(player);
         let pre_crystals: Vec<Crystals> = state.players.iter().map(|p| p.crystals).collect();
@@ -112,6 +114,7 @@ impl EventContext {
             pre_position,
             pre_fame,
             pre_combat,
+            pre_pvp_combat,
             pre_level,
             pre_wound_count,
             pre_crystals,
@@ -237,6 +240,18 @@ impl EventContext {
                     victory: Some(outcome.victory),
                     total_fame_gained: Some(outcome.fame_gained),
                     enemies_defeated: Some(outcome.enemies_defeated),
+                });
+            }
+        }
+
+        // Detect PvP combat start
+        if !self.pre_pvp_combat {
+            if let Some(ref pvp) = state.pvp_combat {
+                delta_events.push(GameEvent::PvpCombatStarted {
+                    aggressor_id: pvp.aggressor_id.clone(),
+                    defender_id: pvp.defender_id.clone(),
+                    hex: pvp.combat_hex_coord,
+                    is_at_fortified_site: pvp.is_at_fortified_site,
                 });
             }
         }
@@ -804,6 +819,8 @@ fn action_type_label(action: &LegalAction) -> String {
             "RespondToCooperativeProposal".to_string()
         }
         LegalAction::CancelCooperativeProposal => "CancelCooperativeProposal".to_string(),
+        LegalAction::InitiatePvp { .. } => "InitiatePvp".to_string(),
+        LegalAction::ChoosePvpAttendance { .. } => "ChoosePvpAttendance".to_string(),
     }
 }
 

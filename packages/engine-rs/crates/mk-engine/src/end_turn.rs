@@ -83,6 +83,8 @@ pub enum EndTurnError {
     InvalidPlayerIndex,
     /// Pursuit resolution failed before ending turn.
     PursuitFailed(String),
+    /// Player shares a non-exempt hex with an eligible PvP target and must move away or initiate PvP.
+    MustInitiatePvp,
 }
 
 // =============================================================================
@@ -110,6 +112,11 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                     )
                 {
                     return Err(EndTurnError::MinimumTurnRequirementNotMet);
+                }
+                // Mandatory PvP: if sharing a non-exempt hex with an eligible rival, the
+                // player must either move off the hex or initiate PvP before ending their turn.
+                if !crate::pvp::eligible_pvp_targets(state, player_idx).is_empty() {
+                    return Err(EndTurnError::MustInitiatePvp);
                 }
                 // Rulebook "End of the Turn" step 2 (Forced Withdrawal) runs before
                 // Pursuit / step 4 site benefits and before `expire_modifiers_turn_end`
@@ -366,7 +373,7 @@ fn return_box_artifact(state: &mut GameState, player_idx: usize) -> Option<Myste
     Some(box_state.used_as)
 }
 
-fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
+pub(crate) fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
     let Some(usage) = return_box_artifact(state, player_idx) else {
         return;
     };
@@ -513,8 +520,9 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
         return Err(EndTurnError::InvalidPlayerIndex);
     }
 
-    // Clear any unanswered cooperative assault proposal before forfeiting turn.
+    // Clear any unanswered cooperative assault proposal or lingering PvP state before forfeiting turn.
     state.pending_cooperative_assault = None;
+    state.pvp_combat = None;
 
     // Rulebook "End of the Turn" step 2 (Forced Withdrawal) still applies when a turn
     // ends via ForfeitTurn after moving onto an unsafe space earlier in the turn
@@ -890,7 +898,7 @@ fn process_time_bending_card_flow(state: &mut GameState, player_idx: usize) {
 // Player turn reset
 // =============================================================================
 
-fn reset_player_turn_mana(player: &mut PlayerState) {
+pub(crate) fn reset_player_turn_mana(player: &mut PlayerState) {
     player.pure_mana.clear();
     player.used_die_ids.clear();
     player.mana_draw_die_ids.clear();
@@ -979,6 +987,8 @@ fn reset_player_turn_inner(
     player
         .flags
         .remove(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+    player.flags.remove(PlayerFlags::SPARING_POWER_USED_THIS_TURN);
+    player.last_move_from = None;
 
     // Clear combat accumulator
     player.combat_accumulator = CombatAccumulator::default();
@@ -1039,7 +1049,7 @@ fn reset_player_turn_inner(
 /// Refresh or clear a deferred turn-start tactic pending (`Rethink`, `Preparation`,
 /// `ManaSteal`) against the player's live hand, deck, and Mana Source using the shared
 /// builder in `action_pipeline::tactics`.
-fn refresh_or_clear_turn_start_tactic_pending(state: &mut GameState, player_idx: usize) {
+pub(crate) fn refresh_or_clear_turn_start_tactic_pending(state: &mut GameState, player_idx: usize) {
     use mk_data::tactics::{TACTIC_MANA_STEAL, TACTIC_PREPARATION, TACTIC_RETHINK};
     use mk_types::pending::{SubsetSelectionKind, SubsetSelectionState};
 
@@ -1568,6 +1578,9 @@ fn advance_from_turn_slot(
         let next_player = &state.players[next_player_idx];
         if next_player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_SPARING_POWER)
             && !next_player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
+            && !next_player
+                .flags
+                .contains(PlayerFlags::SPARING_POWER_USED_THIS_TURN)
         {
             let player = &mut state.players[next_player_idx];
             player.flags.insert(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
@@ -1654,6 +1667,7 @@ fn finalize_game_end(state: &mut GameState) {
     state.game_ended = true;
     state.phase = GamePhase::End;
     state.final_turns_remaining = Some(0);
+    state.pvp_combat = None;
 
     // One to Return resolves victory strictly by closed-Portal occupancy (no Fame/tie ranking).
     if state.scenario_config.end_trigger == ScenarioEndTrigger::PortalReturn {
@@ -2089,6 +2103,7 @@ pub(crate) fn end_round_with_offer_choices(
     state.cooperative_assault = None;
     state.pending_volkare_attack = None;
     state.pending_cooperative_assault_end_turn = None;
+    state.pvp_combat = None;
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
 
     // 8. Set up tactics selection for new round
@@ -2207,6 +2222,8 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     player.flags.remove(PlayerFlags::TOOK_TURN_IN_ADVANCE);
     player.flags.remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     player.flags.remove(PlayerFlags::IS_TIME_BENT_TURN);
+    player.flags.remove(PlayerFlags::SPARING_POWER_USED_THIS_TURN);
+    player.last_move_from = None;
     player.tactic_state = TacticState::default();
     if player
         .pending
@@ -2471,9 +2488,13 @@ pub(crate) fn apply_turn_start_site_mana(state: &mut GameState, player_idx: usiz
 
 /// Plunder decision: if player starts turn at an unconquered, unburned Village.
 /// Only villages can be plundered (rulebook: "You can plunder a village").
-fn apply_plunder_decision(state: &mut GameState, player_idx: usize) {
-    // Don't set plunder if player already has a pending active
-    if state.players[player_idx].pending.has_active() {
+pub(crate) fn apply_plunder_decision(state: &mut GameState, player_idx: usize) {
+    // Don't set plunder if player already has a pending active or already plundered this turn.
+    if state.players[player_idx].pending.has_active()
+        || state.players[player_idx]
+            .flags
+            .contains(PlayerFlags::HAS_PLUNDERED_THIS_TURN)
+    {
         return;
     }
 

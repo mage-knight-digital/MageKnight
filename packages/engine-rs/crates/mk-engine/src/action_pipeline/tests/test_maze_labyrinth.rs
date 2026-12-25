@@ -262,7 +262,7 @@ fn labyrinth_partial_conquest_crystal_choice_overflow_aa_reward_and_failure_disc
     state.round_phase = RoundPhase::PlayerTurns;
     let coord = HexCoord::new(0, 0);
     place_player_on_site_for(&mut state, 0, coord, SiteType::Labyrinth);
-    place_player_on_site_for(&mut state, 1, coord, SiteType::Labyrinth);
+    place_player_on_site_for(&mut state, 1, HexCoord::new(1, 0), SiteType::Labyrinth);
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].crystals.red = crate::mana::MAX_CRYSTALS_PER_COLOR;
     state.offers.advanced_actions = vec![CardId::from(CARD_MARCH)];
@@ -377,6 +377,8 @@ fn labyrinth_partial_conquest_crystal_choice_overflow_aa_reward_and_failure_disc
     // Player 1 CAN enter, and even with 3 fresh Move points, Short is blocked so
     // Medium/Long are unaffordable — AbandonMazeEntry must still be legal.
     state.current_player_index = 1;
+    state.players[0].position = Some(HexCoord::new(1, 0));
+    state.players[1].position = Some(coord);
     state.players[1].hand = vec![CardId::from(CARD_MARCH)];
     state.players[1].maze_entry = Some(MazeEntryState {
         hex_coord: coord,

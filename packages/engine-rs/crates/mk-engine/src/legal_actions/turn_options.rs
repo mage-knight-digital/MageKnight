@@ -14,6 +14,8 @@ pub(super) fn enumerate_turn_options(
 ) {
     let player = &state.players[player_idx];
     let is_resting = player.flags.contains(PlayerFlags::IS_RESTING);
+    let sharing_non_exempt = crate::pvp::is_sharing_non_exempt_hex(state, player_idx);
+    let must_initiate_pvp = !crate::pvp::eligible_pvp_targets(state, player_idx).is_empty();
 
     // RotateMasterOfChaosFree — turn-start free clockwise advance when MoC was not used previous turn.
     if can_rotate_master_of_chaos_free(state, player_idx) {
@@ -65,6 +67,7 @@ pub(super) fn enumerate_turn_options(
     let rule_5a_exception = player.hand.is_empty() && !player.deck.is_empty();
     if !is_resting
         && !player.pending.has_active()
+        && !must_initiate_pvp
         && (rule_5a_exception
             || player
                 .flags
@@ -95,6 +98,7 @@ pub(super) fn enumerate_turn_options(
 
     // Category 10: DeclareRest.
     if !is_resting
+        && !sharing_non_exempt
         && state.combat.is_none()
         && !player.hand.is_empty()
         && !player.flags.contains(PlayerFlags::IS_INTERACTING)
@@ -189,7 +193,7 @@ fn can_activate_tactic(state: &GameState, player_idx: usize) -> bool {
     }
 }
 
-fn can_initiate_mana_search(state: &GameState, player_idx: usize) -> bool {
+pub(super) fn can_initiate_mana_search(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
 
     // Must have "mana_search" selected and not used this turn

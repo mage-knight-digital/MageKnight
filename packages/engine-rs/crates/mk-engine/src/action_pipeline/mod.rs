@@ -130,6 +130,7 @@ pub fn apply_legal_action(
     let undo_tx = policy.begin(state, undo_stack);
     let event_ctx = EventContext::capture(state, player_idx, action);
     let pre_in_combat = state.combat.is_some();
+    let pre_in_pvp = state.pvp_combat.is_some();
 
     let mut result = match dispatch_action(state, undo_stack, player_idx, action) {
         Ok(result) => result,
@@ -150,7 +151,14 @@ pub fn apply_legal_action(
         );
     }
 
+    if state.pvp_combat.as_ref().is_some_and(|p| {
+        p.phase == mk_types::enums::PvpCombatPhase::DefenderAttendance
+    }) {
+        crate::pvp::sync_defender_attendance_transitions(state);
+    }
+
     if !pre_in_combat
+        && !pre_in_pvp
         && state.cooperative_assault.is_none()
         && state.pending_cooperative_assault_end_turn.is_none()
         && action_leaves_turn_start(action)
@@ -304,7 +312,7 @@ fn dispatch_action(
         }
         LegalAction::ActivateTactic => tactics::apply_activate_tactic(state, player_idx),
         LegalAction::InitiateManaSearch => tactics::apply_initiate_mana_search(state, player_idx),
-        LegalAction::BeginInteraction => Ok(sites::apply_begin_interaction(state, player_idx)),
+        LegalAction::BeginInteraction => sites::apply_begin_interaction(state, player_idx),
         LegalAction::BeginPeacefulMomentHealing => {
             crate::effect_queue::enter_peaceful_moment_conversion_with_undo(
                 state,
@@ -388,6 +396,12 @@ fn dispatch_action(
             *remove_middle_aa,
             *remove_middle_spell,
         ),
+        LegalAction::InitiatePvp { target_player_id } => {
+            crate::pvp::apply_initiate_pvp(state, player_idx, target_player_id)
+        }
+        LegalAction::ChoosePvpAttendance { attendance } => {
+            crate::pvp::apply_choose_pvp_attendance(state, player_idx, *attendance)
+        }
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)
@@ -446,7 +460,7 @@ fn dispatch_action(
             choices::apply_resolve_banner_protection(state, player_idx, *remove_all)
         }
         LegalAction::EndTurn => turn_flow::apply_end_turn(state, player_idx),
-        LegalAction::DeclareRest => Ok(turn_flow::apply_declare_rest(state, player_idx)),
+        LegalAction::DeclareRest => turn_flow::apply_declare_rest(state, player_idx),
         LegalAction::CompleteRest { discard_hand_index } => {
             turn_flow::apply_complete_rest(state, player_idx, *discard_hand_index)
         }
@@ -775,7 +789,9 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::AddRampagingHex { .. }
         | LegalAction::ConfirmRampagingChallenge
         | LegalAction::ResolveControlOverOffers { .. }
-        | LegalAction::ResolveGladeWound { .. } => false,
+        | LegalAction::ResolveGladeWound { .. }
+        | LegalAction::ChoosePvpAttendance { .. } => false,
+        LegalAction::InitiatePvp { .. } => true,
     }
 }
 

@@ -72,6 +72,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         offers: to_client_offers(&state.offers),
         deck_counts: to_client_deck_counts(&state.decks),
         combat: state.combat.as_ref().map(|c| to_client_combat(c, state, &current_player_id)),
+        pvp_combat: state.pvp_combat.as_deref().map(to_client_pvp_combat),
 
         wound_pile_count: state.wound_pile_count,
         scenario_id: Some(state.scenario_id.clone()),
@@ -134,6 +135,19 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             })
             .collect(),
         pursuit_variant: state.scenario_config.pursuit_variant,
+    }
+}
+
+fn to_client_pvp_combat(pvp: &PvpCombatState) -> ClientPvpCombatState {
+    ClientPvpCombatState {
+        aggressor_id: pvp.aggressor_id.clone(),
+        defender_id: pvp.defender_id.clone(),
+        combat_hex_coord: pvp.combat_hex_coord,
+        is_at_fortified_site: pvp.is_at_fortified_site,
+        phase: pvp.phase,
+        sub_phase: pvp.sub_phase,
+        current_attacker_id: pvp.current_attacker_id.clone(),
+        defender_attendance: pvp.defender_attendance,
     }
 }
 

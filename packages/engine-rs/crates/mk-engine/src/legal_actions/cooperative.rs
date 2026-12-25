@@ -157,10 +157,7 @@ pub(super) fn enumerate_cooperative_actions(
     };
 
     // Can't propose from a space occupied by another player (FAQ S9)
-    let space_occupied = state.players.iter().enumerate().any(|(idx, other)| {
-        idx != player_idx && other.position == Some(player_pos)
-    });
-    if space_occupied {
+    if !crate::pvp::other_players_on_hex(state, player_idx, player_pos).is_empty() {
         return;
     }
 

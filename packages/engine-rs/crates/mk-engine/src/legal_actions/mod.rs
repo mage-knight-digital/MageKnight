@@ -135,6 +135,38 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
+    // Active PvP combat gates normal turn and out-of-turn actions.
+    if let Some(ref pvp) = state.pvp_combat {
+        if pvp.phase == PvpCombatPhase::DefenderAttendance && player_idx == pvp.defender_idx {
+            let defender = &state.players[player_idx];
+            if let Some(ref active) = defender.pending.active {
+                let empty_undo = UndoStack::new();
+                enumerate_pending(active, state, player_idx, &empty_undo, &mut actions);
+            } else {
+                returnable_skills::enumerate_returnable_skills(state, player_idx, &mut actions);
+                skills::enumerate_motivation_skills(state, player_idx, &mut actions);
+                if turn_options::can_initiate_mana_search(state, player_idx) {
+                    actions.push(LegalAction::InitiateManaSearch);
+                }
+            }
+            if pvp.defender_attendance.is_none() {
+                if crate::pvp::defender_can_fully_attend(defender) {
+                    actions.push(LegalAction::ChoosePvpAttendance {
+                        attendance: PvpDefenderAttendance::Full,
+                    });
+                }
+                actions.push(LegalAction::ChoosePvpAttendance {
+                    attendance: PvpDefenderAttendance::Partial,
+                });
+            }
+        }
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions,
+        };
+    }
+
     // Out-of-turn interactive skill returns: non-active players can return skills (outside AssignDamage).
     if !is_active_player(state, player_idx) {
         if state.round_phase == RoundPhase::PlayerTurns
@@ -337,6 +369,15 @@ pub fn enumerate_legal_actions_with_undo(
     enumerate_site_actions(state, player_idx, &mut actions);
     enumerate_incantation_action(state, player_idx, &mut actions);
     enumerate_unit_actions(state, player_idx, &mut actions);
+    let mut pvp_target_ids: Vec<mk_types::ids::PlayerId> =
+        crate::pvp::eligible_pvp_targets(state, player_idx)
+            .into_iter()
+            .map(|idx| state.players[idx].id.clone())
+            .collect();
+    pvp_target_ids.sort();
+    for target_player_id in pvp_target_ids {
+        actions.push(LegalAction::InitiatePvp { target_player_id });
+    }
     cooperative::enumerate_cooperative_actions(state, player_idx, &mut actions);
     enumerate_turn_options(state, player_idx, undo, &mut actions);
 
@@ -416,6 +457,11 @@ pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::
 
 /// Return the currently acting player ID for client/event turn attribution.
 pub fn active_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
+    if state.round_phase == RoundPhase::PlayerTurns {
+        if let Some(ref pvp) = state.pvp_combat {
+            return Some(crate::pvp::pvp_active_player_id(pvp));
+        }
+    }
     turn_owner_player_id(state)
 }
 
@@ -448,6 +494,11 @@ pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx
             .is_some_and(|c| c.phase == CombatPhase::AssignDamage)
     {
         return false;
+    }
+    if let Some(ref pvp) = state.pvp_combat {
+        return pvp.phase == PvpCombatPhase::DefenderAttendance
+            && player_idx == pvp.defender_idx
+            && state.players[player_idx].pending.active.is_none();
     }
     if !is_active_player(state, player_idx) {
         return true;

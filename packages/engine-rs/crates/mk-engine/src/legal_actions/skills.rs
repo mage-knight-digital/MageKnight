@@ -112,6 +112,15 @@ pub(super) fn enumerate_skills_matching(
     }
 }
 
+/// Enumerate available Motivation skill activations (usable before turn / in PvP Defender Attendance).
+pub(super) fn enumerate_motivation_skills(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    enumerate_skills_matching(state, player_idx, actions, mk_data::skills::is_motivation_skill);
+}
+
 /// Enumerate only card-drawing skills available to the player.
 /// Used when must_slow_recover is true — these are the only skills that
 /// can provide a playable card to satisfy the minimum turn requirement.

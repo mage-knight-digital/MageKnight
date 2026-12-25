@@ -1266,6 +1266,12 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
             format!("Discard faction token {} for {:?}", token_id.as_str(), bonus)
         }
+        LegalAction::InitiatePvp { target_player_id } => {
+            format!("Initiate PvP against {}", target_player_id.as_str())
+        }
+        LegalAction::ChoosePvpAttendance { attendance } => {
+            format!("Choose PvP attendance: {:?}", attendance)
+        }
     }
 }
 

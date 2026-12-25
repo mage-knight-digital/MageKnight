@@ -1091,7 +1091,18 @@ fn pursuit_variant_multiplayer_rampaging_semantics_dedup_rep_and_flip() {
         drac_coord,
         HexCoord::new(-1, 0),
     ] {
-        state.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, None));
+        // Place a Portal at (0, 0) matching real starting-tile setup so both heroes may share it.
+        let site = (c == HexCoord::new(0, 0)).then_some(Site {
+            site_type: SiteType::Portal,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        state.map.hexes.insert(c.key(), make_hex(c, Terrain::Plains, site));
     }
 
     let p0_orc_id = assign_rampaging_pursuer(

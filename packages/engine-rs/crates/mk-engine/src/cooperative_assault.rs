@@ -1309,6 +1309,7 @@ pub(crate) fn is_extra_turn_forbidden(state: &GameState, player_idx: usize) -> b
     if player
         .flags
         .intersects(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED | PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+        || crate::pvp::is_pvp_partial_defender(state, player_idx)
     {
         return true;
     }

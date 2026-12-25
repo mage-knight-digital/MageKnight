@@ -366,6 +366,7 @@ pub(super) fn apply_resolve_tactic_decision(
                 let card = player.deck.remove(0);
                 player.tactic_state.sparing_power_stored.push(card);
             }
+            player.flags.insert(PlayerFlags::SPARING_POWER_USED_THIS_TURN);
             player.pending.active = None;
             player.flags.remove(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
         }
@@ -380,7 +381,9 @@ pub(super) fn apply_resolve_tactic_decision(
                 });
             }
             player.hand.extend(stored);
-            player.flags.insert(PlayerFlags::TACTIC_FLIPPED);
+            player
+                .flags
+                .insert(PlayerFlags::TACTIC_FLIPPED | PlayerFlags::SPARING_POWER_USED_THIS_TURN);
             player.pending.active = None;
             player.flags.remove(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
         }

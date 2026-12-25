@@ -2718,6 +2718,7 @@ fn master_of_chaos_free_rotate_window_closes_mid_turn() {
     {
         let (mut state, mut undo) = make_turn_start();
         let pos = state.players[0].position.unwrap();
+        state.players[1].position = Some(HexCoord::new(1, 0));
         if let Some(hex) = state.map.hexes.get_mut(&pos.key()) {
             hex.site = Some(Site {
                 site_type: SiteType::Village,

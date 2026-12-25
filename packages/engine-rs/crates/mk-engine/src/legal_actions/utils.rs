@@ -22,6 +22,7 @@ pub(crate) fn must_forfeit_or_announce(state: &GameState, player: &PlayerState) 
         && player.deck.is_empty()
         && !player.flags.contains(PlayerFlags::IS_RESTING)
         && state.combat.is_none()
+        && state.pvp_combat.is_none()
         && state.pending_volkare_attack.is_none()
         && state.pending_cooperative_assault_end_turn.is_none()
 }

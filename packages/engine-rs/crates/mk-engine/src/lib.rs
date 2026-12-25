@@ -29,6 +29,7 @@ pub mod mana;
 pub mod modifiers;
 pub mod movement;
 pub mod pursuit;
+pub mod pvp;
 mod public_choice_event;
 pub mod scoring;
 mod select_enemy;
