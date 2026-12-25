@@ -560,6 +560,86 @@ export function narrateRustEvent(
       return msg(`PvP ${phaseLabel}: ${subLabel}${suffix}`, EVENT_CATEGORY.COMBAT, activeId);
     }
 
+    case "pvpDamageAssigned": {
+      const attackerId = field(event, "attacker_id", "attackerId") as string | undefined;
+      const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
+      const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
+      const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
+      const damage = (event["damage"] as number | undefined) ?? 0;
+      const targetUnitId = field(event, "target_unit_id", "targetUnitId") as string | undefined;
+      const fortitudeNegated = Boolean(field(event, "fortitude_negated", "fortitudeNegated"));
+      const knockedOut = Boolean(field(event, "knocked_out", "knockedOut"));
+      if (targetUnitId) {
+        const unitLabel = formatEntityName(targetUnitId);
+        const outcome = fortitudeNegated ? " (negated by Banner of Fortitude)" : " (wounded)";
+        return msg(
+          `${attackerName} assigns ${damage} damage to ${blockerName}'s ${unitLabel}${outcome}`,
+          EVENT_CATEGORY.COMBAT,
+          attackerId,
+        );
+      }
+      const koSuffix = knockedOut ? ` — ${blockerName} is knocked out!` : "";
+      return msg(
+        `${attackerName} assigns ${damage} damage to ${blockerName}${koSuffix}`,
+        EVENT_CATEGORY.COMBAT,
+        attackerId,
+      );
+    }
+
+    case "pvpArtifactStolen": {
+      const attackerId = field(event, "attacker_id", "attackerId") as string | undefined;
+      const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
+      const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
+      const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
+      const cardId = field(event, "card_id", "cardId") as string | undefined;
+      const cardLabel = cardId ? formatEntityName(cardId) : "an artifact";
+      return msg(
+        `${attackerName} steals ${cardLabel} from ${blockerName}`,
+        EVENT_CATEGORY.COMBAT,
+        attackerId,
+      );
+    }
+
+    case "pvpForcedRetreat": {
+      const attackerId = field(event, "attacker_id", "attackerId") as string | undefined;
+      const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
+      const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
+      const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
+      const dest = event["destination"] as { q?: number; r?: number } | undefined;
+      const where =
+        dest?.q != null && dest?.r != null ? ` to (${dest.q}, ${dest.r})` : "";
+      return msg(
+        `${attackerName} forces ${blockerName} to retreat${where}`,
+        EVENT_CATEGORY.COMBAT,
+        attackerId,
+      );
+    }
+
+    case "pvpCombatEnded": {
+      const outcome = event["outcome"] as string | undefined;
+      const victorId = field(event, "victor_id", "victorId") as string | undefined;
+      const loserId = field(event, "loser_id", "loserId") as string | undefined;
+      const fameGained = (field(event, "fame_gained", "fameGained") as number | undefined) ?? 0;
+      const withdrew = field(event, "aggressor_withdrew_to", "aggressorWithdrewTo") as
+        | { q?: number; r?: number }
+        | undefined;
+      if (outcome === "victory_by_retreat") {
+        const victorName = victorId ? heroName(players, victorId) : "Victor";
+        const loserName = loserId ? heroName(players, loserId) : "Opponent";
+        const fameSuffix = fameGained > 0 ? ` (+${fameGained} Fame)` : "";
+        return msg(
+          `PvP ended: ${victorName} drove back ${loserName}${fameSuffix}`,
+          EVENT_CATEGORY.COMBAT,
+          victorId,
+        );
+      }
+      const withdrawSuffix =
+        withdrew?.q != null && withdrew?.r != null
+          ? ` — aggressor withdrew to (${withdrew.q}, ${withdrew.r})`
+          : "";
+      return msg(`PvP ended in a draw${withdrawSuffix}`, EVENT_CATEGORY.COMBAT);
+    }
+
     case "combatEnded": {
       const totalFame = field(event, "total_fame_gained", "totalFameGained") as number | undefined;
       const defeated = field(event, "enemies_defeated", "enemiesDefeated") as number | undefined;

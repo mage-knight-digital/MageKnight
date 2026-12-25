@@ -33,14 +33,21 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v15: Druid Nights magical glade activation and incantation actions & sources (`#463`)
 /// - v16: Dungeon Lords secret site placement & underground travel actions, mode, and sources (`#464`)
 /// - v17: PvP initiation & Defender Attendance actions, mode, and sources (`#452`, `#453`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 17;
+/// - v18: PvP Melee artifact stealing & forced retreat actions and sources (`#457`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 18;
 
 pub(crate) const ACTION_CHOOSE_PVP_ATTENDANCE: &str = "CHOOSE_PVP_ATTENDANCE";
+pub(crate) const ACTION_FORCE_PVP_RETREAT: &str = "FORCE_PVP_RETREAT";
 pub(crate) const ACTION_INITIATE_PVP: &str = "INITIATE_PVP";
+pub(crate) const ACTION_STEAL_PVP_ARTIFACT: &str = "STEAL_PVP_ARTIFACT";
 pub(crate) const MODE_PVP_DEFENDER_ATTENDANCE: &str = "pvp_defender_attendance";
 pub(crate) const SOURCE_NORMAL_PVP_INITIATE: &str = "normal.pvp.initiate";
 pub(crate) const SOURCE_PVP_ATTENDANCE_FULL: &str = "pvp.attendance.full";
 pub(crate) const SOURCE_PVP_ATTENDANCE_PARTIAL: &str = "pvp.attendance.partial";
+pub(crate) const SOURCE_PVP_MELEE_FORCE_RETREAT: &str = "pvp.melee.force_retreat";
+pub(crate) const SOURCE_PVP_MELEE_STEAL_DISCARD: &str = "pvp.melee.steal_artifact.discard";
+pub(crate) const SOURCE_PVP_MELEE_STEAL_PLAY_AREA: &str = "pvp.melee.steal_artifact.play_area";
+pub(crate) const SOURCE_PVP_MELEE_STEAL_WOUNDED_UNIT: &str = "pvp.melee.steal_artifact.wounded_unit";
 
 pub(crate) const ACTION_ACTIVATE_MAGICAL_GLADE: &str = "ACTIVATE_MAGICAL_GLADE";
 pub(crate) const ACTION_ABANDON_MAZE_ENTRY: &str = "ABANDON_MAZE_ENTRY";
@@ -310,6 +317,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "ENTER_SITE", "EXPLORE",
     ACTION_ENTER_MAZE_PATH,
     ACTION_FLIP_SKILL_BACK,
+    ACTION_FORCE_PVP_RETREAT,
     "FORFEIT_TURN", "FORFEIT_UNIT_REWARD",
     ACTION_INITIATE_PVP,
     "INTERACT",
@@ -318,6 +326,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     ACTION_PERFORM_INCANTATION,
     "DECLINE_PLUNDER",
     "PLAY_CARD", "PLAY_CARD_SIDEWAYS", "PLUNDER_VILLAGE",
+    ACTION_STEAL_PVP_ARTIFACT,
     "PROPOSE_COOPERATIVE_ASSAULT", "RECRUIT_UNIT",
     "REROLL_SOURCE_DICE",
     "RESOLVE_ATTACK",
@@ -463,6 +472,10 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     SOURCE_NORMAL_PVP_INITIATE,
     SOURCE_PVP_ATTENDANCE_FULL,
     SOURCE_PVP_ATTENDANCE_PARTIAL,
+    SOURCE_PVP_MELEE_FORCE_RETREAT,
+    SOURCE_PVP_MELEE_STEAL_DISCARD,
+    SOURCE_PVP_MELEE_STEAL_PLAY_AREA,
+    SOURCE_PVP_MELEE_STEAL_WOUNDED_UNIT,
     "pending_choice.add_siege_to_attacks",
     "pending_choice.gain_coldfire_attack",
     "pending_choice.gain_coldfire_block",
@@ -504,15 +517,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v17() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 17);
+    fn golden_vocab_fingerprints_match_v18() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 18);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 92, 0x3d47_1fd4_97e9_af7f),
+            (ACTION_TYPE_VOCAB_NAME, 94, 0x3c8e_0901_0c45_66fc),
             (MODE_VOCAB_NAME, 32, 0x8521_bdb4_8bfa_038f),
-            (SOURCE_VOCAB_NAME, 153, 0xdb5a_cbc4_9245_7384),
+            (SOURCE_VOCAB_NAME, 157, 0x786a_ce3d_b5f0_0bb2),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -630,7 +643,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 17);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 18);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

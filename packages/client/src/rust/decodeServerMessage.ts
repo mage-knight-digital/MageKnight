@@ -11,11 +11,17 @@ import {
 } from "@mage-knight/shared";
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
+  ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT,
   ACTION_CHOOSE_PVP_ATTENDANCE,
+  ACTION_FORCE_PVP_RETREAT,
   ACTION_INITIATE_PVP,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  ACTION_STEAL_PVP_ARTIFACT,
+  PVP_ARTIFACT_LOCATION_DISCARD,
+  PVP_ARTIFACT_LOCATION_PLAY_AREA,
+  PVP_ARTIFACT_LOCATION_WOUNDED_UNIT,
   PVP_ATTENDANCE_FULL,
   PVP_ATTENDANCE_PARTIAL,
   VOLKARE_ATTACK_FLEE,
@@ -332,6 +338,27 @@ export function isActionToken(value: unknown): value is LegalAction {
   if (variant === ACTION_CHOOSE_PVP_ATTENDANCE) {
     const attendance = payload["attendance"];
     return attendance === PVP_ATTENDANCE_FULL || attendance === PVP_ATTENDANCE_PARTIAL;
+  }
+  if (variant === ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT) {
+    return isId(payload["unit_instance_id"]);
+  }
+  if (variant === ACTION_STEAL_PVP_ARTIFACT) {
+    const location = payload["location"];
+    const validLoc =
+      location === PVP_ARTIFACT_LOCATION_DISCARD ||
+      location === PVP_ARTIFACT_LOCATION_PLAY_AREA ||
+      location === PVP_ARTIFACT_LOCATION_WOUNDED_UNIT;
+    const unitInst = payload["unit_instance_id"];
+    return (
+      isId(payload["card_id"]) &&
+      validLoc &&
+      (location === PVP_ARTIFACT_LOCATION_WOUNDED_UNIT
+        ? isId(unitInst)
+        : unitInst === undefined || unitInst === null)
+    );
+  }
+  if (variant === ACTION_FORCE_PVP_RETREAT) {
+    return isHexCoord(payload["destination"]) && isCounter(payload["cost"]);
   }
   return true;
 }

@@ -308,6 +308,28 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
     ["sub_phase", "subPhase"],
     ["active_player_id", "activePlayerId"],
   ],
+  pvpDamageAssigned: [
+    ["attacker_id", "attackerId"],
+    ["blocker_id", "blockerId"],
+    ["target_unit_id", "targetUnitId"],
+  ],
+  pvpArtifactStolen: [
+    ["attacker_id", "attackerId"],
+    ["blocker_id", "blockerId"],
+    ["card_id", "cardId"],
+    ["location"],
+  ],
+  pvpForcedRetreat: [
+    ["attacker_id", "attackerId"],
+    ["blocker_id", "blockerId"],
+  ],
+  pvpCombatEnded: [
+    ["aggressor_id", "aggressorId"],
+    ["defender_id", "defenderId"],
+    ["outcome"],
+    ["victor_id", "victorId"],
+    ["loser_id", "loserId"],
+  ],
   combatPhaseChanged: [["phase"], ["summary"]],
   combatPhaseEnded: [["player_id", "playerId"], ["phase"], ["summary"]],
   blockDeclared: [["player_id", "playerId"], ["enemy_id", "enemyId"]],
