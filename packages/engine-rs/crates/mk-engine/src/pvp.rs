@@ -1012,6 +1012,7 @@ pub fn cancel_current_pvp_attack(state: &mut GameState) -> Vec<GameEvent> {
     pvp.sub_phase = PvpSubPhase::Attack;
     pvp.current_attacker_id = Some(blocker_id.clone());
 
+    remove_untriggered_burning_shields(state, &blocker_id);
     clear_pvp_participant_accumulators(state, aggressor_idx, defender_idx);
     if phase == PvpCombatPhase::Melee {
         grant_pending_melee_attack_bonuses(state, blocker_idx);
@@ -1930,7 +1931,13 @@ pub(crate) fn apply_pvp_select_enemy_effects(
     if template.damage_redirect_from_unit && sub_phase == PvpSubPhase::Block {
         if let Some(uid) = unit_instance_id {
             if let Some(pending) = state.pvp_combat.as_deref_mut().and_then(|p| p.pending_attack.as_mut()) {
-                pending.taunt_redirect_unit_id = Some(uid.clone());
+                let is_contributor = pending
+                    .contributions
+                    .iter()
+                    .any(|c| c.unit_instance_id == target_uid && !c.prevented);
+                if is_contributor {
+                    pending.taunt_redirect_unit_id = Some(uid.clone());
+                }
             }
         }
     }
@@ -2023,12 +2030,14 @@ pub(crate) fn apply_pvp_select_enemy_effects(
 }
 
 /// Apply `Burning Shield` (Destroy) or `Shield Bash` (Armor reduction) to a chosen unit
-/// in PvP, chaining any deferred `Shield Bash` choice against remaining unwounded units.
+/// in PvP, continuing any remaining `Burning Shield` destroys before chaining any deferred
+/// `Shield Bash` choice against remaining unwounded units.
 pub(crate) fn resolve_pvp_block_effect_target(
     state: &mut GameState,
     player_idx: usize,
     kind: PvpBlockEffectTargetKind,
     eligible_unit_ids: &[UnitInstanceId],
+    remaining_burning_destroys: u32,
     follow_up_shield_bash: Option<(u32, Vec<UnitInstanceId>)>,
     choice_index: usize,
 ) -> Result<(), String> {
@@ -2045,6 +2054,49 @@ pub(crate) fn resolve_pvp_block_effect_target(
     match kind {
         PvpBlockEffectTargetKind::BurningShieldWound => {
             pvp_wound_opponent_unit(state, opp_idx, target_uid);
+            let mut remaining = remaining_burning_destroys;
+            while remaining > 0 {
+                let remaining_units: Vec<UnitInstanceId> = eligible_unit_ids
+                    .iter()
+                    .filter(|uid| {
+                        state.players[opp_idx]
+                            .units
+                            .iter()
+                            .position(|u| u.instance_id == **uid && !u.wounded)
+                            .is_some_and(|idx| {
+                                !combat_resolution::pvp_effective_unit_resistances(
+                                    state, opp_idx, idx,
+                                )
+                                .contains(&ResistanceElement::Fire)
+                            })
+                    })
+                    .cloned()
+                    .collect();
+                if remaining_units.is_empty() {
+                    break;
+                } else if remaining_units.len() == 1 {
+                    pvp_wound_opponent_unit(state, opp_idx, &remaining_units[0]);
+                    remaining -= 1;
+                } else {
+                    let options = vec![CardEffect::Noop; remaining_units.len()];
+                    state.players[player_idx].pending.active =
+                        Some(ActivePending::Choice(PendingChoice {
+                            card_id: Some(CardId::from(CARD_BURNING_SHIELD)),
+                            skill_id: None,
+                            unit_instance_id: None,
+                            options,
+                            continuation: Vec::new(),
+                            movement_bonus_applied: false,
+                            resolution: ChoiceResolution::PvpBlockEffectTarget {
+                                kind: PvpBlockEffectTargetKind::BurningShieldWound,
+                                eligible_unit_ids: remaining_units,
+                                remaining_burning_destroys: remaining - 1,
+                                follow_up_shield_bash,
+                            },
+                        }));
+                    return Ok(());
+                }
+            }
         }
         PvpBlockEffectTargetKind::ShieldBashArmor { excess } => {
             push_pvp_shield_bash_armor(state, player_idx, target_uid, excess);
@@ -2123,6 +2175,7 @@ fn apply_or_prompt_pvp_shield_bash(
                 resolution: ChoiceResolution::PvpBlockEffectTarget {
                     kind: PvpBlockEffectTargetKind::ShieldBashArmor { excess },
                     eligible_unit_ids: eligible,
+                    remaining_burning_destroys: 0,
                     follow_up_shield_bash: None,
                 },
             }));
@@ -2188,7 +2241,7 @@ fn resolve_pvp_block_specials(
     }
     state.active_modifiers = remaining_mods;
 
-    let mut prompt_burning_targets: Option<Vec<UnitInstanceId>> = None;
+    let mut burning_destroy_count: u32 = 0;
     for (mode, attack_value) in burning_shields {
         match mode {
             BurningShieldMode::Attack => {
@@ -2209,30 +2262,39 @@ fn resolve_pvp_block_specials(
                 }
             }
             BurningShieldMode::Destroy => {
-                let eligible: Vec<UnitInstanceId> = unprevented_ids
-                    .iter()
-                    .filter(|uid| {
-                        state.players[attacker_idx]
-                            .units
-                            .iter()
-                            .position(|u| u.instance_id == **uid && !u.wounded)
-                            .is_some_and(|idx| {
-                                !combat_resolution::pvp_effective_unit_resistances(
-                                    state,
-                                    attacker_idx,
-                                    idx,
-                                )
-                                .contains(&ResistanceElement::Fire)
-                            })
-                    })
-                    .cloned()
-                    .collect();
-                if eligible.len() == 1 {
-                    pvp_wound_opponent_unit(state, attacker_idx, &eligible[0]);
-                } else if eligible.len() > 1 {
-                    prompt_burning_targets = Some(eligible);
-                }
+                burning_destroy_count = burning_destroy_count.saturating_add(1);
             }
+        }
+    }
+
+    let mut prompt_burning: Option<(Vec<UnitInstanceId>, u32)> = None;
+    while burning_destroy_count > 0 {
+        let eligible: Vec<UnitInstanceId> = unprevented_ids
+            .iter()
+            .filter(|uid| {
+                state.players[attacker_idx]
+                    .units
+                    .iter()
+                    .position(|u| u.instance_id == **uid && !u.wounded)
+                    .is_some_and(|idx| {
+                        !combat_resolution::pvp_effective_unit_resistances(
+                            state,
+                            attacker_idx,
+                            idx,
+                        )
+                        .contains(&ResistanceElement::Fire)
+                    })
+            })
+            .cloned()
+            .collect();
+        if eligible.is_empty() {
+            break;
+        } else if eligible.len() == 1 {
+            pvp_wound_opponent_unit(state, attacker_idx, &eligible[0]);
+            burning_destroy_count -= 1;
+        } else {
+            prompt_burning = Some((eligible, burning_destroy_count - 1));
+            break;
         }
     }
 
@@ -2265,7 +2327,7 @@ fn resolve_pvp_block_specials(
         Vec::new()
     };
 
-    if let Some(burning_eligible) = prompt_burning_targets {
+    if let Some((burning_eligible, remaining_burning_destroys)) = prompt_burning {
         let follow_up_shield_bash = (!shield_bash_eligible.is_empty())
             .then_some((excess, shield_bash_eligible));
         let options = vec![CardEffect::Noop; burning_eligible.len()];
@@ -2280,6 +2342,7 @@ fn resolve_pvp_block_specials(
                 resolution: ChoiceResolution::PvpBlockEffectTarget {
                     kind: PvpBlockEffectTargetKind::BurningShieldWound,
                     eligible_unit_ids: burning_eligible,
+                    remaining_burning_destroys,
                     follow_up_shield_bash,
                 },
             }));
@@ -2300,7 +2363,7 @@ fn remove_untriggered_burning_shields(state: &mut GameState, blocker_id: &Player
     });
 }
 
-/// Apply `HeroDamageReduction` (if any matches `attack_elements`) when entering `AssignDamage`.
+/// Apply matching `HeroDamageReduction` modifiers when entering `AssignDamage`.
 /// Returns `true` if `remaining_damage` dropped to `0` and `AssignDamage` should be skipped.
 fn apply_pvp_hero_damage_reduction(
     state: &mut GameState,
@@ -2315,18 +2378,21 @@ fn apply_pvp_hero_damage_reduction(
             || (attack_elements.ice > 0 && elements.contains(&Element::Ice))
             || (attack_elements.cold_fire > 0 && elements.contains(&Element::ColdFire))
     };
-    let found = state.active_modifiers.iter().enumerate().find_map(|(idx, m)| {
-        if !modifiers::modifier_applies_to_player(m, &blocker_id) {
-            return None;
-        }
-        if let ModifierEffect::HeroDamageReduction { amount, elements } = &m.effect {
-            if matches_any(elements) {
-                return Some((idx, (*amount).max(0) as u32));
+    while *remaining_damage > 0 {
+        let found = state.active_modifiers.iter().enumerate().find_map(|(idx, m)| {
+            if !modifiers::modifier_applies_to_player(m, &blocker_id) {
+                return None;
             }
-        }
-        None
-    });
-    if let Some((idx, reduction)) = found {
+            if let ModifierEffect::HeroDamageReduction { amount, elements } = &m.effect {
+                if matches_any(elements) {
+                    return Some((idx, (*amount).max(0) as u32));
+                }
+            }
+            None
+        });
+        let Some((idx, reduction)) = found else {
+            break;
+        };
         state.active_modifiers.remove(idx);
         *remaining_damage = remaining_damage.saturating_sub(reduction);
     }

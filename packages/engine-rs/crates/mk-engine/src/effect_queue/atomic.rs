@@ -531,7 +531,7 @@ pub(super) fn apply_modifier(
     let source_card_id = if state.pvp_combat.is_some() {
         source_card_id.cloned().or_else(play_area_top)
     } else {
-        play_area_top().or_else(|| source_card_id.cloned())
+        play_area_top()
     }
     .unwrap_or_else(|| CardId::from(super::UNKNOWN_SOURCE_CARD_ID));
     let mut effect = effect.clone();

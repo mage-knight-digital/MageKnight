@@ -610,6 +610,8 @@ pub enum ChoiceResolution {
     PvpBlockEffectTarget {
         kind: PvpBlockEffectTargetKind,
         eligible_unit_ids: Vec<UnitInstanceId>,
+        #[serde(default)]
+        remaining_burning_destroys: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         follow_up_shield_bash: Option<(u32, Vec<UnitInstanceId>)>,
     },

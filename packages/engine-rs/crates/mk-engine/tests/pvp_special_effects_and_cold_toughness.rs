@@ -742,6 +742,7 @@ fn partial_block_suppresses_block_specials_and_full_block_chains_burning_shield_
             ChoiceResolution::PvpBlockEffectTarget {
                 kind,
                 eligible_unit_ids,
+                remaining_burning_destroys: 0,
                 follow_up_shield_bash,
             } => {
                 assert_eq!(*kind, PvpBlockEffectTargetKind::BurningShieldWound);
@@ -1151,29 +1152,44 @@ fn cold_toughness_scales_with_opponent_attack_mana_and_isolates_blocker_mana() {
     s2.players[1].hand.push(CardId::from(CARD_TOVAK_COLD_TOUGHNESS));
     give_mana(&mut s2, 1, ManaColor::Green);
     play_card_powered(&mut s2, &mut u2, 1, CARD_CONCENTRATION);
-    if s2.players[1].pending.has_active() {
-        apply(&mut s2, &mut u2, 1, LegalAction::ResolveChoice { choice_index: 0 });
+    if let Some(ActivePending::Choice(choice)) = &s2.players[1].pending.active {
+        let ct_choice_idx = match &choice.resolution {
+            ChoiceResolution::BoostTarget { eligible_hand_indices } => eligible_hand_indices
+                .iter()
+                .position(|&hi| s2.players[1].hand[hi].as_str() == CARD_TOVAK_COLD_TOUGHNESS)
+                .expect("Cold Toughness must be eligible for Concentration boost"),
+            other => panic!("expected BoostTarget choice, got {other:?}"),
+        };
+        apply(&mut s2, &mut u2, 1, LegalAction::ResolveChoice { choice_index: ct_choice_idx });
     }
     let ct_idx = s2.players[1]
         .hand
         .iter()
-        .position(|c| c.as_str() == CARD_TOVAK_COLD_TOUGHNESS)
-        .expect("Cold Toughness still in hand");
-    give_mana(&mut s2, 1, ManaColor::Blue);
-    apply(
-        &mut s2,
-        &mut u2,
-        1,
-        LegalAction::PlayCardPowered {
-            hand_index: ct_idx,
-            card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
-            mana_color: None,
-        },
+        .position(|c| c.as_str() == CARD_TOVAK_COLD_TOUGHNESS);
+    // BoostTarget plays the selected card directly to play_area or boosts it on play;
+    // handle both depending on whether Concentration consumed Cold Toughness directly.
+    if let Some(ct_idx) = ct_idx {
+        give_mana(&mut s2, 1, ManaColor::Blue);
+        apply(
+            &mut s2,
+            &mut u2,
+            1,
+            LegalAction::PlayCardPowered {
+                hand_index: ct_idx,
+                card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
+                mana_color: None,
+            },
+        );
+    }
+    assert_eq!(
+        s2.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().mana_spent,
+        8,
+        "Blocker's Concentration and Cold Toughness mana must never modify pending_attack.mana_spent"
     );
-    assert!(
-        s2.players[1].combat_accumulator.block_elements.ice >= 5 + 8,
-        "Expected Cold Toughness Ice Block >= 13 (blocker mana excluded), got {}",
-        s2.players[1].combat_accumulator.block_elements.ice
+    assert_eq!(
+        s2.players[1].combat_accumulator.block_elements.ice,
+        5 + 8 + 2,
+        "Cold Toughness powered (5 base + 8 opponent attack mana + 2 Concentration boost = 15)"
     );
 
     // Pre-combat / DefenderAttendance mana does not leak into current_attack_mana_spent,
@@ -1257,4 +1273,176 @@ fn cold_toughness_scales_with_opponent_attack_mana_and_isolates_blocker_mana() {
     assert_eq!(solo.players[0].combat_accumulator.block_elements.physical, 5);
     assert_eq!(solo.players[0].combat_accumulator.block_elements.ice, 3);
     let _ = (CombatType::Melee, Element::Physical);
+}
+
+#[test]
+fn multiple_burning_shield_destroys_prompt_sequentially_before_shield_bash() {
+    let (mut state, mut undo) = setup_pvp(60, (Hero::Tovak, Hero::Arythea), PvpDefenderAttendance::Full, false);
+    state.time_of_day = TimeOfDay::Night;
+    pass_to_melee(&mut state, &mut undo);
+    give_unit(&mut state, 0, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+    give_unit(&mut state, 0, U_B, UNIT_PEASANTS, UnitState::Ready, false);
+    give_unit(&mut state, 0, U_C, UNIT_PEASANTS, UnitState::Ready, false);
+    apply(&mut state, &mut undo, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 }); // 2P
+    apply(&mut state, &mut undo, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_B), ability_index: 0 }); // 2P
+    apply(&mut state, &mut undo, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_C), ability_index: 0 }); // 2P
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveAttack); // 6P
+
+    // Play two powered Burning Shields (4+4=8 Fire block, 2 Destroy triggers) + powered Shield Bash (+5P, excess 7).
+    give_mana(&mut state, 1, ManaColor::Red);
+    give_mana(&mut state, 1, ManaColor::Black);
+    play_card_powered(&mut state, &mut undo, 1, CARD_BURNING_SHIELD);
+    give_mana(&mut state, 1, ManaColor::Red);
+    give_mana(&mut state, 1, ManaColor::Black);
+    play_card_powered(&mut state, &mut undo, 1, CARD_BURNING_SHIELD);
+    give_mana(&mut state, 1, ManaColor::Blue);
+    play_card_powered(&mut state, &mut undo, 1, CARD_SHIELD_BASH);
+    apply(&mut state, &mut undo, 1, LegalAction::EndCombatPhase);
+
+    // First prompt: 3 eligible, 1 remaining destroy after this pick.
+    match &state.players[1].pending.active {
+        Some(ActivePending::Choice(c)) => match &c.resolution {
+            ChoiceResolution::PvpBlockEffectTarget {
+                kind,
+                eligible_unit_ids,
+                remaining_burning_destroys,
+                follow_up_shield_bash,
+            } => {
+                assert_eq!(*kind, PvpBlockEffectTargetKind::BurningShieldWound);
+                assert_eq!(eligible_unit_ids.len(), 3);
+                assert_eq!(*remaining_burning_destroys, 1);
+                assert!(follow_up_shield_bash.is_some());
+            }
+            other => panic!("expected PvpBlockEffectTarget, got {other:?}"),
+        },
+        other => panic!("expected first BurningShieldWound prompt, got {other:?}"),
+    }
+    apply(&mut state, &mut undo, 1, LegalAction::ResolveChoice { choice_index: 0 }); // wounds U_A
+    assert!(state.players[0].units[0].wounded);
+
+    // Second prompt: 2 eligible (U_B, U_C), 0 remaining destroys after this pick.
+    match &state.players[1].pending.active {
+        Some(ActivePending::Choice(c)) => match &c.resolution {
+            ChoiceResolution::PvpBlockEffectTarget {
+                kind,
+                eligible_unit_ids,
+                remaining_burning_destroys,
+                follow_up_shield_bash,
+            } => {
+                assert_eq!(*kind, PvpBlockEffectTargetKind::BurningShieldWound);
+                assert_eq!(eligible_unit_ids.len(), 2);
+                assert_eq!(*remaining_burning_destroys, 0);
+                assert!(follow_up_shield_bash.is_some());
+            }
+            other => panic!("expected second PvpBlockEffectTarget, got {other:?}"),
+        },
+        other => panic!("expected second BurningShieldWound prompt, got {other:?}"),
+    }
+    apply(&mut state, &mut undo, 1, LegalAction::ResolveChoice { choice_index: 0 }); // wounds U_B
+    assert!(state.players[0].units[1].wounded);
+    assert!(!state.players[0].units[2].wounded);
+    // Shield Bash auto-applies to remaining unwounded U_C (armor 3 -> min 1).
+    assert_eq!(pvp_effective_unit_armor(&state, 0, 2), Some(1));
+}
+
+#[test]
+fn skip_block_clears_burning_shield_and_taunt_ignores_benched_unit() {
+    // 1. SkipBlockAndDamage clears untriggered BurningShieldActive so it cannot leak.
+    let (mut state, mut undo) = setup_pvp(61, (Hero::Tovak, Hero::Arythea), PvpDefenderAttendance::Full, false);
+    state.time_of_day = TimeOfDay::Night;
+    pass_to_melee(&mut state, &mut undo);
+    give_unit(&mut state, 0, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+    apply(&mut state, &mut undo, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveAttack);
+    give_mana(&mut state, 1, ManaColor::Red);
+    give_mana(&mut state, 1, ManaColor::Black);
+    play_card_powered(&mut state, &mut undo, 1, CARD_BURNING_SHIELD);
+    apply_effect_with_source(&mut state, 1, &CardEffect::SkipBlockAndDamage, None, Some(&mut undo));
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(m.effect, ModifierEffect::BurningShieldActive { .. })),
+        "SkipBlockAndDamage must clear untriggered BurningShieldActive modifiers"
+    );
+
+    // 2. Shocktroops Taunt targeting a benched (non-contributing) unit must NOT redirect pending attack.
+    let (mut s2, mut u2) = setup_pvp(62, (Hero::Tovak, Hero::Arythea), PvpDefenderAttendance::Full, false);
+    pass_to_melee(&mut s2, &mut u2);
+    give_unit(&mut s2, 0, U_A, UNIT_AMOTEP_FREEZERS, UnitState::Ready, false); // contributes 5P
+    give_unit(&mut s2, 0, U_B, UNIT_PEASANTS, UnitState::Ready, false); // benched (does NOT attack)
+    give_unit(&mut s2, 1, U_C, UNIT_SHOCKTROOPS, UnitState::Ready, false);
+    apply(&mut s2, &mut u2, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut s2, &mut u2, 0, LegalAction::ResolveAttack);
+    apply(&mut s2, &mut u2, 1, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_C), ability_index: 2 }); // Taunt
+    apply(&mut s2, &mut u2, 1, LegalAction::ResolveChoice { choice_index: 1 }); // U_B (benched)
+    assert!(
+        s2.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().taunt_redirect_unit_id.is_none(),
+        "Taunt on non-contributing unit must NOT set taunt_redirect_unit_id"
+    );
+}
+
+#[test]
+fn know_your_prey_convert_preserves_banner_of_fear_deduction() {
+    let (mut state, mut undo) = setup_pvp(63, (Hero::Tovak, Hero::Wolfhawk), PvpDefenderAttendance::Full, false);
+    pass_to_melee(&mut state, &mut undo);
+    give_unit(&mut state, 0, U_A, UNIT_FIRE_MAGES, UnitState::Ready, false); // Ranged 3F
+    give_unit(&mut state, 0, U_B, UNIT_ICE_MAGES, UnitState::Ready, false); // Attack 4I
+    give_unit(&mut state, 1, U_C, UNIT_PEASANTS, UnitState::Ready, false);
+    state.players[1].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: UnitInstanceId::from(U_C),
+        is_used_this_round: false,
+    });
+    apply(&mut state, &mut undo, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 }); // +3F
+    apply(&mut state, &mut undo, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_B), ability_index: 0 }); // +4I
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveAttack); // 3F + 4I
+
+    // Know Your Prey converts Fire -> Physical on the pending attack.
+    state.players[1].skills.push(SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY));
+    apply(&mut state, &mut undo, 1, LegalAction::UseSkill { skill_id: SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY) });
+    let attack_choice_idx = match &state.players[1].pending.active {
+        Some(ActivePending::Choice(c)) => match &c.resolution {
+            ChoiceResolution::KnowYourPreyTarget { eligible_enemy_ids } => eligible_enemy_ids
+                .iter()
+                .position(|id| id == P0)
+                .expect("attack target must be present"),
+            other => panic!("expected KnowYourPreyTarget, got {other:?}"),
+        },
+        other => panic!("expected Choice pending, got {other:?}"),
+    };
+    apply(&mut state, &mut undo, 1, LegalAction::ResolveChoice { choice_index: attack_choice_idx });
+    let convert_idx = match &state.players[1].pending.active {
+        Some(ActivePending::Choice(c)) => match &c.resolution {
+            ChoiceResolution::KnowYourPreyOption { options, .. } => options
+                .iter()
+                .position(|o| {
+                    matches!(
+                        o,
+                        mk_types::pending::KnowYourPreyApplyOption::ConvertElement {
+                            from: Element::Fire,
+                            to: Element::Physical,
+                            ..
+                        }
+                    )
+                })
+                .expect("Fire -> Physical conversion must be offered"),
+            other => panic!("expected KnowYourPreyOption, got {other:?}"),
+        },
+        other => panic!("expected Choice pending, got {other:?}"),
+    };
+    apply(&mut state, &mut undo, 1, LegalAction::ResolveChoice { choice_index: convert_idx });
+    // Now pending is 3P + 4I. Banner of Fear cancels Fire Mages -> must leave strictly 4I (0P)!
+    apply(
+        &mut state,
+        &mut undo,
+        1,
+        LegalAction::UseBannerFear {
+            unit_instance_id: UnitInstanceId::from(U_C),
+            enemy_instance_id: CombatInstanceId::from(U_A),
+            attack_index: 0,
+        },
+    );
+    let pending = state.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap();
+    assert_eq!(pending.elements.physical, 0, "Converted Physical contribution must be fully deducted");
+    assert_eq!(pending.elements.fire, 0);
+    assert_eq!(pending.elements.ice, 4, "Ice Mages contribution must remain intact");
+    assert_eq!(pending.total_attack, 4);
 }
