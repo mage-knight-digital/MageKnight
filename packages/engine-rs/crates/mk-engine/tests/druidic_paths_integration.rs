@@ -906,6 +906,16 @@ fn real_end_turn_expires_modifiers_in_two_player_multiplayer() {
             (plains, Terrain::Plains),
         ],
     );
+    state.map.hexes.get_mut(&origin.key()).unwrap().site = Some(mk_types::state::Site {
+        site_type: mk_types::enums::SiteType::Portal,
+        owner: None,
+        is_conquered: false,
+        is_burned: false,
+        is_secret: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
     state.players[0].position = Some(origin);
     state.players[1].position = Some(origin);
     state.players[0].hand = vec![
