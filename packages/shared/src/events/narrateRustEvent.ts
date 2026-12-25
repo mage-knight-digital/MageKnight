@@ -627,6 +627,24 @@ export function narrateRustEvent(
       );
     }
 
+    case "pvpAttackCancelled": {
+      const attackerId = field(event, "attacker_id", "attackerId") as string | undefined;
+      const blockerId = field(event, "blocker_id", "blockerId") as string | undefined;
+      const attackerName = attackerId ? heroName(players, attackerId) : "Attacker";
+      const blockerName = blockerId ? heroName(players, blockerId) : "Defender";
+      const phase =
+        event["phase"] === "ranged_siege"
+          ? "Ranged/Siege"
+          : event["phase"] === "melee"
+            ? "Melee"
+            : "PvP";
+      return msg(
+        `${blockerName} cancels ${attackerName}'s ${phase} attack`,
+        EVENT_CATEGORY.COMBAT,
+        blockerId,
+      );
+    }
+
     case "pvpCombatEnded": {
       const outcome = event["outcome"] as string | undefined;
       const victorId = field(event, "victor_id", "victorId") as string | undefined;

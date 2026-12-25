@@ -1468,6 +1468,8 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
     // SelectCombatEnemy
     state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
         unit_instance_id: None,
+        card_id: None,
+        unit_mana_cost: None,
         eligible_enemy_ids: vec![ENEMY_INST_0.to_string()],
         template: SelectEnemyTemplate::new(),
         continuation: Vec::new(),

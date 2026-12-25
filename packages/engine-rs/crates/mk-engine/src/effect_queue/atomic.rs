@@ -521,15 +521,19 @@ pub(super) fn apply_modifier(
     effect: &ModifierEffect,
     duration: &ModifierDuration,
     scope: &ModifierScope,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     let player_id = state.players[player_idx].id.clone();
-    // Determine the source card from the last card played (top of play area),
-    // falling back to a generic source.
-    let source_card_id = state.players[player_idx]
-        .play_area
-        .last()
-        .cloned()
-        .unwrap_or_else(|| CardId::from(super::UNKNOWN_SOURCE_CARD_ID));
+    // In PvP combat, prefer explicit `source_card_id` so Red/Blue color restrictions stay
+    // faithful under Tome of All Spells / Magic Talent / Maximal Effect / Blood of Ancients.
+    // Outside PvP, preserve the legacy `play_area.last()` attribution expected by PvE baselines.
+    let play_area_top = || state.players[player_idx].play_area.last().cloned();
+    let source_card_id = if state.pvp_combat.is_some() {
+        source_card_id.cloned().or_else(play_area_top)
+    } else {
+        play_area_top()
+    }
+    .unwrap_or_else(|| CardId::from(super::UNKNOWN_SOURCE_CARD_ID));
     let mut effect = effect.clone();
     if matches!(scope, ModifierScope::SelfScope | ModifierScope::AllPlayers) {
         if let ModifierEffect::BannerGloryFameTracking {

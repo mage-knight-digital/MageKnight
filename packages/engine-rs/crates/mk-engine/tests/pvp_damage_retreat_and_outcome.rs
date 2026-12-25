@@ -179,6 +179,10 @@ fn enter_assign_damage(
         block_applied: 0,
         is_melee: phase == PvpCombatPhase::Melee,
         attacking_unit_ids: Vec::new(),
+        contributions: Vec::new(),
+        hero_contributed: false,
+        taunt_redirect_unit_id: None,
+        mana_spent: 0,
     });
 }
 

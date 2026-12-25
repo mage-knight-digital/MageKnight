@@ -565,6 +565,7 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::PvpDamageAssigned { .. } => "pvpDamageAssigned",
         GameEvent::PvpArtifactStolen { .. } => "pvpArtifactStolen",
         GameEvent::PvpForcedRetreat { .. } => "pvpForcedRetreat",
+        GameEvent::PvpAttackCancelled { .. } => "pvpAttackCancelled",
         GameEvent::PvpCombatEnded { .. } => "pvpCombatEnded",
         GameEvent::GameEnded { .. } => "gameEnded",
     }
@@ -945,6 +946,11 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             destination: to,
             damage_spent: 2,
         },
+        GameEvent::PvpAttackCancelled {
+            attacker_id: player_id.clone(),
+            blocker_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            phase: mk_types::enums::PvpCombatPhase::Melee,
+        },
         GameEvent::PvpCombatEnded {
             aggressor_id: player_id.clone(),
             defender_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
@@ -970,7 +976,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 55);
+    assert_eq!(unique_tags.len(), 56);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();

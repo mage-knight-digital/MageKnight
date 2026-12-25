@@ -1764,6 +1764,8 @@ fn select_combat_enemy_invalid_index_preserves_pending_continuation_and_undo() {
     template.skip_attack = true;
     state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
         unit_instance_id: Some(UnitInstanceId::from(UNIT_INST)),
+        card_id: None,
+        unit_mana_cost: None,
         eligible_enemy_ids: vec![ENEMY_INST_0.to_string(), ENEMY_INST_1.to_string()],
         template,
         continuation: vec![mk_types::pending::ContinuationEntry {

@@ -426,6 +426,16 @@ fn collect_shapeshift_leaves(
                 collect_shapeshift_leaves(sub, out);
             }
         }
+        CardEffect::Conditional {
+            then_effect,
+            else_effect,
+            ..
+        } => {
+            collect_shapeshift_leaves(then_effect, out);
+            if let Some(else_eff) = else_effect.as_deref() {
+                collect_shapeshift_leaves(else_eff, out);
+            }
+        }
         _ => {
             if let Some(leaf) = classify_shapeshift_leaf(effect) {
                 out.push(leaf);
@@ -558,6 +568,32 @@ pub(crate) fn transform_effect_for_shapeshift(
                 (CardEffect::Compound { effects: new_effects }, true)
             }
         }
+        CardEffect::Conditional {
+            condition,
+            then_effect,
+            else_effect,
+        } => {
+            let (new_then, then_changed) = transform_effect_for_shapeshift(then_effect, target_type);
+            let (new_else, else_changed) = match else_effect.as_deref() {
+                Some(else_eff) => {
+                    let (t, c) = transform_effect_for_shapeshift(else_eff, target_type);
+                    (Some(Box::new(t)), c)
+                }
+                None => (None, false),
+            };
+            if !then_changed && !else_changed {
+                (effect.clone(), false)
+            } else {
+                (
+                    CardEffect::Conditional {
+                        condition: condition.clone(),
+                        then_effect: Box::new(new_then),
+                        else_effect: new_else,
+                    },
+                    true,
+                )
+            }
+        }
         _ => (effect.clone(), false),
     }
 }
@@ -655,6 +691,25 @@ fn find_transforming_shapeshift(
                 target_type,
                 ..
             } if target_card_id.as_str() == card_id => {
+                if let CardEffect::Conditional {
+                    condition,
+                    then_effect,
+                    else_effect,
+                } = effect
+                {
+                    let active_branch = if crate::effect_queue::evaluate_condition(
+                        state, player_idx, condition,
+                    ) {
+                        Some(then_effect.as_ref())
+                    } else {
+                        else_effect.as_deref()
+                    };
+                    if !active_branch
+                        .is_some_and(|branch| transform_effect_for_shapeshift(branch, *target_type).1)
+                    {
+                        return None;
+                    }
+                }
                 let (transformed, changed) =
                     transform_effect_for_shapeshift(effect, *target_type);
                 if !changed {
@@ -1272,6 +1327,27 @@ pub(crate) fn apply_dueling(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
+    if let Some(pvp) = state.pvp_combat.as_deref() {
+        if pvp.sub_phase != PvpSubPhase::Block || pvp.pending_attack.is_none() {
+            return Err(ApplyError::InternalError(
+                "Dueling: only legal during PvP Block".into(),
+            ));
+        }
+        let opp_idx = crate::pvp::pvp_opponent_idx(pvp, player_idx).ok_or_else(|| {
+            ApplyError::InternalError("Dueling: player not in PvP combat".into())
+        })?;
+        let target_id = state.players[opp_idx].id.as_str().to_string();
+        let accumulator = &mut state.players[player_idx].combat_accumulator;
+        accumulator.block += 1;
+        accumulator.block_elements.physical += 1;
+        apply_dueling_target(state, player_idx, skill_id, &target_id);
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
+
     let combat = state
         .combat
         .as_ref()
@@ -1383,6 +1459,23 @@ pub(crate) fn apply_dueling_attack_bonus(
     }
 
     for (idx, target_id) in targets_to_apply {
+        if state.pvp_combat.is_some() {
+            if let mk_types::modifier::ModifierEffect::DuelingTarget {
+                ref mut attack_applied,
+                ..
+            } = state.active_modifiers[idx].effect
+            {
+                *attack_applied = true;
+            }
+            crate::combat::apply_attack_with_modifiers(
+                state,
+                player_idx,
+                1,
+                CombatType::Melee,
+                Element::Physical,
+            );
+            continue;
+        }
         let target_alive = state
             .combat
             .as_ref()
@@ -1917,14 +2010,32 @@ pub(crate) fn apply_curse(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
-    let combat = state
-        .combat
-        .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("Curse: not in combat".into()))?;
-
-    let eligible: Vec<String> = curse_eligible_enemies(state, player_idx, combat)
-        .map(|e| e.instance_id.as_str().to_string())
-        .collect();
+    let eligible: Vec<String> = if let Some(pvp) = state.pvp_combat.as_deref() {
+        if pvp.phase == PvpCombatPhase::RangedSiege
+            && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
+        {
+            return Err(ApplyError::InternalError(
+                "Curse: blocked by PvP fortification in RangedSiege".into(),
+            ));
+        }
+        let opp_idx = crate::pvp::pvp_opponent_idx(pvp, player_idx).ok_or_else(|| {
+            ApplyError::InternalError("Curse: player not in PvP combat".into())
+        })?;
+        state.players[opp_idx]
+            .units
+            .iter()
+            .filter(|u| !u.wounded)
+            .map(|u| u.instance_id.as_str().to_string())
+            .collect()
+    } else {
+        let combat = state
+            .combat
+            .as_ref()
+            .ok_or_else(|| ApplyError::InternalError("Curse: not in combat".into()))?;
+        curse_eligible_enemies(state, player_idx, combat)
+            .map(|e| e.instance_id.as_str().to_string())
+            .collect()
+    };
 
     if eligible.is_empty() {
         return Err(ApplyError::InternalError(
@@ -1963,6 +2074,21 @@ pub(crate) fn setup_curse_mode(
     enemy_instance_id: &str,
 ) {
     use mk_types::pending::ChoiceResolution;
+
+    if state.pvp_combat.is_some() {
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            2,
+            ChoiceResolution::CurseMode {
+                enemy_instance_id: enemy_instance_id.to_string(),
+                has_arcane_immunity: false,
+                has_multi_attack: false,
+            },
+        );
+        return;
+    }
 
     let Some(combat) = state.combat.as_deref() else {
         return;
@@ -2025,7 +2151,7 @@ pub(crate) fn execute_curse_mode(
     choice_index: usize,
 ) {
     if choice_index == 0 {
-        // Attack -1
+        // Attack -2
         super::resolve_enemy_attack_index_or_apply(
             state,
             player_idx,
@@ -2033,6 +2159,14 @@ pub(crate) fn execute_curse_mode(
             enemy_instance_id,
             mk_types::pending::EnemyAttackIndexTarget::Curse,
             |state| {
+                if state.pvp_combat.is_some() {
+                    crate::pvp::adjust_pvp_unit_pending_attack(
+                        state,
+                        &mk_types::ids::UnitInstanceId::from(enemy_instance_id),
+                        -(CURSE_ATTACK_REDUCTION as i32),
+                        0,
+                    );
+                }
                 skills::push_enemy_attack_modifier(
                     state,
                     player_idx,
@@ -2104,6 +2238,26 @@ pub(crate) fn apply_forked_lightning(
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::ChoiceResolution;
+
+    if state.pvp_combat.is_some() {
+        if crate::pvp::is_pvp_ranged_blocked(state, player_idx) {
+            return Err(ApplyError::InternalError(
+                "Forked Lightning: blocked by PvP fortification in RangedSiege".into(),
+            ));
+        }
+        crate::combat::apply_attack_with_modifiers(
+            state,
+            player_idx,
+            1,
+            CombatType::Ranged,
+            Element::ColdFire,
+        );
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
 
     let player_id = state.players[player_idx].id.as_str();
     let combat = state
@@ -2250,14 +2404,17 @@ pub(crate) fn apply_know_your_prey(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
-    let combat = state
-        .combat
-        .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("Know Your Prey: not in combat".into()))?;
-
-    let eligible: Vec<String> = know_your_prey_targets(combat, state.players[player_idx].id.as_str())
-        .map(|enemy| enemy.instance_id.to_string())
-        .collect();
+    let eligible: Vec<String> = if state.pvp_combat.is_some() {
+        crate::pvp::pvp_know_your_prey_targets(state, player_idx)
+    } else {
+        let combat = state
+            .combat
+            .as_ref()
+            .ok_or_else(|| ApplyError::InternalError("Know Your Prey: not in combat".into()))?;
+        know_your_prey_targets(combat, state.players[player_idx].id.as_str())
+            .map(|enemy| enemy.instance_id.to_string())
+            .collect()
+    };
 
     if eligible.is_empty() {
         return Err(ApplyError::InternalError(
@@ -2295,6 +2452,67 @@ pub(crate) fn setup_know_your_prey_options(
     enemy_instance_id: &str,
 ) {
     use mk_types::pending::{ChoiceResolution, KnowYourPreyApplyOption};
+
+    if let Some(pvp) = state.pvp_combat.as_deref() {
+        let mut strip_options: Vec<KnowYourPreyApplyOption> = Vec::new();
+        let (_, blocker_idx) = crate::pvp::pvp_attacker_and_blocker_idx(pvp);
+        let in_block = pvp.sub_phase == PvpSubPhase::Block && player_idx == blocker_idx;
+        let opp_idx = crate::pvp::pvp_opponent_idx(pvp, player_idx);
+        let is_attack_target = opp_idx
+            .is_some_and(|idx| state.players[idx].id.as_str() == enemy_instance_id);
+        if is_attack_target {
+            if in_block && pvp.phase == PvpCombatPhase::RangedSiege && !pvp.swiftness_removed {
+                strip_options.push(KnowYourPreyApplyOption::NullifyAbility {
+                    ability: EnemyAbilityType::Swift,
+                });
+            }
+            if in_block {
+                if let Some(pending) = pvp.pending_attack.as_ref() {
+                    if pending.elements.fire > 0 {
+                        add_element_conversions(&mut strip_options, Element::Fire, None);
+                    }
+                    if pending.elements.ice > 0 {
+                        add_element_conversions(&mut strip_options, Element::Ice, None);
+                    }
+                    if pending.elements.cold_fire > 0 {
+                        add_element_conversions(&mut strip_options, Element::ColdFire, None);
+                    }
+                }
+            }
+        } else if let Some(opp_idx) = opp_idx {
+            if let Some(unit_idx) = state.players[opp_idx]
+                .units
+                .iter()
+                .position(|u| u.instance_id.as_str() == enemy_instance_id && !u.wounded)
+            {
+                for r in combat_resolution::pvp_effective_unit_resistances(state, opp_idx, unit_idx)
+                {
+                    strip_options.push(KnowYourPreyApplyOption::RemoveResistance { element: r });
+                }
+            }
+        }
+        if strip_options.len() == 1 {
+            execute_know_your_prey_option(
+                state,
+                player_idx,
+                skill_id,
+                enemy_instance_id,
+                &strip_options[0],
+            );
+        } else if !strip_options.is_empty() {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                strip_options.len(),
+                ChoiceResolution::KnowYourPreyOption {
+                    enemy_instance_id: enemy_instance_id.to_string(),
+                    options: strip_options,
+                },
+            );
+        }
+        return;
+    }
 
     let Some(combat) = state.combat.as_deref() else {
         return;
@@ -2389,6 +2607,23 @@ pub(crate) fn execute_know_your_prey_option(
     opt: &mk_types::pending::KnowYourPreyApplyOption,
 ) {
     use mk_types::pending::KnowYourPreyApplyOption;
+
+    if state.pvp_combat.is_some() {
+        match opt {
+            KnowYourPreyApplyOption::NullifyAbility {
+                ability: EnemyAbilityType::Swift,
+            } => {
+                crate::pvp::set_pvp_swiftness_removed(state);
+                return;
+            }
+            KnowYourPreyApplyOption::ConvertElement { from, to, .. } => {
+                crate::pvp::convert_pvp_pending_attack_element(state, *from, *to);
+                return;
+            }
+            KnowYourPreyApplyOption::RemoveResistance { .. }
+            | KnowYourPreyApplyOption::NullifyAbility { .. } => {}
+        }
+    }
 
     let effect = match opt {
         KnowYourPreyApplyOption::NullifyAbility { ability } => {

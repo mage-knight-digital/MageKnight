@@ -335,7 +335,8 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::FreeRecruitTarget { .. }
                 | ChoiceResolution::WingsOfNightTarget { .. }
                 | ChoiceResolution::PossessEnemyTarget { .. }
-                | ChoiceResolution::ReadyUnitsBudgetSelect { .. } => {
+                | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
+                | ChoiceResolution::PvpBlockEffectTarget { .. } => {
                     crate::choice_description::describe_choice_resolution(
                         &choice.resolution,
                         index,

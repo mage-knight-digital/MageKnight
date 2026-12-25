@@ -327,6 +327,8 @@ mod tests {
             (
                 ActivePending::SelectCombatEnemy {
                     unit_instance_id: None,
+                    card_id: None,
+                    unit_mana_cost: None,
                     eligible_enemy_ids: vec![],
                     template: SelectEnemyTemplate::new(),
                     continuation: vec![],
@@ -427,6 +429,14 @@ mod tests {
             pending_attack: None,
             swiftness_removed: false,
             current_attack_unit_ids: Vec::new(),
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: Vec::new(),
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
         }));
         cases.push((pvp_att, MODE_PVP_DEFENDER_ATTENDANCE));

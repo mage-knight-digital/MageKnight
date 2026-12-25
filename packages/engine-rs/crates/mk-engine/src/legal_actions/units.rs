@@ -391,11 +391,7 @@ fn ability_is_playable_in_pvp_combat_with(
     slot: &mk_data::units::UnitAbilitySlot,
     can_afford: impl Fn(ManaColor) -> bool,
 ) -> bool {
-    if matches!(
-        slot.ability,
-        UnitAbility::Other { .. } | UnitAbility::SelectCombatEnemy(_)
-    ) || !is_combat_ability(&slot.ability)
-    {
+    if matches!(slot.ability, UnitAbility::Other { .. }) || !is_combat_ability(&slot.ability) {
         return false;
     }
     let Some(combat_phase) = crate::pvp::pvp_phase_as_combat_phase(pvp) else {
@@ -411,6 +407,17 @@ fn ability_is_playable_in_pvp_combat_with(
         );
     if !melee_as_siege && !phase_allows_ability(&slot.ability, combat_phase, ranged_blocked) {
         return false;
+    }
+    if let UnitAbility::SelectCombatEnemy(template) = &slot.ability {
+        if !crate::pvp::pvp_select_enemy_has_target(
+            state,
+            player_idx,
+            template,
+            None,
+            slot.mana_cost,
+        ) {
+            return false;
+        }
     }
     if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
         && !can_afford(ManaColor::Black)

@@ -181,6 +181,7 @@ pub fn enumerate_legal_actions_with_undo(
                     enumerate_returnable_skills(state, player_idx, &mut actions);
                     if pvp.sub_phase == PvpSubPhase::Block {
                         enumerate_block_boost(state, player_idx, &mut actions);
+                        enumerate_banner_fear(state, player_idx, &mut actions);
                     }
                     enumerate_conversion_actions(state, player_idx, &mut actions);
                     if can_activate_tactic_in_combat(state, player_idx) {

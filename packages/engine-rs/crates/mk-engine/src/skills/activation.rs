@@ -9,8 +9,9 @@ use mk_data::skills::{
     SKILL_GOLDYX_UNIVERSAL_POWER,
     SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE,
     SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
-    SKILL_KRANG_SHAMANIC_RITUAL, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_I_DONT_GIVE_A_DAMN, SKILL_TOVAK_MANA_OVERLOAD,
-    SKILL_TOVAK_WHO_NEEDS_MAGIC, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_KRANG_SHAMANIC_RITUAL, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
+    SKILL_TOVAK_MANA_OVERLOAD, SKILL_TOVAK_RESISTANCE_BREAK, SKILL_TOVAK_WHO_NEEDS_MAGIC,
+    SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY, SKILL_WOLFHAWK_TAUNT,
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_types::enums::*;
@@ -99,37 +100,63 @@ fn is_custom_skill_precondition_met(
             }
             !skills_complex::regenerate_sources(state, player_idx).is_empty()
         }
-        SKILL_WOLFHAWK_DUELING => state.combat.as_ref().is_some_and(|combat| {
-            combat.enemies.iter().any(|e| {
-                crate::combat_resolution::is_eligible_dueling_target(
-                    combat,
-                    e,
-                    &player.id,
-                    &state.active_modifiers,
-                )
-            })
-        }),
+        SKILL_WOLFHAWK_DUELING => {
+            if let Some(pvp) = state.pvp_combat.as_deref() {
+                pvp.sub_phase == PvpSubPhase::Block && pvp.pending_attack.is_some()
+            } else {
+                state.combat.as_ref().is_some_and(|combat| {
+                    combat.enemies.iter().any(|e| {
+                        crate::combat_resolution::is_eligible_dueling_target(
+                            combat,
+                            e,
+                            &player.id,
+                            &state.active_modifiers,
+                        )
+                    })
+                })
+            }
+        }
         SKILL_ARYTHEA_INVOCATION => player
             .hand
             .iter()
             .enumerate()
             .any(|(idx, _)| excluded_hand_index != Some(idx)),
         SKILL_ARYTHEA_POLARIZATION => skills_complex::has_polarization_options(state, player_idx),
-        SKILL_KRANG_CURSE => state.combat.as_ref().is_some_and(|combat| {
-            skills_complex::curse_eligible_enemies(state, player_idx, combat)
-                .next()
-                .is_some()
-        }),
-        SKILL_BRAEVALAR_FORKED_LIGHTNING => state.combat.as_ref().is_some_and(|combat| {
-            skills_complex::forked_lightning_eligible_enemies(combat, player.id.as_str(), &[])
-                .next()
-                .is_some()
-        }),
-        SKILL_WOLFHAWK_KNOW_YOUR_PREY => state.combat.as_ref().is_some_and(|combat| {
-            skills_complex::know_your_prey_targets(combat, player.id.as_str())
-                .next()
-                .is_some()
-        }),
+        SKILL_KRANG_CURSE => {
+            if let Some(pvp) = state.pvp_combat.as_deref() {
+                crate::pvp::pvp_has_any_unwounded_opponent_unit(state, pvp, player_idx)
+                    && !(pvp.phase == PvpCombatPhase::RangedSiege
+                        && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx))
+            } else {
+                state.combat.as_ref().is_some_and(|combat| {
+                    skills_complex::curse_eligible_enemies(state, player_idx, combat)
+                        .next()
+                        .is_some()
+                })
+            }
+        }
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => {
+            if state.pvp_combat.is_some() {
+                !crate::pvp::is_pvp_ranged_blocked(state, player_idx)
+            } else {
+                state.combat.as_ref().is_some_and(|combat| {
+                    skills_complex::forked_lightning_eligible_enemies(combat, player.id.as_str(), &[])
+                        .next()
+                        .is_some()
+                })
+            }
+        }
+        SKILL_WOLFHAWK_KNOW_YOUR_PREY => {
+            if state.pvp_combat.is_some() {
+                !crate::pvp::pvp_know_your_prey_targets(state, player_idx).is_empty()
+            } else {
+                state.combat.as_ref().is_some_and(|combat| {
+                    skills_complex::know_your_prey_targets(combat, player.id.as_str())
+                        .next()
+                        .is_some()
+                })
+            }
+        }
         SKILL_KRANG_PUPPET_MASTER => {
             !player.keepable_enemy_tokens.is_empty()
                 || skills_complex::puppet_master_can_expend(state, player_idx)
@@ -141,11 +168,25 @@ fn is_custom_skill_precondition_met(
                 excluded_hand_index,
             )
         }
-        SKILL_BRAEVALAR_NATURES_VENGEANCE => state.combat.as_ref().is_some_and(|combat| {
-            super::skills_interactive::natures_vengeance_eligible_enemies(combat, player.id.as_str())
-                .next()
-                .is_some()
-        }),
+        SKILL_TOVAK_RESISTANCE_BREAK | SKILL_WOLFHAWK_TAUNT => {
+            state.pvp_combat.as_deref().is_none_or(|pvp| {
+                crate::pvp::pvp_has_any_unwounded_opponent_unit(state, pvp, player_idx)
+            })
+        }
+        SKILL_BRAEVALAR_NATURES_VENGEANCE => {
+            if let Some(pvp) = state.pvp_combat.as_deref() {
+                crate::pvp::pvp_has_any_unwounded_opponent_unit(state, pvp, player_idx)
+            } else {
+                state.combat.as_ref().is_some_and(|combat| {
+                    super::skills_interactive::natures_vengeance_eligible_enemies(
+                        combat,
+                        player.id.as_str(),
+                    )
+                    .next()
+                    .is_some()
+                })
+            }
+        }
         _ => true,
     }
 }

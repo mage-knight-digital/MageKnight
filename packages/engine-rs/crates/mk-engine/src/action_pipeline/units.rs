@@ -440,6 +440,8 @@ pub(super) fn apply_resolve_select_enemy(
 
     let Some(ActivePending::SelectCombatEnemy {
         unit_instance_id,
+        card_id,
+        unit_mana_cost,
         eligible_enemy_ids,
         template,
         continuation,
@@ -449,14 +451,26 @@ pub(super) fn apply_resolve_select_enemy(
     };
 
     let enemy_id = &eligible_enemy_ids[choice_index];
-    apply_select_enemy_effects(
-        state,
-        player_idx,
-        &unit_instance_id,
-        enemy_id,
-        &template,
-        Some(undo_stack),
-    )?;
+    if state.pvp_combat.is_some() {
+        crate::pvp::apply_pvp_select_enemy_effects(
+            state,
+            player_idx,
+            &unit_instance_id,
+            card_id.as_ref(),
+            unit_mana_cost,
+            enemy_id,
+            &template,
+        )?;
+    } else {
+        apply_select_enemy_effects(
+            state,
+            player_idx,
+            &unit_instance_id,
+            enemy_id,
+            &template,
+            Some(undo_stack),
+        )?;
+    }
 
     let attribution = unit_instance_id
         .map(crate::effect_queue::continuation::PendingChoiceAttribution::unit)

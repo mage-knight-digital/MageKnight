@@ -189,6 +189,8 @@ pub(crate) fn spend(
             });
         }
     }
+    let spent_count = 1 + u32::from(strong_spell);
+    crate::pvp::record_pvp_attack_mana_spent(state, player_idx, spent_count);
 }
 
 /// Revalidate a saved payment before spending either source.

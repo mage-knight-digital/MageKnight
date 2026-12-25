@@ -625,17 +625,31 @@ fn tovak_cold_toughness() -> CardDefinition {
                 },
             ],
         },
-        powered_effect: CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainBlock {
+        // PvP scaling (#135): Ice Block 5 + 1 per opponent mana spent during their attack.
+        // PvE branch (`else_effect`) preserves the placeholder pending #134 (`ColdToughnessBlock`).
+        powered_effect: CardEffect::Conditional {
+            condition: EffectCondition::InPvpCombat,
+            then_effect: Box::new(CardEffect::Scaling {
+                factor: ScalingFactor::PerOpponentAttackMana,
+                base_effect: Box::new(CardEffect::GainBlock {
                     amount: 5,
-                    element: Element::Physical,
-                },
-                CardEffect::GainBlockElement {
-                    amount: 3,
                     element: Element::Ice,
-                },
-            ],
+                }),
+                bonus_per_count: Some(1),
+                maximum: None,
+            }),
+            else_effect: Some(Box::new(CardEffect::Compound {
+                effects: vec![
+                    CardEffect::GainBlock {
+                        amount: 5,
+                        element: Element::Physical,
+                    },
+                    CardEffect::GainBlockElement {
+                        amount: 3,
+                        element: Element::Ice,
+                    },
+                ],
+            })),
         },
         sideways_value: 1,
         destroy_on_powered: false,

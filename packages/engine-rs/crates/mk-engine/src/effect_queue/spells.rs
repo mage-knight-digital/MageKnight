@@ -340,33 +340,39 @@ pub(super) fn resolve_cure(
     super::atomic::apply_draw_cards(state, player_idx, wounds_removed, undo)
 }
 
-/// Disease: for each fully-blocked enemy, set armor to 1 for rest of combat.
+/// Disease: for each fully-blocked enemy (or blocked opponent unit in PvP), set armor to 1 for rest of combat.
 pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> ResolveResult {
     use mk_types::modifier::{
         EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect,
         ModifierScope, ModifierSource,
     };
 
-    let combat = match state.combat.as_ref() {
-        Some(c) => c,
-        None => return ResolveResult::Skipped,
-    };
-
     let player_id = state.players[player_idx].id.clone();
 
-    // Find all non-Volkare enemies assigned to player where ALL attacks are blocked
-    let blocked_enemy_ids: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| {
-            !e.is_defeated
-                && !e.is_summoner_hidden
-                && !e.is_volkare()
-                && e.is_blocked
-                && crate::combat_resolution::player_faces_enemy(combat, player_id.as_str(), e)
-        })
-        .map(|e| e.instance_id.as_str().to_string())
-        .collect();
+    let blocked_enemy_ids: Vec<String> = if state.pvp_combat.is_some() {
+        crate::pvp::pvp_disease_eligible_unit_ids(state, player_idx)
+            .into_iter()
+            .map(|uid| uid.as_str().to_string())
+            .collect()
+    } else {
+        let combat = match state.combat.as_ref() {
+            Some(c) => c,
+            None => return ResolveResult::Skipped,
+        };
+        // Find all non-Volkare enemies assigned to player where ALL attacks are blocked
+        combat
+            .enemies
+            .iter()
+            .filter(|e| {
+                !e.is_defeated
+                    && !e.is_summoner_hidden
+                    && !e.is_volkare()
+                    && e.is_blocked
+                    && crate::combat_resolution::player_faces_enemy(combat, player_id.as_str(), e)
+            })
+            .map(|e| e.instance_id.as_str().to_string())
+            .collect()
+    };
 
     if blocked_enemy_ids.is_empty() {
         return ResolveResult::Skipped;
@@ -408,13 +414,52 @@ pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> Resol
 // =============================================================================
 
 /// Resolve a SelectCombatEnemy effect from a card.
-/// Filters eligible enemies, auto-resolves if 0 or 1, or signals pending if N.
+/// Filters eligible enemies (or PvP opponent units), auto-resolves if 0 or 1, or signals pending if N.
 pub(super) fn resolve_select_combat_enemy(
     state: &mut GameState,
     player_idx: usize,
     template: &mk_types::pending::SelectEnemyTemplate,
+    source_card_id: Option<&CardId>,
     undo: &mut Option<&mut crate::undo::UndoStack>,
 ) -> ResolveResult {
+    if state.pvp_combat.is_some() {
+        let source_card_color = source_card_id
+            .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
+            .map(|def| def.color);
+        let eligible_ids = crate::pvp::pvp_select_enemy_eligible_ids(
+            state,
+            player_idx,
+            template,
+            source_card_color,
+            None,
+        );
+        return match eligible_ids.len() {
+            0 => ResolveResult::Skipped,
+            1 => {
+                if crate::pvp::apply_pvp_select_enemy_effects(
+                    state,
+                    player_idx,
+                    &None,
+                    source_card_id,
+                    None,
+                    &eligible_ids[0],
+                    template,
+                )
+                .is_err()
+                {
+                    ResolveResult::Skipped
+                } else {
+                    ResolveResult::Applied
+                }
+            }
+            _ => ResolveResult::NeedsSelectCombatEnemy {
+                card_id: source_card_id.cloned(),
+                eligible_enemy_ids: eligible_ids,
+                template: *template,
+            },
+        };
+    }
+
     let combat = match state.combat.as_ref() {
         Some(c) => c,
         None => return ResolveResult::Skipped,
@@ -448,6 +493,7 @@ pub(super) fn resolve_select_combat_enemy(
         _ => {
             // Multiple eligible — need player to choose
             ResolveResult::NeedsSelectCombatEnemy {
+                card_id: source_card_id.cloned(),
                 eligible_enemy_ids: eligible_ids,
                 template: *template,
             }
@@ -627,8 +673,11 @@ pub(super) fn execute_free_recruit(
 }
 
 /// Find active, visible, non-arcane-immune enemies assigned to `player_idx`
-/// not yet targeted by Wings of Night.
+/// (or non-prevented contributing opponent units in PvP `Block`) not yet targeted by Wings of Night.
 pub(crate) fn wings_of_night_eligible_enemies(state: &GameState, player_idx: usize) -> Vec<String> {
+    if state.pvp_combat.is_some() {
+        return crate::pvp::pvp_preventable_contributing_unit_ids(state, player_idx);
+    }
     let Some(combat) = state.combat.as_ref() else {
         return Vec::new();
     };
@@ -676,7 +725,7 @@ fn resolve_wings_of_night_step(
     player_idx: usize,
     targets_so_far: u32,
 ) -> ResolveResult {
-    if state.combat.is_none() {
+    if state.combat.is_none() && state.pvp_combat.is_none() {
         return ResolveResult::Skipped;
     }
 
@@ -750,20 +799,27 @@ pub(super) fn resolve_wings_of_night_choice(
         state.players[player_idx].move_points =
             state.players[player_idx].move_points.saturating_sub(move_cost);
     }
-    // Apply skip attack modifier
-    let player_id = state.players[player_idx].id.clone();
-    crate::modifiers::push_modifier(
-        state,
-        player_idx,
-        "wings_night",
-        ModifierSource::Card {
-            card_id: CardId::from(CARD_WINGS_OF_WIND),
-            player_id,
-        },
-        ModifierDuration::Combat,
-        ModifierScope::OneEnemy { enemy_id },
-        ModifierEffect::EnemySkipAttack,
-    );
+    // Apply skip attack (PvP deducts contributing unit; PvE pushes EnemySkipAttack modifier)
+    if state.pvp_combat.is_some() {
+        crate::pvp::deduct_pvp_unit_contribution(
+            state,
+            &mk_types::ids::UnitInstanceId::from(enemy_id.as_str()),
+        );
+    } else {
+        let player_id = state.players[player_idx].id.clone();
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            "wings_night",
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_WINGS_OF_WIND),
+                player_id,
+            },
+            ModifierDuration::Combat,
+            ModifierScope::OneEnemy { enemy_id },
+            ModifierEffect::EnemySkipAttack,
+        );
+    }
     // Continue to next target
     let next_targets = targets_so_far + 1;
     match resolve_wings_of_night_step(state, player_idx, next_targets) {
@@ -792,23 +848,27 @@ pub(super) fn resolve_wings_of_night_choice(
     Ok(None)
 }
 
-/// Possess Enemy: target enemy → skip attack + gain melee attack equal to enemy's attack.
+/// Possess Enemy: target enemy (or contributing opponent unit in PvP `Block`) → skip attack + gain melee attack.
 pub(super) fn apply_possess_enemy(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    let combat = match state.combat.as_ref() {
-        Some(c) => c,
-        None => return ResolveResult::Skipped,
-    };
+    let eligible_enemy_ids: Vec<String> = if state.pvp_combat.is_some() {
+        crate::pvp::pvp_preventable_contributing_unit_ids(state, player_idx)
+    } else {
+        let combat = match state.combat.as_ref() {
+            Some(c) => c,
+            None => return ResolveResult::Skipped,
+        };
 
-    let player_id = state.players[player_idx].id.as_str();
-    let eligible_enemy_ids: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| {
-            is_spell_targetable_enemy(e)
-                && crate::combat_resolution::player_faces_enemy(combat, player_id, e)
-        })
-        .map(|e| e.instance_id.to_string())
-        .collect();
+        let player_id = state.players[player_idx].id.as_str();
+        combat
+            .enemies
+            .iter()
+            .filter(|e| {
+                is_spell_targetable_enemy(e)
+                    && crate::combat_resolution::player_faces_enemy(combat, player_id, e)
+            })
+            .map(|e| e.instance_id.to_string())
+            .collect()
+    };
 
     resolve_eligible_noop_choice(
         eligible_enemy_ids,
@@ -992,6 +1052,36 @@ pub(crate) fn apply_pending_possess_attacks(state: &mut GameState) {
 /// Execute possess: skip attack + grant melee attack = enemy attack(s) (deferred until Attack phase if cast earlier).
 pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, enemy_id: &str) {
     let player_id = state.players[player_idx].id.clone();
+
+    if state.pvp_combat.is_some() {
+        let uid = mk_types::ids::UnitInstanceId::from(enemy_id);
+        if let Some(mut deducted) = crate::pvp::deduct_pvp_unit_contribution(state, &uid) {
+            if deducted.total() > 0 {
+                let mana_overload_bonus = state.players[player_idx]
+                    .pending
+                    .mana_overload
+                    .as_ref()
+                    .map(|mo| mo.marked_color)
+                    .filter(|&color| {
+                        crate::skills::skills_interactive::consume_mana_overload_for_player(
+                            state,
+                            player_idx,
+                            color,
+                        )
+                    })
+                    .map_or(0, |_| crate::skills::skills_interactive::MANA_OVERLOAD_BONUS);
+                if mana_overload_bonus > 0 {
+                    let elem = first_non_zero_element(deducted);
+                    crate::combat::add_to_elemental(&mut deducted, elem, mana_overload_bonus);
+                }
+            }
+            if let Some(pvp) = state.pvp_combat.as_deref_mut() {
+                let entry = pvp.possessed_attacks.entry(player_id).or_default();
+                *entry = crate::combat_resolution::add_elements(entry, &deducted);
+            }
+        }
+        return;
+    }
 
     let raw_elements = state
         .combat

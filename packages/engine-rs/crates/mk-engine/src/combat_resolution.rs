@@ -1226,6 +1226,77 @@ pub(crate) fn effective_unit_resistances(
     resistances
 }
 
+/// Determine the Red/Blue element restriction implied by a PvP modifier source
+/// (Red cards cannot affect Fire-resistant units; Blue cards cannot affect Ice-resistant units).
+pub(crate) fn pvp_source_excluded_resistance(
+    source: &mk_types::modifier::ModifierSource,
+    explicit_exclude: Option<ResistanceElement>,
+) -> Option<ResistanceElement> {
+    if let mk_types::modifier::ModifierSource::Card { card_id, .. } = source {
+        if let Some(def) = mk_data::cards::get_card(card_id.as_str()) {
+            match def.color {
+                mk_types::enums::CardColor::Red => return Some(ResistanceElement::Fire),
+                mk_types::enums::CardColor::Blue => return Some(ResistanceElement::Ice),
+                _ => {}
+            }
+        }
+    }
+    explicit_exclude
+}
+
+/// Compute effective unit resistances in PvP (subtracting opponent `Remove*Resistance`
+/// modifiers while honoring Red/Blue card color exclusions against base resistances).
+pub(crate) fn pvp_effective_unit_resistances(
+    state: &GameState,
+    owner_idx: usize,
+    unit_idx: usize,
+) -> Vec<ResistanceElement> {
+    let Some(owner) = state.players.get(owner_idx) else {
+        return Vec::new();
+    };
+    let Some(unit) = owner.units.get(unit_idx) else {
+        return Vec::new();
+    };
+    let Some(unit_def) = mk_data::units::get_unit(unit.unit_id.as_str()) else {
+        return Vec::new();
+    };
+    let base = effective_unit_resistances(owner, unit_idx, unit_def.resistances, &state.active_modifiers);
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return base;
+    };
+    let Some(opponent_idx) = crate::pvp::pvp_opponent_idx(pvp, owner_idx) else {
+        return base;
+    };
+    let opponent_id = &state.players[opponent_idx].id;
+
+    let mut resistances = base.clone();
+    for m in crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Enemy {
+            enemy_instance_id: unit.instance_id.as_str(),
+            acting_player_id: Some(opponent_id),
+        },
+    ) {
+        if pvp_source_excluded_resistance(&m.source, None).is_some_and(|r| resistances.contains(&r)) {
+            continue;
+        }
+        match &m.effect {
+            ModifierEffect::RemoveResistances => resistances.clear(),
+            ModifierEffect::RemovePhysicalResistance => {
+                resistances.retain(|&r| r != ResistanceElement::Physical);
+            }
+            ModifierEffect::RemoveFireResistance => {
+                resistances.retain(|&r| r != ResistanceElement::Fire);
+            }
+            ModifierEffect::RemoveIceResistance => {
+                resistances.retain(|&r| r != ResistanceElement::Ice);
+            }
+            _ => {}
+        }
+    }
+    resistances
+}
+
 /// Compute effective unit armor after `UnitArmorBonus` modifiers and attached Banner of Glory.
 pub(crate) fn effective_unit_armor(
     player: &PlayerState,
@@ -1248,6 +1319,77 @@ pub(crate) fn effective_unit_armor(
     let attached_bonus =
         attached_banner_of_glory_count(player, &player.units[unit_idx].instance_id) as i32;
     (base_armor as i32 + modifier_bonus + attached_bonus).max(0) as u32
+}
+
+/// Compute effective unit armor in PvP, applying opponent `EnemyStat(Armor)` modifiers
+/// (clamped to minimum `>= 1`) after owner armor buffs, honoring post-removal resistances
+/// for Red/Blue exclusions so resistance strips unlock subsequent effects.
+pub fn pvp_effective_unit_armor(
+    state: &GameState,
+    owner_idx: usize,
+    unit_idx: usize,
+) -> Option<u32> {
+    let owner = state.players.get(owner_idx)?;
+    let unit = owner.units.get(unit_idx)?;
+    let unit_def = mk_data::units::get_unit(unit.unit_id.as_str())?;
+    let base = effective_unit_armor(owner, unit_idx, unit_def.armor, &state.active_modifiers);
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return Some(base);
+    };
+    let Some(opponent_idx) = crate::pvp::pvp_opponent_idx(pvp, owner_idx) else {
+        return Some(base);
+    };
+    let opponent_id = &state.players[opponent_idx].id;
+    let resists = pvp_effective_unit_resistances(state, owner_idx, unit_idx);
+    let is_fortified = crate::pvp::is_pvp_fortified_for_player(state, pvp, opponent_idx);
+
+    let (any_applied, total_change, max_min) = aggregate_enemy_stat_modifiers(
+        &state.active_modifiers,
+        unit.instance_id.as_str(),
+        Some(opponent_id),
+        ModEnemyStat::Armor,
+        None,
+        is_fortified,
+        |m, exclude_resistance| {
+            pvp_source_excluded_resistance(&m.source, exclude_resistance)
+                .is_some_and(|r| resists.contains(&r))
+        },
+    );
+
+    if any_applied {
+        Some((base as i32 + total_change).max(max_min.max(1) as i32) as u32)
+    } else {
+        Some(base)
+    }
+}
+
+/// Aggregate opponent `EnemyStat(Attack)` modifiers targeting `owner_idx`'s unit in PvP.
+/// Returns `Some((delta, floor))` if at least one matching modifier applies.
+pub(crate) fn pvp_unit_attack_modifier(
+    state: &GameState,
+    owner_idx: usize,
+    unit_idx: usize,
+) -> Option<(i32, u32)> {
+    let pvp = state.pvp_combat.as_deref()?;
+    let opponent_idx = crate::pvp::pvp_opponent_idx(pvp, owner_idx)?;
+    let owner = state.players.get(owner_idx)?;
+    let unit = owner.units.get(unit_idx)?;
+    let opponent_id = &state.players[opponent_idx].id;
+    let resists = pvp_effective_unit_resistances(state, owner_idx, unit_idx);
+
+    let (any_applied, delta, max_min) = aggregate_enemy_stat_modifiers(
+        &state.active_modifiers,
+        unit.instance_id.as_str(),
+        Some(opponent_id),
+        ModEnemyStat::Attack,
+        None,
+        false,
+        |m, exclude_resistance| {
+            pvp_source_excluded_resistance(&m.source, exclude_resistance)
+                .is_some_and(|r| resists.contains(&r))
+        },
+    );
+    any_applied.then_some((delta, max_min))
 }
 
 /// Whether any non-zero element in `attack_elements` is resisted by `unit_resistances`.
@@ -1280,23 +1422,15 @@ pub fn pvp_unit_wound_damage_cost(
 }
 
 /// Compute the full PvP damage required to wound `state.players[blocker_idx].units[unit_idx]`,
-/// applying `effective_unit_armor` and `effective_unit_resistances` before resistance doubling.
-pub(crate) fn pvp_unit_effective_damage_cost(
+/// applying `pvp_effective_unit_armor` and `pvp_effective_unit_resistances` before doubling.
+pub fn pvp_unit_effective_damage_cost(
     state: &GameState,
     blocker_idx: usize,
     unit_idx: usize,
     attack_elements: &ElementalValues,
 ) -> Option<u32> {
-    let blocker = state.players.get(blocker_idx)?;
-    let unit = blocker.units.get(unit_idx)?;
-    let unit_def = mk_data::units::get_unit(unit.unit_id.as_str())?;
-    let armor = effective_unit_armor(blocker, unit_idx, unit_def.armor, &state.active_modifiers);
-    let resists = effective_unit_resistances(
-        blocker,
-        unit_idx,
-        unit_def.resistances,
-        &state.active_modifiers,
-    );
+    let armor = pvp_effective_unit_armor(state, blocker_idx, unit_idx)?;
+    let resists = pvp_effective_unit_resistances(state, blocker_idx, unit_idx);
     Some(pvp_unit_wound_damage_cost(armor, attack_elements, &resists))
 }
 
@@ -1455,41 +1589,79 @@ pub fn get_enemy_armor_modifier(
     get_enemy_armor_modifier_for_player(modifiers, enemy, None)
 }
 
+/// Shared aggregator for `ModifierEffect::EnemyStat` across PvE enemies and PvP opponent units.
+fn aggregate_enemy_stat_modifiers(
+    modifiers: &[ActiveModifier],
+    enemy_instance_id: &str,
+    acting_player_id: Option<&PlayerId>,
+    stat: ModEnemyStat,
+    attack_index: Option<usize>,
+    is_fortified: bool,
+    is_excluded: impl Fn(&ActiveModifier, Option<ResistanceElement>) -> bool,
+) -> (bool, i32, u32) {
+    let mut any_applied = false;
+    let mut total_change = 0i32;
+    let mut max_minimum = 0u32;
+    for m in crate::modifiers::modifiers_for(
+        modifiers,
+        crate::modifiers::ModifierTarget::Enemy {
+            enemy_instance_id,
+            acting_player_id,
+        },
+    ) {
+        if let ModifierEffect::EnemyStat {
+            stat: mod_stat,
+            amount,
+            fortified_amount,
+            minimum,
+            attack_index: mod_attack_index,
+            exclude_resistance,
+            ..
+        } = &m.effect
+        {
+            if *mod_stat != stat {
+                continue;
+            }
+            if let (Some(idx), Some(target_idx)) = (attack_index, mod_attack_index) {
+                if *target_idx as usize != idx {
+                    continue;
+                }
+            }
+            if is_excluded(m, *exclude_resistance) {
+                continue;
+            }
+            let effective_amt = if is_fortified {
+                fortified_amount.unwrap_or(*amount)
+            } else {
+                *amount
+            };
+            total_change += effective_amt;
+            if *minimum > max_minimum {
+                max_minimum = *minimum;
+            }
+            any_applied = true;
+        }
+    }
+    (any_applied, total_change, max_minimum)
+}
+
 /// Get armor adjustment from EnemyStat(Armor) modifiers scoped to an optional acting player.
 pub(crate) fn get_enemy_armor_modifier_for_player(
     modifiers: &[ActiveModifier],
     enemy: &CombatEnemy,
     player_id: Option<&PlayerId>,
 ) -> (i32, u32) {
-    let mut total_change = 0i32;
-    let mut max_minimum = 0u32;
-    for m in crate::modifiers::modifiers_for(
+    let (_, total_change, max_minimum) = aggregate_enemy_stat_modifiers(
         modifiers,
-        crate::modifiers::ModifierTarget::Enemy {
-            enemy_instance_id: enemy.instance_id.as_str(),
-            acting_player_id: player_id,
+        enemy.instance_id.as_str(),
+        player_id,
+        ModEnemyStat::Armor,
+        None,
+        false,
+        |_, exclude_resistance| {
+            exclude_resistance.is_some_and(|r| enemy_has_resistance(modifiers, enemy, r, player_id))
         },
-    ) {
-        if let ModifierEffect::EnemyStat {
-            stat: ModEnemyStat::Armor,
-            amount,
-            minimum,
-            exclude_resistance,
-            ..
-        } = &m.effect
-        {
-            // Skip modifier if enemy has the excluded resistance
-            if let Some(resist) = exclude_resistance {
-                if enemy_has_resistance(modifiers, enemy, *resist, player_id) {
-                    continue;
-                }
-            }
-            total_change += amount;
-            if *minimum > max_minimum {
-                max_minimum = *minimum;
-            }
-        }
-    }
+    );
     (total_change, max_minimum)
 }
 
@@ -1510,42 +1682,17 @@ pub(crate) fn get_enemy_attack_modifier_for_player(
     attack_index: usize,
     player_id: Option<&PlayerId>,
 ) -> (i32, u32) {
-    let mut total_change = 0i32;
-    let mut max_minimum = 0u32;
-    for m in crate::modifiers::modifiers_for(
+    let (_, total_change, max_minimum) = aggregate_enemy_stat_modifiers(
         modifiers,
-        crate::modifiers::ModifierTarget::Enemy {
-            enemy_instance_id: enemy.instance_id.as_str(),
-            acting_player_id: player_id,
+        enemy.instance_id.as_str(),
+        player_id,
+        ModEnemyStat::Attack,
+        Some(attack_index),
+        false,
+        |_, exclude_resistance| {
+            exclude_resistance.is_some_and(|r| enemy_has_resistance(modifiers, enemy, r, player_id))
         },
-    ) {
-        if let ModifierEffect::EnemyStat {
-            stat: ModEnemyStat::Attack,
-            amount,
-            minimum,
-            attack_index: mod_attack_index,
-            exclude_resistance,
-            ..
-        } = &m.effect
-        {
-            // Skip modifier if targeted at a different attack index
-            if let Some(target_idx) = mod_attack_index {
-                if *target_idx as usize != attack_index {
-                    continue;
-                }
-            }
-            // Skip modifier if enemy has the excluded resistance
-            if let Some(resist) = exclude_resistance {
-                if enemy_has_resistance(modifiers, enemy, *resist, player_id) {
-                    continue;
-                }
-            }
-            total_change += amount;
-            if *minimum > max_minimum {
-                max_minimum = *minimum;
-            }
-        }
-    }
+    );
     (total_change, max_minimum)
 }
 

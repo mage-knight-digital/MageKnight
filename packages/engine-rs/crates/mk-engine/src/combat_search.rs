@@ -3185,7 +3185,11 @@ fn extract_max_block(effect: &mk_types::effect::CardEffect) -> Option<u32> {
             (total > 0).then_some(total)
         }
         CardEffect::DiscardCost { then_effect, .. } => extract_max_block(then_effect),
-        CardEffect::Conditional { then_effect, .. } => extract_max_block(then_effect),
+        CardEffect::Conditional {
+            then_effect,
+            else_effect,
+            ..
+        } => extract_max_block(then_effect).max(else_effect.as_deref().and_then(extract_max_block)),
         CardEffect::Scaling { base_effect, .. } => extract_max_block(base_effect),
         _ => None,
     }
@@ -7098,5 +7102,11 @@ mod tests {
             },
         );
         assert_eq!(result.fame_gained, 0);
+    }
+
+    #[test]
+    fn extract_max_block_handles_conditional_cold_toughness() {
+        let ct = mk_data::cards::get_card(mk_data::cards::CARD_TOVAK_COLD_TOUGHNESS).unwrap();
+        assert_eq!(extract_max_block(&ct.powered_effect), Some(8));
     }
 }

@@ -1183,6 +1183,55 @@ pub(super) fn apply_use_banner_fear(
     enemy_instance_id: &CombatInstanceId,
     attack_index: usize,
 ) -> Result<ApplyResult, ApplyError> {
+    if state.pvp_combat.is_some() {
+        let player = &state.players[player_idx];
+        let banner_idx = player
+            .attached_banners
+            .iter()
+            .position(|b| {
+                b.banner_id.as_str() == CARD_BANNER_OF_FEAR
+                    && b.unit_instance_id == *unit_instance_id
+                    && !b.is_used_this_round
+            })
+            .ok_or_else(|| {
+                ApplyError::InternalError(format!(
+                    "UseBannerFear: no unused fear banner on unit '{}'",
+                    unit_instance_id.as_str()
+                ))
+            })?;
+        let unit_idx = player
+            .units
+            .iter()
+            .position(|u| u.instance_id == *unit_instance_id && u.state == UnitState::Ready)
+            .ok_or_else(|| {
+                ApplyError::InternalError(format!(
+                    "UseBannerFear: unit '{}' not ready or not found",
+                    unit_instance_id.as_str()
+                ))
+            })?;
+        let contributing = crate::pvp::pvp_preventable_contributing_unit_ids(state, player_idx);
+        if attack_index != 0 || !contributing.iter().any(|id| id == enemy_instance_id.as_str()) {
+            return Err(ApplyError::InternalError(format!(
+                "UseBannerFear: unit '{}' is not a preventable PvP contributor",
+                enemy_instance_id.as_str()
+            )));
+        }
+        let player = &mut state.players[player_idx];
+        player.attached_banners[banner_idx].is_used_this_round = true;
+        player.units[unit_idx].state = UnitState::Spent;
+        crate::pvp::deduct_pvp_unit_contribution(
+            state,
+            &mk_types::ids::UnitInstanceId::from(enemy_instance_id.as_str()),
+        );
+        // Grant +1 fame without triggering mid-PvP level-up pending choices.
+        state.players[player_idx].fame += 1;
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: vec![],
+        });
+    }
+
     // Validate banner, unit, and enemy target in full before mutating state.
     if let Some(ref combat) = state.combat {
         if !crate::combat_resolution::is_unit_allowed_in_combat(

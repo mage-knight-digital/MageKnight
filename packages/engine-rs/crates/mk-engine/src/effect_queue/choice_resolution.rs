@@ -715,6 +715,32 @@ pub(crate) fn resolve_pending_choice_with_undo(
             });
             return Ok(());
         }
+        ChoiceResolution::PvpBlockEffectTarget {
+            kind,
+            eligible_unit_ids,
+            remaining_burning_destroys,
+            follow_up_shield_bash,
+        } => {
+            if choice_index >= eligible_unit_ids.len() {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            }
+            let kind = *kind;
+            let eligible = eligible_unit_ids.clone();
+            let remaining_burning_destroys = *remaining_burning_destroys;
+            let follow_up = follow_up_shield_bash.clone();
+            crate::pvp::resolve_pvp_block_effect_target(
+                state,
+                player_idx,
+                kind,
+                &eligible,
+                remaining_burning_destroys,
+                follow_up,
+                choice_index,
+            )
+            .map_err(ResolveChoiceError::InternalError)?;
+            return Ok(());
+        }
     }
 
     let attribution = if let Some(card_id) = source_card_id.clone() {

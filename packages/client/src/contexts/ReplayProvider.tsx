@@ -323,6 +323,11 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
     ["attacker_id", "attackerId"],
     ["blocker_id", "blockerId"],
   ],
+  pvpAttackCancelled: [
+    ["attacker_id", "attackerId"],
+    ["blocker_id", "blockerId"],
+    ["phase"],
+  ],
   pvpCombatEnded: [
     ["aggressor_id", "aggressorId"],
     ["defender_id", "defenderId"],

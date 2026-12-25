@@ -918,5 +918,53 @@ describe("narrateRustEvent", () => {
       text: "PvP ended in a draw",
       category: "combat",
     });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpAttackCancelled",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          phase: "melee",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea cancels Krang's Melee attack",
+      category: "combat",
+      playerId: "player_1",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpAttackCancelled",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          phase: "ranged_siege",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea cancels Krang's Ranged/Siege attack",
+      category: "combat",
+      playerId: "player_1",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpAttackCancelled",
+          attacker_id: "player_0",
+          blocker_id: "player_1",
+          phase: "unexpected_phase",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea cancels Krang's PvP attack",
+      category: "combat",
+      playerId: "player_1",
+    });
   });
 });

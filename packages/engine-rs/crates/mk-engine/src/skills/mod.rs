@@ -42,6 +42,10 @@ pub(crate) fn resolve_enemy_attack_index_or_apply(
     target: EnemyAttackIndexTarget,
     apply_single_attack: impl FnOnce(&mut GameState),
 ) {
+    if state.pvp_combat.is_some() {
+        apply_single_attack(state);
+        return;
+    }
     let Some(combat) = state.combat.as_deref() else {
         return;
     };

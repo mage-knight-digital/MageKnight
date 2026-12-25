@@ -1424,9 +1424,21 @@ mod tests {
                 block_applied: 0,
                 is_melee: false,
                 attacking_unit_ids: vec![],
+                contributions: vec![],
+                hero_contributed: false,
+                taunt_redirect_unit_id: None,
+                mana_spent: 0,
             }),
             swiftness_removed: false,
             current_attack_unit_ids: vec![],
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: vec![],
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
         }));
 
@@ -1478,6 +1490,10 @@ mod tests {
             block_applied: 2,
             is_melee: true,
             attacking_unit_ids: vec![],
+            contributions: vec![],
+            hero_contributed: false,
+            taunt_redirect_unit_id: None,
+            mana_spent: 0,
         });
         let assign_features = encode_state(&state, 0);
         assert!(

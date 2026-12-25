@@ -15,7 +15,7 @@ use super::call_to_arms::apply_call_to_arms;
 use super::book_of_wisdom::apply_book_of_wisdom;
 use super::atomic::*;
 use super::blood_of_ancients::{apply_blood_of_ancients_basic, apply_blood_of_ancients_powered};
-use super::conditions::{evaluate_condition, evaluate_scaling, is_resolvable};
+use super::conditions::{evaluate_condition, evaluate_scaling, is_resolvable_with_context};
 use super::decompose::apply_decompose;
 use super::discard_for_bonus::apply_discard_for_bonus;
 use super::magic_talent::{apply_magic_talent_basic, apply_magic_talent_powered};
@@ -108,7 +108,7 @@ pub(super) fn resolve_one(
             effect,
             duration,
             scope,
-        } => apply_modifier(state, player_idx, effect, duration, scope),
+        } => apply_modifier(state, player_idx, effect, duration, scope, source_card_id),
         CardEffect::GainBlockElement { amount, element } => {
             apply_gain_block(state, player_idx, *amount, *element, source_card_id)
         }
@@ -160,7 +160,7 @@ pub(super) fn resolve_one(
 
         // === Structural effects ===
         CardEffect::Compound { effects } => ResolveResult::Decomposed(effects.clone()),
-        CardEffect::Choice { options } => resolve_choice(state, player_idx, options),
+        CardEffect::Choice { options } => resolve_choice(state, player_idx, options, source_card_id),
         CardEffect::Conditional {
             condition,
             then_effect,
@@ -175,7 +175,19 @@ pub(super) fn resolve_one(
 
         // === Combat targeting ===
         CardEffect::SelectCombatEnemy { template } => {
-            resolve_select_combat_enemy(state, player_idx, template, undo)
+            resolve_select_combat_enemy(state, player_idx, template, source_card_id, undo)
+        }
+        CardEffect::SkipBlockAndDamage => {
+            let events = crate::pvp::cancel_current_pvp_attack(state);
+            if events.is_empty() {
+                ResolveResult::Skipped
+            } else {
+                state.event_buffer.extend(events);
+                if let Some(stack) = undo.as_mut() {
+                    stack.set_checkpoint();
+                }
+                ResolveResult::Applied
+            }
         }
 
         // === Healing spells ===
@@ -338,10 +350,20 @@ pub(super) fn resolve_one(
     }
 }
 
-fn resolve_choice(state: &GameState, player_idx: usize, options: &[CardEffect]) -> ResolveResult {
+fn resolve_choice(
+    state: &GameState,
+    player_idx: usize,
+    options: &[CardEffect],
+    source_card_id: Option<&CardId>,
+) -> ResolveResult {
+    let source_card_color = source_card_id
+        .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
+        .map(|def| def.color);
     let resolvable: Vec<CardEffect> = options
         .iter()
-        .filter(|opt| is_resolvable(state, player_idx, opt))
+        .filter(|opt| {
+            is_resolvable_with_context(state, player_idx, opt, None, source_card_color)
+        })
         .filter(|opt| is_useful_in_current_combat_phase(state, player_idx, opt))
         .cloned()
         .collect();

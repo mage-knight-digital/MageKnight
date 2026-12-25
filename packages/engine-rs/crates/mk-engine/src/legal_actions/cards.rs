@@ -13,7 +13,7 @@ use crate::card_payment::can_pay_from_hand;
 use crate::card_play::{get_effective_sideways_value, is_rule_active};
 use crate::combat_resolution;
 use crate::effect_queue::{
-    is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
+    payment_preserves_effect_resources,
 };
 
 /// True if every category for this effect is Combat (i.e., the card has no non-combat utility).
@@ -164,6 +164,7 @@ impl NormalPlayabilityContext {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CombatPlayabilityContext {
     phase: CombatPhase,
+    is_pvp: bool,
     allow_sideways: bool,
     siege_only: bool,
     has_siege_add: bool,
@@ -214,16 +215,20 @@ impl CombatPlayabilityContext {
         let has_non_arcane_immune_enemy = matches!(
             phase,
             CombatPhase::RangedSiege | CombatPhase::Block | CombatPhase::Attack
-        ) && combat.is_some_and(|c| {
+        ) && (combat.is_some_and(|c| {
             crate::select_enemy::select_enemy_has_target(
                 state,
                 player_idx,
                 c,
                 &NON_ARCANE_IMMUNE_TEMPLATE,
             )
-        });
+        }) || state.pvp_combat.as_deref().is_some_and(|pvp| {
+            crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
+                || crate::pvp::pvp_has_any_unwounded_opponent_unit(state, pvp, player_idx)
+        }));
         Self {
             phase,
+            is_pvp: state.pvp_combat.is_some(),
             allow_sideways: !crate::pvp::is_pvp_sideways_blocked(state),
             siege_only: pvp_fortified_attack,
             has_siege_add,
@@ -403,6 +408,7 @@ fn enumerate_hand_cards(
                 hand_index,
                 &basic_effect,
                 card_mode.combat_ctx(),
+                Some(card_def.color),
             ) {
                 basic_actions.push(LegalAction::PlayCardBasic {
                     hand_index,
@@ -464,6 +470,7 @@ fn enumerate_powered_card(
             entry.hand_index,
             &powered_effect,
             mode.combat_ctx(),
+            Some(entry.card_def.color),
         )
     {
         return;
@@ -559,6 +566,7 @@ pub(super) fn is_effect_playable_for_enumeration(
         source_hand_index,
         effect,
         combat_ctx.as_ref(),
+        None,
     )
 }
 
@@ -568,6 +576,7 @@ fn is_effect_playable_with_ctx(
     source_hand_index: usize,
     effect: &CardEffect,
     combat_ctx: Option<&CombatPlayabilityContext>,
+    source_card_color: Option<CardColor>,
 ) -> bool {
     match effect {
         CardEffect::CardBoost { .. } => has_playable_card_boost_target(
@@ -577,7 +586,13 @@ fn is_effect_playable_with_ctx(
             combat_ctx,
             None,
         ),
-        _ => is_resolvable_excluding_hand_index(state, player_idx, effect, Some(source_hand_index)),
+        _ => crate::effect_queue::is_resolvable_with_context(
+            state,
+            player_idx,
+            effect,
+            Some(source_hand_index),
+            source_card_color,
+        ),
     }
 }
 
@@ -675,11 +690,12 @@ fn has_playable_card_boost_target(
 
             // Powered target effect itself must be resolvable in current context
             // and remain resource-payable after spending the booster's payment.
-            if !is_resolvable_excluding_hand_index(
+            if !crate::effect_queue::is_resolvable_with_context(
                 state,
                 player_idx,
                 &target_powered,
                 source_hand_index,
+                Some(target_def.color),
             ) || booster_payment.is_some_and(|payment| {
                 !payment_preserves_effect_resources(
                     state,
@@ -803,11 +819,16 @@ enum EffectLeafClass {
     Healing,
     /// `Disease`: neutral for move/influence gating; useful in Block and Attack, not RangedSiege.
     Disease,
-    /// `WingsOfNight`: skips enemy attacks — useful in RangedSiege & Block, useless in Attack.
+    /// `WingsOfNight` / `SkipBlockAndDamage`: skips enemy attacks — Block only in PvP, RangedSiege & Block in PvE.
     SkipEnemyAttack,
+    /// `PossessEnemy`: Block only in PvP, all combat phases in PvE.
+    PossessEnemy,
     /// `SelectCombatEnemy`: defeat-only templates (e.g. Whirlwind powered) are Attack-phase only;
-    /// other targeting templates are useful in all combat phases.
-    SelectCombatEnemy { defeat_only: bool },
+    /// `skip_attack` templates are Block-only in PvP.
+    SelectCombatEnemy {
+        defeat_only: bool,
+        skip_attack: bool,
+    },
     /// `SelectCombatEnemy` / `ApplyModifier` that only strips enemy fortifications or
     /// resistances (blocked by `ArcaneImmunity`).
     StripFortificationOrResistance,
@@ -854,6 +875,7 @@ impl EffectLeafClass {
                 | Self::RangedOrMeleeSpellAttack
                 | Self::Block
                 | Self::SkipEnemyAttack
+                | Self::PossessEnemy
                 | Self::SelectCombatEnemy { .. }
                 | Self::StripFortificationOrResistance
         )
@@ -890,11 +912,14 @@ impl EffectLeafClass {
                     }
                 }
                 Self::RangedOrMeleeSpellAttack
-                | Self::SkipEnemyAttack
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
-                Self::SelectCombatEnemy { defeat_only } => !defeat_only,
+                Self::SkipEnemyAttack | Self::PossessEnemy => !ctx.is_pvp,
+                Self::SelectCombatEnemy {
+                    defeat_only,
+                    skip_attack,
+                } => !(defeat_only || (skip_attack && ctx.is_pvp)),
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Move => ctx.move_cards_in_combat,
                 Self::Influence | Self::InfluenceWithUtility => ctx.influence_cards_in_combat,
@@ -904,10 +929,11 @@ impl EffectLeafClass {
                 Self::Block
                 | Self::Disease
                 | Self::SkipEnemyAttack
+                | Self::PossessEnemy
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
-                Self::SelectCombatEnemy { defeat_only } => !defeat_only,
+                Self::SelectCombatEnemy { defeat_only, .. } => !defeat_only,
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Move => ctx.has_cumbersome_enemy || ctx.move_cards_in_combat,
                 Self::Influence | Self::InfluenceWithUtility => ctx.influence_cards_in_combat,
@@ -920,10 +946,11 @@ impl EffectLeafClass {
                 Self::Attack { .. }
                 | Self::RangedOrMeleeSpellAttack
                 | Self::Disease
-                | Self::SelectCombatEnemy { .. }
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
+                Self::PossessEnemy => !ctx.is_pvp,
+                Self::SelectCombatEnemy { skip_attack, .. } => !(skip_attack && ctx.is_pvp),
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Influence
                 | Self::InfluenceWithUtility
@@ -1015,13 +1042,17 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
             ClassifiedEffect::Leaf(EffectLeafClass::Healing)
         }
         CardEffect::Disease => ClassifiedEffect::Leaf(EffectLeafClass::Disease),
-        CardEffect::WingsOfNight => ClassifiedEffect::Leaf(EffectLeafClass::SkipEnemyAttack),
+        CardEffect::WingsOfNight | CardEffect::SkipBlockAndDamage => {
+            ClassifiedEffect::Leaf(EffectLeafClass::SkipEnemyAttack)
+        }
+        CardEffect::PossessEnemy => ClassifiedEffect::Leaf(EffectLeafClass::PossessEnemy),
         CardEffect::SelectCombatEnemy { template } => {
             if is_strip_fortification_or_resistance_template(template) {
                 ClassifiedEffect::Leaf(EffectLeafClass::StripFortificationOrResistance)
             } else {
                 ClassifiedEffect::Leaf(EffectLeafClass::SelectCombatEnemy {
                     defeat_only: template.defeat,
+                    skip_attack: template.skip_attack,
                 })
             }
         }
@@ -1100,7 +1131,6 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::MindRead { .. }
         | CardEffect::CallToArms
         | CardEffect::FreeRecruit
-        | CardEffect::PossessEnemy
         | CardEffect::Meditation { .. }
         | CardEffect::RollDieForWound { .. }
         | CardEffect::ChooseBonusWithRisk { .. }

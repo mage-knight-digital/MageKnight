@@ -1466,6 +1466,8 @@ fn just_fame_summoned_faction_enemy_and_defeat_if_blocked_and_select_enemy() {
             ..Default::default()
         },
         unit_instance_id: Some(UnitInstanceId::from(TEST_UNIT_INSTANCE_0)),
+        card_id: None,
+        unit_mana_cost: None,
         continuation: Vec::new(),
     });
     let pre_sel_fame = sel_state.players[0].fame;
