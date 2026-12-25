@@ -46,6 +46,7 @@ export type {
   ClientPlayer,
   ClientPlayerUnit,
   ClientPursuingEnemy,
+  ClientPvpCombatState,
   ClientRuinsToken,
   ClientSite,
   ClientTilePlacement,
@@ -68,6 +69,9 @@ export type {
   MazePath,
   OverlayTileType,
   PlayerScoreResult,
+  PvpCombatPhase,
+  PvpDefenderAttendance,
+  PvpSubPhase,
   RoomBootstrapResponse,
   RoomStateResponse,
   RuinsTokenId,
@@ -134,6 +138,10 @@ export const ACTION_END_MOVEMENT = "EndMovement" as const;
 export const ACTION_RESOLVE_PURSUIT_MOVE = "ResolvePursuitMove" as const;
 export const ACTION_UNDERGROUND_TRAVEL = "UndergroundTravel" as const;
 export const ACTION_SELECT_SECRET_SITE_HEX = "SelectSecretSiteHex" as const;
+export const ACTION_INITIATE_PVP = "InitiatePvp" as const;
+export const ACTION_CHOOSE_PVP_ATTENDANCE = "ChoosePvpAttendance" as const;
+export const PVP_ATTENDANCE_FULL = "full" as const;
+export const PVP_ATTENDANCE_PARTIAL = "partial" as const;
 
 export const SERVER_MSG_HELLO = "hello" as const;
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;

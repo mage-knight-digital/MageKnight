@@ -501,6 +501,21 @@ export function narrateRustEvent(
       return msg(`${name} fights${enemyList}!`, EVENT_CATEGORY.COMBAT, pid);
     }
 
+    case "pvpCombatStarted": {
+      const aggId = field(event, "aggressor_id", "aggressorId") as string | undefined;
+      const defId = field(event, "defender_id", "defenderId") as string | undefined;
+      const aggName = aggId ? heroName(players, aggId) : "Aggressor";
+      const defName = defId ? heroName(players, defId) : "Defender";
+      return msg(`${aggName} attacks ${defName}!`, EVENT_CATEGORY.COMBAT, aggId);
+    }
+
+    case "pvpAttendanceChosen": {
+      const name = pid ? heroName(players, pid) : "Defender";
+      const attendance = event["attendance"] as string | undefined;
+      const label = attendance === "full" ? "full attendance" : "partial attendance";
+      return msg(`${name} defends with ${label}`, EVENT_CATEGORY.COMBAT, pid);
+    }
+
     case "combatEnded": {
       const totalFame = field(event, "total_fame_gained", "totalFameGained") as number | undefined;
       const defeated = field(event, "enemies_defeated", "enemiesDefeated") as number | undefined;

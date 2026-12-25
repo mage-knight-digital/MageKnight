@@ -46,10 +46,11 @@ from .vocabularies import (
 # - vocabulary v12 (#515): added Pursuit enemy ability actions, mode, and sources.
 # - vocabulary v13 (#502): added Control Over the Offers solo variant action, mode, and source.
 # - vocabulary v14 (#529): added both Shades of Tezla faction leader enemy IDs.
+# - vocabulary v17 (#452, #453): added PvP initiation & Defender Attendance actions, mode, and sources.
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 16
+CHECKPOINT_VOCABULARY_VERSION = 17
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (

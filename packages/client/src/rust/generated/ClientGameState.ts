@@ -10,6 +10,7 @@ import type { ClientMapState } from "./ClientMapState";
 import type { ClientOffers } from "./ClientOffers";
 import type { ClientPlayer } from "./ClientPlayer";
 import type { ClientPursuingEnemy } from "./ClientPursuingEnemy";
+import type { ClientPvpCombatState } from "./ClientPvpCombatState";
 import type { ClientVolkareState } from "./ClientVolkareState";
 import type { DayNightSequence } from "./DayNightSequence";
 import type { FinalScoreResult } from "./FinalScoreResult";
@@ -26,7 +27,7 @@ export type ClientGameState = { phase: GamePhase, roundPhase: RoundPhase, timeOf
 /**
  * The player whose private view this filtered snapshot was built for.
  */
-viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: PlayerId | null, players: Array<ClientPlayer>, map: ClientMapState, source: ClientManaSource, offers: ClientOffers, deckCounts: ClientDeckCounts, combat: ClientCombatState | null, woundPileCount: number | null, scenarioId?: ScenarioId, scenarioEndTriggered: boolean, gameEnded: boolean, 
+viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: PlayerId | null, players: Array<ClientPlayer>, map: ClientMapState, source: ClientManaSource, offers: ClientOffers, deckCounts: ClientDeckCounts, combat: ClientCombatState | null, pvpCombat?: ClientPvpCombatState, woundPileCount: number | null, scenarioId?: ScenarioId, scenarioEndTriggered: boolean, gameEnded: boolean, 
 /**
  * True when the viewer is currently permitted to concede the match.
  */

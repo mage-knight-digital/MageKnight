@@ -10,7 +10,7 @@ use mk_types::state::GameState;
 use crate::vocab::{
     MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_PURSUIT_MOVE_CHOICE,
     MODE_PENDING_RAMPAGING_CHALLENGE, MODE_PENDING_SELECT_SECRET_SITE_HEX,
-    MODE_PENDING_VOLKARE_ATTACK, MODE_VOCAB,
+    MODE_PENDING_VOLKARE_ATTACK, MODE_PVP_DEFENDER_ATTENDANCE, MODE_VOCAB,
 };
 
 /// Derive the mode string from game state and return its MODE_VOCAB index.
@@ -87,6 +87,15 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             mk_types::pending::DeferredPending::LevelUpRewards(_) => return "pending_level_up",
             _ => {}
         }
+    }
+
+    // PvP defender attendance window
+    if state
+        .pvp_combat
+        .as_ref()
+        .is_some_and(|p| p.phase == mk_types::enums::PvpCombatPhase::DefenderAttendance)
+    {
+        return MODE_PVP_DEFENDER_ATTENDANCE;
     }
 
     // Combat mode
@@ -395,9 +404,28 @@ mod tests {
         cases.push((tactics, "tactics_selection"));
         // Normal turn and combat
         cases.push((base_turn_state(), "normal_turn"));
+        // Combat mode
         let mut combat = base_turn_state();
         combat.combat = Some(Box::new(CombatState::default()));
         cases.push((combat, "combat"));
+        // PvP Defender Attendance mode
+        let mut pvp_att = base_turn_state();
+        pvp_att.pvp_combat = Some(Box::new(mk_types::state::PvpCombatState {
+            aggressor_id: mk_types::ids::PlayerId::from("player_0"),
+            aggressor_idx: 0,
+            defender_id: mk_types::ids::PlayerId::from("player_1"),
+            defender_idx: 1,
+            combat_hex_coord: mk_types::hex::HexCoord::new(0, 0),
+            aggressor_origin: None,
+            is_at_fortified_site: false,
+            phase: mk_types::enums::PvpCombatPhase::DefenderAttendance,
+            sub_phase: mk_types::enums::PvpSubPhase::Attack,
+            current_attacker_id: None,
+            defender_attendance: None,
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: false,
+        }));
+        cases.push((pvp_att, MODE_PVP_DEFENDER_ATTENDANCE));
         // Every active pending branch
         for (pending, expected) in active_pendings {
             let mut s = base_turn_state();

@@ -269,6 +269,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ForfeitTurn => "FORFEIT_TURN",
         LegalAction::UseFactionToken { .. } => "USE_FACTION_TOKEN",
         LegalAction::DiscardFactionTokenForBonus { .. } => "DISCARD_FACTION_TOKEN_FOR_BONUS",
+        LegalAction::InitiatePvp { .. } => crate::vocab::ACTION_INITIATE_PVP,
+        LegalAction::ChoosePvpAttendance { .. } => crate::vocab::ACTION_CHOOSE_PVP_ATTENDANCE,
         LegalAction::Undo => "UNDO",
     };
     ACTION_TYPE_VOCAB.encode(type_str)
@@ -615,6 +617,12 @@ fn populate_action_features(
         LegalAction::ResolveSourceOpeningReroll { reroll } => {
             scalars[SLOT_AMOUNT] = if *reroll { 1.0 } else { 0.0 };
         }
+        LegalAction::ChoosePvpAttendance { attendance } => {
+            scalars[SLOT_AMOUNT] = match attendance {
+                mk_types::enums::PvpDefenderAttendance::Full => 1.0,
+                mk_types::enums::PvpDefenderAttendance::Partial => 0.0,
+            };
+        }
         LegalAction::ResolveTacticDecision { data } => match data {
             mk_types::legal_action::TacticDecisionData::ManaSteal { die_index } => {
                 if let Some(die) = state.source.dice.get(*die_index) {
@@ -796,6 +804,11 @@ fn populate_action_features(
                 FactionTokenDiscardBonus::Influence => FACTION_TOKEN_INTERACTION_INFLUENCE as f32,
             };
             scalars[SLOT_AMOUNT] = scale(amount, 10.0);
+        }
+        LegalAction::InitiatePvp { target_player_id } => {
+            if let Some(target_idx) = state.players.iter().position(|p| p.id == *target_player_id) {
+                scalars[SLOT_CHOICE_INDEX] = scale(target_idx as f32, 5.0);
+            }
         }
     }
 }
@@ -1581,6 +1594,12 @@ mod tests {
             LegalAction::DiscardFactionTokenForBonus {
                 token_id: FactionTokenId::from(FIRE_GEM),
                 bonus: FactionTokenDiscardBonus::Fame,
+            },
+            LegalAction::InitiatePvp {
+                target_player_id: mk_types::ids::PlayerId::from("player_1"),
+            },
+            LegalAction::ChoosePvpAttendance {
+                attendance: mk_types::enums::PvpDefenderAttendance::Full,
             },
             LegalAction::Undo,
         ];
