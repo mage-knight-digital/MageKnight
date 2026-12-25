@@ -1250,6 +1250,56 @@ pub(crate) fn effective_unit_armor(
     (base_armor as i32 + modifier_bonus + attached_bonus).max(0) as u32
 }
 
+/// Whether any non-zero element in `attack_elements` is resisted by `unit_resistances`.
+///
+/// Used by PvP Damage Assignment (`#456`, rulebook pp. 11 & 19): if a Unit resists
+/// at least one element included in the attack, its effective Armor is doubled.
+pub fn pvp_attack_resisted_by_unit(
+    attack_elements: &ElementalValues,
+    unit_resistances: &[ResistanceElement],
+) -> bool {
+    (attack_elements.physical > 0 && is_attack_resisted(Element::Physical, unit_resistances))
+        || (attack_elements.fire > 0 && is_attack_resisted(Element::Fire, unit_resistances))
+        || (attack_elements.ice > 0 && is_attack_resisted(Element::Ice, unit_resistances))
+        || (attack_elements.cold_fire > 0
+            && is_attack_resisted(Element::ColdFire, unit_resistances))
+}
+
+/// Damage required to wound a PvP Unit given its effective Armor, attack elements,
+/// and effective resistances (doubles Armor when any included element is resisted).
+pub fn pvp_unit_wound_damage_cost(
+    base_armor: u32,
+    attack_elements: &ElementalValues,
+    unit_resistances: &[ResistanceElement],
+) -> u32 {
+    if pvp_attack_resisted_by_unit(attack_elements, unit_resistances) {
+        base_armor.saturating_mul(2)
+    } else {
+        base_armor
+    }
+}
+
+/// Compute the full PvP damage required to wound `state.players[blocker_idx].units[unit_idx]`,
+/// applying `effective_unit_armor` and `effective_unit_resistances` before resistance doubling.
+pub(crate) fn pvp_unit_effective_damage_cost(
+    state: &GameState,
+    blocker_idx: usize,
+    unit_idx: usize,
+    attack_elements: &ElementalValues,
+) -> Option<u32> {
+    let blocker = state.players.get(blocker_idx)?;
+    let unit = blocker.units.get(unit_idx)?;
+    let unit_def = mk_data::units::get_unit(unit.unit_id.as_str())?;
+    let armor = effective_unit_armor(blocker, unit_idx, unit_def.armor, &state.active_modifiers);
+    let resists = effective_unit_resistances(
+        blocker,
+        unit_idx,
+        unit_def.resistances,
+        &state.active_modifiers,
+    );
+    Some(pvp_unit_wound_damage_cost(armor, attack_elements, &resists))
+}
+
 /// Calculate result of assigning remaining enemy attack damage to a unit.
 ///
 /// Per Mage Knight rulebook (Assign Damage Phase, steps 4 & 6):

@@ -1,23 +1,25 @@
 //! Player vs. Player (PvP) combat initiation, conditions, Defender Attendance,
-//! Ranged & Siege phase, and Melee phase (`#452`, `#453`, `#454`, `#455`).
+//! Ranged & Siege phase, Melee phase, Damage Assignment, Artifact Stealing,
+//! Forced Retreat, and Outcome & Fame (`#452`–`#458`).
 //!
-//! Subsequent milestones extend this module with Damage Assignment (`#456`),
-//! Artifact Stealing & Forced Retreat (`#457`), Outcome & Fame (`#458`),
-//! and Special Combat Effects (`#459`).
+//! Subsequent milestone (`#459`) adds Special Combat Effects.
 
-use mk_data::cards::CARD_WOUND;
+use std::collections::BTreeSet;
+
+use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_WOUND};
 use mk_types::enums::{
-    CombatPhase, PvpBlockReason, PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase, SidewaysAs,
-    SiteType,
+    CombatPhase, DeedCardType, PvpArtifactLocation, PvpBlockReason, PvpCombatOutcome,
+    PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase, SidewaysAs, SiteType, UnitState,
 };
 use mk_types::events::GameEvent;
-use mk_types::hex::HexCoord;
-use mk_types::ids::{PlayerId, UnitInstanceId};
+use mk_types::hex::{HexCoord, HexDirection};
+use mk_types::ids::{CardId, PlayerId, UnitInstanceId};
+use mk_types::legal_action::LegalAction;
 use mk_types::modifier::{ModifierEffect, RuleOverride};
 use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::{
     CombatAccumulator, CooperativeAssaultEndTurn, Crystals, ElementalValues, GameState,
-    PlayerFlags, PlayerState, PvpCombatState, PvpPendingAttack, WoundsReceived,
+    MysteriousBoxUsage, PlayerFlags, PlayerState, PvpCombatState, PvpPendingAttack, WoundsReceived,
 };
 
 use crate::action_result::{ApplyError, ApplyResult};
@@ -26,6 +28,10 @@ use crate::end_turn;
 use crate::mana;
 use crate::modifiers;
 use crate::movement;
+use crate::undo::UndoStack;
+
+/// Damage required to steal an Artifact during PvP Melee `AssignDamage` (rulebook p. 12).
+pub const PVP_ARTIFACT_STEAL_COST: u32 = 5;
 
 // =============================================================================
 // Hex Exemption & Player Presence Queries
@@ -800,9 +806,776 @@ pub fn advance_after_pvp_damage_assignment(state: &mut GameState) -> Vec<GameEve
 
 /// End PvP combat as a draw after two consecutive passes in `Melee`.
 ///
-/// Hooked by #458 to withdraw the aggressor to `aggressor_origin` and emit `PvpCombatEnded`.
-pub fn finish_pvp_combat_draw(state: &mut GameState) {
+/// Withdraws the aggressor to `aggressor_origin` without triggering rampaging provocation,
+/// tile reveal, site assault, or immediate Forced Withdrawal wounds (rulebook p. 12),
+/// then runs `finish_pvp_combat` and emits `PlayerMoved` (strictly before `PvpCombatEnded`).
+pub fn finish_pvp_combat_draw(state: &mut GameState) -> Vec<GameEvent> {
+    let (aggressor_idx, aggressor_id, defender_id, combat_hex_coord, aggressor_origin) = {
+        let Some(pvp) = state.pvp_combat.as_deref() else {
+            return Vec::new();
+        };
+        (
+            pvp.aggressor_idx,
+            pvp.aggressor_id.clone(),
+            pvp.defender_id.clone(),
+            pvp.combat_hex_coord,
+            pvp.aggressor_origin,
+        )
+    };
+
+    let mut events = Vec::new();
+    if let Some(origin) = aggressor_origin {
+        if let Some(aggressor) = state.players.get_mut(aggressor_idx) {
+            aggressor.position = Some(origin);
+            // Remove the failed PvP destination so EndTurn Forced Withdrawal backtracks
+            // from `origin`, never back onto `combat_hex_coord` (matching combat_end.rs).
+            if aggressor.turn_move_history.len() >= 2
+                && aggressor.turn_move_history[aggressor.turn_move_history.len() - 2] == origin
+            {
+                aggressor.turn_move_history.pop();
+            }
+        }
+        events.push(GameEvent::PlayerMoved {
+            player_id: aggressor_id.clone(),
+            from: combat_hex_coord,
+            to: origin,
+        });
+    }
+
     finish_pvp_combat(state);
+
+    events.push(GameEvent::PvpCombatEnded {
+        aggressor_id,
+        defender_id,
+        outcome: PvpCombatOutcome::Draw,
+        victor_id: None,
+        loser_id: None,
+        fame_gained: 0,
+        aggressor_withdrew_to: aggressor_origin,
+    });
+    events
+}
+
+// =============================================================================
+// Damage Assignment, Artifact Stealing, Forced Retreat & Outcome (#456–#458)
+// =============================================================================
+
+/// Whether `card_id` is an Artifact card eligible to be stolen in PvP Melee.
+pub fn is_stealable_artifact_card(card_id: &CardId) -> bool {
+    mk_data::cards::get_card(card_id.as_str())
+        .is_some_and(|def| def.card_type == DeedCardType::Artifact)
+}
+
+fn mysterious_box_in_play_area_is_stealable(blocker: &PlayerState) -> bool {
+    blocker
+        .mysterious_box_state
+        .as_ref()
+        .is_none_or(|b| b.used_as == MysteriousBoxUsage::Basic)
+}
+
+fn return_mysterious_box_revealed_artifact(state: &mut GameState, blocker_idx: usize) {
+    if let Some(mbs) = state.players[blocker_idx].mysterious_box_state.take() {
+        state.decks.artifact_deck.push(mbs.revealed_artifact_id);
+    }
+}
+
+/// Enumerate all Artifacts stealable from `blocker_idx` in canonical deterministic order.
+pub fn stealable_pvp_artifacts(
+    state: &GameState,
+    blocker_idx: usize,
+) -> Vec<(CardId, PvpArtifactLocation, Option<UnitInstanceId>)> {
+    let Some(blocker) = state.players.get(blocker_idx) else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+
+    // 1. Discard pile (unique, sorted lexicographically)
+    let discard_ids: BTreeSet<&CardId> = blocker
+        .discard
+        .iter()
+        .filter(|id| is_stealable_artifact_card(id))
+        .collect();
+    for id in discard_ids {
+        result.push((id.clone(), PvpArtifactLocation::Discard, None));
+    }
+
+    // 2. Play area (unique, sorted lexicographically; Mysterious Box only if Basic)
+    let play_area_ids: BTreeSet<&CardId> = blocker
+        .play_area
+        .iter()
+        .filter(|id| {
+            is_stealable_artifact_card(id)
+                && (id.as_str() != CARD_MYSTERIOUS_BOX
+                    || mysterious_box_in_play_area_is_stealable(blocker))
+        })
+        .collect();
+    for id in play_area_ids {
+        result.push((id.clone(), PvpArtifactLocation::PlayArea, None));
+    }
+
+    // 3. Wounded units' attached banners (deduplicated, sorted by (unit_instance_id, banner_id))
+    let wounded_banners: BTreeSet<(&UnitInstanceId, &CardId)> = blocker
+        .attached_banners
+        .iter()
+        .filter(|b| {
+            is_stealable_artifact_card(&b.banner_id)
+                && blocker
+                    .units
+                    .iter()
+                    .any(|u| u.instance_id == b.unit_instance_id && u.wounded)
+        })
+        .map(|b| (&b.unit_instance_id, &b.banner_id))
+        .collect();
+    for (unit_id, banner_id) in wounded_banners {
+        result.push((
+            banner_id.clone(),
+            PvpArtifactLocation::WoundedUnit,
+            Some(unit_id.clone()),
+        ));
+    }
+
+    result
+}
+
+/// Validate a Forced Retreat destination and return its unmodified Move cost (including wall edge).
+pub fn validate_retreat_destination(
+    state: &GameState,
+    blocker_idx: usize,
+    combat_hex: HexCoord,
+    destination: HexCoord,
+) -> Option<u32> {
+    if destination.distance(combat_hex) != 1 {
+        return None;
+    }
+    let hex = state.map.hexes.get(&destination.key())?;
+    // Rulebook p. 12: unmodified terrain passability & cost (ignores movement modifiers/TerrainSafe).
+    let base_cost = movement::get_terrain_cost(hex.terrain, state.time_of_day)?;
+    if hex
+        .site
+        .as_ref()
+        .is_some_and(|s| s.site_type == SiteType::City && !state.scenario_config.cities_can_be_entered)
+    {
+        return None;
+    }
+    if !movement::is_safe_space(state, blocker_idx, destination) {
+        return None;
+    }
+    let wall_cost = u32::from(movement::has_wall_between(
+        &state.map,
+        combat_hex,
+        destination,
+    ));
+    Some(base_cost + wall_cost)
+}
+
+/// List all valid Forced Retreat destinations adjacent to `combat_hex` affordable with `available_damage`.
+pub fn valid_retreat_destinations(
+    state: &GameState,
+    blocker_idx: usize,
+    combat_hex: HexCoord,
+    available_damage: u32,
+) -> Vec<(HexCoord, u32)> {
+    let mut destinations = Vec::new();
+    for &dir in &HexDirection::ALL {
+        let dest = combat_hex.neighbor(dir);
+        if let Some(cost) = validate_retreat_destination(state, blocker_idx, combat_hex, dest) {
+            if cost <= available_damage {
+                destinations.push((dest, cost));
+            }
+        }
+    }
+    destinations.sort_by_key(|(dest, _)| (dest.q, dest.r));
+    destinations
+}
+
+/// Compute PvP victory Fame awarded when `victor` forces `loser` to retreat (rulebook p. 12).
+pub fn calculate_pvp_fame(victor: &PlayerState, loser: &PlayerState) -> u32 {
+    if victor.level < loser.level {
+        1 + 2 * (loser.level - victor.level)
+    } else if victor.level == loser.level && victor.fame < loser.fame {
+        1
+    } else {
+        0
+    }
+}
+
+fn transfer_pvp_keep_if_captured(
+    state: &mut GameState,
+    combat_hex_coord: HexCoord,
+    victor_id: &PlayerId,
+    loser_id: &PlayerId,
+) {
+    if let Some(hex) = state.map.hexes.get_mut(&combat_hex_coord.key()) {
+        if let Some(ref mut site) = hex.site {
+            if site.site_type == SiteType::Keep
+                && site.is_conquered
+                && site.owner.as_ref() == Some(loser_id)
+            {
+                site.owner = Some(victor_id.clone());
+                hex.shield_tokens = vec![victor_id.clone()];
+            }
+        }
+    }
+}
+
+/// Finalize PvP combat on Forced Retreat: award Fame, transfer captured Keep, clean up, emit outcome.
+pub(crate) fn end_pvp_by_forced_retreat(
+    state: &mut GameState,
+    victor_idx: usize,
+    loser_idx: usize,
+) -> Vec<GameEvent> {
+    let (aggressor_id, defender_id, combat_hex_coord) = {
+        let Some(pvp) = state.pvp_combat.as_deref() else {
+            return Vec::new();
+        };
+        (
+            pvp.aggressor_id.clone(),
+            pvp.defender_id.clone(),
+            pvp.combat_hex_coord,
+        )
+    };
+    let victor_id = state.players[victor_idx].id.clone();
+    let loser_id = state.players[loser_idx].id.clone();
+    let fame_gained = calculate_pvp_fame(&state.players[victor_idx], &state.players[loser_idx]);
+    state.players[victor_idx].fame += fame_gained;
+
+    transfer_pvp_keep_if_captured(state, combat_hex_coord, &victor_id, &loser_id);
+    finish_pvp_combat(state);
+
+    vec![GameEvent::PvpCombatEnded {
+        aggressor_id,
+        defender_id,
+        outcome: PvpCombatOutcome::VictoryByRetreat,
+        victor_id: Some(victor_id),
+        loser_id: Some(loser_id),
+        fame_gained,
+        aggressor_withdrew_to: None,
+    }]
+}
+
+/// Enumerate legal actions during PvP `AssignDamage` (attacker chooses damage allocation).
+pub(crate) fn enumerate_pvp_assign_damage(
+    state: &GameState,
+    player_idx: usize,
+    undo: &UndoStack,
+    actions: &mut Vec<LegalAction>,
+) {
+    let Some(pvp) = state.pvp_combat.as_deref() else {
+        return;
+    };
+    if pvp.phase == PvpCombatPhase::DefenderAttendance
+        || pvp.sub_phase != PvpSubPhase::AssignDamage
+    {
+        return;
+    }
+    let (attacker_idx, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
+    if player_idx != attacker_idx {
+        return;
+    }
+    let Some(pending) = pvp.pending_attack.as_ref() else {
+        return;
+    };
+    let blocker = &state.players[blocker_idx];
+
+    if blocker.armor > 0 && pending.remaining_damage >= blocker.armor {
+        actions.push(LegalAction::AssignPvpDamageToHero);
+    }
+
+    for (unit_idx, unit) in blocker.units.iter().enumerate() {
+        if unit.wounded
+            || unit.used_resistance_this_combat
+            || !matches!(unit.state, UnitState::Ready | UnitState::Spent)
+        {
+            continue;
+        }
+        if combat_resolution::pvp_unit_effective_damage_cost(
+            state,
+            blocker_idx,
+            unit_idx,
+            &pending.elements,
+        )
+        .is_some_and(|cost| cost > 0 && pending.remaining_damage >= cost)
+        {
+            actions.push(LegalAction::AssignPvpDamageToUnit {
+                unit_instance_id: unit.instance_id.clone(),
+            });
+        }
+    }
+
+    if pvp.phase == PvpCombatPhase::Melee {
+        if pending.remaining_damage >= PVP_ARTIFACT_STEAL_COST {
+            for (card_id, location, unit_instance_id) in
+                stealable_pvp_artifacts(state, blocker_idx)
+            {
+                actions.push(LegalAction::StealPvpArtifact {
+                    card_id,
+                    location,
+                    unit_instance_id,
+                });
+            }
+        }
+        for (destination, cost) in valid_retreat_destinations(
+            state,
+            blocker_idx,
+            pvp.combat_hex_coord,
+            pending.remaining_damage,
+        ) {
+            actions.push(LegalAction::ForcePvpRetreat { destination, cost });
+        }
+    }
+
+    actions.push(LegalAction::EndCombatPhase);
+    if crate::legal_actions::is_active_player(state, player_idx) && undo.can_undo() {
+        actions.push(LegalAction::Undo);
+    }
+}
+
+/// Apply `LegalAction::AssignPvpDamageToHero`.
+pub fn apply_assign_pvp_damage_to_hero(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    let (attacker_id, blocker_idx, blocker_id, blocker_armor, remaining_damage) = {
+        let pvp = state.pvp_combat.as_deref().ok_or_else(|| {
+            ApplyError::InternalError("AssignPvpDamageToHero: no active PvP combat".into())
+        })?;
+        if pvp.phase == PvpCombatPhase::DefenderAttendance
+            || pvp.sub_phase != PvpSubPhase::AssignDamage
+        {
+            return Err(ApplyError::InternalError(
+                "AssignPvpDamageToHero: not in PvP AssignDamage sub-phase".into(),
+            ));
+        }
+        let (attacker_idx, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
+        if player_idx != attacker_idx {
+            return Err(ApplyError::InternalError(
+                "AssignPvpDamageToHero: not the current PvP attacker".into(),
+            ));
+        }
+        let pending = pvp.pending_attack.as_ref().ok_or_else(|| {
+            ApplyError::InternalError("AssignPvpDamageToHero: no pending PvP attack".into())
+        })?;
+        (
+            state.players[attacker_idx].id.clone(),
+            blocker_idx,
+            state.players[blocker_idx].id.clone(),
+            state.players[blocker_idx].armor,
+            pending.remaining_damage,
+        )
+    };
+
+    if blocker_armor == 0 || remaining_damage < blocker_armor {
+        return Err(ApplyError::InternalError(format!(
+            "AssignPvpDamageToHero: insufficient damage ({remaining_damage} < armor {blocker_armor})"
+        )));
+    }
+
+    let wounds_to_hand = {
+        let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
+        pvp.pending_attack
+            .as_mut()
+            .expect("validated above")
+            .remaining_damage -= blocker_armor;
+        let entry = pvp
+            .wounds_to_hand_by_player
+            .entry(blocker_id.clone())
+            .or_insert(0);
+        *entry += 1;
+        *entry
+    };
+
+    let (triggered, was_knocked_out) = {
+        let blocker = &mut state.players[blocker_idx];
+        crate::effect_queue::add_wounds_to_hand(blocker, 1);
+        blocker.wounds_received_this_turn.hand += 1;
+        let triggered = combat_resolution::is_knockout_triggered(
+            wounds_to_hand,
+            combat_resolution::printed_hand_limit(blocker),
+        );
+        let was_knocked_out = blocker.flags.contains(PlayerFlags::KNOCKED_OUT);
+        if triggered {
+            blocker.flags.insert(PlayerFlags::KNOCKED_OUT);
+            crate::action_pipeline::discard_non_wounds_from_hand(blocker);
+        }
+        (triggered, was_knocked_out)
+    };
+    if let Some(ref mut pile) = state.wound_pile_count {
+        *pile = pile.saturating_sub(1);
+    }
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: vec![GameEvent::PvpDamageAssigned {
+            attacker_id,
+            blocker_id,
+            damage: blocker_armor,
+            target_unit_id: None,
+            wounds: 1,
+            fortitude_negated: false,
+            knocked_out: triggered && !was_knocked_out,
+        }],
+    })
+}
+
+/// Apply `LegalAction::AssignPvpDamageToUnit`.
+pub fn apply_assign_pvp_damage_to_unit(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &UnitInstanceId,
+) -> Result<ApplyResult, ApplyError> {
+    let (attacker_id, blocker_idx, blocker_id, attack_elements, remaining_damage) = {
+        let pvp = state.pvp_combat.as_deref().ok_or_else(|| {
+            ApplyError::InternalError("AssignPvpDamageToUnit: no active PvP combat".into())
+        })?;
+        if pvp.phase == PvpCombatPhase::DefenderAttendance
+            || pvp.sub_phase != PvpSubPhase::AssignDamage
+        {
+            return Err(ApplyError::InternalError(
+                "AssignPvpDamageToUnit: not in PvP AssignDamage sub-phase".into(),
+            ));
+        }
+        let (attacker_idx, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
+        if player_idx != attacker_idx {
+            return Err(ApplyError::InternalError(
+                "AssignPvpDamageToUnit: not the current PvP attacker".into(),
+            ));
+        }
+        let pending = pvp.pending_attack.as_ref().ok_or_else(|| {
+            ApplyError::InternalError("AssignPvpDamageToUnit: no pending PvP attack".into())
+        })?;
+        (
+            state.players[attacker_idx].id.clone(),
+            blocker_idx,
+            state.players[blocker_idx].id.clone(),
+            pending.elements,
+            pending.remaining_damage,
+        )
+    };
+
+    let (unit_idx, unit_id) = {
+        let blocker = &state.players[blocker_idx];
+        let unit_idx = blocker
+            .units
+            .iter()
+            .position(|u| u.instance_id == *unit_instance_id)
+            .ok_or_else(|| {
+                ApplyError::InternalError(format!(
+                    "AssignPvpDamageToUnit: unit {} not found on blocker",
+                    unit_instance_id.as_str()
+                ))
+            })?;
+        let unit = &blocker.units[unit_idx];
+        if unit.wounded
+            || unit.used_resistance_this_combat
+            || !matches!(unit.state, UnitState::Ready | UnitState::Spent)
+        {
+            return Err(ApplyError::InternalError(
+                "AssignPvpDamageToUnit: unit is not eligible to receive PvP damage".into(),
+            ));
+        }
+        (unit_idx, unit.unit_id.clone())
+    };
+
+    let cost = combat_resolution::pvp_unit_effective_damage_cost(
+        state,
+        blocker_idx,
+        unit_idx,
+        &attack_elements,
+    )
+    .ok_or_else(|| {
+        ApplyError::InternalError("AssignPvpDamageToUnit: unknown unit definition".into())
+    })?;
+    if cost == 0 || remaining_damage < cost {
+        return Err(ApplyError::InternalError(format!(
+            "AssignPvpDamageToUnit: insufficient damage ({remaining_damage} < cost {cost})"
+        )));
+    }
+
+    state
+        .pvp_combat
+        .as_deref_mut()
+        .expect("validated above")
+        .pending_attack
+        .as_mut()
+        .expect("validated above")
+        .remaining_damage -= cost;
+
+    let fortitude_negated =
+        crate::action_pipeline::try_negate_wound_with_fortitude(state, blocker_idx, unit_instance_id);
+    let wounds = if fortitude_negated {
+        state.players[blocker_idx].units[unit_idx].used_resistance_this_combat = true;
+        0
+    } else {
+        state.players[blocker_idx].units[unit_idx].wounded = true;
+        1
+    };
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: vec![GameEvent::PvpDamageAssigned {
+            attacker_id,
+            blocker_id,
+            damage: cost,
+            target_unit_id: Some(unit_id),
+            wounds,
+            fortitude_negated,
+            knocked_out: false,
+        }],
+    })
+}
+
+/// Apply `LegalAction::StealPvpArtifact`.
+pub fn apply_steal_pvp_artifact(
+    state: &mut GameState,
+    player_idx: usize,
+    card_id: &CardId,
+    location: PvpArtifactLocation,
+    unit_instance_id: Option<&UnitInstanceId>,
+) -> Result<ApplyResult, ApplyError> {
+    let (attacker_id, blocker_idx, blocker_id) = {
+        let pvp = state.pvp_combat.as_deref().ok_or_else(|| {
+            ApplyError::InternalError("StealPvpArtifact: no active PvP combat".into())
+        })?;
+        if pvp.phase != PvpCombatPhase::Melee || pvp.sub_phase != PvpSubPhase::AssignDamage {
+            return Err(ApplyError::InternalError(
+                "StealPvpArtifact: only legal during PvP Melee AssignDamage".into(),
+            ));
+        }
+        let (attacker_idx, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
+        if player_idx != attacker_idx {
+            return Err(ApplyError::InternalError(
+                "StealPvpArtifact: not the current PvP attacker".into(),
+            ));
+        }
+        let pending = pvp.pending_attack.as_ref().ok_or_else(|| {
+            ApplyError::InternalError("StealPvpArtifact: no pending PvP attack".into())
+        })?;
+        if pending.remaining_damage < PVP_ARTIFACT_STEAL_COST {
+            return Err(ApplyError::InternalError(format!(
+                "StealPvpArtifact: insufficient damage ({} < {PVP_ARTIFACT_STEAL_COST})",
+                pending.remaining_damage
+            )));
+        }
+        (
+            state.players[attacker_idx].id.clone(),
+            blocker_idx,
+            state.players[blocker_idx].id.clone(),
+        )
+    };
+
+    if !is_stealable_artifact_card(card_id) {
+        return Err(ApplyError::InternalError(format!(
+            "StealPvpArtifact: {} is not an Artifact card",
+            card_id.as_str()
+        )));
+    }
+
+    let is_mysterious_box = card_id.as_str() == CARD_MYSTERIOUS_BOX;
+    let mut clear_mysterious_box = false;
+
+    match location {
+        PvpArtifactLocation::Discard => {
+            if unit_instance_id.is_some() {
+                return Err(ApplyError::InternalError(
+                    "StealPvpArtifact: unit_instance_id must be None for Discard".into(),
+                ));
+            }
+            let blocker = &mut state.players[blocker_idx];
+            let pos = blocker
+                .discard
+                .iter()
+                .position(|c| c == card_id)
+                .ok_or_else(|| {
+                    ApplyError::InternalError(format!(
+                        "StealPvpArtifact: {} not found in blocker discard",
+                        card_id.as_str()
+                    ))
+                })?;
+            blocker.discard.remove(pos);
+        }
+        PvpArtifactLocation::PlayArea => {
+            if unit_instance_id.is_some() {
+                return Err(ApplyError::InternalError(
+                    "StealPvpArtifact: unit_instance_id must be None for PlayArea".into(),
+                ));
+            }
+            let blocker = &mut state.players[blocker_idx];
+            if is_mysterious_box && !mysterious_box_in_play_area_is_stealable(blocker) {
+                return Err(ApplyError::InternalError(
+                    "StealPvpArtifact: Mysterious Box in this usage mode cannot be stolen from PlayArea"
+                        .into(),
+                ));
+            }
+            let pos = blocker
+                .play_area
+                .iter()
+                .position(|c| c == card_id)
+                .ok_or_else(|| {
+                    ApplyError::InternalError(format!(
+                        "StealPvpArtifact: {} not found in blocker play area",
+                        card_id.as_str()
+                    ))
+                })?;
+            blocker.play_area.remove(pos);
+            clear_mysterious_box = is_mysterious_box;
+        }
+        PvpArtifactLocation::WoundedUnit => {
+            let uid = unit_instance_id.ok_or_else(|| {
+                ApplyError::InternalError(
+                    "StealPvpArtifact: unit_instance_id required for WoundedUnit".into(),
+                )
+            })?;
+            let blocker = &mut state.players[blocker_idx];
+            let unit_wounded = blocker
+                .units
+                .iter()
+                .any(|u| u.instance_id == *uid && u.wounded);
+            if !unit_wounded {
+                return Err(ApplyError::InternalError(
+                    "StealPvpArtifact: target unit does not exist or is not wounded".into(),
+                ));
+            }
+            let banner_pos = blocker
+                .attached_banners
+                .iter()
+                .position(|b| b.unit_instance_id == *uid && b.banner_id == *card_id)
+                .ok_or_else(|| {
+                    ApplyError::InternalError(format!(
+                        "StealPvpArtifact: {} not attached to wounded unit {}",
+                        card_id.as_str(),
+                        uid.as_str()
+                    ))
+                })?;
+            blocker.attached_banners.remove(banner_pos);
+            if is_mysterious_box {
+                if let Some(pos) = blocker
+                    .play_area
+                    .iter()
+                    .position(|c| c.as_str() == CARD_MYSTERIOUS_BOX)
+                {
+                    blocker.play_area.remove(pos);
+                }
+                clear_mysterious_box = true;
+            }
+        }
+    }
+
+    if clear_mysterious_box {
+        return_mysterious_box_revealed_artifact(state, blocker_idx);
+    }
+
+    state.players[player_idx].discard.push(card_id.clone());
+    state
+        .pvp_combat
+        .as_deref_mut()
+        .expect("validated above")
+        .pending_attack
+        .as_mut()
+        .expect("validated above")
+        .remaining_damage -= PVP_ARTIFACT_STEAL_COST;
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: vec![GameEvent::PvpArtifactStolen {
+            attacker_id,
+            blocker_id,
+            card_id: card_id.clone(),
+            location,
+        }],
+    })
+}
+
+/// Apply `LegalAction::ForcePvpRetreat`.
+pub fn apply_force_pvp_retreat(
+    state: &mut GameState,
+    player_idx: usize,
+    destination: HexCoord,
+    cost: u32,
+) -> Result<ApplyResult, ApplyError> {
+    let (attacker_id, blocker_idx, blocker_id, combat_hex, aggressor_idx, remaining_damage) = {
+        let pvp = state.pvp_combat.as_deref().ok_or_else(|| {
+            ApplyError::InternalError("ForcePvpRetreat: no active PvP combat".into())
+        })?;
+        if pvp.phase != PvpCombatPhase::Melee || pvp.sub_phase != PvpSubPhase::AssignDamage {
+            return Err(ApplyError::InternalError(
+                "ForcePvpRetreat: only legal during PvP Melee AssignDamage".into(),
+            ));
+        }
+        let (attacker_idx, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
+        if player_idx != attacker_idx {
+            return Err(ApplyError::InternalError(
+                "ForcePvpRetreat: not the current PvP attacker".into(),
+            ));
+        }
+        let pending = pvp.pending_attack.as_ref().ok_or_else(|| {
+            ApplyError::InternalError("ForcePvpRetreat: no pending PvP attack".into())
+        })?;
+        (
+            state.players[attacker_idx].id.clone(),
+            blocker_idx,
+            state.players[blocker_idx].id.clone(),
+            pvp.combat_hex_coord,
+            pvp.aggressor_idx,
+            pending.remaining_damage,
+        )
+    };
+
+    let actual_cost = validate_retreat_destination(state, blocker_idx, combat_hex, destination)
+        .ok_or_else(|| {
+            ApplyError::InternalError(format!(
+                "ForcePvpRetreat: ({}, {}) is not a valid retreat destination",
+                destination.q, destination.r
+            ))
+        })?;
+    if actual_cost != cost {
+        return Err(ApplyError::InternalError(format!(
+            "ForcePvpRetreat: cost mismatch (got {cost}, expected {actual_cost})"
+        )));
+    }
+    if remaining_damage < actual_cost {
+        return Err(ApplyError::InternalError(format!(
+            "ForcePvpRetreat: insufficient damage ({remaining_damage} < {actual_cost})"
+        )));
+    }
+
+    state
+        .pvp_combat
+        .as_deref_mut()
+        .expect("validated above")
+        .pending_attack
+        .as_mut()
+        .expect("validated above")
+        .remaining_damage -= actual_cost;
+
+    let blocker = &mut state.players[blocker_idx];
+    blocker.position = Some(destination);
+    if blocker_idx == aggressor_idx {
+        movement::record_move_step(blocker, combat_hex, destination);
+    }
+
+    let mut events = vec![
+        GameEvent::PlayerMoved {
+            player_id: blocker_id.clone(),
+            from: combat_hex,
+            to: destination,
+        },
+        GameEvent::PvpForcedRetreat {
+            attacker_id,
+            blocker_id,
+            destination,
+            damage_spent: actual_cost,
+        },
+    ];
+    events.extend(end_pvp_by_forced_retreat(state, player_idx, blocker_idx));
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events,
+    })
 }
 
 /// Commit accumulated eligible attacks during PvP `Attack` (`Attack -> Block`).
@@ -942,7 +1715,7 @@ pub fn apply_pvp_end_combat_phase(
             if consecutive_passes >= 2 {
                 match phase {
                     PvpCombatPhase::RangedSiege => events.extend(begin_pvp_melee(state)),
-                    PvpCombatPhase::Melee => finish_pvp_combat_draw(state),
+                    PvpCombatPhase::Melee => events.extend(finish_pvp_combat_draw(state)),
                     PvpCombatPhase::DefenderAttendance => unreachable!("checked above"),
                 }
             } else {
@@ -1034,9 +1807,19 @@ pub fn apply_pvp_end_combat_phase(
                 events,
             })
         }
-        PvpSubPhase::AssignDamage => Err(ApplyError::InternalError(
-            "EndCombatPhase: PvP AssignDamage not yet implemented".into(),
-        )),
+        PvpSubPhase::AssignDamage => {
+            if player_idx != attacker_idx {
+                return Err(ApplyError::InternalError(
+                    "EndCombatPhase: not the current PvP attacker".into(),
+                ));
+            }
+            let events = advance_after_pvp_damage_assignment(state);
+            Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events,
+            })
+        }
     }
 }
 
@@ -1127,6 +1910,14 @@ pub fn finish_pvp_combat(state: &mut GameState) {
 
     modifiers::expire_modifiers_combat(&mut state.active_modifiers);
     clear_pvp_participant_accumulators(state, pvp.aggressor_idx, pvp.defender_idx);
+    for participant_idx in [pvp.aggressor_idx, pvp.defender_idx] {
+        if let Some(participant) = state.players.get_mut(participant_idx) {
+            for unit in &mut participant.units {
+                unit.used_resistance_this_combat = false;
+            }
+            participant.skill_cooldowns.used_this_combat.clear();
+        }
+    }
     if let Some(agg) = state.players.get_mut(pvp.aggressor_idx) {
         agg.flags
             .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN);
@@ -1212,7 +2003,6 @@ fn cleanup_partial_defender_on_combat_end(
     defender.spells_cast_by_color_this_turn.clear();
     defender.units_attacked_or_blocked_this_turn.clear();
     defender.wounds_received_this_turn = WoundsReceived::default();
-    defender.skill_cooldowns.used_this_combat.clear();
     defender.scheduled_card_effects.clear();
 
     defender.flags.remove(
