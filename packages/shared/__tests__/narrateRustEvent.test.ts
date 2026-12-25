@@ -640,4 +640,89 @@ describe("narrateRustEvent", () => {
       category: "combat",
     });
   });
+
+  it("narrates pvpAttackDeclared, pvpAttackPassed, pvpBlockResolved, and pvpPhaseChanged events", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpAttackDeclared",
+          attacker_id: "player_1",
+          blocker_id: "player_0",
+          phase: "ranged_siege",
+          total_attack: 4,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea declares attack against Krang for 4",
+      category: "combat",
+      playerId: "player_1",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpAttackPassed",
+          player_id: "player_0",
+          phase: "melee",
+          consecutive_passes: 1,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang passes in PvP combat",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpBlockResolved",
+          blocker_id: "player_0",
+          attacker_id: "player_1",
+          phase: "ranged_siege",
+          remaining_damage: 0,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang fully blocks the attack",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpBlockResolved",
+          blocker_id: "player_0",
+          attacker_id: "player_1",
+          phase: "ranged_siege",
+          remaining_damage: 2,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang blocks, leaving 2 damage",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpPhaseChanged",
+          phase: "melee",
+          sub_phase: "attack",
+          active_player_id: "player_0",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "PvP Melee: Attack — Krang",
+      category: "combat",
+      playerId: "player_0",
+    });
+  });
 });

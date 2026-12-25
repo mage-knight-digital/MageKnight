@@ -98,6 +98,7 @@ export type { PlayerId } from "./PlayerId";
 export type { PlayerScoreResult } from "./PlayerScoreResult";
 export type { PvpCombatPhase } from "./PvpCombatPhase";
 export type { PvpDefenderAttendance } from "./PvpDefenderAttendance";
+export type { PvpPendingAttack } from "./PvpPendingAttack";
 export type { PvpSubPhase } from "./PvpSubPhase";
 export type { RampagingEnemyType } from "./RampagingEnemyType";
 export type { RelicModuleConfig } from "./RelicModuleConfig";

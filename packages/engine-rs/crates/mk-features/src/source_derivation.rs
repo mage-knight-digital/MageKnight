@@ -27,7 +27,7 @@ pub fn derive_source(action: &LegalAction, state: &GameState, player_idx: usize)
 
 /// Derive the source string for a legal action.
 pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: usize) -> &'static str {
-    let in_combat = state.combat.is_some();
+    let in_combat = mk_engine::pvp::is_in_any_combat(state);
 
     match action {
         // === Movement & Exploration ===

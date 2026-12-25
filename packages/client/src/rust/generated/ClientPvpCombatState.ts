@@ -3,9 +3,10 @@ import type { HexCoord } from "./HexCoord";
 import type { PlayerId } from "./PlayerId";
 import type { PvpCombatPhase } from "./PvpCombatPhase";
 import type { PvpDefenderAttendance } from "./PvpDefenderAttendance";
+import type { PvpPendingAttack } from "./PvpPendingAttack";
 import type { PvpSubPhase } from "./PvpSubPhase";
 
 /**
  * Filtered Player vs. Player combat state sent to clients.
  */
-export type ClientPvpCombatState = { aggressorId: PlayerId, defenderId: PlayerId, combatHexCoord: HexCoord, isAtFortifiedSite: boolean, phase: PvpCombatPhase, subPhase: PvpSubPhase, currentAttackerId?: PlayerId, defenderAttendance?: PvpDefenderAttendance, };
+export type ClientPvpCombatState = { aggressorId: PlayerId, defenderId: PlayerId, combatHexCoord: HexCoord, isAtFortifiedSite: boolean, phase: PvpCombatPhase, subPhase: PvpSubPhase, currentAttackerId?: PlayerId, defenderAttendance?: PvpDefenderAttendance, pendingAttack?: PvpPendingAttack, swiftnessRemoved: boolean, consecutivePasses: number, };

@@ -2823,6 +2823,16 @@ test("decodeServerMessage validates pvpCombat snapshots and PvP action tokens", 
       phase: "ranged_siege" as const,
       currentAttackerId: "player_1",
       defenderAttendance: "partial" as const,
+      pendingAttack: {
+        elements: { physical: 0, fire: 4, ice: 0, coldFire: 0 },
+        totalAttack: 4,
+        remainingDamage: 4,
+        blockApplied: 0,
+        isMelee: false,
+        attackingUnitIds: ["unit_0"],
+      },
+      swiftnessRemoved: false,
+      consecutivePasses: 1,
     };
     const beforeAttendance = conn.options.onGameUpdate.mock.calls.length;
     conn.deliver(
@@ -2842,6 +2852,28 @@ test("decodeServerMessage validates pvpCombat snapshots and PvP action tokens", 
       { ...validPvp, defenderAttendance: "half" },
       { ...validPvp, isAtFortifiedSite: "yes" },
       { ...validPvp, combatHexCoord: { q: "1", r: 0 } },
+      { ...validPvp, swiftnessRemoved: "no" },
+      { ...validPvp, consecutivePasses: -1 },
+      {
+        ...validPvp,
+        pendingAttack: {
+          elements: { physical: 0, fire: "4", ice: 0, coldFire: 0 },
+          totalAttack: 4,
+          remainingDamage: 4,
+          blockApplied: 0,
+          isMelee: false,
+        },
+      },
+      {
+        ...validPvp,
+        pendingAttack: {
+          elements: { physical: 0, fire: 4, ice: 0, coldFire: 0 },
+          totalAttack: 4,
+          remainingDamage: 4,
+          blockApplied: 0,
+          isMelee: "no",
+        },
+      },
     ];
     const updatesBeforeInvalid = conn.options.onGameUpdate.mock.calls.length;
     const errorsBeforeInvalid = conn.options.onError.mock.calls.length;

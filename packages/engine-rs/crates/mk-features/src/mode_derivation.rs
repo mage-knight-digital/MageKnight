@@ -98,8 +98,8 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
         return MODE_PVP_DEFENDER_ATTENDANCE;
     }
 
-    // Combat mode
-    if state.combat.is_some() {
+    // Combat mode (PvE or PvP Ranged/Siege/Melee)
+    if mk_engine::pvp::is_in_any_combat(state) {
         return "combat";
     }
 

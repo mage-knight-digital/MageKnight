@@ -4,6 +4,7 @@ import type { CardId } from "./CardId";
 import type { CardPlayMode } from "./CardPlayMode";
 import type { CombatPhase } from "./CombatPhase";
 import type { CombatType } from "./CombatType";
+import type { ElementalValues } from "./ElementalValues";
 import type { EnemyId } from "./EnemyId";
 import type { Faction } from "./Faction";
 import type { FactionTokenId } from "./FactionTokenId";
@@ -11,7 +12,9 @@ import type { Hero } from "./Hero";
 import type { HexCoord } from "./HexCoord";
 import type { ManaColor } from "./ManaColor";
 import type { PlayerId } from "./PlayerId";
+import type { PvpCombatPhase } from "./PvpCombatPhase";
 import type { PvpDefenderAttendance } from "./PvpDefenderAttendance";
+import type { PvpSubPhase } from "./PvpSubPhase";
 import type { SiteType } from "./SiteType";
 import type { SkillId } from "./SkillId";
 import type { TacticId } from "./TacticId";
@@ -96,4 +99,4 @@ effect_description?: string, } | { "type": "interactiveSkillReturned", player_id
 /**
  * Human-readable detail about the action (e.g. terrain type, hex coord, color).
  */
-detail?: string, } | { "type": "undone", player_id: PlayerId, } | { "type": "playerEliminated", player_id: PlayerId, reason: string, } | { "type": "pvpCombatStarted", aggressor_id: PlayerId, defender_id: PlayerId, hex: HexCoord, is_at_fortified_site: boolean, } | { "type": "pvpAttendanceChosen", player_id: PlayerId, attendance: PvpDefenderAttendance, } | { "type": "gameEnded", reason: string, winning_player_id?: PlayerId, };
+detail?: string, } | { "type": "undone", player_id: PlayerId, } | { "type": "playerEliminated", player_id: PlayerId, reason: string, } | { "type": "pvpCombatStarted", aggressor_id: PlayerId, defender_id: PlayerId, hex: HexCoord, is_at_fortified_site: boolean, } | { "type": "pvpAttendanceChosen", player_id: PlayerId, attendance: PvpDefenderAttendance, } | { "type": "pvpAttackDeclared", attacker_id: PlayerId, blocker_id: PlayerId, phase: PvpCombatPhase, total_attack: number, attack_elements: ElementalValues, } | { "type": "pvpAttackPassed", player_id: PlayerId, phase: PvpCombatPhase, consecutive_passes: number, } | { "type": "pvpBlockResolved", blocker_id: PlayerId, attacker_id: PlayerId, phase: PvpCombatPhase, effective_block: number, damage_reduction: number, remaining_damage: number, swiftness_removed: boolean, } | { "type": "pvpPhaseChanged", phase: PvpCombatPhase, sub_phase: PvpSubPhase, active_player_id: PlayerId, } | { "type": "gameEnded", reason: string, winning_player_id?: PlayerId, };
