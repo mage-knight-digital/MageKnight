@@ -1756,7 +1756,8 @@ fn forced_withdrawal_honors_fixed_cost_overlays_and_underground_travel_skips_vol
         );
     }
 
-    // Part B: UndergroundTravel skips destinations occupied by active Volkare or another Hero.
+    // Part B: UndergroundTravel skips destinations occupied by active Volkare, another Hero,
+    // or blocked by an active TerrainProhibition (e.g. Mist Form prohibiting Hills).
     {
         let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         state.round_phase = RoundPhase::PlayerTurns;
@@ -1768,6 +1769,7 @@ fn forced_withdrawal_honors_fixed_cost_overlays_and_underground_travel_skips_vol
         let bridge = HexCoord::new(1, 0);
         let volkare_tomb = HexCoord::new(2, 0);
         let hero_dungeon = HexCoord::new(0, 1);
+        let prohibited_hills_tomb = HexCoord::new(0, -1);
         let safe_tomb = HexCoord::new(-1, 0);
         state.map.hexes.clear();
         state.map.hexes.insert(
@@ -1787,6 +1789,14 @@ fn forced_withdrawal_honors_fixed_cost_overlays_and_underground_travel_skips_vol
             make_hex(hero_dungeon, Terrain::Plains, Some(make_site(SiteType::Dungeon, true))),
         );
         state.map.hexes.insert(
+            prohibited_hills_tomb.key(),
+            make_hex(
+                prohibited_hills_tomb,
+                Terrain::Hills,
+                Some(make_site(SiteType::Tomb, true)),
+            ),
+        );
+        state.map.hexes.insert(
             safe_tomb.key(),
             make_hex(safe_tomb, Terrain::Plains, Some(make_site(SiteType::Tomb, true))),
         );
@@ -1798,9 +1808,21 @@ fn forced_withdrawal_honors_fixed_cost_overlays_and_underground_travel_skips_vol
         );
         state.players[0].position = Some(origin);
         state.players[1].position = Some(hero_dungeon);
+        state.players[0].hand = vec![CardId::from(CARD_MIST_FORM)];
+        state.source.dice.clear();
+        give_mana(&mut state, ManaColor::Blue);
         state.players[0].move_points = 5;
 
-        let undo = UndoStack::new();
+        let mut undo = UndoStack::new();
+        // Play Mist Form basic -> TerrainProhibition([Hills, Mountain]).
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MIST_FORM),
+            },
+        );
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
         assert!(
             !legal.actions.iter().any(|a| matches!(
@@ -1815,6 +1837,13 @@ fn forced_withdrawal_honors_fixed_cost_overlays_and_underground_travel_skips_vol
                 LegalAction::UndergroundTravel { target, .. } if *target == hero_dungeon
             )),
             "UndergroundTravel must not land on a conquered Dungeon occupied by another Hero"
+        );
+        assert!(
+            !legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::UndergroundTravel { target, .. } if *target == prohibited_hills_tomb
+            )),
+            "UndergroundTravel must not land on terrain prohibited by Mist Form"
         );
         assert!(
             legal.actions.contains(&LegalAction::UndergroundTravel {

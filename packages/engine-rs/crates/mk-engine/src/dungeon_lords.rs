@@ -287,6 +287,7 @@ pub(crate) fn compute_underground_travel_targets(
             visited.insert(neighbor);
             if is_conquered_dungeon_or_tomb(state, neighbor)
                 && crate::movement::is_safe_space(state, player_idx, neighbor)
+                && !crate::movement::is_hex_prohibited_by_modifiers(state, player_idx, neighbor)
             {
                 targets.push((neighbor, next_cost));
             }
