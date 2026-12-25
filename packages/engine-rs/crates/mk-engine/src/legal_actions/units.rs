@@ -24,7 +24,7 @@ pub(super) fn enumerate_healing_pool_actions(
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
-    if state.combat.is_some() {
+    if crate::pvp::is_in_any_combat(state) {
         return;
     }
 
@@ -50,7 +50,7 @@ pub(super) fn enumerate_unit_actions(
     let player = &state.players[player_idx];
 
     // Guard: not in combat, not resting
-    if state.combat.is_some() {
+    if crate::pvp::is_in_any_combat(state) {
         return;
     }
     if player.flags.contains(PlayerFlags::IS_RESTING)
@@ -360,6 +360,59 @@ pub(crate) fn unit_combat_gate(
     Ok(())
 }
 
+/// Combat-wide conditions for activating any unit in active PvP combat:
+/// the player must be the current PvP actor, not in `DefenderAttendance`,
+/// and not in `AssignDamage`.
+pub(crate) fn unit_pvp_combat_gate(
+    state: &GameState,
+    player_idx: usize,
+    pvp: &mk_types::state::PvpCombatState,
+) -> Result<(), &'static str> {
+    if !crate::pvp::is_pvp_active_player(state, player_idx) {
+        return Err("not active player in PvP combat");
+    }
+    if pvp.phase == mk_types::enums::PvpCombatPhase::DefenderAttendance {
+        return Err("cannot activate unit during DefenderAttendance");
+    }
+    if pvp.sub_phase == mk_types::enums::PvpSubPhase::AssignDamage {
+        return Err("cannot activate unit during AssignDamage phase");
+    }
+    Ok(())
+}
+
+fn ability_is_playable_in_pvp_combat_with(
+    state: &GameState,
+    player_idx: usize,
+    pvp: &mk_types::state::PvpCombatState,
+    slot: &mk_data::units::UnitAbilitySlot,
+    can_afford: impl Fn(ManaColor) -> bool,
+) -> bool {
+    if matches!(
+        slot.ability,
+        UnitAbility::Other { .. } | UnitAbility::SelectCombatEnemy(_)
+    ) || !is_combat_ability(&slot.ability)
+    {
+        return false;
+    }
+    let Some(combat_phase) = crate::pvp::pvp_phase_as_combat_phase(pvp) else {
+        return false;
+    };
+    let ranged_blocked = pvp.phase == mk_types::enums::PvpCombatPhase::RangedSiege
+        && pvp.sub_phase == mk_types::enums::PvpSubPhase::Attack
+        && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
+        && !crate::combat::has_add_siege_to_attacks(state, player_idx);
+    if !phase_allows_ability(&slot.ability, combat_phase, ranged_blocked) {
+        return false;
+    }
+    if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
+        && !can_afford(ManaColor::Black)
+    {
+        return false;
+    }
+    slot.mana_cost
+        .is_none_or(|color| can_afford(ManaColor::from(color)))
+}
+
 /// Whether a unit ability slot can be used right now, ignoring the unit's own
 /// readiness and the combat's `units_allowed` / Heroes assault gates.
 ///
@@ -375,6 +428,9 @@ pub(crate) fn unit_ability_usable_now(
 ) -> bool {
     if let Some(combat) = state.combat.as_deref() {
         return ability_is_playable_in_combat_with(state, player_idx, combat, slot, can_afford);
+    }
+    if let Some(pvp) = state.pvp_combat.as_deref() {
+        return ability_is_playable_in_pvp_combat_with(state, player_idx, pvp, slot, can_afford);
     }
     let player = &state.players[player_idx];
     if matches!(slot.ability, UnitAbility::Other { .. }) || !is_noncombat_ability(&slot.ability) {
@@ -454,6 +510,10 @@ pub(super) fn enumerate_unit_activations(
             )
             .is_err()
             {
+                continue;
+            }
+        } else if let Some(pvp) = state.pvp_combat.as_deref() {
+            if unit_pvp_combat_gate(state, player_idx, pvp).is_err() {
                 continue;
             }
         }

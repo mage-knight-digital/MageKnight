@@ -88,12 +88,11 @@ pub(super) fn enumerate_block_boost(
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
-    let combat = match state.combat.as_ref() {
-        Some(c) => c,
-        None => return,
+    let Some(phase) = crate::pvp::combat_phase_for_state(state) else {
+        return;
     };
 
-    if combat.phase != CombatPhase::Block {
+    if phase != CombatPhase::Block {
         return;
     }
 
@@ -363,10 +362,16 @@ pub(super) fn enumerate_conversion_actions(
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
-    let combat = match state.combat.as_ref() {
-        Some(c) => c,
-        None => return,
+    let Some(phase) = crate::pvp::combat_phase_for_state(state) else {
+        return;
     };
+
+    let pvp_ranged_blocked = state.pvp_combat.as_deref().is_some_and(|pvp| {
+        pvp.phase == mk_types::enums::PvpCombatPhase::RangedSiege
+            && pvp.sub_phase == mk_types::enums::PvpSubPhase::Attack
+            && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
+            && !crate::combat::has_add_siege_to_attacks(state, player_idx)
+    });
 
     let player = &state.players[player_idx];
     let player_id = &player.id;
@@ -389,10 +394,10 @@ pub(super) fn enumerate_conversion_actions(
 
                 let in_correct_phase = match attack_type {
                     mk_types::modifier::CombatValueType::Attack => {
-                        combat.phase == CombatPhase::Attack
+                        phase == CombatPhase::Attack
                     }
                     mk_types::modifier::CombatValueType::Ranged => {
-                        combat.phase == CombatPhase::RangedSiege
+                        phase == CombatPhase::RangedSiege && !pvp_ranged_blocked
                     }
                     _ => false,
                 };
@@ -420,7 +425,7 @@ pub(super) fn enumerate_conversion_actions(
     }
 
     // Influence-to-Block conversions
-    if player.influence_points > 0 && combat.phase == CombatPhase::Block {
+    if player.influence_points > 0 && phase == CombatPhase::Block {
         let mut seen_elements = Vec::new();
         for modifier in crate::modifiers::modifiers_for(
             &state.active_modifiers,

@@ -226,7 +226,7 @@ pub(super) fn apply_power_of_crystals_basic(state: &mut GameState, player_idx: u
 
 pub(super) fn apply_power_of_crystals_powered(state: &mut GameState, player_idx: usize) -> ResolveResult {
     // Cannot use in combat
-    if state.combat.is_some() {
+    if crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
     }
 

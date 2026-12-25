@@ -128,10 +128,8 @@ pub(crate) fn enumerate_discard_for_bonus_choices(
     // Count eligible cards for discard
     let player = &state.players[player_idx];
     let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
-    let combat_ctx = state
-        .combat
-        .as_ref()
-        .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
+    let combat_ctx = crate::pvp::combat_phase_for_state(state)
+        .map(|phase| CombatPlayabilityContext::from_state(state, player_idx, phase));
     let actual_max = max_discard_count(&player.hand, dfb);
     let pre_filter_len = actions.len();
 

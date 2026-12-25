@@ -82,9 +82,18 @@ impl UndoPolicy {
             // escalates to checkpoint if resolve_summons draws a hidden enemy token, and
             // Block escalates if DefeatIfBlocked or zeroed attacks finish the fight).
             LegalAction::EndCombatPhase => {
-                if state.combat.as_ref().is_some_and(|c| {
-                    c.phase == CombatPhase::Attack || c.is_won()
-                }) {
+                if state.pvp_combat.is_some()
+                    || state.combat.as_ref().is_some_and(|c| {
+                        c.phase == CombatPhase::Attack || c.is_won()
+                    })
+                {
+                    Self::Checkpoint
+                } else {
+                    Self::Save
+                }
+            }
+            LegalAction::ResolveAttack => {
+                if state.pvp_combat.is_some() {
                     Self::Checkpoint
                 } else {
                     Self::Save
@@ -121,7 +130,6 @@ impl UndoPolicy {
             | LegalAction::AssignDamageToUnit { .. }
             | LegalAction::DeclareRest
             | LegalAction::CompleteRest { .. }
-            | LegalAction::ResolveAttack
             | LegalAction::UseSkill { .. }
             | LegalAction::FlipSkillBack { .. }
             | LegalAction::RotateMasterOfChaosFree

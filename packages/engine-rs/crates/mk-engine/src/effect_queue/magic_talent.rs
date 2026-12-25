@@ -64,13 +64,13 @@ pub(super) fn is_offer_spell_mode_allowed(
     // Magic Talent S5 / Basic Action Cards O5:
     // No Combat spell outside Combat, no Healing spell during Combat, and
     // enforce ordinary combat-phase restrictions (e.g., Tornado only in Attack).
-    if let Some(combat) = state.combat.as_ref() {
-        if combat.phase == CombatPhase::AssignDamage
+    if let Some(phase) = crate::pvp::combat_phase_for_state(state) {
+        if phase == CombatPhase::AssignDamage
             || categories.contains(&CardCategory::Healing)
             || crate::legal_actions::cards::is_combat_effect_dominated(
                 state,
                 player_idx,
-                combat.phase,
+                phase,
                 effect,
             )
         {

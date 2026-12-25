@@ -99,7 +99,7 @@ pub(super) fn apply_mana_overload_target(
             combat_type,
             element,
         } => {
-            if state.combat.is_some() {
+            if crate::pvp::is_in_any_combat(state) {
                 crate::combat::apply_attack_with_modifiers(
                     state,
                     player_idx,
@@ -110,7 +110,7 @@ pub(super) fn apply_mana_overload_target(
             }
         }
         ManaOverloadTarget::Block { element } => {
-            if state.combat.is_some() {
+            if crate::pvp::is_in_any_combat(state) {
                 add_block_to_accumulator(state, player_idx, bonus, element);
             }
         }
@@ -204,7 +204,7 @@ pub(super) fn apply_gain_attack(
     source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     // Attack only applies in combat
-    if state.combat.is_none() {
+    if !crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
     }
 
@@ -212,46 +212,44 @@ pub(super) fn apply_gain_attack(
     let element = consume_single_card_elements(state, player_idx, element, source_card_id);
 
     // BowAttackTransformation hook: during RangedSiege, Ranged/Siege attack → choice
-    if matches!(combat_type, CombatType::Ranged | CombatType::Siege) {
-        if let Some(combat) = &state.combat {
-            if combat.phase == CombatPhase::RangedSiege {
-                let player_id = &state.players[player_idx].id;
-                let has_bow = crate::modifiers::modifiers_for(
-                    &state.active_modifiers,
-                    crate::modifiers::ModifierTarget::Player(player_id),
-                )
-                .any(|m| matches!(&m.effect, ModifierEffect::BowAttackTransformation));
-                if has_bow {
-                    let (opt0, opt1) = match combat_type {
-                        CombatType::Ranged => (
-                            CardEffect::GainAttackBowResolved {
-                                amount: amount * 2,
-                                combat_type: CombatType::Ranged,
-                                element,
-                            },
-                            CardEffect::GainAttackBowResolved {
-                                amount,
-                                combat_type: CombatType::Siege,
-                                element,
-                            },
-                        ),
-                        CombatType::Siege => (
-                            CardEffect::GainAttackBowResolved {
-                                amount: amount * 2,
-                                combat_type: CombatType::Siege,
-                                element,
-                            },
-                            CardEffect::GainAttackBowResolved {
-                                amount,
-                                combat_type: CombatType::Ranged,
-                                element,
-                            },
-                        ),
-                        _ => unreachable!(),
-                    };
-                    return ResolveResult::NeedsChoice(vec![opt0, opt1]);
-                }
-            }
+    if matches!(combat_type, CombatType::Ranged | CombatType::Siege)
+        && crate::pvp::combat_phase_for_state(state) == Some(CombatPhase::RangedSiege)
+    {
+        let player_id = &state.players[player_idx].id;
+        let has_bow = crate::modifiers::modifiers_for(
+            &state.active_modifiers,
+            crate::modifiers::ModifierTarget::Player(player_id),
+        )
+        .any(|m| matches!(&m.effect, ModifierEffect::BowAttackTransformation));
+        if has_bow {
+            let (opt0, opt1) = match combat_type {
+                CombatType::Ranged => (
+                    CardEffect::GainAttackBowResolved {
+                        amount: amount * 2,
+                        combat_type: CombatType::Ranged,
+                        element,
+                    },
+                    CardEffect::GainAttackBowResolved {
+                        amount,
+                        combat_type: CombatType::Siege,
+                        element,
+                    },
+                ),
+                CombatType::Siege => (
+                    CardEffect::GainAttackBowResolved {
+                        amount: amount * 2,
+                        combat_type: CombatType::Siege,
+                        element,
+                    },
+                    CardEffect::GainAttackBowResolved {
+                        amount,
+                        combat_type: CombatType::Ranged,
+                        element,
+                    },
+                ),
+                _ => unreachable!(),
+            };
+            return ResolveResult::NeedsChoice(vec![opt0, opt1]);
         }
     }
 
@@ -269,7 +267,7 @@ pub(super) fn apply_gain_attack_bow_resolved(
     element: Element,
     source_card_id: Option<&CardId>,
 ) -> ResolveResult {
-    if state.combat.is_none() {
+    if !crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
     }
 
@@ -285,7 +283,7 @@ pub(super) fn apply_gain_block(
     source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     // Block only applies in combat
-    if state.combat.is_none() {
+    if !crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
     }
 

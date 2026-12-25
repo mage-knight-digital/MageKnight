@@ -64,7 +64,7 @@ pub(super) fn mana_bolt_payable_colors(
     state: &GameState,
     is_payable: impl Fn(ManaColor) -> bool,
 ) -> impl Iterator<Item = BasicManaColor> {
-    let in_combat = state.combat.is_some();
+    let in_combat = crate::pvp::is_in_any_combat(state);
     ALL_BASIC_MANA_COLORS
         .into_iter()
         .filter(move |&color| in_combat && is_payable(ManaColor::from(color)))

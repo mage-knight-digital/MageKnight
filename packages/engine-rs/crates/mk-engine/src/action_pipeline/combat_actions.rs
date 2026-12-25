@@ -349,6 +349,9 @@ pub(super) fn apply_resolve_attack(
     player_idx: usize,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    if state.pvp_combat.is_some() {
+        return crate::pvp::apply_pvp_resolve_attack(state, player_idx);
+    }
     let combat = state
         .combat
         .as_ref()
@@ -837,6 +840,9 @@ pub(super) fn apply_end_combat_phase(
     player_idx: usize,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    if state.pvp_combat.is_some() {
+        return crate::pvp::apply_pvp_end_combat_phase(state, player_idx);
+    }
     let player_id = state.players[player_idx].id.clone();
     let mut phase_events: Vec<GameEvent> = Vec::new();
 

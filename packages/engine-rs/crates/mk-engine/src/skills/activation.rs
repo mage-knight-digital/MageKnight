@@ -163,8 +163,8 @@ pub(crate) fn is_skill_usable_in_context(
     use mk_types::modifier::ModifierSource;
 
     let player = &state.players[player_idx];
-    let in_combat = state.combat.is_some();
-    let combat_phase = state.combat.as_ref().map(|c| c.phase);
+    let combat_phase = crate::pvp::combat_phase_for_state(state);
+    let in_combat = combat_phase.is_some();
     let is_interacting = crate::card_play::is_player_interacting(player);
 
     // This restriction also applies when borrowing a skill through Circlet.
@@ -522,7 +522,7 @@ pub(crate) fn can_flip_skill_back(
 
     match skill_id.as_str() {
         SKILL_KRANG_SHAMANIC_RITUAL => {
-            state.combat.is_none()
+            state.combat.is_none() && state.pvp_combat.is_none()
                 && state.pending_cooperative_assault_end_turn.is_none()
                 && !player.flags.intersects(
                     PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN

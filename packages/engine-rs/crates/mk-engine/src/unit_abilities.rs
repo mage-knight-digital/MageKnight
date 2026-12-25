@@ -74,6 +74,7 @@ pub(crate) fn apply_unit_attack(
     let boosted = (value as i32 + unit_attack_bonus + leadership_bonus).max(0) as u32;
     apply_attack_with_modifiers(state, player_idx, boosted, combat_type, element);
     record_unit_attack_or_block(state, player_idx, unit_instance_id);
+    crate::pvp::record_pvp_contributing_unit(state, unit_instance_id);
 }
 
 /// Apply a unit block (base `value` + `unit_block_bonus` + one-shot `LeadershipBonus`),
@@ -249,7 +250,7 @@ pub(crate) fn execute_unit_ability(
         }
         UnitAbility::AttackOrBlockWoundSelf { value, element } => {
             use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
-            let option = match state.combat.as_ref().map(|c| c.phase) {
+            let option = match crate::pvp::combat_phase_for_state(state) {
                 Some(CombatPhase::Attack) => UnitAbilityChoiceOption::GainAttack { value, element },
                 Some(CombatPhase::Block) => UnitAbilityChoiceOption::GainBlock { value, element },
                 other => {

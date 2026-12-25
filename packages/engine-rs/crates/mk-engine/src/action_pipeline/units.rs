@@ -163,6 +163,9 @@ pub(super) fn apply_activate_unit(
             Some(unit_instance_id.as_str()),
         )
         .map_err(|reason| ApplyError::InternalError(format!("ActivateUnit: {reason}")))?;
+    } else if let Some(pvp) = state.pvp_combat.as_deref() {
+        crate::legal_actions::units::unit_pvp_combat_gate(state, player_idx, pvp)
+            .map_err(|reason| ApplyError::InternalError(format!("ActivateUnit: {reason}")))?;
     }
     if !crate::legal_actions::units::unit_ability_usable_with_own_mana(state, player_idx, slot) {
         return Err(ApplyError::InternalError(format!(
@@ -220,7 +223,7 @@ fn resolve_unit_ability_choice_option(
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     // Validate before taking the pending so rejected choices leave it intact.
-    let combat_phase = state.combat.as_ref().map(|c| c.phase);
+    let combat_phase = crate::pvp::combat_phase_for_state(state);
     let chosen = match state.players[player_idx].pending.active.as_ref() {
         Some(ActivePending::UnitAbilityChoice { options, .. }) => {
             let option = *options.get(choice_index).ok_or_else(|| {

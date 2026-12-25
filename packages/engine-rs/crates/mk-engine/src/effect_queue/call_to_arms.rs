@@ -78,6 +78,10 @@ fn ability_is_borrowable(
         if gate.is_err() {
             return false;
         }
+    } else if let Some(pvp) = state.pvp_combat.as_deref() {
+        if crate::legal_actions::units::unit_pvp_combat_gate(state, player_idx, pvp).is_err() {
+            return false;
+        }
     }
     unit_ability_usable_now(state, player_idx, slot, can_afford)
 }
