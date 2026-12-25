@@ -520,6 +520,12 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
         return Err(EndTurnError::InvalidPlayerIndex);
     }
 
+    // Mandatory PvP: mirror `end_turn`'s guard so a depleted player sharing a non-exempt
+    // hex with an eligible rival cannot dodge PvP via ForfeitTurn.
+    if !crate::pvp::eligible_pvp_targets(state, player_idx).is_empty() {
+        return Err(EndTurnError::MustInitiatePvp);
+    }
+
     // Clear any unanswered cooperative assault proposal or lingering PvP state before forfeiting turn.
     state.pending_cooperative_assault = None;
     state.pvp_combat = None;
@@ -1574,24 +1580,32 @@ fn advance_from_turn_slot(
     apply_plunder_decision(state, next_player_idx);
 
     // Sparing Power before-turn setup: if next player has sparing_power and hasn't flipped
-    {
-        let next_player = &state.players[next_player_idx];
-        if next_player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_SPARING_POWER)
-            && !next_player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
-            && !next_player
-                .flags
-                .contains(PlayerFlags::SPARING_POWER_USED_THIS_TURN)
-        {
-            let player = &mut state.players[next_player_idx];
-            player.flags.insert(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
-            player.pending.active = Some(mk_types::pending::ActivePending::TacticDecision(
-                mk_types::pending::PendingTacticDecision::SparingPower,
-            ));
-        }
-    }
+    maybe_offer_sparing_power(state, next_player_idx);
 
     EndTurnResult::NextPlayer {
         next_player_idx,
+    }
+}
+
+/// Offer Sparing Power before-turn prompt when the player holds an unflipped, unused
+/// Sparing Power tactic and has no active blocking pending choice (e.g., Village plunder
+/// or deferred turn-start tactic pending).
+pub(crate) fn maybe_offer_sparing_power(state: &mut GameState, player_idx: usize) {
+    let should_offer = {
+        let player = &state.players[player_idx];
+        !player.pending.has_active()
+            && player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_SPARING_POWER)
+            && !player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
+            && !player
+                .flags
+                .contains(PlayerFlags::SPARING_POWER_USED_THIS_TURN)
+    };
+    if should_offer {
+        let player = &mut state.players[player_idx];
+        player.flags.insert(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
+        player.pending.active = Some(mk_types::pending::ActivePending::TacticDecision(
+            mk_types::pending::PendingTacticDecision::SparingPower,
+        ));
     }
 }
 

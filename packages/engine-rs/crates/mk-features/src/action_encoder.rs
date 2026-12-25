@@ -1627,6 +1627,52 @@ mod tests {
         assert_eq!(scalars[19], scale(3.0, 20.0), "discard index");
     }
 
+    #[test]
+    fn pvp_actions_encode_attendance_and_target_index() {
+        let mut state = mk_engine::setup::create_multiplayer_game(
+            1,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::full_conquest_2p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+        );
+        mk_engine::setup::place_initial_tiles(&mut state);
+        let target_id = state.players[1].id.clone();
+
+        let full = encode_single_action(
+            &state,
+            1,
+            &LegalAction::ChoosePvpAttendance {
+                attendance: mk_types::enums::PvpDefenderAttendance::Full,
+            },
+        )
+        .scalars;
+        assert_eq!(full[SLOT_AMOUNT], 1.0, "full attendance encodes 1.0");
+
+        let partial = encode_single_action(
+            &state,
+            1,
+            &LegalAction::ChoosePvpAttendance {
+                attendance: mk_types::enums::PvpDefenderAttendance::Partial,
+            },
+        )
+        .scalars;
+        assert_eq!(partial[SLOT_AMOUNT], 0.0, "partial attendance encodes 0.0");
+
+        let initiate = encode_single_action(
+            &state,
+            0,
+            &LegalAction::InitiatePvp {
+                target_player_id: target_id,
+            },
+        )
+        .scalars;
+        assert_eq!(
+            initiate[SLOT_CHOICE_INDEX],
+            scale(1.0, 5.0),
+            "initiate pvp encodes target player index"
+        );
+    }
+
     // =========================================================================
     // Headline value encoding tests
     // =========================================================================

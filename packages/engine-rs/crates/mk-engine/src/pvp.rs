@@ -5,7 +5,6 @@
 //! Outcome & Fame (`#458`), and Special Combat Effects (`#459`).
 
 use mk_data::cards::CARD_WOUND;
-use mk_data::tactics::TACTIC_SPARING_POWER;
 use mk_types::enums::{
     CombatPhase, PvpBlockReason, PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase, SiteType,
 };
@@ -27,14 +26,6 @@ use crate::movement;
 // =============================================================================
 // Hex Exemption & Player Presence Queries
 // =============================================================================
-
-/// Whether `site_type` is unconditionally exempt from PvP (normal Portal or City).
-///
-/// Prefer [`is_pvp_exempt_hex`] when a `GameState` is available so closed Portals
-/// (*One to Return*) and destroyed Cities (*The Lost Relic*) are handled accurately.
-pub fn is_pvp_exempt_site(site_type: SiteType) -> bool {
-    matches!(site_type, SiteType::Portal | SiteType::City)
-}
 
 /// Whether `coord` is a multi-hero PvP-exempt space (open Portal or non-destroyed City).
 pub fn is_pvp_exempt_hex(state: &GameState, coord: HexCoord) -> bool {
@@ -368,26 +359,25 @@ fn maybe_offer_defender_plunder(state: &mut GameState) {
     end_turn::apply_plunder_decision(state, defender_idx);
 }
 
-fn maybe_offer_defender_sparing_power(state: &mut GameState) {
-    let Some(defender_idx) = state.pvp_combat.as_ref().map(|p| p.defender_idx) else {
-        return;
-    };
-    let offer_sparing_power = {
-        let defender = &state.players[defender_idx];
-        !defender.pending.has_active()
-            && defender.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_SPARING_POWER)
-            && !defender.flags.contains(PlayerFlags::TACTIC_FLIPPED)
-            && !defender
-                .flags
-                .contains(PlayerFlags::SPARING_POWER_USED_THIS_TURN)
-    };
-    if offer_sparing_power {
-        let defender = &mut state.players[defender_idx];
-        defender.flags.insert(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
-        defender.pending.active = Some(ActivePending::TacticDecision(
-            PendingTacticDecision::SparingPower,
-        ));
+/// Offer the deferred Village plunder prompt once no pending blocks it, even after
+/// Full attendance has been chosen. Returns `true` if a new pending was opened and
+/// callers must pause before starting `RangedSiege`.
+fn maybe_offer_deferred_plunder_before_ranged_siege(
+    state: &mut GameState,
+    defender_idx: usize,
+) -> bool {
+    let plunder_pending = state
+        .pvp_combat
+        .as_ref()
+        .is_some_and(|p| !p.pre_attendance_plunder_checked);
+    if !plunder_pending {
+        return false;
     }
+    if let Some(ref mut pvp) = state.pvp_combat {
+        pvp.pre_attendance_plunder_checked = true;
+    }
+    end_turn::apply_plunder_decision(state, defender_idx);
+    state.players[defender_idx].pending.has_active()
 }
 
 /// Prepare defender pre-attendance before-turn / other-player actions when entering PvP.
@@ -404,7 +394,7 @@ pub fn prepare_defender_pre_attendance(state: &mut GameState) {
     maybe_offer_defender_plunder(state);
 
     // 3. Offer Sparing Power before-turn prompt if unflipped, unused this turn, and unblocked.
-    maybe_offer_defender_sparing_power(state);
+    end_turn::maybe_offer_sparing_power(state, defender_idx);
 }
 
 /// Advance `DefenderAttendance` transitions after any dispatched action.
@@ -426,9 +416,14 @@ pub(crate) fn sync_defender_attendance_transitions(state: &mut GameState) {
     match attendance {
         None => {
             maybe_offer_defender_plunder(state);
-            maybe_offer_defender_sparing_power(state);
+            end_turn::maybe_offer_sparing_power(state, defender_idx);
         }
-        Some(PvpDefenderAttendance::Full) => begin_pvp_ranged_siege(state),
+        Some(PvpDefenderAttendance::Full) => {
+            if maybe_offer_deferred_plunder_before_ranged_siege(state, defender_idx) {
+                return;
+            }
+            begin_pvp_ranged_siege(state);
+        }
         Some(PvpDefenderAttendance::Partial) => {}
     }
 }
@@ -494,7 +489,9 @@ pub fn apply_choose_pvp_attendance(
             end_turn::start_player_turn(state, defender_idx);
             end_turn::refresh_or_clear_turn_start_tactic_pending(state, defender_idx);
 
-            if !state.players[defender_idx].pending.has_active() {
+            if !state.players[defender_idx].pending.has_active()
+                && !maybe_offer_deferred_plunder_before_ranged_siege(state, defender_idx)
+            {
                 begin_pvp_ranged_siege(state);
             }
         }

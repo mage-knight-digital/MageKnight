@@ -14,9 +14,9 @@ use mk_data::skills::{
     SKILL_ARYTHEA_MOTIVATION, SKILL_TOVAK_RESISTANCE_BREAK, SKILL_TOVAK_SHIELD_MASTERY,
 };
 use mk_data::tactics::{TACTIC_MANA_SEARCH, TACTIC_MANA_STEAL, TACTIC_SPARING_POWER};
-use mk_engine::action_pipeline::{apply_legal_action, ApplyError};
+use mk_engine::action_pipeline::{apply_checked_action, apply_legal_action, ApplyError};
 use mk_engine::client_state::to_client_state;
-use mk_engine::end_turn::{end_turn, EndTurnError, EndTurnResult};
+use mk_engine::end_turn::{end_turn, forfeit_turn, EndTurnError, EndTurnResult};
 use mk_engine::legal_actions::{active_player_id, enumerate_legal_actions_with_undo};
 use mk_engine::movement::{execute_move, MoveError};
 use mk_engine::pvp::{
@@ -31,7 +31,7 @@ use mk_types::enums::{
 };
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, EnemyTokenId, PlayerId, SkillId, SourceDieId, TacticId};
+use mk_types::ids::{CardId, EnemyId, EnemyTokenId, PlayerId, SkillId, SourceDieId, TacticId};
 use mk_types::legal_action::{LegalAction, TacticDecisionData};
 use mk_types::modifier::{
     ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
@@ -39,7 +39,8 @@ use mk_types::modifier::{
 use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::{
     HexEnemy, HexState, InteractiveSkillPlacement, InteractiveSkillPayload, ManaToken,
-    ManaTokenSource, MasterOfChaosState, PlayerFlags, ReturnedSourceOpening, Site, SourceDie,
+    ManaTokenSource, MasterOfChaosState, PlayerFlags, PursuingEnemy, ReturnedSourceOpening, Site,
+    SourceDie,
 };
 
 fn setup_pvp_2p(seed: u32) -> mk_types::state::GameState {
@@ -464,6 +465,7 @@ fn wound_only_hand_unlocked_by_pre_attendance_plunder_or_sparing_power() {
 
     let mut undo = UndoStack::new();
     undo.save(&state);
+    assert!(undo.can_undo());
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -475,12 +477,18 @@ fn wound_only_hand_unlocked_by_pre_attendance_plunder_or_sparing_power() {
         epoch,
     )
     .unwrap();
+    // InitiatePvp itself must immediately create an undo checkpoint.
+    assert!(undo.is_checkpoint_active());
+    assert!(!undo.can_undo());
     assert!(!defender_can_fully_attend(&state.players[1]));
     // Unconquered village triggers PlunderDecision before attendance choice.
     assert!(matches!(
         state.players[1].pending.active,
         Some(ActivePending::PlunderDecision)
     ));
+    // Rejected ChoosePvpAttendance must preserve existing undo history.
+    undo.save(&state);
+    assert!(undo.can_undo());
     let epoch = state.action_epoch;
     assert!(matches!(
         apply_legal_action(
@@ -494,6 +502,7 @@ fn wound_only_hand_unlocked_by_pre_attendance_plunder_or_sparing_power() {
         ),
         Err(ApplyError::InternalError(_))
     ));
+    assert!(undo.can_undo());
 
     // Plundering draws 2 non-wound cards; defender's cross-player action checkpoints undo.
     let epoch = state.action_epoch;
@@ -865,17 +874,13 @@ fn motivation_unlocks_full_attendance_and_preserves_master_of_chaos_for_partial(
     .unwrap();
     assert!(!defender_can_fully_attend(&state.players[1]));
 
+    let motivation_action = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_ARYTHEA_MOTIVATION),
+    };
+    let pre_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(pre_legal.actions.contains(&motivation_action));
     let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        1,
-        &LegalAction::UseSkill {
-            skill_id: SkillId::from(SKILL_ARYTHEA_MOTIVATION),
-        },
-        epoch,
-    )
-    .unwrap();
+    apply_checked_action(&mut state, &mut undo, 1, &motivation_action, epoch).unwrap();
     // Using Motivation during DefenderAttendance must NOT consume Defender's Master of Chaos free rotate.
     assert!(
         state.players[1]
@@ -1101,10 +1106,12 @@ fn announce_end_of_round_blocked_after_moving_onto_occupied_hex_with_eligible_pv
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(!legal.actions.contains(&LegalAction::AnnounceEndOfRound));
     let epoch = state.action_epoch;
-    assert!(matches!(
-        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AnnounceEndOfRound, epoch),
-        Err(ApplyError::InternalError(_))
-    ));
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AnnounceEndOfRound, epoch)
+        .unwrap_err();
+    assert!(
+        matches!(err, ApplyError::InternalError(ref msg) if msg.contains("AnnounceEndOfRound")),
+        "unexpected error: {err:?}"
+    );
 }
 
 #[test]
@@ -1237,18 +1244,304 @@ fn direct_apply_site_action_on_shared_hex_rejects_before_pursuit_mutates_state()
     let mut state = setup_pvp_2p(18);
     state.scenario_config.pursuit_variant = true;
     let hex = HexCoord::new(1, 0);
+    let mid_hex = HexCoord::new(2, 0);
+    let pursuer_hex = HexCoord::new(3, 0);
     ensure_hex(&mut state, hex, Some(SiteType::Village));
+    ensure_hex(&mut state, mid_hex, None);
+    ensure_hex(&mut state, pursuer_hex, None);
     state.players[0].position = Some(hex);
     state.players[0].move_points = 4;
     state.players[1].position = Some(hex);
+    state.pursuing_enemies.push(PursuingEnemy {
+        id: 1,
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        enemy_id: EnemyId::from(ENEMY_PROWLERS),
+        color: EnemyColor::Gray,
+        target_player_id: PlayerId::from("player_0"),
+        coord: pursuer_hex,
+        is_flipped: false,
+        rampaging_type: None,
+    });
+
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
-    assert!(matches!(
-        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch),
-        Err(ApplyError::InternalError(_))
-    ));
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch)
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ApplyError::InternalError(ref msg)
+                if msg.contains("BeginInteraction") && msg.contains("non-exempt hex")
+        ),
+        "unexpected error: {err:?}"
+    );
     assert_eq!(state.players[0].move_points, 4);
     assert!(!state.players[0]
         .flags
         .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN));
+    assert_eq!(state.pursuing_enemies[0].coord, pursuer_hex);
+    assert!(state.combat.is_none());
+
+    // Unshared control: moving player_1 off the hex lets pursuit run before BeginInteraction.
+    state.players[1].position = Some(HexCoord::new(0, 0));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN));
+    assert_eq!(state.players[0].move_points, 0);
+    assert_eq!(state.pursuing_enemies[0].coord, mid_hex);
+}
+
+#[test]
+fn rejected_initiate_pvp_preserves_undo_and_attendance_checkpoints_undo() {
+    let mut state = setup_pvp_2p(19);
+    let hex = HexCoord::new(1, 0);
+    ensure_hex(&mut state, hex, None);
+    state.players[0].position = Some(hex);
+    state.players[1].position = Some(hex);
+
+    // Rejected InitiatePvp (wrong player) preserves prior undo history.
+    let mut undo = UndoStack::new();
+    undo.save(&state);
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InitiatePvp {
+            target_player_id: PlayerId::from("player_0"),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(undo.can_undo());
+
+    // Successful InitiatePvp clears undo history immediately.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InitiatePvp {
+            target_player_id: PlayerId::from("player_1"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(undo.is_checkpoint_active());
+    assert!(!undo.can_undo());
+
+    // Successful ChoosePvpAttendance clears any saved undo history immediately.
+    undo.save(&state);
+    assert!(undo.can_undo());
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ChoosePvpAttendance {
+            attendance: PvpDefenderAttendance::Partial,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(undo.is_checkpoint_active());
+    assert!(!undo.can_undo());
+}
+
+#[test]
+fn depleted_player_on_rival_hex_offers_pvp_and_blocks_dodging() {
+    // 1. After moving onto an occupied hex with empty hand & deck and no announcement:
+    //    offers InitiatePvp and omits AnnounceEndOfRound.
+    let mut state = setup_pvp_2p(20);
+    let origin = HexCoord::new(0, 0);
+    let target = HexCoord::new(1, 0);
+    ensure_hex(&mut state, origin, None);
+    ensure_hex(&mut state, target, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 4;
+    state.players[0].hand.clear();
+    state.players[0].deck.clear();
+    state.players[1].position = Some(target);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move { target, cost: 2 },
+        epoch,
+    )
+    .unwrap();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::InitiatePvp {
+        target_player_id: PlayerId::from("player_1"),
+    }));
+    assert!(!legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+    // 2. When end of round is already announced by another player:
+    //    PvP is disabled by `EndOfRoundAnnounced` (`pvp.rs`), so ForfeitTurn is offered
+    //    and InitiatePvp is omitted.
+    state.end_of_round_announced_by = Some(PlayerId::from("player_1"));
+    let legal_announced = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal_announced.actions.contains(&LegalAction::InitiatePvp {
+        target_player_id: PlayerId::from("player_1"),
+    }));
+    assert!(legal_announced.actions.contains(&LegalAction::ForfeitTurn));
+
+    // 3. Direct forfeit_turn while an eligible rival target exists (end of round not announced)
+    //    mirrors end_turn's MustInitiatePvp guard.
+    state.end_of_round_announced_by = None;
+    assert!(matches!(
+        forfeit_turn(&mut state, 0),
+        Err(EndTurnError::MustInitiatePvp)
+    ));
+}
+
+#[test]
+fn deferred_village_plunder_runs_after_full_attendance_mana_steal_clears() {
+    let mut state = setup_pvp_2p(21);
+    let village = HexCoord::new(1, 0);
+    ensure_hex(&mut state, village, Some(SiteType::Village));
+    state.players[0].position = Some(village);
+    state.players[1].position = Some(village);
+    state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    state.players[1].pending.active = Some(ActivePending::TacticDecision(
+        PendingTacticDecision::ManaSteal,
+    ));
+    state.source.dice = vec![SourceDie {
+        id: SourceDieId::from("die_0"),
+        color: ManaColor::Red,
+        is_depleted: false,
+        taken_by_player_id: None,
+    }];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InitiatePvp {
+            target_player_id: PlayerId::from("player_1"),
+        },
+        epoch,
+    )
+    .unwrap();
+    // ManaSteal blocked pre-attendance plunder check.
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+    ));
+    assert!(!state.pvp_combat.as_ref().unwrap().pre_attendance_plunder_checked);
+
+    // Choose Full while ManaSteal is pending.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ChoosePvpAttendance {
+            attendance: PvpDefenderAttendance::Full,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.pvp_combat.as_ref().unwrap().defender_attendance,
+        Some(PvpDefenderAttendance::Full)
+    );
+    assert_eq!(
+        state.pvp_combat.as_ref().unwrap().phase,
+        PvpCombatPhase::DefenderAttendance
+    );
+
+    // Resolving ManaSteal must trigger deferred Village plunder BEFORE entering RangedSiege.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::ManaSteal { die_index: 0 },
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(ActivePending::PlunderDecision)
+    ));
+    assert_eq!(
+        state.pvp_combat.as_ref().unwrap().phase,
+        PvpCombatPhase::DefenderAttendance
+    );
+
+    // Declining plunder now advances to RangedSiege.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::DeclinePlunder, epoch).unwrap();
+    assert_eq!(
+        state.pvp_combat.as_ref().unwrap().phase,
+        PvpCombatPhase::RangedSiege
+    );
+}
+
+#[test]
+fn apply_level_shared_hex_guards_reject_site_rest_challenge_and_glade_actions() {
+    let mut state = setup_pvp_2p(22);
+    state.scenario_config.glade_activation_enabled = true;
+    let hex = HexCoord::new(1, 0);
+    let adj = HexCoord::new(2, 0);
+    ensure_hex(&mut state, hex, Some(SiteType::Monastery));
+    ensure_hex(&mut state, adj, None);
+    state.players[0].position = Some(hex);
+    state.players[1].position = Some(hex);
+
+    let mut undo = UndoStack::new();
+    let cases = [
+        (LegalAction::EnterSite, "EnterSite"),
+        (LegalAction::AltarTribute { mana_sources: vec![] }, "AltarTribute"),
+        (LegalAction::BurnMonastery, "BurnMonastery"),
+        (LegalAction::PerformIncantation, "PerformIncantation"),
+        (LegalAction::DeclareRest, "DeclareRest"),
+        (LegalAction::ChallengeRampaging { hex: adj }, "ChallengeRampaging"),
+        (LegalAction::ActivateMagicalGlade { replace_player: None }, "ActivateMagicalGlade"),
+    ];
+    for (action, name) in cases {
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &action, epoch).unwrap_err();
+        assert!(
+            matches!(err, ApplyError::InternalError(ref msg) if msg.contains(name) && msg.contains("non-exempt hex")),
+            "{name}: unexpected error {err:?}"
+        );
+    }
+}
+
+#[test]
+fn forfeit_turn_clears_pvp_combat_when_no_eligible_target_blocks() {
+    let mut state = setup_pvp_2p(23);
+    let hex = HexCoord::new(1, 0);
+    ensure_hex(&mut state, hex, None);
+    state.players[0].position = Some(hex);
+    state.players[1].position = Some(hex);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InitiatePvp {
+            target_player_id: PlayerId::from("player_1"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.pvp_combat.is_some());
+    // Move defender away so eligible_pvp_targets does not block direct forfeit_turn cleanup test.
+    state.players[1].position = Some(HexCoord::new(0, 0));
+    forfeit_turn(&mut state, 0).unwrap();
+    assert!(state.pvp_combat.is_none());
 }

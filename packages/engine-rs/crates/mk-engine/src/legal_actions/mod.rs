@@ -291,15 +291,31 @@ pub fn enumerate_legal_actions_with_undo(
     //   - Multiplayer, no announcement yet: must announce end of round
     //   - Multiplayer, announced by someone else: must forfeit turn
     if utils::must_forfeit_or_announce(state, player) {
+        let mut pvp_target_ids: Vec<mk_types::ids::PlayerId> =
+            crate::pvp::eligible_pvp_targets(state, player_idx)
+                .into_iter()
+                .map(|idx| state.players[idx].id.clone())
+                .collect();
+        pvp_target_ids.sort();
+        let has_pvp_targets = !pvp_target_ids.is_empty();
+        let moved_this_turn = player.flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN);
+
         if crate::end_turn::active_player_count(state) == 1 {
             // Solo or lone survivor: forfeit turn (triggers round end via check_round_end)
             actions.push(LegalAction::ForfeitTurn);
         } else if state.end_of_round_announced_by.is_none() {
-            // Multiplayer: must announce end of round
-            actions.push(LegalAction::AnnounceEndOfRound);
-        } else {
+            // Multiplayer: must announce end of round unless moving onto an eligible rival hex
+            // requires initiating PvP first.
+            if !(has_pvp_targets && moved_this_turn) {
+                actions.push(LegalAction::AnnounceEndOfRound);
+            }
+        } else if !has_pvp_targets {
             // Multiplayer: end already announced (by self or another player), must forfeit
+            // unless sharing a non-exempt hex with an eligible PvP target.
             actions.push(LegalAction::ForfeitTurn);
+        }
+        for target_player_id in pvp_target_ids {
+            actions.push(LegalAction::InitiatePvp { target_player_id });
         }
         // Ending combat on the last card(s) sets an undo checkpoint, so keep post-combat
         // Puppet Master accessible before forced ForfeitTurn / AnnounceEndOfRound.
