@@ -368,16 +368,10 @@ fn maybe_offer_defender_plunder(state: &mut GameState) {
     end_turn::apply_plunder_decision(state, defender_idx);
 }
 
-/// Prepare defender pre-attendance before-turn / other-player actions when entering PvP.
-pub fn prepare_defender_pre_attendance(state: &mut GameState) {
+fn maybe_offer_defender_sparing_power(state: &mut GameState) {
     let Some(defender_idx) = state.pvp_combat.as_ref().map(|p| p.defender_idx) else {
         return;
     };
-
-    // 1. Refresh or clear deferred Rethink / ManaSteal / Preparation pendings against live state.
-    end_turn::refresh_or_clear_turn_start_tactic_pending(state, defender_idx);
-
-    // 2. Otherwise offer Sparing Power before-turn prompt if unflipped and unused this turn.
     let offer_sparing_power = {
         let defender = &state.players[defender_idx];
         !defender.pending.has_active()
@@ -394,9 +388,23 @@ pub fn prepare_defender_pre_attendance(state: &mut GameState) {
             PendingTacticDecision::SparingPower,
         ));
     }
+}
 
-    // 3. Offer Village plunder if no pending is blocking.
+/// Prepare defender pre-attendance before-turn / other-player actions when entering PvP.
+pub fn prepare_defender_pre_attendance(state: &mut GameState) {
+    let Some(defender_idx) = state.pvp_combat.as_ref().map(|p| p.defender_idx) else {
+        return;
+    };
+
+    // 1. Refresh or clear deferred Rethink / ManaSteal / Preparation pendings against live state.
+    end_turn::refresh_or_clear_turn_start_tactic_pending(state, defender_idx);
+
+    // 2. Offer Village plunder before SparingPower (matching `advance_from_turn_slot`) so choosing
+    //    Partial immediately after resolving Plunder cannot skip the Village plunder prompt.
     maybe_offer_defender_plunder(state);
+
+    // 3. Offer Sparing Power before-turn prompt if unflipped, unused this turn, and unblocked.
+    maybe_offer_defender_sparing_power(state);
 }
 
 /// Advance `DefenderAttendance` transitions after any dispatched action.
@@ -416,7 +424,10 @@ pub(crate) fn sync_defender_attendance_transitions(state: &mut GameState) {
     }
 
     match attendance {
-        None => maybe_offer_defender_plunder(state),
+        None => {
+            maybe_offer_defender_plunder(state);
+            maybe_offer_defender_sparing_power(state);
+        }
         Some(PvpDefenderAttendance::Full) => begin_pvp_ranged_siege(state),
         Some(PvpDefenderAttendance::Partial) => {}
     }
@@ -497,7 +508,7 @@ pub fn apply_choose_pvp_attendance(
             );
             if is_sparing_power {
                 // Leave SPARING_POWER_USED_THIS_TURN unset so the defender's regular turn
-                // re-offers Sparing Power cleanly without blocking Plunder.
+                // re-offers Sparing Power (after any Village PlunderDecision).
                 let defender = &mut state.players[defender_idx];
                 defender.pending.active = None;
                 defender.flags.remove(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
@@ -650,13 +661,14 @@ fn cleanup_partial_defender_on_combat_end(
         let extra_dice_used = (state.players[defender_idx].used_die_ids.len() as u32)
             .saturating_sub(required_baseline);
         if extra_dice_used > 0 {
-            if let Some(basic) = state.players[defender_idx]
+            if let Some((extra_die_id, basic)) = state.players[defender_idx]
                 .used_die_ids
                 .iter()
                 .rev()
                 .find_map(|die_id| {
                     let die = state.source.dice.iter().find(|d| d.id == *die_id)?;
-                    crate::card_play::to_basic_mana_color(die.color)
+                    let basic = crate::card_play::to_basic_mana_color(die.color)?;
+                    Some((die_id.clone(), basic))
                 })
             {
                 if let Some(owner_idx) =
@@ -664,6 +676,9 @@ fn cleanup_partial_defender_on_combat_end(
                 {
                     crate::effect_queue::gain_crystal_color(state, owner_idx, basic);
                 }
+                // Consume/reroll the matched die so a second Source Opening return
+                // cannot double-credit the same extra die.
+                mana::return_source_opening_die(state, defender_idx, &extra_die_id, true);
             }
         }
     }

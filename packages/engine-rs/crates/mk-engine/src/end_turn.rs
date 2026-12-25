@@ -1774,7 +1774,7 @@ pub fn can_concede(state: &GameState, player_idx: usize) -> Result<(), ConcedeEr
     if player_idx >= state.players.len() {
         return Err(ConcedeError::InvalidPlayer);
     }
-    if state.combat.is_some() {
+    if state.combat.is_some() || state.pvp_combat.is_some() {
         return Err(ConcedeError::InCombat);
     }
     resolve_concede_winner(state, player_idx).map(|_| ())

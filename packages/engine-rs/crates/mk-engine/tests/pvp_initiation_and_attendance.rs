@@ -1075,3 +1075,180 @@ fn interactive_skill_placed_during_full_attendance_survives_skipped_turn() {
     assert_eq!(state.interactive_skill_center.len(), 1);
     assert_eq!(state.interactive_skill_center[0].owner_id.as_str(), "player_1");
 }
+
+#[test]
+fn announce_end_of_round_blocked_after_moving_onto_occupied_hex_with_eligible_pvp_target() {
+    let mut state = setup_pvp_2p(15);
+    let origin = HexCoord::new(0, 0);
+    let target = HexCoord::new(1, 0);
+    ensure_hex(&mut state, origin, None);
+    ensure_hex(&mut state, target, None);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 4;
+    state.players[0].deck.clear();
+    state.players[1].position = Some(target);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move { target, cost: 2 },
+        epoch,
+    )
+    .unwrap();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+    let epoch = state.action_epoch;
+    assert!(matches!(
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AnnounceEndOfRound, epoch),
+        Err(ApplyError::InternalError(_))
+    ));
+}
+
+#[test]
+fn partial_defender_two_source_opening_returns_do_not_double_credit_single_extra_die() {
+    let mut state = setup_pvp_3p(16);
+    let hex = HexCoord::new(1, 0);
+    ensure_hex(&mut state, hex, None);
+    state.players[0].position = Some(hex);
+    state.players[1].position = Some(hex);
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    state.source.dice = vec![SourceDie {
+        id: SourceDieId::from("die_0"),
+        color: ManaColor::Red,
+        is_depleted: false,
+        taken_by_player_id: Some(PlayerId::from("player_1")),
+    }];
+    state.players[1].used_die_ids.push(SourceDieId::from("die_0"));
+    state.active_modifiers.push(ActiveModifier {
+        id: mk_types::ids::ModifierId::from("so_1"),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING),
+            player_id: PlayerId::from("player_0"),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::ExtraSourceDie,
+        },
+        created_at_round: 1,
+        created_by_player_id: PlayerId::from("player_0"),
+    });
+    state.active_modifiers.push(ActiveModifier {
+        id: mk_types::ids::ModifierId::from("so_2"),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING),
+            player_id: PlayerId::from("player_2"),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::ExtraSourceDie,
+        },
+        created_at_round: 1,
+        created_by_player_id: PlayerId::from("player_2"),
+    });
+    state.pending_source_opening_returns = vec![
+        ReturnedSourceOpening {
+            owner_id: PlayerId::from("player_0"),
+            returning_player_id: PlayerId::from("player_1"),
+            used_die_count_at_return: 0,
+        },
+        ReturnedSourceOpening {
+            owner_id: PlayerId::from("player_2"),
+            returning_player_id: PlayerId::from("player_1"),
+            used_die_count_at_return: 0,
+        },
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InitiatePvp {
+            target_player_id: PlayerId::from("player_1"),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ChoosePvpAttendance {
+            attendance: PvpDefenderAttendance::Partial,
+        },
+        epoch,
+    )
+    .unwrap();
+    let p0_red = state.players[0].crystals.red;
+    let p2_red = state.players[2].crystals.red;
+    finish_pvp_combat(&mut state);
+    assert!(state.pending_source_opening_returns.is_empty());
+    assert_eq!(
+        (state.players[0].crystals.red - p0_red) + (state.players[2].crystals.red - p2_red),
+        1,
+        "only one owner should receive a crystal for the single spent extra die"
+    );
+}
+
+#[test]
+fn village_plunder_offered_before_sparing_power_in_defender_attendance() {
+    let mut state = setup_pvp_2p(17);
+    let village = HexCoord::new(1, 0);
+    ensure_hex(&mut state, village, Some(SiteType::Village));
+    state.players[0].position = Some(village);
+    state.players[1].position = Some(village);
+    state.players[1].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1].deck = vec![CardId::from(CARD_RAGE)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InitiatePvp {
+            target_player_id: PlayerId::from("player_1"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(ActivePending::PlunderDecision)
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::DeclinePlunder, epoch).unwrap();
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::SparingPower))
+    ));
+}
+
+#[test]
+fn direct_apply_site_action_on_shared_hex_rejects_before_pursuit_mutates_state() {
+    let mut state = setup_pvp_2p(18);
+    state.scenario_config.pursuit_variant = true;
+    let hex = HexCoord::new(1, 0);
+    ensure_hex(&mut state, hex, Some(SiteType::Village));
+    state.players[0].position = Some(hex);
+    state.players[0].move_points = 4;
+    state.players[1].position = Some(hex);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    assert!(matches!(
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch),
+        Err(ApplyError::InternalError(_))
+    ));
+    assert_eq!(state.players[0].move_points, 4);
+    assert!(!state.players[0]
+        .flags
+        .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN));
+}

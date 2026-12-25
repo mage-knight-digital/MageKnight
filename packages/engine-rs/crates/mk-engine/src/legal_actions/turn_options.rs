@@ -82,6 +82,7 @@ pub(super) fn enumerate_turn_options(
     }
 
     // AnnounceEndOfRound — multiplayer only, once per round, during normal turn, deck must be empty.
+    // Forbidden after moving onto a hex with an eligible PvP target (Rulebook 3 / 8b-8c).
     if !is_resting
         && !player.pending.has_active()
         && crate::end_turn::active_player_count(state) > 1
@@ -91,6 +92,7 @@ pub(super) fn enumerate_turn_options(
         && !player
             .flags
             .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+        && !(must_initiate_pvp && player.flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN))
         && player.deck.is_empty()
     {
         actions.push(LegalAction::AnnounceEndOfRound);

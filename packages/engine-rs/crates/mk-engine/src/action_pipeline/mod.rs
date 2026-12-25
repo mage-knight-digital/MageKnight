@@ -194,6 +194,11 @@ fn dispatch_action(
             | LegalAction::PerformIncantation
             | LegalAction::DeclareRest
     ) {
+        if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+            return Err(ApplyError::InternalError(format!(
+                "{action:?}: cannot perform while sharing a non-exempt hex"
+            )));
+        }
         match crate::pursuit::resolve_pursuit_end_of_movement(
             state,
             player_idx,

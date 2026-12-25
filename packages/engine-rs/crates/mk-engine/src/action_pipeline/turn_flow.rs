@@ -472,6 +472,16 @@ pub(super) fn apply_announce_end_of_round(
                 .into(),
         ));
     }
+    if state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::HAS_MOVED_THIS_TURN)
+        && !crate::pvp::eligible_pvp_targets(state, player_idx).is_empty()
+    {
+        return Err(ApplyError::InternalError(
+            "AnnounceEndOfRound: cannot dodge mandatory PvP after moving onto an occupied hex"
+                .into(),
+        ));
+    }
     let player_id = state.players[player_idx].id.clone();
     state.end_of_round_announced_by = Some(player_id.clone());
 
