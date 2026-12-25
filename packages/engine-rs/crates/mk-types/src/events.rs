@@ -11,8 +11,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::{
-    BasicManaColor, CombatPhase, CombatType, Faction, Hero, ManaColor, SidewaysAs, SiteType,
-    TileId, TimeOfDay,
+    BasicManaColor, CombatPhase, CombatType, Faction, Hero, ManaColor, PvpDefenderAttendance,
+    SidewaysAs, SiteType, TileId, TimeOfDay,
 };
 use crate::hex::HexCoord;
 use crate::ids::{CardId, EnemyId, FactionTokenId, PlayerId, SkillId, TacticId, UnitId};
@@ -382,6 +382,20 @@ pub enum GameEvent {
     PlayerEliminated {
         player_id: PlayerId,
         reason: String,
+    },
+
+    /// Player vs. Player combat began.
+    PvpCombatStarted {
+        aggressor_id: PlayerId,
+        defender_id: PlayerId,
+        hex: HexCoord,
+        is_at_fortified_site: bool,
+    },
+
+    /// A PvP defender chose Full or Partial attendance.
+    PvpAttendanceChosen {
+        player_id: PlayerId,
+        attendance: PvpDefenderAttendance,
     },
 
     /// The game has ended.

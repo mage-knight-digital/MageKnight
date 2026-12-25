@@ -84,7 +84,7 @@ pub(super) fn apply_move(
     }
     movement::execute_move(state, player_idx, target)
         .map(|move_result| {
-            if move_result.revealed_information {
+            if move_result.revealed_information || state.pvp_combat.is_some() {
                 undo_stack.set_checkpoint();
             }
             ApplyResult {
@@ -241,6 +241,11 @@ pub(super) fn apply_challenge_rampaging(
     let pos = state.players[player_idx]
         .position
         .ok_or_else(|| ApplyError::InternalError("ChallengeRampaging: player has no position".into()))?;
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "ChallengeRampaging: cannot challenge while sharing a non-exempt hex".into(),
+        ));
+    }
     if pos.distance(hex) != 1 {
         return Err(ApplyError::InternalError(
             "ChallengeRampaging: target hex is not adjacent".into(),
@@ -467,6 +472,16 @@ pub(super) fn apply_announce_end_of_round(
                 .into(),
         ));
     }
+    if state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::HAS_MOVED_THIS_TURN)
+        && !crate::pvp::eligible_pvp_targets(state, player_idx).is_empty()
+    {
+        return Err(ApplyError::InternalError(
+            "AnnounceEndOfRound: cannot dodge mandatory PvP after moving onto an occupied hex"
+                .into(),
+        ));
+    }
     let player_id = state.players[player_idx].id.clone();
     state.end_of_round_announced_by = Some(player_id.clone());
 
@@ -495,16 +510,24 @@ pub(super) fn apply_end_turn(state: &mut GameState, player_idx: usize) -> Result
     end_turn_result_to_apply(end_turn::end_turn(state, player_idx), state)
 }
 
-pub(super) fn apply_declare_rest(state: &mut GameState, player_idx: usize) -> ApplyResult {
+pub(super) fn apply_declare_rest(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "DeclareRest: cannot rest while sharing a non-exempt hex".into(),
+        ));
+    }
     let player = &mut state.players[player_idx];
     player.flags.remove(PlayerFlags::IS_INTERACTING);
     player.flags.insert(PlayerFlags::IS_RESTING);
     player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
-    ApplyResult {
+    Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
         events: Vec::new(),
-    }
+    })
 }
 
 pub(super) fn apply_complete_rest(

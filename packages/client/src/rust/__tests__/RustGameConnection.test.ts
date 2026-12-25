@@ -2793,3 +2793,79 @@ test("sendNewGame forwards controlOverOffers only for solo launches", () => {
     conn.connection.disconnect();
   }
 });
+
+test("decodeServerMessage validates pvpCombat snapshots and PvP action tokens", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    const validPvp = {
+      aggressorId: "player_0",
+      defenderId: "player_1",
+      combatHexCoord: { q: 1, r: 0 },
+      isAtFortifiedSite: false,
+      phase: "defender_attendance" as const,
+      subPhase: "attack" as const,
+    };
+
+    const beforeValid = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { pvpCombat: validPvp }),
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls[beforeValid]?.[0].pvpCombat).toEqual(validPvp);
+
+    const withAttendance = {
+      ...validPvp,
+      phase: "ranged_siege" as const,
+      currentAttackerId: "player_1",
+      defenderAttendance: "partial" as const,
+    };
+    const beforeAttendance = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { pvpCombat: withAttendance }),
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls[beforeAttendance]?.[0].pvpCombat).toEqual(withAttendance);
+
+    const invalidPvpStates = [
+      { ...validPvp, phase: "bogus" },
+      { ...validPvp, subPhase: "bogus" },
+      { ...validPvp, defenderAttendance: "half" },
+      { ...validPvp, isAtFortifiedSite: "yes" },
+      { ...validPvp, combatHexCoord: { q: "1", r: 0 } },
+    ];
+    const updatesBeforeInvalid = conn.options.onGameUpdate.mock.calls.length;
+    const errorsBeforeInvalid = conn.options.onError.mock.calls.length;
+    for (const pvpCombat of invalidPvpStates) {
+      conn.deliver(
+        JSON.stringify({
+          type: SERVER_MSG_STATE_UPDATE,
+          state: Object.assign({}, createMinimalState(), { pvpCombat }),
+          events: [],
+          legal_actions: [],
+          epoch: 3,
+        })
+      );
+    }
+    expect(conn.options.onGameUpdate.mock.calls.length).toBe(updatesBeforeInvalid);
+    expect(conn.options.onError.mock.calls.length).toBe(errorsBeforeInvalid + invalidPvpStates.length);
+
+    expect(isActionToken({ InitiatePvp: { target_player_id: "player_1" } })).toBe(true);
+    expect(isActionToken({ InitiatePvp: { target_player_id: "" } })).toBe(false);
+    expect(isActionToken({ InitiatePvp: {} })).toBe(false);
+    expect(isActionToken({ ChoosePvpAttendance: { attendance: "full" } })).toBe(true);
+    expect(isActionToken({ ChoosePvpAttendance: { attendance: "partial" } })).toBe(true);
+    expect(isActionToken({ ChoosePvpAttendance: { attendance: "none" } })).toBe(false);
+  } finally {
+    conn.connection.disconnect();
+  }
+});

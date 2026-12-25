@@ -132,12 +132,6 @@ pub(crate) fn is_friendly_site(state: &GameState, player_id: &PlayerId, site: &S
         .is_some_and(|owner| owner == player_id || is_ally(state, player_id, owner))
 }
 
-/// Whether assaulting a fortified site currently occupied by its owner is supported
-/// (seam for #444 Player vs Player Combat).
-pub(crate) fn can_assault_occupied_site(_state: &GameState) -> bool {
-    false
-}
-
 /// Whether `site` is an ownable fortified site (Keep, or Mage Tower when enabled by scenario).
 pub(crate) fn is_ownable_fortified_site(state: &GameState, site: &Site) -> bool {
     site.site_type == SiteType::Keep
@@ -163,7 +157,7 @@ fn owned_site_garrison_draw_count(state: &GameState) -> u32 {
 
 /// If `hex.site` is a conquered Keep (or ownable Mage Tower) owned by a non-friendly player,
 /// returns that owner's `PlayerId`.
-fn enemy_site_owner(state: &GameState, player_idx: usize, site: &Site) -> Option<PlayerId> {
+pub(crate) fn enemy_site_owner(state: &GameState, player_idx: usize, site: &Site) -> Option<PlayerId> {
     if !site.is_conquered || !is_ownable_fortified_site(state, site) {
         return None;
     }
@@ -187,8 +181,10 @@ pub enum MoveBlockReason {
     Rampaging,
     /// City entry is blocked by scenario config (cities_can_be_entered == false).
     CityEntryBlocked,
-    /// A closed Portal, destroyed city or rival-owned fortification is occupied.
+    /// A rival-owned fortification is occupied and PvP is currently disallowed.
     PvPOccupied,
+    /// Entering this occupied hex would provoke a rampaging enemy (forbidden by Rulebook 8a).
+    ProvokesRampagingIntoOccupiedHex,
     /// A guarded site has no defenders available for the assault.
     NoGarrisonTokens,
 }
@@ -236,8 +232,10 @@ pub enum MoveError {
     Blocked(MoveBlockReason),
     /// Combat entry failed during provocation.
     CombatFailed(CombatError),
-    /// PvP combat not yet supported (owner present at keep, or rival on closed Portal).
-    PvPNotSupported,
+    /// Entering an owner-occupied Keep or ownable Mage Tower is blocked because PvP is disallowed.
+    PvpKeepBlocked(PvpBlockReason),
+    /// Entering an occupied hex would provoke a rampaging enemy (forbidden by Rulebook 8a).
+    ProvokesRampagingIntoOccupiedHex,
 }
 
 /// Errors from explore execution.
@@ -577,32 +575,32 @@ pub fn evaluate_move_entry(
         return MoveEntryResult::blocked(MoveBlockReason::Rampaging);
     }
 
-    // Site-specific entry guards (city entry, destroyed city, rival-owned fortified sites,
-    // closed Portal) do not apply when Volkare occupies the space: entering triggers Volkare combat instead.
+    // Site-specific entry guards (city entry, destroyed city, rival-owned fortified sites)
+    // do not apply when Volkare occupies the space: entering triggers Volkare combat instead.
     if !crate::volkare::is_volkare_at(state, coord) {
         if let Some(ref site) = hex.site {
             if site.site_type == SiteType::City && !state.scenario_config.cities_can_be_entered {
                 return MoveEntryResult::blocked(MoveBlockReason::CityEntryBlocked);
             }
-            if state.scenario_config.is_destroyed_city(site.site_type) {
-                if another_hero_at(state, player_idx, coord) {
-                    return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
-                }
-                if !site.is_conquered && hex.enemies.is_empty() {
-                    return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
-                }
+            if state.scenario_config.is_destroyed_city(site.site_type)
+                && !site.is_conquered
+                && hex.enemies.is_empty()
+            {
+                return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
             }
-            // Enemy-owned Keep / ownable Mage Tower checks (PvP seam + empty-pile guard).
+            // Enemy-owned Keep / ownable Mage Tower checks (PvP entry vs. empty-pile guard).
             if let Some(owner_id) = enemy_site_owner(state, player_idx, site) {
                 let owner_present = state.players.iter().any(|p| {
                     !p.flags.contains(PlayerFlags::ELIMINATED)
                         && p.id == owner_id
                         && p.position == Some(coord)
                 });
-                if owner_present && !can_assault_occupied_site(state) {
-                    return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
-                }
-                if hex.enemies.is_empty()
+                if owner_present {
+                    if crate::pvp::validate_pvp_keep_entry(state, player_idx, coord).is_err() {
+                        return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
+                    }
+                    // Owner present with PvP allowed: enters PvP without drawing garrison tokens.
+                } else if hex.enemies.is_empty()
                     && !crate::legal_actions::sites::pile_has_tokens(
                         state,
                         owned_site_garrison_color(site.site_type),
@@ -610,20 +608,6 @@ pub fn evaluate_move_entry(
                     )
                 {
                     return MoveEntryResult::blocked(MoveBlockReason::NoGarrisonTokens);
-                }
-            }
-            // Closed Portal single-occupancy guard until #444 PvP + Forced Withdrawal lands.
-            if state.portal_closed
-                && site.site_type == SiteType::Portal
-                && !is_multi_hero_space(state, coord)
-            {
-                let rival_present = state.players.iter().enumerate().any(|(idx, p)| {
-                    idx != player_idx
-                        && !p.flags.contains(PlayerFlags::ELIMINATED)
-                        && p.position == Some(coord)
-                });
-                if rival_present {
-                    return MoveEntryResult::blocked(MoveBlockReason::PvPOccupied);
                 }
             }
         }
@@ -668,6 +652,11 @@ pub fn evaluate_move_step(
         ) && has_wall_between(&state.map, from, to)
         {
             result.cost = Some(cost + 1);
+        }
+        if !crate::pvp::other_players_on_hex(state, player_idx, to).is_empty()
+            && !find_provoked_rampaging_enemies(state, player_idx, from, to).is_empty()
+        {
+            return MoveEntryResult::blocked(MoveBlockReason::ProvokesRampagingIntoOccupiedHex);
         }
     }
     result
@@ -1207,28 +1196,20 @@ pub fn is_multi_hero_space(state: &GameState, coord: HexCoord) -> bool {
         .is_some_and(|hex| allows_hero_stacking(state, hex))
 }
 
-/// Whether `attacker_idx` may initiate PvP combat against an active rival on `target`
-/// (extension hook for `#444`).
+/// Whether `attacker_idx` may initiate PvP combat against an active rival on `target`.
 pub fn can_initiate_pvp(state: &GameState, attacker_idx: usize, target: HexCoord) -> bool {
-    if !state.scenario_config.pvp_enabled
-        || state.scenario_end_triggered
-        || state.end_of_round_announced_by.is_some()
-        || is_multi_hero_space(state, target)
-    {
-        return false;
-    }
-    let Some(attacker) = state.players.get(attacker_idx) else {
-        return false;
-    };
-    if attacker.flags.contains(PlayerFlags::ELIMINATED) {
-        return false;
-    }
-    state.players.iter().enumerate().any(|(idx, p)| {
-        idx != attacker_idx
-            && !p.flags.contains(PlayerFlags::ELIMINATED)
-            && p.position == Some(target)
-            && !p.flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
-    })
+    crate::pvp::other_players_on_hex(state, attacker_idx, target)
+        .into_iter()
+        .any(|defender_idx| {
+            crate::pvp::validate_pvp_conditions_at_hex(
+                state,
+                attacker_idx,
+                defender_idx,
+                target,
+                false,
+            )
+            .is_ok()
+        })
 }
 
 fn another_hero_at(state: &GameState, player_idx: usize, coord: HexCoord) -> bool {
@@ -1501,7 +1482,15 @@ pub fn execute_move(
         Some(c) => c,
         None => {
             return Err(match entry.block_reason {
-                Some(MoveBlockReason::PvPOccupied) => MoveError::PvPNotSupported,
+                Some(MoveBlockReason::ProvokesRampagingIntoOccupiedHex) => {
+                    MoveError::ProvokesRampagingIntoOccupiedHex
+                }
+                Some(MoveBlockReason::PvPOccupied) => {
+                    match crate::pvp::validate_pvp_keep_entry(state, player_idx, target) {
+                        Err(reason) => MoveError::PvpKeepBlocked(reason),
+                        Ok(_) => MoveError::Blocked(MoveBlockReason::PvPOccupied),
+                    }
+                }
                 other => MoveError::Blocked(other.unwrap_or(MoveBlockReason::HexMissing)),
             });
         }
@@ -1511,6 +1500,15 @@ pub fn execute_move(
     if state.players[player_idx].move_points < cost {
         return Err(MoveError::InsufficientMovePoints);
     }
+
+    // Check owner-occupied Keep / ownable Mage Tower PvP entry before mutating position.
+    // Volkare takes precedence over any underlying site.
+    let pvp_keep_owner = if crate::volkare::is_volkare_at(state, target) {
+        None
+    } else {
+        crate::pvp::validate_pvp_keep_entry(state, player_idx, target)
+            .map_err(MoveError::PvpKeepBlocked)?
+    };
 
     // Detect provocation before mutating state
     let provoked_hexes = find_provoked_rampaging_enemies(state, player_idx, from, target);
@@ -1523,12 +1521,13 @@ pub fn execute_move(
     // Apply the move
     let player = &mut state.players[player_idx];
     record_move_step(player, from, target);
+    player.last_move_from = Some(from);
     player.position = Some(target);
     player.move_points -= cost;
     player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
     player.units_recruited_this_interaction.clear();
 
-    // ---- Assault detection (Volkare takes precedence over any underlying site) ----
+    // ---- Assault detection (Volkare takes precedence over any underlying site / PvP) ----
     let mut assault = false;
     let mut revealed_information = false;
 
@@ -1594,7 +1593,17 @@ pub fn execute_move(
 
         // Entering Volkare's space immediately ends movement (0 Reputation penalty).
         state.players[player_idx].move_points = 0;
+    } else if let Some(owner_idx) = pvp_keep_owner {
+        // Entering an opponent's owner-occupied Keep / ownable Mage Tower immediately starts PvP
+        // without drawing garrison tokens (still runs adjacent garrison reveal below).
+        assault = true;
+        if !state.scenario_config.no_rep_loss_for_keeps_and_towers {
+            let player = &mut state.players[player_idx];
+            player.reputation = (player.reputation - 1).max(-7);
+        }
+        crate::pvp::enter_pvp_combat(state, player_idx, owner_idx, target, Some(from), true);
     } else if let Some(info) = detect_assault(state, player_idx, target) {
+        // ---- Assault detection ----
         assault = true;
         if info.is_other_player_fortified_site
             || info.needs_city_draw
@@ -3548,7 +3557,13 @@ pub(crate) mod tests {
             state.players[1].position = Some(CENTER);
             let enter = LegalAction::Move { target: CENTER, cost: 2 };
             assert!(!is_safe_space(&state, 0, CENTER));
-            assert!(!crate::legal_actions::enumerate_legal_actions(&state, 0).actions.contains(&enter));
+            assert!(crate::legal_actions::enumerate_legal_actions(&state, 0).actions.contains(&enter));
+            let mut occupied_move = state.clone();
+            let mut occ_undo = UndoStack::new();
+            apply(&mut occupied_move, &mut occ_undo, enter.clone());
+            let occ_legal = crate::legal_actions::enumerate_legal_actions(&occupied_move, 0).actions;
+            assert!(occ_legal.iter().any(|a| matches!(a, LegalAction::InitiatePvp { .. })));
+            assert!(!occ_legal.contains(&LegalAction::EndTurn));
             state.players[1].position = Some(HexCoord::new(0, 0));
             assert!(is_safe_space(&state, 0, CENTER));
             apply(&mut state, &mut undo, enter);

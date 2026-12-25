@@ -8990,6 +8990,7 @@ fn mine_liberation_combat_partial_victory_and_cross_player_liberation() {
 
     // Player 1 later enters and defeats the surviving guardian -> +1 Rep (Countryside) & 1 crystal at end_turn.
     state.current_player_index = 1;
+    state.players[0].position = Some(HexCoord::new(0, 0));
     state.players[1].position = Some(cs_mine_coord);
     state.players[1].reputation = 0;
     state.players[1]

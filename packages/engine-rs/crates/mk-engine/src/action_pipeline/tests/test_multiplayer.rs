@@ -1215,11 +1215,50 @@ fn pvp_blocked_when_owner_present() {
 
     let result = crate::movement::execute_move(&mut state, 0, target);
     assert!(
-        matches!(result, Err(crate::movement::MoveError::PvPNotSupported)),
-        "Should return PvPNotSupported when Keep owner is present on hex"
+        matches!(
+            result,
+            Err(crate::movement::MoveError::PvpKeepBlocked(
+                mk_types::enums::PvpBlockReason::PvpDisabledByScenario
+            ))
+        ),
+        "Should return PvpKeepBlocked(PvpDisabledByScenario) when PvP is disabled and Keep owner is present"
     );
     assert_eq!(state.players[0].position, start_pos);
     assert_eq!(state.players[0].move_points, start_move_points);
+
+    // Enabling PvP allows moving onto the owner-occupied Keep and immediately starts PvP
+    // without drawing grey garrison tokens.
+    state.scenario_config.pvp_enabled = true;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::Move { target: t, .. } if *t == target)));
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move { target, cost: 2 },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.combat.is_none());
+    let pvp = state.pvp_combat.as_ref().expect("PvP should start on owner-occupied Keep entry");
+    assert_eq!(pvp.aggressor_id.as_str(), "player_0");
+    assert_eq!(pvp.defender_id.as_str(), "player_1");
+    assert!(pvp.is_at_fortified_site);
+    assert_eq!(pvp.aggressor_origin, start_pos);
+    assert_eq!(pvp.phase, mk_types::enums::PvpCombatPhase::DefenderAttendance);
+    assert_eq!(state.players[0].move_points, 0);
+    assert_eq!(state.players[0].reputation, -1);
+    assert!(state.map.hexes[&target.key()].enemies.is_empty());
+    assert!(undo.is_checkpoint_active());
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::PvpCombatStarted { aggressor_id, defender_id, is_at_fortified_site: true, .. }
+            if aggressor_id.as_str() == "player_0" && defender_id.as_str() == "player_1"
+    )));
 }
 
 // =========================================================================

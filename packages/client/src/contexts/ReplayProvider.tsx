@@ -287,6 +287,11 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
   tileExplored: [["player_id", "playerId"], ["direction"], ["tile_id", "tileId"]],
   combatStarted: [["player_id", "playerId"]],
   combatEnded: [["player_id", "playerId"]],
+  pvpCombatStarted: [
+    ["aggressor_id", "aggressorId"],
+    ["defender_id", "defenderId"],
+  ],
+  pvpAttendanceChosen: [["player_id", "playerId"], ["attendance"]],
   combatPhaseChanged: [["phase"], ["summary"]],
   combatPhaseEnded: [["player_id", "playerId"], ["phase"], ["summary"]],
   blockDeclared: [["player_id", "playerId"], ["enemy_id", "enemyId"]],

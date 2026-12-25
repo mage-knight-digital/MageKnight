@@ -117,7 +117,12 @@ fn source_dice_allowance_split(state: &GameState, player_idx: usize) -> (usize, 
             }
         }
     }
-    let base = usize::from(!player.flags.contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT));
+    let base = usize::from(
+        !player
+            .flags
+            .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+            && !crate::pvp::is_pvp_partial_defender(state, player_idx),
+    );
     (base + normal_extra, source_opening_extra)
 }
 

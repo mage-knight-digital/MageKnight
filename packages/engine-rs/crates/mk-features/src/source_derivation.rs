@@ -14,7 +14,8 @@ use crate::vocab::{
     SOURCE_CONTROL_OVER_OFFERS_RESOLVE, SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
     SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK, SOURCE_PERFORM_INCANTATION,
     SOURCE_PURSUIT_MOVE_CHOICE, SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
-    SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
+    SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_NORMAL_PVP_INITIATE, SOURCE_PVP_ATTENDANCE_FULL,
+    SOURCE_PVP_ATTENDANCE_PARTIAL, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
     SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
 
@@ -225,6 +226,13 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::DiscardFactionTokenForBonus { bonus, .. } => match bonus {
             FactionTokenDiscardBonus::Fame => "normal.faction_tokens.discard_fame",
             FactionTokenDiscardBonus::Influence => "normal.faction_tokens.discard_influence",
+        },
+
+        // === PvP ===
+        LegalAction::InitiatePvp { .. } => SOURCE_NORMAL_PVP_INITIATE,
+        LegalAction::ChoosePvpAttendance { attendance } => match attendance {
+            mk_types::enums::PvpDefenderAttendance::Full => SOURCE_PVP_ATTENDANCE_FULL,
+            mk_types::enums::PvpDefenderAttendance::Partial => SOURCE_PVP_ATTENDANCE_PARTIAL,
         },
     }
 }
@@ -513,6 +521,15 @@ mod tests {
             },
             LegalAction::RespondToCooperativeProposal { accept: true },
             LegalAction::CancelCooperativeProposal,
+            LegalAction::InitiatePvp {
+                target_player_id: mk_types::ids::PlayerId::from("player_1"),
+            },
+            LegalAction::ChoosePvpAttendance {
+                attendance: mk_types::enums::PvpDefenderAttendance::Full,
+            },
+            LegalAction::ChoosePvpAttendance {
+                attendance: mk_types::enums::PvpDefenderAttendance::Partial,
+            },
             LegalAction::BuySpell {
                 card_id: card_id.clone(),
                 offer_index: 0,

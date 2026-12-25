@@ -656,15 +656,20 @@ fn pvp_occupied_and_empty_garrison_pile_guards_match_evaluate_and_execute() {
     state.players[0].position = Some(HexCoord::new(0, 0));
     state.players[0].move_points = 10;
 
-    // Owner present -> PvPOccupied / PvPNotSupported and omitted from legal actions.
+    // Owner present with flipped token (PvP disallowed) -> PvPOccupied / PvpKeepBlocked and omitted.
     state.players[1].position = Some(tower_coord);
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     assert_eq!(
         evaluate_move_entry(&state, 0, tower_coord).block_reason,
         Some(MoveBlockReason::PvPOccupied)
     );
     assert!(matches!(
         execute_move(&mut state, 0, tower_coord),
-        Err(MoveError::PvPNotSupported)
+        Err(MoveError::PvpKeepBlocked(
+            mk_types::enums::PvpBlockReason::DefenderTokenFlipped
+        ))
     ));
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -672,6 +677,21 @@ fn pvp_occupied_and_empty_garrison_pile_guards_match_evaluate_and_execute() {
         .actions
         .iter()
         .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == tower_coord)));
+
+    // Owner present with face-up token and empty Violet pile -> PvP allowed without drawing tokens.
+    state.players[1]
+        .flags
+        .remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    let mut pvp_state = state.clone();
+    pvp_state.enemy_tokens.violet_draw.clear();
+    pvp_state.enemy_tokens.violet_discard.clear();
+    assert!(evaluate_move_entry(&pvp_state, 0, tower_coord).is_passable());
+    let rep_before = pvp_state.players[0].reputation;
+    execute_move(&mut pvp_state, 0, tower_coord).unwrap();
+    assert!(pvp_state.pvp_combat.is_some());
+    assert!(pvp_state.combat.is_none());
+    assert!(pvp_state.pvp_combat.as_ref().unwrap().is_at_fortified_site);
+    assert_eq!(pvp_state.players[0].reputation, rep_before);
 
     // Owner leaves, but Violet pile is completely empty -> NoGarrisonTokens and omitted from legal actions.
     state.players[1].position = Some(HexCoord::new(2, 0));

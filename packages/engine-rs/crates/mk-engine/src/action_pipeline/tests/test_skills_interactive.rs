@@ -3284,6 +3284,7 @@ fn source_opening_extra_basic_die_unlocks_non_spell_mana_uses() {
     // 2. BuySpell at Mage Tower.
     let (mut buy_state, mut buy_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Red)]);
     let pos = buy_state.players[1].position.unwrap();
+    buy_state.players[0].position = Some(HexCoord::new(1, 0));
     if let Some(hex) = buy_state.map.hexes.get_mut(&pos.key()) {
         hex.site = Some(Site {
             site_type: SiteType::MageTower,
@@ -3309,6 +3310,7 @@ fn source_opening_extra_basic_die_unlocks_non_spell_mana_uses() {
     // 3. Altar tribute (altar_blue using Gold die + Blue die -> 2 Blue tokens + 1 Blue die or 1 Blue crystal + Blue token + Blue die).
     let (mut altar_state, mut altar_undo) = setup_after_gold(vec![(DIE_0, ManaColor::Gold), (DIE_1, ManaColor::Blue)]);
     let altar_pos = altar_state.players[1].position.unwrap();
+    altar_state.players[0].position = Some(HexCoord::new(1, 0));
     if let Some(hex) = altar_state.map.hexes.get_mut(&altar_pos.key()) {
         hex.site = Some(Site {
             site_type: SiteType::AncientRuins,

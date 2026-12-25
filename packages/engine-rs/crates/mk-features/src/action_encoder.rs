@@ -269,6 +269,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ForfeitTurn => "FORFEIT_TURN",
         LegalAction::UseFactionToken { .. } => "USE_FACTION_TOKEN",
         LegalAction::DiscardFactionTokenForBonus { .. } => "DISCARD_FACTION_TOKEN_FOR_BONUS",
+        LegalAction::InitiatePvp { .. } => crate::vocab::ACTION_INITIATE_PVP,
+        LegalAction::ChoosePvpAttendance { .. } => crate::vocab::ACTION_CHOOSE_PVP_ATTENDANCE,
         LegalAction::Undo => "UNDO",
     };
     ACTION_TYPE_VOCAB.encode(type_str)
@@ -615,6 +617,12 @@ fn populate_action_features(
         LegalAction::ResolveSourceOpeningReroll { reroll } => {
             scalars[SLOT_AMOUNT] = if *reroll { 1.0 } else { 0.0 };
         }
+        LegalAction::ChoosePvpAttendance { attendance } => {
+            scalars[SLOT_AMOUNT] = match attendance {
+                mk_types::enums::PvpDefenderAttendance::Full => 1.0,
+                mk_types::enums::PvpDefenderAttendance::Partial => 0.0,
+            };
+        }
         LegalAction::ResolveTacticDecision { data } => match data {
             mk_types::legal_action::TacticDecisionData::ManaSteal { die_index } => {
                 if let Some(die) = state.source.dice.get(*die_index) {
@@ -796,6 +804,11 @@ fn populate_action_features(
                 FactionTokenDiscardBonus::Influence => FACTION_TOKEN_INTERACTION_INFLUENCE as f32,
             };
             scalars[SLOT_AMOUNT] = scale(amount, 10.0);
+        }
+        LegalAction::InitiatePvp { target_player_id } => {
+            if let Some(target_idx) = state.players.iter().position(|p| p.id == *target_player_id) {
+                scalars[SLOT_CHOICE_INDEX] = scale(target_idx as f32, 5.0);
+            }
         }
     }
 }
@@ -1582,6 +1595,12 @@ mod tests {
                 token_id: FactionTokenId::from(FIRE_GEM),
                 bonus: FactionTokenDiscardBonus::Fame,
             },
+            LegalAction::InitiatePvp {
+                target_player_id: mk_types::ids::PlayerId::from("player_1"),
+            },
+            LegalAction::ChoosePvpAttendance {
+                attendance: mk_types::enums::PvpDefenderAttendance::Full,
+            },
             LegalAction::Undo,
         ];
 
@@ -1606,6 +1625,52 @@ mod tests {
         let scalars = scalars_for(&action);
         assert_eq!(scalars[0], 0.5, "select-discard decision marker");
         assert_eq!(scalars[19], scale(3.0, 20.0), "discard index");
+    }
+
+    #[test]
+    fn pvp_actions_encode_attendance_and_target_index() {
+        let mut state = mk_engine::setup::create_multiplayer_game(
+            1,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::full_conquest_2p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+        );
+        mk_engine::setup::place_initial_tiles(&mut state);
+        let target_id = state.players[1].id.clone();
+
+        let full = encode_single_action(
+            &state,
+            1,
+            &LegalAction::ChoosePvpAttendance {
+                attendance: mk_types::enums::PvpDefenderAttendance::Full,
+            },
+        )
+        .scalars;
+        assert_eq!(full[SLOT_AMOUNT], 1.0, "full attendance encodes 1.0");
+
+        let partial = encode_single_action(
+            &state,
+            1,
+            &LegalAction::ChoosePvpAttendance {
+                attendance: mk_types::enums::PvpDefenderAttendance::Partial,
+            },
+        )
+        .scalars;
+        assert_eq!(partial[SLOT_AMOUNT], 0.0, "partial attendance encodes 0.0");
+
+        let initiate = encode_single_action(
+            &state,
+            0,
+            &LegalAction::InitiatePvp {
+                target_player_id: target_id,
+            },
+        )
+        .scalars;
+        assert_eq!(
+            initiate[SLOT_CHOICE_INDEX],
+            scale(1.0, 5.0),
+            "initiate pvp encodes target player index"
+        );
     }
 
     // =========================================================================

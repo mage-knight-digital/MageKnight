@@ -11,9 +11,13 @@ import {
 } from "@mage-knight/shared";
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
+  ACTION_CHOOSE_PVP_ATTENDANCE,
+  ACTION_INITIATE_PVP,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  PVP_ATTENDANCE_FULL,
+  PVP_ATTENDANCE_PARTIAL,
   VOLKARE_ATTACK_FLEE,
   VOLKARE_ATTACK_FULL_TURN,
   VOLKARE_ATTACK_LIMITED,
@@ -189,13 +193,43 @@ export function isCombatCooperativeFields(value: Record<string, unknown>): boole
   return true;
 }
 
+export function isClientPvpCombatState(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const {
+    aggressorId,
+    defenderId,
+    combatHexCoord,
+    isAtFortifiedSite,
+    phase,
+    subPhase,
+    currentAttackerId,
+    defenderAttendance,
+  } = value;
+  const validPhase =
+    phase === "defender_attendance" || phase === "ranged_siege" || phase === "melee";
+  const validSubPhase =
+    subPhase === "attack" || subPhase === "block" || subPhase === "assign_damage";
+  return (
+    isId(aggressorId) &&
+    isId(defenderId) &&
+    isHexCoord(combatHexCoord) &&
+    typeof isAtFortifiedSite === "boolean" &&
+    validPhase &&
+    validSubPhase &&
+    (currentAttackerId === undefined || isId(currentAttackerId)) &&
+    (defenderAttendance === undefined ||
+      defenderAttendance === PVP_ATTENDANCE_FULL ||
+      defenderAttendance === PVP_ATTENDANCE_PARTIAL)
+  );
+}
+
 // Validate the snapshot containers the client needs to consume an update.
 // The contents of the Rust game snapshot may grow independently of the envelope.
 function isSnapshot(value: unknown): boolean {
   if (!isRecord(value)) return false;
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
-    turnOrder, players, map, source, offers, deckCounts, combat,
+    turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
     pendingCooperativeAssault, cooperativeAssault,
   } = value;
@@ -213,6 +247,7 @@ function isSnapshot(value: unknown): boolean {
     isClientOffers(offers) &&
     isRecord(deckCounts) &&
     (combat === null || (isRecord(combat) && isCombatCooperativeFields(combat))) &&
+    (pvpCombat === undefined || isClientPvpCombatState(pvpCombat)) &&
     (dayNightSequence === undefined || isDayNightSequence(dayNightSequence)) &&
     (roundSchedule === undefined || (Array.isArray(roundSchedule) && roundSchedule.every(isTimeOfDay))) &&
     (darknessFallen === undefined || typeof darknessFallen === "boolean") &&
@@ -260,6 +295,13 @@ export function isActionToken(value: unknown): value is LegalAction {
   }
   if (variant === ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL) {
     return isCooperativeRespondPayload(payload);
+  }
+  if (variant === ACTION_INITIATE_PVP) {
+    return isId(payload["target_player_id"]);
+  }
+  if (variant === ACTION_CHOOSE_PVP_ATTENDANCE) {
+    const attendance = payload["attendance"];
+    return attendance === PVP_ATTENDANCE_FULL || attendance === PVP_ATTENDANCE_PARTIAL;
   }
   return true;
 }

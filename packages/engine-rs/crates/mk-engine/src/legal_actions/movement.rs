@@ -27,6 +27,7 @@ pub(super) fn enumerate_challenges(
         || player
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        || crate::pvp::is_sharing_non_exempt_hex(state, player_idx)
     {
         return;
     }

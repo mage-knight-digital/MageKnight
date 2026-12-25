@@ -34,8 +34,8 @@ pub(super) fn enumerate_site_actions(
         None => return,
     };
 
-    // Common guards: no combat, not resting
-    if state.combat.is_some() {
+    // Common guards: no combat, not resting, not sharing a non-exempt hex with another player
+    if state.combat.is_some() || crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
         return;
     }
     if player.flags.contains(PlayerFlags::IS_RESTING)
@@ -421,6 +421,7 @@ pub(super) fn enumerate_incantation_action(
     if !state.scenario_config.incantation_enabled
         || state.time_of_day != mk_types::enums::TimeOfDay::Night
         || state.combat.is_some()
+        || crate::pvp::is_sharing_non_exempt_hex(state, player_idx)
     {
         return;
     }

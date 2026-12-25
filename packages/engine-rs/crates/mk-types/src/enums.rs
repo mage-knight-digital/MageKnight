@@ -1317,3 +1317,77 @@ impl VolkareCampTileMode {
         *self == Self::Excluded
     }
 }
+
+// =============================================================================
+// PvP Combat Enums (#452, #453)
+// =============================================================================
+
+/// Top-level phase of Player vs. Player combat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PvpCombatPhase {
+    DefenderAttendance,
+    RangedSiege,
+    Melee,
+}
+
+/// Alternating turn sub-phase inside PvP Ranged/Siege and Melee phases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PvpSubPhase {
+    Attack,
+    Block,
+    AssignDamage,
+}
+
+/// Defender's chosen level of attendance in PvP combat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PvpDefenderAttendance {
+    Full,
+    Partial,
+}
+
+/// Reasons PvP combat initiation or entering an owner-occupied Keep/Tower is disallowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PvpBlockReason {
+    PvpDisabledByScenario,
+    EndOfRoundAnnounced,
+    EndGameTriggered,
+    ForbiddenSiteType(SiteType),
+    DefenderTokenFlipped,
+    NotOnSameHex,
+    SelfTarget,
+    AggressorAlreadyActed,
+    CombatAlreadyActive,
+    MissingPosition,
+    TargetEliminated,
+}
+
+impl std::fmt::Display for PvpBlockReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PvpDisabledByScenario => write!(f, "PvP is disabled in this scenario"),
+            Self::EndOfRoundAnnounced => write!(f, "End of Round has already been announced"),
+            Self::EndGameTriggered => write!(f, "End game condition has been triggered"),
+            Self::ForbiddenSiteType(site_type) => {
+                write!(f, "PvP is not allowed at {site_type:?}")
+            }
+            Self::DefenderTokenFlipped => {
+                write!(f, "Defender's Round Order token is flipped face-down")
+            }
+            Self::NotOnSameHex => write!(f, "Players are not on the same hex"),
+            Self::SelfTarget => write!(f, "Cannot initiate PvP against yourself"),
+            Self::AggressorAlreadyActed => {
+                write!(f, "Aggressor cannot initiate PvP in the current state")
+            }
+            Self::CombatAlreadyActive => write!(f, "Another combat or assault is already active"),
+            Self::MissingPosition => write!(f, "Player position is missing"),
+            Self::TargetEliminated => write!(f, "Target player is eliminated"),
+        }
+    }
+}

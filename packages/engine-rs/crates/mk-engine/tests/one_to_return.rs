@@ -13,8 +13,7 @@ use mk_engine::client_state::to_client_state;
 use mk_engine::end_turn::{end_turn, EndTurnResult};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::movement::{
-    can_initiate_pvp, evaluate_move_entry, execute_move, is_multi_hero_space, MoveBlockReason,
-    MoveError,
+    can_initiate_pvp, evaluate_move_entry, execute_move, is_multi_hero_space,
 };
 use mk_engine::setup::{create_multiplayer_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
@@ -282,10 +281,10 @@ fn portal_occupancy_and_pvp_hook_respect_open_closed_and_eor_announcement() {
     assert!(!can_initiate_pvp(&state, 2, PORTAL));
     assert!(evaluate_move_entry(&state, 2, PORTAL).is_passable());
 
-    // Close portal manually with nobody on it -> players B & C survive.
+    // Close portal manually with nobody on it -> players B & C survive (separate hexes so PvP isn't forced).
     state.players[0].position = Some(OFF_PORTAL);
-    state.players[1].position = Some(OFF_PORTAL);
-    state.players[2].position = Some(OFF_PORTAL);
+    state.players[1].position = Some(HexCoord::new(-1, 0));
+    state.players[2].position = Some(HexCoord::new(0, 1));
     end_round_via_pipeline(&mut state);
     assert!(state.portal_closed);
     assert!(!is_multi_hero_space(&state, PORTAL));
@@ -295,18 +294,10 @@ fn portal_occupancy_and_pvp_hook_respect_open_closed_and_eor_announcement() {
     assert!(execute_move(&mut state, 1, PORTAL).is_ok());
     assert_eq!(state.players[1].position, Some(PORTAL));
 
-    // Closed portal occupied by B: PvP hook is true for C until EoR is announced,
-    // while movement entry is blocked until #444 implements PvP / Forced Withdrawal.
+    // Closed portal occupied by B: PvP is allowed for C until EoR is announced,
+    // and moving onto the closed portal succeeds so C can pass through or InitiatePvp.
     assert!(can_initiate_pvp(&state, 2, PORTAL));
-    assert_eq!(
-        evaluate_move_entry(&state, 2, PORTAL).block_reason,
-        Some(MoveBlockReason::PvPOccupied)
-    );
-    state.players[2].move_points = 10;
-    assert_eq!(
-        execute_move(&mut state, 2, PORTAL).unwrap_err(),
-        MoveError::PvPNotSupported
-    );
+    assert!(evaluate_move_entry(&state, 2, PORTAL).is_passable());
 
     // Flipped round-order token prevents PvP initiation against that rival.
     state.players[1]
@@ -318,9 +309,23 @@ fn portal_occupancy_and_pvp_hook_respect_open_closed_and_eor_announcement() {
         .remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     assert!(can_initiate_pvp(&state, 2, PORTAL));
 
+    // Moving onto the occupied closed portal puts C on PORTAL with InitiatePvp required before EndTurn.
+    state.players[2].move_points = 10;
+    state.players[2]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    assert!(execute_move(&mut state, 2, PORTAL).is_ok());
+    assert_eq!(state.players[2].position, Some(PORTAL));
+    assert!(mk_engine::pvp::eligible_pvp_targets(&state, 2).contains(&1));
+    assert_eq!(
+        mk_engine::end_turn::end_turn(&mut state, 2).unwrap_err(),
+        mk_engine::end_turn::EndTurnError::MustInitiatePvp
+    );
+
     // Announcing End of Round locks PvP initiation even on a closed portal.
     state.end_of_round_announced_by = Some(state.players[0].id.clone());
     assert!(!can_initiate_pvp(&state, 2, PORTAL));
+    assert!(mk_engine::pvp::eligible_pvp_targets(&state, 2).is_empty());
 }
 
 #[test]
@@ -367,7 +372,7 @@ fn victory_ignores_fame_and_resolves_no_winner_when_portal_vacant() {
     epic.players[1].fame = 10;
     epic.players[1].level = mk_data::levels::get_level_from_fame(10);
     epic.players[0].position = Some(OFF_PORTAL);
-    epic.players[1].position = Some(OFF_PORTAL);
+    epic.players[1].position = Some(HexCoord::new(-1, 0));
 
     let epic_events = end_round_via_pipeline(&mut epic);
     assert!(epic.game_ended);

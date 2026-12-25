@@ -34,7 +34,15 @@ fn take_from_offer_at(offer: &mut Vec<CardId>, deck: &mut Vec<CardId>, offer_ind
 // Site interactions
 // =============================================================================
 
-pub(super) fn apply_begin_interaction(state: &mut GameState, player_idx: usize) -> ApplyResult {
+pub(super) fn apply_begin_interaction(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "BeginInteraction: cannot interact while sharing a non-exempt hex".into(),
+        ));
+    }
     let player_id = state.players[player_idx].id.clone();
     let site_type = crate::movement::player_site_type(state, player_idx);
     state.players[player_idx]
@@ -43,7 +51,7 @@ pub(super) fn apply_begin_interaction(state: &mut GameState, player_idx: usize) 
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
-    ApplyResult {
+    Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
         events: if let Some(st) = site_type {
@@ -54,7 +62,7 @@ pub(super) fn apply_begin_interaction(state: &mut GameState, player_idx: usize) 
         } else {
             Vec::new()
         },
-    }
+    })
 }
 
 pub(super) fn apply_enter_site(
@@ -62,6 +70,11 @@ pub(super) fn apply_enter_site(
     player_idx: usize,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "EnterSite: cannot enter site while sharing a non-exempt hex".into(),
+        ));
+    }
     let player_pos = state.players[player_idx]
         .position
         .ok_or_else(|| ApplyError::InternalError("EnterSite: player has no position".into()))?;
@@ -814,6 +827,11 @@ pub(super) fn apply_burn_monastery(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "BurnMonastery: cannot burn monastery while sharing a non-exempt hex".into(),
+        ));
+    }
     let player_pos = state.players[player_idx]
         .position
         .ok_or_else(|| ApplyError::InternalError("BurnMonastery: no position".into()))?;
@@ -892,6 +910,11 @@ pub(super) fn apply_altar_tribute(
     if state.combat.is_some() {
         return Err(ApplyError::InternalError(
             "AltarTribute: cannot pay altar tribute during combat".into(),
+        ));
+    }
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "AltarTribute: cannot pay altar tribute while sharing a non-exempt hex".into(),
         ));
     }
     let player = &state.players[player_idx];
@@ -1802,6 +1825,11 @@ pub(super) fn apply_activate_magical_glade(
             "ActivateMagicalGlade: glade activation not enabled".into(),
         ));
     }
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "ActivateMagicalGlade: cannot activate while sharing a non-exempt hex".into(),
+        ));
+    }
     if state.combat.is_some()
         || state.players[player_idx].flags.intersects(
             PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
@@ -1893,6 +1921,11 @@ pub(super) fn apply_perform_incantation(
     if state.time_of_day != TimeOfDay::Night {
         return Err(ApplyError::InternalError(
             "PerformIncantation: only allowed during Night".into(),
+        ));
+    }
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "PerformIncantation: cannot perform incantation while sharing a non-exempt hex".into(),
         ));
     }
     if state.combat.is_some()

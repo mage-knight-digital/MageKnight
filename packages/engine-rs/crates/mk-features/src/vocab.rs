@@ -32,7 +32,15 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v14: Shades of Tezla faction leader enemy IDs (`#529`)
 /// - v15: Druid Nights magical glade activation and incantation actions & sources (`#463`)
 /// - v16: Dungeon Lords secret site placement & underground travel actions, mode, and sources (`#464`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 16;
+/// - v17: PvP initiation & Defender Attendance actions, mode, and sources (`#452`, `#453`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 17;
+
+pub(crate) const ACTION_CHOOSE_PVP_ATTENDANCE: &str = "CHOOSE_PVP_ATTENDANCE";
+pub(crate) const ACTION_INITIATE_PVP: &str = "INITIATE_PVP";
+pub(crate) const MODE_PVP_DEFENDER_ATTENDANCE: &str = "pvp_defender_attendance";
+pub(crate) const SOURCE_NORMAL_PVP_INITIATE: &str = "normal.pvp.initiate";
+pub(crate) const SOURCE_PVP_ATTENDANCE_FULL: &str = "pvp.attendance.full";
+pub(crate) const SOURCE_PVP_ATTENDANCE_PARTIAL: &str = "pvp.attendance.partial";
 
 pub(crate) const ACTION_ACTIVATE_MAGICAL_GLADE: &str = "ACTIVATE_MAGICAL_GLADE";
 pub(crate) const ACTION_ABANDON_MAZE_ENTRY: &str = "ABANDON_MAZE_ENTRY";
@@ -293,7 +301,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "BEGIN_INTERACTION", "BEGIN_PEACEFUL_MOMENT_HEALING",
     "BURN_MONASTERY", "BUY_SPELL",
     "CANCEL_COOPERATIVE_PROPOSAL", "CHALLENGE_RAMPAGING",
-    "CHOOSE_LEVEL_UP_AA", "CHOOSE_LEVEL_UP_SKILL", "COMPLETE_REST",
+    "CHOOSE_LEVEL_UP_AA", "CHOOSE_LEVEL_UP_SKILL", ACTION_CHOOSE_PVP_ATTENDANCE, "COMPLETE_REST",
     ACTION_CONFIRM_RAMPAGING_CHALLENGE,
     "CONVERT_INFLUENCE_TO_BLOCK", "CONVERT_MOVE_TO_ATTACK",
     "DECLARE_ATTACK_TARGETS", "DECLARE_BLOCK", "DECLARE_REST",
@@ -303,6 +311,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     ACTION_ENTER_MAZE_PATH,
     ACTION_FLIP_SKILL_BACK,
     "FORFEIT_TURN", "FORFEIT_UNIT_REWARD",
+    ACTION_INITIATE_PVP,
     "INTERACT",
     "LEARN_ADVANCED_ACTION", "MOVE",
     "PAY_HEROES_ASSAULT_INFLUENCE", "PAY_THUGS_DAMAGE_INFLUENCE",
@@ -358,6 +367,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_source_opening_reroll", "pending_steady_tempo",
     "pending_tactic_decision", "pending_terrain_cost_reduction",
     "pending_training", "pending_unit_maintenance", MODE_PENDING_VOLKARE_ATTACK,
+    MODE_PVP_DEFENDER_ATTENDANCE,
     "tactics_selection",
 ]);
 
@@ -450,6 +460,9 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "unit_maintenance.disband", "unit_maintenance.keep",
     "unit_reward.disband", "unit_reward.forfeit",
     SOURCE_VOLKARE_FLEE, SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
+    SOURCE_NORMAL_PVP_INITIATE,
+    SOURCE_PVP_ATTENDANCE_FULL,
+    SOURCE_PVP_ATTENDANCE_PARTIAL,
     "pending_choice.add_siege_to_attacks",
     "pending_choice.gain_coldfire_attack",
     "pending_choice.gain_coldfire_block",
@@ -491,15 +504,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v16() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 16);
+    fn golden_vocab_fingerprints_match_v17() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 17);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 90, 0x52bb_665d_27bf_009b),
-            (MODE_VOCAB_NAME, 31, 0xefe9_2ae8_96b1_22b1),
-            (SOURCE_VOCAB_NAME, 150, 0x2805_6c01_498e_5ce2),
+            (ACTION_TYPE_VOCAB_NAME, 92, 0x3d47_1fd4_97e9_af7f),
+            (MODE_VOCAB_NAME, 32, 0x8521_bdb4_8bfa_038f),
+            (SOURCE_VOCAB_NAME, 153, 0xdb5a_cbc4_9245_7384),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -617,7 +630,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 16);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 17);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

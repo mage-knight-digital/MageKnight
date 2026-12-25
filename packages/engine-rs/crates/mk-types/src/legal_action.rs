@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::enums::{
     BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, ManaColor, ManaSourceType,
-    MazePath, SidewaysAs, Terrain,
+    MazePath, PvpDefenderAttendance, SidewaysAs, Terrain,
 };
 use crate::hex::HexCoord;
 use crate::ids::{
-    CardId, CombatInstanceId, FactionTokenId, SkillId, TacticId, UnitId, UnitInstanceId,
+    CardId, CombatInstanceId, FactionTokenId, PlayerId, SkillId, TacticId, UnitId, UnitInstanceId,
 };
 use crate::modifier::CombatValueType;
 
@@ -429,6 +429,14 @@ pub enum LegalAction {
     ResolveControlOverOffers {
         remove_middle_aa: bool,
         remove_middle_spell: bool,
+    },
+    /// Initiate Player vs. Player combat against a rival sharing the same non-exempt hex.
+    InitiatePvp {
+        target_player_id: PlayerId,
+    },
+    /// Choose Full or Partial attendance as the Defender in PvP combat.
+    ChoosePvpAttendance {
+        attendance: PvpDefenderAttendance,
     },
     Undo,
 }

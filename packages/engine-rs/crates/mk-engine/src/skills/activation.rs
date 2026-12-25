@@ -168,6 +168,9 @@ pub(crate) fn is_skill_usable_in_context(
     let is_interacting = crate::card_play::is_player_interacting(player);
 
     // This restriction also applies when borrowing a skill through Circlet.
+    if !crate::pvp::can_player_activate_skill(state, player_idx, def) {
+        return false;
+    }
     if matches!(def.usage_type, mk_data::skills::SkillUsageType::OncePerTurn)
         && player.flags.contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
     {
@@ -343,6 +346,12 @@ pub(crate) fn apply_use_skill(
     let def = get_skill(skill_id.as_str()).ok_or_else(|| {
         ApplyError::InternalError(format!("Unknown skill: {}", skill_id.as_str()))
     })?;
+
+    if !crate::pvp::can_player_activate_skill(state, player_idx, &def) {
+        return Err(ApplyError::InternalError(
+            "Skill cannot be used in the current PvP combat state".into(),
+        ));
+    }
 
     let effect = def.effect.ok_or_else(|| {
         ApplyError::InternalError(format!("Skill {} has no effect", skill_id.as_str()))

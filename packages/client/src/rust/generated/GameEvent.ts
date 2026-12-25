@@ -11,6 +11,7 @@ import type { Hero } from "./Hero";
 import type { HexCoord } from "./HexCoord";
 import type { ManaColor } from "./ManaColor";
 import type { PlayerId } from "./PlayerId";
+import type { PvpDefenderAttendance } from "./PvpDefenderAttendance";
 import type { SiteType } from "./SiteType";
 import type { SkillId } from "./SkillId";
 import type { TacticId } from "./TacticId";
@@ -95,4 +96,4 @@ effect_description?: string, } | { "type": "interactiveSkillReturned", player_id
 /**
  * Human-readable detail about the action (e.g. terrain type, hex coord, color).
  */
-detail?: string, } | { "type": "undone", player_id: PlayerId, } | { "type": "playerEliminated", player_id: PlayerId, reason: string, } | { "type": "gameEnded", reason: string, winning_player_id?: PlayerId, };
+detail?: string, } | { "type": "undone", player_id: PlayerId, } | { "type": "playerEliminated", player_id: PlayerId, reason: string, } | { "type": "pvpCombatStarted", aggressor_id: PlayerId, defender_id: PlayerId, hex: HexCoord, is_at_fortified_site: boolean, } | { "type": "pvpAttendanceChosen", player_id: PlayerId, attendance: PvpDefenderAttendance, } | { "type": "gameEnded", reason: string, winning_player_id?: PlayerId, };

@@ -165,6 +165,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::DiscardFactionTokenForBonus { .. } => "DiscardFactionTokenForBonus",
         LegalAction::ActivateMagicalGlade { .. } => "ActivateMagicalGlade",
         LegalAction::PerformIncantation => "PerformIncantation",
+        LegalAction::InitiatePvp { .. } => "InitiatePvp",
+        LegalAction::ChoosePvpAttendance { .. } => "ChoosePvpAttendance",
         LegalAction::Undo => "Undo",
     }
 }
@@ -252,6 +254,15 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             replace_player: None,
         },
         LegalAction::PerformIncantation,
+        LegalAction::InitiatePvp {
+            target_player_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+        },
+        LegalAction::ChoosePvpAttendance {
+            attendance: mk_types::enums::PvpDefenderAttendance::Full,
+        },
+        LegalAction::ChoosePvpAttendance {
+            attendance: mk_types::enums::PvpDefenderAttendance::Partial,
+        },
         LegalAction::InteractSite { healing: 1 },
         LegalAction::HealUnitAtSite {
             unit_instance_id: unit_instance_id.clone(),
@@ -470,7 +481,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 93);
+    assert_eq!(unique_tags.len(), 95);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -528,6 +539,8 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::ActionTaken { .. } => "actionTaken",
         GameEvent::Undone { .. } => "undone",
         GameEvent::PlayerEliminated { .. } => "playerEliminated",
+        GameEvent::PvpCombatStarted { .. } => "pvpCombatStarted",
+        GameEvent::PvpAttendanceChosen { .. } => "pvpAttendanceChosen",
         GameEvent::GameEnded { .. } => "gameEnded",
     }
 }
@@ -834,6 +847,20 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             player_id: player_id.clone(),
             reason: mk_types::events::PLAYER_ELIMINATED_REASON_PORTAL_CLOSED_DAY_1.to_string(),
         },
+        GameEvent::PvpCombatStarted {
+            aggressor_id: player_id.clone(),
+            defender_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            hex: to,
+            is_at_fortified_site: true,
+        },
+        GameEvent::PvpAttendanceChosen {
+            player_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            attendance: mk_types::enums::PvpDefenderAttendance::Full,
+        },
+        GameEvent::PvpAttendanceChosen {
+            player_id: PlayerId::from(SAMPLE_PLAYER_1_ID),
+            attendance: mk_types::enums::PvpDefenderAttendance::Partial,
+        },
         GameEvent::GameEnded {
             reason: SAMPLE_REASON.to_string(),
             winning_player_id: Some(player_id),
@@ -841,7 +868,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 45);
+    assert_eq!(unique_tags.len(), 47);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();

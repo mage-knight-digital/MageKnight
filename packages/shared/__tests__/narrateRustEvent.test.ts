@@ -566,4 +566,78 @@ describe("narrateRustEvent", () => {
       darknessFallen: false,
     });
   });
+
+  it("narrates pvpCombatStarted and pvpAttendanceChosen events", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpCombatStarted",
+          aggressor_id: "player_0",
+          defender_id: "player_1",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang attacks Arythea!",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpCombatStarted",
+          aggressorId: "player_1",
+          defenderId: "player_0",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea attacks Krang!",
+      category: "combat",
+      playerId: "player_1",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpAttendanceChosen",
+          player_id: "player_1",
+          attendance: "full",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea defends with full attendance",
+      category: "combat",
+      playerId: "player_1",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpAttendanceChosen",
+          player_id: "player_1",
+          attendance: "partial",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea defends with partial attendance",
+      category: "combat",
+      playerId: "player_1",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpCombatStarted",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Aggressor attacks Defender!",
+      category: "combat",
+    });
+  });
 });

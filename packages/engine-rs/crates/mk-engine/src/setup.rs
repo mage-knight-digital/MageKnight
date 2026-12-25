@@ -185,6 +185,7 @@ fn create_player(
         time_bending_set_aside_cards: Vec::new(),
         mysterious_box_state: None,
         maze_entry: None,
+        last_move_from: None,
         end_turn_step: EndTurnStage::Start,
         scheduled_card_effects: Vec::new(),
         pending_incantation_crystal_rolls: 0,
@@ -550,6 +551,7 @@ fn build_solo_game(
         event_buffer: Vec::new(),
 
         completed_combat: None,
+        pvp_combat: None,
     })
 }
 
@@ -786,6 +788,7 @@ fn build_multiplayer_game(
         event_buffer: Vec::new(),
 
         completed_combat: None,
+        pvp_combat: None,
     })
 }
 
