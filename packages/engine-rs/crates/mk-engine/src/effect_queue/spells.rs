@@ -1055,7 +1055,26 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
 
     if state.pvp_combat.is_some() {
         let uid = mk_types::ids::UnitInstanceId::from(enemy_id);
-        if let Some(deducted) = crate::pvp::deduct_pvp_unit_contribution(state, &uid) {
+        if let Some(mut deducted) = crate::pvp::deduct_pvp_unit_contribution(state, &uid) {
+            if deducted.total() > 0 {
+                let mana_overload_bonus = state.players[player_idx]
+                    .pending
+                    .mana_overload
+                    .as_ref()
+                    .map(|mo| mo.marked_color)
+                    .filter(|&color| {
+                        crate::skills::skills_interactive::consume_mana_overload_for_player(
+                            state,
+                            player_idx,
+                            color,
+                        )
+                    })
+                    .map_or(0, |_| crate::skills::skills_interactive::MANA_OVERLOAD_BONUS);
+                if mana_overload_bonus > 0 {
+                    let elem = first_non_zero_element(deducted);
+                    crate::combat::add_to_elemental(&mut deducted, elem, mana_overload_bonus);
+                }
+            }
             if let Some(pvp) = state.pvp_combat.as_deref_mut() {
                 let entry = pvp.possessed_attacks.entry(player_id).or_default();
                 *entry = crate::combat_resolution::add_elements(entry, &deducted);

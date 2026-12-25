@@ -7103,4 +7103,10 @@ mod tests {
         );
         assert_eq!(result.fame_gained, 0);
     }
+
+    #[test]
+    fn extract_max_block_handles_conditional_cold_toughness() {
+        let ct = mk_data::cards::get_card(mk_data::cards::CARD_TOVAK_COLD_TOUGHNESS).unwrap();
+        assert_eq!(extract_max_block(&ct.powered_effect), Some(8));
+    }
 }

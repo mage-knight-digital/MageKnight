@@ -306,8 +306,8 @@ fn red_and_blue_restrictions_and_resistance_strip_unlock_chain() {
     let actions = legal_actions(&state, 0, &undo);
     state.players[0].hand.push(CardId::from(CARD_TREMOR));
     let hand_idx = state.players[0].hand.len() - 1;
-    // Tremor Choice[0] (single enemy -3) has no Red-valid target on Fire Mages, while Choice[1] (AllEnemies -2)
-    // is still playable and skips Fire Mages when computing effective armor.
+    // Tremor Choice[0] (single enemy -3) is filtered out using Red context against Fire-resistant
+    // Fire Mages, so Choice[1] (AllEnemies -2) auto-applies without prompting a dead option.
     apply(
         &mut state,
         &mut undo,
@@ -317,7 +317,10 @@ fn red_and_blue_restrictions_and_resistance_strip_unlock_chain() {
             card_id: CardId::from(CARD_TREMOR),
         },
     );
-    apply(&mut state, &mut undo, 0, LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "Invalid Red single-target Tremor option must be filtered out using source card color"
+    );
     assert_eq!(
         pvp_effective_unit_armor(&state, 1, 0).unwrap(),
         4,
@@ -511,17 +514,27 @@ fn fortified_zero_units_allows_sorcerers_strip_and_dynamic_tremor_reverts() {
 
 #[test]
 fn hero_is_never_targetable_by_unit_effects_when_defender_has_zero_units() {
-    let (mut state, undo) = setup_pvp(7, (Hero::Tovak, Hero::Wolfhawk), PvpDefenderAttendance::Full, false);
+    let (mut state, mut undo) = setup_pvp(7, (Hero::Tovak, Hero::Wolfhawk), PvpDefenderAttendance::Full, false);
+    pass_to_melee(&mut state, &mut undo);
+    // P0 is active in Melee; P1 has 0 units.
     state.players[0].skills.push(SkillId::from(SKILL_TOVAK_RESISTANCE_BREAK));
     state.players[0].skills.push(SkillId::from(SKILL_WOLFHAWK_TAUNT));
     state.players[0].hand.push(CardId::from(CARD_TREMOR));
-    state.players[0].hand.push(CardId::from(CARD_CHILL));
     give_mana(&mut state, 0, ManaColor::Red);
-    give_mana(&mut state, 0, ManaColor::Blue);
-    let legal = legal_actions(&state, 0, &undo);
-    assert!(!legal.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_RESISTANCE_BREAK)));
-    assert!(!legal.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_TAUNT)));
-    assert!(!legal.iter().any(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CHILL)));
+    let legal_p0 = legal_actions(&state, 0, &undo);
+    assert!(!legal_p0.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_RESISTANCE_BREAK)));
+    assert!(!legal_p0.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_TAUNT)));
+
+    // Declare a hero-only attack (Rage basic) and verify active blocker P1 is NOT offered Chill.
+    play_card_basic(&mut state, &mut undo, 0, CARD_RAGE);
+    if state.players[0].pending.has_active() {
+        apply(&mut state, &mut undo, 0, LegalAction::ResolveChoice { choice_index: 0 });
+    }
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveAttack);
+    state.players[1].hand.push(CardId::from(CARD_CHILL));
+    give_mana(&mut state, 1, ManaColor::Blue);
+    let legal_p1 = legal_actions(&state, 1, &undo);
+    assert!(!legal_p1.iter().any(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CHILL)));
 }
 
 // =============================================================================
@@ -915,14 +928,26 @@ fn shocktroops_taunt_forces_assign_damage_target_until_absorbed() {
 #[test]
 fn skills_forked_lightning_dueling_natures_vengeance_wolfs_howl_and_defenses() {
     let (mut state, mut undo) = setup_pvp(31, (Hero::Braevalar, Hero::Wolfhawk), PvpDefenderAttendance::Full, true);
+    pass_defender_ranged_to_aggressor(&mut state, &mut undo);
     state.players[0].skills.push(SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING));
-    // Fortified RangedSiege blocks Forked Lightning.
+    // Fortified RangedSiege blocks Forked Lightning for active P0.
     assert!(
         !legal_actions(&state, 0, &undo)
             .iter()
             .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_FORKED_LIGHTNING))
     );
-    pass_to_melee(&mut state, &mut undo);
+    // Unfortified RangedSiege allows Forked Lightning for active P0.
+    let (mut unfort, mut unfort_undo) = setup_pvp(131, (Hero::Braevalar, Hero::Wolfhawk), PvpDefenderAttendance::Full, false);
+    pass_defender_ranged_to_aggressor(&mut unfort, &mut unfort_undo);
+    unfort.players[0].skills.push(SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING));
+    assert!(
+        legal_actions(&unfort, 0, &unfort_undo)
+            .iter()
+            .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_FORKED_LIGHTNING))
+    );
+    // Advance fortified combat to Melee (P0 active) and use Forked Lightning.
+    apply(&mut state, &mut undo, 0, LegalAction::EndCombatPhase);
+    assert_eq!(state.pvp_combat.as_ref().unwrap().phase, PvpCombatPhase::Melee);
     apply(&mut state, &mut undo, 0, LegalAction::UseSkill { skill_id: SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING) });
     assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.cold_fire, 1);
 
@@ -1445,4 +1470,169 @@ fn know_your_prey_convert_preserves_banner_of_fear_deduction() {
     assert_eq!(pending.elements.fire, 0);
     assert_eq!(pending.elements.ice, 4, "Ice Mages contribution must remain intact");
     assert_eq!(pending.total_attack, 4);
+}
+
+#[test]
+fn know_your_prey_ice_strip_unlocks_chill_fire_strip_and_red_tremor() {
+    let (mut state, mut undo) = setup_pvp(64, (Hero::Tovak, Hero::Wolfhawk), PvpDefenderAttendance::Full, false);
+    pass_to_melee(&mut state, &mut undo);
+    give_unit(&mut state, 0, U_A, UNIT_SORCERERS, UnitState::Ready, false); // Armor 4, Fire + Ice resist
+    apply(&mut state, &mut undo, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveAttack);
+
+    // Know Your Prey strips Ice resistance from Sorcerers.
+    state.players[1].skills.push(SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY));
+    apply(&mut state, &mut undo, 1, LegalAction::UseSkill { skill_id: SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY) });
+    let ice_idx = match &state.players[1].pending.active {
+        Some(ActivePending::Choice(c)) => match &c.resolution {
+            ChoiceResolution::KnowYourPreyOption { options, .. } => options
+                .iter()
+                .position(|o| {
+                    matches!(
+                        o,
+                        mk_types::pending::KnowYourPreyApplyOption::RemoveResistance {
+                            element: mk_types::enums::ResistanceElement::Ice
+                        }
+                    )
+                })
+                .expect("Ice removal must be offered on Sorcerers"),
+            other => panic!("expected KnowYourPreyOption, got {other:?}"),
+        },
+        other => panic!("expected Choice pending, got {other:?}"),
+    };
+    apply(&mut state, &mut undo, 1, LegalAction::ResolveChoice { choice_index: ice_idx });
+
+    // Now basic Chill (Blue) is eligible: it must BOTH prevent attack AND remove Fire resistance!
+    give_mana(&mut state, 1, ManaColor::Blue);
+    play_card_basic(&mut state, &mut undo, 1, CARD_CHILL);
+    assert_eq!(state.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().total_attack, 0);
+
+    // Removing Fire resistance must unlock Red Tremor against Sorcerers (armor 4 -> 2).
+    give_mana(&mut state, 1, ManaColor::Red);
+    play_card_basic(&mut state, &mut undo, 1, CARD_TREMOR);
+    if state.players[1].pending.has_active() {
+        apply(&mut state, &mut undo, 1, LegalAction::ResolveChoice { choice_index: 1 });
+    }
+    assert_eq!(pvp_effective_unit_armor(&state, 0, 0), Some(2));
+}
+
+#[test]
+fn possess_enemy_preserves_mana_overload_bonus_in_pvp() {
+    use mk_data::skills::SKILL_TOVAK_MANA_OVERLOAD;
+    let (mut state, mut undo) = setup_pvp(65, (Hero::Tovak, Hero::Arythea), PvpDefenderAttendance::Full, false);
+    state.time_of_day = TimeOfDay::Night;
+    pass_to_melee(&mut state, &mut undo);
+    give_unit(&mut state, 0, U_A, UNIT_PEASANTS, UnitState::Ready, false); // Attack 2P
+    apply(&mut state, &mut undo, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveAttack);
+
+    // Opponent-owned White Mana Overload placement in center.
+    state.interactive_skill_center.push(InteractiveSkillPlacement {
+        skill_id: SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+        owner_id: PlayerId::from(P0),
+        placement_turn: 1,
+        payload: InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::White,
+        },
+    });
+    give_mana(&mut state, 1, ManaColor::White);
+    give_mana(&mut state, 1, ManaColor::Black);
+    play_card_powered(&mut state, &mut undo, 1, CARD_CHARM);
+    assert!(
+        state.interactive_skill_center.is_empty(),
+        "Mana Overload placement must be consumed when powering Charm"
+    );
+    // Deferred Melee attack receives 2P (Peasants) + 4P (Mana Overload) = 6P.
+    apply(&mut state, &mut undo, 1, LegalAction::EndCombatPhase);
+    assert_eq!(state.players[1].combat_accumulator.attack.normal_elements.physical, 6);
+}
+
+#[test]
+fn shapeshift_not_consumed_for_inactive_branch_of_cold_toughness_in_pvp() {
+    const MOD_SHAPESHIFT: &str = "test_shapeshift_ct";
+    let (mut state, mut undo) = setup_pvp(66, (Hero::Braevalar, Hero::Tovak), PvpDefenderAttendance::Full, false);
+    pass_to_melee(&mut state, &mut undo);
+    play_card_basic(&mut state, &mut undo, 0, CARD_RAGE);
+    if state.players[0].pending.has_active() {
+        apply(&mut state, &mut undo, 0, LegalAction::ResolveChoice { choice_index: 0 });
+    }
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveAttack);
+
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_SHAPESHIFT),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT),
+            player_id: PlayerId::from(P1),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::ShapeshiftActive {
+            target_card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
+            target_type: mk_types::modifier::ShapeshiftTarget::Move,
+            choice_index: None,
+            combat_type: None,
+            element: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: PlayerId::from(P1),
+    });
+    give_mana(&mut state, 1, ManaColor::Blue);
+    play_card_powered(&mut state, &mut undo, 1, CARD_TOVAK_COLD_TOUGHNESS);
+    assert_eq!(state.players[1].combat_accumulator.block_elements.ice, 5);
+    assert!(
+        state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_SHAPESHIFT),
+        "Shapeshift must NOT be consumed when only the inactive PvE branch changes"
+    );
+}
+
+#[test]
+fn defender_attendance_mana_spend_does_not_leak_into_attack_mana_spent() {
+    let mut state = create_multiplayer_game(
+        67,
+        &[Hero::Tovak, Hero::Arythea],
+        full_conquest_2p(),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.source.dice.clear();
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Day;
+    state.current_player_index = state
+        .turn_order
+        .iter()
+        .position(|id| id.as_str() == P0)
+        .unwrap() as u32;
+    for p in &mut state.players {
+        p.pending = Default::default();
+        p.hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        p.pure_mana.clear();
+        p.crystals = Default::default();
+    }
+    let origin = HexCoord::new(0, 0);
+    let combat_hex = HexCoord::new(1, 0);
+    state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains, None));
+    state.map.hexes.insert(combat_hex.key(), make_hex(combat_hex, Terrain::Plains, None));
+    state.players[0].position = Some(combat_hex);
+    state.players[0].last_move_from = Some(origin);
+    state.players[0].turn_move_history = vec![origin, combat_hex];
+    state.players[1].position = Some(combat_hex);
+
+    let mut undo = UndoStack::new();
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::InitiatePvp {
+            target_player_id: PlayerId::from(P1),
+        },
+    );
+    assert_eq!(state.pvp_combat.as_ref().unwrap().phase, PvpCombatPhase::DefenderAttendance);
+    // Spend mana during DefenderAttendance (e.g. powered card / motivation spend path).
+    give_mana(&mut state, 1, ManaColor::Green);
+    play_card_powered(&mut state, &mut undo, 1, CARD_MARCH);
+    assert_eq!(
+        state.pvp_combat.as_ref().unwrap().current_attack_mana_spent,
+        0,
+        "Mana spent during DefenderAttendance must never count toward current_attack_mana_spent"
+    );
 }

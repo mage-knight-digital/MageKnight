@@ -1719,3 +1719,21 @@ pub(crate) fn describe_choice_resolution(
         Sem::EffectDriven => None,
     }
 }
+
+#[cfg(test)]
+mod pvp_label_tests {
+    use super::*;
+    use mk_data::scenarios::{full_conquest_2p, SCENARIO_FULL_CONQUEST_2P};
+    use mk_types::enums::Hero;
+
+    #[test]
+    fn enemy_name_from_instance_labels_player_id_as_opponent_attack() {
+        let state = crate::setup::create_multiplayer_game(
+            1,
+            &[Hero::Tovak, Hero::Arythea],
+            full_conquest_2p(),
+            SCENARIO_FULL_CONQUEST_2P,
+        );
+        assert_eq!(enemy_name_from_instance("player_0", &state), "Opponent Attack");
+    }
+}

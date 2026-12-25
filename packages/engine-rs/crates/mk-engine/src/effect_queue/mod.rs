@@ -41,7 +41,7 @@ mod conditions;
 pub(crate) use conditions::{
     evaluate_condition as evaluate_condition_pub, evaluate_scaling as evaluate_scaling_pub,
 };
-pub(crate) use conditions::is_resolvable_with_context;
+pub(crate) use conditions::{evaluate_condition, is_resolvable_with_context};
 pub(crate) use atomic::{
     add_wounds_to_hand, apply_golden_grail_draw_on_heal_direct, change_reputation,
     consume_golden_grail_fame, remove_wounds_from_hand,

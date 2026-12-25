@@ -691,6 +691,25 @@ fn find_transforming_shapeshift(
                 target_type,
                 ..
             } if target_card_id.as_str() == card_id => {
+                if let CardEffect::Conditional {
+                    condition,
+                    then_effect,
+                    else_effect,
+                } = effect
+                {
+                    let active_branch = if crate::effect_queue::evaluate_condition(
+                        state, player_idx, condition,
+                    ) {
+                        Some(then_effect.as_ref())
+                    } else {
+                        else_effect.as_deref()
+                    };
+                    if !active_branch
+                        .is_some_and(|branch| transform_effect_for_shapeshift(branch, *target_type).1)
+                    {
+                        return None;
+                    }
+                }
                 let (transformed, changed) =
                     transform_effect_for_shapeshift(effect, *target_type);
                 if !changed {
