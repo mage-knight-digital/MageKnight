@@ -9013,6 +9013,22 @@ mod tests {
         .unwrap_err();
         assert!(drill_err.message().contains("training drills"));
 
+        let direct_drill_err = GameSession::new_solo_with_options(
+            42,
+            Hero::Arythea,
+            &mk_env::training_scenario::TrainingScenario::preset(
+                mk_env::training_scenario::PRESET_EXPLORATION_TINY,
+            )
+            .unwrap(),
+            &[],
+            crate::local_sessions::LocalSessionOptions {
+                action_upgrades: true,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(direct_drill_err.message().contains("training drills"));
+
         let hotseat = create_session_from_new_game(NewGameParams {
             seed: Some(42),
             launch_mode: Some(LaunchMode::Hotseat),

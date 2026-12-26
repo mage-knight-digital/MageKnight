@@ -2406,12 +2406,13 @@ pub(crate) fn end_round_with_offer_choices(
     if state.scenario_config.action_upgrades_enabled {
         // Under More Deckbuilding shortage rules, keep the main AA offer full
         // before dealing to Action Upgrades or Monasteries.
-        while state.offers.advanced_actions.len() < mk_data::offers::AA_OFFER_SIZE
-            && !state.decks.advanced_action_deck.is_empty()
-        {
-            let card = state.decks.advanced_action_deck.remove(0);
-            state.offers.advanced_actions.push(card);
-        }
+        mk_data::offers::refresh_offer_slots(
+            &mut state.offers.advanced_actions,
+            &mut state.decks.advanced_action_deck,
+            mk_data::offers::AA_OFFER_SIZE,
+            false,
+            false,
+        );
     }
 
     // 6. Increment round

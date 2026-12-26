@@ -6893,8 +6893,10 @@ mod tests {
         // Same color matches even if categories differ (e.g. both Red or both Green).
         assert!(action_cards_match_for_upgrade(CARD_INTIMIDATE, CARD_RAGE));
         assert!(action_cards_match_for_upgrade(CARD_IN_NEED, CARD_MARCH));
-        // Dual-category union: Swiftness (White, [Movement] / [Combat]) matches Rage (Red, Combat) and March (Green, Movement).
+        // Dual-category union: Swiftness (White, [Movement] / [Combat]) matches both
+        // Path Finding (Green, Movement) via basic_categories and Blood Rage (Red, Combat) via powered_categories.
         assert!(action_cards_match_for_upgrade(CARD_PATH_FINDING, CARD_SWIFTNESS));
+        assert!(action_cards_match_for_upgrade(CARD_BLOOD_RAGE, CARD_SWIFTNESS));
         // Cross-color category match: Diplomacy (White, Influence) matches Promise (White) and Threaten (Red, Influence).
         assert!(action_cards_match_for_upgrade(CARD_DIPLOMACY, CARD_THREATEN));
         // Non-matching color and category (e.g. Red Combat vs Green Movement).

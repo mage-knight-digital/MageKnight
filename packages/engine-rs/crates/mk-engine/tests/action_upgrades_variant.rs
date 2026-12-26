@@ -554,8 +554,120 @@ fn aa_shortage_starves_monastery_first_and_skips_when_zero_remain() {
         .unwrap();
     assert_eq!(zero.round_phase, RoundPhase::TacticsSelection);
     assert!(zero.pending_action_upgrades.is_none());
-    assert_eq!(zero.offers.advanced_actions.len(), 3);
+    assert_eq!(
+        zero.offers.advanced_actions,
+        vec![
+            CardId::from(CARD_TEMPORAL_PORTAL),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+        ]
+    );
     assert!(zero.offers.monastery_advanced_actions.is_empty());
+
+    // Case C: Non-empty AA deck remaining after Action Upgrades reveal -> Monastery draws the
+    // earlier remaining card, and unpicked displayed AAs land at the bottom behind remaining cards.
+    let mut non_empty_cfg = blitz_conquest_2p();
+    apply_action_upgrades_variant(&mut non_empty_cfg);
+    let mut non_empty = create_multiplayer_game(
+        41,
+        &[Hero::Arythea, Hero::Tovak],
+        non_empty_cfg,
+        SCENARIO_BLITZ_CONQUEST_2P,
+    );
+    non_empty.round = 2;
+    non_empty.time_of_day = TimeOfDay::Night;
+    non_empty.round_phase = RoundPhase::PlayerTurns;
+    non_empty.map.hexes.insert(
+        "3,0".to_string(),
+        HexState {
+            coord: HexCoord::new(3, 0),
+            terrain: Terrain::Plains,
+            tile_id: TileId::Countryside5,
+            site: Some(Site {
+                site_type: SiteType::Monastery,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    non_empty.offers.advanced_actions = vec![
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+    ];
+    non_empty.offers.monastery_advanced_actions.clear();
+    // Index 0 refills main offer after rotation; indices 1..=3 become Action Upgrades displayed_aas;
+    // indices 4..=5 remain in the deck (4 drawn by Monastery, 5 stays above returned displayed_aas).
+    non_empty.decks.advanced_action_deck = vec![
+        CardId::from(CARD_CRYSTALLIZE),
+        CardId::from(CARD_INTIMIDATE),
+        CardId::from(CARD_IN_NEED),
+        CardId::from(CARD_PATH_FINDING),
+        CardId::from(CARD_DIPLOMACY),
+        CardId::from(CARD_TEMPORAL_PORTAL),
+    ];
+    for p in &mut non_empty.players {
+        p.hand.clear();
+        p.deck.clear();
+    }
+    non_empty.end_of_round_announced_by = Some(non_empty.players[0].id.clone());
+    let mut undo_ne = UndoStack::new();
+    let cur_idx = non_empty.current_player_index as usize;
+    let epoch = non_empty.action_epoch;
+    apply_legal_action(&mut non_empty, &mut undo_ne, cur_idx, &LegalAction::ForfeitTurn, epoch)
+        .unwrap();
+
+    let displayed_ne = non_empty
+        .pending_action_upgrades
+        .as_ref()
+        .unwrap()
+        .displayed_aas
+        .clone();
+    assert_eq!(displayed_ne.len(), 3);
+    assert_eq!(
+        non_empty.decks.advanced_action_deck,
+        vec![
+            CardId::from(CARD_DIPLOMACY),
+            CardId::from(CARD_TEMPORAL_PORTAL),
+            CardId::from(CARD_STAMINA),
+        ]
+    );
+    for _ in 0..2 {
+        let idx = immediate_blocking_pending_player_idx(&non_empty).unwrap();
+        let epoch = non_empty.action_epoch;
+        apply_checked_action(
+            &mut non_empty,
+            &mut undo_ne,
+            idx,
+            &LegalAction::ResolveActionUpgrades {
+                action: ActionUpgradesAction::Skip,
+            },
+            epoch,
+        )
+        .unwrap();
+    }
+    assert!(non_empty.pending_action_upgrades.is_none());
+    // Monastery drew the earlier card from deck top (Diplomacy), NOT an unpicked upgrade card.
+    assert_eq!(
+        non_empty.offers.monastery_advanced_actions,
+        vec![CardId::from(CARD_DIPLOMACY)]
+    );
+    // Unpicked displayed_aas landed at the bottom behind the remaining deck cards.
+    let mut expected_deck = vec![
+        CardId::from(CARD_TEMPORAL_PORTAL),
+        CardId::from(CARD_STAMINA),
+    ];
+    expected_deck.extend(displayed_ne);
+    assert_eq!(non_empty.decks.advanced_action_deck, expected_deck);
 }
 
 #[test]

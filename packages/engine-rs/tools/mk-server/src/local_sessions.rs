@@ -135,6 +135,11 @@ impl GameSession {
                 "Rampage! variant is not supported on training drills.".to_string(),
             ));
         }
+        if action_upgrades {
+            return Err(LobbyError::InvalidPayload(
+                "Action Upgrades is not supported for training drills.".to_string(),
+            ));
+        }
         let mut result = try_create_training_game_with_options(
             seed,
             hero,
@@ -146,9 +151,6 @@ impl GameSession {
         .map_err(LobbyError::InvalidPayload)?;
         result.state.scenario_config.ambush_variant |= ambush_variant;
         result.state.scenario_config.control_over_offers = control_over_offers;
-        if action_upgrades {
-            mk_data::scenarios::apply_action_upgrades_variant(&mut result.state.scenario_config);
-        }
         if let Some(level) = city_level {
             apply_city_level_override(&mut result.state.scenario_config, Some(level))?;
             result.state.city_level = level;
