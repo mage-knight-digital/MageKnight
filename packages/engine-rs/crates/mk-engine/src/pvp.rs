@@ -1083,6 +1083,7 @@ pub fn finish_pvp_combat_draw(state: &mut GameState) -> Vec<GameEvent> {
         loser_id: None,
         fame_gained: 0,
         aggressor_withdrew_to: aggressor_origin,
+        keep_transferred: false,
     });
     events
 }
@@ -1235,7 +1236,7 @@ fn transfer_pvp_keep_if_captured(
     combat_hex_coord: HexCoord,
     victor_id: &PlayerId,
     loser_id: &PlayerId,
-) {
+) -> bool {
     if let Some(hex) = state.map.hexes.get_mut(&combat_hex_coord.key()) {
         if let Some(ref mut site) = hex.site {
             if site.site_type == SiteType::Keep
@@ -1244,9 +1245,11 @@ fn transfer_pvp_keep_if_captured(
             {
                 site.owner = Some(victor_id.clone());
                 hex.shield_tokens = vec![victor_id.clone()];
+                return true;
             }
         }
     }
+    false
 }
 
 /// Finalize PvP combat on Forced Retreat: award Fame, transfer captured Keep, clean up, emit outcome.
@@ -1270,7 +1273,8 @@ pub(crate) fn end_pvp_by_forced_retreat(
     let raw_fame = calculate_pvp_fame(&state.players[victor_idx], &state.players[loser_idx]);
     let fame_gained = crate::fame::award_fame(state, victor_idx, raw_fame);
 
-    transfer_pvp_keep_if_captured(state, combat_hex_coord, &victor_id, &loser_id);
+    let keep_transferred =
+        transfer_pvp_keep_if_captured(state, combat_hex_coord, &victor_id, &loser_id);
     finish_pvp_combat(state);
 
     vec![GameEvent::PvpCombatEnded {
@@ -1281,6 +1285,7 @@ pub(crate) fn end_pvp_by_forced_retreat(
         loser_id: Some(loser_id),
         fame_gained,
         aggressor_withdrew_to: None,
+        keep_transferred,
     }]
 }
 
@@ -2035,15 +2040,27 @@ pub(crate) fn apply_pvp_select_enemy_effects(
 /// Apply `Burning Shield` (Destroy) or `Shield Bash` (Armor reduction) to a chosen unit
 /// in PvP, continuing any remaining `Burning Shield` destroys before chaining any deferred
 /// `Shield Bash` choice against remaining unwounded units.
+pub(crate) struct PvpBlockEffectTargetArgs<'a> {
+    pub kind: PvpBlockEffectTargetKind,
+    pub eligible_unit_ids: &'a [UnitInstanceId],
+    pub candidate_unit_ids: &'a [UnitInstanceId],
+    pub remaining_burning_destroys: u32,
+    pub follow_up_shield_bash: Option<(u32, Vec<UnitInstanceId>)>,
+}
+
 pub(crate) fn resolve_pvp_block_effect_target(
     state: &mut GameState,
     player_idx: usize,
-    kind: PvpBlockEffectTargetKind,
-    eligible_unit_ids: &[UnitInstanceId],
-    remaining_burning_destroys: u32,
-    follow_up_shield_bash: Option<(u32, Vec<UnitInstanceId>)>,
+    args: PvpBlockEffectTargetArgs<'_>,
     choice_index: usize,
 ) -> Result<(), String> {
+    let PvpBlockEffectTargetArgs {
+        kind,
+        eligible_unit_ids,
+        candidate_unit_ids,
+        remaining_burning_destroys,
+        follow_up_shield_bash,
+    } = args;
     let Some(target_uid) = eligible_unit_ids.get(choice_index) else {
         return Err("PvpBlockEffectTarget: invalid choice index".into());
     };
@@ -2093,6 +2110,7 @@ pub(crate) fn resolve_pvp_block_effect_target(
                             resolution: ChoiceResolution::PvpBlockEffectTarget {
                                 kind: PvpBlockEffectTargetKind::BurningShieldWound,
                                 eligible_unit_ids: remaining_units,
+                                candidate_unit_ids: candidate_unit_ids.to_vec(),
                                 remaining_burning_destroys: remaining - 1,
                                 follow_up_shield_bash,
                             },
@@ -2115,7 +2133,7 @@ pub(crate) fn resolve_pvp_block_effect_target(
                     .any(|u| u.instance_id == *uid && !u.wounded)
             })
             .collect();
-        apply_or_prompt_pvp_shield_bash(state, player_idx, excess, remaining);
+        apply_or_prompt_pvp_shield_bash(state, player_idx, excess, remaining, candidate_unit_ids);
     }
     Ok(())
 }
@@ -2159,6 +2177,7 @@ fn apply_or_prompt_pvp_shield_bash(
     blocker_idx: usize,
     excess: u32,
     eligible: Vec<UnitInstanceId>,
+    candidate_unit_ids: &[UnitInstanceId],
 ) {
     if excess == 0 || eligible.is_empty() {
         return;
@@ -2178,6 +2197,7 @@ fn apply_or_prompt_pvp_shield_bash(
                 resolution: ChoiceResolution::PvpBlockEffectTarget {
                     kind: PvpBlockEffectTargetKind::ShieldBashArmor { excess },
                     eligible_unit_ids: eligible,
+                    candidate_unit_ids: candidate_unit_ids.to_vec(),
                     remaining_burning_destroys: 0,
                     follow_up_shield_bash: None,
                 },
@@ -2345,6 +2365,7 @@ fn resolve_pvp_block_specials(
                 resolution: ChoiceResolution::PvpBlockEffectTarget {
                     kind: PvpBlockEffectTargetKind::BurningShieldWound,
                     eligible_unit_ids: burning_eligible,
+                    candidate_unit_ids: unprevented_ids.to_vec(),
                     remaining_burning_destroys,
                     follow_up_shield_bash,
                 },
@@ -2355,6 +2376,7 @@ fn resolve_pvp_block_specials(
             blocker_idx,
             excess,
             shield_bash_eligible,
+            unprevented_ids,
         );
     }
 }

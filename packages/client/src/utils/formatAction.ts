@@ -1,10 +1,15 @@
 import { formatEntityName, splitPascalCase } from "@mage-knight/shared";
 import {
   ACTION_ADD_RAMPAGING_HEX,
+  ACTION_ASSIGN_PVP_DAMAGE_TO_HERO,
+  ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT,
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_CANCEL_VOLKARE_COOP,
+  ACTION_CHOOSE_PVP_ATTENDANCE,
   ACTION_CONFIRM_RAMPAGING_CHALLENGE,
   ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
+  ACTION_FORCE_PVP_RETREAT,
+  ACTION_INITIATE_PVP,
   ACTION_PASS_HERO_AUCTION,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_PROPOSE_VOLKARE_COOP,
@@ -13,8 +18,12 @@ import {
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_RESPOND_TO_VOLKARE_COOP,
+  ACTION_STEAL_PVP_ARTIFACT,
   GHOSTLY_ATTACK_FULL_TURN,
   GHOSTLY_ATTACK_LIMITED,
+  PVP_ARTIFACT_LOCATION_PLAY_AREA,
+  PVP_ARTIFACT_LOCATION_WOUNDED_UNIT,
+  PVP_ATTENDANCE_FULL,
   VOLKARE_ATTACK_FLEE,
   VOLKARE_ATTACK_FULL_TURN,
   VOLKARE_ATTACK_LIMITED,
@@ -50,6 +59,8 @@ export function formatAction(action: LegalAction): string {
         return "Decline Volkare cooperative defense";
       case ACTION_PASS_HERO_AUCTION:
         return "Pass / Agree";
+      case ACTION_ASSIGN_PVP_DAMAGE_TO_HERO:
+        return "Assign PvP damage to Hero";
       default:
         return splitPascalCase(action);
     }
@@ -210,6 +221,31 @@ export function formatAction(action: LegalAction): string {
   }
   if ("BidHeroAuction" in action) {
     return `Bid ${action.BidHeroAuction.fame} Fame`;
+  }
+  if (ACTION_INITIATE_PVP in action) {
+    return `Attack ${formatEntityName(action.InitiatePvp.target_player_id)}`;
+  }
+  if (ACTION_CHOOSE_PVP_ATTENDANCE in action) {
+    return action.ChoosePvpAttendance.attendance === PVP_ATTENDANCE_FULL
+      ? "Full Attendance"
+      : "Partial Attendance";
+  }
+  if (ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT in action) {
+    return `Assign PvP damage to ${formatEntityName(action.AssignPvpDamageToUnit.unit_instance_id)}`;
+  }
+  if (ACTION_STEAL_PVP_ARTIFACT in action) {
+    const { card_id, location } = action.StealPvpArtifact;
+    const zoneLabel =
+      location === PVP_ARTIFACT_LOCATION_PLAY_AREA
+        ? "play area"
+        : location === PVP_ARTIFACT_LOCATION_WOUNDED_UNIT
+          ? "wounded unit"
+          : "discard pile";
+    return `Steal ${formatEntityName(card_id)} (${zoneLabel})`;
+  }
+  if (ACTION_FORCE_PVP_RETREAT in action) {
+    const { destination, cost } = action.ForcePvpRetreat;
+    return `Force retreat to (${destination.q},${destination.r}) (cost ${cost})`;
   }
 
   // Fallback: humanize variant name + first string field value

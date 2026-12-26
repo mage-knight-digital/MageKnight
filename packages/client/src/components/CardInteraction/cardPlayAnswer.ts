@@ -35,6 +35,9 @@ export function resolvePlayAnswer(
   snapshot: AnswerSnapshot,
 ): CardInteractionAction | null {
   if (state.type !== CARD_INTERACTION_STATE_COMPLETING || state.snapshotEpoch === snapshot.epoch) return null;
+  if (snapshot.pending?.pvpTargetPicker != null) {
+    return { type: CARD_INTERACTION_ACTION_COMPLETED };
+  }
   return snapshot.hasChoices && snapshot.pending
     ? { type: CARD_INTERACTION_ENGINE_CHOICE_REQUIRED, pendingChoice: snapshot.pending }
     // Anything else still pending has a screen of its own.

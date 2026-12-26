@@ -20,7 +20,16 @@ import {
   findAction,
   type TurnOptions,
 } from "../../rust/legalActionUtils";
-import { ACTION_RESOLVE_ATTACK, ACTION_SUBSET_CONFIRM, type LegalAction } from "../../rust/types";
+import {
+  ACTION_RESOLVE_ATTACK,
+  ACTION_SUBSET_CONFIRM,
+  PVP_PHASE_DEFENDER_ATTENDANCE,
+  PVP_SUB_PHASE_ASSIGN_DAMAGE,
+  PVP_SUB_PHASE_ATTACK,
+  PVP_SUB_PHASE_BLOCK,
+  type ClientPvpCombatState,
+  type LegalAction,
+} from "../../rust/types";
 import { DeckDiscardIndicator } from "../Hand/DeckDiscardIndicator";
 import type { OfferPane } from "../OfferView";
 import { TableGlyph, TABLE_GLYPH_HEAL, TABLE_GLYPH_REST, TABLE_GLYPH_UNDO } from "../TableGlyph";
@@ -107,6 +116,52 @@ export function resolveCombatSealState(
     disabled: !isMyTurn,
     phaseMove: endPhase && isMyTurn ? { label: phaseSeal.label, action: endPhase } : undefined,
   };
+}
+
+/** Primary turn seal mapping during active PvP Ranged/Siege and Melee phases. */
+export function resolvePvpCombatSealState(
+  pvpCombat: ClientPvpCombatState,
+  legalActions: LegalAction[],
+  isMyTurn: boolean,
+): CombatSealState | null {
+  if (pvpCombat.phase === PVP_PHASE_DEFENDER_ATTENDANCE) return null;
+  const endPhase = extractTurnOptions(legalActions).endCombatPhaseAction;
+  const resolveAttack = findAction(legalActions, ACTION_RESOLVE_ATTACK);
+
+  if (pvpCombat.subPhase === PVP_SUB_PHASE_ATTACK) {
+    if (resolveAttack) {
+      return {
+        label: "Declare Attack",
+        title: "Commit your accumulated attack against your opponent",
+        action: resolveAttack,
+        disabled: !isMyTurn,
+        phaseMove: endPhase && isMyTurn ? { label: "Pass Attack", action: endPhase } : undefined,
+      };
+    }
+    return {
+      label: "Pass Attack",
+      title: "Pass this attack window",
+      action: endPhase,
+      disabled: !isMyTurn || endPhase == null,
+    };
+  }
+  if (pvpCombat.subPhase === PVP_SUB_PHASE_BLOCK) {
+    return {
+      label: "Finish Blocking",
+      title: "Commit your block against the incoming attack",
+      action: endPhase,
+      disabled: !isMyTurn || endPhase == null,
+    };
+  }
+  if (pvpCombat.subPhase === PVP_SUB_PHASE_ASSIGN_DAMAGE) {
+    return {
+      label: "Finish Damage",
+      title: "Finish assigning damage and swap roles",
+      action: endPhase,
+      disabled: !isMyTurn || endPhase == null,
+    };
+  }
+  return null;
 }
 
 export interface TurnSealButtonProps {
@@ -213,7 +268,12 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
   const combatSeal = state?.combat
     ? resolveCombatSealState(state.combat.phase, legalActions, isMyTurn, state.combat.isCombatWon)
     : null;
-  const sealState = combatSeal ?? resolveTurnSealState(turnOptions, isMyTurn, hasTactic);
+  const pvpSeal =
+    !combatSeal && state?.pvpCombat
+      ? resolvePvpCombatSealState(state.pvpCombat, legalActions, isMyTurn)
+      : null;
+  const activeSeal = combatSeal ?? pvpSeal;
+  const sealState = activeSeal ?? resolveTurnSealState(turnOptions, isMyTurn, hasTactic);
 
   // Ctrl+Z / Cmd+Z keyboard shortcut for undo
   useEffect(() => {
@@ -274,9 +334,9 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
   return (
     <section className="turn-plate" aria-label="Your turn">
       {chronicle}
-      {showSeal && <TurnTally player={player} combat={state.combat} />}
-      {showSeal && (combatSeal ? <CombatMoves phaseMove={combatSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} />)}
-      {showSeal && isMyTurn && (combatSeal || !areOffersOpen) && (
+      {showSeal && <TurnTally player={player} combat={state.combat} pvpCombat={state.pvpCombat ?? null} />}
+      {showSeal && (activeSeal ? <CombatMoves phaseMove={activeSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} />)}
+      {showSeal && isMyTurn && (activeSeal || !areOffersOpen) && (
         <MagicalSealControls
           magicalSeals={state.magicalSeals}
           legalActions={legalActions}

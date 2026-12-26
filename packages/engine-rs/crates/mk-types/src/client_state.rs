@@ -462,6 +462,10 @@ pub struct ClientPendingInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub phase: Option<String>,
+    /// Owner-only structured metadata for PvP combat target pickers (#1578).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pvp_target_picker: Option<ClientPvpTargetPickerData>,
 }
 
 /// Level-up reward data sent to the client for the selection UI.
@@ -964,6 +968,68 @@ pub struct ClientVolkareCoopState {
     pub active_participant_id: Option<PlayerId>,
 }
 
+/// Effective PvP combat stats for a participant's unit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientPvpUnitStats {
+    pub effective_armor: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_resistances: Vec<ResistanceElement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub damage_cost: Option<u32>,
+}
+
+/// Which PvP interactive target picker is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ClientPvpTargetPickerKind {
+    SelectCombatEnemy,
+    KnowYourPreyTarget,
+    BurningShieldWound,
+    ShieldBashArmor,
+    WingsOfNightTarget,
+    PossessEnemyTarget,
+}
+
+/// Selectable option inside a PvP interactive target picker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientPvpTargetOption {
+    pub choice_index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub unit_instance_id: Option<UnitInstanceId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_opponent_attack: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_done: bool,
+    pub label: String,
+}
+
+/// Owner-only metadata for PvP interactive target pickers (#1578).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientPvpTargetPickerData {
+    pub kind: ClientPvpTargetPickerKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub excluded_resistance: Option<ResistanceElement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_unit_ids: Vec<UnitInstanceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub armor_reduction: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub targets_so_far: Option<u32>,
+    pub options: Vec<ClientPvpTargetOption>,
+}
+
 /// Filtered Player vs. Player combat state sent to clients.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -988,6 +1054,8 @@ pub struct ClientPvpCombatState {
     pub swiftness_removed: bool,
     #[serde(default)]
     pub consecutive_passes: u8,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unit_stats: BTreeMap<UnitInstanceId, ClientPvpUnitStats>,
 }
 
 #[cfg(test)]

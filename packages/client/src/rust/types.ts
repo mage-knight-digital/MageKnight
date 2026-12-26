@@ -58,8 +58,13 @@ export type {
   ClientPlayerUnit,
   ClientPursuingEnemy,
   ClientPvpCombatState,
+  ClientPvpTargetOption,
+  ClientPvpTargetPickerData,
+  ClientPvpTargetPickerKind,
+  ClientPvpUnitStats,
   ClientQueuedGhostlyAttack,
   PvpPendingAttack,
+  PvpUnitContribution,
   ClientRuinsToken,
   ClientSite,
   ClientTilePlacement,
@@ -89,6 +94,7 @@ export type {
   MazeEntryState,
   MazePath,
   OverlayTileType,
+  PlayerId,
   PlayerScoreResult,
   PursuitTarget,
   PvpArtifactLocation,
@@ -161,6 +167,7 @@ export const ACTION_DECLINE_VOLKARE_COOP_DEFENSE = "DeclineVolkareCoopDefense" a
 export const ACTION_UNDO = "Undo" as const;
 export const ACTION_SUBSET_CONFIRM = "SubsetConfirm" as const;
 export const ACTION_RESOLVE_ATTACK = "ResolveAttack" as const;
+export const ACTION_END_COMBAT_PHASE = "EndCombatPhase" as const;
 export const ACTION_RESOLVE_VOLKARE_ATTACK = "ResolveVolkareAttack" as const;
 export const VOLKARE_ATTACK_LIMITED = "face_volkare_limited" as const;
 export const VOLKARE_ATTACK_FULL_TURN = "face_volkare_full_turn" as const;
@@ -185,9 +192,11 @@ export const ACTION_RESOLVE_DRAFTED_AA_INSERT = "ResolveDraftedAaInsert" as cons
 export const ACTION_SKIP_FREE_EXPLORE = "SkipFreeExplore" as const;
 export const ACTION_INITIATE_PVP = "InitiatePvp" as const;
 export const ACTION_CHOOSE_PVP_ATTENDANCE = "ChoosePvpAttendance" as const;
+export const ACTION_ASSIGN_PVP_DAMAGE_TO_HERO = "AssignPvpDamageToHero" as const;
 export const ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT = "AssignPvpDamageToUnit" as const;
 export const ACTION_STEAL_PVP_ARTIFACT = "StealPvpArtifact" as const;
 export const ACTION_FORCE_PVP_RETREAT = "ForcePvpRetreat" as const;
+export const ACTION_USE_BANNER_FEAR = "UseBannerFear" as const;
 export const ACTION_REMOVE_MAGICAL_SEAL = "RemoveMagicalSeal" as const;
 export const ACTION_RESOLVE_PITY_WOUND = "ResolvePityWound" as const;
 export const ACTION_PICK_AUCTION_HERO = "PickAuctionHero" as const;
@@ -195,11 +204,29 @@ export const ACTION_BID_HERO_AUCTION = "BidHeroAuction" as const;
 export const ACTION_PASS_HERO_AUCTION = "PassHeroAuction" as const;
 export const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR = "SelectInteractiveCombatColor" as const;
 export const PENDING_KIND_PITY_WOUND = "pity_wound_choice" as const;
+export const PENDING_KIND_PLUNDER = "plunder_decision" as const;
+export const SITE_TYPE_KEEP = "keep" as const;
+export const SITE_TYPE_MAGE_TOWER = "mage_tower" as const;
+export const CARD_BANNER_OF_FORTITUDE = "banner_of_fortitude" as const;
+export const PVP_PHASE_DEFENDER_ATTENDANCE = "defender_attendance" as const;
+export const PVP_PHASE_RANGED_SIEGE = "ranged_siege" as const;
+export const PVP_PHASE_MELEE = "melee" as const;
+export const PVP_SUB_PHASE_ATTACK = "attack" as const;
+export const PVP_SUB_PHASE_BLOCK = "block" as const;
+export const PVP_SUB_PHASE_ASSIGN_DAMAGE = "assign_damage" as const;
+export const PVP_OUTCOME_VICTORY_BY_RETREAT = "victory_by_retreat" as const;
+export const PVP_OUTCOME_DRAW = "draw" as const;
 export const PVP_ATTENDANCE_FULL = "full" as const;
 export const PVP_ATTENDANCE_PARTIAL = "partial" as const;
 export const PVP_ARTIFACT_LOCATION_DISCARD = "discard" as const;
 export const PVP_ARTIFACT_LOCATION_PLAY_AREA = "play_area" as const;
 export const PVP_ARTIFACT_LOCATION_WOUNDED_UNIT = "wounded_unit" as const;
+export const PVP_TARGET_PICKER_SELECT_COMBAT_ENEMY = "select_combat_enemy" as const;
+export const PVP_TARGET_PICKER_KNOW_YOUR_PREY = "know_your_prey_target" as const;
+export const PVP_TARGET_PICKER_BURNING_SHIELD = "burning_shield_wound" as const;
+export const PVP_TARGET_PICKER_SHIELD_BASH = "shield_bash_armor" as const;
+export const PVP_TARGET_PICKER_WINGS_OF_NIGHT = "wings_of_night_target" as const;
+export const PVP_TARGET_PICKER_POSSESS_ENEMY = "possess_enemy_target" as const;
 
 export const CLIENT_MSG_SELECT_TEAM = "select_team" as const;
 
@@ -226,6 +253,9 @@ export const RUST_EVENT_TURN_STARTED = "turnStarted" as const;
 export const RUST_EVENT_TURN_ENDED = "turnEnded" as const;
 export const RUST_EVENT_ROUND_ENDED = "roundEnded" as const;
 export const RUST_EVENT_DARKNESS_CHECK = "darknessCheck" as const;
+export const RUST_EVENT_PVP_COMBAT_ENDED = "pvpCombatEnded" as const;
+export const RUST_EVENT_PVP_DAMAGE_ASSIGNED = "pvpDamageAssigned" as const;
+export const RUST_EVENT_PVP_ATTACK_CANCELLED = "pvpAttackCancelled" as const;
 
 // =============================================================================
 // Helper functions

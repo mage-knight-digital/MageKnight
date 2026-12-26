@@ -6,11 +6,13 @@
 use mk_data::faction_leaders::{get_faction_leader_level_stats, leader_id_for_faction};
 use mk_types::client_state::*;
 use mk_types::enums::*;
-use mk_types::ids::{CardId, PlayerId, SkillId, TacticId};
+use mk_types::ids::{CardId, PlayerId, SkillId, TacticId, UnitInstanceId};
 use mk_types::pending::{
-    ActivePending, SubsetSelectionKind, TerrainCostReductionMode, TomeOfAllSpellsPhase,
+    ActivePending, ChoiceResolution, PendingChoice, PvpBlockEffectTargetKind, SubsetSelectionKind,
+    TerrainCostReductionMode, TomeOfAllSpellsPhase,
 };
 use mk_types::state::*;
+use std::collections::BTreeMap;
 
 pub const PENDING_PHASE_SELECT_CARD: &str = "select_card";
 pub const PENDING_PHASE_SELECT_SPELL: &str = "select_spell";
@@ -81,7 +83,10 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .combat
             .as_ref()
             .map(|c| to_client_combat(c, state, &current_player_id, for_player_id)),
-        pvp_combat: state.pvp_combat.as_deref().map(to_client_pvp_combat),
+        pvp_combat: state
+            .pvp_combat
+            .as_deref()
+            .map(|pvp| to_client_pvp_combat(pvp, state)),
 
         wound_pile_count: state.wound_pile_count,
         scenario_id: Some(state.scenario_id.clone()),
@@ -213,7 +218,46 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
     }
 }
 
-fn to_client_pvp_combat(pvp: &PvpCombatState) -> ClientPvpCombatState {
+fn to_client_pvp_combat(pvp: &PvpCombatState, state: &GameState) -> ClientPvpCombatState {
+    let mut unit_stats = BTreeMap::new();
+    let (_, blocker_idx) = crate::pvp::pvp_attacker_and_blocker_idx(pvp);
+    for owner_idx in [pvp.aggressor_idx, pvp.defender_idx] {
+        let Some(owner) = state.players.get(owner_idx) else {
+            continue;
+        };
+        for (unit_idx, unit) in owner.units.iter().enumerate() {
+            let effective_armor =
+                crate::combat_resolution::pvp_effective_unit_armor(state, owner_idx, unit_idx)
+                    .unwrap_or(0);
+            let effective_resistances =
+                crate::combat_resolution::pvp_effective_unit_resistances(
+                    state, owner_idx, unit_idx,
+                );
+            let damage_cost = if owner_idx == blocker_idx
+                && !unit.wounded
+                && !unit.used_resistance_this_combat
+            {
+                pvp.pending_attack.as_ref().and_then(|pa| {
+                    crate::combat_resolution::pvp_unit_effective_damage_cost(
+                        state,
+                        owner_idx,
+                        unit_idx,
+                        &pa.elements,
+                    )
+                })
+            } else {
+                None
+            };
+            unit_stats.insert(
+                unit.instance_id.clone(),
+                ClientPvpUnitStats {
+                    effective_armor,
+                    effective_resistances,
+                    damage_cost,
+                },
+            );
+        }
+    }
     ClientPvpCombatState {
         aggressor_id: pvp.aggressor_id.clone(),
         defender_id: pvp.defender_id.clone(),
@@ -226,6 +270,7 @@ fn to_client_pvp_combat(pvp: &PvpCombatState) -> ClientPvpCombatState {
         pending_attack: pvp.pending_attack.clone(),
         swiftness_removed: pvp.swiftness_removed,
         consecutive_passes: pvp.consecutive_passes,
+        unit_stats,
     }
 }
 
@@ -562,6 +607,7 @@ fn to_client_pending(
     let card_ids = pending_card_ids(active, player, is_self, state);
     let skill_ids = pending_skill_ids(active, is_self);
     let phase = pending_phase(active, is_self);
+    let pvp_target_picker = pending_pvp_target_picker(active, player, is_self, state);
     ClientPendingInfo {
         kind,
         label,
@@ -573,6 +619,277 @@ fn to_client_pending(
         card_ids,
         skill_ids,
         phase,
+        pvp_target_picker,
+    }
+}
+
+fn pvp_unit_display_label(unit: &PlayerUnit) -> String {
+    mk_data::units::get_unit(unit.unit_id.as_str())
+        .map(|def| def.name.to_string())
+        .unwrap_or_else(|| unit.unit_id.to_string())
+}
+
+fn pvp_target_option_from_id(
+    choice_index: usize,
+    target_id: &str,
+    opponent: &PlayerState,
+) -> ClientPvpTargetOption {
+    if let Some(unit) = opponent
+        .units
+        .iter()
+        .find(|u| u.instance_id.as_str() == target_id)
+    {
+        ClientPvpTargetOption {
+            choice_index,
+            unit_instance_id: Some(unit.instance_id.clone()),
+            is_opponent_attack: false,
+            is_done: false,
+            label: pvp_unit_display_label(unit),
+        }
+    } else {
+        ClientPvpTargetOption {
+            choice_index,
+            unit_instance_id: None,
+            is_opponent_attack: true,
+            is_done: false,
+            label: "Opponent Attack".to_string(),
+        }
+    }
+}
+
+fn pvp_excluded_units_by_resistance(
+    state: &GameState,
+    opp_idx: usize,
+    candidates: impl IntoIterator<Item = UnitInstanceId>,
+    eligible_ids: &[&str],
+    excluded_resistance: Option<ResistanceElement>,
+) -> Vec<UnitInstanceId> {
+    let Some(excluded) = excluded_resistance else {
+        return Vec::new();
+    };
+    let opponent = &state.players[opp_idx];
+    let mut result = Vec::new();
+    for uid in candidates {
+        if eligible_ids.contains(&uid.as_str()) || result.contains(&uid) {
+            continue;
+        }
+        let Some(unit_idx) = opponent.units.iter().position(|u| u.instance_id == uid) else {
+            continue;
+        };
+        if opponent.units[unit_idx].wounded {
+            continue;
+        }
+        if crate::combat_resolution::pvp_effective_unit_resistances(state, opp_idx, unit_idx)
+            .contains(&excluded)
+        {
+            result.push(uid);
+        }
+    }
+    result
+}
+
+/// Expose owner-only structured target picker metadata during PvP combat.
+fn pending_pvp_target_picker(
+    active: &ActivePending,
+    player: &PlayerState,
+    is_self: bool,
+    state: &GameState,
+) -> Option<ClientPvpTargetPickerData> {
+    if !is_self {
+        return None;
+    }
+    let pvp = state.pvp_combat.as_deref()?;
+    let player_idx = state.players.iter().position(|p| p.id == player.id)?;
+    let opp_idx = crate::pvp::pvp_opponent_idx(pvp, player_idx)?;
+    let opponent = &state.players[opp_idx];
+
+    match active {
+        ActivePending::SelectCombatEnemy {
+            card_id,
+            unit_mana_cost,
+            eligible_enemy_ids,
+            template,
+            ..
+        } => {
+            let source_card_color = card_id
+                .as_ref()
+                .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
+                .map(|def| def.color);
+            let excluded_resistance = crate::pvp::pvp_effective_exclude_resistance(
+                source_card_color,
+                *unit_mana_cost,
+                template.exclude_resistance,
+            );
+            let uses_contributions = template.skip_attack
+                || template.defeat_if_blocked
+                || template.nullify_all_attack_abilities;
+            let candidate_ids: Vec<UnitInstanceId> = if uses_contributions {
+                pvp.pending_attack
+                    .as_ref()
+                    .map(|pa| {
+                        pa.contributions
+                            .iter()
+                            .filter(|c| !c.prevented)
+                            .map(|c| c.unit_instance_id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                opponent
+                    .units
+                    .iter()
+                    .filter(|u| !u.wounded)
+                    .map(|u| u.instance_id.clone())
+                    .collect()
+            };
+            let eligible_refs: Vec<&str> =
+                eligible_enemy_ids.iter().map(String::as_str).collect();
+            let excluded_unit_ids = pvp_excluded_units_by_resistance(
+                state,
+                opp_idx,
+                candidate_ids,
+                &eligible_refs,
+                excluded_resistance,
+            );
+            let options = eligible_enemy_ids
+                .iter()
+                .enumerate()
+                .map(|(idx, id)| pvp_target_option_from_id(idx, id, opponent))
+                .collect();
+            Some(ClientPvpTargetPickerData {
+                kind: ClientPvpTargetPickerKind::SelectCombatEnemy,
+                excluded_resistance,
+                excluded_unit_ids,
+                armor_reduction: None,
+                targets_so_far: None,
+                options,
+            })
+        }
+        ActivePending::Choice(PendingChoice {
+            resolution:
+                ChoiceResolution::KnowYourPreyTarget {
+                    eligible_enemy_ids, ..
+                },
+            ..
+        }) => Some(ClientPvpTargetPickerData {
+            kind: ClientPvpTargetPickerKind::KnowYourPreyTarget,
+            excluded_resistance: None,
+            excluded_unit_ids: Vec::new(),
+            armor_reduction: None,
+            targets_so_far: None,
+            options: eligible_enemy_ids
+                .iter()
+                .enumerate()
+                .map(|(idx, id)| pvp_target_option_from_id(idx, id, opponent))
+                .collect(),
+        }),
+        ActivePending::Choice(PendingChoice {
+            resolution:
+                ChoiceResolution::PvpBlockEffectTarget {
+                    kind,
+                    eligible_unit_ids,
+                    candidate_unit_ids,
+                    ..
+                },
+            ..
+        }) => {
+            let (picker_kind, excluded_resistance, armor_reduction) = match kind {
+                PvpBlockEffectTargetKind::BurningShieldWound => (
+                    ClientPvpTargetPickerKind::BurningShieldWound,
+                    Some(ResistanceElement::Fire),
+                    None,
+                ),
+                PvpBlockEffectTargetKind::ShieldBashArmor { excess } => (
+                    ClientPvpTargetPickerKind::ShieldBashArmor,
+                    Some(ResistanceElement::Ice),
+                    Some(*excess),
+                ),
+            };
+            let candidate_ids: Vec<UnitInstanceId> = if !candidate_unit_ids.is_empty() {
+                candidate_unit_ids.clone()
+            } else {
+                opponent
+                    .units
+                    .iter()
+                    .filter(|u| !u.wounded)
+                    .map(|u| u.instance_id.clone())
+                    .collect()
+            };
+            let eligible_refs: Vec<&str> =
+                eligible_unit_ids.iter().map(|u| u.as_str()).collect();
+            let excluded_unit_ids = pvp_excluded_units_by_resistance(
+                state,
+                opp_idx,
+                candidate_ids,
+                &eligible_refs,
+                excluded_resistance,
+            );
+            let options = eligible_unit_ids
+                .iter()
+                .enumerate()
+                .map(|(idx, uid)| pvp_target_option_from_id(idx, uid.as_str(), opponent))
+                .collect();
+            Some(ClientPvpTargetPickerData {
+                kind: picker_kind,
+                excluded_resistance,
+                excluded_unit_ids,
+                armor_reduction,
+                targets_so_far: None,
+                options,
+            })
+        }
+        ActivePending::Choice(PendingChoice {
+            resolution:
+                ChoiceResolution::WingsOfNightTarget {
+                    eligible_enemy_ids,
+                    targets_so_far,
+                },
+            ..
+        }) => {
+            let mut options = Vec::with_capacity(eligible_enemy_ids.len() + 1);
+            let offset = if *targets_so_far > 0 {
+                options.push(ClientPvpTargetOption {
+                    choice_index: 0,
+                    unit_instance_id: None,
+                    is_opponent_attack: false,
+                    is_done: true,
+                    label: "Done".to_string(),
+                });
+                1
+            } else {
+                0
+            };
+            for (idx, id) in eligible_enemy_ids.iter().enumerate() {
+                options.push(pvp_target_option_from_id(idx + offset, id, opponent));
+            }
+            Some(ClientPvpTargetPickerData {
+                kind: ClientPvpTargetPickerKind::WingsOfNightTarget,
+                excluded_resistance: None,
+                excluded_unit_ids: Vec::new(),
+                armor_reduction: None,
+                targets_so_far: Some(*targets_so_far),
+                options,
+            })
+        }
+        ActivePending::Choice(PendingChoice {
+            resolution:
+                ChoiceResolution::PossessEnemyTarget {
+                    eligible_enemy_ids, ..
+                },
+            ..
+        }) => Some(ClientPvpTargetPickerData {
+            kind: ClientPvpTargetPickerKind::PossessEnemyTarget,
+            excluded_resistance: None,
+            excluded_unit_ids: Vec::new(),
+            armor_reduction: None,
+            targets_so_far: None,
+            options: eligible_enemy_ids
+                .iter()
+                .enumerate()
+                .map(|(idx, id)| pvp_target_option_from_id(idx, id, opponent))
+                .collect(),
+        }),
+        _ => None,
     }
 }
 
@@ -3405,5 +3722,344 @@ mod tests {
             assert!(other_pending.options.is_empty());
             assert!(other_pending.card_ids.is_empty());
         }
+    }
+
+    #[test]
+    fn pvp_unit_stats_and_target_picker_projection() {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::full_conquest_2p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+        );
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+
+        // Give opponent (p1) two units: Fire Mages (Fire resist) and Ice Golems (Ice resist).
+        let fire_uid = UnitInstanceId::from("u_fire_0");
+        let ice_uid = UnitInstanceId::from("u_ice_0");
+        state.players[1].units.clear();
+        state.players[1].units.push(PlayerUnit {
+            instance_id: fire_uid.clone(),
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_FIRE_MAGES),
+            level: 3,
+            state: UnitState::Ready,
+            wounded: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+            poisoned: false,
+        });
+        state.players[1].units.push(PlayerUnit {
+            instance_id: ice_uid.clone(),
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_ICE_GOLEMS),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+            poisoned: false,
+        });
+        let fire_base_armor = mk_data::units::get_unit(mk_data::units::UNIT_FIRE_MAGES)
+            .unwrap()
+            .armor;
+        let ice_base_armor = mk_data::units::get_unit(mk_data::units::UNIT_ICE_GOLEMS)
+            .unwrap()
+            .armor;
+
+        state.pvp_combat = Some(Box::new(PvpCombatState {
+            aggressor_id: p0.clone(),
+            aggressor_idx: 0,
+            defender_id: p1.clone(),
+            defender_idx: 1,
+            combat_hex_coord: mk_types::hex::HexCoord::new(1, 0),
+            aggressor_origin: Some(mk_types::hex::HexCoord::new(0, 0)),
+            is_at_fortified_site: false,
+            phase: PvpCombatPhase::Melee,
+            sub_phase: PvpSubPhase::Block,
+            current_attacker_id: Some(p1.clone()),
+            defender_attendance: Some(PvpDefenderAttendance::Partial),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: Some(PvpPendingAttack {
+                elements: ElementalValues {
+                    fire: 6,
+                    ..Default::default()
+                },
+                total_attack: 6,
+                remaining_damage: 6,
+                block_applied: 0,
+                is_melee: true,
+                attacking_unit_ids: vec![fire_uid.clone(), ice_uid.clone()],
+                contributions: vec![
+                    PvpUnitContribution {
+                        unit_instance_id: fire_uid.clone(),
+                        elements: ElementalValues {
+                            fire: 3,
+                            ..Default::default()
+                        },
+                        prevented: false,
+                    },
+                    PvpUnitContribution {
+                        unit_instance_id: ice_uid.clone(),
+                        elements: ElementalValues {
+                            fire: 3,
+                            ..Default::default()
+                        },
+                        prevented: false,
+                    },
+                ],
+                hero_contributed: false,
+                taunt_redirect_unit_id: None,
+                mana_spent: 1,
+            }),
+            swiftness_removed: false,
+            current_attack_unit_ids: Vec::new(),
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: Vec::new(),
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+        }));
+
+        // Apply -1 armor modifier from CARD_SHIELD_BASH (Blue) to both Fire Mages and Ice Golems.
+        // Blue card modifiers apply to Fire Mages (not Ice-resistant) and are excluded on Ice Golems (Ice-resistant).
+        for (mod_id, target_uid) in [("test_armor_mod_fire", &fire_uid), ("test_armor_mod_ice", &ice_uid)] {
+            crate::modifiers::push_modifier(
+                &mut state,
+                0,
+                mod_id,
+                mk_types::modifier::ModifierSource::Card {
+                    card_id: CardId::from(mk_data::cards::CARD_SHIELD_BASH),
+                    player_id: p0.clone(),
+                },
+                mk_types::modifier::ModifierDuration::Combat,
+                mk_types::modifier::ModifierScope::OneEnemy {
+                    enemy_id: target_uid.as_str().to_string(),
+                },
+                mk_types::modifier::ModifierEffect::EnemyStat {
+                    stat: mk_types::modifier::EnemyStat::Armor,
+                    amount: -1,
+                    minimum: 1,
+                    attack_index: None,
+                    per_resistance: false,
+                    fortified_amount: None,
+                    exclude_resistance: None,
+                },
+            );
+        }
+
+        // Make p0 the current attacker so p1 is blocker and gets damage_cost computed.
+        state.pvp_combat.as_deref_mut().unwrap().current_attacker_id = Some(p0.clone());
+        let view_stats = to_client_state(&state, &p0);
+        let pvp_view = view_stats.pvp_combat.as_ref().unwrap();
+        let fire_stats = pvp_view.unit_stats.get(&fire_uid).unwrap();
+        assert_eq!(fire_stats.effective_armor, fire_base_armor.saturating_sub(1).max(1));
+        assert!(fire_stats
+            .effective_resistances
+            .contains(&ResistanceElement::Fire));
+        assert_eq!(fire_stats.damage_cost, Some(fire_stats.effective_armor * 2));
+        let ice_stats = pvp_view.unit_stats.get(&ice_uid).unwrap();
+        assert_eq!(ice_stats.effective_armor, ice_base_armor);
+        assert_eq!(ice_stats.damage_cost, Some(ice_base_armor));
+
+        // 1. SelectCombatEnemy with Red card excludes Fire-resistant unit.
+        state.pvp_combat.as_deref_mut().unwrap().current_attacker_id = Some(p1.clone());
+        state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
+            unit_instance_id: None,
+            card_id: Some(CardId::from(mk_data::cards::CARD_RAGE)),
+            unit_mana_cost: None,
+            eligible_enemy_ids: vec![ice_uid.as_str().to_string()],
+            template: mk_types::pending::SelectEnemyTemplate::default(),
+            continuation: Vec::new(),
+        });
+        let self_picker = to_client_state(&state, &p0).players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .pvp_target_picker
+            .clone()
+            .unwrap();
+        assert_eq!(self_picker.kind, ClientPvpTargetPickerKind::SelectCombatEnemy);
+        assert_eq!(self_picker.excluded_resistance, Some(ResistanceElement::Fire));
+        assert_eq!(self_picker.excluded_unit_ids, vec![fire_uid.clone()]);
+        assert_eq!(self_picker.options.len(), 1);
+        assert_eq!(self_picker.options[0].unit_instance_id, Some(ice_uid.clone()));
+        assert!(
+            to_client_state(&state, &p1).players[0]
+                .pending
+                .as_ref()
+                .unwrap()
+                .pvp_target_picker
+                .is_none(),
+            "pvp_target_picker must be redacted for opponent"
+        );
+
+        // 2. SelectCombatEnemy with Blue mana excludes Ice-resistant unit.
+        state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
+            unit_instance_id: None,
+            card_id: None,
+            unit_mana_cost: Some(BasicManaColor::Blue),
+            eligible_enemy_ids: vec![fire_uid.as_str().to_string()],
+            template: mk_types::pending::SelectEnemyTemplate::default(),
+            continuation: Vec::new(),
+        });
+        let blue_picker = to_client_state(&state, &p0).players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .pvp_target_picker
+            .clone()
+            .unwrap();
+        assert_eq!(blue_picker.excluded_resistance, Some(ResistanceElement::Ice));
+        assert_eq!(blue_picker.excluded_unit_ids, vec![ice_uid.clone()]);
+
+        // 3. KnowYourPreyTarget with unit and opponent attack sentinel.
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![
+                mk_types::effect::CardEffect::Noop,
+                mk_types::effect::CardEffect::Noop,
+            ],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::KnowYourPreyTarget {
+                eligible_enemy_ids: vec![fire_uid.as_str().to_string(), p1.as_str().to_string()],
+            },
+        }));
+        let kyp_picker = to_client_state(&state, &p0).players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .pvp_target_picker
+            .clone()
+            .unwrap();
+        assert_eq!(kyp_picker.kind, ClientPvpTargetPickerKind::KnowYourPreyTarget);
+        assert_eq!(kyp_picker.options.len(), 2);
+        assert_eq!(kyp_picker.options[0].unit_instance_id, Some(fire_uid.clone()));
+        assert!(kyp_picker.options[1].is_opponent_attack);
+
+        // 4. PvpBlockEffectTarget: BurningShieldWound & ShieldBashArmor.
+        // Seed a stale unit in blocked_units_by_player that did NOT participate in this block.
+        let stale_uid = UnitInstanceId::from("u_stale_prev_block");
+        state
+            .pvp_combat
+            .as_deref_mut()
+            .unwrap()
+            .blocked_units_by_player
+            .insert(p0.clone(), vec![stale_uid.clone(), fire_uid.clone(), ice_uid.clone()]);
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(CardId::from(mk_data::cards::CARD_BURNING_SHIELD)),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![mk_types::effect::CardEffect::Noop],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::PvpBlockEffectTarget {
+                kind: PvpBlockEffectTargetKind::BurningShieldWound,
+                eligible_unit_ids: vec![ice_uid.clone()],
+                candidate_unit_ids: vec![fire_uid.clone(), ice_uid.clone()],
+                remaining_burning_destroys: 0,
+                follow_up_shield_bash: None,
+            },
+        }));
+        let bs_picker = to_client_state(&state, &p0).players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .pvp_target_picker
+            .clone()
+            .unwrap();
+        assert_eq!(bs_picker.kind, ClientPvpTargetPickerKind::BurningShieldWound);
+        assert_eq!(bs_picker.excluded_resistance, Some(ResistanceElement::Fire));
+        assert_eq!(bs_picker.excluded_unit_ids, vec![fire_uid.clone()]);
+        assert!(!bs_picker.excluded_unit_ids.contains(&stale_uid));
+
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(CardId::from(mk_data::cards::CARD_SHIELD_BASH)),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![mk_types::effect::CardEffect::Noop],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::PvpBlockEffectTarget {
+                kind: PvpBlockEffectTargetKind::ShieldBashArmor { excess: 3 },
+                eligible_unit_ids: vec![fire_uid.clone()],
+                candidate_unit_ids: vec![fire_uid.clone(), ice_uid.clone()],
+                remaining_burning_destroys: 0,
+                follow_up_shield_bash: None,
+            },
+        }));
+        let sb_picker = to_client_state(&state, &p0).players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .pvp_target_picker
+            .clone()
+            .unwrap();
+        assert_eq!(sb_picker.kind, ClientPvpTargetPickerKind::ShieldBashArmor);
+        assert_eq!(sb_picker.excluded_resistance, Some(ResistanceElement::Ice));
+        assert_eq!(sb_picker.armor_reduction, Some(3));
+        assert_eq!(sb_picker.excluded_unit_ids, vec![ice_uid.clone()]);
+        assert!(!sb_picker.excluded_unit_ids.contains(&stale_uid));
+
+        // 5. WingsOfNightTarget with targets_so_far > 0 emits leading Done option.
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![
+                mk_types::effect::CardEffect::Noop,
+                mk_types::effect::CardEffect::Noop,
+            ],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::WingsOfNightTarget {
+                eligible_enemy_ids: vec![fire_uid.as_str().to_string()],
+                targets_so_far: 1,
+            },
+        }));
+        let won_picker = to_client_state(&state, &p0).players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .pvp_target_picker
+            .clone()
+            .unwrap();
+        assert_eq!(won_picker.kind, ClientPvpTargetPickerKind::WingsOfNightTarget);
+        assert_eq!(won_picker.targets_so_far, Some(1));
+        assert!(won_picker.options[0].is_done);
+        assert_eq!(won_picker.options[0].choice_index, 0);
+        assert_eq!(won_picker.options[1].choice_index, 1);
+        assert_eq!(won_picker.options[1].unit_instance_id, Some(fire_uid.clone()));
+
+        // 6. PossessEnemyTarget.
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![mk_types::effect::CardEffect::Noop],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::PossessEnemyTarget {
+                eligible_enemy_ids: vec![ice_uid.as_str().to_string()],
+            },
+        }));
+        let pos_picker = to_client_state(&state, &p0).players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .pvp_target_picker
+            .clone()
+            .unwrap();
+        assert_eq!(pos_picker.kind, ClientPvpTargetPickerKind::PossessEnemyTarget);
+        assert_eq!(pos_picker.options[0].unit_instance_id, Some(ice_uid));
     }
 }

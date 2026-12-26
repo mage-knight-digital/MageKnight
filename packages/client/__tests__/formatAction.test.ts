@@ -75,4 +75,34 @@ describe("formatAction", () => {
     );
     expect(formatAction("CancelCooperativeProposal")).toBe("Cancel cooperative assault");
   });
+
+  it("formats PvP combat actions", () => {
+    expect(formatAction({ InitiatePvp: { target_player_id: "player_1" } })).toBe("Attack Player 1");
+    expect(formatAction({ ChoosePvpAttendance: { attendance: "full" } })).toBe("Full Attendance");
+    expect(formatAction({ ChoosePvpAttendance: { attendance: "partial" } })).toBe(
+      "Partial Attendance"
+    );
+    expect(formatAction("AssignPvpDamageToHero")).toBe("Assign PvP damage to Hero");
+    expect(formatAction({ AssignPvpDamageToUnit: { unit_instance_id: "unit_0" } })).toBe(
+      "Assign PvP damage to Unit 0"
+    );
+    expect(
+      formatAction({ StealPvpArtifact: { card_id: "ruby_ring", location: "discard" } })
+    ).toBe("Steal Ruby Ring (discard pile)");
+    expect(
+      formatAction({ StealPvpArtifact: { card_id: "ruby_ring", location: "play_area" } })
+    ).toBe("Steal Ruby Ring (play area)");
+    expect(
+      formatAction({
+        StealPvpArtifact: {
+          card_id: "banner_of_courage",
+          location: "wounded_unit",
+          unit_instance_id: "unit_1",
+        },
+      })
+    ).toBe("Steal Banner of Courage (wounded unit)");
+    expect(
+      formatAction({ ForcePvpRetreat: { destination: { q: 2, r: -1 }, cost: 3 } })
+    ).toBe("Force retreat to (2,-1) (cost 3)");
+  });
 });
