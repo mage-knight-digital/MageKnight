@@ -42,14 +42,19 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v24: Lost Legion Envy & Pity `ResolvePityWound` action, mode, and sources (`#504`)
 /// - v25: Shades of Tezla Realm of the Dead SealGraveyard action and source (`#538`)
 /// - v26: Shades of Tezla The Hidden Valley FreeExplore mode, SkipFreeExplore action and source (`#542`)
-/// - v27: Action Upgrades deck-building variant action, mode, and sources (`#492`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 27;
+/// - v27: Interactive Combat variant `SelectInteractiveCombatColor` action, mode, and source (`#488`)
+/// - v28: Action Upgrades deck-building variant action, mode, and sources (`#492`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 28;
 
 pub(crate) const ACTION_RESOLVE_ACTION_UPGRADES: &str = "RESOLVE_ACTION_UPGRADES";
 pub(crate) const MODE_PENDING_ACTION_UPGRADES: &str = "pending_action_upgrades";
 pub(crate) const SOURCE_ACTION_UPGRADES_PICK_AA: &str = "action_upgrades.pick_aa";
 pub(crate) const SOURCE_ACTION_UPGRADES_THROW_AWAY: &str = "action_upgrades.throw_away";
 pub(crate) const SOURCE_ACTION_UPGRADES_SKIP: &str = "action_upgrades.skip";
+
+pub(crate) const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR: &str = "SELECT_INTERACTIVE_COMBAT_COLOR";
+pub(crate) const MODE_INTERACTIVE_COMBAT_SELECTION: &str = "interactive_combat_selection";
+pub(crate) const SOURCE_COMBAT_INTERACTIVE_SELECT_COLOR: &str = "combat.interactive.select_color";
 
 pub(crate) const ACTION_SKIP_FREE_EXPLORE: &str = "SKIP_FREE_EXPLORE";
 pub(crate) const MODE_PENDING_FREE_EXPLORE: &str = "pending_free_explore";
@@ -412,6 +417,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RETURN_INTERACTIVE_SKILL",
     ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
     ACTION_SELECT_SECRET_SITE_HEX,
+    ACTION_SELECT_INTERACTIVE_COMBAT_COLOR,
     ACTION_UNDERGROUND_TRAVEL,
     "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
     ACTION_SKIP_FREE_EXPLORE,
@@ -425,7 +431,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
 ]);
 
 define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
-    "combat", "normal_turn",
+    "combat", MODE_INTERACTIVE_COMBAT_SELECTION, "normal_turn",
     "pending_artifact_selection",
     "pending_banner_protection",
     "pending_book_of_wisdom", "pending_choice",
@@ -470,6 +476,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "combat.end_phase",
     "combat.faction_tokens.activate",
     "combat.heroes_assault_payment",
+    SOURCE_COMBAT_INTERACTIVE_SELECT_COLOR,
     "combat.play_card.basic", "combat.play_card.powered",
     "combat.play_card.sideways.move", "combat.play_card.sideways.influence",
     "combat.play_card.sideways.attack", "combat.play_card.sideways.block",
@@ -612,15 +619,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v27() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 27);
+    fn golden_vocab_fingerprints_match_v28() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 28);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 107, 0xec18_6596_5da4_0ddc),
-            (MODE_VOCAB_NAME, 38, 0xdde0_872b_ecfe_90ac),
-            (SOURCE_VOCAB_NAME, 181, 0xc398_8ef9_4b34_33b7),
+            (ACTION_TYPE_VOCAB_NAME, 108, 0x382a_025b_d453_44d8),
+            (MODE_VOCAB_NAME, 39, 0x24a0_7134_01c8_d356),
+            (SOURCE_VOCAB_NAME, 182, 0xa125_1372_d495_5eff),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -739,7 +746,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 27);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 28);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

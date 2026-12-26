@@ -1042,6 +1042,7 @@ export function createGameConfigForSetup(
   customMap?: CustomMapConfig,
   friendlyVariants?: FriendlyGameVariants,
   megapolis?: MegapolisConfig,
+  interactiveCombatEnabled = false,
   actionUpgrades = false
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
@@ -1181,6 +1182,7 @@ export function createGameConfigForSetup(
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
     ...(actionUpgrades ? { actionUpgrades: true } : {}),
+    ...(playerCount >= 2 && interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
     ...(volkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED &&
     supportsVolkareCampVariant(launchConfig.scenarioId)
       ? { volkareCampTile }
@@ -1213,6 +1215,7 @@ export interface CreateOnlineRoomParams {
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
   readonly actionUpgrades?: boolean;
+  readonly interactiveCombatEnabled?: boolean;
   readonly rampageVariant?: RampageVariant;
   readonly volkareCampTile?: VolkareCampVariantMode;
   readonly randomizeTeams?: boolean;
@@ -1313,6 +1316,7 @@ export function SetupScreen({
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
   const [actionUpgrades, setActionUpgrades] = useState(false);
+  const [interactiveCombatEnabled, setInteractiveCombatEnabled] = useState(false);
   const [rampageVariant, setRampageVariant] = useState<RampageVariant>(RAMPAGE_VARIANT_NONE);
   const [volkareCampTile, setVolkareCampTile] = useState<VolkareCampVariantMode>(
     VOLKARE_CAMP_TILE_EXCLUDED
@@ -1603,6 +1607,10 @@ export function SetupScreen({
     setActionUpgrades((prev) => !prev);
   }, []);
 
+  const handleToggleInteractiveCombat = useCallback(() => {
+    setInteractiveCombatEnabled((prev) => !prev);
+  }, []);
+
   const handleToggleControlOverOffers = useCallback(() => {
     setControlOverOffers((prev) => !prev);
   }, []);
@@ -1766,6 +1774,7 @@ export function SetupScreen({
         ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
         ...(effectiveActionUpgrades ? { actionUpgrades: true } : {}),
+        ...(playerCount >= 2 && interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
         ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
           ? { volkareCampTile: effectiveVolkareCampTile }
           : {}),
@@ -1818,6 +1827,7 @@ export function SetupScreen({
     ambushVariant,
     pursuitVariant,
     effectiveActionUpgrades,
+    interactiveCombatEnabled,
     effectiveVolkareCampTile,
     selectedHeroes,
     teamsBalanced,
@@ -1889,6 +1899,7 @@ export function SetupScreen({
       effectiveCustomMapOverride,
       effectiveFriendlyVariants,
       effectiveMegapolis,
+      playerCount >= 2 && interactiveCombatEnabled,
       effectiveActionUpgrades
     );
     if (config) onComplete(config);
@@ -1917,6 +1928,7 @@ export function SetupScreen({
     ambushVariant,
     pursuitVariant,
     effectiveActionUpgrades,
+    interactiveCombatEnabled,
     selectedHeroes,
     selectedTeams,
     volkareCombatLevel,
@@ -1982,6 +1994,10 @@ export function SetupScreen({
           actionUpgrades={supportsHigherLevelStart ? actionUpgrades : undefined}
           onToggleActionUpgrades={
             supportsHigherLevelStart ? handleToggleActionUpgrades : undefined
+          }
+          interactiveCombatEnabled={playerCount >= 2 ? interactiveCombatEnabled : undefined}
+          onToggleInteractiveCombat={
+            playerCount >= 2 ? handleToggleInteractiveCombat : undefined
           }
           volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
           onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
@@ -2084,6 +2100,7 @@ export function SetupScreen({
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
           actionUpgrades={effectiveActionUpgrades}
+          interactiveCombatEnabled={playerCount >= 2 && interactiveCombatEnabled}
           rampageVariant={effectiveRampageVariant}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}

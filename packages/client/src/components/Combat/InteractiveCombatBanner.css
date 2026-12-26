@@ -1,0 +1,87 @@
+.interactive-combat-banner {
+  position: fixed;
+  top: 5.5em;
+  left: 50%;
+  z-index: 165;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.65em 1.1em;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md, 6px);
+  background: var(--table-deep);
+  color: var(--text-primary);
+  font-size: var(--table-unit);
+  transform: translateX(-50%);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+
+.interactive-combat-banner__title {
+  font-family: var(--font-title);
+  font-size: 1.05em;
+  letter-spacing: 0.03em;
+}
+
+.interactive-combat-banner__options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45em;
+}
+
+.interactive-combat-banner__choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.12em;
+  min-width: 7.5em;
+  padding: 0.4em 0.6em;
+  border: 1px solid var(--table-lit);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--table-ground);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.interactive-combat-banner__choice:hover,
+.interactive-combat-banner__choice:focus-visible {
+  border-color: var(--accent);
+  background: var(--table-lit);
+}
+
+.interactive-combat-banner__color {
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.interactive-combat-banner__effect {
+  font-size: 0.8em;
+  color: var(--text-secondary);
+}
+
+.interactive-combat-badge {
+  position: fixed;
+  top: 5.2em;
+  left: 50%;
+  z-index: 155;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: 0.25em 0.75em;
+  border: 1px solid var(--table-lit);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--table-deep);
+  color: var(--text-secondary);
+  font-size: calc(var(--table-unit) * 0.9);
+  transform: translateX(-50%);
+}
+
+.interactive-combat-badge__status {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.interactive-combat-badge__secret {
+  color: var(--accent);
+}

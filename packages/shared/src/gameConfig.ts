@@ -421,6 +421,8 @@ export interface GameConfig {
   readonly pursuitVariant?: boolean;
   /** Optional More Deckbuilding variant: end-of-Night Action Upgrades (#492). */
   readonly actionUpgrades?: boolean;
+  /** Optional Interactive Combat multiplayer variant (#488). */
+  readonly interactiveCombatEnabled?: boolean;
   /** Optional Lost Legion variant: replace a city tile with Volkare's Camp. */
   readonly volkareCampTile?:
     | "excluded"

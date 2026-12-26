@@ -223,6 +223,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
         LegalAction::ResolvePityWound { .. } => crate::vocab::ACTION_RESOLVE_PITY_WOUND,
+        LegalAction::SelectInteractiveCombatColor { .. } => {
+            crate::vocab::ACTION_SELECT_INTERACTIVE_COMBAT_COLOR
+        }
         LegalAction::RecruitUnit { .. } => "RECRUIT_UNIT",
         LegalAction::ActivateUnit { .. } => "ACTIVATE_UNIT",
         LegalAction::AssignDamageToHero { .. } | LegalAction::AssignDamageToUnit { .. } => "ASSIGN_DAMAGE",
@@ -882,6 +885,10 @@ fn populate_action_features(
             set_element_one_hot(scalars, *element);
             scalars[SLOT_AMOUNT] = scale(1.0, 10.0);
         }
+        LegalAction::SelectInteractiveCombatColor { color } => {
+            set_mana_color_one_hot(scalars, *color);
+        }
+
         // Actions fully characterized by `action_type_id` and `source_id` with no extra
         // entity or scalar features.
         LegalAction::ActivateTactic
@@ -1756,6 +1763,7 @@ mod tests {
             LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Skip },
             LegalAction::ResolvePityWound { remove_wound: true },
             LegalAction::ResolvePityWound { remove_wound: false },
+            LegalAction::SelectInteractiveCombatColor { color: ManaColor::Red },
             LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3 },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },
             LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 0 },

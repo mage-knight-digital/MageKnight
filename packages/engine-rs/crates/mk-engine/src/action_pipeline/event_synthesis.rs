@@ -316,12 +316,22 @@ impl EventContext {
                         if enemy.is_summoned() {
                             0
                         } else {
-                            crate::combat::combat_enemy_defeat_fame(
+                            let mut fame = crate::combat::combat_enemy_defeat_fame(
                                 enemy,
                                 def,
                                 &state.scenario_config,
                                 combat.fame_multiplier,
-                            )
+                            );
+                            if let Some(ic) = combat.interactive_combat.as_ref() {
+                                if enemy.instance_id == ic.target_enemy_instance_id
+                                    && ic.reveal_status
+                                        == mk_types::state::InteractiveCombatRevealStatus::Revealed
+                                    && ic.grants_fame_bonus()
+                                {
+                                    fame += 1;
+                                }
+                            }
+                            fame
                         }
                     });
                     (enemy.enemy_id.clone(), is_garrison, nominal)
@@ -906,6 +916,9 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat".to_string(),
         LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal".to_string(),
         LegalAction::ResolvePityWound { .. } => "ResolvePityWound".to_string(),
+        LegalAction::SelectInteractiveCombatColor { .. } => {
+            "SelectInteractiveCombatColor".to_string()
+        }
     }
 }
 
@@ -1011,6 +1024,7 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         } else {
             "keep wounds".to_string()
         }),
+        LegalAction::SelectInteractiveCombatColor { .. } => None,
         LegalAction::ResolveBannerProtection { remove_all } => Some(if *remove_all {
             "remove wounds".to_string()
         } else {

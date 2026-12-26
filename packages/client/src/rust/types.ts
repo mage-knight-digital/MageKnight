@@ -46,6 +46,7 @@ export type {
   ClientActionUpgradesData,
   ClientActionUpgradesState,
   ClientHigherLevelDraftData,
+  ClientInteractiveCombatState,
   ClientMapState,
   ClientMessage,
   ClientOffers,
@@ -74,10 +75,12 @@ export type {
   HexEdge,
   HigherLevelDraftAction,
   HttpErrorResponse,
+  InteractiveCombatRevealStatus,
   JoinGameRequest,
   LegalAction,
   LobbySlot,
   LobbyState,
+  ManaColor,
   ManaSourceInfo,
   MapShape,
   MazeEntryState,
@@ -180,6 +183,7 @@ export const ACTION_STEAL_PVP_ARTIFACT = "StealPvpArtifact" as const;
 export const ACTION_FORCE_PVP_RETREAT = "ForcePvpRetreat" as const;
 export const ACTION_REMOVE_MAGICAL_SEAL = "RemoveMagicalSeal" as const;
 export const ACTION_RESOLVE_PITY_WOUND = "ResolvePityWound" as const;
+export const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR = "SelectInteractiveCombatColor" as const;
 export const PENDING_KIND_PITY_WOUND = "pity_wound_choice" as const;
 export const PVP_ATTENDANCE_FULL = "full" as const;
 export const PVP_ATTENDANCE_PARTIAL = "partial" as const;

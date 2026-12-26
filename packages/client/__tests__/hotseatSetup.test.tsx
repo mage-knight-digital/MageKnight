@@ -2318,6 +2318,7 @@ describe("Realm of the Dead", () => {
       undefined,
       undefined,
       undefined,
+      undefined,
       true
     );
     expect(enabled?.actionUpgrades).toBe(true);
@@ -2348,6 +2349,7 @@ describe("Realm of the Dead", () => {
         undefined,
         undefined,
         false,
+        undefined,
         undefined,
         undefined,
         undefined,
