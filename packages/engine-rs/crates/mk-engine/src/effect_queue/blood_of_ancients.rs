@@ -23,12 +23,25 @@ fn basic_mana_options(
     player_idx: usize,
 ) -> Vec<(ManaSourceInfo, BasicManaColor)> {
     let offer_colors = advanced_action_offer_colors(state);
+    let immediate_only = state.players[player_idx].has_immediate_spend_mana();
     ALL_BASIC_MANA_COLORS
         .into_iter()
-        .filter(|color| offer_colors.contains(color))
+        .filter(|color| {
+            offer_colors.contains(color)
+                && (!immediate_only
+                    || crate::mana::can_pay_color_using_immediate_mana(
+                        state,
+                        player_idx,
+                        ManaColor::from(*color),
+                    ))
+        })
         .flat_map(|color| {
             crate::mana::mana_payment_options(state, player_idx, ManaColor::from(color))
                 .into_iter()
+                .filter(move |source| {
+                    !immediate_only
+                        || matches!(source, crate::mana::ManaPaymentSource::Token { .. })
+                })
                 .map(move |source| (source.to_source_info(), color))
         })
         .collect()
@@ -47,7 +60,7 @@ fn advanced_action_offer_colors(state: &GameState) -> Vec<BasicManaColor> {
 /// The basic effect needs a payable mana whose color matches an offered Advanced Action.
 pub(super) fn is_basic_resolvable(state: &GameState, player_idx: usize) -> bool {
     advanced_action_offer_colors(state).into_iter().any(|color| {
-        crate::mana::can_afford_mana_cost(state, player_idx, ManaColor::from(color))
+        crate::mana::can_afford_for_current_mode(state, player_idx, ManaColor::from(color))
     })
 }
 

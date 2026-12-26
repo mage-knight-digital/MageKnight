@@ -480,6 +480,35 @@ pub(crate) fn unit_ability_usable_now(
         .is_none_or(|color| can_afford(ManaColor::from(color)))
 }
 
+/// Whether `slot` can consume an active `ManaTokenSource::Immediate` token right now.
+pub(crate) fn unit_ability_consumes_immediate_mana(
+    state: &GameState,
+    player_idx: usize,
+    slot: &mk_data::units::UnitAbilitySlot,
+) -> bool {
+    if let Some(color) = slot.mana_cost {
+        return crate::mana::can_pay_color_using_immediate_mana(
+            state,
+            player_idx,
+            ManaColor::from(color),
+        );
+    }
+    match slot.ability {
+        UnitAbility::AltemMagesAttackModifier => {
+            crate::mana::can_pay_color_using_immediate_mana(state, player_idx, ManaColor::Black)
+        }
+        UnitAbility::AltemMagesColdFire { .. } => {
+            crate::mana::can_pay_color_using_immediate_mana(state, player_idx, ManaColor::Blue)
+                || crate::mana::can_pay_color_using_immediate_mana(
+                    state,
+                    player_idx,
+                    ManaColor::Red,
+                )
+        }
+        _ => false,
+    }
+}
+
 /// `unit_ability_usable_now` paid from the player's current mana. Used by
 /// both enumeration and `apply_activate_unit`, so they agree on what a
 /// recruited unit can do.

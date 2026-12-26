@@ -1056,45 +1056,84 @@ pub(crate) fn apply_secret_ways(
             )
     });
 
-    // Check if player can afford Blue mana (token > die > crystal, including wild Gold when allowed)
-    if !lake_already_enabled && crate::effect_queue::can_pay_blue_lake_mana(state, player_idx) {
-        // Present choice: Noop (decline) or Lake modifiers (pay blue mana)
-        let options = vec![
-            CardEffect::Noop,
-            CardEffect::Compound {
-                effects: vec![
-                    CardEffect::ApplyModifier {
-                        effect: ModifierEffect::TerrainCost {
-                            terrain: TerrainOrAll::Specific(mk_types::enums::Terrain::Lake),
-                            amount: 0,
-                            minimum: 0,
-                            replace_cost: Some(2),
-                            coordinate: None,
-                        },
-                        duration: ModifierDuration::Turn,
-                        scope: ModifierScope::SelfScope,
+    // Check if player can afford Blue mana (token > die > crystal, including wild Gold when allowed).
+    // When holding an Immediate Blue token, auto-pay Lake access with no decline escape hatch.
+    if !lake_already_enabled {
+        if state.players[player_idx].has_immediate_spend_mana()
+            && crate::mana::can_pay_color_using_immediate_mana(state, player_idx, ManaColor::Blue)
+        {
+            if let Some(consumed_color) =
+                crate::effect_queue::consume_blue_lake_mana(state, player_idx)
+            {
+                crate::card_play::check_mana_enhancement_trigger(
+                    state,
+                    player_idx,
+                    consumed_color,
+                );
+                skills::push_skill_modifier(
+                    state,
+                    player_idx,
+                    skill_id,
+                    ModifierDuration::Turn,
+                    ModifierScope::SelfScope,
+                    ModifierEffect::TerrainCost {
+                        terrain: TerrainOrAll::Specific(mk_types::enums::Terrain::Lake),
+                        amount: 0,
+                        minimum: 0,
+                        replace_cost: Some(2),
+                        coordinate: None,
                     },
-                    CardEffect::ApplyModifier {
-                        effect: ModifierEffect::TerrainSafe {
-                            terrain: TerrainOrAll::Specific(mk_types::enums::Terrain::Lake),
-                        },
-                        duration: ModifierDuration::Turn,
-                        scope: ModifierScope::SelfScope,
+                );
+                skills::push_skill_modifier(
+                    state,
+                    player_idx,
+                    skill_id,
+                    ModifierDuration::Turn,
+                    ModifierScope::SelfScope,
+                    ModifierEffect::TerrainSafe {
+                        terrain: TerrainOrAll::Specific(mk_types::enums::Terrain::Lake),
                     },
-                ],
-            },
-        ];
+                );
+            }
+        } else if crate::effect_queue::can_pay_blue_lake_mana(state, player_idx) {
+            // Present choice: Noop (decline) or Lake modifiers (pay blue mana)
+            let options = vec![
+                CardEffect::Noop,
+                CardEffect::Compound {
+                    effects: vec![
+                        CardEffect::ApplyModifier {
+                            effect: ModifierEffect::TerrainCost {
+                                terrain: TerrainOrAll::Specific(mk_types::enums::Terrain::Lake),
+                                amount: 0,
+                                minimum: 0,
+                                replace_cost: Some(2),
+                                coordinate: None,
+                            },
+                            duration: ModifierDuration::Turn,
+                            scope: ModifierScope::SelfScope,
+                        },
+                        CardEffect::ApplyModifier {
+                            effect: ModifierEffect::TerrainSafe {
+                                terrain: TerrainOrAll::Specific(mk_types::enums::Terrain::Lake),
+                            },
+                            duration: ModifierDuration::Turn,
+                            scope: ModifierScope::SelfScope,
+                        },
+                    ],
+                },
+            ];
 
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::SecretWaysLake,
-            }));
+            state.players[player_idx].pending.active =
+                Some(ActivePending::Choice(PendingChoice {
+                    card_id: None,
+                    skill_id: Some(skill_id.clone()),
+                    unit_instance_id: None,
+                    options,
+                    continuation: vec![],
+                    movement_bonus_applied: false,
+                    resolution: ChoiceResolution::SecretWaysLake,
+                }));
+        }
     }
 
     Ok(ApplyResult {
@@ -1157,11 +1196,15 @@ pub(crate) fn regenerate_sources(
     use mk_types::pending::RegenerateManaSource;
 
     let player = &state.players[player_idx];
+    let immediate_only = player.has_immediate_spend_mana();
     let mut sources: Vec<RegenerateManaSource> = Vec::new();
 
     // Deduplicate tokens by color (multiple tokens of the same color → one entry)
     let mut seen_token = [false; 6]; // R, B, G, W, Gold, Black
     for token in &player.pure_mana {
+        if immediate_only && !token.is_immediate_spend() {
+            continue;
+        }
         if !crate::mana::is_mana_color_allowed(state, player_idx, token.color) {
             continue;
         }
@@ -1171,6 +1214,10 @@ pub(crate) fn regenerate_sources(
                 sources.push(RegenerateManaSource::Token(token.color));
             }
         }
+    }
+
+    if immediate_only {
+        return sources;
     }
 
     // Crystals (basic colors only)
@@ -1234,7 +1281,9 @@ pub(crate) fn execute_regenerate(
                 ));
             }
             let player = &mut state.players[player_idx];
-            if let Some(pos) = player.pure_mana.iter().position(|t| t.color == *color) {
+            if let Some(pos) =
+                crate::mana::find_preferred_token_index(&player.pure_mana, *color, |_, _| true)
+            {
                 player.pure_mana.remove(pos);
             } else {
                 return Err(ApplyError::InternalError(
@@ -1734,6 +1783,7 @@ pub(crate) fn apply_polarization(
     // 1. Tokens
     let player = &state.players[player_idx];
     for (idx, token) in player.pure_mana.iter().enumerate() {
+        let is_immediate_spend = token.is_immediate_spend();
         // Basic color → opposite
         if let Some(target) = opposite_basic(token.color) {
             let key = (
@@ -1741,6 +1791,7 @@ pub(crate) fn apply_polarization(
                 token.color,
                 target,
                 token.cannot_power_spells,
+                is_immediate_spend,
             );
             if seen.insert(key) {
                 options.push(PolarizationOption {
@@ -1748,6 +1799,7 @@ pub(crate) fn apply_polarization(
                     source_color: token.color,
                     target_color: target,
                     cannot_power_spells: token.cannot_power_spells,
+                    is_immediate_spend,
                     token_index: Some(idx),
                     die_id: None,
                 });
@@ -1756,13 +1808,20 @@ pub(crate) fn apply_polarization(
         // Black (day) → any basic (cannot_power_spells)
         if token.color == ManaColor::Black && is_day {
             for target in &[ManaColor::Red, ManaColor::Blue, ManaColor::Green, ManaColor::White] {
-                let key = (PolarizationSourceType::Token, ManaColor::Black, *target, true);
+                let key = (
+                    PolarizationSourceType::Token,
+                    ManaColor::Black,
+                    *target,
+                    true,
+                    is_immediate_spend,
+                );
                 if seen.insert(key) {
                     options.push(PolarizationOption {
                         source_type: PolarizationSourceType::Token,
                         source_color: ManaColor::Black,
                         target_color: *target,
                         cannot_power_spells: true,
+                        is_immediate_spend,
                         token_index: Some(idx),
                         die_id: None,
                     });
@@ -1776,6 +1835,7 @@ pub(crate) fn apply_polarization(
                 ManaColor::Gold,
                 ManaColor::Black,
                 token.cannot_power_spells,
+                is_immediate_spend,
             );
             if seen.insert(key) {
                 options.push(PolarizationOption {
@@ -1783,6 +1843,7 @@ pub(crate) fn apply_polarization(
                     source_color: ManaColor::Gold,
                     target_color: ManaColor::Black,
                     cannot_power_spells: token.cannot_power_spells,
+                    is_immediate_spend,
                     token_index: Some(idx),
                     die_id: None,
                 });
@@ -1800,13 +1861,14 @@ pub(crate) fn apply_polarization(
         if count > 0 {
             let src = ManaColor::from(basic);
             if let Some(target) = opposite_basic(src) {
-                let key = (PolarizationSourceType::Crystal, src, target, false);
+                let key = (PolarizationSourceType::Crystal, src, target, false, false);
                 if seen.insert(key) {
                     options.push(PolarizationOption {
                         source_type: PolarizationSourceType::Crystal,
                         source_color: src,
                         target_color: target,
                         cannot_power_spells: false,
+                        is_immediate_spend: false,
                         token_index: None,
                         die_id: None,
                     });
@@ -1819,13 +1881,14 @@ pub(crate) fn apply_polarization(
     for die in polarization_source_dice(state, player_idx, is_day) {
         // Basic → opposite
         if let Some(target) = opposite_basic(die.color) {
-            let key = (PolarizationSourceType::Die, die.color, target, false);
+            let key = (PolarizationSourceType::Die, die.color, target, false, false);
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Die,
                     source_color: die.color,
                     target_color: target,
                     cannot_power_spells: false,
+                    is_immediate_spend: false,
                     token_index: None,
                     die_id: Some(die.id.clone()),
                 });
@@ -1834,13 +1897,20 @@ pub(crate) fn apply_polarization(
         // Black (day) → any basic
         if die.color == ManaColor::Black && is_day {
             for target in &[ManaColor::Red, ManaColor::Blue, ManaColor::Green, ManaColor::White] {
-                let key = (PolarizationSourceType::Die, ManaColor::Black, *target, true);
+                let key = (
+                    PolarizationSourceType::Die,
+                    ManaColor::Black,
+                    *target,
+                    true,
+                    false,
+                );
                 if seen.insert(key) {
                     options.push(PolarizationOption {
                         source_type: PolarizationSourceType::Die,
                         source_color: ManaColor::Black,
                         target_color: *target,
                         cannot_power_spells: true,
+                        is_immediate_spend: false,
                         token_index: None,
                         die_id: Some(die.id.clone()),
                     });
@@ -1849,13 +1919,20 @@ pub(crate) fn apply_polarization(
         }
         // Gold (night) → Black
         if die.color == ManaColor::Gold && !is_day {
-            let key = (PolarizationSourceType::Die, ManaColor::Gold, ManaColor::Black, false);
+            let key = (
+                PolarizationSourceType::Die,
+                ManaColor::Gold,
+                ManaColor::Black,
+                false,
+                false,
+            );
             if seen.insert(key) {
                 options.push(PolarizationOption {
                     source_type: PolarizationSourceType::Die,
                     source_color: ManaColor::Gold,
                     target_color: ManaColor::Black,
                     cannot_power_spells: false,
+                    is_immediate_spend: false,
                     token_index: None,
                     die_id: Some(die.id.clone()),
                 });
@@ -1906,17 +1983,24 @@ pub(crate) fn execute_polarization(
             // Remove the token at the given index (or first matching color + restriction)
             let player = &mut state.players[player_idx];
             if let Some(idx) = opt.token_index {
-                if idx < player.pure_mana.len() && player.pure_mana[idx].color == opt.source_color {
+                if idx < player.pure_mana.len()
+                    && player.pure_mana[idx].color == opt.source_color
+                    && player.pure_mana[idx].is_immediate_spend() == opt.is_immediate_spend
+                {
                     player.pure_mana.remove(idx);
                 } else if let Some(pos) = player.pure_mana.iter().position(|t| {
                     t.color == opt.source_color
+                        && t.is_immediate_spend() == opt.is_immediate_spend
                         && (opt.source_color == ManaColor::Black
                             || t.cannot_power_spells == opt.cannot_power_spells)
                 }) {
                     player.pure_mana.remove(pos);
-                } else if let Some(pos) =
-                    player.pure_mana.iter().position(|t| t.color == opt.source_color)
-                {
+                } else if let Some(pos) = (!opt.is_immediate_spend).then(|| {
+                    player
+                        .pure_mana
+                        .iter()
+                        .position(|t| t.color == opt.source_color)
+                }).flatten() {
                     player.pure_mana.remove(pos);
                 } else {
                     return false;
@@ -1960,9 +2044,13 @@ pub(crate) fn execute_polarization(
         }
     }
 
-    let source = match opt.source_type {
-        PolarizationSourceType::Crystal => ManaTokenSource::Crystal,
-        PolarizationSourceType::Token | PolarizationSourceType::Die => ManaTokenSource::Effect,
+    let source = if opt.is_immediate_spend {
+        ManaTokenSource::Immediate
+    } else {
+        match opt.source_type {
+            PolarizationSourceType::Crystal => ManaTokenSource::Crystal,
+            PolarizationSourceType::Token | PolarizationSourceType::Die => ManaTokenSource::Effect,
+        }
     };
 
     // Gain target mana token

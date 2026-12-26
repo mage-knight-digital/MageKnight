@@ -102,8 +102,14 @@ pub(crate) fn payments_for_card<'a>(
     payments_for_card_from_hand(state, player_idx, card, mode, cost, None)
 }
 
-/// Like [`payments_for_card`], excluding `source_hand_index` when evaluating
-/// `CardBoost` targets before the played card leaves hand.
+/// Complete payments for `card` in `mode`, filtering out payments that would
+/// leave mandatory post-payment resources unpayable (e.g., Magic Talent powered,
+/// Mana Bolt, Sacrifice, Mana Radiance, Mana Claim, Mind Read) or, for `CardBoost`,
+/// leave no playable boost target.
+///
+/// While the player holds an `Immediate` mana token, restricts to payments that
+/// either directly consume the `Immediate` token (leaving post-payment resources
+/// satisfied) or leave it consumable by a mandatory post-payment mana consumer.
 pub(crate) fn payments_for_card_from_hand<'a>(
     state: &'a GameState,
     player_idx: usize,
@@ -120,7 +126,21 @@ pub(crate) fn payments_for_card_from_hand<'a>(
             player_idx,
             source_hand_index,
         );
+    let requires_immediate = state.players[player_idx].has_immediate_spend_mana();
+    let strong_spell = matches!(cost, CardManaCost::ColorAndBlack(_));
     payments(state, player_idx, card.card_type, cost).filter(move |payment| {
+        if requires_immediate {
+            let direct_immediate =
+                payment_uses_immediate_mana(state, player_idx, strong_spell, payment);
+            if !direct_immediate {
+                return !filter_card_boost
+                    && resource_check.can_consume_immediate_mana_after_payment(
+                        state,
+                        player_idx,
+                        payment,
+                    );
+            }
+        }
         if filter_card_boost {
             crate::legal_actions::cards::has_playable_card_boost_target_for_payment(
                 state,
@@ -131,6 +151,26 @@ pub(crate) fn payments_for_card_from_hand<'a>(
         } else {
             resource_check.is_satisfied_after_payment(state, player_idx, payment)
         }
+    })
+}
+
+/// Whether `payment` directly consumes a `ManaTokenSource::Immediate` token.
+pub(crate) fn payment_uses_immediate_mana(
+    state: &GameState,
+    player_idx: usize,
+    strong_spell: bool,
+    payment: &CardManaPayment,
+) -> bool {
+    let player = &state.players[player_idx];
+    payment.sources().into_iter().any(|source| match source {
+        CardManaSource::Spend(info) if info.source_type == ManaSourceType::Token => {
+            player.pure_mana.iter().any(|token| {
+                token.is_immediate_spend()
+                    && token.color == info.color
+                    && (!strong_spell || !token.cannot_power_spells)
+            })
+        }
+        _ => false,
     })
 }
 

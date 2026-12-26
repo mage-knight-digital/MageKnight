@@ -1792,6 +1792,7 @@ impl KeyEncoder {
             mk_types::state::ManaTokenSource::Die => 0,
             mk_types::state::ManaTokenSource::Crystal => 1,
             mk_types::state::ManaTokenSource::Effect => 2,
+            mk_types::state::ManaTokenSource::Immediate => 3,
         });
         self.write_bool(cannot_power_spells);
     }
@@ -2328,10 +2329,12 @@ fn build_combat_transposition_key(
     // `BoostTarget`), read `play_area.last()`, or store `token_index` (`PolarizationConvert`).
     // Standalone keys (`root.is_none()`) and hands containing `stout_resolve` also keep `hand`
     // order distinct because powered Stout Resolve discards non-Wound cards by hand position.
-    // Restricted mana tokens (`cannot_power_spells`) also make `pure_mana` order significant
-    // because non-spell payments consume the first matching-color token via `.position(...)`.
+    // Restricted (`cannot_power_spells`) or immediate-spend tokens also make `pure_mana`
+    // order significant because token consumers select matching tokens by priority/order.
     let has_active_pending = pending_active_opt.is_some();
-    let has_restricted_mana = pure_mana.iter().any(|token| token.cannot_power_spells);
+    let has_restricted_mana = pure_mana
+        .iter()
+        .any(|token| token.cannot_power_spells || token.is_immediate_spend());
     let preserve_hand_order = root.is_none()
         || has_active_pending
         || hand.iter().any(|card| card.as_str() == CARD_STOUT_RESOLVE);

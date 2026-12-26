@@ -1186,7 +1186,7 @@ fn universal_power_colors(state: &GameState, player_idx: usize) -> impl Iterator
     ];
     UNIVERSAL_POWER_COLORS
         .into_iter()
-        .filter(move |&color| crate::mana::can_afford_mana_cost(state, player_idx, color))
+        .filter(move |&color| crate::mana::can_afford_for_current_mode(state, player_idx, color))
 }
 
 pub(crate) fn apply_universal_power(

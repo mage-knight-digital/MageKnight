@@ -123,6 +123,14 @@ pub struct ManaToken {
     pub cannot_power_spells: bool,
 }
 
+impl ManaToken {
+    /// Whether this token was created by an immediate-spend effect (e.g. Arythea's Invocation)
+    /// and must be spent before unrelated turn actions.
+    pub fn is_immediate_spend(&self) -> bool {
+        self.source == ManaTokenSource::Immediate
+    }
+}
+
 /// Mana token source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,6 +138,8 @@ pub enum ManaTokenSource {
     Die,
     Crystal,
     Effect,
+    /// Ephemeral mana token (e.g. Arythea's Invocation) that must be spent immediately.
+    Immediate,
 }
 
 /// Crystal inventory (max 3 each).
@@ -555,6 +565,11 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
+    /// Whether the player holds an immediate-spend mana token that must be spent now.
+    pub fn has_immediate_spend_mana(&self) -> bool {
+        self.pure_mana.iter().any(ManaToken::is_immediate_spend)
+    }
+
     /// Draw and return the top card of the player's deed deck (index 0).
     pub fn draw_top(&mut self) -> Option<CardId> {
         if self.deck.is_empty() {
