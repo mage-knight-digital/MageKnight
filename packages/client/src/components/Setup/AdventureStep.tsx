@@ -10,10 +10,12 @@
 import type {
   DayNightMode,
   DayNightSequenceConfig,
+  EnvyAndPityVariant,
   ExpansionId,
   TimeOfDay,
 } from "@mage-knight/shared";
 import {
+  ALL_ENVY_AND_PITY_VARIANTS,
   ALL_EXPANSIONS,
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
@@ -22,6 +24,7 @@ import {
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
+  ENVY_AND_PITY_DISPLAY_NAMES,
   EXPANSION_DISPLAY_NAMES,
   EXPANSION_SHADES_OF_TEZLA,
   MAX_CITY_LEVEL,
@@ -33,6 +36,7 @@ import {
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
@@ -95,6 +99,9 @@ interface AdventureStepProps {
   /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
   readonly controlOverOffers?: boolean;
   readonly onToggleControlOverOffers?: () => void;
+  /** Competitive multiplayer-only Lost Legion catch-up variant. */
+  readonly envyAndPity?: EnvyAndPityVariant;
+  readonly onEnvyAndPityChange?: (variant: EnvyAndPityVariant) => void;
   readonly higherLevelStartEnabled?: boolean;
   readonly higherLevelStartingLevel?: number;
   readonly higherLevelInfluencePerLevel?: number;
@@ -144,6 +151,8 @@ export function AdventureStep({
   onTogglePursuitVariant,
   controlOverOffers,
   onToggleControlOverOffers,
+  envyAndPity,
+  onEnvyAndPityChange,
   higherLevelStartEnabled,
   higherLevelStartingLevel,
   higherLevelInfluencePerLevel,
@@ -469,6 +478,26 @@ export function AdventureStep({
                 {VARIANT_LABEL_HIGHER_LEVEL_START}
               </button>
             )}
+          </div>
+        )}
+
+        {envyAndPity !== undefined && onEnvyAndPityChange && (
+          <div className="setup-feature__option" role="group" aria-label={VARIANT_LABEL_ENVY_AND_PITY}>
+            <span className="setup-feature__option-label">{VARIANT_LABEL_ENVY_AND_PITY}</span>
+            {ALL_ENVY_AND_PITY_VARIANTS.map((variant) => {
+              const selected = envyAndPity === variant;
+              return (
+                <button
+                  key={variant}
+                  type="button"
+                  className={`setup-toggle ${selected ? "is-on" : ""}`}
+                  onClick={() => onEnvyAndPityChange(variant)}
+                  aria-pressed={selected}
+                >
+                  {ENVY_AND_PITY_DISPLAY_NAMES[variant]}
+                </button>
+              );
+            })}
           </div>
         )}
 

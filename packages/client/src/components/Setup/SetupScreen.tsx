@@ -15,6 +15,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type {
   DayNightSequenceConfig,
+  EnvyAndPityVariant,
   ExpansionId,
   GameConfig,
   HeroId,
@@ -26,6 +27,7 @@ import {
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
+  ENVY_AND_PITY_NONE,
   EXPANSION_SHADES_OF_TEZLA,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
@@ -94,6 +96,7 @@ import {
   isValidHigherLevelInfluencePerLevel,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
+  supportsEnvyAndPity,
 } from "@mage-knight/shared";
 import {
   SETUP_STEP_ADVENTURE,
@@ -679,7 +682,8 @@ export function createGameConfigForSetup(
   higherLevelStart?: {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
-  }
+  },
+  envyAndPity?: EnvyAndPityVariant
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -726,6 +730,12 @@ export function createGameConfigForSetup(
   const effectiveJustFame =
     justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
   const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
+  const effectiveEnvyAndPity =
+    envyAndPity !== undefined &&
+    envyAndPity !== ENVY_AND_PITY_NONE &&
+    supportsEnvyAndPity(playerCount, launchConfig.scenarioId)
+      ? envyAndPity
+      : undefined;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -743,6 +753,7 @@ export function createGameConfigForSetup(
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
+    ...(effectiveEnvyAndPity !== undefined ? { envyAndPity: effectiveEnvyAndPity } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
   };
@@ -758,6 +769,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly envyAndPity?: EnvyAndPityVariant;
   readonly randomizeTeams?: boolean;
   readonly cityLevel?: number;
   readonly startingLevel?: number;
@@ -850,6 +862,7 @@ export function SetupScreen({
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
   const [controlOverOffers, setControlOverOffers] = useState(false);
+  const [envyAndPity, setEnvyAndPity] = useState<EnvyAndPityVariant>(ENVY_AND_PITY_NONE);
   const [higherLevelStartEnabled, setHigherLevelStartEnabled] = useState(false);
   const [higherLevelStartingLevel, setHigherLevelStartingLevel] = useState(3);
   const [higherLevelInfluencePerLevel, setHigherLevelInfluencePerLevel] = useState<number>(
@@ -922,6 +935,12 @@ export function SetupScreen({
   const effectiveBalanced = supportsBalanced && balancedDevelopment;
   const supportsControlOverOffers = !isOnlineCreate && playerCount === 1;
   const effectiveControlOverOffers = supportsControlOverOffers && controlOverOffers;
+  const supportsEnvyPity = Boolean(
+    launchConfig && supportsEnvyAndPity(playerCount, launchConfig.scenarioId)
+  );
+  const effectiveEnvyAndPity: EnvyAndPityVariant = supportsEnvyPity
+    ? envyAndPity
+    : ENVY_AND_PITY_NONE;
   const effectiveJustFame =
     !isOnlineCreate &&
     effectiveExpansions.includes(EXPANSION_SHADES_OF_TEZLA) &&
@@ -977,6 +996,9 @@ export function SetupScreen({
       }
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
+      }
+      if (!nextLaunch || !supportsEnvyAndPity(nextCount, nextLaunch.scenarioId)) {
+        setEnvyAndPity(ENVY_AND_PITY_NONE);
       }
       setCityLevelOverride(undefined);
     },
@@ -1042,6 +1064,9 @@ export function SetupScreen({
         isOnlineCreate ? [] : enabledExpansions
       );
       setPlayerCount(nextCount);
+      if (!nextLaunch || !supportsEnvyAndPity(nextCount, nextLaunch.scenarioId)) {
+        setEnvyAndPity(ENVY_AND_PITY_NONE);
+      }
       resizeSeats(nextCount, nextExpansions);
     },
     [
@@ -1126,6 +1151,9 @@ export function SetupScreen({
         ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(effectiveEnvyAndPity !== ENVY_AND_PITY_NONE
+          ? { envyAndPity: effectiveEnvyAndPity }
+          : {}),
         ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
         ...(effectiveHigherLevelStart
@@ -1145,6 +1173,7 @@ export function SetupScreen({
     effectiveBalanced,
     effectiveCityLevel,
     effectiveDayNightSequence,
+    effectiveEnvyAndPity,
     effectiveHigherLevelStart,
     isCurrentTeamScenario,
     isOnlineCreate,
@@ -1213,7 +1242,8 @@ export function SetupScreen({
       pursuitVariant,
       effectiveControlOverOffers,
       isCurrentTeamScenario ? selectedTeams : undefined,
-      effectiveHigherLevelStart
+      effectiveHigherLevelStart,
+      effectiveEnvyAndPity
     );
     if (config) onComplete(config);
   }, [
@@ -1222,6 +1252,7 @@ export function SetupScreen({
     effectiveBalanced,
     effectiveCityLevel,
     effectiveControlOverOffers,
+    effectiveEnvyAndPity,
     effectiveHigherLevelStart,
     effectiveJustFame,
     enabledExpansions,
@@ -1296,6 +1327,8 @@ export function SetupScreen({
           onToggleControlOverOffers={
             supportsControlOverOffers ? handleToggleControlOverOffers : undefined
           }
+          envyAndPity={supportsEnvyPity ? effectiveEnvyAndPity : undefined}
+          onEnvyAndPityChange={supportsEnvyPity ? setEnvyAndPity : undefined}
           higherLevelStartEnabled={supportsHigherLevelStart ? higherLevelStartEnabled : undefined}
           higherLevelStartingLevel={supportsHigherLevelStart ? higherLevelStartingLevel : undefined}
           higherLevelInfluencePerLevel={
@@ -1358,6 +1391,7 @@ export function SetupScreen({
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
           controlOverOffers={effectiveControlOverOffers}
+          envyAndPity={effectiveEnvyAndPity}
           higherLevelStart={effectiveHigherLevelStart}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}

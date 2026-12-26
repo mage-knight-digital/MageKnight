@@ -208,6 +208,7 @@ impl UndoPolicy {
             | LegalAction::ForfeitUnitReward
             | LegalAction::DisbandUnitForReward { .. }
             | LegalAction::ResolveControlOverOffers { .. }
+            | LegalAction::ResolvePityWound { .. }
             | LegalAction::ResolveHigherLevelDraft {
                 action: mk_types::legal_action::HigherLevelDraftAction::Finish,
             }

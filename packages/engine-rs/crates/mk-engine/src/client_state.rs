@@ -23,6 +23,7 @@ const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_se
 pub const PENDING_KIND_CONTROL_OVER_OFFERS: &str = "control_over_offers";
 pub const PENDING_KIND_SELECT_SECRET_SITE_HEX: &str = "select_secret_site_hex";
 pub const PENDING_KIND_HIGHER_LEVEL_DRAFT: &str = "higher_level_draft";
+pub const PENDING_KIND_PITY_WOUND: &str = "pity_wound_choice";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -137,6 +138,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .collect(),
         pursuit_variant: state.scenario_config.pursuit_variant,
         higher_level_draft: state.scenario_config.higher_level_draft,
+        envy_and_pity: state.scenario_config.envy_and_pity,
     }
 }
 
@@ -538,6 +540,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::LevelUpReward(_) => "level_up_reward",
         ActivePending::DeepMineChoice { .. } => "deep_mine_choice",
         ActivePending::GladeWoundChoice => "glade_wound_choice",
+        ActivePending::PityWoundChoice => PENDING_KIND_PITY_WOUND,
         ActivePending::BannerProtectionChoice => "banner_protection",
         ActivePending::SourceOpeningReroll { .. } => "source_opening_reroll",
         ActivePending::Meditation(_) => "meditation",

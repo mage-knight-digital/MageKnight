@@ -14,7 +14,7 @@ use mk_engine::setup::{
 };
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{try_create_training_game_with_options, TrainingScenario};
-use mk_types::enums::{DayNightSequence, Hero};
+use mk_types::enums::{DayNightSequence, EnvyAndPityVariant, Hero};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -22,8 +22,8 @@ use mk_types::scoring::ExpansionId;
 use mk_types::state::GameState;
 
 use crate::lobby::{
-    apply_balanced_development, apply_city_level_override, apply_higher_level_variant_option,
-    build_multiplayer_initial_events,
+    apply_balanced_development, apply_city_level_override, apply_envy_and_pity_variant,
+    apply_higher_level_variant_option, build_multiplayer_initial_events,
     constant_time_eq, generate_opaque_token, make_player_state_update, resolve_seed,
     validate_multiplayer_scenario, LobbyError,
 };
@@ -100,10 +100,16 @@ impl GameSession {
             random_tile_orientation,
             pursuit_variant,
             control_over_offers,
+            envy_and_pity,
         } = options;
         if starting_level.is_some() || higher_level_influence_per_level.is_some() {
             return Err(LobbyError::InvalidPayload(
                 "Higher-Level Start variant is not supported on training drills.".to_string(),
+            ));
+        }
+        if !envy_and_pity.is_none() {
+            return Err(LobbyError::InvalidPayload(
+                "Envy and Pity requires at least 2 players.".to_string(),
             ));
         }
         let mut result = try_create_training_game_with_options(
@@ -167,6 +173,7 @@ impl GameSession {
                 random_tile_orientation: false,
                 pursuit_variant: false,
                 control_over_offers: false,
+                envy_and_pity: EnvyAndPityVariant::None,
             },
         )
         .map_err(|e| e.message())
@@ -190,6 +197,7 @@ impl GameSession {
             random_tile_orientation,
             pursuit_variant,
             control_over_offers,
+            envy_and_pity,
         } = options;
         day_night_sequence
             .validate()
@@ -217,6 +225,7 @@ impl GameSession {
             starting_level,
             higher_level_influence_per_level,
         )?;
+        apply_envy_and_pity_variant(&mut scenario_config, 1, envy_and_pity)?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
                 .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
@@ -260,6 +269,7 @@ impl GameSession {
                 random_tile_orientation: false,
                 pursuit_variant: false,
                 control_over_offers: false,
+                envy_and_pity: EnvyAndPityVariant::None,
             },
         )
     }
@@ -283,6 +293,7 @@ impl GameSession {
             random_tile_orientation,
             pursuit_variant,
             control_over_offers,
+            envy_and_pity,
         } = options;
         if control_over_offers {
             return Err(LobbyError::InvalidPayload(
@@ -327,6 +338,7 @@ impl GameSession {
             starting_level,
             higher_level_influence_per_level,
         )?;
+        apply_envy_and_pity_variant(&mut scenario_config, player_count, envy_and_pity)?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let any_team = players.iter().any(|player| player.team.is_some());
         let all_teams = players.iter().all(|player| player.team.is_some());
@@ -492,6 +504,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) control_over_offers: bool,
     pub(crate) starting_level: Option<u32>,
     pub(crate) higher_level_influence_per_level: Option<u32>,
+    pub(crate) envy_and_pity: EnvyAndPityVariant,
 }
 
 #[derive(Debug, Default)]
@@ -515,6 +528,7 @@ pub(crate) struct NewGameParams {
     pub(crate) city_level: Option<u32>,
     pub(crate) starting_level: Option<u32>,
     pub(crate) higher_level_influence_per_level: Option<u32>,
+    pub(crate) envy_and_pity: Option<EnvyAndPityVariant>,
 }
 
 pub(crate) fn create_session_from_new_game(
@@ -534,6 +548,7 @@ pub(crate) fn create_session_from_new_game(
         city_level: params.city_level,
         starting_level: params.starting_level,
         higher_level_influence_per_level: params.higher_level_influence_per_level,
+        envy_and_pity: params.envy_and_pity.unwrap_or(EnvyAndPityVariant::None),
         random_cities: params.random_cities.unwrap_or(false),
         ambush_variant: params.ambush_variant.unwrap_or(false),
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),

@@ -61,7 +61,7 @@ pub(super) struct EventContext {
     pre_combat: bool,
     pre_pvp_combat: bool,
     pre_level: u32,
-    pre_wound_count: usize,
+    pre_wound_counts: Vec<usize>,
     pre_crystals: Vec<Crystals>,
     pre_defeated: Vec<CombatInstanceId>,
     pre_reputations: Vec<i8>,
@@ -83,7 +83,7 @@ impl EventContext {
         let pre_combat = state.combat.is_some();
         let pre_pvp_combat = state.pvp_combat.is_some();
         let pre_level = player.level;
-        let pre_wound_count = count_player_wounds(player);
+        let pre_wound_counts: Vec<usize> = state.players.iter().map(count_player_wounds).collect();
         let pre_crystals: Vec<Crystals> = state.players.iter().map(|p| p.crystals).collect();
         let pre_defeated: Vec<CombatInstanceId> = state
             .combat
@@ -116,7 +116,7 @@ impl EventContext {
             pre_combat,
             pre_pvp_combat,
             pre_level,
-            pre_wound_count,
+            pre_wound_counts,
             pre_crystals,
             pre_defeated,
             pre_reputations,
@@ -272,12 +272,15 @@ impl EventContext {
             });
         }
 
-        // Detect wound gain (count across all zones so drawing a wound from deck doesn't trigger)
-        let post_wound_count = count_player_wounds(&state.players[player_idx]);
-        for _ in self.pre_wound_count..post_wound_count {
-            delta_events.push(GameEvent::WoundTaken {
-                player_id: self.player_id.clone(),
-            });
+        // Detect wound gains across all players (count across all zones so drawing a wound
+        // from deck doesn't trigger, while Envy wounding a non-ending leader still emits).
+        for (player, &pre_wound_count) in state.players.iter().zip(self.pre_wound_counts.iter()) {
+            let post_wound_count = count_player_wounds(player);
+            for _ in pre_wound_count..post_wound_count {
+                delta_events.push(GameEvent::WoundTaken {
+                    player_id: player.id.clone(),
+                });
+            }
         }
 
         // Detect level up
@@ -756,6 +759,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::ResolveVolkareAttack { .. } => "ResolveVolkareAttack".to_string(),
         LegalAction::DeclinePlunder => "DeclinePlunder".to_string(),
         LegalAction::ResolveGladeWound { .. } => "ResolveGladeWound".to_string(),
+        LegalAction::ResolvePityWound { .. } => "ResolvePityWound".to_string(),
         LegalAction::RecruitUnit { .. } => "RecruitUnit".to_string(),
         LegalAction::ActivateUnit { .. } => "ActivateUnit".to_string(),
         LegalAction::AssignDamageToHero { .. } => "AssignDamageToHero".to_string(),
@@ -941,6 +945,11 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::ResolveCrystalRollColor { color } => Some(format!("{color:?}")),
         LegalAction::EnterMazePath { path } => Some(format!("{path:?} ({})", path.move_cost())),
         LegalAction::ResolveGladeWound { choice } => Some(format!("{choice:?}")),
+        LegalAction::ResolvePityWound { remove_wound } => Some(if *remove_wound {
+            "remove 1 wound".to_string()
+        } else {
+            "keep wounds".to_string()
+        }),
         LegalAction::Move { target, cost } => {
             Some(format!("to ({}, {}) cost {cost}", target.q, target.r))
         }

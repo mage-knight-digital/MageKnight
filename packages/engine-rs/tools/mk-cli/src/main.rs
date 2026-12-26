@@ -1314,6 +1314,13 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
                 "Draft: finish higher-level draft".into()
             }
         },
+        LegalAction::ResolvePityWound { remove_wound } => {
+            if *remove_wound {
+                "Pity: remove 1 Wound from deck".into()
+            } else {
+                "Pity: keep all Wounds".into()
+            }
+        }
     }
 }
 

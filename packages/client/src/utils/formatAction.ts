@@ -138,6 +138,11 @@ export function formatAction(action: LegalAction): string {
         return "Finish draft";
     }
   }
+  if ("ResolvePityWound" in action) {
+    return action.ResolvePityWound.remove_wound
+      ? "Pity: Remove 1 Wound"
+      : "Pity: Keep Wounds";
+  }
 
   // Fallback: humanize variant name + first string field value
   const type = actionType(action);

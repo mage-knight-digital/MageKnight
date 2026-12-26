@@ -7,10 +7,12 @@
  */
 
 import {
+  ENVY_AND_PITY_NONE,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
+  supportsEnvyAndPity,
   type GameConfig,
 } from "@mage-knight/shared";
 import { appendWsQueryParams } from "../runtime/rustServerUrl";
@@ -706,6 +708,13 @@ function extractSharedLaunchFields(
   const pursuitVariant = config.pursuitVariant === true;
   const controlOverOffers =
     config.launchMode === GAME_LAUNCH_MODE_SOLO && config.controlOverOffers === true;
+  const envyAndPity =
+    config.launchMode === GAME_LAUNCH_MODE_HOTSEAT &&
+    config.envyAndPity !== undefined &&
+    config.envyAndPity !== ENVY_AND_PITY_NONE &&
+    supportsEnvyAndPity(config.playerIds.length, config.scenarioId)
+      ? config.envyAndPity
+      : undefined;
   const cityLevel = config.cityLevel;
   const startingLevel = config.higherLevelStart?.startingLevel;
   const higherLevelInfluencePerLevel =
@@ -726,6 +735,7 @@ function extractSharedLaunchFields(
     ambushVariant,
     pursuitVariant,
     controlOverOffers,
+    envyAndPity,
     cityLevel,
     startingLevel,
     higherLevelInfluencePerLevel,
@@ -795,6 +805,7 @@ function buildNewGameMessage(
     ambushVariant,
     pursuitVariant,
     controlOverOffers,
+    envyAndPity,
     cityLevel,
     startingLevel,
     higherLevelInfluencePerLevel,
@@ -820,6 +831,7 @@ function buildNewGameMessage(
       ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
       ...(ambushVariant ? { ambushVariant: true } : {}),
       ...(pursuitVariant ? { pursuitVariant: true } : {}),
+      ...(envyAndPity !== undefined ? { envyAndPity } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...(startingLevel !== undefined ? { startingLevel } : {}),
       ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),

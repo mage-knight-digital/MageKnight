@@ -259,6 +259,44 @@ export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
   );
 }
 
+// === Envy and Pity Variant ===
+export const ENVY_AND_PITY_NONE = "none" as const;
+export const ENVY_AND_PITY_NORMAL = "normal" as const;
+export const ENVY_AND_PITY_INTENSE = "intense" as const;
+
+export type EnvyAndPityVariant =
+  | typeof ENVY_AND_PITY_NONE
+  | typeof ENVY_AND_PITY_NORMAL
+  | typeof ENVY_AND_PITY_INTENSE;
+
+export const ALL_ENVY_AND_PITY_VARIANTS: readonly EnvyAndPityVariant[] = [
+  ENVY_AND_PITY_NONE,
+  ENVY_AND_PITY_NORMAL,
+  ENVY_AND_PITY_INTENSE,
+] as const;
+
+export const ENVY_AND_PITY_DISPLAY_NAMES: Record<EnvyAndPityVariant, string> = {
+  [ENVY_AND_PITY_NONE]: "Off",
+  [ENVY_AND_PITY_NORMAL]: "Normal",
+  [ENVY_AND_PITY_INTENSE]: "Intense",
+};
+
+export function isEnvyAndPityVariant(value: unknown): value is EnvyAndPityVariant {
+  return (
+    value === ENVY_AND_PITY_NONE ||
+    value === ENVY_AND_PITY_NORMAL ||
+    value === ENVY_AND_PITY_INTENSE
+  );
+}
+
+/** Returns `true` for competitive multiplayer games eligible for Envy and Pity. */
+export function supportsEnvyAndPity(
+  playerCount: number,
+  scenarioId: ScenarioId | undefined,
+): boolean {
+  return playerCount >= 2 && scenarioId !== undefined && !supportsBalancedDevelopment(scenarioId);
+}
+
 // === Expansion IDs ===
 export const EXPANSION_LOST_LEGION = "lost_legion" as const;
 export const EXPANSION_KRANG = "krang" as const;

@@ -120,6 +120,7 @@ async fn create_game_handler(
             city_level: req.city_level,
             starting_level: req.starting_level,
             higher_level_influence_per_level: req.higher_level_influence_per_level,
+            envy_and_pity: req.envy_and_pity.unwrap_or(mk_types::enums::EnvyAndPityVariant::None),
             random_cities: req.random_cities.unwrap_or(false),
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
@@ -929,6 +930,7 @@ async fn handle_ws_text_frame(
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            envy_and_pity,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -976,6 +978,7 @@ async fn handle_ws_text_frame(
                     city_level,
                     starting_level,
                     higher_level_influence_per_level,
+                    envy_and_pity,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1038,6 +1041,7 @@ async fn handle_ws_text_frame(
                     city_level: None,
                     starting_level: None,
                     higher_level_influence_per_level: None,
+                    envy_and_pity: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1102,6 +1106,7 @@ async fn handle_ws_text_frame(
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            envy_and_pity,
             randomize_teams,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
@@ -1115,6 +1120,7 @@ async fn handle_ws_text_frame(
                     city_level,
                     starting_level,
                     higher_level_influence_per_level,
+                    envy_and_pity: envy_and_pity.unwrap_or(mk_types::enums::EnvyAndPityVariant::None),
                     random_cities: random_cities.unwrap_or(false),
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
@@ -2045,6 +2051,7 @@ mod tests {
                 city_level,
                 starting_level,
                 higher_level_influence_per_level,
+                envy_and_pity,
                 randomize_teams,
             } => {
                 assert_eq!(player_count, 3);
@@ -2060,6 +2067,7 @@ mod tests {
                 assert!(city_level.is_none());
                 assert!(starting_level.is_none());
                 assert!(higher_level_influence_per_level.is_none());
+                assert!(envy_and_pity.is_none());
                 assert!(randomize_teams.is_none());
             }
             _ => panic!("expected create_room"),
@@ -2120,6 +2128,7 @@ mod tests {
             city_level: None,
             starting_level: None,
             higher_level_influence_per_level: None,
+            envy_and_pity: mk_types::enums::EnvyAndPityVariant::None,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -9011,5 +9020,117 @@ mod tests {
             .unwrap();
         assert_eq!(created.lobby.starting_level, Some(3));
         assert_eq!(created.lobby.higher_level_influence_per_level, Some(4));
+    }
+
+    #[test]
+    fn envy_and_pity_validates_solo_coop_and_propagates_to_lobby_and_game() {
+        use mk_types::enums::EnvyAndPityVariant;
+
+        // 1. Solo drill rejected.
+        let drill_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            scenario: Some("exploration_tiny".to_string()),
+            envy_and_pity: Some(EnvyAndPityVariant::Normal),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(drill_err.message().contains("at least 2 players"));
+
+        // 2. Solo scenario rejected.
+        let solo_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            envy_and_pity: Some(EnvyAndPityVariant::Intense),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(solo_err.message().contains("at least 2 players"));
+
+        // 3. Cooperative hotseat rejected.
+        let make_players = || {
+            vec![
+                NewGamePlayer {
+                    player_id: "player_0".to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: "player_1".to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]
+        };
+        let coop_err = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P.to_string()),
+            players: Some(make_players()),
+            envy_and_pity: Some(EnvyAndPityVariant::Normal),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(coop_err.message().contains("competitive scenarios"));
+
+        // 4. Competitive hotseat succeeds and sets scenario_config.envy_and_pity.
+        let session = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(make_players()),
+            envy_and_pity: Some(EnvyAndPityVariant::Intense),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            session.state.scenario_config.envy_and_pity,
+            EnvyAndPityVariant::Intense
+        );
+
+        // 5. Lobby rejects cooperative scenario and propagates valid competitive setting.
+        let mut registry = RoomRegistry::default();
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P.to_string()),
+                envy_and_pity: EnvyAndPityVariant::Normal,
+                ..Default::default()
+            })
+            .is_err());
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                envy_and_pity: EnvyAndPityVariant::Normal,
+                hero_id: Some(Hero::Arythea),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(created.lobby.envy_and_pity, EnvyAndPityVariant::Normal);
+
+        // 6. Wire deserialization handles envyAndPity.
+        let create_msg: ClientMessage = serde_json::from_str(
+            r#"{"type":"create_room","playerCount":2,"scenarioId":"full_conquest_2p","envyAndPity":"intense"}"#,
+        )
+        .unwrap();
+        match create_msg {
+            ClientMessage::CreateRoom { envy_and_pity, .. } => {
+                assert_eq!(envy_and_pity, Some(EnvyAndPityVariant::Intense));
+            }
+            _ => panic!("expected create_room"),
+        }
+        let new_game_msg: ClientMessage = serde_json::from_str(
+            r#"{"type":"new_game","launchMode":"hotseat","scenarioId":"full_conquest_2p","envyAndPity":"normal"}"#,
+        )
+        .unwrap();
+        match new_game_msg {
+            ClientMessage::NewGame { envy_and_pity, .. } => {
+                assert_eq!(envy_and_pity, Some(EnvyAndPityVariant::Normal));
+            }
+            _ => panic!("expected new_game"),
+        }
     }
 }

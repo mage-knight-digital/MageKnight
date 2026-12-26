@@ -1024,6 +1024,27 @@ pub enum TacticRemovalMode {
 }
 
 // =============================================================================
+// Envy and Pity Variant
+// =============================================================================
+
+/// Lost Legion "Slowing Down the Leader: Envy and Pity" catch-up variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum EnvyAndPityVariant {
+    #[default]
+    None,
+    Normal,
+    Intense,
+}
+
+impl EnvyAndPityVariant {
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
+// =============================================================================
 // Discard for Bonus Filter
 // =============================================================================
 

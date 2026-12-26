@@ -191,6 +191,10 @@ pub enum LegalAction {
     ResolveGladeWound {
         choice: GladeWoundChoice,
     },
+    /// Lost Legion Envy and Pity variant: remove 1 Wound from deck before round draw or keep all Wounds.
+    ResolvePityWound {
+        remove_wound: bool,
+    },
     RecruitUnit {
         unit_id: UnitId,
         offer_index: usize,

@@ -35,7 +35,7 @@ import {
   toWireDayNightSequence,
 } from "./rust";
 import { getRuntimeRustServerUrl } from "./runtime/rustServerUrl";
-import type { GameConfig } from "@mage-knight/shared";
+import { ENVY_AND_PITY_NONE, type GameConfig } from "@mage-knight/shared";
 
 const MODE_PARAM = "mode" as const;
 const PLAYER_ID_PARAM = "playerId" as const;
@@ -190,6 +190,9 @@ export function App() {
         ...(params.startingLevel !== undefined ? { startingLevel: params.startingLevel } : {}),
         ...(params.startingLevel !== undefined && params.higherLevelInfluencePerLevel !== undefined
           ? { higherLevelInfluencePerLevel: params.higherLevelInfluencePerLevel }
+          : {}),
+        ...(params.envyAndPity !== undefined && params.envyAndPity !== ENVY_AND_PITY_NONE
+          ? { envyAndPity: params.envyAndPity }
           : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;

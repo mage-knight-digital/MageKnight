@@ -35,7 +35,13 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v17: PvP initiation & Defender Attendance actions, mode, and sources (`#452`, `#453`)
 /// - v18: PvP Melee artifact stealing & forced retreat actions and sources (`#457`)
 /// - v19: Shades of Tezla Starting at a Higher Level draft action, mode, and sources (`#546`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 19;
+/// - v20: Lost Legion Envy and Pity variant action, mode, and sources (`#504`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 20;
+
+pub(crate) const ACTION_RESOLVE_PITY_WOUND: &str = "RESOLVE_PITY_WOUND";
+pub(crate) const MODE_PENDING_PITY_WOUND: &str = "pending_pity_wound";
+pub(crate) const SOURCE_PITY_WOUND_REMOVE: &str = "pity_wound.remove";
+pub(crate) const SOURCE_PITY_WOUND_SKIP: &str = "pity_wound.skip";
 
 pub(crate) const ACTION_RESOLVE_HIGHER_LEVEL_DRAFT: &str = "RESOLVE_HIGHER_LEVEL_DRAFT";
 pub(crate) const MODE_PENDING_HIGHER_LEVEL_DRAFT: &str = "pending_higher_level_draft";
@@ -351,7 +357,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RESOLVE_MEDITATION", "RESOLVE_SOURCE_OPENING_REROLL",
     "RESOLVE_CARD_END_TURN_EFFECT", "RESOLVE_TACTIC_DECISION",
     "RESOLVE_TERRAIN_COST_REDUCTION", "RESOLVE_TRAINING",
-    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_HIGHER_LEVEL_DRAFT, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
+    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_HIGHER_LEVEL_DRAFT, ACTION_RESOLVE_PITY_WOUND, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
     "RESPOND_TO_COOPERATIVE_PROPOSAL",
     "RETURN_INTERACTIVE_SKILL",
     ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
@@ -381,6 +387,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_plunder_decision",
     MODE_PENDING_CONTROL_OVER_OFFERS,
     MODE_PENDING_HIGHER_LEVEL_DRAFT,
+    MODE_PENDING_PITY_WOUND,
     MODE_PENDING_PURSUIT_MOVE_CHOICE,
     MODE_PENDING_RAMPAGING_CHALLENGE,
     MODE_PENDING_SELECT_SECRET_SITE_HEX,
@@ -471,6 +478,8 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "pending_reward.card",
     SOURCE_CONTROL_OVER_OFFERS_RESOLVE,
     SOURCE_NORMAL_UNDERGROUND_TRAVEL,
+    SOURCE_PITY_WOUND_REMOVE,
+    SOURCE_PITY_WOUND_SKIP,
     SOURCE_PURSUIT_MOVE_CHOICE,
     SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
     SOURCE_SECRET_SITE_HEX_CHOICE,
@@ -536,15 +545,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v19() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 19);
+    fn golden_vocab_fingerprints_match_v20() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 20);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 95, 0x1692_99a3_23c7_b981),
-            (MODE_VOCAB_NAME, 33, 0x16a8_916a_89fd_90eb),
-            (SOURCE_VOCAB_NAME, 164, 0x7921_9dac_f8b3_55f7),
+            (ACTION_TYPE_VOCAB_NAME, 96, 0x09d5_36b5_ef54_7a16),
+            (MODE_VOCAB_NAME, 34, 0x1000_f783_bb59_d3bb),
+            (SOURCE_VOCAB_NAME, 166, 0x317c_3207_2464_2906),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -662,7 +671,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 19);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 20);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

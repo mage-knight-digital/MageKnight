@@ -8,7 +8,7 @@ use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_HIGHER_LEVEL_DRAFT,
+    MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_HIGHER_LEVEL_DRAFT, MODE_PENDING_PITY_WOUND,
     MODE_PENDING_PURSUIT_MOVE_CHOICE, MODE_PENDING_RAMPAGING_CHALLENGE,
     MODE_PENDING_SELECT_SECRET_SITE_HEX, MODE_PENDING_VOLKARE_ATTACK,
     MODE_PVP_DEFENDER_ATTENDANCE, MODE_VOCAB,
@@ -24,10 +24,11 @@ pub fn derive_mode(state: &GameState, player_idx: usize) -> u16 {
 pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
     let player = &state.players[player_idx];
 
-    // Pre-game Higher-Level Start / setup rewards occur before tactics selection completes.
+    // Pre-game Higher-Level Start / setup rewards and Envy & Pity wound choices occur before tactics selection completes.
     match player.pending.active {
         Some(ActivePending::LevelUpReward(_)) => return "pending_level_up",
         Some(ActivePending::HigherLevelDraft(_)) => return MODE_PENDING_HIGHER_LEVEL_DRAFT,
+        Some(ActivePending::PityWoundChoice) => return MODE_PENDING_PITY_WOUND,
         _ => {}
     }
 
@@ -53,6 +54,7 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::LevelUpReward(_) => "pending_level_up",
             ActivePending::DeepMineChoice { .. } => "pending_deep_mine",
             ActivePending::GladeWoundChoice => "pending_glade_wound",
+            ActivePending::PityWoundChoice => MODE_PENDING_PITY_WOUND,
             ActivePending::BannerProtectionChoice => "pending_banner_protection",
             ActivePending::SourceOpeningReroll { .. } => "pending_source_opening_reroll",
             ActivePending::Meditation(_) => "pending_meditation",
@@ -419,6 +421,10 @@ mod tests {
                 }),
                 MODE_PENDING_HIGHER_LEVEL_DRAFT,
             ),
+            (
+                ActivePending::PityWoundChoice,
+                MODE_PENDING_PITY_WOUND,
+            ),
         ];
 
         let mut cases: Vec<(GameState, &str)> = Vec::new();
@@ -426,6 +432,11 @@ mod tests {
         let mut tactics = base_turn_state();
         tactics.round_phase = RoundPhase::TacticsSelection;
         cases.push((tactics, "tactics_selection"));
+        // PityWoundChoice overrides TacticsSelection early return
+        let mut pity_tactics = base_turn_state();
+        pity_tactics.round_phase = RoundPhase::TacticsSelection;
+        pity_tactics.players[0].pending.active = Some(ActivePending::PityWoundChoice);
+        cases.push((pity_tactics, MODE_PENDING_PITY_WOUND));
         // Normal turn and combat
         cases.push((base_turn_state(), "normal_turn"));
         // Combat mode

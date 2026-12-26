@@ -1744,6 +1744,9 @@ pub struct ScenarioConfig {
     /// Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub control_over_offers: bool,
+    /// Lost Legion competitive variant: Slowing Down the Leader (Envy and Pity).
+    #[serde(default, skip_serializing_if = "EnvyAndPityVariant::is_none")]
+    pub envy_and_pity: EnvyAndPityVariant,
     /// Allow two-sided competitive early concession via out-of-band `ClientMessage::Concede`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allows_concede: bool,

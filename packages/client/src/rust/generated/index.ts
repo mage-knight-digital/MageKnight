@@ -62,6 +62,7 @@ export type { EnemyAbilityType } from "./EnemyAbilityType";
 export type { EnemyColor } from "./EnemyColor";
 export type { EnemyId } from "./EnemyId";
 export type { EnemyTokenId } from "./EnemyTokenId";
+export type { EnvyAndPityVariant } from "./EnvyAndPityVariant";
 export type { ExpansionId } from "./ExpansionId";
 export type { Faction } from "./Faction";
 export type { FactionModuleConfig } from "./FactionModuleConfig";

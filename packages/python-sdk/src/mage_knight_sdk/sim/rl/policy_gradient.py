@@ -49,10 +49,11 @@ from .vocabularies import (
 # - vocabulary v17 (#452, #453): added PvP initiation & Defender Attendance actions, mode, and sources.
 # - vocabulary v18 (#457): added PvP Melee artifact stealing & forced retreat actions and sources.
 # - vocabulary v19 (#546): added Shades of Tezla Starting at a Higher Level draft action, mode, and sources.
+# - vocabulary v20 (#504): added Lost Legion Envy and Pity variant action, mode, and sources.
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 19
+CHECKPOINT_VOCABULARY_VERSION = 20
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (

@@ -214,6 +214,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
+        LegalAction::ResolvePityWound { .. } => crate::vocab::ACTION_RESOLVE_PITY_WOUND,
         LegalAction::RecruitUnit { .. } => "RECRUIT_UNIT",
         LegalAction::ActivateUnit { .. } => "ACTIVATE_UNIT",
         LegalAction::AssignDamageToHero { .. } | LegalAction::AssignDamageToUnit { .. } => "ASSIGN_DAMAGE",
@@ -682,6 +683,9 @@ fn populate_action_features(
         }
         LegalAction::ResolveBannerProtection { remove_all } => {
             scalars[SLOT_AMOUNT] = if *remove_all { 1.0 } else { 0.0 };
+        }
+        LegalAction::ResolvePityWound { remove_wound } => {
+            scalars[SLOT_AMOUNT] = if *remove_wound { 1.0 } else { 0.0 };
         }
         LegalAction::ResolveCardEndTurnEffect { decision } => match decision {
             mk_types::legal_action::CardEndTurnDecision::Accept => scalars[SLOT_AMOUNT] = 1.0,
@@ -1669,6 +1673,8 @@ mod tests {
             LegalAction::DeclinePlunder,
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
             LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Skip },
+            LegalAction::ResolvePityWound { remove_wound: true },
+            LegalAction::ResolvePityWound { remove_wound: false },
             LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3 },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },
             LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 0 },

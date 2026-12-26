@@ -13,6 +13,7 @@ import type { ClientPursuingEnemy } from "./ClientPursuingEnemy";
 import type { ClientPvpCombatState } from "./ClientPvpCombatState";
 import type { ClientVolkareState } from "./ClientVolkareState";
 import type { DayNightSequence } from "./DayNightSequence";
+import type { EnvyAndPityVariant } from "./EnvyAndPityVariant";
 import type { FinalScoreResult } from "./FinalScoreResult";
 import type { GamePhase } from "./GamePhase";
 import type { PlayerId } from "./PlayerId";
@@ -67,4 +68,8 @@ pursuitVariant?: boolean,
 /**
  * True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
  */
-higherLevelDraft?: boolean, factionLeaders?: Array<ClientFactionLeaderState>, };
+higherLevelDraft?: boolean, 
+/**
+ * Active Lost Legion "Envy and Pity" catch-up variant mode.
+ */
+envyAndPity?: EnvyAndPityVariant, factionLeaders?: Array<ClientFactionLeaderState>, };

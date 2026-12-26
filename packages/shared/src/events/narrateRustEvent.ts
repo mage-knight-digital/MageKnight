@@ -219,6 +219,8 @@ function describeAction(actionType: string): string | null {
       return "spent move on cumbersome";
     case "ResolveGladeWound":
       return "resolved glade wound";
+    case "ResolvePityWound":
+      return "resolved pity wound";
     case "ResolveBannerProtection":
       return "banner protection";
     case "AssignDamageToHero":

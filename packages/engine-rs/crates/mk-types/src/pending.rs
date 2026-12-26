@@ -999,6 +999,8 @@ pub enum ActivePending {
         colors: ArrayVec<BasicManaColor, MAX_DEEP_MINE_COLORS>,
     },
     GladeWoundChoice,
+    /// Lost Legion Envy and Pity variant: least-Fame player may remove 1 Wound before round draw.
+    PityWoundChoice,
     BannerProtectionChoice,
     SourceOpeningReroll {
         die_id: SourceDieId,

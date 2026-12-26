@@ -3162,3 +3162,84 @@ test("sendNewGame forwards higherLevelStart and decodeServerMessage validates lo
     online.connection.disconnect();
   }
 });
+
+test("forwards envyAndPity in competitive hotseat new_game, omits in solo/coop, and validates lobby updates", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      playerIds: ["player_0", "player_1"],
+      heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+      seats: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+      ],
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      envyAndPity: "intense",
+    });
+    const hotseatSent = JSON.parse(conn.sent[conn.sent.length - 1]!);
+    expect(hotseatSent.envyAndPity).toBe("intense");
+
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      playerIds: ["player_0", "player_1"],
+      heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+      seats: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+      ],
+      scenarioId: SCENARIO_FULL_COOPERATION_2P,
+      envyAndPity: "normal",
+    });
+    const coopSent = JSON.parse(conn.sent[conn.sent.length - 1]!);
+    expect(coopSent.envyAndPity).toBeUndefined();
+
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_SOLO,
+      playerIds: ["player_0"],
+      heroIds: [HERO_ARYTHEA],
+      seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+      scenarioId: "solo_conquest",
+      envyAndPity: "normal",
+    });
+    const soloSent = JSON.parse(conn.sent[conn.sent.length - 1]!);
+    expect(soloSent.envyAndPity).toBeUndefined();
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const baseLobby = {
+      gameId: "ENVY01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const validBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, envyAndPity: "normal" },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls.length).toBe(validBefore + 1);
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].envyAndPity).toBe("normal");
+
+    const errBefore = online.options.onError.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, envyAndPity: "extreme" },
+      })
+    );
+    expect(online.options.onError.mock.calls.length).toBe(errBefore + 1);
+  } finally {
+    online.connection.disconnect();
+  }
+});

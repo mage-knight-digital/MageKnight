@@ -115,6 +115,16 @@ pub(super) fn enumerate_pending(
                 });
             }
         }
+        ActivePending::PityWoundChoice => {
+            if state.players[player_idx]
+                .deck
+                .iter()
+                .any(|c| c.as_str() == CARD_WOUND)
+            {
+                actions.push(LegalAction::ResolvePityWound { remove_wound: true });
+            }
+            actions.push(LegalAction::ResolvePityWound { remove_wound: false });
+        }
         ActivePending::UnitAbilityChoice { options, .. } => {
             let combat_phase = crate::pvp::combat_phase_for_state(state);
             let allow_pvp_ranged_siege_melee =

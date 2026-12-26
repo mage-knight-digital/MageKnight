@@ -101,6 +101,9 @@ pub struct ClientGameState {
     /// True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub higher_level_draft: bool,
+    /// Active Lost Legion "Envy and Pity" catch-up variant mode.
+    #[serde(default, skip_serializing_if = "EnvyAndPityVariant::is_none")]
+    pub envy_and_pity: EnvyAndPityVariant,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faction_leaders: Vec<ClientFactionLeaderState>,
 }

@@ -9,10 +9,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HeroId, TeamId } from "@mage-knight/shared";
 import {
+  ENVY_AND_PITY_DISPLAY_NAMES,
+  ENVY_AND_PITY_NONE,
   TEAM_A,
   TEAM_B,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
@@ -156,6 +159,9 @@ export function LobbyScreen({
             {lobby.randomTileOrientation ? ` · ${VARIANT_LABEL_RANDOM_TILE_ORIENTATION}` : ""}
             {lobby.ambushVariant ? ` · ${VARIANT_LABEL_AMBUSH_FULL}` : ""}
             {lobby.pursuitVariant ? ` · ${VARIANT_PURSUIT_LABEL}` : ""}
+            {lobby.envyAndPity && lobby.envyAndPity !== ENVY_AND_PITY_NONE
+              ? ` · ${VARIANT_LABEL_ENVY_AND_PITY} (${ENVY_AND_PITY_DISPLAY_NAMES[lobby.envyAndPity]})`
+              : ""}
             {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
             {lobby.startingLevel !== undefined
               ? ` · Higher-Level Start (L${lobby.startingLevel}${

@@ -97,6 +97,7 @@ pub fn option_action_identity(
         | ActivePending::MaximalEffect(_)
         | ActivePending::LevelUpReward(_)
         | ActivePending::GladeWoundChoice
+        | ActivePending::PityWoundChoice
         | ActivePending::SourceOpeningReroll { .. }
         | ActivePending::Meditation(_)
         | ActivePending::PlunderDecision

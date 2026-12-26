@@ -9,6 +9,7 @@ import {
   TEAM_B,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  isEnvyAndPityVariant,
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
@@ -143,6 +144,7 @@ function isLobby(value: unknown): boolean {
       (typeof value["higherLevelInfluencePerLevel"] === "number" &&
         isValidHigherLevelInfluencePerLevel(value["higherLevelInfluencePerLevel"]))) &&
     (value["higherLevelInfluencePerLevel"] === undefined || value["startingLevel"] !== undefined) &&
+    (value["envyAndPity"] === undefined || isEnvyAndPityVariant(value["envyAndPity"])) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&

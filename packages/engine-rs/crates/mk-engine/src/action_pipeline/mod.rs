@@ -435,6 +435,9 @@ fn dispatch_action(
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)
         }
+        LegalAction::ResolvePityWound { remove_wound } => {
+            choices::apply_resolve_pity_wound(state, player_idx, *remove_wound)
+        }
         LegalAction::RecruitUnit {
             unit_id,
             offer_index,
@@ -820,6 +823,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::ConfirmRampagingChallenge
         | LegalAction::ResolveControlOverOffers { .. }
         | LegalAction::ResolveGladeWound { .. }
+        | LegalAction::ResolvePityWound { .. }
         | LegalAction::ChoosePvpAttendance { .. }
         | LegalAction::AssignPvpDamageToHero
         | LegalAction::AssignPvpDamageToUnit { .. }

@@ -646,3 +646,52 @@ pub(super) fn apply_resolve_control_over_offers(
     turn_flow::end_turn_result_to_apply(Ok(result), state)
 }
 
+pub(super) fn apply_resolve_pity_wound(
+    state: &mut GameState,
+    player_idx: usize,
+    remove_wound: bool,
+) -> Result<ApplyResult, ApplyError> {
+    if state.round_phase != mk_types::enums::RoundPhase::TacticsSelection {
+        return Err(ApplyError::InternalError(
+            "ResolvePityWound: valid only during TacticsSelection".to_string(),
+        ));
+    }
+    if !matches!(
+        state.players[player_idx].pending.active,
+        Some(ActivePending::PityWoundChoice)
+    ) {
+        return Err(ApplyError::InternalError(
+            "ResolvePityWound: no active PityWoundChoice pending".to_string(),
+        ));
+    }
+    let wound_pos = if remove_wound {
+        let Some(pos) = state.players[player_idx]
+            .deck
+            .iter()
+            .position(|c| c.as_str() == CARD_WOUND)
+        else {
+            return Err(ApplyError::InternalError(
+                "ResolvePityWound: player deck contains no Wound card".to_string(),
+            ));
+        };
+        Some(pos)
+    } else {
+        None
+    };
+
+    state.players[player_idx].pending.active = None;
+    if let Some(pos) = wound_pos {
+        state.players[player_idx].deck.remove(pos);
+        if let Some(ref mut count) = state.wound_pile_count {
+            *count += 1;
+        }
+    }
+
+    end_turn::finish_player_round_draw_and_maintenance(state, player_idx);
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}

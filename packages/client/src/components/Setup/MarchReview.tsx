@@ -5,12 +5,21 @@
  * button to begin.
  */
 
-import type { DayNightSequenceConfig, ExpansionId, HeroId, TeamId } from "@mage-knight/shared";
+import type {
+  DayNightSequenceConfig,
+  EnvyAndPityVariant,
+  ExpansionId,
+  HeroId,
+  TeamId,
+} from "@mage-knight/shared";
 import {
+  ENVY_AND_PITY_DISPLAY_NAMES,
+  ENVY_AND_PITY_NONE,
   EXPANSION_DISPLAY_NAMES,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_HIGHER_LEVEL_START,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
@@ -40,6 +49,7 @@ interface MarchReviewProps {
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
   readonly controlOverOffers?: boolean;
+  readonly envyAndPity?: EnvyAndPityVariant;
   readonly higherLevelStart?: {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
@@ -64,6 +74,7 @@ export function MarchReview({
   ambushVariant = false,
   pursuitVariant = false,
   controlOverOffers = false,
+  envyAndPity = ENVY_AND_PITY_NONE,
   higherLevelStart,
   cityLevel,
   isLaunchable,
@@ -138,6 +149,14 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_LABEL_CONTROL_OVER_OFFERS}</dd>
+            </div>
+          )}
+          {envyAndPity !== ENVY_AND_PITY_NONE && (
+            <div>
+              <dt>Variant</dt>
+              <dd>
+                {VARIANT_LABEL_ENVY_AND_PITY} ({ENVY_AND_PITY_DISPLAY_NAMES[envyAndPity]})
+              </dd>
             </div>
           )}
           {higherLevelStart && (
