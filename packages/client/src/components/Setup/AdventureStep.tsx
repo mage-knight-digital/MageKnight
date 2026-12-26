@@ -56,6 +56,8 @@ import {
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_INTERACTIVE_COMBAT_DESCRIPTION,
+  VARIANT_INTERACTIVE_COMBAT_LABEL,
   VARIANT_PURSUIT_DESCRIPTION,
   VARIANT_PURSUIT_LABEL,
   VARIANT_VOLKARE_CAMP_LABEL,
@@ -114,6 +116,8 @@ interface AdventureStepProps {
   readonly onToggleAmbushVariant?: () => void;
   readonly pursuitVariant?: boolean;
   readonly onTogglePursuitVariant?: () => void;
+  readonly interactiveCombatEnabled?: boolean;
+  readonly onToggleInteractiveCombat?: () => void;
   readonly rampageVariant?: RampageVariant;
   readonly onRampageVariantChange?: (variant: RampageVariant) => void;
   readonly volkareCampTile?: VolkareCampVariantMode;
@@ -178,6 +182,8 @@ export function AdventureStep({
   onToggleAmbushVariant,
   pursuitVariant,
   onTogglePursuitVariant,
+  interactiveCombatEnabled,
+  onToggleInteractiveCombat,
   rampageVariant,
   onRampageVariantChange,
   volkareCampTile,
@@ -454,6 +460,7 @@ export function AdventureStep({
           (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
           (ambushVariant !== undefined && onToggleAmbushVariant) ||
           (pursuitVariant !== undefined && onTogglePursuitVariant) ||
+          (interactiveCombatEnabled !== undefined && onToggleInteractiveCombat) ||
           (volkareCampTile !== undefined && onVolkareCampTileChange) ||
           (controlOverOffers !== undefined && onToggleControlOverOffers) ||
           (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart)) && (
@@ -498,6 +505,17 @@ export function AdventureStep({
                 title={VARIANT_PURSUIT_DESCRIPTION}
               >
                 {VARIANT_PURSUIT_LABEL}
+              </button>
+            )}
+            {interactiveCombatEnabled !== undefined && onToggleInteractiveCombat && (
+              <button
+                type="button"
+                className={`setup-toggle ${interactiveCombatEnabled ? "is-on" : ""}`}
+                onClick={onToggleInteractiveCombat}
+                aria-pressed={interactiveCombatEnabled}
+                title={VARIANT_INTERACTIVE_COMBAT_DESCRIPTION}
+              >
+                {VARIANT_INTERACTIVE_COMBAT_LABEL}
               </button>
             )}
             {volkareCampTile !== undefined && onVolkareCampTileChange && (

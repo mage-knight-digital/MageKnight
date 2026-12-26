@@ -270,12 +270,22 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         .filter(|e| e.is_required_for_conquest && e.is_defeated && !e.is_summoned() && !e.is_volkare())
         .filter_map(|enemy| {
             let def = crate::combat_resolution::enemy_definition(enemy)?;
-            Some(crate::combat::combat_enemy_defeat_fame(
+            let mut fame = crate::combat::combat_enemy_defeat_fame(
                 enemy,
                 def,
                 scenario_config,
                 combat.fame_multiplier,
-            ))
+            );
+            if let Some(ic) = combat.interactive_combat.as_ref() {
+                if enemy.instance_id == ic.target_enemy_instance_id
+                    && ic.reveal_status == InteractiveCombatRevealStatus::Revealed
+                    && ic.grants_fame_bonus()
+                    && ic.bonus_fame_settled
+                {
+                    fame += 1;
+                }
+            }
+            Some(fame)
         })
         .sum();
 
@@ -1012,6 +1022,26 @@ pub(super) fn end_combat(
     state: &mut GameState,
     player_idx: usize,
 ) -> Option<crate::end_turn::EndTurnResult> {
+    // Reveal any still-hidden Interactive Combat die and settle deferred `+1` Fame BEFORE
+    // capturing `fame_before_end_combat` so `completed_combat.total_fame` never double-counts it.
+    let reveal_event = state.combat.as_deref_mut().and_then(|combat| {
+        let phase = combat.phase;
+        let ic = combat.interactive_combat.as_mut()?;
+        if ic.reveal_status == InteractiveCombatRevealStatus::Revealed {
+            return None;
+        }
+        ic.reveal_status = InteractiveCombatRevealStatus::Revealed;
+        Some(mk_types::events::GameEvent::InteractiveCombatDieRevealed {
+            fighting_player_id: state.players[player_idx].id.clone(),
+            phase,
+            revealed_color: ic.selected_color,
+        })
+    });
+    if let Some(event) = reveal_event {
+        state.event_buffer.push(event);
+    }
+    crate::combat::settle_interactive_combat_bonus_fame(state, player_idx);
+
     let fame_before_end_combat = state.players[player_idx].fame;
     let summary = state
         .combat

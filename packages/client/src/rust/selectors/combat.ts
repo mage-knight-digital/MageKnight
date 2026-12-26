@@ -233,3 +233,23 @@ export function extractThugsDamagePayment(actions: LegalAction[]): ThugsDamagePa
   }
   return result;
 }
+
+export interface InteractiveCombatColorOption {
+  color: "red" | "blue" | "green" | "white" | "gold" | "black";
+  action: LegalAction;
+}
+
+export function extractInteractiveCombatColorActions(
+  actions: LegalAction[],
+): InteractiveCombatColorOption[] {
+  const result: InteractiveCombatColorOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && "SelectInteractiveCombatColor" in action) {
+      result.push({
+        color: action.SelectInteractiveCombatColor.color,
+        action,
+      });
+    }
+  }
+  return result;
+}

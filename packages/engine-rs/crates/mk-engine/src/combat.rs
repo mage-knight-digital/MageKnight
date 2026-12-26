@@ -436,6 +436,23 @@ pub fn execute_enter_combat_entries(
         options.assault_origin.is_some(),
     );
 
+    let interactive_combat = (entries.len() == 1
+        && !matches!(
+            options.combat_context,
+            CombatContext::CooperativeAssault
+                | CombatContext::Volkare
+                | CombatContext::GhostlyAttack
+        ))
+        .then(|| resolve_interactive_combat_overseer(state, &state.players[player_idx].id))
+        .flatten()
+        .map(|overseer_id| InteractiveCombatState {
+            overseer_id,
+            target_enemy_instance_id: enemies[0].instance_id.clone(),
+            selected_color: None,
+            reveal_status: InteractiveCombatRevealStatus::AwaitingSelection,
+            bonus_fame_settled: false,
+        });
+
     let combat = CombatState {
         phase: CombatPhase::RangedSiege,
         enemies,
@@ -455,12 +472,78 @@ pub fn execute_enter_combat_entries(
         cooperative_participants: options.cooperative_participants,
         active_cooperative_participant_idx: options.active_cooperative_participant_idx,
         city_color: options.city_color,
+        interactive_combat,
         ..CombatState::default()
     };
 
     install_combat_state(state, player_idx, combat);
 
     Ok(())
+}
+
+/// Resolve the overseeing player for the Interactive Combat variant (`#488`):
+/// the closest distinct human player preceding `fighting_player_id` in cyclic `state.turn_order`.
+/// Non-player actors (Dummy player, General Volkare) are skipped.
+pub fn resolve_interactive_combat_overseer(
+    state: &GameState,
+    fighting_player_id: &PlayerId,
+) -> Option<PlayerId> {
+    if !state.scenario_config.interactive_combat_enabled || state.players.len() < 2 {
+        return None;
+    }
+    let len = state.turn_order.len();
+    let pos = state
+        .turn_order
+        .iter()
+        .position(|id| id == fighting_player_id)?;
+    for step in 1..len {
+        let candidate = &state.turn_order[(pos + len - step) % len];
+        if candidate != fighting_player_id && state.players.iter().any(|p| p.id == *candidate) {
+            return Some(candidate.clone());
+        }
+    }
+    None
+}
+
+/// Settle deferred `+1` Interactive Combat bonus Fame if the target enemy is already defeated,
+/// the die grants bonus Fame (`White | Red | Blue`), and the bonus has not yet been settled.
+pub(crate) fn settle_interactive_combat_bonus_fame(state: &mut GameState, player_idx: usize) {
+    let is_garrison = {
+        let Some(combat) = state.combat.as_deref() else {
+            return;
+        };
+        let Some(ic) = combat.interactive_combat.as_ref() else {
+            return;
+        };
+        if !ic.grants_fame_bonus() || ic.bonus_fame_settled {
+            return;
+        }
+        let Some(target) = combat
+            .enemies
+            .iter()
+            .find(|e| e.instance_id == ic.target_enemy_instance_id)
+        else {
+            return;
+        };
+        if !target.is_defeated || target.is_summoned() || target.is_volkare() {
+            return;
+        }
+        target.is_required_for_conquest
+    };
+
+    let cap = crate::fame::fame_cap_for_seals(&state.magical_seals);
+    let actual = crate::fame::award_fame_to_player(&mut state.players[player_idx], 1, cap);
+    if let Some(combat) = state.combat.as_deref_mut() {
+        if let Some(ic) = combat.interactive_combat.as_mut() {
+            ic.bonus_fame_settled = true;
+        }
+        if actual > 0 {
+            combat.fame_gained += actual;
+            if is_garrison {
+                state.combat_garrison_fame_gained += actual;
+            }
+        }
+    }
 }
 
 /// Enter combat with the given enemy tokens.
@@ -806,12 +889,22 @@ pub(crate) fn settle_defeated_enemies(
                 defeated_token_ids.push(token_id.clone());
             }
             if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
-                let enemy_fame = combat_enemy_defeat_fame(
+                let mut enemy_fame = combat_enemy_defeat_fame(
                     enemy,
                     def,
                     scenario_config,
                     combat.fame_multiplier,
                 );
+                if let Some(ic) = combat.interactive_combat.as_mut() {
+                    if enemy.instance_id == ic.target_enemy_instance_id
+                        && ic.reveal_status == InteractiveCombatRevealStatus::Revealed
+                        && ic.grants_fame_bonus()
+                        && !ic.bonus_fame_settled
+                    {
+                        enemy_fame += 1;
+                        ic.bonus_fame_settled = true;
+                    }
+                }
                 base_fame += enemy_fame;
                 if enemy.is_required_for_conquest && !enemy.is_volkare() {
                     garrison_base_fame += enemy_fame;

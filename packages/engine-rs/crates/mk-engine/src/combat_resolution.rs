@@ -969,7 +969,11 @@ pub(crate) fn effective_enemy_armor_for_phase(
     } else {
         get_enemy_armor_for_phase(def, phase, is_blocked)
     };
-    let base = armor + vampiric + defend + city_armor_bonus(city_color);
+    let base = armor
+        + vampiric
+        + defend
+        + city_armor_bonus(city_color)
+        + interactive_combat_armor_bonus(combat, enemy, phase);
     if has_ability(def, EnemyAbilityType::ArcaneImmunity) {
         return base;
     }
@@ -982,6 +986,42 @@ pub(crate) fn effective_enemy_armor_for_phase(
         base
     } else {
         (base as i32 + change).max(minimum as i32) as u32
+    }
+}
+
+/// Interactive Combat (`#488`): White gives `+1` Armor in RangedSiege; Blue gives `+1` Armor in Attack.
+pub(crate) fn interactive_combat_armor_bonus(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    phase: CombatPhase,
+) -> u32 {
+    let Some(ic) = combat.interactive_combat.as_ref() else {
+        return 0;
+    };
+    if ic.target_enemy_instance_id != enemy.instance_id {
+        return 0;
+    }
+    match (ic.selected_color, phase) {
+        (Some(ManaColor::White), CombatPhase::RangedSiege)
+        | (Some(ManaColor::Blue), CombatPhase::Attack) => 1,
+        _ => 0,
+    }
+}
+
+/// Interactive Combat (`#488`): Red gives `+1` Attack to each of the target enemy's attacks.
+pub(crate) fn interactive_combat_attack_bonus(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+) -> u32 {
+    let Some(ic) = combat.interactive_combat.as_ref() else {
+        return 0;
+    };
+    if ic.target_enemy_instance_id == enemy.instance_id
+        && ic.selected_color == Some(ManaColor::Red)
+    {
+        1
+    } else {
+        0
     }
 }
 
@@ -2237,8 +2277,9 @@ pub(crate) fn effective_enemy_attack(
         };
     }
     let city_color = effective_city_color_for_enemy(combat, enemy);
-    let (base_damage, printed_element, _) =
+    let (printed_damage, printed_element, _) =
         get_enemy_attack_info_with_city(def, attack_index, city_color);
+    let base_damage = printed_damage + interactive_combat_attack_bonus(combat, enemy);
     let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, Some(player_id));
     let element = if has_ability(def, EnemyAbilityType::ArcaneImmunity) {
         printed_element

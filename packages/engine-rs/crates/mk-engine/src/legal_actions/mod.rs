@@ -146,6 +146,21 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
+    // Interactive Combat (`#488`): overseer must secretly select a spare mana die color
+    // before the fighting player can take any action (including Undo).
+    if let Some(overseer_id) = interactive_combat_overseer_player_id(state) {
+        if state.players[player_idx].id == *overseer_id {
+            for &color in &ALL_MANA_COLORS {
+                actions.push(LegalAction::SelectInteractiveCombatColor { color });
+            }
+        }
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions,
+        };
+    }
+
     // Active PvP combat gates normal turn and out-of-turn actions.
     if let Some(ref pvp) = state.pvp_combat {
         match pvp.phase {
@@ -574,9 +589,20 @@ pub fn active_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
     turn_owner_player_id(state)
 }
 
+/// Return the Interactive Combat overseer waiting to pick a spare mana die color (`#488`).
+fn interactive_combat_overseer_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
+    if state.round_phase != RoundPhase::PlayerTurns {
+        return None;
+    }
+    let ic = state.combat.as_deref()?.interactive_combat.as_ref()?;
+    (ic.reveal_status == InteractiveCombatRevealStatus::AwaitingSelection)
+        .then_some(&ic.overseer_id)
+}
+
 /// Return the player ID that must interact next in single-screen/hotseat routing:
-/// prioritizes any out-of-turn immediate blocking pending choice, then the first
-/// unanswered cooperative-assault invitee, then [`active_player_id`].
+/// prioritizes any out-of-turn immediate blocking pending choice, then unanswered
+/// cooperative-assault/Volkare-coop invitees, then the Interactive Combat overseer,
+/// then [`active_player_id`].
 pub fn interactive_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
     if let Some(pending_idx) = immediate_blocking_pending_player_idx(state) {
         return state.players.get(pending_idx).map(|player| &player.id);
@@ -587,6 +613,9 @@ pub fn interactive_player_id(state: &GameState) -> Option<&mk_types::ids::Player
     }
     if let Some(responder_idx) = crate::volkare_coop::next_volkare_coop_responder_idx(state) {
         return state.players.get(responder_idx).map(|player| &player.id);
+    }
+    if let Some(overseer_id) = interactive_combat_overseer_player_id(state) {
+        return Some(overseer_id);
     }
     active_player_id(state)
 }
@@ -609,6 +638,7 @@ pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx
                     VolkareCoopPhase::Proposing | VolkareCoopPhase::AwaitingResponses
                 )
             })
+        || interactive_combat_overseer_player_id(state).is_some()
         || state
             .combat
             .as_ref()

@@ -283,6 +283,8 @@ export interface GameConfig {
   readonly ambushVariant?: boolean;
   /** Optional Shades of Tezla Pursuit Variant (rampaging enemies on newly revealed tiles pursue the revealing player). */
   readonly pursuitVariant?: boolean;
+  /** Optional Interactive Combat multiplayer variant (#488). */
+  readonly interactiveCombatEnabled?: boolean;
   /** Optional Lost Legion variant: replace a city tile with Volkare's Camp. */
   readonly volkareCampTile?:
     | "excluded"

@@ -1363,6 +1363,8 @@ In this variant, another player not only oversees your combat, but they can also
 
 Note: This variant is recommended especially for two player games. When using it, it pays to watch the other player's gaming style. Sometimes, you can prevent the opponent from shooting the enemy by setting it to white, sometimes you can cause serious problems by increasing a nasty special attack, and sometimes you can even cause the enemy to survive because of the +1 Armor it gets (especially when resistant). On the other hand, sometimes the player would just use a big enough Attack or Block anyway and increasing it by 1 would not change the outcome. Thus, you would just give them more Fame.
 
+> **Digital Implementation Note (`#488`):** Implemented as an opt-in multiplayer variant (`interactive_combat_enabled`, defaulting to `false`) for single-enemy non-cooperative, non-PvP, non-Volkare fights. The overseer is the closest distinct human player preceding the fighter in cyclic `turn_order`. Hidden die colors are redacted per viewer, `+1` Fame (`White`/`Red`/`Blue`) is deferred until reveal so premature Fame deltas cannot leak the color, and undo checkpoints fire on overseer selection and on every revealing phase boundary.
+
 ### More Deckbuilding
 
 If you feel you would like to have more chance to tune your deck during the game, you may use one of the following variants. We do not recommend them for your first few games. Also, when using these rules, your Hero's strength rises faster, so you might want to adjust the game difficulty by increasing the city levels.

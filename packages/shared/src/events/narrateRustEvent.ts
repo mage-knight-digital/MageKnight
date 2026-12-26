@@ -457,6 +457,47 @@ export function narrateRustEvent(
       );
     }
 
+    case "interactiveCombatDieSelected": {
+      const overseerId = field(event, "overseer_id", "overseerId") as string | undefined;
+      const fightingPlayerId = field(event, "fighting_player_id", "fightingPlayerId") as
+        | string
+        | undefined;
+      const overseer = overseerId ? heroName(players, overseerId) : "The overseer";
+      const fighter = fightingPlayerId ? heroName(players, fightingPlayerId) : "a hero";
+      return msg(
+        `${overseer} secretly chose the Interactive Combat mana die for ${fighter}`,
+        EVENT_CATEGORY.COMBAT,
+        overseerId,
+      );
+    }
+
+    case "interactiveCombatDieRevealed": {
+      const fightingPlayerId = field(event, "fighting_player_id", "fightingPlayerId") as
+        | string
+        | undefined;
+      const phase = event["phase"] as string | undefined;
+      const revealedColor = field(event, "revealed_color", "revealedColor") as string | undefined;
+      const fighter = fightingPlayerId ? heroName(players, fightingPlayerId) : "The hero";
+      if (revealedColor) {
+        return msg(
+          `Interactive Combat die revealed for ${fighter}: ${formatEntityName(revealedColor)}`,
+          EVENT_CATEGORY.COMBAT,
+          fightingPlayerId,
+        );
+      }
+      const eliminationText =
+        phase === COMBAT_PHASE_RANGED_SIEGE
+          ? "It is not White"
+          : phase === COMBAT_PHASE_BLOCK
+            ? "It is not Red"
+            : "Still hidden";
+      return msg(
+        `Interactive Combat (${fighter}): ${eliminationText}`,
+        EVENT_CATEGORY.COMBAT,
+        fightingPlayerId,
+      );
+    }
+
     case "gameEnded": {
       const reason = event["reason"] as string | undefined;
       const winningPlayerId = field(event, "winning_player_id", "winningPlayerId") as

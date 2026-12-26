@@ -128,6 +128,7 @@ async fn create_game_handler(
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
             pursuit_variant: req.pursuit_variant.unwrap_or(false),
             rampage_variant: req.rampage_variant.unwrap_or_default(),
+            interactive_combat_enabled: req.interactive_combat_enabled.unwrap_or(false),
             volkare_camp_tile: req.volkare_camp_tile,
             randomize_teams: req.randomize_teams.unwrap_or(false),
         })
@@ -931,6 +932,7 @@ async fn handle_ws_text_frame(
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            interactive_combat_enabled,
             volkare_camp_tile,
             control_over_offers,
             city_level,
@@ -983,6 +985,7 @@ async fn handle_ws_text_frame(
                     random_tile_orientation,
                     pursuit_variant,
                     rampage_variant,
+                    interactive_combat_enabled,
                     volkare_camp_tile,
                     control_over_offers,
                     city_level,
@@ -1050,6 +1053,7 @@ async fn handle_ws_text_frame(
                     random_tile_orientation: None,
                     pursuit_variant: None,
                     rampage_variant: None,
+                    interactive_combat_enabled: None,
                     volkare_camp_tile: None,
                     control_over_offers: None,
                     city_level: None,
@@ -1120,6 +1124,7 @@ async fn handle_ws_text_frame(
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            interactive_combat_enabled,
             volkare_camp_tile,
             city_level,
             starting_level,
@@ -1148,6 +1153,7 @@ async fn handle_ws_text_frame(
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
                     pursuit_variant: pursuit_variant.unwrap_or(false),
                     rampage_variant: rampage_variant.unwrap_or_default(),
+                    interactive_combat_enabled: interactive_combat_enabled.unwrap_or(false),
                     volkare_camp_tile,
                     randomize_teams: randomize_teams.unwrap_or(false),
                 })
@@ -2073,6 +2079,7 @@ mod tests {
                 random_tile_orientation,
                 pursuit_variant,
                 rampage_variant,
+                interactive_combat_enabled,
                 volkare_camp_tile,
                 city_level,
                 starting_level,
@@ -2093,6 +2100,7 @@ mod tests {
                 assert!(random_tile_orientation.is_none());
                 assert!(pursuit_variant.is_none());
                 assert!(rampage_variant.is_none());
+                assert!(interactive_combat_enabled.is_none());
                 assert!(volkare_camp_tile.is_none());
                 assert!(city_level.is_none());
                 assert!(starting_level.is_none());
@@ -2158,6 +2166,7 @@ mod tests {
             random_tile_orientation: false,
             pursuit_variant: false,
             rampage_variant: mk_types::enums::RampageVariant::None,
+            interactive_combat_enabled: false,
             volkare_camp_tile: None,
             city_level: None,
             starting_level: None,

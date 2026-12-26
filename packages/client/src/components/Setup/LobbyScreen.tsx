@@ -22,6 +22,7 @@ import {
   formatMagicalSealsLabel,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_INTERACTIVE_COMBAT_LABEL,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
@@ -163,6 +164,7 @@ export function LobbyScreen({
             {lobby.randomTileOrientation ? ` · ${VARIANT_LABEL_RANDOM_TILE_ORIENTATION}` : ""}
             {lobby.ambushVariant ? ` · ${VARIANT_LABEL_AMBUSH_FULL}` : ""}
             {lobby.pursuitVariant ? ` · ${VARIANT_PURSUIT_LABEL}` : ""}
+            {lobby.interactiveCombatEnabled ? ` · ${VARIANT_INTERACTIVE_COMBAT_LABEL}` : ""}
             {lobby.rampageVariant && lobby.rampageVariant !== RAMPAGE_VARIANT_NONE
               ? ` · ${RAMPAGE_VARIANT_DISPLAY_NAMES[lobby.rampageVariant]}`
               : ""}

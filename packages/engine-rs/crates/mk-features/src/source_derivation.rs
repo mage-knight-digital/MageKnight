@@ -149,6 +149,9 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
                 crate::vocab::SOURCE_PITY_WOUND_SKIP
             }
         }
+        LegalAction::SelectInteractiveCombatColor { .. } => {
+            crate::vocab::SOURCE_COMBAT_INTERACTIVE_SELECT_COLOR
+        }
 
         // === Units ===
         LegalAction::RecruitUnit { .. } => "normal.units.recruit",
@@ -527,6 +530,9 @@ mod tests {
             },
             LegalAction::ResolvePityWound { remove_wound: true },
             LegalAction::ResolvePityWound { remove_wound: false },
+            LegalAction::SelectInteractiveCombatColor {
+                color: mk_types::enums::ManaColor::White,
+            },
             LegalAction::RecruitUnit {
                 unit_id: unit_id.clone(),
                 offer_index: 0,

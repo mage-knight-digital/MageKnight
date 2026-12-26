@@ -445,6 +445,9 @@ fn dispatch_action(
         LegalAction::ResolvePityWound { remove_wound } => {
             turn_flow::apply_resolve_pity_wound(state, player_idx, *remove_wound)
         }
+        LegalAction::SelectInteractiveCombatColor { color } => {
+            combat_actions::apply_select_interactive_combat_color(state, player_idx, *color)
+        }
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)
@@ -891,7 +894,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::StealPvpArtifact { .. }
         | LegalAction::ForcePvpRetreat { .. }
         | LegalAction::RemoveMagicalSeal { .. }
-        | LegalAction::ResolvePityWound { .. } => false,
+        | LegalAction::ResolvePityWound { .. }
+        | LegalAction::SelectInteractiveCombatColor { .. } => false,
         LegalAction::InitiatePvp { .. } => true,
     }
 }

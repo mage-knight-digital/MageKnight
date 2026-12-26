@@ -151,6 +151,7 @@ fn make_combat_state(
         defeat_order: Vec::new(),
         faction_leader_attacked_in_phase: Default::default(),
         exhausted_leader_ids: Default::default(),
+        interactive_combat: None,
     })
 }
 

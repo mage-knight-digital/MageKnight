@@ -40,7 +40,12 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v22: Lost Legion Magical Seals `RemoveMagicalSeal` action and sources (`#503`)
 /// - v23: Lost Legion Ghostly Attacks `ResolveGhostlyAttack` action, mode, and sources (`#505`)
 /// - v24: Lost Legion Envy & Pity `ResolvePityWound` action, mode, and sources (`#504`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 24;
+/// - v25: Interactive Combat variant `SelectInteractiveCombatColor` action, mode, and source (`#488`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 25;
+
+pub(crate) const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR: &str = "SELECT_INTERACTIVE_COMBAT_COLOR";
+pub(crate) const MODE_INTERACTIVE_COMBAT_SELECTION: &str = "interactive_combat_selection";
+pub(crate) const SOURCE_COMBAT_INTERACTIVE_SELECT_COLOR: &str = "combat.interactive.select_color";
 
 pub(crate) const ACTION_RESOLVE_GHOSTLY_ATTACK: &str = "RESOLVE_GHOSTLY_ATTACK";
 pub(crate) const MODE_PENDING_GHOSTLY_ATTACK: &str = "pending_ghostly_attack";
@@ -395,6 +400,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RETURN_INTERACTIVE_SKILL",
     ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
     ACTION_SELECT_SECRET_SITE_HEX,
+    ACTION_SELECT_INTERACTIVE_COMBAT_COLOR,
     ACTION_UNDERGROUND_TRAVEL,
     "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
     "SPEND_MOVE_ON_CUMBERSOME",
@@ -407,7 +413,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
 ]);
 
 define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
-    "combat", "normal_turn",
+    "combat", MODE_INTERACTIVE_COMBAT_SELECTION, "normal_turn",
     "pending_artifact_selection",
     "pending_banner_protection",
     "pending_book_of_wisdom", "pending_choice",
@@ -447,6 +453,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "combat.end_phase",
     "combat.faction_tokens.activate",
     "combat.heroes_assault_payment",
+    SOURCE_COMBAT_INTERACTIVE_SELECT_COLOR,
     "combat.play_card.basic", "combat.play_card.powered",
     "combat.play_card.sideways.move", "combat.play_card.sideways.influence",
     "combat.play_card.sideways.attack", "combat.play_card.sideways.block",
@@ -588,15 +595,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v24() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 24);
+    fn golden_vocab_fingerprints_match_v25() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 25);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 104, 0xbec2_c044_4efc_fac8),
-            (MODE_VOCAB_NAME, 36, 0x30d1_dc6d_01ea_764e),
-            (SOURCE_VOCAB_NAME, 176, 0x4fe6_27a6_4f2e_2181),
+            (ACTION_TYPE_VOCAB_NAME, 105, 0x7998_529a_1543_b944),
+            (MODE_VOCAB_NAME, 37, 0x3fb7_ef32_c968_fbcc),
+            (SOURCE_VOCAB_NAME, 177, 0x33af_0b76_d70d_0dd9),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -715,7 +722,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 24);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 25);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

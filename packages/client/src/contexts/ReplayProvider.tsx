@@ -275,6 +275,15 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
   turnEnded: [["player_id", "playerId"]],
   darknessCheck: [["die_1", "die1"], ["die_2", "die2"]],
   magicalSealRemoved: [["player_id", "playerId"], ["mana_color", "manaColor"]],
+  interactiveCombatDieSelected: [
+    ["overseer_id", "overseerId"],
+    ["fighting_player_id", "fightingPlayerId"],
+  ],
+  interactiveCombatDieRevealed: [
+    ["fighting_player_id", "fightingPlayerId"],
+    ["phase"],
+    ["revealed_color", "revealedColor"],
+  ],
   gameEnded: [["reason"]],
   tacticSelected: [["player_id", "playerId"], ["tactic_id", "tacticId"]],
   cardPlayed: [

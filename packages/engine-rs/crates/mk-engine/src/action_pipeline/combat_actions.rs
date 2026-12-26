@@ -949,6 +949,13 @@ pub(super) fn apply_end_combat_phase(
                 undo_stack.set_checkpoint();
             }
 
+            if let Some(event) =
+                advance_interactive_combat_reveal(state, player_idx, CombatPhase::Block)
+            {
+                undo_stack.set_checkpoint();
+                phase_events.push(event);
+            }
+
             phase_events.push(GameEvent::CombatPhaseChanged {
                 phase: CombatPhase::Block,
                 summary: None,
@@ -1208,6 +1215,13 @@ pub(super) fn apply_end_combat_phase(
             // Dueling: grant Attack 1 Physical at Block→Attack transition
             skills_complex::apply_dueling_attack_bonus(state, player_idx);
 
+            if let Some(event) =
+                advance_interactive_combat_reveal(state, player_idx, CombatPhase::Attack)
+            {
+                undo_stack.set_checkpoint();
+                phase_events.push(event);
+            }
+
             phase_events.push(GameEvent::CombatPhaseChanged {
                 phase: CombatPhase::Attack,
                 summary: None,
@@ -1236,6 +1250,107 @@ fn finish_combat_phase(state: &mut GameState, player_idx: usize) -> Result<Apply
         needs_reenumeration: true,
         game_ended: false,
         events: Vec::new(),
+    })
+}
+
+/// Interactive Combat (`#488`): overseer secretly chooses one of the 6 spare mana die colors.
+pub(super) fn apply_select_interactive_combat_color(
+    state: &mut GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> Result<ApplyResult, ApplyError> {
+    if !ALL_MANA_COLORS.contains(&color) {
+        return Err(ApplyError::InternalError(format!(
+            "SelectInteractiveCombatColor: invalid mana color {color:?}"
+        )));
+    }
+    let actor_id = state.players[player_idx].id.clone();
+    let fighting_player_id = crate::legal_actions::turn_owner_player_id(state)
+        .cloned()
+        .ok_or_else(|| {
+            ApplyError::InternalError(
+                "SelectInteractiveCombatColor: no fighting player".into(),
+            )
+        })?;
+    let combat = combat_mut(state, "SelectInteractiveCombatColor")?;
+    let ic = combat.interactive_combat.as_mut().ok_or_else(|| {
+        ApplyError::InternalError(
+            "SelectInteractiveCombatColor: no interactive combat state".into(),
+        )
+    })?;
+    if ic.reveal_status != InteractiveCombatRevealStatus::AwaitingSelection {
+        return Err(ApplyError::InternalError(
+            "SelectInteractiveCombatColor: die already selected".into(),
+        ));
+    }
+    if actor_id != ic.overseer_id {
+        return Err(ApplyError::InternalError(
+            "SelectInteractiveCombatColor: caller is not the overseer".into(),
+        ));
+    }
+    ic.selected_color = Some(color);
+    let revealed_color = if color == ManaColor::White {
+        ic.reveal_status = InteractiveCombatRevealStatus::Revealed;
+        Some(color)
+    } else {
+        ic.reveal_status = InteractiveCombatRevealStatus::RuledOutWhite;
+        None
+    };
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: vec![
+            GameEvent::InteractiveCombatDieSelected {
+                overseer_id: actor_id,
+                fighting_player_id: fighting_player_id.clone(),
+            },
+            GameEvent::InteractiveCombatDieRevealed {
+                fighting_player_id,
+                phase: CombatPhase::RangedSiege,
+                revealed_color,
+            },
+        ],
+    })
+}
+
+/// Interactive Combat (`#488`): advance the hidden die reveal state at `Block` or `Attack` start.
+///
+/// When `reveal_status` flips to `Revealed`, also settles any deferred `+1` Fame for an already
+/// defeated target enemy. Callers must call `undo_stack.set_checkpoint()` whenever this returns
+/// `Some(event)`.
+pub(super) fn advance_interactive_combat_reveal(
+    state: &mut GameState,
+    player_idx: usize,
+    new_phase: CombatPhase,
+) -> Option<GameEvent> {
+    let fighting_player_id = state.players[player_idx].id.clone();
+    let (revealed_color, became_revealed) = {
+        let ic = state.combat.as_deref_mut()?.interactive_combat.as_mut()?;
+        match new_phase {
+            CombatPhase::Block if ic.reveal_status == InteractiveCombatRevealStatus::RuledOutWhite => {
+                if ic.selected_color == Some(ManaColor::Red) {
+                    ic.reveal_status = InteractiveCombatRevealStatus::Revealed;
+                    (Some(ManaColor::Red), true)
+                } else {
+                    ic.reveal_status = InteractiveCombatRevealStatus::RuledOutRed;
+                    (None, false)
+                }
+            }
+            CombatPhase::Attack if ic.reveal_status != InteractiveCombatRevealStatus::Revealed => {
+                ic.reveal_status = InteractiveCombatRevealStatus::Revealed;
+                (ic.selected_color, true)
+            }
+            _ => return None,
+        }
+    };
+    if became_revealed {
+        crate::combat::settle_interactive_combat_bonus_fame(state, player_idx);
+    }
+    Some(GameEvent::InteractiveCombatDieRevealed {
+        fighting_player_id,
+        phase: new_phase,
+        revealed_color,
     })
 }
 
