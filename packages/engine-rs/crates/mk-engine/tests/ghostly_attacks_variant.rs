@@ -825,3 +825,316 @@ fn ghostly_suppresses_chalice_wound_discard_and_banner_glory_tracking() {
     );
 }
 
+#[test]
+fn ghostly_round_start_and_extra_turn_preserve_glade_mana() {
+    use mk_data::tactics::TACTIC_PLANNING;
+    use mk_types::enums::{SiteType, Terrain, TileId, TimeOfDay};
+    use mk_types::hex::HexCoord;
+    use mk_types::modifier::RuleOverride;
+    use mk_types::state::{HexState, Site};
+
+    const GLADE_COORD: HexCoord = HexCoord::new(0, 0);
+
+    let place_glade = |state: &mut GameState| {
+        state.time_of_day = TimeOfDay::Day;
+        state.players[0].position = Some(GLADE_COORD);
+        state.map.hexes.insert(
+            GLADE_COORD.key(),
+            HexState {
+                coord: GLADE_COORD,
+                terrain: Terrain::Forest,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type: SiteType::MagicalGlade,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    is_secret: false,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                    city_color: None,
+                }),
+                rampaging_enemies: Default::default(),
+                enemies: Default::default(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    };
+
+    let queue_brown = |state: &mut GameState| {
+        let tok = state
+            .ghostly_attacks
+            .as_mut()
+            .unwrap()
+            .brown_token
+            .take()
+            .unwrap();
+        state
+            .ghostly_attacks
+            .as_mut()
+            .unwrap()
+            .queued_attacks
+            .insert(0, vec![tok]);
+    };
+
+    let finish_limited_combat = |state: &mut GameState, undo: &mut UndoStack| {
+        apply_action(
+            state,
+            undo,
+            0,
+            LegalAction::ResolveGhostlyAttack {
+                decision: GhostlyAttackDecision::LimitedCombat,
+            },
+        );
+        // Must NOT have received glade mana during pre-turn LimitedCombat.
+        assert!(
+            state.players[0].pure_mana.is_empty(),
+            "glade mana must not be granted before pre-turn LimitedCombat"
+        );
+        apply_action(state, undo, 0, LegalAction::EndCombatPhase); // RangedSiege -> Block
+        apply_action(state, undo, 0, LegalAction::EndCombatPhase); // Block -> AssignDamage
+        apply_action(state, undo, 0, LegalAction::EndCombatPhase); // AssignDamage -> end combat
+    };
+
+    // 1. Round-start (TacticsSelection -> PlayerTurns) + LimitedCombat.
+    let mut state = setup_2p_ghostly(61);
+    place_glade(&mut state);
+    queue_brown(&mut state);
+    state.round_phase = RoundPhase::TacticsSelection;
+    state.available_tactics = vec![
+        TacticId::from(TACTIC_EARLY_BIRD),
+        TacticId::from(TACTIC_PLANNING),
+    ];
+    state.players[0].selected_tactic = None;
+    state.players[1].selected_tactic = None;
+    state.tactics_selection_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_tactic_selector = Some(state.players[0].id.clone());
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
+        },
+    );
+    apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_PLANNING),
+        },
+    );
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "round-start glade mana must be deferred until after GhostlyAttack prompt"
+    );
+    finish_limited_combat(&mut state, &mut undo);
+    assert_eq!(
+        state.players[0].pure_mana.len(),
+        1,
+        "round-start glade mana must be granted for regular turn after LimitedCombat"
+    );
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Gold);
+
+    // 2. Round-start + FullTurn.
+    let mut state = setup_2p_ghostly(62);
+    place_glade(&mut state);
+    queue_brown(&mut state);
+    state.round_phase = RoundPhase::TacticsSelection;
+    state.available_tactics = vec![
+        TacticId::from(TACTIC_EARLY_BIRD),
+        TacticId::from(TACTIC_PLANNING),
+    ];
+    state.players[0].selected_tactic = None;
+    state.players[1].selected_tactic = None;
+    state.tactics_selection_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_tactic_selector = Some(state.players[0].id.clone());
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
+        },
+    );
+    apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_PLANNING),
+        },
+    );
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::ResolveGhostlyAttack {
+            decision: GhostlyAttackDecision::FullTurn,
+        },
+    );
+    assert_eq!(
+        state.players[0].pure_mana.len(),
+        1,
+        "round-start glade mana must be granted when entering FullTurn GhostlyAttack"
+    );
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Gold);
+
+    // 3. The Right Moment extra turn + LimitedCombat.
+    let mut state = setup_2p_ghostly(63);
+    enter_player_turns(&mut state);
+    place_glade(&mut state);
+    queue_brown(&mut state);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 4];
+    state.players[0].tactic_state.extra_turn_pending = true;
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let mut undo = UndoStack::new();
+    apply_action(&mut state, &mut undo, 0, LegalAction::EndTurn);
+    assert!(state.players[0].pure_mana.is_empty());
+    finish_limited_combat(&mut state, &mut undo);
+    assert_eq!(
+        state.players[0].pure_mana.len(),
+        1,
+        "The Right Moment glade mana must survive LimitedCombat"
+    );
+
+    // 4. Time Bending extra turn + LimitedCombat.
+    let mut state = setup_2p_ghostly(64);
+    enter_player_turns(&mut state);
+    place_glade(&mut state);
+    queue_brown(&mut state);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 4];
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let p0_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("test_time_bending"),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_DUELING),
+            player_id: p0_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::TimeBendingActive,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p0_id,
+    });
+    let mut undo = UndoStack::new();
+    apply_action(&mut state, &mut undo, 0, LegalAction::EndTurn);
+    assert!(state.players[0].pure_mana.is_empty());
+    finish_limited_combat(&mut state, &mut undo);
+    assert_eq!(
+        state.players[0].pure_mana.len(),
+        1,
+        "Time Bending glade mana must survive LimitedCombat"
+    );
+}
+
+#[test]
+fn ghostly_suppresses_soul_harvester_crystals() {
+    use mk_data::enemies::ENEMY_PROWLERS;
+    use mk_types::state::Crystals;
+
+    const TEST_ENEMY_ID: &str = "enemy_soul_test";
+    const TEST_SOUL_HARVESTER_MOD: &str = "test_soul_harvester";
+
+    let mut state = setup_2p_ghostly(65);
+    enter_player_turns(&mut state);
+    let p0_id = state.players[0].id.clone();
+    state.players[0].crystals = Crystals::default();
+    state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+    state.players[0].combat_accumulator.attack.ranged = 10;
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .ranged_elements
+        .physical = 10;
+    let tok = state
+        .ghostly_attacks
+        .as_mut()
+        .unwrap()
+        .brown_token
+        .take()
+        .unwrap();
+    state
+        .ghostly_attacks
+        .as_mut()
+        .unwrap()
+        .queued_attacks
+        .insert(0, vec![tok]);
+    state.current_player_index = 1;
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+    let mut undo = UndoStack::new();
+    apply_action(&mut state, &mut undo, 1, LegalAction::EndTurn);
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::ResolveGhostlyAttack {
+            decision: GhostlyAttackDecision::FullTurn,
+        },
+    );
+
+    let prowlers_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 999));
+    let enemy = make_enemy(
+        TEST_ENEMY_ID,
+        ENEMY_PROWLERS,
+        CombatEnemyOrigin::EncounterOnly {
+            token_id: Some(prowlers_tok),
+        },
+        None,
+    );
+    state.combat.as_deref_mut().unwrap().enemies = vec![enemy];
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(TEST_SOUL_HARVESTER_MOD),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_DUELING),
+            player_id: p0_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::SoulHarvesterCrystalTracking {
+            limit: 1,
+            track_by_attack: false,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p0_id,
+    });
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::SubsetSelect { index: 0 },
+    );
+    apply_action(&mut state, &mut undo, 0, LegalAction::ResolveAttack);
+
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_eq!(state.players[0].crystals, Crystals::default());
+    let still_limit_one = state.active_modifiers.iter().any(|m| {
+        matches!(
+            m.effect,
+            ModifierEffect::SoulHarvesterCrystalTracking { limit: 1, .. }
+        )
+    });
+    assert!(
+        still_limit_one,
+        "GhostlyAttack must not consume SoulHarvesterCrystalTracking limit"
+    );
+}
+
+

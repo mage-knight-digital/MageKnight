@@ -13,7 +13,8 @@ use mk_engine::choice_description::{
 };
 use mk_types::effect::CardEffect;
 use mk_types::enums::{
-    CombatType, Element, FactionTokenDiscardBonus, ManaColor, ResistanceElement, SidewaysAs,
+    CombatType, Element, FactionTokenDiscardBonus, ManaColor, ManaSourceType, ResistanceElement,
+    SidewaysAs,
 };
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::ShapeshiftTarget;
@@ -29,9 +30,9 @@ use crate::vocab::{
     ACTION_CANCEL_VOLKARE_COOP, ACTION_DECLINE_VOLKARE_COOP_DEFENSE, ACTION_ENTER_MAZE_PATH,
     ACTION_FLIP_SKILL_BACK, ACTION_PERFORM_INCANTATION, ACTION_PROPOSE_VOLKARE_COOP,
     ACTION_PURSUE_STRAGGLERS, ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_VOLKARE_ATTACK,
-    ACTION_RESPOND_TO_VOLKARE_COOP,
-    ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB,
-    UNIT_VOCAB,
+    ACTION_RESPOND_TO_VOLKARE_COOP, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_SEAL_GRAVEYARD,
+    ACTION_SKIP_FREE_EXPLORE,
+    ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
 };
 
 // =============================================================================
@@ -265,6 +266,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ActivateMagicalGlade { .. } => ACTION_ACTIVATE_MAGICAL_GLADE,
         LegalAction::PerformIncantation => ACTION_PERFORM_INCANTATION,
         LegalAction::AltarTribute { .. } => "ALTAR_TRIBUTE",
+        LegalAction::SealGraveyard { .. } => ACTION_SEAL_GRAVEYARD,
+        LegalAction::SkipFreeExplore => ACTION_SKIP_FREE_EXPLORE,
         LegalAction::SelectReward { .. } => "SELECT_REWARD",
         LegalAction::ResolveBookOfWisdom { .. } => "RESOLVE_BOOK_OF_WISDOM",
         LegalAction::ResolveTomeOfAllSpells { .. } => "RESOLVE_TOME_OF_ALL_SPELLS",
@@ -904,7 +907,18 @@ fn populate_action_features(
         | LegalAction::EndMovement
         | LegalAction::ForfeitTurn
         | LegalAction::UseFactionToken { .. }
+        | LegalAction::SkipFreeExplore
         | LegalAction::Undo => {}
+        LegalAction::SealGraveyard { mana_source } => {
+            scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
+            set_mana_color_one_hot(scalars, mana_source.color);
+            let source_idx = match mana_source.source_type {
+                ManaSourceType::Token => 0.0,
+                ManaSourceType::Die => 1.0,
+                ManaSourceType::Crystal => 2.0,
+            };
+            scalars[SLOT_CHOICE_INDEX] = scale(source_idx, 5.0);
+        }
         LegalAction::ActivateMagicalGlade { replace_player } => {
             if let Some(target_id) = replace_player {
                 scalars[SLOT_AMOUNT] = 1.0;
@@ -1762,6 +1776,14 @@ mod tests {
             LegalAction::ActivateMagicalGlade { replace_player: None },
             LegalAction::PerformIncantation,
             LegalAction::AltarTribute { mana_sources: vec![] },
+            LegalAction::SealGraveyard {
+                mana_source: mk_types::legal_action::ManaSourceInfo {
+                    source_type: ManaSourceType::Token,
+                    color: ManaColor::Black,
+                    die_id: None,
+                },
+            },
+            LegalAction::SkipFreeExplore,
             LegalAction::SelectReward { card_id: card.clone(), reward_index: 0, unit_id: None },
             LegalAction::ResolveBookOfWisdom { selection_index: 0 },
             LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },

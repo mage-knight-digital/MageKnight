@@ -552,6 +552,24 @@ pub fn get_effective_explore_cost(
     cost.max(0) as u32
 }
 
+/// Get the effective explore cost for `player_idx` in `state`, applying
+/// `ExploreCostReduction` modifiers BEFORE multiplying by `explore_cost_multiplier`.
+pub fn get_effective_explore_cost_for_state(state: &GameState, player_idx: usize) -> u32 {
+    get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id)
+        * state.scenario_config.explore_cost_multiplier.max(1)
+}
+
+/// Total points available to pay an explore cost (adds raw `influence_points` when
+/// `allow_influence_for_explore` is enabled — Reputation/City Shield bonuses never apply).
+pub fn available_explore_points(state: &GameState, player_idx: usize) -> u32 {
+    let player = &state.players[player_idx];
+    if state.scenario_config.allow_influence_for_explore {
+        player.move_points.saturating_add(player.influence_points)
+    } else {
+        player.move_points
+    }
+}
+
 // =============================================================================
 // evaluate_move_entry / evaluate_move_step
 // =============================================================================
@@ -712,14 +730,47 @@ fn token_has_ambush(state: &GameState, token_id: &EnemyTokenId, variant_ambush: 
     })
 }
 
+/// Whether scenario rules (Ambush Variant or Hidden Valley non-setup Elementalist rampagers)
+/// grant Ambush to `enemy` on `hex` (ignoring printed Ambush and `AbilityNullifier`).
+pub(crate) fn hex_enemy_has_scenario_ambush(
+    state: &GameState,
+    hex: &HexState,
+    enemy: &HexEnemy,
+) -> bool {
+    if hex.rampaging_enemies.is_empty() {
+        return false;
+    }
+    if state.scenario_config.ambush_variant && !mk_data::tiles::is_starting_tile(hex.tile_id) {
+        return true;
+    }
+    state.scenario_config.ambush_non_setup_rampaging
+        && !mk_data::tiles::is_starting_tile(hex.tile_id)
+        && !state.map.setup_tile_ids.contains(&hex.tile_id)
+        && mk_data::enemies::get_enemy(&enemy_id_from_token(&enemy.token_id))
+            .is_some_and(|def| def.faction == Some(Faction::Elementalist))
+}
+
 /// Whether a rampaging enemy token has the Ambush ability (printed, granted by
-/// the Ambush Variant on non-starting tiles, or granted by a modifier, and not
-/// suppressed by an applicable `AbilityNullifier`).
+/// the Ambush Variant on non-starting tiles, granted by Hidden Valley on non-setup
+/// Elementalist rampagers, or granted by a modifier, and not suppressed by an
+/// applicable `AbilityNullifier`).
 pub fn hex_enemy_has_ambush(state: &GameState, hex: &HexState, enemy: &HexEnemy) -> bool {
-    let variant_ambush = state.scenario_config.ambush_variant
-        && !hex.rampaging_enemies.is_empty()
-        && !mk_data::tiles::is_starting_tile(hex.tile_id);
+    let variant_ambush = hex_enemy_has_scenario_ambush(state, hex, enemy);
     token_has_ambush(state, &enemy.token_id, variant_ambush)
+}
+
+/// Whether a pursuing rampaging enemy has active Ambush (respecting `from_setup_tile`
+/// and `AbilityNullifier`).
+pub(crate) fn pursuing_enemy_has_ambush(state: &GameState, p: &PursuingEnemy) -> bool {
+    if p.is_flipped || p.rampaging_type.is_none() {
+        return false;
+    }
+    let granted = state.scenario_config.ambush_variant
+        || (state.scenario_config.ambush_non_setup_rampaging
+            && !p.from_setup_tile
+            && mk_data::enemies::get_enemy(p.enemy_id.as_str())
+                .is_some_and(|def| def.faction == Some(Faction::Elementalist)));
+    token_has_ambush(state, &p.token_id, granted)
 }
 
 /// Validate that an Ambush enemy at `enemy_coord` has a clear revealed route
@@ -806,10 +857,7 @@ pub fn find_provoked_rampaging_enemies(
                 .iter()
                 .any(|e| hex_enemy_has_ambush(state, hex, e));
         let pursuing_ambush = state.pursuing_enemies.iter().any(|p| {
-            p.coord == hex_coord
-                && !p.is_flipped
-                && p.rampaging_type.is_some()
-                && token_has_ambush(state, &p.token_id, state.scenario_config.ambush_variant)
+            p.coord == hex_coord && crate::movement::pursuing_enemy_has_ambush(state, p)
         });
         if !stationary_ambush && !pursuing_ambush {
             continue;
@@ -836,17 +884,31 @@ pub(crate) struct AssaultInfo {
     city_level: u32,
     /// Whether this is an assault on a Keep or ownable Mage Tower owned by another player.
     is_other_player_fortified_site: bool,
+    /// Whether an active Faction Leader occupies the target space.
+    is_faction_leader_assault: bool,
     /// Site type being assaulted.
     site_type: SiteType,
 }
 
 /// Detect whether moving to `target` triggers a site assault.
 ///
-/// Returns `Some(AssaultInfo)` for an unconquered fortified site or destroyed city,
-/// or if it's a conquered Keep (or ownable Mage Tower) owned by a non-friendly player.
+/// Returns `Some(AssaultInfo)` for an unconquered fortified site, destroyed city,
+/// active Faction Leader space, or a conquered Keep (or ownable Mage Tower) owned by
+/// a non-friendly player.
 pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Option<AssaultInfo> {
     let hex = state.map.hexes.get(&target.key())?;
     let site = hex.site.as_ref()?;
+
+    if crate::cooperative_assault::active_faction_leader_at(state, target).is_some() {
+        return Some(AssaultInfo {
+            needs_city_draw: false,
+            city_color: None,
+            city_level: 0,
+            is_other_player_fortified_site: false,
+            is_faction_leader_assault: true,
+            site_type: site.site_type,
+        });
+    }
 
     let props = get_site_properties(site.site_type);
     if !props.fortified && !state.scenario_config.is_destroyed_city(site.site_type) {
@@ -860,6 +922,7 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
                 city_color: None,
                 city_level: 0,
                 is_other_player_fortified_site: true,
+                is_faction_leader_assault: false,
                 site_type: site.site_type,
             });
         }
@@ -873,6 +936,7 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
         city_color: site.city_color,
         city_level: city_level_at(state, target),
         is_other_player_fortified_site: false,
+        is_faction_leader_assault: false,
         site_type: site.site_type,
     })
 }
@@ -908,11 +972,17 @@ pub(crate) fn resolve_revealed_city_color(
     tile_hexes: &[mk_data::tiles::TileHex],
 ) -> Option<BasicManaColor> {
     if state.scenario_config.destroyed_cities
+        || crate::faction_scenarios::is_faction_leader_city_tile(
+            state.scenario_config.faction_tile_rules,
+            tile_id,
+        )
         || !tile_hexes.iter().any(|h| h.site_type == Some(SiteType::City))
     {
         return None;
     }
-    if state.scenario_config.random_cities {
+    if state.scenario_config.random_cities
+        && state.scenario_config.faction_tile_rules == FactionTileRules::None
+    {
         return state
             .map
             .tile_deck
@@ -1226,20 +1296,34 @@ pub(crate) fn enter_assault_combat(
     city_color: Option<BasicManaColor>,
     is_other_player_fortified_site: bool,
 ) -> Result<(), CombatError> {
-    let destroyed = get_effective_site_type(state, combat_hex)
-        .is_some_and(|site_type| state.scenario_config.is_destroyed_city(site_type));
+    let is_leader_assault =
+        crate::cooperative_assault::active_faction_leader_at(state, combat_hex).is_some();
+    let site_type = get_effective_site_type(state, combat_hex);
+    let destroyed = site_type.is_some_and(|st| state.scenario_config.is_destroyed_city(st));
+    let is_fortified = if is_leader_assault {
+        site_type.is_some_and(mk_data::sites::is_fortified)
+    } else {
+        !destroyed
+    };
+    let night_mana_rules = site_type.is_some_and(mk_data::sites::is_dark_magic_site);
     let is_wall_fortified = !destroyed && has_wall_between(&state.map, assault_origin, combat_hex);
+    let combat_context = if is_leader_assault
+        && crate::liberation::is_location_unliberated(state, combat_hex)
+    {
+        CombatContext::LiberateLocation
+    } else if destroyed {
+        CombatContext::DestroyedCity
+    } else if is_other_player_fortified_site {
+        CombatContext::OtherPlayerFortifiedSite
+    } else {
+        CombatContext::Standard
+    };
     let options = combat::EnterCombatOptions {
         is_wall_fortified,
         assault_origin: Some(assault_origin),
         city_color,
-        combat_context: if destroyed {
-            CombatContext::DestroyedCity
-        } else if is_other_player_fortified_site {
-            CombatContext::OtherPlayerFortifiedSite
-        } else {
-            CombatContext::Standard
-        },
+        night_mana_rules,
+        combat_context,
         discard_enemies_on_failure: is_other_player_fortified_site,
         ..Default::default()
     };
@@ -1247,7 +1331,7 @@ pub(crate) fn enter_assault_combat(
         state,
         player_idx,
         entries,
-        !destroyed,
+        is_fortified,
         Some(combat_hex),
         options,
     )
@@ -1786,8 +1870,9 @@ pub fn execute_move(
             }
         }
 
-        // Destroyed cities and exempt Keeps/Mage Towers have no assault penalty.
+        // Destroyed cities, unfortified leader spaces, and exempt Keeps/Mage Towers have no assault penalty.
         let skip_rep_loss = state.scenario_config.is_destroyed_city(info.site_type)
+            || (info.is_faction_leader_assault && !mk_data::sites::is_fortified(info.site_type))
             || (state.scenario_config.no_rep_loss_for_keeps_and_towers
                 && matches!(info.site_type, SiteType::Keep | SiteType::MageTower));
         if !skip_rep_loss {
@@ -1796,7 +1881,10 @@ pub fn execute_move(
         }
 
         // Collect site defender entries (required for conquest, linked to target hex)
-        let site_entries = collect_map_token_entries(state, &[target], true);
+        let mut site_entries = collect_map_token_entries(state, &[target], true);
+        if info.is_faction_leader_assault {
+            site_entries.extend(crate::liberation::leaders_at(state, target));
+        }
 
         // Collect provoked rampaging enemy entries (linked to each provoked hex)
         let provoked_hexes = provocation
@@ -2076,7 +2164,9 @@ pub(crate) fn draw_enemies_on_tile(
     rotation: u8,
     revealed_by: Option<&PlayerId>,
 ) {
-    let pursuit_target = if state.scenario_config.pursuit_variant {
+    let pursuit_target = if state.scenario_config.pursuit_variant
+        || state.scenario_config.faction_tile_rules == FactionTileRules::RealmOfTheDead
+    {
         revealed_by
     } else {
         None
@@ -2104,9 +2194,41 @@ pub(crate) fn draw_enemies_on_tile(
                     hex.rampaging_enemies = rampagers.clone().collect();
                 }
             }
+            let faction_rules = state.scenario_config.faction_tile_rules;
+            let life_and_death_zone = (faction_rules == FactionTileRules::LifeAndDeath)
+                .then(|| crate::faction_scenarios::slot_zone(state, center));
             for kind in rampagers {
                 let color = rampaging_enemy_color(kind);
-                let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) else {
+                let token_id = if let Some(zone) = life_and_death_zone {
+                    let faction =
+                        crate::faction_scenarios::resolve_zone_faction(zone, &mut state.rng);
+                    mk_data::enemy_piles::draw_faction_enemy_or_substitute(
+                        &mut state.enemy_tokens,
+                        color,
+                        faction,
+                        &mut state.rng,
+                    )
+                    .map(|draw| draw.token_id)
+                } else if faction_rules == FactionTileRules::RealmOfTheDead {
+                    mk_data::enemy_piles::draw_faction_enemy_or_substitute(
+                        &mut state.enemy_tokens,
+                        color,
+                        Faction::DarkCrusaders,
+                        &mut state.rng,
+                    )
+                    .map(|draw| draw.token_id)
+                } else if faction_rules == FactionTileRules::HiddenValley {
+                    mk_data::enemy_piles::draw_faction_enemy_or_substitute(
+                        &mut state.enemy_tokens,
+                        color,
+                        Faction::Elementalist,
+                        &mut state.rng,
+                    )
+                    .map(|draw| draw.token_id)
+                } else {
+                    state.enemy_tokens.draw_token(color, &mut state.rng)
+                };
+                let Some(token_id) = token_id else {
                     continue;
                 };
                 if let Some(target_player_id) = pursuit_target {
@@ -2153,6 +2275,24 @@ pub(crate) fn draw_enemies_on_tile(
                     color: EnemyColor::Brown,
                     is_revealed: false,
                 });
+            } else if state.scenario_config.faction_tile_rules == FactionTileRules::HiddenValley
+                && tile_id == TileId::Core7WhiteCity
+                && site_type == SiteType::Keep
+            {
+                for _ in 0..2 {
+                    if let Some(draw) = mk_data::enemy_piles::draw_faction_enemy_or_substitute(
+                        &mut state.enemy_tokens,
+                        EnemyColor::Green,
+                        Faction::Elementalist,
+                        &mut state.rng,
+                    ) {
+                        drawn.push(HexEnemy {
+                            token_id: draw.token_id,
+                            color: EnemyColor::Green,
+                            is_revealed: false,
+                        });
+                    }
+                }
             } else if let Some(config) = site_defender_config(site_type) {
                 let is_revealed = is_site_enemy_revealed(site_type);
                 for _ in 0..config.count {
@@ -2305,8 +2445,7 @@ pub fn execute_explore(
     player_idx: usize,
     target_center: HexCoord,
 ) -> Result<TileId, ExploreError> {
-    let explore_cost =
-        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
+    let explore_cost = get_effective_explore_cost_for_state(state, player_idx);
     let explore_distance =
         if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) {
             2
@@ -2331,8 +2470,7 @@ pub(crate) fn execute_explore_with_rotation(
     target_center: HexCoord,
     rotation: u8,
 ) -> Result<TileId, ExploreError> {
-    let explore_cost =
-        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
+    let explore_cost = get_effective_explore_cost_for_state(state, player_idx);
     let explore_distance =
         if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) {
             2
@@ -2347,6 +2485,15 @@ pub(crate) fn execute_explore_with_rotation(
         explore_distance,
         explore_cost,
     )
+}
+
+/// Execute a free non-adjacent tile explore (Hidden Valley post-combat reward).
+pub(crate) fn execute_free_explore(
+    state: &mut GameState,
+    player_idx: usize,
+    target_center: HexCoord,
+) -> Result<TileId, ExploreError> {
+    execute_explore_inner(state, player_idx, target_center, None, None, 0)
 }
 
 /// Execute a tile reveal at `target_center` with explicit `(explore_distance, explore_cost)`.
@@ -2391,7 +2538,23 @@ pub(crate) fn reveal_tile_at_slot(
     } else if !state.map.tile_deck.countryside.is_empty() {
         state.map.tile_deck.countryside.remove(0)
     } else if !state.map.tile_deck.core.is_empty() {
-        state.map.tile_deck.core.remove(0)
+        let forbidden_city = state
+            .map
+            .tile_slots
+            .get(&target_center.key())
+            .is_some_and(|slot| crate::faction_scenarios::is_forbidden_city_slot(state, slot));
+        if forbidden_city && mk_data::tiles::is_city_tile(state.map.tile_deck.core[0]) {
+            let idx = state
+                .map
+                .tile_deck
+                .core
+                .iter()
+                .position(|&t| !mk_data::tiles::is_city_tile(t))
+                .ok_or(ExploreError::NoTilesAvailable)?;
+            state.map.tile_deck.core.remove(idx)
+        } else {
+            state.map.tile_deck.core.remove(0)
+        }
     } else {
         return Err(ExploreError::NoTilesAvailable);
     };
@@ -2449,6 +2612,14 @@ pub(crate) fn reveal_tile_at_slot(
         revealed_by,
     );
 
+    crate::faction_scenarios::apply_faction_tile_reveal_rules(
+        state,
+        tile_id,
+        target_center,
+        tile_hexes,
+        rotation,
+    );
+
     // Initialize static General Volkare and Clix army when CoreVolkare reveals
     // in a city-replacement scenario (#499).
     init_volkare_camp_on_reveal(state, target_center, tile_hexes, rotation);
@@ -2478,21 +2649,40 @@ pub(crate) fn execute_explore_with_params(
     explore_distance: u32,
     explore_cost: u32,
 ) -> Result<TileId, ExploreError> {
-    let pos = state.players[player_idx]
-        .position
-        .ok_or(ExploreError::NoPosition)?;
+    execute_explore_inner(
+        state,
+        player_idx,
+        target_center,
+        rotation_override,
+        Some(explore_distance),
+        explore_cost,
+    )
+}
 
-    if state.players[player_idx].move_points < explore_cost {
+fn execute_explore_inner(
+    state: &mut GameState,
+    player_idx: usize,
+    target_center: HexCoord,
+    rotation_override: Option<u8>,
+    explore_distance: Option<u32>,
+    explore_cost: u32,
+) -> Result<TileId, ExploreError> {
+    if explore_cost > 0 && available_explore_points(state, player_idx) < explore_cost {
         return Err(ExploreError::InsufficientMovePoints);
     }
 
-    // Validate player is near the target tile
-    let player_nearby = TILE_HEX_OFFSETS.iter().any(|offset| {
-        let hex = HexCoord::new(target_center.q + offset.q, target_center.r + offset.r);
-        pos.distance(hex) <= explore_distance
-    });
-    if !player_nearby {
-        return Err(ExploreError::NotOnTileEdge);
+    // Validate player is near the target tile (skipped for Free Explore).
+    if let Some(dist) = explore_distance {
+        let pos = state.players[player_idx]
+            .position
+            .ok_or(ExploreError::NoPosition)?;
+        let player_nearby = TILE_HEX_OFFSETS.iter().any(|offset| {
+            let hex = HexCoord::new(target_center.q + offset.q, target_center.r + offset.r);
+            pos.distance(hex) <= dist
+        });
+        if !player_nearby {
+            return Err(ExploreError::NotOnTileEdge);
+        }
     }
 
     let new_center = target_center;
@@ -2504,8 +2694,17 @@ pub(crate) fn execute_explore_with_params(
         Some(&exploring_player_id),
     )?;
 
-    // Deduct move points
-    state.players[player_idx].move_points -= explore_cost;
+    // Deduct explore cost (Influence first in Hidden Valley so Move remains to step onto the new tile).
+    if explore_cost > 0 {
+        let player = &mut state.players[player_idx];
+        if state.scenario_config.allow_influence_for_explore {
+            let inf_spent = player.influence_points.min(explore_cost);
+            player.influence_points -= inf_spent;
+            player.move_points -= explore_cost - inf_spent;
+        } else {
+            player.move_points -= explore_cost;
+        }
+    }
     let city_tile = mk_data::tiles::is_city_tile(tile_id);
     let has_destroyed_city_site = tile_hexes
         .iter()
@@ -2558,7 +2757,7 @@ pub(crate) fn execute_explore_with_params(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use mk_data::city_garrison::get_city_garrison;
+    use mk_data::city_garrison::get_scaled_city_garrison;
     use mk_data::cards::{CARD_CRYSTAL_MASTERY, CARD_POWER_OF_CRYSTALS};
     use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_PROWLERS, ENEMY_SORCERERS};
     use mk_data::enemy_piles::format_enemy_token_id;
@@ -3550,8 +3749,8 @@ pub(crate) mod tests {
         let result = execute_move(&mut state, 0, HexCoord::new(1, 0)).unwrap();
         assert!(result.assault);
 
-        let expected = get_city_garrison(BasicManaColor::Blue, 8).len();
-        assert!(expected > get_city_garrison(BasicManaColor::Blue, 1).len());
+        let expected = get_scaled_city_garrison(BasicManaColor::Blue, 8).len();
+        assert!(expected > get_scaled_city_garrison(BasicManaColor::Blue, 1).len());
         assert_eq!(state.combat.as_ref().unwrap().enemies.len(), expected);
     }
 
@@ -5970,13 +6169,13 @@ pub(crate) mod tests {
         // 2. Assault via execute_move draws the Red garrison at level 5 and sets combat city_color=Red.
         let result = execute_move(&mut state, 0, center).unwrap();
         assert!(result.assault);
-        let expected_garrison = get_city_garrison(BasicManaColor::Red, 5);
+        let expected_garrison = get_scaled_city_garrison(BasicManaColor::Red, 5);
         let actual_garrison: Vec<EnemyColor> = state.map.hexes[&center.key()]
             .enemies
             .iter()
             .map(|e| e.color)
             .collect();
-        assert_eq!(actual_garrison.as_slice(), expected_garrison);
+        assert_eq!(actual_garrison, expected_garrison);
         let combat_city_color = state.combat.as_ref().unwrap().city_color;
         assert_eq!(combat_city_color, Some(BasicManaColor::Red));
 

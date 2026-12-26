@@ -814,6 +814,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite".to_string(),
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit".to_string(),
         LegalAction::PlunderSite => "PlunderSite".to_string(),
+        LegalAction::SkipFreeExplore => "SkipFreeExplore".to_string(),
         LegalAction::ResolveVolkareAttack { .. } => "ResolveVolkareAttack".to_string(),
         LegalAction::ResolveGhostlyAttack { .. } => "ResolveGhostlyAttack".to_string(),
         LegalAction::DeclinePlunder => "DeclinePlunder".to_string(),
@@ -856,6 +857,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::PerformIncantation => "PerformIncantation".to_string(),
         LegalAction::SelectReward { .. } => "SelectReward".to_string(),
         LegalAction::AltarTribute { .. } => "AltarTribute".to_string(),
+        LegalAction::SealGraveyard { .. } => "SealGraveyard".to_string(),
         LegalAction::AssignBanner { .. } => "AssignBanner".to_string(),
         LegalAction::UseBannerCourage { .. } => "UseBannerCourage".to_string(),
         LegalAction::UseBannerFear { .. } => "UseBannerFear".to_string(),
@@ -1041,6 +1043,9 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::SelectArtifact { card_id } => Some(format!("{card_id}")),
         LegalAction::AltarTribute { mana_sources } => {
             Some(format!("{} mana", mana_sources.len()))
+        }
+        LegalAction::SealGraveyard { mana_source } => {
+            Some(format!("{:?} {:?}", mana_source.color, mana_source.source_type))
         }
         LegalAction::UseFactionToken { token_id } => Some(token_id.to_string()),
         LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {

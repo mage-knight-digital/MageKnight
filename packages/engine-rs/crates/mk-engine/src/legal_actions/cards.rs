@@ -95,6 +95,7 @@ struct NormalPlayabilityContext {
     is_resting: bool,
     has_rested: bool,
     is_interacting: bool,
+    can_use_influence_for_explore: bool,
     has_taken_action: bool,
     has_combatted: bool,
     pursuit_resolved: bool,
@@ -111,6 +112,10 @@ impl NormalPlayabilityContext {
             is_resting,
             has_rested,
             is_interacting,
+            can_use_influence_for_explore: crate::faction_scenarios::can_use_influence_for_explore(
+                state,
+                player_idx,
+            ),
             has_taken_action: player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
             has_combatted: player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN),
             pursuit_resolved: player
@@ -131,7 +136,9 @@ impl NormalPlayabilityContext {
         } else {
             is_combat_only(categories)
         };
-        (!self.is_interacting && is_influence_only(effect))
+        (!self.is_interacting
+            && !self.can_use_influence_for_explore
+            && is_influence_only(effect))
             || (!self.in_maze_entry
                 && (self.is_interacting
                     || self.is_resting
@@ -1376,12 +1383,14 @@ pub(super) fn is_dominated_in_combat(
 pub(crate) fn is_pending_option_dominated(
     option: &CardEffect,
     is_interacting: bool,
+    allow_influence_outside_interaction: bool,
     combat_ctx: Option<&CombatPlayabilityContext>,
 ) -> bool {
     if let Some(ctx) = combat_ctx {
         is_dominated_in_combat(ctx, option)
     } else {
-        (!is_interacting && is_influence_only(option)) || (is_interacting && is_move_only(option))
+        (!is_interacting && !allow_influence_outside_interaction && is_influence_only(option))
+            || (is_interacting && is_move_only(option))
     }
 }
 

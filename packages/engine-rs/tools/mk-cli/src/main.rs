@@ -1197,6 +1197,10 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         }
         LegalAction::BurnMonastery => "Burn monastery".into(),
         LegalAction::AltarTribute { .. } => "Pay altar tribute".into(),
+        LegalAction::SealGraveyard { mana_source } => {
+            format!("Seal graveyard ({:?} {:?})", mana_source.color, mana_source.source_type)
+        }
+        LegalAction::SkipFreeExplore => "Skip free explore".into(),
         LegalAction::SelectReward { card_id, unit_id, .. } => {
             if let Some(reward_unit_id) = unit_id {
                 format!("Select reward unit: {}", reward_unit_id.as_str())

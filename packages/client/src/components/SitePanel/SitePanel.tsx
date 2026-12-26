@@ -112,14 +112,20 @@ export function SitePanel({
   const isConquered = site?.requiresLiberation
     ? site.isConquered
     : siteOptions?.isConquered ?? site?.isConquered ?? false;
-  const status = getSiteStatus({ isConquered, requiresLiberation: site?.requiresLiberation, isDestroyed: site?.isDestroyed });
+  const status = getSiteStatus({
+    isConquered,
+    requiresLiberation: site?.requiresLiberation,
+    isSealed: site?.isSealed,
+    isDestroyed: site?.isDestroyed,
+  });
   const siteIconType = site?.isDestroyed ? "ancient_ruins" : getSiteIconType(siteType, site?.cityColor);
   const isConquerAndHold = isConquerAndHoldScenario(state?.scenarioId);
   const hasVariantAmbush = Boolean(
-    state?.ambushVariant &&
-      hex &&
-      hex.rampagingEnemies.length > 0 &&
-      !isStartingTile(hex.tileId)
+    hex?.hasAmbush ||
+      (state?.ambushVariant &&
+        hex &&
+        hex.rampagingEnemies.length > 0 &&
+        !isStartingTile(hex.tileId))
   );
 
   const sharedPanelInfo = site
@@ -128,6 +134,7 @@ export function SitePanel({
         isConquered: site.isConquered,
         isDestroyed: site.isDestroyed,
         requiresLiberation: site.requiresLiberation,
+        isSealed: site.isSealed,
         isBurned: site.isBurned,
         timeOfDay,
         hasUnrevealedEnemies: hex?.enemies?.some((e) => !e.isRevealed) ?? false,

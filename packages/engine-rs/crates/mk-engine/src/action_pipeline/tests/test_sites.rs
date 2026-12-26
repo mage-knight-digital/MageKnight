@@ -4180,6 +4180,8 @@ fn city_color_populated_on_tile_placement() {
         overlay_tiles: std::collections::BTreeMap::new(),
         liberation_sites: std::collections::BTreeMap::new(),
         maze_path_shields: std::collections::BTreeMap::new(),
+        defeated_rampaging_hexes: std::collections::BTreeMap::new(),
+        setup_tile_ids: std::collections::BTreeSet::new(),
     };
 
     let center = HexCoord::new(0, 0);
@@ -4453,6 +4455,38 @@ fn white_city_add_elite_executes() {
     assert!(
         !state.players[0].flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
         "AddEliteToOffer is a free action"
+    );
+}
+
+#[test]
+fn white_city_add_elite_draws_from_front_of_unit_deck() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_player_on_conquered_city(&mut state, BasicManaColor::White);
+    state.players[0].influence_points = 5;
+    state.offers.units.clear();
+    state.decks.unit_deck = vec![
+        mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES),
+        mk_types::ids::UnitId::from(UNIT_PEASANTS),
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AddEliteToOffer,
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(
+        state.offers.units,
+        vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)]
+    );
+    assert_eq!(
+        state.decks.unit_deck,
+        vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)]
     );
 }
 

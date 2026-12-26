@@ -40,6 +40,7 @@ pub(crate) use choices::on_skill_acquired;
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use combat_end::{
     check_city_conquered_scenario_end, check_mines_liberation_scenario_end,
+    final_turns_after_scenario_objective,
 };
 pub(crate) use conversions::can_disband_in_unit_maintenance;
 pub(crate) use combat_actions::discard_non_wounds_from_hand;
@@ -454,6 +455,7 @@ fn dispatch_action(
             crate::hero_auction::apply_pass_hero_auction(state, player_idx)
         }
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
+        LegalAction::SkipFreeExplore => turn_flow::apply_skip_free_explore(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)
         }
@@ -710,6 +712,9 @@ fn dispatch_action(
         LegalAction::AltarTribute { mana_sources } => {
             sites::apply_altar_tribute(state, player_idx, mana_sources)
         }
+        LegalAction::SealGraveyard { mana_source } => {
+            sites::apply_seal_graveyard(state, player_idx, mana_source)
+        }
         LegalAction::AssignBanner {
             hand_index,
             card_id,
@@ -819,6 +824,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::PerformIncantation
         | LegalAction::PursueStragglers { .. }
         | LegalAction::AltarTribute { .. }
+        | LegalAction::SealGraveyard { .. }
         | LegalAction::BuyArtifact
         | LegalAction::BuyCityAdvancedAction { .. }
         | LegalAction::BuyCityAdvancedActionFromDeck
@@ -836,6 +842,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::SubsetConfirm
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
+        | LegalAction::SkipFreeExplore
         | LegalAction::AssignBanner { .. }
         | LegalAction::UseBannerCourage { .. }
         | LegalAction::ReturnInteractiveSkill { .. }

@@ -128,6 +128,7 @@ impl UndoPolicy {
             | LegalAction::HealUnitAtSite { .. }
             | LegalAction::SpendHealingOnUnit { .. }
             | LegalAction::DeclinePlunder
+            | LegalAction::SkipFreeExplore
             | LegalAction::ResolveGladeWound { .. }
             | LegalAction::RecruitUnit { .. }
             | LegalAction::ActivateUnit { .. }
@@ -168,6 +169,7 @@ impl UndoPolicy {
             | LegalAction::RemoveMagicalSeal { .. }
             | LegalAction::EndMovement
             | LegalAction::ActivateMagicalGlade { .. }
+            | LegalAction::SealGraveyard { .. }
             | LegalAction::ResolvePursuitMove { .. }
             | LegalAction::ResolveHigherLevelDraft {
                 action:

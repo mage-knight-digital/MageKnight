@@ -15,10 +15,11 @@ use crate::vocab::{
     SOURCE_GHOSTLY_ATTACK_LIMITED, SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
     SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK, SOURCE_PERFORM_INCANTATION,
     SOURCE_PURSUIT_MOVE_CHOICE, SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
-    SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_NORMAL_PVP_INITIATE, SOURCE_PVP_ATTENDANCE_FULL,
-    SOURCE_PVP_ATTENDANCE_PARTIAL, SOURCE_VOCAB, SOURCE_VOLKARE_COOP_CANCEL,
-    SOURCE_VOLKARE_COOP_DECLINE_DEFENSE, SOURCE_VOLKARE_COOP_PROPOSE, SOURCE_VOLKARE_COOP_RESPOND,
-    SOURCE_VOLKARE_FLEE, SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
+    SOURCE_FREE_EXPLORE_SKIP, SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_SEAL_GRAVEYARD,
+    SOURCE_NORMAL_PVP_INITIATE, SOURCE_PVP_ATTENDANCE_FULL, SOURCE_PVP_ATTENDANCE_PARTIAL,
+    SOURCE_VOCAB, SOURCE_VOLKARE_COOP_CANCEL, SOURCE_VOLKARE_COOP_DECLINE_DEFENSE,
+    SOURCE_VOLKARE_COOP_PROPOSE, SOURCE_VOLKARE_COOP_RESPOND, SOURCE_VOLKARE_FLEE,
+    SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
 
 /// Derive the source string for a legal action and return its SOURCE_VOCAB index.
@@ -241,6 +242,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::ActivateMagicalGlade { .. } => SOURCE_ACTIVATE_MAGICAL_GLADE,
         LegalAction::PerformIncantation => SOURCE_PERFORM_INCANTATION,
         LegalAction::AltarTribute { .. } => "normal.site.altar_tribute",
+        LegalAction::SealGraveyard { .. } => SOURCE_SEAL_GRAVEYARD,
+        LegalAction::SkipFreeExplore => SOURCE_FREE_EXPLORE_SKIP,
         LegalAction::AssignBanner { .. } => "normal.assign_banner",
         LegalAction::UseBannerCourage { .. } => "combat.use_banner_courage",
         LegalAction::UseBannerFear { .. } => "combat.banner_fear",
@@ -663,6 +666,14 @@ mod tests {
             LegalAction::AltarTribute {
                 mana_sources: vec![],
             },
+            LegalAction::SealGraveyard {
+                mana_source: mk_types::legal_action::ManaSourceInfo {
+                    source_type: mk_types::enums::ManaSourceType::Token,
+                    color: mk_types::enums::ManaColor::Black,
+                    die_id: None,
+                },
+            },
+            LegalAction::SkipFreeExplore,
             LegalAction::AssignBanner {
                 hand_index: 0,
                 card_id: card_id.clone(),

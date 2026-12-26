@@ -22,6 +22,7 @@ pub mod dungeon_lords;
 pub mod effect_queue;
 pub mod end_turn;
 pub mod example_map;
+pub mod faction_scenarios;
 pub mod faction_tokens;
 pub mod fame;
 pub mod ghostly_attacks;

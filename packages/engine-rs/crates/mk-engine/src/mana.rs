@@ -772,6 +772,75 @@ pub(crate) fn usable_source_dice(
         .filter(move |die| is_die_usable_for_payment(die, state, player_idx))
 }
 
+/// Deduplicated single-mana sources spendable right now (tokens, usable Source
+/// dice, then crystals), honoring night mana rules (e.g. Graveyards disallow
+/// Gold and allow Black even during Day).
+pub(crate) fn usable_single_mana_sources(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<ManaSourceInfo> {
+    let player = &state.players[player_idx];
+    let mut sources: Vec<ManaSourceInfo> = Vec::new();
+    let push_unique = |out: &mut Vec<ManaSourceInfo>, info: ManaSourceInfo| {
+        if !out.contains(&info) {
+            out.push(info);
+        }
+    };
+
+    for color in [
+        ManaColor::Red,
+        ManaColor::Blue,
+        ManaColor::Green,
+        ManaColor::White,
+        ManaColor::Gold,
+        ManaColor::Black,
+    ] {
+        if is_mana_color_allowed(state, player_idx, color)
+            && player.pure_mana.iter().any(|token| token.color == color)
+        {
+            push_unique(
+                &mut sources,
+                ManaSourceInfo {
+                    source_type: ManaSourceType::Token,
+                    color,
+                    die_id: None,
+                },
+            );
+        }
+    }
+
+    for die in usable_source_dice(state, player_idx) {
+        push_unique(
+            &mut sources,
+            ManaSourceInfo {
+                source_type: ManaSourceType::Die,
+                color: die.color,
+                die_id: Some(die.id.as_str().to_owned()),
+            },
+        );
+    }
+
+    for basic in [
+        BasicManaColor::Red,
+        BasicManaColor::Blue,
+        BasicManaColor::Green,
+        BasicManaColor::White,
+    ] {
+        if crystal_count(&player.crystals, basic) > 0 {
+            push_unique(
+                &mut sources,
+                ManaSourceInfo {
+                    source_type: ManaSourceType::Crystal,
+                    color: ManaColor::from(basic),
+                    die_id: None,
+                },
+            );
+        }
+    }
+
+    sources
+}
+
 /// Spend a usable Source die showing exactly `color`.
 pub(crate) fn spend_usable_die_face(
     state: &mut GameState,

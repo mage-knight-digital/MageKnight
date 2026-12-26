@@ -52,10 +52,16 @@ from .vocabularies import (
 # - vocabulary v20 (#491): added Volkare Cooperative Combat (Assault & Defense) actions, mode, and sources.
 # - vocabulary v21 (#499): added Volkare's Camp variant actions and sources (AddRegularUnitToOffer, PursueStragglers).
 # - vocabulary v22 (#503): added Lost Legion Magical Seals RemoveMagicalSeal action and sources.
+# - vocabulary v23 (#505): added Lost Legion Ghostly Attacks ResolveGhostlyAttack action, mode, and sources.
+# - vocabulary v24 (#504): added Lost Legion Envy & Pity ResolvePityWound action, mode, and sources.
+# - vocabulary v25 (#538): added Shades of Tezla Realm of the Dead SealGraveyard action and source.
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 25
+# - vocabulary v25 (#538): added Shades of Tezla Realm of the Dead SealGraveyard action and source.
+# - vocabulary v26 (#542): added Shades of Tezla The Hidden Valley FreeExplore mode, SkipFreeExplore action and source.
+# - vocabulary v27 (#475): added Auctioning the Heroes PickAuctionHero, BidHeroAuction, PassHeroAuction, mode, and sources.
+CHECKPOINT_VOCABULARY_VERSION = 27
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (

@@ -87,6 +87,10 @@ fn assign_pursuer_with_rampaging(
         .color;
     let id = state.next_instance_counter;
     state.next_instance_counter += 1;
+    let from_setup_tile = state.map.hexes.get(&coord.key()).is_some_and(|hex| {
+        mk_data::tiles::is_starting_tile(hex.tile_id)
+            || state.map.setup_tile_ids.contains(&hex.tile_id)
+    });
     state.pursuing_enemies.push(PursuingEnemy {
         id,
         token_id,
@@ -96,6 +100,7 @@ fn assign_pursuer_with_rampaging(
         coord,
         is_flipped: false,
         rampaging_type,
+        from_setup_tile,
     });
     Ok(id)
 }

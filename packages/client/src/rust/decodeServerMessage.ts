@@ -1,11 +1,16 @@
 import {
   ALL_MANA_COLORS,
+  CUSTOM_MAP_SHAPES,
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
+  MAP_SHAPE_OPEN,
+  RAMPAGE_VARIANT_MORE_RAMPAGE,
+  RAMPAGE_VARIANT_NONE,
+  RAMPAGE_VARIANT_RAMPAGE,
   TEAM_A,
   TEAM_B,
   TIME_OF_DAY_DAY,
@@ -205,8 +210,38 @@ function isMagicalSeal(value: unknown): boolean {
   );
 }
 
+function isCustomMapConfig(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const shape = value["mapShape"];
+  if (
+    shape !== undefined &&
+    shape !== null &&
+    !(
+      typeof shape === "string" &&
+      ((CUSTOM_MAP_SHAPES as readonly string[]).includes(shape) || shape === MAP_SHAPE_OPEN)
+    )
+  ) {
+    return false;
+  }
+  for (const key of ["countrysideTileCount", "coreTileCount", "cityTileCount"] as const) {
+    const count = value[key];
+    if (count !== undefined && count !== null && !isCounter(count)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isTeam(value: unknown): boolean {
   return value === TEAM_A || value === TEAM_B;
+}
+
+function isRampageVariant(value: unknown): boolean {
+  return (
+    value === RAMPAGE_VARIANT_NONE ||
+    value === RAMPAGE_VARIANT_RAMPAGE ||
+    value === RAMPAGE_VARIANT_MORE_RAMPAGE
+  );
 }
 
 function isLobby(value: unknown): boolean {
@@ -223,6 +258,7 @@ function isLobby(value: unknown): boolean {
       typeof value["randomTileOrientation"] === "boolean") &&
     (value["ambushVariant"] === undefined || typeof value["ambushVariant"] === "boolean") &&
     (value["pursuitVariant"] === undefined || typeof value["pursuitVariant"] === "boolean") &&
+    (value["rampageVariant"] === undefined || isRampageVariant(value["rampageVariant"])) &&
     (value["cityLevel"] === undefined ||
       (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
     (value["startingLevel"] === undefined ||
@@ -241,6 +277,7 @@ function isLobby(value: unknown): boolean {
       value["volkareRaceLevel"] === "thrilling") &&
     (value["variants"] === undefined || isCompetitiveVariantsConfig(value["variants"])) &&
     (value["auctionHeroes"] === undefined || typeof value["auctionHeroes"] === "boolean") &&
+    (value["customMap"] === undefined || isCustomMapConfig(value["customMap"])) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&
@@ -381,7 +418,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft, magicalSeals, ghostlyAttacks, envyAndPity, heroAuction,
+    higherLevelDraft, magicalSeals, ghostlyAttacks, envyAndPity, heroAuction, rampageVariant,
     pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
@@ -416,6 +453,7 @@ function isSnapshot(value: unknown): boolean {
     (ghostlyAttacks === undefined || isGhostlyAttacksState(ghostlyAttacks)) &&
     (envyAndPity === undefined || isEnvyAndPityVariant(envyAndPity)) &&
     (heroAuction === undefined || isHeroAuctionState(heroAuction)) &&
+    (rampageVariant === undefined || isRampageVariant(rampageVariant)) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault)) &&
     (pendingVolkareCoop === undefined || isVolkareCoopState(pendingVolkareCoop));

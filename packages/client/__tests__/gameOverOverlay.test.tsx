@@ -8,14 +8,25 @@ import {
   ACHIEVEMENT_GREATEST_LEADER,
   ACHIEVEMENT_GREATEST_LOOT,
   ACHIEVEMENT_MODE_COMPETITIVE,
+  ACHIEVEMENT_MODE_COOP_BEST_ONLY,
   ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   BASE_SCORE_INDIVIDUAL_FAME,
+  BASE_SCORE_LOWEST_FAME,
   BASE_SCORE_VICTORY_POINTS,
+  FACTION_DARK_CRUSADERS_SCORING_ID,
+  FACTION_ELEMENTALIST_SCORING_ID,
   GAME_PHASE_END,
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
+  OBJECTIVE_FACTION_LEADERS_DEFEATED,
+  OBJECTIVE_GRAVEYARDS_SEALED,
+  SCENARIO_HIDDEN_VALLEY_COMP_2P,
+  SCENARIO_HIDDEN_VALLEY_COOP_2P,
+  SCENARIO_HIDDEN_VALLEY_SOLO,
   SCORING_MODULE_CITY_CONQUEST,
+  SCORING_MODULE_FACTION,
+  SCORING_MODULE_OBJECTIVE_COMPLETION,
   SCORING_MODULE_RELIC,
   SCORING_MODULE_VICTORY_POINTS,
 } from "@mage-knight/shared";
@@ -859,6 +870,441 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
         expect(p1Row?.querySelector(".game-over-badge--conceded")).toBeNull();
       } finally {
         dom.unmount();
+      }
+    }
+  });
+
+  it("renders dual Faction scoring modules distinctly with config titleName", () => {
+    const state = {
+      ...createTwoOrThreePlayerEndedState({ gameEnded: true, isTied: false }),
+      winningPlayerId: "player_0",
+      finalScoreResult: {
+        config: {
+          baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+          achievements: {
+            enabled: false,
+            mode: ACHIEVEMENT_MODE_COMPETITIVE,
+            overrides: {},
+          },
+          modules: [
+            {
+              type: SCORING_MODULE_FACTION,
+              factionName: FACTION_ELEMENTALIST_SCORING_ID,
+              titleName: "Elementalist's Greatest Enemy",
+              titleBonus: 5,
+              titleTiedBonus: 2,
+            },
+            {
+              type: SCORING_MODULE_FACTION,
+              factionName: FACTION_DARK_CRUSADERS_SCORING_ID,
+              titleName: "Dark Crusader's Greatest Enemy",
+              titleBonus: 5,
+              titleTiedBonus: 2,
+            },
+          ],
+        },
+        playerResults: [
+          {
+            playerId: "player_0",
+            baseScore: 10,
+            moduleResults: [
+              {
+                moduleType: SCORING_MODULE_FACTION,
+                points: 5,
+                breakdown: [{ description: "Elementalist's Greatest Enemy", points: 5 }],
+                title: { name: "Elementalist's Greatest Enemy", bonus: 5, isTied: false },
+              },
+              {
+                moduleType: SCORING_MODULE_FACTION,
+                points: 0,
+                breakdown: [{ description: "No faction tokens", points: 0, quantity: 0 }],
+              },
+            ],
+            totalScore: 15,
+          },
+          {
+            playerId: "player_1",
+            baseScore: 8,
+            moduleResults: [
+              {
+                moduleType: SCORING_MODULE_FACTION,
+                points: 0,
+                breakdown: [{ description: "No faction tokens", points: 0, quantity: 0 }],
+              },
+              {
+                moduleType: SCORING_MODULE_FACTION,
+                points: 5,
+                breakdown: [{ description: "Dark Crusader's Greatest Enemy", points: 5 }],
+                title: { name: "Dark Crusader's Greatest Enemy", bonus: 5, isTied: false },
+              },
+            ],
+            totalScore: 13,
+          },
+        ],
+        rankings: ["player_0", "player_1"],
+        isTied: false,
+      },
+    };
+    const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+    const dom = mountInDom(
+      <GameContext.Provider value={ctx}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      const slot0 = dom.query('[data-testid="game-over-module-faction-0"]');
+      const slot1 = dom.query('[data-testid="game-over-module-faction-1"]');
+      expect(slot0?.querySelector(".game-over-module__title")?.textContent).toBe(
+        "Elementalist's Greatest Enemy"
+      );
+      expect(slot1?.querySelector(".game-over-module__title")?.textContent).toBe(
+        "Dark Crusader's Greatest Enemy"
+      );
+      expect(
+        slot0?.querySelector('[data-testid="game-over-module-faction-0-player_0"]')?.textContent
+      ).toContain("+5");
+      expect(
+        slot0?.querySelector('[data-testid="game-over-module-faction-0-player_1"]')?.textContent
+      ).toContain("0");
+      expect(
+        slot0?.querySelector('[data-testid="game-over-module-faction-0-player_1"] .game-over-module__badge')
+      ).toBeNull();
+      expect(
+        slot1?.querySelector('[data-testid="game-over-module-faction-1-player_1"]')?.textContent
+      ).toContain("+5");
+      expect(
+        slot1?.querySelector('[data-testid="game-over-module-faction-1-player_0"]')?.textContent
+      ).toContain("0");
+      expect(
+        slot1?.querySelector('[data-testid="game-over-module-faction-1-player_0"] .game-over-module__badge')
+      ).toBeNull();
+    } finally {
+      dom.unmount();
+    }
+
+    // Single Faction module preserves singleton data-testid without index suffix.
+    const singleState = {
+      ...state,
+      finalScoreResult: {
+        ...state.finalScoreResult,
+        config: {
+          ...state.finalScoreResult.config,
+          modules: [state.finalScoreResult.config.modules[0]!],
+        },
+        playerResults: state.finalScoreResult.playerResults.map((pr) => ({
+          ...pr,
+          moduleResults: [pr.moduleResults[0]!],
+        })),
+      },
+    };
+    const singleCtx = createMockGameContext(singleState, [], () => {}, { myPlayerId: "player_0" });
+    const singleDom = mountInDom(
+      <GameContext.Provider value={singleCtx}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      const singleton = singleDom.query('[data-testid="game-over-module-faction"]');
+      expect(singleton).not.toBeNull();
+      expect(singleton?.querySelector(".game-over-module__title")?.textContent).toBe(
+        "Elementalist's Greatest Enemy"
+      );
+      expect(singleDom.query('[data-testid="game-over-module-faction-0"]')).toBeNull();
+    } finally {
+      singleDom.unmount();
+    }
+  });
+
+  it("renders faction leaders victory and defeat banners", () => {
+    for (const [objectiveCompleted, expected, expectedClass] of [
+      [true, "Victory — All Faction Leaders Defeated!", "game-over-card__banner--success"],
+      [false, "Defeat — Faction Leaders Survived", "game-over-card__banner--incomplete"],
+    ] as const) {
+      const state = {
+        ...createTwoOrThreePlayerEndedState({ gameEnded: true, isTied: false }),
+        winningPlayerId: objectiveCompleted ? "player_0" : null,
+        finalScoreResult: {
+          config: {
+            baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+            achievements: { enabled: false, mode: ACHIEVEMENT_MODE_COMPETITIVE, overrides: {} },
+            modules: [
+              {
+                type: SCORING_MODULE_OBJECTIVE_COMPLETION,
+                objectives: [
+                  {
+                    id: OBJECTIVE_FACTION_LEADERS_DEFEATED,
+                    description: "Avatars of Tezla defeated",
+                    pointsEach: 10,
+                  },
+                ],
+              },
+            ],
+          },
+          playerResults: [
+            { playerId: "player_0", baseScore: 10, moduleResults: [], totalScore: 10 },
+            { playerId: "player_1", baseScore: 8, moduleResults: [], totalScore: 8 },
+          ],
+          rankings: ["player_0", "player_1"],
+          isTied: false,
+          objectiveCompleted,
+        },
+      };
+      const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+      const dom = mountInDom(
+        <GameContext.Provider value={ctx}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        const banner = dom.query('[data-testid="game-over-objective-banner"]');
+        expect(banner?.textContent).toBe(expected);
+        expect(banner?.classList.contains(expectedClass)).toBe(true);
+      } finally {
+        dom.unmount();
+      }
+    }
+  });
+
+  it("renders Graveyards Sealed objective banners for victory, coop tie, and solo/mp defeat", () => {
+    const modules = [
+      {
+        type: SCORING_MODULE_OBJECTIVE_COMPLETION,
+        objectives: [
+          {
+            id: OBJECTIVE_GRAVEYARDS_SEALED,
+            description: "Graveyards sealed",
+            pointsEach: 5,
+          },
+          {
+            id: OBJECTIVE_FACTION_LEADERS_DEFEATED,
+            description: "Necromancer defeated",
+            pointsEach: 10,
+          },
+        ],
+        allObjectivesCompletedBonus: 10,
+      },
+    ];
+    for (const [objectiveCompleted, isTied, isCoop, expected, expectedClass] of [
+      [
+        true,
+        false,
+        false,
+        "Victory — Graveyards Sealed & Necromancer Defeated!",
+        "game-over-card__banner--success",
+      ],
+      [
+        true,
+        true,
+        true,
+        "Victory — Graveyards Sealed & Necromancer Defeated!",
+        "game-over-card__banner--success",
+      ],
+      [false, false, false, "Defeat — Objective Not Completed", "game-over-card__banner--incomplete"],
+    ] as const) {
+      const state = {
+        ...createTwoOrThreePlayerEndedState({ gameEnded: true, isTied }),
+        winningPlayerId: objectiveCompleted && !isTied ? "player_0" : null,
+        finalScoreResult: {
+          config: {
+            baseScoreMode: isCoop ? BASE_SCORE_LOWEST_FAME : BASE_SCORE_INDIVIDUAL_FAME,
+            achievements: {
+              enabled: false,
+              mode: isCoop ? ACHIEVEMENT_MODE_COOP_BEST_ONLY : ACHIEVEMENT_MODE_COMPETITIVE,
+              overrides: {},
+            },
+            modules,
+          },
+          playerResults: [
+            { playerId: "player_0", baseScore: 10, moduleResults: [], totalScore: 10 },
+            { playerId: "player_1", baseScore: 8, moduleResults: [], totalScore: isTied ? 10 : 8 },
+          ],
+          rankings: ["player_0", "player_1"],
+          isTied,
+          objectiveCompleted,
+        },
+      };
+      const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+      const dom = mountInDom(
+        <GameContext.Provider value={ctx}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        const banner = dom.query('[data-testid="game-over-objective-banner"]');
+        expect(banner?.textContent).toBe(expected);
+        expect(banner?.classList.contains(expectedClass)).toBe(true);
+      } finally {
+        dom.unmount();
+      }
+    }
+
+    const soloDefeatState = createWireState({
+      phase: GAME_PHASE_END,
+      gameEnded: true,
+      winningPlayerId: null,
+      players: [createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, fame: 4 })],
+      finalScoreResult: {
+        config: {
+          baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+          achievements: { enabled: false, mode: ACHIEVEMENT_MODE_COMPETITIVE, overrides: {} },
+          modules,
+        },
+        playerResults: [{ playerId: "player_0", baseScore: 4, moduleResults: [], totalScore: 4 }],
+        rankings: ["player_0"],
+        isTied: false,
+        objectiveCompleted: false,
+      },
+    });
+    const soloDom = mountInDom(
+      <GameContext.Provider value={createMockGameContext(soloDefeatState, [], () => {}, { myPlayerId: "player_0" })}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      expect(soloDom.query('[data-testid="game-over-objective-banner"]')?.textContent).toBe(
+        "Defeat — Objective Not Completed"
+      );
+      expect(soloDom.container.textContent).toContain("Defeat");
+    } finally {
+      soloDom.unmount();
+    }
+  });
+
+  it("renders High Priestess victory and defeat banners for Hidden Valley Coop and Solo", () => {
+    const modules: FinalScoreResult["config"]["modules"] = [
+      {
+        type: SCORING_MODULE_OBJECTIVE_COMPLETION,
+        objectives: [
+          {
+            id: OBJECTIVE_FACTION_LEADERS_DEFEATED,
+            description: "High Priestess defeated",
+            pointsEach: 20,
+          },
+        ],
+      },
+    ];
+
+    for (const [objectiveCompleted, expectedText, expectedClass] of [
+      [true, "Victory — High Priestess Defeated!", "game-over-card__banner--success"],
+      [false, "Defeat — High Priestess Survived", "game-over-card__banner--incomplete"],
+    ] as const) {
+      const coopState = {
+        ...createTwoOrThreePlayerEndedState({ gameEnded: true }),
+        scenarioId: SCENARIO_HIDDEN_VALLEY_COOP_2P,
+        winningPlayerId: objectiveCompleted ? "player_0" : null,
+        finalScoreResult: {
+          config: {
+            baseScoreMode: BASE_SCORE_LOWEST_FAME,
+            achievements: { enabled: false, mode: ACHIEVEMENT_MODE_COOP_BEST_ONLY, overrides: {} },
+            modules,
+          },
+          playerResults: [
+            { playerId: "player_0", baseScore: 10, moduleResults: [], totalScore: 10 },
+            { playerId: "player_1", baseScore: 12, moduleResults: [], totalScore: 12 },
+          ],
+          rankings: ["player_0", "player_1"],
+          isTied: false,
+          objectiveCompleted,
+        },
+      };
+      const coopDom = mountInDom(
+        <GameContext.Provider value={createMockGameContext(coopState, [], () => {}, { myPlayerId: "player_0" })}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        const banner = coopDom.query('[data-testid="game-over-objective-banner"]');
+        expect(banner?.textContent).toBe(expectedText);
+        expect(banner?.classList.contains(expectedClass)).toBe(true);
+      } finally {
+        coopDom.unmount();
+      }
+
+      const soloState = createWireState({
+        phase: GAME_PHASE_END,
+        scenarioId: SCENARIO_HIDDEN_VALLEY_SOLO,
+        gameEnded: true,
+        winningPlayerId: objectiveCompleted ? "player_0" : null,
+        players: [createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, fame: 8 })],
+        finalScoreResult: {
+          config: {
+            baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+            achievements: { enabled: false, mode: ACHIEVEMENT_MODE_COMPETITIVE, overrides: {} },
+            modules,
+          },
+          playerResults: [{ playerId: "player_0", baseScore: 8, moduleResults: [], totalScore: 8 }],
+          rankings: ["player_0"],
+          isTied: false,
+          objectiveCompleted,
+        },
+      });
+      const soloDom = mountInDom(
+        <GameContext.Provider value={createMockGameContext(soloState, [], () => {}, { myPlayerId: "player_0" })}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        const banner = soloDom.query('[data-testid="game-over-objective-banner"]');
+        expect(banner?.textContent).toBe(expectedText);
+        expect(banner?.classList.contains(expectedClass)).toBe(true);
+      } finally {
+        soloDom.unmount();
+      }
+
+      const compState = {
+        ...createTwoOrThreePlayerEndedState({ gameEnded: true }),
+        scenarioId: SCENARIO_HIDDEN_VALLEY_COMP_2P,
+        winningPlayerId: objectiveCompleted ? "player_0" : null,
+        finalScoreResult: {
+          config: {
+            baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+            achievements: { enabled: true, mode: ACHIEVEMENT_MODE_COMPETITIVE, overrides: {} },
+            modules: [
+              {
+                type: SCORING_MODULE_FACTION,
+                factionName: FACTION_ELEMENTALIST_SCORING_ID,
+                titleName: "Greatest Enemy",
+                titleBonus: 5,
+                titleTiedBonus: 2,
+              },
+            ],
+          },
+          playerResults: [
+            { playerId: "player_0", baseScore: 14, moduleResults: [], totalScore: 14 },
+            { playerId: "player_1", baseScore: 10, moduleResults: [], totalScore: 10 },
+          ],
+          rankings: ["player_0", "player_1"],
+          isTied: false,
+          objectiveCompleted,
+        },
+      };
+      const compDom = mountInDom(
+        <GameContext.Provider value={createMockGameContext(compState, [], () => {}, { myPlayerId: "player_0" })}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        const banner = compDom.query('[data-testid="game-over-objective-banner"]');
+        expect(banner?.textContent).toBe(expectedText);
+        expect(banner?.classList.contains(expectedClass)).toBe(true);
+      } finally {
+        compDom.unmount();
       }
     }
   });

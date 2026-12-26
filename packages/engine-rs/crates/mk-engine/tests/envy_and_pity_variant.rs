@@ -509,3 +509,98 @@ fn pity_without_wound_in_deck_only_enumerates_keep_and_rejects_remove() {
         "remove_wound: true must fail when deck has no Wound"
     );
 }
+
+#[test]
+fn picking_turn_start_tactic_stashes_pending_until_unit_maintenance_finishes() {
+    use mk_data::tactics::TACTIC_MANA_STEAL;
+    use mk_data::units::UNIT_MAGIC_FAMILIARS;
+    use mk_types::enums::ManaColor;
+    use mk_types::ids::{TacticId, UnitInstanceId};
+    use mk_types::pending::{UnitMaintenanceEntry, MAX_UNIT_MAINTENANCE};
+
+    let mut state = setup_mp_envy_pity(59, EnvyAndPityVariant::Normal, 2);
+    state.round_phase = RoundPhase::TacticsSelection;
+    state.current_tactic_selector = Some(state.players[0].id.clone());
+    state.available_tactics = vec![TacticId::from(TACTIC_MANA_STEAL)];
+    state.source.dice = vec![mk_types::state::SourceDie {
+        id: mk_types::ids::SourceDieId::from("die_0"),
+        color: ManaColor::Red,
+        is_depleted: false,
+        taken_by_player_id: None,
+    }];
+    state.players[0].crystals.blue = 1;
+    let unit_inst = UnitInstanceId::from("unit_fam_0");
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
+        instance_id: unit_inst.clone(),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    let mut entries = arrayvec::ArrayVec::<UnitMaintenanceEntry, MAX_UNIT_MAINTENANCE>::new();
+    entries.push(UnitMaintenanceEntry {
+        unit_instance_id: unit_inst.clone(),
+        unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
+    });
+    state.players[0].pending.active = Some(ActivePending::UnitMaintenance(entries));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_MANA_STEAL),
+        },
+        epoch,
+    )
+    .expect("SelectTactic ManaSteal should succeed");
+
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::UnitMaintenance(_))
+        ),
+        "UnitMaintenance must remain active after picking ManaSteal"
+    );
+    assert!(
+        matches!(
+            state.players[0].pending.stashed_turn_start_pending.as_deref(),
+            Some(ActivePending::TacticDecision(
+                mk_types::pending::PendingTacticDecision::ManaSteal
+            ))
+        ),
+        "ManaSteal pending should be stashed while UnitMaintenance is active"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveUnitMaintenance {
+            unit_instance_id: unit_inst,
+            keep_unit: true,
+            crystal_color: Some(BasicManaColor::Blue),
+            new_mana_token_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .expect("ResolveUnitMaintenance should succeed");
+
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::TacticDecision(
+                mk_types::pending::PendingTacticDecision::ManaSteal
+            ))
+        ),
+        "stashed ManaSteal pending must restore once UnitMaintenance completes"
+    );
+    assert!(state.players[0].pending.stashed_turn_start_pending.is_none());
+}

@@ -32,6 +32,7 @@ import { CircletOfProficiencyDecision } from "./Overlays/CircletOfProficiencyDec
 import { CrystalJoyReclaimDecision } from "./Overlays/CrystalJoyReclaimDecision";
 import { MeditationDecision } from "./Overlays/MeditationDecision";
 import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
+import { FreeExploreOverlay } from "./Overlays/FreeExploreOverlay";
 import { HexCostReductionOverlay } from "./Overlays/HexCostReductionOverlay";
 import { PursuitMoveChoiceOverlay } from "./Overlays/PursuitMoveChoiceOverlay";
 import { RampagingChallengeOverlay } from "./Overlays/RampagingChallengeOverlay";
@@ -169,6 +170,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         onOpenHealing={handleOpenHealing}
         isHealingOpen={isHealingOverlayOpen}
       />
+      <FreeExploreOverlay />
       <HexCostReductionOverlay />
       <PursuitMoveChoiceOverlay />
       <RampagingChallengeOverlay />

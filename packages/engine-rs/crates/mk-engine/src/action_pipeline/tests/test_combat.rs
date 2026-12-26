@@ -7591,3 +7591,298 @@ fn assign_damage_all_defeated_collapses_in_one_click() {
         "Direct collapse from AssignDamage must not emit CombatPhaseChanged"
     );
 }
+
+#[test]
+fn rampage_partial_victory_green_plus_brown_retains_slot_and_tracks_cleared_hex() {
+    use mk_data::enemies::ENEMY_MINOTAUR;
+    use mk_types::hex::HexCoord;
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.scenario_config.rampage_variant = RampageVariant::Rampage;
+    state.players[0].reputation = -2;
+    let hex_a = HexCoord::new(1, -1);
+    let origin = HexCoord::new(0, 0);
+    let skirt_target = HexCoord::new(1, 0);
+    clear_hex_for_plains(&mut state, hex_a);
+    clear_hex_for_plains(&mut state, skirt_target);
+    let green_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1));
+    let brown_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1));
+    {
+        let hex = state.map.hexes.get_mut(&hex_a.key()).unwrap();
+        hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        hex.enemies.push(HexEnemy {
+            token_id: green_tok.clone(),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: brown_tok.clone(),
+            color: EnemyColor::Brown,
+            is_revealed: true,
+        });
+    }
+    state.players[0].position = Some(origin);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging { hex: hex_a },
+        epoch,
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+
+    // Defeat only the Green token; the Brown token survives.
+    let green_idx = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .position(|e| e.origin == CombatEnemyOrigin::MapToken { hex_coord: hex_a, token_id: green_tok.clone() })
+        .unwrap();
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, green_idx);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    // +1 rep granted immediately, rampaging slot retained while Brown remains, not yet queued.
+    assert_eq!(state.players[0].reputation, -1);
+    let hex_mid = state.map.hexes.get(&hex_a.key()).unwrap();
+    assert_eq!(hex_mid.enemies.len(), 1);
+    assert_eq!(hex_mid.enemies[0].token_id, brown_tok);
+    assert_eq!(hex_mid.rampaging_enemies.as_slice(), &[RampagingEnemyType::OrcMarauder]);
+    assert!(!state.map.defeated_rampaging_hexes.contains_key(&hex_a.key()));
+
+    // Lone Brown token still blocks entry, provokes on skirting, and allows ChallengeRampaging.
+    assert_eq!(
+        crate::movement::evaluate_move_entry(&state, 0, hex_a).block_reason,
+        Some(crate::movement::MoveBlockReason::Rampaging)
+    );
+    assert_eq!(
+        crate::movement::find_provoked_rampaging_enemies(&state, 0, origin, skirt_target),
+        vec![hex_a]
+    );
+    // Advance past turn 1's action flag so ChallengeRampaging is legal on the next turn.
+    state.players[0].flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo).actions;
+    assert!(legal.contains(&LegalAction::ChallengeRampaging { hex: hex_a }));
+
+    // Subsequent combat defeats the surviving Brown token -> +1 rep, clears slot, queues hex.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging { hex: hex_a },
+        epoch,
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    assert_eq!(state.players[0].reputation, 0);
+    let hex_after = state.map.hexes.get(&hex_a.key()).unwrap();
+    assert!(hex_after.enemies.is_empty());
+    assert!(hex_after.rampaging_enemies.is_empty());
+    assert_eq!(
+        state
+            .map
+            .defeated_rampaging_hexes
+            .get(&hex_a.key())
+            .map(|s| s.as_slice()),
+        Some(&[RampagingEnemyType::OrcMarauder][..])
+    );
+}
+
+#[test]
+fn rampage_red_plus_brown_awards_two_for_red_one_for_brown_and_clamps() {
+    use mk_data::enemies::{ENEMY_FIRE_DRAGON, ENEMY_MINOTAUR};
+    use mk_types::hex::HexCoord;
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.scenario_config.rampage_variant = RampageVariant::MoreRampage;
+    state.players[0].reputation = -4;
+    let hex_a = HexCoord::new(1, -1);
+    clear_hex_for_plains(&mut state, hex_a);
+    let red_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_FIRE_DRAGON, 1));
+    let brown_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1));
+    {
+        let hex = state.map.hexes.get_mut(&hex_a.key()).unwrap();
+        hex.rampaging_enemies.push(RampagingEnemyType::Draconum);
+        hex.enemies.push(HexEnemy {
+            token_id: red_tok.clone(),
+            color: EnemyColor::Red,
+            is_revealed: true,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: brown_tok,
+            color: EnemyColor::Brown,
+            is_revealed: true,
+        });
+    }
+    state.players[0].position = Some(HexCoord::new(0, 0));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging { hex: hex_a },
+        epoch,
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+
+    // Defeat Red first -> +2 immediately while Brown keeps hex active.
+    let red_idx = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .position(|e| e.origin == CombatEnemyOrigin::MapToken { hex_coord: hex_a, token_id: red_tok.clone() })
+        .unwrap();
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, red_idx);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, -2);
+    assert_eq!(
+        state.map.hexes.get(&hex_a.key()).unwrap().rampaging_enemies.as_slice(),
+        &[RampagingEnemyType::Draconum]
+    );
+    assert!(!state.map.defeated_rampaging_hexes.contains_key(&hex_a.key()));
+
+    // Defeat remaining Brown at reputation 7 on next turn -> clamps to 7 and records Draconum slot.
+    state.players[0].reputation = 7;
+    state.players[0].flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging { hex: hex_a },
+        epoch,
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    assert_eq!(state.players[0].reputation, 7);
+    assert!(state.map.hexes.get(&hex_a.key()).unwrap().enemies.is_empty());
+    assert_eq!(
+        state
+            .map
+            .defeated_rampaging_hexes
+            .get(&hex_a.key())
+            .map(|s| s.as_slice()),
+        Some(&[RampagingEnemyType::Draconum][..])
+    );
+}
+
+#[test]
+fn rampage_simultaneous_defeat_grants_combined_rep_and_non_rampaging_hex_is_ignored() {
+    use mk_data::enemies::{ENEMY_CROSSBOWMEN, ENEMY_FIRE_DRAGON, ENEMY_MINOTAUR};
+    use mk_types::hex::HexCoord;
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.scenario_config.rampage_variant = RampageVariant::Rampage;
+    state.players[0].reputation = -2;
+    let hex_a = HexCoord::new(1, -1);
+    clear_hex_for_plains(&mut state, hex_a);
+    {
+        let hex = state.map.hexes.get_mut(&hex_a.key()).unwrap();
+        hex.rampaging_enemies.push(RampagingEnemyType::Draconum);
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_FIRE_DRAGON, 1)),
+            color: EnemyColor::Red,
+            is_revealed: true,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1)),
+            color: EnemyColor::Brown,
+            is_revealed: true,
+        });
+    }
+    state.players[0].position = Some(HexCoord::new(0, 0));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging { hex: hex_a },
+        epoch,
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    // Defeat both enemies in a single combat -> +3 rep total (+2 Red + +1 Brown).
+    // After defeating index 0, the remaining enemy shifts to index 0.
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 1);
+    assert!(state.map.defeated_rampaging_hexes.contains_key(&hex_a.key()));
+
+    // Non-rampaging Keep hex must NOT grant rep or queue for respawn.
+    let keep_hex = HexCoord::new(1, 0);
+    clear_hex_for_plains(&mut state, keep_hex);
+    {
+        let hex = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
+        hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CROSSBOWMEN, 1)),
+            color: EnemyColor::Gray,
+            is_revealed: true,
+        });
+    }
+    let rep_before_keep = state.players[0].reputation;
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_CROSSBOWMEN, 1))],
+        false,
+        Some(keep_hex),
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, rep_before_keep);
+    assert!(!state.map.defeated_rampaging_hexes.contains_key(&keep_hex.key()));
+}

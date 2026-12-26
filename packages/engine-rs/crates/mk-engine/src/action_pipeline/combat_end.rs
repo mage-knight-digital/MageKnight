@@ -48,6 +48,7 @@ pub(crate) fn final_turns_after_scenario_objective(state: &GameState) -> u32 {
 
 struct CombatEndSummary {
     site_conquered: bool,
+    any_leader_survived: bool,
     all_non_summoned_defeated: bool,
     all_volkare_troops_defeated: bool,
     city_shield_owners: Vec<PlayerId>,
@@ -143,8 +144,10 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                 }
                 CombatEnemyOrigin::EncounterOnly { .. } => true,
                 CombatEnemyOrigin::FactionLeader { hex_coord, .. } => {
-                    combat.combat_context == CombatContext::LiberateLocation
-                        && *hex_coord == combat.combat_hex_coord
+                    matches!(
+                        combat.combat_context,
+                        CombatContext::LiberateLocation | CombatContext::Standard
+                    ) && *hex_coord == combat.combat_hex_coord
                 }
                 CombatEnemyOrigin::Pursuer { .. }
                 | CombatEnemyOrigin::Incantation { .. }
@@ -287,8 +290,17 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         })
         .unwrap_or_default();
 
+    let any_leader_survived = combat.enemies.iter().any(|e| {
+        matches!(
+            e.origin,
+            CombatEnemyOrigin::FactionLeader { hex_coord, .. }
+                if hex_coord == combat.combat_hex_coord
+        ) && !e.is_defeated
+    });
+
     CombatEndSummary {
         site_conquered,
+        any_leader_survived,
         all_non_summoned_defeated,
         all_volkare_troops_defeated,
         city_shield_owners,
@@ -320,14 +332,22 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
     }
 }
 
+struct ReconciledCombatTokens {
+    eliminated_volkare_tokens: Vec<(EnemyTokenId, EnemyColor)>,
+    defeated_rampaging_elementalists: u32,
+}
+
 /// Remove defeated and failed temporary map tokens, handle Spawning Grounds replacement
 /// and rampaging reputation bonuses, discard summoned tokens, and eliminate defeated
-/// Volkare army tokens. Returns any eliminated `(EnemyTokenId, EnemyColor)` Volkare tokens.
+/// Volkare army tokens. Returns eliminated Volkare tokens and defeated rampaging
+/// Elementalist count (when `free_explore_on_elementalist_defeat` is enabled).
 fn reconcile_combat_tokens(
     state: &mut GameState,
     player_idx: usize,
     summary: &CombatEndSummary,
-) -> Vec<(EnemyTokenId, EnemyColor)> {
+) -> ReconciledCombatTokens {
+    let track_free_explores = state.scenario_config.free_explore_on_elementalist_defeat;
+    let mut defeated_rampaging_elementalists: u32 = 0;
     let mut held_counts: BTreeMap<EnemyTokenId, usize> = BTreeMap::new();
     for token_id in state
         .players
@@ -392,19 +412,53 @@ fn reconcile_combat_tokens(
 
             // Clear rampaging enemy type slots whose tokens have all been defeated,
             // and accumulate reputation bonus for each cleared rampaging encounter.
-            // Draconum: +2 rep, Marauding Orcs: +1 rep per token defeated.
-            if !to_remove.is_empty() {
-                let mut rampaging_rep_delta: i32 = 0;
-                let remaining_colors: Vec<EnemyColor> = hex.enemies.iter().map(|e| e.color).collect();
-                hex.rampaging_enemies.retain(|rampaging_type| {
-                    let color = rampaging_enemy_color(*rampaging_type);
-                    if remaining_colors.contains(&color) {
-                        true // matching-color enemies still on hex, keep slot
-                    } else {
-                        rampaging_rep_delta += rampaging_reputation_bonus(*rampaging_type);
-                        false // all enemies of this color defeated, clear slot
+            // Base game: Draconum +2, Marauding Orcs +1 once all matching-color tokens are gone.
+            // Rampage! variants: retain all rampaging slots while any token remains on the hex,
+            // award per-token reputation immediately (+2 Red, +1 Green/Brown), and record the
+            // original slot(s) in `defeated_rampaging_hexes` only once the hex is fully cleared.
+            if !to_remove.is_empty() && !hex.rampaging_enemies.is_empty() {
+                if track_free_explores {
+                    for (token_id, color) in &to_remove {
+                        let matches_rampaging = hex
+                            .rampaging_enemies
+                            .iter()
+                            .any(|r| rampaging_enemy_color(*r) == *color);
+                        let is_elementalist = mk_data::enemies::get_enemy(&enemy_id_from_token(token_id))
+                            .is_some_and(|d| d.faction == Some(mk_types::enums::Faction::Elementalist));
+                        if matches_rampaging && is_elementalist {
+                            defeated_rampaging_elementalists += 1;
+                        }
                     }
-                });
+                }
+                let mut rampaging_rep_delta: i32 = 0;
+                if state.scenario_config.rampage_variant == RampageVariant::None {
+                    let remaining_colors: Vec<EnemyColor> =
+                        hex.enemies.iter().map(|e| e.color).collect();
+                    hex.rampaging_enemies.retain(|rampaging_type| {
+                        let color = rampaging_enemy_color(*rampaging_type);
+                        if remaining_colors.contains(&color) {
+                            true // matching-color enemies still on hex, keep slot
+                        } else {
+                            rampaging_rep_delta += rampaging_reputation_bonus(*rampaging_type);
+                            false // all enemies of this color defeated, clear slot
+                        }
+                    });
+                } else {
+                    for &(_, color) in &to_remove {
+                        rampaging_rep_delta += match color {
+                            EnemyColor::Red => 2,
+                            EnemyColor::Green | EnemyColor::Brown => 1,
+                            _ => 0,
+                        };
+                    }
+                    if hex.enemies.is_empty() {
+                        let cleared_slots = hex.rampaging_enemies.drain(..).collect();
+                        state
+                            .map
+                            .defeated_rampaging_hexes
+                            .insert(hex_key.clone(), cleared_slots);
+                    }
+                }
                 if rampaging_rep_delta > 0 {
                     state.players[player_idx].reputation =
                         (state.players[player_idx].reputation as i32 + rampaging_rep_delta)
@@ -479,6 +533,12 @@ fn reconcile_combat_tokens(
             {
                 if let Some(rampaging_type) = state.pursuing_enemies[pos].rampaging_type {
                     rampaging_rep_delta += rampaging_reputation_bonus(rampaging_type);
+                    if track_free_explores
+                        && mk_data::enemies::get_enemy(&enemy_id_from_token(token_id))
+                            .is_some_and(|d| d.faction == Some(mk_types::enums::Faction::Elementalist))
+                    {
+                        defeated_rampaging_elementalists += 1;
+                    }
                 }
                 state.pursuing_enemies.remove(pos);
                 to_discard.push((token_id.clone(), *color));
@@ -503,7 +563,7 @@ fn reconcile_combat_tokens(
 
     // 5. Permanently remove defeated Volkare troops from Volkare's army and discard them
     //    unless kept/keepable for Puppet Master.
-    if summary.defeated_volkare_tokens.is_empty() {
+    let eliminated_volkare_tokens = if summary.defeated_volkare_tokens.is_empty() {
         Vec::new()
     } else if let Some(army) = state.volkare.as_mut().and_then(|v| v.army.as_mut()) {
         let removed = crate::combat::remove_enemy_tokens(
@@ -514,6 +574,11 @@ fn reconcile_combat_tokens(
         removed
     } else {
         Vec::new()
+    };
+
+    ReconciledCombatTokens {
+        eliminated_volkare_tokens,
+        defeated_rampaging_elementalists,
     }
 }
 
@@ -633,6 +698,8 @@ fn resolve_site_conquest(
                     return outcomes;
                 }
                 crate::liberation::complete_liberation(state, player_idx, coord);
+            } else {
+                outcomes.withdraw_to = summary.assault_origin;
             }
         }
         CombatContext::BurnMonastery => {
@@ -765,7 +832,7 @@ fn resolve_site_conquest(
             }
             if !defer_coop_city_resolution
                 && !summary.site_conquered
-                && summary.is_at_fortified_site
+                && (summary.is_at_fortified_site || summary.any_leader_survived)
             {
                 outcomes.withdraw_to = summary.assault_origin;
             }
@@ -990,27 +1057,33 @@ pub(super) fn end_combat(
         .is_some_and(|s| s.combat_context == CombatContext::Volkare)
         && state.pending_volkare_coop.is_some();
 
-    let (outcomes, combat_context, participant_player_ids, eliminated_volkare_tokens) =
-        if let Some(ref summary) = summary {
-            let eliminated_volkare_tokens = reconcile_combat_tokens(state, player_idx, summary);
-            let outcomes = resolve_site_conquest(
-                state,
-                player_idx,
-                summary,
-                &eliminated_volkare_tokens,
-                defer_coop_city_resolution,
-                defer_volkare_coop_resolution,
-            );
-            check_mines_liberation_scenario_end(state);
-            (
-                outcomes,
-                Some(summary.combat_context),
-                summary.participant_player_ids.clone(),
-                eliminated_volkare_tokens,
-            )
-        } else {
-            (CombatEndOutcomes::default(), None, Vec::new(), Vec::new())
-        };
+    let (
+        outcomes,
+        combat_context,
+        participant_player_ids,
+        eliminated_volkare_tokens,
+        defeated_rampaging_elementalists,
+    ) = if let Some(ref summary) = summary {
+        let reconciled = reconcile_combat_tokens(state, player_idx, summary);
+        let outcomes = resolve_site_conquest(
+            state,
+            player_idx,
+            summary,
+            &reconciled.eliminated_volkare_tokens,
+            defer_coop_city_resolution,
+            defer_volkare_coop_resolution,
+        );
+        check_mines_liberation_scenario_end(state);
+        (
+            outcomes,
+            Some(summary.combat_context),
+            summary.participant_player_ids.clone(),
+            reconciled.eliminated_volkare_tokens,
+            reconciled.defeated_rampaging_elementalists,
+        )
+    } else {
+        (CombatEndOutcomes::default(), None, Vec::new(), Vec::new(), 0)
+    };
 
     if outcomes.burn_monastery_reward {
         sites::queue_site_reward(state, player_idx, SiteReward::Artifact { count: 1 });
@@ -1023,6 +1096,9 @@ pub(super) fn end_combat(
     }
     if let Some(site_type) = outcomes.conquered_site_type {
         queue_conquered_site_reward(state, player_idx, site_type);
+    }
+    if defeated_rampaging_elementalists > 0 {
+        sites::queue_free_explores(state, player_idx, defeated_rampaging_elementalists);
     }
 
     // Dueling: award fame bonus if target defeated without unit involvement
@@ -1080,6 +1156,7 @@ pub(super) fn end_combat(
     crate::modifiers::expire_modifiers_combat(&mut state.active_modifiers);
 
     settle_faction_leaders_combat_end(state);
+    crate::faction_scenarios::check_faction_leader_scenario_end(state);
 
     // Clear combat state
     state.combat = None;

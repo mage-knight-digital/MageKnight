@@ -267,7 +267,10 @@ pub(crate) fn is_skill_usable_in_context(
     // Suppress influence-only skills when player is not interacting (same as cards).
     // Arcane Disguise is exempt because its IgnoreReputation option is usable outside
     // interaction (pending-choice enumeration hides its Influence option when not interacting).
-    if !is_interacting && skill_id.as_str() != SKILL_KRANG_ARCANE_DISGUISE {
+    if !is_interacting
+        && !crate::faction_scenarios::can_use_influence_for_explore(state, player_idx)
+        && skill_id.as_str() != SKILL_KRANG_ARCANE_DISGUISE
+    {
         if let Some(ref effect) = def.effect {
             if crate::legal_actions::cards::is_influence_only(effect) {
                 return false;
@@ -663,6 +666,15 @@ pub(crate) fn apply_borrowed_skill(
             "Skill {} cannot be borrowed with Circlet of Proficiency",
             skill_id.as_str()
         )));
+    }
+    if matches!(def.usage_type, SkillUsageType::OncePerTurn)
+        && state.players[player_idx]
+            .flags
+            .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+    {
+        return Err(ApplyError::InternalError(
+            "Once-per-turn skills cannot be borrowed in limited combat".into(),
+        ));
     }
 
     // Compendium special cases for Krang's flip-capable and wheel skills:

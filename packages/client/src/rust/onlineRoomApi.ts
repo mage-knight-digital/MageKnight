@@ -27,6 +27,7 @@ export const WS_CLOSE_SESSION_SUPERSEDED = 4001;
 
 export const ERR_INVALID_PLAYER_COUNT = "invalid_player_count" as const;
 export const ERR_INVALID_SCENARIO = "invalid_scenario" as const;
+export const ERR_INVALID_MAP_CONFIG = "invalid_map_config" as const;
 export const ERR_GAME_NOT_FOUND = "game_not_found" as const;
 export const ERR_GAME_ALREADY_STARTED = "game_already_started" as const;
 export const ERR_GAME_NOT_STARTED = "game_not_started" as const;
@@ -106,6 +107,8 @@ export function formatOnlineError(code: string | undefined, fallbackMessage?: st
       return "Online games require between 2 and 5 players.";
     case ERR_INVALID_SCENARIO:
       return "Selected scenario is not valid for that player count.";
+    case ERR_INVALID_MAP_CONFIG:
+      return fallbackMessage?.trim() || "Selected map shape or tile counts are invalid for this scenario.";
     case ERR_NOT_IN_LOBBY:
       return "This room is no longer in the pre-game lobby.";
     case ERR_CONCEDE_NOT_ALLOWED:

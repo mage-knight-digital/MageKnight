@@ -1163,6 +1163,7 @@ fn finalize_cooperative_assault(state: &mut GameState, acting_player_idx: usize)
         CooperativeAssaultTarget::FactionLeader { faction } => {
             // Covers a last participant who skipped entry and never fought.
             crate::action_pipeline::settle_faction_leader(state, faction);
+            crate::faction_scenarios::check_faction_leader_scenario_end(state);
             let leader_defeated = state
                 .faction_leaders
                 .get(&faction)
@@ -6001,7 +6002,7 @@ mod tests {
         );
         place_players_adjacent(&mut state, city_pos);
         let expected_len =
-            mk_data::city_garrison::get_city_garrison(BasicManaColor::Blue, 2).len();
+            mk_data::city_garrison::get_scaled_city_garrison(BasicManaColor::Blue, 2).len();
         assert!(expected_len >= 2);
 
         let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
@@ -6677,6 +6678,7 @@ mod tests {
             coord: pursuer_from,
             is_flipped: false,
             rampaging_type: None,
+            from_setup_tile: false,
         });
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
@@ -6879,6 +6881,7 @@ mod tests {
             coord: pursuer_from,
             is_flipped: true,
             rampaging_type: None,
+            from_setup_tile: false,
         });
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();

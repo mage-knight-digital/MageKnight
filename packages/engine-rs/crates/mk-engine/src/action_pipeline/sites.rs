@@ -1025,6 +1025,83 @@ pub(super) fn apply_altar_tribute(
     })
 }
 
+pub(super) fn apply_seal_graveyard(
+    state: &mut GameState,
+    player_idx: usize,
+    mana_source: &mk_types::legal_action::ManaSourceInfo,
+) -> Result<ApplyResult, ApplyError> {
+    if state.combat.is_some() {
+        return Err(ApplyError::InternalError(
+            "SealGraveyard: cannot seal during combat".into(),
+        ));
+    }
+
+    let player = &state.players[player_idx];
+    if player.flags.intersects(
+        PlayerFlags::IS_RESTING | PlayerFlags::HAS_RESTED_THIS_TURN | PlayerFlags::KNOCKED_OUT,
+    ) {
+        return Err(ApplyError::InternalError(
+            "SealGraveyard: cannot seal while resting or knocked out".into(),
+        ));
+    }
+
+    let pos = player
+        .position
+        .ok_or_else(|| ApplyError::InternalError("SealGraveyard: no position".into()))?;
+    if !crate::pvp::other_players_on_hex(state, player_idx, pos).is_empty() {
+        return Err(ApplyError::InternalError(
+            "SealGraveyard: cannot seal while another hero shares the hex".into(),
+        ));
+    }
+
+    let hex_key = pos.key();
+    let is_sealable = state
+        .map
+        .liberation_sites
+        .get(&hex_key)
+        .is_some_and(|lib| {
+            lib.site_type == SiteType::Graveyard
+                && lib.is_liberated
+                && lib.requires_sealing
+                && lib.sealed_by.is_none()
+        });
+    if !is_sealable {
+        return Err(ApplyError::InternalError(
+            "SealGraveyard: location is not a liberated unsealed Graveyard".into(),
+        ));
+    }
+
+    let plan = mana::validate_mana_sources_for_costs(
+        state,
+        player_idx,
+        &[mana_source.color],
+        std::slice::from_ref(mana_source),
+    )
+    .map_err(|msg| ApplyError::InternalError(format!("SealGraveyard: {msg}")))?;
+
+    mana::consume_mana_payment_plan(state, player_idx, &plan)
+        .map_err(|msg| ApplyError::InternalError(format!("SealGraveyard: {msg}")))?;
+
+    let player_id = state.players[player_idx].id.clone();
+    if let Some(lib) = state.map.liberation_sites.get_mut(&hex_key) {
+        lib.sealed_by = Some(player_id.clone());
+    }
+    if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
+        if let Some(ref mut site) = hex.site {
+            site.owner = Some(player_id.clone());
+        }
+        hex.shield_tokens.push(player_id);
+    }
+
+    crate::effect_queue::change_reputation(&mut state.players[player_idx], 1);
+    crate::faction_scenarios::check_faction_leader_scenario_end(state);
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: vec![],
+    })
+}
 
 // =============================================================================
 // Banner assignment handlers
@@ -1503,8 +1580,9 @@ pub(super) fn apply_add_elite_to_offer(
     // Deduct influence
     state.players[player_idx].influence_points -= cost;
 
-    // Pop from unit deck and add to unit offer
-    if let Some(unit_id) = state.decks.unit_deck.pop() {
+    // Draw from top of unit deck (index 0) and add to unit offer
+    if !state.decks.unit_deck.is_empty() {
+        let unit_id = state.decks.unit_deck.remove(0);
         crate::volkare::push_unit_offer(state, unit_id);
     }
 
@@ -1883,13 +1961,45 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
     }
 }
 
-/// Promote deferred site rewards until an active pending is created or none remain.
+/// Queue `count` deferred Free Explores (merging with any existing entry) and promote if idle.
+pub(super) fn queue_free_explores(state: &mut GameState, player_idx: usize, count: u32) {
+    if count == 0 {
+        return;
+    }
+    let deferred = &mut state.players[player_idx].pending.deferred;
+    if let Some(DeferredPending::FreeExplores(existing)) = deferred
+        .iter_mut()
+        .find(|entry| matches!(entry, DeferredPending::FreeExplores(_)))
+    {
+        *existing = existing.saturating_add(count);
+    } else {
+        deferred.push(DeferredPending::FreeExplores(count));
+    }
+    promote_site_reward(state, player_idx);
+}
+
+/// Promote deferred site rewards (and then Free Explores) until an active pending is created or none remain.
 pub(super) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
     while state.players[player_idx].pending.active.is_none() {
-        let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) else {
+        if let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) {
+            activate_or_resolve_site_reward(state, player_idx, reward);
+            continue;
+        }
+        let free_pos = state.players[player_idx]
+            .pending
+            .deferred
+            .iter()
+            .position(|entry| matches!(entry, DeferredPending::FreeExplores(_)));
+        let Some(pos) = free_pos else {
             break;
         };
-        activate_or_resolve_site_reward(state, player_idx, reward);
+        let DeferredPending::FreeExplores(count) = state.players[player_idx].pending.deferred.remove(pos) else {
+            unreachable!();
+        };
+        if count > 0 && !crate::legal_actions::explore::enumerate_free_explore_targets(state).is_empty() {
+            state.players[player_idx].pending.active =
+                Some(ActivePending::FreeExplore { remaining: count });
+        }
     }
 }
 
