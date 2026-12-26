@@ -6,7 +6,8 @@ use mk_engine::client_state::to_client_state;
 use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{
-    create_multiplayer_game, place_initial_tiles, try_create_multiplayer_game_with_teams,
+    apply_friendly_variants, create_multiplayer_game, place_initial_tiles,
+    try_create_multiplayer_game_with_teams,
 };
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{DayNightSequence, Hero, Team, VolkareCampTileMode};
@@ -14,7 +15,7 @@ use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::AchievementMode;
-use mk_types::state::{GameState, ScenarioConfig};
+use mk_types::state::{FriendlyGameVariants, GameState, ScenarioConfig};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -653,6 +654,7 @@ pub struct CreateRoomOptions {
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
+    pub friendly_variants: FriendlyGameVariants,
     pub randomize_teams: bool,
 }
 
@@ -682,6 +684,7 @@ struct GameRoom {
     volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     variants: mk_types::state::CompetitiveVariantsConfig,
     enabled_expansions: Vec<mk_types::scoring::ExpansionId>,
+    friendly_variants: FriendlyGameVariants,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -709,6 +712,8 @@ impl GameRoom {
             volkare_race_level: self.volkare_race_level,
             variants: (!self.variants.is_empty()).then_some(self.variants),
             enabled_expansions: self.enabled_expansions.clone(),
+            friendly_variants: (!self.friendly_variants.is_empty())
+                .then_some(self.friendly_variants),
         }
     }
 
@@ -787,6 +792,7 @@ impl GameRoom {
         scenario_config.pursuit_variant = self.pursuit_variant;
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
+        apply_friendly_variants(&mut scenario_config, self.friendly_variants);
         apply_balanced_development(&mut scenario_config, self.balanced_development)
             .expect("validated balanced_development must apply");
         apply_city_level_override(&mut scenario_config, self.city_level)
@@ -998,6 +1004,7 @@ impl RoomRegistry {
             random_tile_orientation: false,
             pursuit_variant: false,
             volkare_camp_tile: None,
+            friendly_variants: FriendlyGameVariants::default(),
             randomize_teams: false,
         })
     }
@@ -1024,6 +1031,7 @@ impl RoomRegistry {
             random_tile_orientation,
             pursuit_variant,
             volkare_camp_tile,
+            friendly_variants,
             randomize_teams,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
@@ -1111,6 +1119,7 @@ impl RoomRegistry {
             volkare_race_level,
             variants: variants.unwrap_or_default(),
             enabled_expansions: scenario_config.enabled_expansions.clone(),
+            friendly_variants,
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,
@@ -3843,5 +3852,69 @@ mod tests {
         assert_eq!(started.state.players[4].hero, Hero::Wolfhawk);
         assert_eq!(started.state.source.dice.len(), 7);
         assert_eq!(started.state.offers.units.len(), 7);
+    }
+
+    #[test]
+    fn friendly_variants_propagate_to_started_room_game() {
+        use mk_data::offers::COMPETITIVE_SPELL_IDS;
+        use mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P;
+        use mk_data::skills::is_interactive_skill;
+
+        let mut reg = RoomRegistry::new();
+        let all_friendly = FriendlyGameVariants {
+            no_interactive_spells: true,
+            no_interactive_skills: true,
+            no_pvp_combat: true,
+            friendly_mana: true,
+        };
+
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(7),
+                hero_id: Some(Hero::Arythea),
+                friendly_variants: all_friendly,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(p0.lobby.friendly_variants, Some(all_friendly));
+
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        assert_eq!(p1.lobby.friendly_variants, Some(all_friendly));
+        let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+
+        let entry = reg.rooms.get(&p0.game_id).unwrap();
+        assert_eq!(entry.room.status, LobbyStatus::Started);
+        let started = entry.room.started_game.as_ref().unwrap();
+        assert!(!started.state.scenario_config.pvp_enabled);
+        assert!(started.state.scenario_config.friendly_mana);
+        assert!(started.state.scenario_config.remove_competitive_spells);
+        assert!(started.state.scenario_config.remove_interactive_skills);
+        for id in COMPETITIVE_SPELL_IDS {
+            assert!(!started.state.decks.spell_deck.iter().any(|c| c.as_str() == id));
+            assert!(!started.state.offers.spells.iter().any(|c| c.as_str() == id));
+        }
+        for player in &started.state.players {
+            assert!(player
+                .remaining_hero_skills
+                .iter()
+                .all(|s| !is_interactive_skill(s.as_str())));
+        }
+
+        // Empty variants omit friendlyVariants on LobbyState.
+        let default_room = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(8),
+                hero_id: Some(Hero::Arythea),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(default_room.lobby.friendly_variants.is_none());
     }
 }

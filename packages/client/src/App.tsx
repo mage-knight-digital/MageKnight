@@ -35,7 +35,11 @@ import {
   toWireDayNightSequence,
 } from "./rust";
 import { getRuntimeRustServerUrl } from "./runtime/rustServerUrl";
-import { normalizeCompetitiveVariants, type GameConfig } from "@mage-knight/shared";
+import {
+  hasAnyFriendlyVariant,
+  normalizeCompetitiveVariants,
+  type GameConfig,
+} from "@mage-knight/shared";
 
 const MODE_PARAM = "mode" as const;
 const PLAYER_ID_PARAM = "playerId" as const;
@@ -202,6 +206,9 @@ export function App() {
           : {}),
         ...(normalizeCompetitiveVariants(params.variants)
           ? { variants: normalizeCompetitiveVariants(params.variants) }
+          : {}),
+        ...(hasAnyFriendlyVariant(params.friendlyVariants)
+          ? { friendlyVariants: params.friendlyVariants }
           : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;

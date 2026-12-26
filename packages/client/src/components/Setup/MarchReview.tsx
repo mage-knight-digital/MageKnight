@@ -9,6 +9,7 @@ import type {
   DayNightSequenceConfig,
   EnvyAndPityVariant,
   ExpansionId,
+  FriendlyGameVariants,
   HeroId,
   MagicalSealsVariant,
   TeamId,
@@ -28,6 +29,7 @@ import {
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   formatEnvyAndPityLabel,
+  formatFriendlyVariantLabels,
   formatMagicalSealsLabel,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
@@ -59,6 +61,7 @@ interface MarchReviewProps {
   readonly magicalSeals?: MagicalSealsVariant;
   readonly ghostlyAttacks?: boolean;
   readonly envyAndPity?: EnvyAndPityVariant;
+  readonly friendlyVariants?: FriendlyGameVariants;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -83,6 +86,7 @@ export function MarchReview({
   magicalSeals,
   ghostlyAttacks = false,
   envyAndPity,
+  friendlyVariants,
   cityLevel,
   isLaunchable,
   onBack,
@@ -90,6 +94,7 @@ export function MarchReview({
 }: MarchReviewProps) {
   const party = seats.filter((seat): seat is HeroId => seat !== null);
   const nonStandardDayNight = getNonStandardDayNightSequence(dayNightSequence);
+  const friendlyLabels = formatFriendlyVariantLabels(friendlyVariants);
 
   return (
     <div className="setup-beat setup-beat--enter setup-march">
@@ -188,6 +193,12 @@ export function MarchReview({
               <dd>
                 {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(envyAndPity)})
               </dd>
+            </div>
+          )}
+          {friendlyLabels.length > 0 && (
+            <div>
+              <dt>Friendly Rules</dt>
+              <dd>{friendlyLabels.join(", ")}</dd>
             </div>
           )}
           {cityLevel !== undefined && (

@@ -77,6 +77,47 @@ export function normalizeCompetitiveVariants(
   if (variants.envyAndPity) out.envyAndPity = variants.envyAndPity;
   return Object.keys(out).length > 0 ? out : undefined;
 }
+
+export const VARIANT_LABEL_NO_INTERACTIVE_SPELLS = "No Interactive Spells" as const;
+export const VARIANT_LABEL_NO_INTERACTIVE_SKILLS = "No Interactive Skills" as const;
+export const VARIANT_LABEL_NO_PVP_COMBAT = "No PvP Combat" as const;
+export const VARIANT_LABEL_FRIENDLY_MANA = "Friendly Mana" as const;
+
+export interface FriendlyGameVariants {
+  readonly noInteractiveSpells: boolean;
+  readonly noInteractiveSkills: boolean;
+  readonly noPvpCombat: boolean;
+  readonly friendlyMana: boolean;
+}
+
+export type FriendlyGameVariantKey = keyof FriendlyGameVariants;
+
+export const DEFAULT_FRIENDLY_VARIANTS: FriendlyGameVariants = {
+  noInteractiveSpells: false,
+  noInteractiveSkills: false,
+  noPvpCombat: false,
+  friendlyMana: false,
+};
+
+export function hasAnyFriendlyVariant(variants?: FriendlyGameVariants): boolean {
+  if (!variants) return false;
+  return (
+    variants.noInteractiveSpells ||
+    variants.noInteractiveSkills ||
+    variants.noPvpCombat ||
+    variants.friendlyMana
+  );
+}
+
+export function formatFriendlyVariantLabels(variants?: FriendlyGameVariants): string[] {
+  if (!variants) return [];
+  const labels: string[] = [];
+  if (variants.noInteractiveSpells) labels.push(VARIANT_LABEL_NO_INTERACTIVE_SPELLS);
+  if (variants.noInteractiveSkills) labels.push(VARIANT_LABEL_NO_INTERACTIVE_SKILLS);
+  if (variants.noPvpCombat) labels.push(VARIANT_LABEL_NO_PVP_COMBAT);
+  if (variants.friendlyMana) labels.push(VARIANT_LABEL_FRIENDLY_MANA);
+  return labels;
+}
 /** Minimum valid starting level for the Higher-Level Start variant. */
 export const MIN_HIGHER_LEVEL = 2 as const;
 /** Maximum valid starting level for the Higher-Level Start variant. */
@@ -302,4 +343,6 @@ export interface GameConfig {
   readonly volkareRaceLevel?: import("./scenarios").VolkareRaceLevel;
   /** Optional competitive catch-up variant settings (e.g. Magical Seals #503). */
   readonly variants?: CompetitiveVariantsConfig;
+  /** Optional Friendly Game variant toggles (rulebook p. 14). */
+  readonly friendlyVariants?: FriendlyGameVariants;
 }

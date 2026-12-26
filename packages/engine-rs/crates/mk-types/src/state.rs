@@ -1849,6 +1849,11 @@ pub struct ScenarioConfig {
     /// Remove interactive skills from each player's Skill deck (solo scenarios).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remove_interactive_skills: bool,
+    /// Friendly Mana variant: during Day, Gold Source dice cannot stand in for a basic
+    /// color that has an unused die in the Source, nor be rerolled/reset while any
+    /// non-gold die remains in the Source.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub friendly_mana: bool,
     /// Mines are guarded by enemies and must be liberated before producing crystals.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mines_require_liberation: bool,
@@ -2018,6 +2023,30 @@ impl ScenarioConfig {
             && !self.destroyed_cities
             && self.cities_can_be_entered
             && !self.cities_friendly_no_leader
+    }
+}
+
+/// Independent Friendly Game variant toggles (Rulebook p. 14 / #483).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct FriendlyGameVariants {
+    #[serde(default)]
+    pub no_interactive_spells: bool,
+    #[serde(default)]
+    pub no_interactive_skills: bool,
+    #[serde(default)]
+    pub no_pvp_combat: bool,
+    #[serde(default)]
+    pub friendly_mana: bool,
+}
+
+impl FriendlyGameVariants {
+    pub fn is_empty(&self) -> bool {
+        !self.no_interactive_spells
+            && !self.no_interactive_skills
+            && !self.no_pvp_combat
+            && !self.friendly_mana
     }
 }
 

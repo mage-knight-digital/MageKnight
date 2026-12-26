@@ -22,6 +22,7 @@ import {
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
+  formatFriendlyVariantLabels,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   getScenarioExpansions,
@@ -142,6 +143,7 @@ export function LobbyScreen({
   const openSeats = lobby.slots.filter((slot) => slot.playerId === null).length;
   const isConnected = connectionStatus === "connected";
   const nonStandardDayNight = getNonStandardDayNightSequence(lobby.dayNightSequence);
+  const friendlyLabels = formatFriendlyVariantLabels(lobby.friendlyVariants);
 
   return (
     <div className="setup-screen">
@@ -173,6 +175,7 @@ export function LobbyScreen({
               ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(lobby.variants.magicalSeals)})`
               : ""}
             {lobby.variants?.ghostlyAttacks ? ` · ${VARIANT_LABEL_GHOSTLY_ATTACKS}` : ""}
+            {friendlyLabels.length > 0 ? ` · ${friendlyLabels.join(" · ")}` : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}

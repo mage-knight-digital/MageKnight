@@ -1590,6 +1590,7 @@ async fn websocket_contract_fixture() {
         volkare_race_level: None,
         variants: None,
         enabled_expansions: Vec::new(),
+        friendly_variants: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

@@ -10,6 +10,7 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   normalizeCompetitiveVariants,
+  hasAnyFriendlyVariant,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
   type GameConfig,
@@ -721,6 +722,9 @@ function extractSharedLaunchFields(
     config.launchMode === GAME_LAUNCH_MODE_HOTSEAT
       ? normalizeCompetitiveVariants(config.variants)
       : undefined;
+  const friendlyVariants = hasAnyFriendlyVariant(config.friendlyVariants)
+    ? config.friendlyVariants
+    : undefined;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -744,6 +748,7 @@ function extractSharedLaunchFields(
     volkareCombatLevel,
     volkareRaceLevel,
     variants,
+    friendlyVariants,
     abandonFields,
   };
 }
@@ -817,6 +822,7 @@ function buildNewGameMessage(
     volkareCombatLevel,
     volkareRaceLevel,
     variants,
+    friendlyVariants,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -846,6 +852,7 @@ function buildNewGameMessage(
       ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
       ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
       ...(variants ? { variants } : {}),
+      ...(friendlyVariants ? { friendlyVariants } : {}),
       ...abandonFields,
     };
   }
@@ -870,6 +877,7 @@ function buildNewGameMessage(
     ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
     ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
     ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
+    ...(friendlyVariants ? { friendlyVariants } : {}),
     ...abandonFields,
   };
 }

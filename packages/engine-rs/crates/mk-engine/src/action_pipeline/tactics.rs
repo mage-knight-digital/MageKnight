@@ -610,7 +610,9 @@ pub(super) fn finalize_subset_selection(
             let selected: Option<Vec<_>> = ss.selected.iter().map(|&pool_index| {
                 let index = *rerollable_die_indices.get(pool_index)?;
                 let die = state.source.dice.get(index)?;
-                mana::is_in_source(state, die).then(|| die.id.clone())
+                (mana::is_in_source(state, die)
+                    && !mana::is_gold_die_reroll_or_reset_blocked(state, die))
+                    .then(|| die.id.clone())
             }).collect();
             let Some(die_ids) = selected else {
                 state.players[player_idx].pending.active = Some(ActivePending::SubsetSelection(ss));
@@ -747,7 +749,10 @@ pub(super) fn apply_initiate_mana_search(
         .dice
         .iter()
         .enumerate()
-        .filter(|(_, die)| mana::is_in_source(state, die))
+        .filter(|(_, die)| {
+            mana::is_in_source(state, die)
+                && !mana::is_gold_die_reroll_or_reset_blocked(state, die)
+        })
         .map(|(i, _)| i)
         .collect();
 

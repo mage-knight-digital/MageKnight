@@ -12,6 +12,7 @@ use mk_types::enums::{
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
+use mk_types::state::FriendlyGameVariants;
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
@@ -141,6 +142,9 @@ pub struct LobbyState {
     pub variants: Option<CompetitiveVariantsConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enabled_expansions: Vec<ExpansionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub friendly_variants: Option<FriendlyGameVariants>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +221,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub randomize_teams: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub friendly_variants: Option<FriendlyGameVariants>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -332,6 +339,9 @@ pub enum ClientMessage {
         #[serde(default)]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         variants: Option<CompetitiveVariantsConfig>,
+        #[serde(default, rename = "friendlyVariants")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        friendly_variants: Option<FriendlyGameVariants>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -437,6 +447,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "randomizeTeams")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         randomize_teams: Option<bool>,
+        #[serde(default, rename = "friendlyVariants")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        friendly_variants: Option<FriendlyGameVariants>,
     },
     JoinGame {
         #[serde(rename = "gameId")]
