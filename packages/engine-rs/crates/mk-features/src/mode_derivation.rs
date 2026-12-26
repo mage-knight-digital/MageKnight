@@ -8,11 +8,11 @@ use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_FREE_EXPLORE, MODE_PENDING_HIGHER_LEVEL_DRAFT,
-    MODE_PENDING_PITY_WOUND,
-    MODE_PENDING_PURSUIT_MOVE_CHOICE, MODE_PENDING_RAMPAGING_CHALLENGE,
-    MODE_PENDING_GHOSTLY_ATTACK, MODE_PENDING_SELECT_SECRET_SITE_HEX, MODE_PENDING_VOLKARE_ATTACK,
-    MODE_PENDING_VOLKARE_COOP, MODE_PVP_DEFENDER_ATTENDANCE, MODE_VOCAB,
+    MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_DRAFTED_AA_INSERT, MODE_PENDING_FREE_EXPLORE,
+    MODE_PENDING_GHOSTLY_ATTACK, MODE_PENDING_HIGHER_LEVEL_DRAFT, MODE_PENDING_INITIAL_AA_DRAFT,
+    MODE_PENDING_PITY_WOUND, MODE_PENDING_PURSUIT_MOVE_CHOICE, MODE_PENDING_RAMPAGING_CHALLENGE,
+    MODE_PENDING_SELECT_SECRET_SITE_HEX, MODE_PENDING_VOLKARE_ATTACK, MODE_PENDING_VOLKARE_COOP,
+    MODE_PVP_DEFENDER_ATTENDANCE, MODE_VOCAB,
 };
 
 /// Derive the mode string from game state and return its MODE_VOCAB index.
@@ -30,6 +30,8 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
     match player.pending.active {
         Some(ActivePending::LevelUpReward(_)) => return "pending_level_up",
         Some(ActivePending::HigherLevelDraft(_)) => return MODE_PENDING_HIGHER_LEVEL_DRAFT,
+        Some(ActivePending::InitialAaDraft) => return MODE_PENDING_INITIAL_AA_DRAFT,
+        Some(ActivePending::DraftedAaDeckInsert) => return MODE_PENDING_DRAFTED_AA_INSERT,
         Some(ActivePending::PityWoundChoice) => return MODE_PENDING_PITY_WOUND,
         _ => {}
     }
@@ -92,6 +94,8 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::ControlOverOffers { .. } => MODE_PENDING_CONTROL_OVER_OFFERS,
             ActivePending::SelectSecretSiteHex(_) => MODE_PENDING_SELECT_SECRET_SITE_HEX,
             ActivePending::HigherLevelDraft(_) => MODE_PENDING_HIGHER_LEVEL_DRAFT,
+            ActivePending::InitialAaDraft => MODE_PENDING_INITIAL_AA_DRAFT,
+            ActivePending::DraftedAaDeckInsert => MODE_PENDING_DRAFTED_AA_INSERT,
         };
     }
 
@@ -450,6 +454,11 @@ mod tests {
             (
                 ActivePending::FreeExplore { remaining: 1 },
                 MODE_PENDING_FREE_EXPLORE,
+            ),
+            (ActivePending::InitialAaDraft, MODE_PENDING_INITIAL_AA_DRAFT),
+            (
+                ActivePending::DraftedAaDeckInsert,
+                MODE_PENDING_DRAFTED_AA_INSERT,
             ),
         ];
 

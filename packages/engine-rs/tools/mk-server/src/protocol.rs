@@ -123,6 +123,8 @@ pub struct LobbyState {
     pub pursuit_variant: bool,
     #[serde(default, skip_serializing_if = "RampageVariant::is_none")]
     pub rampage_variant: RampageVariant,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft_at_start: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
@@ -205,6 +207,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub rampage_variant: Option<RampageVariant>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub draft_at_start: Option<bool>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
@@ -327,6 +332,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "rampageVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         rampage_variant: Option<RampageVariant>,
+        #[serde(default, rename = "draftAtStart")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        draft_at_start: Option<bool>,
         #[serde(default, rename = "volkareCampTile")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         volkare_camp_tile: Option<VolkareCampTileMode>,
@@ -439,6 +447,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "rampageVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         rampage_variant: Option<RampageVariant>,
+        #[serde(default, rename = "draftAtStart")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        draft_at_start: Option<bool>,
         #[serde(default, rename = "volkareCampTile")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         volkare_camp_tile: Option<VolkareCampTileMode>,

@@ -228,7 +228,9 @@ impl UndoPolicy {
             }
             | LegalAction::InitiatePvp { .. }
             | LegalAction::ChoosePvpAttendance { .. }
-            | LegalAction::ForcePvpRetreat { .. } => Self::Checkpoint,
+            | LegalAction::ForcePvpRetreat { .. }
+            | LegalAction::ResolveInitialAaDraft { .. }
+            | LegalAction::ResolveDraftedAaInsert { .. } => Self::Checkpoint,
         };
 
         if is_cross_player {

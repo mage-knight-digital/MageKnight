@@ -676,6 +676,7 @@ pub struct CreateRoomOptions {
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
     pub rampage_variant: RampageVariant,
+    pub draft_at_start: bool,
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
     pub randomize_teams: bool,
     pub custom_map: Option<CustomMapConfig>,
@@ -700,6 +701,7 @@ struct GameRoom {
     random_tile_orientation: bool,
     pursuit_variant: bool,
     rampage_variant: RampageVariant,
+    draft_at_start: bool,
     volkare_camp_tile: Option<VolkareCampTileMode>,
     city_level: Option<u32>,
     starting_level: Option<u32>,
@@ -729,6 +731,7 @@ impl GameRoom {
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
             rampage_variant: self.rampage_variant,
+            draft_at_start: self.draft_at_start,
             volkare_camp_tile: self.volkare_camp_tile,
             city_level: self.city_level,
             starting_level: self.starting_level,
@@ -815,6 +818,9 @@ impl GameRoom {
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         scenario_config.pursuit_variant |= self.pursuit_variant;
         scenario_config.rampage_variant = self.rampage_variant;
+        if self.draft_at_start {
+            mk_data::scenarios::apply_draft_at_start_variant(&mut scenario_config);
+        }
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
         apply_balanced_development(&mut scenario_config, self.balanced_development)
@@ -1030,6 +1036,7 @@ impl RoomRegistry {
             random_tile_orientation: false,
             pursuit_variant: false,
             rampage_variant: RampageVariant::None,
+            draft_at_start: false,
             volkare_camp_tile: None,
             randomize_teams: false,
             custom_map: None,
@@ -1058,6 +1065,7 @@ impl RoomRegistry {
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            draft_at_start,
             volkare_camp_tile,
             randomize_teams,
             custom_map,
@@ -1142,6 +1150,7 @@ impl RoomRegistry {
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            draft_at_start,
             volkare_camp_tile,
             city_level,
             starting_level,

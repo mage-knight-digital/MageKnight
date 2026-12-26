@@ -128,6 +128,7 @@ async fn create_game_handler(
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
             pursuit_variant: req.pursuit_variant.unwrap_or(false),
             rampage_variant: req.rampage_variant.unwrap_or_default(),
+            draft_at_start: req.draft_at_start.unwrap_or(false),
             volkare_camp_tile: req.volkare_camp_tile,
             randomize_teams: req.randomize_teams.unwrap_or(false),
             custom_map: req.custom_map,
@@ -932,6 +933,7 @@ async fn handle_ws_text_frame(
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            draft_at_start,
             volkare_camp_tile,
             control_over_offers,
             city_level,
@@ -985,6 +987,7 @@ async fn handle_ws_text_frame(
                     random_tile_orientation,
                     pursuit_variant,
                     rampage_variant,
+                    draft_at_start,
                     volkare_camp_tile,
                     control_over_offers,
                     city_level,
@@ -1053,6 +1056,7 @@ async fn handle_ws_text_frame(
                     random_tile_orientation: None,
                     pursuit_variant: None,
                     rampage_variant: None,
+                    draft_at_start: None,
                     volkare_camp_tile: None,
                     control_over_offers: None,
                     city_level: None,
@@ -1124,6 +1128,7 @@ async fn handle_ws_text_frame(
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            draft_at_start,
             volkare_camp_tile,
             city_level,
             starting_level,
@@ -1153,6 +1158,7 @@ async fn handle_ws_text_frame(
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
                     pursuit_variant: pursuit_variant.unwrap_or(false),
                     rampage_variant: rampage_variant.unwrap_or_default(),
+                    draft_at_start: draft_at_start.unwrap_or(false),
                     volkare_camp_tile,
                     randomize_teams: randomize_teams.unwrap_or(false),
                     custom_map,
@@ -2079,6 +2085,7 @@ mod tests {
                 random_tile_orientation,
                 pursuit_variant,
                 rampage_variant,
+                draft_at_start,
                 volkare_camp_tile,
                 city_level,
                 starting_level,
@@ -2100,6 +2107,7 @@ mod tests {
                 assert!(random_tile_orientation.is_none());
                 assert!(pursuit_variant.is_none());
                 assert!(rampage_variant.is_none());
+                assert!(draft_at_start.is_none());
                 assert!(volkare_camp_tile.is_none());
                 assert!(city_level.is_none());
                 assert!(starting_level.is_none());
@@ -2166,6 +2174,7 @@ mod tests {
             random_tile_orientation: false,
             pursuit_variant: false,
             rampage_variant: mk_types::enums::RampageVariant::None,
+            draft_at_start: false,
             volkare_camp_tile: None,
             city_level: None,
             starting_level: None,
@@ -9896,5 +9905,118 @@ mod tests {
         );
 
         server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn draft_at_start_propagates_over_http_solo_hotseat_and_room_lobby() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        // 1. Solo new_game enables initial_aa_draft and defers offers/dice.
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            draft_at_start: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(solo.state.scenario_config.draft_at_start);
+        assert!(solo.state.initial_aa_draft.is_some());
+        assert!(solo.state.offers.advanced_actions.is_empty());
+        assert!(solo.state.source.dice.is_empty());
+
+        // 2. Training drill rejects draft_at_start.
+        assert!(create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            draft_at_start: Some(true),
+            ..Default::default()
+        })
+        .is_err());
+
+        // 3. Hotseat enables initial_aa_draft.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            draft_at_start: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.draft_at_start);
+        assert!(hotseat.state.initial_aa_draft.is_some());
+
+        // 4. HTTP POST /games propagates draftAtStart into LobbyState and omits when false.
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                            "draftAtStart": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["lobby"]["draftAtStart"], serde_json::json!(true));
+
+        let resp_default = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_default.status(), StatusCode::CREATED);
+        let default_body = axum::body::to_bytes(resp_default.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let default_json: serde_json::Value = serde_json::from_slice(&default_body).unwrap();
+        assert!(default_json["lobby"].get("draftAtStart").is_none());
     }
 }

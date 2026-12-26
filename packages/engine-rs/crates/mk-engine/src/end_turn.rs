@@ -2367,10 +2367,13 @@ pub(crate) fn end_round_with_offer_choices(
     // 4. Offer refresh
     // When dummy player already popped the bottom AA into its discard pile, skip the
     // second bottom pop here so the solo AA offer replenishes back to `AA_OFFER_SIZE`.
-    mk_data::offers::refresh_offer_slots(
+    // Return old monastery AAs FIRST so shortages starve the monastery offer before main AA offer.
+    let unburned_monastery_count = count_unburned_monasteries(&state.map.hexes);
+    mk_data::offers::refresh_aa_offer_prioritizing_shortage(
         &mut state.offers.advanced_actions,
+        &mut state.offers.monastery_advanced_actions,
         &mut state.decks.advanced_action_deck,
-        mk_data::offers::AA_OFFER_SIZE,
+        unburned_monastery_count,
         !has_dummy,
         remove_middle_aa && had_aa_middle,
     );
@@ -2395,19 +2398,6 @@ pub(crate) fn end_round_with_offer_choices(
         deal_elites,
     );
     crate::volkare::refresh_indecisive_unit_marks(state);
-
-    // Monastery AA offer refresh: return old → draw new per unburned monastery
-    let unburned_monastery_count = count_unburned_monasteries(&state.map.hexes);
-    let old_monastery_aas: Vec<CardId> = std::mem::take(&mut state.offers.monastery_advanced_actions);
-    for card in old_monastery_aas {
-        state.decks.advanced_action_deck.push(card);
-    }
-    for _ in 0..unburned_monastery_count {
-        if let Some(card) = state.decks.advanced_action_deck.first().cloned() {
-            state.decks.advanced_action_deck.remove(0);
-            state.offers.monastery_advanced_actions.push(card);
-        }
-    }
 
     // 5. Envy & Pity (Lost Legion competitive catch-up variant, #504)
     let active_indices: Vec<usize> = (0..state.players.len())
@@ -2457,6 +2447,7 @@ pub(crate) fn end_round_with_offer_choices(
         .flatten();
 
     // 5a. Player round reset (reshuffle + draw) — skip eliminated players
+    let was_day_round = previous_time == TimeOfDay::Day;
     for player_idx in 0..state.players.len() {
         if !state.players[player_idx]
             .flags
@@ -2464,7 +2455,7 @@ pub(crate) fn end_round_with_offer_choices(
         {
             let eligible_for_pity =
                 min_fame.is_some_and(|min| state.players[player_idx].fame == min);
-            reset_player_round(state, player_idx, eligible_for_pity);
+            reset_player_round(state, player_idx, eligible_for_pity, was_day_round);
         }
     }
 
@@ -2566,8 +2557,14 @@ pub(crate) fn end_round_with_offer_choices(
 /// and either pause for a Pity wound removal decision or immediately shuffle/draw.
 ///
 /// Matches TS `processPlayerRoundReset()` in `playerRoundReset.ts`.
-fn reset_player_round(state: &mut GameState, player_idx: usize, eligible_for_pity: bool) {
+fn reset_player_round(
+    state: &mut GameState,
+    player_idx: usize,
+    eligible_for_pity: bool,
+    was_day_round: bool,
+) {
     let player = &mut state.players[player_idx];
+    player.pending_drafted_aa_insert = false;
 
     // Collect all cards: hand + discard + play_area + deck + time_bending_set_aside_cards
     let mut all_cards: Vec<CardId> = Vec::new();
@@ -2625,11 +2622,19 @@ fn reset_player_round(state: &mut GameState, player_idx: usize, eligible_for_pit
         banner.is_used_this_round = false;
     }
 
-    // WHY: Pity must resolve before the player's next-round shuffle/draw (so removing a
-    // Wound reduces the shuffle pool) and before UnitMaintenance is placed on pending.active
-    // (so Magic Familiars maintenance does not overwrite PityWoundChoice).
+    // WHY: Pity and DraftedAaDeckInsert must both resolve before the player's next-round
+    // shuffle/draw and before UnitMaintenance is placed on pending.active (so Magic Familiars
+    // maintenance does not overwrite either prompt).
     if eligible_for_pity && player.deck.iter().any(|c| c.as_str() == CARD_WOUND) {
+        if was_day_round && !player.drafted_aa_cards.is_empty() {
+            player.pending_drafted_aa_insert = true;
+        }
         player.pending.active = Some(ActivePending::PityWoundChoice);
+        return;
+    }
+
+    if was_day_round && !player.drafted_aa_cards.is_empty() {
+        crate::draft_at_start::begin_drafted_aa_insert_or_draw(state, player_idx);
         return;
     }
 

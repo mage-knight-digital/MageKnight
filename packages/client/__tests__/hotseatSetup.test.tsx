@@ -111,6 +111,7 @@ import {
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_DRAFT_AT_START,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   getAvailableHeroes,
@@ -2364,6 +2365,81 @@ describe("The Hidden Valley", () => {
       expect(soloControls.button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
     } finally {
       solo.unmount();
+    }
+  });
+
+  it("supports Drafting at the Start toggle, difficulty note, and drill rejection", () => {
+    const enabled = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      { scenarioId: SCENARIO_SOLO_CONQUEST },
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      RAMPAGE_VARIANT_NONE,
+      undefined,
+      true
+    );
+    expect(enabled?.draftAtStart).toBe(true);
+
+    const rejectedDrill = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      { scenarioId: SCENARIO_SOLO_CONQUEST, serverScenario: "exploration_tiny" },
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      RAMPAGE_VARIANT_NONE,
+      undefined,
+      true
+    );
+    expect(rejectedDrill).toBeNull();
+
+    const mounted = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_SOLO} onComplete={() => {}} />
+    );
+    const { click } = setupControls(mounted);
+    try {
+      expect(mounted.container.textContent).toContain(VARIANT_LABEL_DRAFT_AT_START);
+      expect(
+        mounted.container.querySelector('[data-testid="draft-at-start-difficulty-note"]')
+      ).toBeNull();
+      click(VARIANT_LABEL_DRAFT_AT_START);
+      expect(
+        mounted.container.querySelector('[data-testid="draft-at-start-difficulty-note"]')
+      ).not.toBeNull();
+    } finally {
+      mounted.unmount();
     }
   });
 });

@@ -491,40 +491,46 @@ fn has_immediate_blocking_pending(player: &PlayerState) -> bool {
         .is_some_and(|active| !is_turn_start_tactic_pending(active))
 }
 
-/// First player waiting to resolve a pre-draw Pity wound removal decision (`#504`).
-pub(crate) fn pity_pending_player_idx(state: &GameState) -> Option<usize> {
-    if state.round_phase != RoundPhase::TacticsSelection {
-        return None;
-    }
-    state.players.iter().position(|p| {
-        matches!(
-            p.pending.active,
-            Some(mk_types::pending::ActivePending::PityWoundChoice)
-        )
-    })
-}
-
-/// A setup reward, secret site placement, or pre-draw Pity choice blocks tactics
-/// selection, while ordinary tactic decisions still wait until their owner's turn.
+/// A setup reward, secret site placement, draft step, or pre-draw Pity choice blocks
+/// tactics selection, while ordinary tactic decisions still wait until their owner's turn.
 pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize> {
     match state.round_phase {
         RoundPhase::PlayerTurns => state.players.iter().position(has_immediate_blocking_pending),
-        RoundPhase::TacticsSelection if state.round == 1 && state.scenario_config.starting_level > 1 => {
-            state
-                .players
-                .iter()
-                .position(|p| {
+        RoundPhase::TacticsSelection => state
+            .players
+            .iter()
+            .position(|p| {
+                matches!(
+                    p.pending.active,
+                    Some(mk_types::pending::ActivePending::InitialAaDraft)
+                )
+            })
+            .or_else(|| {
+                if state.round == 1 && state.scenario_config.starting_level > 1 {
+                    state.players.iter().position(|p| {
+                        matches!(
+                            p.pending.active,
+                            Some(
+                                mk_types::pending::ActivePending::LevelUpReward(_)
+                                    | mk_types::pending::ActivePending::HigherLevelDraft(_)
+                            )
+                        )
+                    })
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                state.players.iter().position(|p| {
                     matches!(
                         p.pending.active,
                         Some(
-                            mk_types::pending::ActivePending::LevelUpReward(_)
-                                | mk_types::pending::ActivePending::HigherLevelDraft(_)
+                            mk_types::pending::ActivePending::DraftedAaDeckInsert
+                                | mk_types::pending::ActivePending::PityWoundChoice
                         )
                     )
                 })
-                .or_else(|| crate::dungeon_lords::secret_site_pending_player_idx(state))
-        }
-        RoundPhase::TacticsSelection => pity_pending_player_idx(state)
+            })
             .or_else(|| crate::dungeon_lords::secret_site_pending_player_idx(state)),
         _ => None,
     }

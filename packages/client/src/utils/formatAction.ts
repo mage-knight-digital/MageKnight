@@ -185,6 +185,12 @@ export function formatAction(action: LegalAction): string {
         return "Finish draft";
     }
   }
+  if ("ResolveInitialAaDraft" in action) {
+    return `Draft AA #${action.ResolveInitialAaDraft.selection_index + 1}`;
+  }
+  if ("ResolveDraftedAaInsert" in action) {
+    return `Shuffle drafted AA #${action.ResolveDraftedAaInsert.selection_index + 1} into deck`;
+  }
 
   // Fallback: humanize variant name + first string field value
   const type = actionType(action);

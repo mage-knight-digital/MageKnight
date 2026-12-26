@@ -905,6 +905,8 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat".to_string(),
         LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal".to_string(),
         LegalAction::ResolvePityWound { .. } => "ResolvePityWound".to_string(),
+        LegalAction::ResolveInitialAaDraft { .. } => "ResolveInitialAaDraft".to_string(),
+        LegalAction::ResolveDraftedAaInsert { .. } => "ResolveDraftedAaInsert".to_string(),
     }
 }
 

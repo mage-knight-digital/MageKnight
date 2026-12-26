@@ -140,3 +140,38 @@ export function extractHigherLevelDraftActions(
   }
   return result;
 }
+
+export interface DraftSelectionOption {
+  selectionIndex: number;
+  action: LegalAction;
+}
+
+export function extractInitialAaDraftOptions(
+  actions: LegalAction[]
+): DraftSelectionOption[] {
+  const result: DraftSelectionOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && "ResolveInitialAaDraft" in action) {
+      result.push({
+        selectionIndex: action.ResolveInitialAaDraft.selection_index,
+        action,
+      });
+    }
+  }
+  return result;
+}
+
+export function extractDraftedAaInsertOptions(
+  actions: LegalAction[]
+): DraftSelectionOption[] {
+  const result: DraftSelectionOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && "ResolveDraftedAaInsert" in action) {
+      result.push({
+        selectionIndex: action.ResolveDraftedAaInsert.selection_index,
+        action,
+      });
+    }
+  }
+  return result;
+}

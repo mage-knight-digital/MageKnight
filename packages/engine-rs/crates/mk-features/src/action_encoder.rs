@@ -215,6 +215,12 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ResolveHigherLevelDraft { .. } => {
             crate::vocab::ACTION_RESOLVE_HIGHER_LEVEL_DRAFT
         }
+        LegalAction::ResolveInitialAaDraft { .. } => {
+            crate::vocab::ACTION_RESOLVE_INITIAL_AA_DRAFT
+        }
+        LegalAction::ResolveDraftedAaInsert { .. } => {
+            crate::vocab::ACTION_RESOLVE_DRAFTED_AA_INSERT
+        }
         LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
         LegalAction::ResolveGhostlyAttack { .. } => ACTION_RESOLVE_GHOSTLY_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
@@ -648,6 +654,25 @@ fn populate_action_features(
                 HigherLevelDraftAction::Finish => {
                     scalars[SLOT_IS_END] = 1.0;
                 }
+            }
+        }
+        LegalAction::ResolveInitialAaDraft { selection_index } => {
+            scalars[SLOT_CHOICE_INDEX] = scale(*selection_index as f32, 5.0);
+            if let Some(cid) = state
+                .initial_aa_draft
+                .as_ref()
+                .and_then(|d| d.hands.get(player_idx))
+                .and_then(|h| h.get(*selection_index))
+            {
+                entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                scalars[SLOT_HAS_CARD] = 1.0;
+            }
+        }
+        LegalAction::ResolveDraftedAaInsert { selection_index } => {
+            scalars[SLOT_CHOICE_INDEX] = scale(*selection_index as f32, 5.0);
+            if let Some(cid) = player.drafted_aa_cards.get(*selection_index) {
+                entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                scalars[SLOT_HAS_CARD] = 1.0;
             }
         }
         LegalAction::ChooseLevelUpSkill {
@@ -1687,6 +1712,8 @@ mod tests {
             LegalAction::ResolveHigherLevelDraft {
                 action: mk_types::legal_action::HigherLevelDraftAction::Finish,
             },
+            LegalAction::ResolveInitialAaDraft { selection_index: 0 },
+            LegalAction::ResolveDraftedAaInsert { selection_index: 0 },
             LegalAction::Explore { target_center: hex },
             LegalAction::ResolveChoice { choice_index: 0 },
             LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: 1 },

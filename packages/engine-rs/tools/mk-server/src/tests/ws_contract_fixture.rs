@@ -180,6 +180,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal",
         LegalAction::ResolveGhostlyAttack { .. } => "ResolveGhostlyAttack",
         LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft",
+        LegalAction::ResolveInitialAaDraft { .. } => "ResolveInitialAaDraft",
+        LegalAction::ResolveDraftedAaInsert { .. } => "ResolveDraftedAaInsert",
         LegalAction::ProposeVolkareCoop { .. } => "ProposeVolkareCoop",
         LegalAction::RespondToVolkareCoop { .. } => "RespondToVolkareCoop",
         LegalAction::CancelVolkareCoop => "CancelVolkareCoop",
@@ -300,6 +302,8 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         LegalAction::ResolveHigherLevelDraft {
             action: mk_types::legal_action::HigherLevelDraftAction::Finish,
         },
+        LegalAction::ResolveInitialAaDraft { selection_index: 0 },
+        LegalAction::ResolveDraftedAaInsert { selection_index: 0 },
         LegalAction::InteractSite { healing: 1 },
         LegalAction::HealUnitAtSite {
             unit_instance_id: unit_instance_id.clone(),
@@ -549,7 +553,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 110);
+    assert_eq!(unique_tags.len(), 112);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -1699,6 +1703,7 @@ async fn websocket_contract_fixture() {
         random_tile_orientation: false,
         pursuit_variant: false,
         rampage_variant: RampageVariant::None,
+        draft_at_start: false,
         volkare_camp_tile: None,
         city_level: None,
         starting_level: None,

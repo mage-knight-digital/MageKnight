@@ -1086,6 +1086,10 @@ pub enum ActivePending {
     FreeExplore {
         remaining: u32,
     },
+    /// Drafting at the Start: pre-game pick-and-pass AA draft step.
+    InitialAaDraft,
+    /// Drafting at the Start: end-of-Day-round choice of which drafted AA to shuffle into deck.
+    DraftedAaDeckInsert,
 }
 
 /// Active pre-game drafting state for the Shades of Tezla "Starting at a Higher Level" variant.

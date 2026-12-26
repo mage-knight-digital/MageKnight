@@ -774,7 +774,11 @@ pub(super) fn apply_resolve_pity_wound(
     }
 
     state.players[player_idx].pending.active = None;
-    end_turn::finish_player_round_draw_and_maintenance(state, player_idx);
+    if std::mem::take(&mut state.players[player_idx].pending_drafted_aa_insert) {
+        crate::draft_at_start::begin_drafted_aa_insert_or_draw(state, player_idx);
+    } else {
+        end_turn::finish_player_round_draw_and_maintenance(state, player_idx);
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,

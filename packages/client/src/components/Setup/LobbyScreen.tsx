@@ -15,6 +15,7 @@ import {
   TEAM_B,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_DRAFT_AT_START,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
@@ -168,6 +169,7 @@ export function LobbyScreen({
             {lobby.rampageVariant && lobby.rampageVariant !== RAMPAGE_VARIANT_NONE
               ? ` · ${RAMPAGE_VARIANT_DISPLAY_NAMES[lobby.rampageVariant]}`
               : ""}
+            {lobby.draftAtStart ? ` · ${VARIANT_LABEL_DRAFT_AT_START}` : ""}
             {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
             {lobby.startingLevel !== undefined
               ? ` · Higher-Level Start (L${lobby.startingLevel}${
