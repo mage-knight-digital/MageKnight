@@ -90,6 +90,7 @@ function getSiteInfo({
     hasEnemies,
     mineColor: site.mineColor ?? undefined,
     cityColor: site.cityColor ?? undefined,
+    partnerCityColor: site.partnerCityColor ?? undefined,
     cityLevel: site.cityLevel ?? undefined,
     isConquerAndHold,
     portalClosed,

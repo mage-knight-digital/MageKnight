@@ -800,7 +800,8 @@ mod tests {
                 && create_req.contains("ambushVariant?: boolean | null")
                 && create_req.contains("randomTileOrientation?: boolean | null")
                 && create_req.contains("pursuitVariant?: boolean | null")
-                && create_req.contains("cityLevel?: number | null"),
+                && create_req.contains("cityLevel?: number | null")
+                && create_req.contains("megapolis?: MegapolisConfig | null"),
             "CreateGameRequest optional fields must accept omission or null:\n{create_req}"
         );
         let achievement_mode = &files["AchievementMode.ts"];
@@ -819,8 +820,10 @@ mod tests {
                 && lobby_state.contains("randomTileOrientation?: boolean,")
                 && !lobby_state.contains("randomTileOrientation?: boolean | null")
                 && lobby_state.contains("pursuitVariant?: boolean,")
-                && !lobby_state.contains("pursuitVariant?: boolean | null"),
-            "LobbyState.balancedDevelopment / randomCities / ambushVariant / randomTileOrientation / pursuitVariant must be optional without null:\n{lobby_state}"
+                && !lobby_state.contains("pursuitVariant?: boolean | null")
+                && lobby_state.contains("megapolis?: MegapolisConfig,")
+                && !lobby_state.contains("megapolis?: MegapolisConfig | null"),
+            "LobbyState.balancedDevelopment / randomCities / ambushVariant / randomTileOrientation / pursuitVariant / megapolis must be optional without null:\n{lobby_state}"
         );
         let client_game_state = &files["ClientGameState.ts"];
         assert!(
@@ -841,9 +844,11 @@ mod tests {
                 && client_msg.contains("randomCities?: boolean | null")
                 && client_msg.contains("ambushVariant?: boolean | null")
                 && client_msg.contains("randomTileOrientation?: boolean | null")
-                && client_msg.contains("pursuitVariant?: boolean | null"),
-            "ClientMessage must export justFameVariant, randomCities, ambushVariant, randomTileOrientation, and pursuitVariant as boolean | null:\n{client_msg}"
+                && client_msg.contains("pursuitVariant?: boolean | null")
+                && client_msg.contains("megapolis?: MegapolisConfig | null"),
+            "ClientMessage must export justFameVariant, randomCities, ambushVariant, randomTileOrientation, pursuitVariant, and megapolis as nullable optional:\n{client_msg}"
         );
+        assert!(files.contains_key("MegapolisConfig.ts"), "MegapolisConfig.ts must be exported");
 
         // 6. Transparent ID newtypes export as string aliases and match JSON serialization
         let sample_ruins_token_id: RuinsTokenId = all_ruins_token_ids()

@@ -66,6 +66,7 @@ export function formatSiteName(
   siteType: string,
   site?: {
     cityColor?: string | null;
+    partnerCityColor?: string | null;
     mineColor?: string | null;
     isConquered?: boolean;
     isDestroyed?: boolean;
@@ -78,6 +79,12 @@ export function formatSiteName(
     isDestroyed: site?.isDestroyed,
     isBurned: site?.isBurned ?? false,
     cityColor: (site?.cityColor ?? undefined) as "white" | "green" | "red" | "blue" | undefined,
+    partnerCityColor: (site?.partnerCityColor ?? undefined) as
+      | "white"
+      | "green"
+      | "red"
+      | "blue"
+      | undefined,
     mineColor: (site?.mineColor ?? undefined) as "white" | "green" | "red" | "blue" | undefined,
   });
   if (shared) {

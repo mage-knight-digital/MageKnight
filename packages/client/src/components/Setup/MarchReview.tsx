@@ -22,10 +22,12 @@ import {
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
+  VARIANT_LABEL_MEGAPOLIS,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
+  type MegapolisConfig,
   formatDayNightSequenceSummary,
   formatEnvyAndPityLabel,
   formatMagicalSealsLabel,
@@ -59,6 +61,7 @@ interface MarchReviewProps {
   readonly magicalSeals?: MagicalSealsVariant;
   readonly ghostlyAttacks?: boolean;
   readonly envyAndPity?: EnvyAndPityVariant;
+  readonly megapolis?: MegapolisConfig;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -83,6 +86,7 @@ export function MarchReview({
   magicalSeals,
   ghostlyAttacks = false,
   envyAndPity,
+  megapolis,
   cityLevel,
   isLaunchable,
   onBack,
@@ -187,6 +191,18 @@ export function MarchReview({
               <dt>Variant</dt>
               <dd>
                 {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(envyAndPity)})
+              </dd>
+            </div>
+          )}
+          {megapolis && (
+            <div>
+              <dt>{VARIANT_LABEL_MEGAPOLIS}</dt>
+              <dd>
+                {megapolis.count === 2 ? "Two Megapolises" : "1 Megapolis"} (Level {megapolis.level}
+                {megapolis.count === 2 && megapolis.secondLevel !== undefined
+                  ? ` / Level ${megapolis.secondLevel}`
+                  : ""}
+                )
               </dd>
             </div>
           )}

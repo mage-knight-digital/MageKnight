@@ -721,6 +721,7 @@ function extractSharedLaunchFields(
     config.launchMode === GAME_LAUNCH_MODE_HOTSEAT
       ? normalizeCompetitiveVariants(config.variants)
       : undefined;
+  const megapolis = config.megapolis;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -744,6 +745,7 @@ function extractSharedLaunchFields(
     volkareCombatLevel,
     volkareRaceLevel,
     variants,
+    megapolis,
     abandonFields,
   };
 }
@@ -817,6 +819,7 @@ function buildNewGameMessage(
     volkareCombatLevel,
     volkareRaceLevel,
     variants,
+    megapolis,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -846,6 +849,7 @@ function buildNewGameMessage(
       ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
       ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
       ...(variants ? { variants } : {}),
+      ...(megapolis ? { megapolis } : {}),
       ...abandonFields,
     };
   }
@@ -870,6 +874,7 @@ function buildNewGameMessage(
     ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
     ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
     ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
+    ...(megapolis ? { megapolis } : {}),
     ...abandonFields,
   };
 }

@@ -21,6 +21,7 @@ import type {
   GameConfig,
   HeroId,
   MagicalSealsVariant,
+  MegapolisConfig,
   ScenarioId,
   TeamId,
   TimeOfDay,
@@ -119,9 +120,12 @@ import {
   isLostRelicScenario,
   isTeamScenario,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+  DEFAULT_MEGAPOLIS_LEVEL,
+  getMegapolisCityCount,
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
+  isValidMegapolisConfig,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
 } from "@mage-knight/shared";
@@ -799,11 +803,23 @@ export function createGameConfigForSetup(
   volkareCampTile: VolkareCampVariantMode = VOLKARE_CAMP_TILE_EXCLUDED,
   magicalSeals?: MagicalSealsVariant,
   ghostlyAttacks = false,
-  envyAndPity?: EnvyAndPityVariant
+  envyAndPity?: EnvyAndPityVariant,
+  megapolis?: MegapolisConfig
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
+  }
+  if (megapolis) {
+    const cityCount = getMegapolisCityCount(launchConfig.scenarioId);
+    if (
+      cityCount === null ||
+      volkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED ||
+      !isValidMegapolisConfig(megapolis) ||
+      (megapolis.count === 2 && cityCount !== 2)
+    ) {
+      return null;
+    }
   }
   if (higherLevelStart) {
     if (
@@ -899,6 +915,7 @@ export function createGameConfigForSetup(
       ? { volkareRaceLevel }
       : {}),
     ...(variants ? { variants } : {}),
+    ...(megapolis ? { megapolis } : {}),
   };
 }
 
@@ -920,6 +937,7 @@ export interface CreateOnlineRoomParams {
   readonly volkareCombatLevel?: VolkareCombatLevel;
   readonly volkareRaceLevel?: VolkareRaceLevel;
   readonly variants?: CompetitiveVariantsConfig;
+  readonly megapolis?: MegapolisConfig;
 }
 
 interface SetupScreenProps {
@@ -1024,6 +1042,8 @@ export function SetupScreen({
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
+  const [megapolisMode, setMegapolisMode] = useState<0 | 1 | 2>(0);
+  const [megapolisLevel, setMegapolisLevel] = useState<number>(DEFAULT_MEGAPOLIS_LEVEL);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
@@ -1110,6 +1130,15 @@ export function SetupScreen({
     justFameVariant;
   const cityLevelInfo = getSetupScenarioCityLevelInfo(scenario, playerCount);
   const effectiveCityLevel = cityLevelInfo ? cityLevelOverride : undefined;
+  const megapolisCityCount =
+    effectiveVolkareCampTile === VOLKARE_CAMP_TILE_EXCLUDED
+      ? getMegapolisCityCount(scenarioId)
+      : null;
+  const effectiveMegapolis = useMemo<MegapolisConfig | undefined>(() => {
+    if (megapolisCityCount === null || megapolisMode === 0) return undefined;
+    const count = megapolisMode === 2 && megapolisCityCount === 2 ? 2 : 1;
+    return { count, level: megapolisLevel };
+  }, [megapolisCityCount, megapolisMode, megapolisLevel]);
   const mapTiles = getSetupScenarioMap(
     selectedScenarioKey,
     playerCount,
@@ -1171,9 +1200,15 @@ export function SetupScreen({
       if (nextCount < 2 || !supportsEnvyAndPityForScenario(nextLaunch?.scenarioId)) {
         setEnvyAndPity(undefined);
       }
+      const nextMegapolisCities = getMegapolisCityCount(nextLaunch?.scenarioId);
+      if (nextMegapolisCities === null) {
+        setMegapolisMode(0);
+      } else if (nextMegapolisCities !== 2 && megapolisMode === 2) {
+        setMegapolisMode(1);
+      }
       setCityLevelOverride(undefined);
     },
-    [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
+    [playerCount, resizeSeats, isOnlineCreate, enabledExpansions, megapolisMode]
   );
 
   const handleToggleBalancedDevelopment = useCallback(() => {
@@ -1272,8 +1307,15 @@ export function SetupScreen({
         setEnvyAndPity(undefined);
       }
       resizeSeats(nextCount, nextExpansions);
+      const nextMegapolisCities = getMegapolisCityCount(nextLaunch?.scenarioId);
+      if (nextMegapolisCities === null) {
+        setMegapolisMode(0);
+      } else if (nextMegapolisCities !== 2 && megapolisMode === 2) {
+        setMegapolisMode(1);
+      }
     },
     [
+      megapolisMode,
       scenario,
       resizeSeats,
       isOnlineCreate,
@@ -1375,6 +1417,7 @@ export function SetupScreen({
           ? { volkareCombatLevel, volkareRaceLevel }
           : {}),
         ...(competitiveVariants ? { variants: competitiveVariants } : {}),
+        ...(effectiveMegapolis ? { megapolis: effectiveMegapolis } : {}),
       });
       return;
     }
@@ -1390,6 +1433,7 @@ export function SetupScreen({
     effectiveHigherLevelStart,
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
+    effectiveMegapolis,
     isCurrentTeamScenario,
     isOnlineCreate,
     launchConfig,
@@ -1466,7 +1510,8 @@ export function SetupScreen({
       effectiveVolkareCampTile,
       effectiveMagicalSeals,
       effectiveGhostlyAttacks,
-      effectiveEnvyAndPity
+      effectiveEnvyAndPity,
+      effectiveMegapolis
     );
     if (config) onComplete(config);
   }, [
@@ -1477,6 +1522,7 @@ export function SetupScreen({
     effectiveControlOverOffers,
     effectiveGhostlyAttacks,
     effectiveHigherLevelStart,
+    effectiveMegapolis,
     effectiveJustFame,
     effectiveVolkareCampTile,
     effectiveMagicalSeals,
@@ -1589,6 +1635,11 @@ export function SetupScreen({
           onGhostlyAttacksChange={supportsMagicalSeals ? handleGhostlyAttacksChange : undefined}
           envyAndPity={effectiveEnvyAndPity}
           onEnvyAndPityChange={supportsEnvyAndPity ? handleEnvyAndPityChange : undefined}
+          megapolisCityCount={megapolisCityCount ?? undefined}
+          megapolisMode={megapolisCityCount !== null ? megapolisMode : undefined}
+          megapolisLevel={megapolisCityCount !== null ? megapolisLevel : undefined}
+          onMegapolisModeChange={megapolisCityCount !== null ? setMegapolisMode : undefined}
+          onMegapolisLevelChange={megapolisCityCount !== null ? setMegapolisLevel : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -1641,6 +1692,7 @@ export function SetupScreen({
           magicalSeals={effectiveMagicalSeals}
           ghostlyAttacks={effectiveGhostlyAttacks}
           envyAndPity={effectiveEnvyAndPity}
+          megapolis={effectiveMegapolis}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import type { SiteOptions, TimeOfDay } from "@mage-knight/shared";
-import { getSitePanelInfo, getSiteStatus, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
+import { getSitePanelInfo, getSiteStatus, hexKey, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
 import type { ClientHexState } from "../../rust";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
@@ -134,11 +134,18 @@ export function SitePanel({
         hasEnemies: (hex?.enemies?.length ?? 0) > 0,
         mineColor: site.mineColor ?? undefined,
         cityColor: site.cityColor ?? undefined,
+        partnerCityColor: site.partnerCityColor ?? undefined,
         cityLevel: site.cityLevel ?? undefined,
         isConquerAndHold,
         portalClosed: state?.portalClosed,
       })
     : null;
+  const effectiveShieldTokens =
+    hex?.shieldTokens && hex.shieldTokens.length > 0
+      ? hex.shieldTokens
+      : site?.partnerCoord
+        ? state?.map.hexes[hexKey(site.partnerCoord)]?.shieldTokens
+        : hex?.shieldTokens;
 
   const scoutingInfo = site && !siteOptions ? sharedPanelInfo : null;
   const panelSections = scoutingInfo?.sections ?? sharedPanelInfo?.sections ?? null;
@@ -185,7 +192,7 @@ export function SitePanel({
 
         <CityShieldSummary
           site={site ? { ...site, isConquered } : null}
-          shieldTokens={hex?.shieldTokens}
+          shieldTokens={effectiveShieldTokens}
           players={state?.players}
           variant="panel"
         />

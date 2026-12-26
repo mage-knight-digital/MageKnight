@@ -12,6 +12,7 @@ use mk_types::enums::{
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
+use mk_types::state::MegapolisConfig;
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
@@ -139,6 +140,9 @@ pub struct LobbyState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub variants: Option<CompetitiveVariantsConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub megapolis: Option<MegapolisConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enabled_expansions: Vec<ExpansionId>,
 }
@@ -214,6 +218,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub variants: Option<CompetitiveVariantsConfig>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub megapolis: Option<MegapolisConfig>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub randomize_teams: Option<bool>,
@@ -332,6 +339,9 @@ pub enum ClientMessage {
         #[serde(default)]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         variants: Option<CompetitiveVariantsConfig>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        megapolis: Option<MegapolisConfig>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -434,6 +444,9 @@ pub enum ClientMessage {
         #[serde(default)]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         variants: Option<CompetitiveVariantsConfig>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        megapolis: Option<MegapolisConfig>,
         #[serde(default, rename = "randomizeTeams")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         randomize_teams: Option<bool>,

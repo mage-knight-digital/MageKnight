@@ -519,17 +519,19 @@ fn is_conquered_city_or_camp(state: &GameState, site: &mk_types::state::Site) ->
                 && state.scenario_config.uses_volkare_camp_city_replacement()))
 }
 
-/// Number of conquered cities on the map (including conquered Volkare's Camp in
-/// city-replacement variants).
+/// Number of conquered cities on the map (each Megapolis counts once via its anchor hex,
+/// plus conquered Volkare's Camp in city-replacement variants).
 fn conquered_city_count(state: &GameState) -> u32 {
     let cities = state
         .map
         .hexes
         .values()
         .filter(|hex| {
-            hex.site
-                .as_ref()
-                .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered)
+            crate::movement::city_anchor_coord(state, hex.coord) == hex.coord
+                && hex
+                    .site
+                    .as_ref()
+                    .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered)
         })
         .count() as u32;
     let camp = u32::from(
@@ -876,9 +878,11 @@ fn objective_progress(state: &GameState, objective_id: &str) -> Option<(u32, u32
             // Every player must be the leader of at least one conquered city (or Camp).
             let every_player_participated = state.players.iter().all(|player| {
                 state.map.hexes.values().any(|hex| {
-                    hex.site
-                        .as_ref()
-                        .is_some_and(|s| is_conquered_city_or_camp(state, s))
+                    crate::movement::city_anchor_coord(state, hex.coord) == hex.coord
+                        && hex
+                            .site
+                            .as_ref()
+                            .is_some_and(|s| is_conquered_city_or_camp(state, s))
                         && crate::end_turn::resolve_city_leader(&hex.shield_tokens)
                             == Some(&player.id)
                 })
@@ -1137,6 +1141,9 @@ fn count_city_conquest_per_player(state: &GameState) -> (Vec<u32>, Vec<u32>) {
     let mut cities_led = vec![0u32; player_count];
     let mut cities_participated = vec![0u32; player_count];
     for hex in state.map.hexes.values() {
+        if crate::movement::city_anchor_coord(state, hex.coord) != hex.coord {
+            continue;
+        }
         let is_conquered_city = hex
             .site
             .as_ref()

@@ -179,9 +179,11 @@ fn enter_rampaging_challenge_combat(
             assault_origin,
             target,
             city_color,
+            secondary_city_color,
             is_other_player_fortified_site,
         } => {
-            let site_entries = movement::collect_map_token_entries(state, &[target], true);
+            let anchor = movement::city_anchor_coord(state, target);
+            let site_entries = movement::collect_map_token_entries(state, &[anchor], true);
             let rampaging_entries: Vec<combat::CombatEnemyEntry> = pending
                 .selected_hexes
                 .iter()
@@ -208,10 +210,14 @@ fn enter_rampaging_challenge_combat(
                 state,
                 player_idx,
                 &all_entries,
-                assault_origin,
-                target,
-                city_color,
-                is_other_player_fortified_site,
+                movement::AssaultCombatParams {
+                    assault_origin,
+                    entry_hex: target,
+                    combat_hex: anchor,
+                    city_color,
+                    secondary_city_color,
+                    is_other_player_fortified_site,
+                },
             )
             .map_err(|e| {
                 ApplyError::InternalError(format!("enter_assault_combat failed: {:?}", e))

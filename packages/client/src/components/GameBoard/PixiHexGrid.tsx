@@ -600,10 +600,22 @@ export function PixiHexGrid({
     };
   }, [revealingHexKeysRef]);
 
-  // Get hex data for tooltip
-  const tooltipHex = tooltipHoveredHex && state
+  // Get hex data for tooltip (resolve anchor shield tokens for Megapolis partner hexes)
+  const rawTooltipHex = tooltipHoveredHex && state
     ? state.map.hexes[hexKey(tooltipHoveredHex)] ?? null
     : null;
+  const tooltipHex =
+    rawTooltipHex &&
+    state &&
+    rawTooltipHex.shieldTokens.length === 0 &&
+    rawTooltipHex.site?.partnerCoord
+      ? {
+          ...rawTooltipHex,
+          shieldTokens:
+            state.map.hexes[hexKey(rawTooltipHex.site.partnerCoord)]?.shieldTokens ??
+            rawTooltipHex.shieldTokens,
+        }
+      : rawTooltipHex;
 
   return (
     <>

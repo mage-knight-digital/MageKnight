@@ -289,6 +289,18 @@ pub fn apply_competitive_variants(
     Ok(())
 }
 
+/// Validates and applies the optional Megapolis (Double City) variant configuration.
+pub fn apply_megapolis_option(
+    config: &mut ScenarioConfig,
+    megapolis: Option<mk_types::state::MegapolisConfig>,
+) -> Result<(), LobbyError> {
+    if let Some(megapolis) = megapolis {
+        mk_data::scenarios::apply_megapolis_config(config, megapolis)
+            .map_err(LobbyError::InvalidScenario)?;
+    }
+    Ok(())
+}
+
 pub fn build_multiplayer_initial_events(
     state: &GameState,
     seed: u32,
@@ -648,6 +660,7 @@ pub struct CreateRoomOptions {
     pub volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     pub variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+    pub megapolis: Option<mk_types::state::MegapolisConfig>,
     pub random_cities: bool,
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
@@ -681,6 +694,7 @@ struct GameRoom {
     volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     variants: mk_types::state::CompetitiveVariantsConfig,
+    megapolis: Option<mk_types::state::MegapolisConfig>,
     enabled_expansions: Vec<mk_types::scoring::ExpansionId>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
@@ -708,6 +722,7 @@ impl GameRoom {
             volkare_combat_level: self.volkare_combat_level,
             volkare_race_level: self.volkare_race_level,
             variants: (!self.variants.is_empty()).then_some(self.variants),
+            megapolis: self.megapolis,
             enabled_expansions: self.enabled_expansions.clone(),
         }
     }
@@ -810,6 +825,8 @@ impl GameRoom {
             (!self.variants.is_empty()).then_some(self.variants),
         )
         .expect("validated competitive variants must apply");
+        apply_megapolis_option(&mut scenario_config, self.megapolis)
+            .expect("validated megapolis variant must apply");
 
         let mut state = match teams.as_deref() {
             Some(assigned) => try_create_multiplayer_game_with_teams(
@@ -993,6 +1010,7 @@ impl RoomRegistry {
             volkare_combat_level: None,
             volkare_race_level: None,
             variants: None,
+            megapolis: None,
             random_cities: false,
             ambush_variant: false,
             random_tile_orientation: false,
@@ -1019,6 +1037,7 @@ impl RoomRegistry {
             volkare_combat_level,
             volkare_race_level,
             variants,
+            megapolis,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -1051,6 +1070,7 @@ impl RoomRegistry {
             volkare_race_level,
         )?;
         apply_competitive_variants(&mut scenario_config, player_count, variants)?;
+        apply_megapolis_option(&mut scenario_config, megapolis)?;
         if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
                 .map_err(LobbyError::HeroNotAvailable)?;
@@ -1110,6 +1130,7 @@ impl RoomRegistry {
             volkare_combat_level,
             volkare_race_level,
             variants: variants.unwrap_or_default(),
+            megapolis,
             enabled_expansions: scenario_config.enabled_expansions.clone(),
             slots,
             status: LobbyStatus::Lobby,

@@ -309,9 +309,16 @@ pub(super) fn enumerate_site_actions(
         }
     }
 
-    // City commerce — per-color interactions at conquered cities
-    if let Some(city_color) = site.city_color {
-        if commerce::can_use_city_commerce(site, player, city_color) {
+    // City commerce — per-color interactions at conquered cities (both colors for Megapolis)
+    let (primary_color, secondary_color) =
+        crate::movement::city_colors_at(state, hex_state.coord);
+    let colors = if secondary_color == primary_color {
+        [primary_color, None]
+    } else {
+        [primary_color, secondary_color]
+    };
+    for city_color in colors.into_iter().flatten() {
+        if commerce::can_use_city_commerce_at(state, hex_state.coord, site, player, city_color) {
             match city_color {
                 // Same as MageTower: BuySpell for each spell in offer, requires 7 influence + matching mana
                 BasicManaColor::Blue => {

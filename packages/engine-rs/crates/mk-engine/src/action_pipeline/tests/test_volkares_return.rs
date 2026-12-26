@@ -2,7 +2,7 @@
 
 use super::*;
 use arrayvec::ArrayVec;
-use crate::commerce::{can_begin_interaction_at, can_use_city_commerce};
+use crate::commerce::{can_begin_interaction_at, can_use_city_commerce_at};
 use crate::end_turn::{count_adjacent_site_hand_bonus, end_round, finalize_volkare_loss, finish_round_after_tactic_removal, process_level_ups_pub, EndTurnResult};
 use crate::scoring::calculate_final_scores;
 use crate::setup::{
@@ -517,7 +517,9 @@ fn volkare_phase3_plunder_fend_off_and_loss_conditions() {
         city,
         Some(burned),
     ));
-    assert!(!can_use_city_commerce(
+    assert!(!can_use_city_commerce_at(
+        &state,
+        city,
         burned,
         &state.players[0],
         BasicManaColor::Blue

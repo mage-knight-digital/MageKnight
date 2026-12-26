@@ -9,6 +9,7 @@
 //! - Explore places a new tile adjacent to the player's current tile.
 
 use arrayvec::ArrayVec;
+use mk_data::city_garrison::get_scaled_city_garrison;
 use mk_data::enemies::get_enemy;
 use mk_data::enemy_piles::{
     enemy_id_from_token, is_site_enemy_revealed, rampaging_enemy_color, site_defender_config,
@@ -410,7 +411,7 @@ pub fn get_effective_terrain_cost(
 }
 
 /// Resolve any site-level move-cost override for `coord` (overlay tile takes precedence
-/// over a destroyed city, so `InheritTerrain` overlays still inherit printed terrain).
+/// over city flat cost, so `InheritTerrain` overlays still inherit printed terrain).
 fn site_move_cost_override(
     state: &GameState,
     coord: HexCoord,
@@ -420,7 +421,9 @@ fn site_move_cost_override(
         .map(|o| get_overlay_properties(o.overlay_type).move_cost)
         .or_else(|| {
             let site = hex.site.as_ref()?;
-            if state.scenario_config.is_destroyed_city(site.site_type) {
+            if site.site_type == SiteType::City
+                || state.scenario_config.is_destroyed_city(site.site_type)
+            {
                 Some(OverlayMoveCost::Fixed(2))
             } else if site.site_type == SiteType::VolkaresCamp {
                 Some(OverlayMoveCost::Fixed(
@@ -828,16 +831,72 @@ pub fn find_provoked_rampaging_enemies(
 
 /// Info about a detected assault on a guarded site.
 pub(crate) struct AssaultInfo {
+    /// Canonical hex holding garrison tokens and shields (anchor hex for Megapolis).
+    anchor: HexCoord,
     /// Whether city defenders need to be drawn (ordinary cities defer garrison draws).
     needs_city_draw: bool,
-    /// City color for garrison lookup (only set for cities).
+    /// Primary city color for garrison lookup and combat bonuses (only set for cities).
     city_color: Option<BasicManaColor>,
+    /// Secondary city color for Megapolis combat bonuses and garrison lookup.
+    secondary_city_color: Option<BasicManaColor>,
     /// City level for garrison lookup.
     city_level: u32,
     /// Whether this is an assault on a Keep or ownable Mage Tower owned by another player.
     is_other_player_fortified_site: bool,
     /// Site type being assaulted.
     site_type: SiteType,
+}
+
+/// If `coord` belongs to a Megapolis, returns `(left_anchor_coord, right_partner_coord)`.
+pub(crate) fn megapolis_hexes(
+    state: &GameState,
+    coord: HexCoord,
+) -> Option<(HexCoord, HexCoord)> {
+    if let Some(partner) = state.cities.get(&coord.key()).and_then(|c| c.partner_coord) {
+        return Some((coord, partner));
+    }
+    state
+        .cities
+        .iter()
+        .find(|(_, city)| city.partner_coord == Some(coord))
+        .and_then(|(left_key, _)| state.map.hexes.get(left_key).map(|h| (h.coord, coord)))
+}
+
+/// Canonical city anchor coordinate (`left_coord` for either half of a Megapolis, else `coord`).
+pub(crate) fn city_anchor_coord(state: &GameState, coord: HexCoord) -> HexCoord {
+    megapolis_hexes(state, coord).map_or(coord, |(left, _)| left)
+}
+
+/// Primary and optional secondary city colors for the city at `coord` (anchor-resolved).
+pub(crate) fn city_colors_at(
+    state: &GameState,
+    coord: HexCoord,
+) -> (Option<BasicManaColor>, Option<BasicManaColor>) {
+    let anchor = city_anchor_coord(state, coord);
+    if let Some(city) = state.cities.get(&anchor.key()) {
+        return (Some(city.color), city.secondary_color);
+    }
+    state
+        .map
+        .hexes
+        .get(&anchor.key())
+        .and_then(|h| h.site.as_ref())
+        .map_or((None, None), |site| (site.city_color, None))
+}
+
+/// Returns true if `pos` is adjacent to `city_coord` (or to either half of a Megapolis
+/// without occupying either half).
+pub(crate) fn is_adjacent_to_city_or_megapolis(
+    state: &GameState,
+    pos: HexCoord,
+    city_coord: HexCoord,
+) -> bool {
+    match megapolis_hexes(state, city_coord) {
+        Some((left, right)) => {
+            pos != left && pos != right && (pos.distance(left) == 1 || pos.distance(right) == 1)
+        }
+        None => pos.distance(city_coord) == 1,
+    }
 }
 
 /// Detect whether moving to `target` triggers a site assault.
@@ -853,11 +912,21 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
         return None;
     }
 
-    if site.is_conquered {
-        if enemy_site_owner(state, player_idx, site).is_some() {
+    let anchor = if site.site_type == SiteType::City {
+        city_anchor_coord(state, target)
+    } else {
+        target
+    };
+    let anchor_hex = state.map.hexes.get(&anchor.key()).unwrap_or(hex);
+    let anchor_site = anchor_hex.site.as_ref().unwrap_or(site);
+
+    if anchor_site.is_conquered {
+        if enemy_site_owner(state, player_idx, anchor_site).is_some() {
             return Some(AssaultInfo {
+                anchor,
                 needs_city_draw: false,
                 city_color: None,
+                secondary_city_color: None,
                 city_level: 0,
                 is_other_player_fortified_site: true,
                 site_type: site.site_type,
@@ -866,26 +935,34 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
         return None;
     }
 
+    let (city_color, secondary_city_color) = if site.site_type == SiteType::City {
+        city_colors_at(state, anchor)
+    } else {
+        (site.city_color, None)
+    };
     Some(AssaultInfo {
+        anchor,
         needs_city_draw: site.site_type == SiteType::City
             && !state.scenario_config.destroyed_cities
-            && hex.enemies.is_empty(),
-        city_color: site.city_color,
-        city_level: city_level_at(state, target),
+            && anchor_hex.enemies.is_empty(),
+        city_color,
+        secondary_city_color,
+        city_level: city_level_at(state, anchor),
         is_other_player_fortified_site: false,
         site_type: site.site_type,
     })
 }
 
-/// Garrison level of the city at `coord`.
+/// Garrison level of the city at `coord` (anchor-resolved for Megapolis partners).
 ///
 /// Uses the level fixed when the city was revealed (scenario `city_levels`, by
 /// reveal order), falling back to the scenario's `default_city_level` (including
 /// for legacy deserialized `CityState` entries where `level == 0`).
 pub fn city_level_at(state: &GameState, coord: HexCoord) -> u32 {
+    let anchor = city_anchor_coord(state, coord);
     state
         .cities
-        .get(&coord.key())
+        .get(&anchor.key())
         .map(|city| city.level)
         .filter(|&level| level > 0)
         .unwrap_or(state.scenario_config.default_city_level)
@@ -923,6 +1000,59 @@ pub(crate) fn resolve_revealed_city_color(
     mk_data::tiles::city_color_for_tile(tile_id)
 }
 
+fn megapolis_level_for_reveal(state: &GameState, reveal_index: usize) -> Option<u32> {
+    let cfg = state.scenario_config.megapolis?;
+    let active = match cfg.count {
+        1 => reveal_index + 1 == state.scenario_config.city_tile_count as usize,
+        2 => reveal_index < 2,
+        _ => false,
+    };
+    active.then(|| {
+        if reveal_index == 1 {
+            cfg.second_level.unwrap_or(cfg.level)
+        } else {
+            cfg.level
+        }
+    })
+}
+
+fn resolve_megapolis_colors(
+    state: &mut GameState,
+    printed_color: BasicManaColor,
+) -> Option<(BasicManaColor, BasicManaColor)> {
+    let used: std::collections::BTreeSet<BasicManaColor> = state
+        .cities
+        .values()
+        .flat_map(|c| [Some(c.color), c.secondary_color])
+        .flatten()
+        .collect();
+    let unused: Vec<BasicManaColor> = [
+        BasicManaColor::Green,
+        BasicManaColor::Blue,
+        BasicManaColor::White,
+        BasicManaColor::Red,
+    ]
+    .into_iter()
+    .filter(|c| !used.contains(c))
+    .collect();
+    if unused.len() < 2 {
+        return None;
+    }
+    if unused.contains(&printed_color) {
+        let candidates: Vec<BasicManaColor> = unused
+            .into_iter()
+            .filter(|&c| c != printed_color)
+            .collect();
+        let idx = state.rng.random_index(candidates.len())?;
+        Some((printed_color, candidates[idx]))
+    } else {
+        // Two-Megapolis collision: printed color was randomly added to the 1st Megapolis,
+        // so both hexes take the remaining two unused city colors.
+        let idx = state.rng.random_index(2)?;
+        Some((unused[idx], unused[1 - idx]))
+    }
+}
+
 /// Record cities on a newly revealed tile, fixing each city's garrison level by
 /// reveal order (`scenario_config.city_levels[n]`, else `default_city_level`).
 #[cfg(test)]
@@ -944,6 +1074,8 @@ fn revealed_city_slot_count(state: &GameState) -> usize {
 }
 
 /// Only cities with a resolved color have a city card and garrison.
+/// When Megapolis activates on this reveal, overwrites the tile's `E` hex before
+/// `draw_enemies_on_tile` runs and draws the combined garrison face-down onto `coord`.
 pub(crate) fn register_revealed_cities_with_color(
     state: &mut GameState,
     center: HexCoord,
@@ -960,6 +1092,55 @@ pub(crate) fn register_revealed_cities_with_color(
         }
         let coord = rotated_world_coord(center, tile_hex.local, rotation);
         let reveal_index = revealed_city_slot_count(state);
+        if let Some(megapolis_level) = megapolis_level_for_reveal(state, reveal_index) {
+            if let Some((left_color, right_color)) = resolve_megapolis_colors(state, color) {
+                let right_coord = rotated_world_coord(
+                    center,
+                    tile_hex.local.neighbor(HexDirection::E),
+                    rotation,
+                );
+                if let Some(left_hex) = state.map.hexes.get_mut(&coord.key()) {
+                    if let Some(ref mut site) = left_hex.site {
+                        site.city_color = Some(left_color);
+                    }
+                }
+                if let Some(right_hex) = state.map.hexes.get_mut(&right_coord.key()) {
+                    right_hex.terrain = Terrain::Plains;
+                    right_hex.rampaging_enemies.clear();
+                    right_hex.enemies.clear();
+                    right_hex.ruins_token = None;
+                    right_hex.shield_tokens.clear();
+                    right_hex.site = Some(Site {
+                        site_type: SiteType::City,
+                        owner: None,
+                        is_conquered: false,
+                        is_burned: false,
+                        is_secret: false,
+                        city_color: Some(right_color),
+                        mine_color: None,
+                        deep_mine_colors: None,
+                    });
+                }
+                state.cities.insert(
+                    coord.key(),
+                    CityState {
+                        color: left_color,
+                        garrison: Vec::new(),
+                        level: megapolis_level,
+                        secondary_color: Some(right_color),
+                        partner_coord: Some(right_coord),
+                    },
+                );
+                draw_city_defenders_for_colors(
+                    state,
+                    coord,
+                    Some(left_color),
+                    Some(right_color),
+                    megapolis_level,
+                );
+                continue;
+            }
+        }
         let level = state
             .scenario_config
             .city_levels
@@ -972,6 +1153,8 @@ pub(crate) fn register_revealed_cities_with_color(
                 color,
                 garrison: Vec::new(),
                 level,
+                secondary_color: None,
+                partner_coord: None,
             },
         );
         if state.scenario_config.cities_friendly_no_leader {
@@ -1036,20 +1219,28 @@ fn init_volkare_camp_on_reveal(
 
 /// Draw city garrison defenders onto the target hex.
 ///
-/// Uses the city garrison table to determine which enemy colors to draw,
-/// then draws tokens from the appropriate piles. Enemies are placed face-down.
-pub(crate) fn draw_city_defenders(
+/// For a Megapolis (`secondary_city_color` is `Some`), splits `city_level` into
+/// `ceil(level / 2)` for the left color and `floor(level / 2)` for the right color,
+/// combining both garrisons face-down on `target`.
+pub(crate) fn draw_city_defenders_for_colors(
     state: &mut GameState,
     target: HexCoord,
     city_color: Option<BasicManaColor>,
+    secondary_city_color: Option<BasicManaColor>,
     city_level: u32,
 ) {
-    let color = match city_color {
-        Some(c) => c,
-        None => return, // No city color means no garrison to draw
+    let Some(color) = city_color else {
+        return; // No city color means no garrison to draw
     };
 
-    let garrison = mk_data::city_garrison::get_scaled_city_garrison(color, city_level);
+    let garrison = match secondary_city_color {
+        Some(secondary) => {
+            let mut combined = get_scaled_city_garrison(color, city_level.div_ceil(2));
+            combined.extend(get_scaled_city_garrison(secondary, city_level / 2));
+            combined
+        }
+        None => get_scaled_city_garrison(color, city_level),
+    };
 
     let mut drawn: Vec<HexEnemy> = Vec::new();
     for enemy_color in garrison {
@@ -1067,6 +1258,9 @@ pub(crate) fn draw_city_defenders(
 
     if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
         for enemy in drawn {
+            if hex.enemies.is_full() {
+                break;
+            }
             hex.enemies.push(enemy);
         }
     }
@@ -1214,6 +1408,16 @@ fn optional_adjacent_rampaging_hexes(
         .collect()
 }
 
+/// Parameters describing a site assault combat entry (supports Megapolis anchor separation).
+pub(crate) struct AssaultCombatParams {
+    pub assault_origin: HexCoord,
+    pub entry_hex: HexCoord,
+    pub combat_hex: HexCoord,
+    pub city_color: Option<BasicManaColor>,
+    pub secondary_city_color: Option<BasicManaColor>,
+    pub is_other_player_fortified_site: bool,
+}
+
 /// Enter combat for both immediate assaults and assaults resumed after a challenge.
 ///
 /// Derive the site rule from the target so the pending challenge needs no extra flags.
@@ -1221,26 +1425,25 @@ pub(crate) fn enter_assault_combat(
     state: &mut GameState,
     player_idx: usize,
     entries: &[CombatEnemyEntry],
-    assault_origin: HexCoord,
-    combat_hex: HexCoord,
-    city_color: Option<BasicManaColor>,
-    is_other_player_fortified_site: bool,
+    params: AssaultCombatParams,
 ) -> Result<(), CombatError> {
-    let destroyed = get_effective_site_type(state, combat_hex)
+    let destroyed = get_effective_site_type(state, params.combat_hex)
         .is_some_and(|site_type| state.scenario_config.is_destroyed_city(site_type));
-    let is_wall_fortified = !destroyed && has_wall_between(&state.map, assault_origin, combat_hex);
+    let is_wall_fortified =
+        !destroyed && has_wall_between(&state.map, params.assault_origin, params.entry_hex);
     let options = combat::EnterCombatOptions {
         is_wall_fortified,
-        assault_origin: Some(assault_origin),
-        city_color,
+        assault_origin: Some(params.assault_origin),
+        city_color: params.city_color,
+        secondary_city_color: params.secondary_city_color,
         combat_context: if destroyed {
             CombatContext::DestroyedCity
-        } else if is_other_player_fortified_site {
+        } else if params.is_other_player_fortified_site {
             CombatContext::OtherPlayerFortifiedSite
         } else {
             CombatContext::Standard
         },
-        discard_enemies_on_failure: is_other_player_fortified_site,
+        discard_enemies_on_failure: params.is_other_player_fortified_site,
         ..Default::default()
     };
     combat::execute_enter_combat_entries(
@@ -1248,7 +1451,7 @@ pub(crate) fn enter_assault_combat(
         player_idx,
         entries,
         !destroyed,
-        Some(combat_hex),
+        Some(params.combat_hex),
         options,
     )
 }
@@ -1565,6 +1768,10 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
         player_idx,
         mk_types::modifier::RuleOverride::GarrisonRevealDistance2,
     );
+    let in_range = |origin: HexCoord, coord: HexCoord| {
+        let distance = origin.distance(coord);
+        distance == 1 || (distance_2 && distance == 2)
+    };
 
     let to_hexes: Vec<HexCoord> = if distance_2 {
         to.hexes_within_distance_2()
@@ -1572,37 +1779,72 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
         to.neighbors().to_vec()
     };
 
+    let mut to_reveal: Vec<(HexCoord, bool)> = Vec::new();
+    let mut volkare_camps_to_reveal: Vec<HexCoord> = Vec::new();
     for neighbor in to_hexes {
-        let Some(hex) = state.map.hexes.get_mut(&neighbor.key()) else {
+        let Some(site) = state
+            .map
+            .hexes
+            .get(&neighbor.key())
+            .and_then(|h| h.site.as_ref())
+        else {
             continue;
         };
-        let Some(site) = &hex.site else { continue };
-        let distance = from.distance(neighbor);
-        let already_in_range = distance == 1 || (distance_2 && distance == 2);
-        if site.site_type == SiteType::VolkaresCamp
-            && !state.scenario_config.is_destroyed_city(site.site_type)
+        let site_type = site.site_type;
+        if site_type == SiteType::VolkaresCamp
+            && !state.scenario_config.is_destroyed_city(site_type)
         {
             // Volkare's Camp reveals its army tokens Day or Night when a player enters range.
-            if !already_in_range {
-                if let Some(ref mut volkare) = state.volkare {
-                    if !volkare.is_defeated && volkare.position == Some(neighbor) {
-                        if let Some(ref mut army) = volkare.army {
-                            revealed_any |= crate::volkare_army::reveal_all_volkare_tokens(army);
-                        }
-                    }
-                }
+            if !in_range(from, neighbor) {
+                volkare_camps_to_reveal.push(neighbor);
             }
             continue;
         }
+        let anchor = city_anchor_coord(state, neighbor);
+        let megapolis = megapolis_hexes(state, anchor);
         // A relic guard is not a garrison. Its reveal requires actual adjacency.
-        let reveal = if state.scenario_config.is_destroyed_city(site.site_type) {
+        let reveal = if state.scenario_config.is_destroyed_city(site_type) {
             to.distance(neighbor) == 1
         } else {
+            let already_in_range = match megapolis {
+                Some((left, right)) => in_range(from, left) || in_range(from, right),
+                None => in_range(from, neighbor),
+            };
             !already_in_range
-                && (is_day || site.site_type == SiteType::City)
-                && get_site_properties(site.site_type).fortified
+                && (is_day || site_type == SiteType::City)
+                && get_site_properties(site_type).fortified
         };
-        if reveal {
+        if reveal && !to_reveal.iter().any(|(c, _)| *c == anchor) {
+            to_reveal.push((anchor, megapolis.is_some()));
+        }
+    }
+
+    for camp_coord in volkare_camps_to_reveal {
+        if let Some(ref mut volkare) = state.volkare {
+            if !volkare.is_defeated && volkare.position == Some(camp_coord) {
+                if let Some(ref mut army) = volkare.army {
+                    revealed_any |= crate::volkare_army::reveal_all_volkare_tokens(army);
+                }
+            }
+        }
+    }
+
+    for (target_coord, is_megapolis) in to_reveal {
+        if is_megapolis {
+            let needs_draw = state
+                .map
+                .hexes
+                .get(&target_coord.key())
+                .is_some_and(|h| {
+                    h.enemies.is_empty() && h.site.as_ref().is_some_and(|s| !s.is_conquered)
+                });
+            if needs_draw {
+                let (c0, c1) = city_colors_at(state, target_coord);
+                let level = city_level_at(state, target_coord);
+                draw_city_defenders_for_colors(state, target_coord, c0, c1, level);
+            }
+        }
+        if let Some(hex) = state.map.hexes.get_mut(&target_coord.key()) {
             for enemy in &mut hex.enemies {
                 revealed_any |= !enemy.is_revealed;
                 enemy.is_revealed = true;
@@ -1737,12 +1979,13 @@ pub fn execute_move(
     } else if let Some(info) = detect_assault(state, player_idx, target) {
         // ---- Assault detection ----
         assault = true;
+        let anchor = info.anchor;
         if info.is_other_player_fortified_site
             || info.needs_city_draw
             || state
                 .map
                 .hexes
-                .get(&target.key())
+                .get(&anchor.key())
                 .is_some_and(|h| h.enemies.iter().any(|e| !e.is_revealed))
         {
             revealed_information = true;
@@ -1764,7 +2007,7 @@ pub fn execute_move(
                     break;
                 }
             }
-            if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
+            if let Some(hex) = state.map.hexes.get_mut(&anchor.key()) {
                 for enemy in drawn {
                     if !hex.enemies.is_full() {
                         hex.enemies.push(enemy);
@@ -1773,14 +2016,20 @@ pub fn execute_move(
             }
         }
 
-        // Draw city defenders if needed (cities don't have pre-drawn enemies)
+        // Draw city defenders if needed (regular cities defer draw; Megapolis uses fallback too)
         if info.needs_city_draw {
-            draw_city_defenders(state, target, info.city_color, info.city_level);
+            draw_city_defenders_for_colors(
+                state,
+                anchor,
+                info.city_color,
+                info.secondary_city_color,
+                info.city_level,
+            );
         }
 
-        // Reveal all defenders on the assaulted hex before either entering combat
+        // Reveal all defenders on the anchor hex before either entering combat
         // or pausing in ChallengeRampagingSelection behind a reveal checkpoint.
-        if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
+        if let Some(hex) = state.map.hexes.get_mut(&anchor.key()) {
             for enemy in &mut hex.enemies {
                 enemy.is_revealed = true;
             }
@@ -1795,8 +2044,8 @@ pub fn execute_move(
             player.reputation = (player.reputation - 1).max(-7);
         }
 
-        // Collect site defender entries (required for conquest, linked to target hex)
-        let site_entries = collect_map_token_entries(state, &[target], true);
+        // Collect site defender entries (required for conquest, linked to anchor hex)
+        let site_entries = collect_map_token_entries(state, &[anchor], true);
 
         // Collect provoked rampaging enemy entries (linked to each provoked hex)
         let provoked_hexes = provocation
@@ -1829,10 +2078,14 @@ pub fn execute_move(
                     state,
                     player_idx,
                     &all_entries,
-                    from,
-                    target,
-                    info.city_color,
-                    info.is_other_player_fortified_site,
+                    AssaultCombatParams {
+                        assault_origin: from,
+                        entry_hex: target,
+                        combat_hex: anchor,
+                        city_color: info.city_color,
+                        secondary_city_color: info.secondary_city_color,
+                        is_other_player_fortified_site: info.is_other_player_fortified_site,
+                    },
                 )
                 .map_err(MoveError::CombatFailed)?;
                 if let Some(snap) = pursuit_snapshot {
@@ -1857,6 +2110,7 @@ pub fn execute_move(
                                 assault_origin: from,
                                 target,
                                 city_color: info.city_color,
+                                secondary_city_color: info.secondary_city_color,
                                 is_other_player_fortified_site: info.is_other_player_fortified_site,
                             },
                         },
@@ -2084,6 +2338,10 @@ pub(crate) fn draw_enemies_on_tile(
 
     for tile_hex in tile_hexes {
         let coord = rotated_world_coord(center, tile_hex.local, rotation);
+        // Megapolis covers the tile's `E` hex; ignore any printed rampaging/site symbols there.
+        if city_anchor_coord(state, coord) != coord {
+            continue;
+        }
 
         let mut drawn: ArrayVec<HexEnemy, MAX_HEX_ENEMIES> = ArrayVec::new();
 
@@ -2558,7 +2816,6 @@ pub(crate) fn execute_explore_with_params(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use mk_data::city_garrison::get_city_garrison;
     use mk_data::cards::{CARD_CRYSTAL_MASTERY, CARD_POWER_OF_CRYSTALS};
     use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_PROWLERS, ENEMY_SORCERERS};
     use mk_data::enemy_piles::format_enemy_token_id;
@@ -3544,14 +3801,16 @@ pub(crate) mod tests {
                 color: BasicManaColor::Blue,
                 garrison: Vec::new(),
                 level: 8,
+                secondary_color: None,
+                partner_coord: None,
             },
         );
 
         let result = execute_move(&mut state, 0, HexCoord::new(1, 0)).unwrap();
         assert!(result.assault);
 
-        let expected = get_city_garrison(BasicManaColor::Blue, 8).len();
-        assert!(expected > get_city_garrison(BasicManaColor::Blue, 1).len());
+        let expected = mk_data::city_garrison::get_city_garrison(BasicManaColor::Blue, 8).len();
+        assert!(expected > mk_data::city_garrison::get_city_garrison(BasicManaColor::Blue, 1).len());
         assert_eq!(state.combat.as_ref().unwrap().enemies.len(), expected);
     }
 
@@ -3787,6 +4046,8 @@ pub(crate) mod tests {
                 color: BasicManaColor::Red,
                 garrison: Vec::new(),
                 level: 0,
+                secondary_color: None,
+                partner_coord: None,
             },
         );
         assert_eq!(city_level_at(&state, legacy_coord), 3);
@@ -5605,7 +5866,7 @@ pub(crate) mod tests {
             10
         );
 
-        // Fill hex to MAX_HEX_ENEMIES.
+        // Fill hex to MAX_HEX_ENEMIES (16).
         {
             let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
             while !hex.enemies.is_full() {
@@ -5970,7 +6231,7 @@ pub(crate) mod tests {
         // 2. Assault via execute_move draws the Red garrison at level 5 and sets combat city_color=Red.
         let result = execute_move(&mut state, 0, center).unwrap();
         assert!(result.assault);
-        let expected_garrison = get_city_garrison(BasicManaColor::Red, 5);
+        let expected_garrison = mk_data::city_garrison::get_city_garrison(BasicManaColor::Red, 5);
         let actual_garrison: Vec<EnemyColor> = state.map.hexes[&center.key()]
             .enemies
             .iter()

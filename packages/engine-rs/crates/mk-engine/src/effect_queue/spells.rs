@@ -891,7 +891,7 @@ fn compute_possess_attack_elements(combat: &CombatState, enemy: &CombatEnemy) ->
     let Some(def) = crate::combat_resolution::enemy_definition(enemy) else {
         return ElementalValues::default();
     };
-    let city_color = crate::combat_resolution::effective_city_color_for_enemy(combat, enemy);
+    let city_colors = crate::combat_resolution::effective_city_colors_for_enemy(combat, enemy);
     let mut totals = ElementalValues::default();
     for idx in 0..mk_data::enemies::attack_count(def) {
         let (raw_damage, _, _) = crate::combat_resolution::get_enemy_attack_info(def, idx);
@@ -899,7 +899,7 @@ fn compute_possess_attack_elements(combat: &CombatState, enemy: &CombatEnemy) ->
             continue;
         }
         let (damage, element, _) =
-            crate::combat_resolution::get_enemy_attack_info_with_city(def, idx, city_color);
+            crate::combat_resolution::get_enemy_attack_info_with_cities(def, idx, city_colors);
         crate::combat::add_to_elemental(&mut totals, element, damage);
     }
     totals

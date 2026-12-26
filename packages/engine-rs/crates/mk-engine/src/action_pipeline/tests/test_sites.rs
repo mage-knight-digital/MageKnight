@@ -5811,10 +5811,14 @@ fn setup_fortified_assault(
         &mut state,
         0,
         &entries,
-        origin,
-        target,
-        None,
-        false,
+        crate::movement::AssaultCombatParams {
+            assault_origin: origin,
+            entry_hex: target,
+            combat_hex: target,
+            city_color: None,
+            secondary_city_color: None,
+            is_other_player_fortified_site: false,
+        },
     )
     .unwrap();
 
@@ -8491,6 +8495,8 @@ fn issue_474_multi_wave_city_assault_via_move_does_not_redraw_garrison() {
             color: BasicManaColor::Blue,
             garrison: Vec::new(),
             level: 1,
+            secondary_color: None,
+            partner_coord: None,
         },
     );
 
@@ -8563,7 +8569,7 @@ fn issue_474_multi_wave_city_assault_via_move_does_not_redraw_garrison() {
         "Wave 1 earliest shield must win 1-1 tie after Wave 2 conquest via Move"
     );
 
-    // High-level (5-defender) city Wave 2 via Move must not overflow MAX_HEX_ENEMIES (8).
+    // High-level (5-defender) city Wave 2 via Move must not overflow MAX_HEX_ENEMIES (16).
     {
         let hex = state.map.hexes.get_mut(&high_city_coord.key()).unwrap();
         hex.terrain = Terrain::Plains;
@@ -8587,6 +8593,8 @@ fn issue_474_multi_wave_city_assault_via_move_does_not_redraw_garrison() {
             color: BasicManaColor::Blue,
             garrison: Vec::new(),
             level: 10, // 5 defenders
+            secondary_color: None,
+            partner_coord: None,
         },
     );
     state.players[0].position = Some(origin);

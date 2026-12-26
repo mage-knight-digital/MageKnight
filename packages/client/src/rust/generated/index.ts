@@ -99,6 +99,7 @@ export type { ManaSourceInfo } from "./ManaSourceInfo";
 export type { ManaSourceType } from "./ManaSourceType";
 export type { MazeEntryState } from "./MazeEntryState";
 export type { MazePath } from "./MazePath";
+export type { MegapolisConfig } from "./MegapolisConfig";
 export type { MineModuleConfig } from "./MineModuleConfig";
 export type { ModuleScoreBreakdown } from "./ModuleScoreBreakdown";
 export type { ModuleScoreResult } from "./ModuleScoreResult";

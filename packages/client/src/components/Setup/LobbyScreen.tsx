@@ -173,6 +173,13 @@ export function LobbyScreen({
               ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(lobby.variants.magicalSeals)})`
               : ""}
             {lobby.variants?.ghostlyAttacks ? ` · ${VARIANT_LABEL_GHOSTLY_ATTACKS}` : ""}
+            {lobby.megapolis
+              ? ` · ${lobby.megapolis.count === 2 ? "Two Megapolises" : "Megapolis"} (L${lobby.megapolis.level}${
+                  lobby.megapolis.count === 2 && lobby.megapolis.secondLevel !== undefined
+                    ? ` / L${lobby.megapolis.secondLevel}`
+                    : ""
+                })`
+              : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}

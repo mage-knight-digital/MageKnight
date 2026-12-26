@@ -285,53 +285,94 @@ pub fn get_enemy_attack_info(
 // enemies from adjacent hexes do NOT get the city bonus. Summoned monsters
 // from city defenders DO get the bonus.
 
-/// Determine the effective city color for a specific enemy.
+/// Determine the effective city colors for a specific enemy (up to 2 for a Megapolis).
 ///
-/// Returns the combat's city_color if the enemy is a city defender
-/// (`is_required_for_conquest`) or was summoned by a city defender.
-/// Provoked rampaging enemies (not required for conquest) return None.
-pub fn effective_city_color_for_enemy(
+/// Returns `[combat.city_color, combat.secondary_city_color]` if the enemy is a city
+/// defender (`is_required_for_conquest`) or was summoned by a city defender.
+/// Provoked rampaging enemies (not required for conquest) return `[None, None]`.
+pub fn effective_city_colors_for_enemy(
     combat: &CombatState,
     enemy: &CombatEnemy,
-) -> Option<BasicManaColor> {
-    let city_color = combat.city_color?;
+) -> [Option<BasicManaColor>; 2] {
+    if combat.city_color.is_none() && combat.secondary_city_color.is_none() {
+        return [None, None];
+    }
 
     if enemy.is_required_for_conquest {
-        return Some(city_color);
+        return [combat.city_color, combat.secondary_city_color];
     }
 
     // Summoned by a city defender? Check the summoner's is_required_for_conquest.
     if let Some(ref summoner_id) = enemy.summoned_by_instance_id {
         if let Some(summoner) = combat.enemies.iter().find(|e| e.instance_id == *summoner_id) {
             if summoner.is_required_for_conquest {
-                return Some(city_color);
+                return [combat.city_color, combat.secondary_city_color];
             }
         }
     }
 
-    None
+    [None, None]
+}
+
+/// Determine the effective primary city color for a specific enemy.
+pub fn effective_city_color_for_enemy(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+) -> Option<BasicManaColor> {
+    effective_city_colors_for_enemy(combat, enemy)[0]
+}
+
+/// Get the city armor bonus across one or two city colors (White: +1 armor).
+pub fn city_armor_bonus_multi(city_colors: [Option<BasicManaColor>; 2]) -> u32 {
+    u32::from(city_colors.contains(&Some(BasicManaColor::White)))
 }
 
 /// Get the city armor bonus for an enemy at a city.
 /// White city: +1 armor for all defenders.
 pub fn city_armor_bonus(city_color: Option<BasicManaColor>) -> u32 {
-    match city_color {
-        Some(BasicManaColor::White) => 1,
-        _ => 0,
+    city_armor_bonus_multi([city_color, None])
+}
+
+/// Get the city attack bonus across one or two city colors (Blue: +2 Fire/Ice, +1 ColdFire).
+pub fn city_attack_bonus_multi(city_colors: [Option<BasicManaColor>; 2], element: Element) -> u32 {
+    if city_colors.contains(&Some(BasicManaColor::Blue)) {
+        match element {
+            Element::Ice | Element::Fire => 2,
+            Element::ColdFire => 1,
+            Element::Physical => 0,
+        }
+    } else {
+        0
     }
 }
 
 /// Get the city attack bonus for a specific attack element.
 /// Blue city: +2 for Ice or Fire, +1 for ColdFire.
 pub fn city_attack_bonus(city_color: Option<BasicManaColor>, element: Element) -> u32 {
-    match city_color {
-        Some(BasicManaColor::Blue) => match element {
-            Element::Ice | Element::Fire => 2,
-            Element::ColdFire => 1,
-            Element::Physical => 0,
-        },
-        _ => 0,
+    city_attack_bonus_multi([city_color, None], element)
+}
+
+/// Check if an enemy has a specific ability, including abilities granted by one or two cities.
+/// Red city: physical attackers gain Brutal.
+/// Green city: physical attackers gain Poison.
+pub fn has_ability_with_cities(
+    def: &EnemyDefinition,
+    ability: EnemyAbilityType,
+    city_colors: [Option<BasicManaColor>; 2],
+) -> bool {
+    if def.abilities.contains(&ability) {
+        return true;
     }
+    if def.attack_element == Element::Physical {
+        return city_colors.into_iter().any(|city_color| {
+            matches!(
+                (city_color, ability),
+                (Some(BasicManaColor::Red), EnemyAbilityType::Brutal)
+                    | (Some(BasicManaColor::Green), EnemyAbilityType::Poison)
+            )
+        });
+    }
+    false
 }
 
 /// Check if an enemy has a specific ability, including city-granted abilities.
@@ -342,18 +383,7 @@ pub fn has_ability_with_city(
     ability: EnemyAbilityType,
     city_color: Option<BasicManaColor>,
 ) -> bool {
-    if def.abilities.contains(&ability) {
-        return true;
-    }
-    // City-granted abilities only apply to physical attackers
-    if def.attack_element == Element::Physical {
-        match (city_color, ability) {
-            (Some(BasicManaColor::Red), EnemyAbilityType::Brutal) => return true,
-            (Some(BasicManaColor::Green), EnemyAbilityType::Poison) => return true,
-            _ => {}
-        }
-    }
-    false
+    has_ability_with_cities(def, ability, [city_color, None])
 }
 
 /// Get effective armor with city bonus.
@@ -368,6 +398,19 @@ pub fn get_effective_armor_with_city(
     get_effective_armor(def, phase, vampiric_bonus, defend_bonus, is_blocked) + city_armor_bonus(city_color)
 }
 
+/// Get attack info with city bonuses applied across one or two city colors.
+///
+/// Returns `(damage, element, is_swift)` with Blue city bonus added.
+pub fn get_enemy_attack_info_with_cities(
+    def: &EnemyDefinition,
+    attack_index: usize,
+    city_colors: [Option<BasicManaColor>; 2],
+) -> (u32, Element, bool) {
+    let (damage, element, is_swift) = get_enemy_attack_info(def, attack_index);
+    let bonus = city_attack_bonus_multi(city_colors, element);
+    (damage + bonus, element, is_swift)
+}
+
 /// Get attack info with city bonus applied to damage.
 ///
 /// Returns `(damage, element, is_swift)` with Blue city bonus added.
@@ -376,9 +419,7 @@ pub fn get_enemy_attack_info_with_city(
     attack_index: usize,
     city_color: Option<BasicManaColor>,
 ) -> (u32, Element, bool) {
-    let (damage, element, is_swift) = get_enemy_attack_info(def, attack_index);
-    let bonus = city_attack_bonus(city_color, element);
-    (damage + bonus, element, is_swift)
+    get_enemy_attack_info_with_cities(def, attack_index, [city_color, None])
 }
 
 /// Shared hero wound math for an attack damage value with optional city Brutal/Poison bonuses.
@@ -386,14 +427,14 @@ fn hero_wounds_for_damage(
     enemy_def: &EnemyDefinition,
     hero_armor: u32,
     damage: u32,
-    city_color: Option<BasicManaColor>,
+    city_colors: [Option<BasicManaColor>; 2],
 ) -> (u32, bool) {
     if damage == 0 || hero_armor == 0 {
         return (0, false);
     }
-    let is_brutal = has_ability_with_city(enemy_def, EnemyAbilityType::Brutal, city_color);
+    let is_brutal = has_ability_with_cities(enemy_def, EnemyAbilityType::Brutal, city_colors);
     let effective_damage = if is_brutal { damage * 2 } else { damage };
-    let is_poison = has_ability_with_city(enemy_def, EnemyAbilityType::Poison, city_color);
+    let is_poison = has_ability_with_cities(enemy_def, EnemyAbilityType::Poison, city_colors);
     let wounds = effective_damage.div_ceil(hero_armor);
     (wounds, is_poison)
 }
@@ -407,7 +448,7 @@ pub fn calculate_hero_wounds_with_city(
 ) -> (u32, bool) {
     let (damage, _element, _is_swift) =
         get_enemy_attack_info_with_city(enemy_def, attack_index, city_color);
-    hero_wounds_for_damage(enemy_def, hero_armor, damage, city_color)
+    hero_wounds_for_damage(enemy_def, hero_armor, damage, [city_color, None])
 }
 
 /// Calculate hero wounds from pre-computed damage with city bonuses.
@@ -418,7 +459,7 @@ pub fn calculate_hero_wounds_with_damage_and_city(
     damage: u32,
     city_color: Option<BasicManaColor>,
 ) -> (u32, bool) {
-    hero_wounds_for_damage(enemy_def, hero_armor, damage, city_color)
+    hero_wounds_for_damage(enemy_def, hero_armor, damage, [city_color, None])
 }
 
 /// Poison adds one discard wound for every wound dealt to the hero's hand.
@@ -959,7 +1000,7 @@ pub(crate) fn effective_enemy_armor_for_phase(
     let effects = EnemyModifiers::new(def, id, modifiers, Some(player_id));
     let vampiric = combat.vampiric_armor_bonus.get(id).copied().unwrap_or(0);
     let defend = combat.defend_bonuses.get(id).copied().unwrap_or(0) + new_defend;
-    let city_color = effective_city_color_for_enemy(combat, enemy);
+    let city_colors = effective_city_colors_for_enemy(combat, enemy);
     let armor = if effects
         .nullifiers(EnemyAbilityType::Elusive)
         .next()
@@ -969,7 +1010,7 @@ pub(crate) fn effective_enemy_armor_for_phase(
     } else {
         get_enemy_armor_for_phase(def, phase, is_blocked)
     };
-    let base = armor + vampiric + defend + city_armor_bonus(city_color);
+    let base = armor + vampiric + defend + city_armor_bonus_multi(city_colors);
     if has_ability(def, EnemyAbilityType::ArcaneImmunity) {
         return base;
     }
@@ -999,7 +1040,7 @@ pub fn calculate_hero_wounds(
     hero_armor: u32,
 ) -> (u32, bool) {
     let (damage, _element, _is_swift) = get_enemy_attack_info(enemy_def, attack_index);
-    hero_wounds_for_damage(enemy_def, hero_armor, damage, None)
+    hero_wounds_for_damage(enemy_def, hero_armor, damage, [None, None])
 }
 
 // =============================================================================
@@ -1066,7 +1107,7 @@ pub fn calculate_hero_wounds_with_damage(
     hero_armor: u32,
     damage: u32,
 ) -> (u32, bool) {
-    hero_wounds_for_damage(enemy_def, hero_armor, damage, None)
+    hero_wounds_for_damage(enemy_def, hero_armor, damage, [None, None])
 }
 
 // =============================================================================
@@ -1787,11 +1828,11 @@ impl<'a> EnemyModifiers<'a> {
         })
     }
 
-    fn attack_has_ability(
+    fn attack_has_ability_with_cities(
         &self,
         attack_index: usize,
         ability: EnemyAbilityType,
-        city_color: Option<BasicManaColor>,
+        city_colors: [Option<BasicManaColor>; 2],
     ) -> bool {
         let (damage, printed_element, _) = get_enemy_attack_info(self.def, attack_index);
         let printed = has_ability(self.def, ability)
@@ -1802,11 +1843,13 @@ impl<'a> EnemyModifiers<'a> {
                 .is_some_and(|attack| attack.ability == Some(ability));
         let city_grants = damage > 0
             && printed_element == Element::Physical
-            && matches!(
-                (city_color, ability),
-                (Some(BasicManaColor::Red), EnemyAbilityType::Brutal)
-                    | (Some(BasicManaColor::Green), EnemyAbilityType::Poison)
-            );
+            && city_colors.into_iter().any(|city_color| {
+                matches!(
+                    (city_color, ability),
+                    (Some(BasicManaColor::Red), EnemyAbilityType::Brutal)
+                        | (Some(BasicManaColor::Green), EnemyAbilityType::Poison)
+                )
+            });
         (printed && self.nullifiers(ability).next().is_none())
             || (city_grants && self.keeps_granted_ability(ability))
     }
@@ -2236,9 +2279,9 @@ pub(crate) fn effective_enemy_attack(
             is_vampiric: has_ability(def, EnemyAbilityType::Vampiric),
         };
     }
-    let city_color = effective_city_color_for_enemy(combat, enemy);
+    let city_colors = effective_city_colors_for_enemy(combat, enemy);
     let (base_damage, printed_element, _) =
-        get_enemy_attack_info_with_city(def, attack_index, city_color);
+        get_enemy_attack_info_with_cities(def, attack_index, city_colors);
     let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, Some(player_id));
     let element = if has_ability(def, EnemyAbilityType::ArcaneImmunity) {
         printed_element
@@ -2264,7 +2307,8 @@ pub(crate) fn effective_enemy_attack(
                 _ => element,
             })
     };
-    let has_ability = |ability| effects.attack_has_ability(attack_index, ability, city_color);
+    let has_ability =
+        |ability| effects.attack_has_ability_with_cities(attack_index, ability, city_colors);
     let (change, minimum) = get_enemy_attack_modifier_for_player(
         modifiers,
         enemy,
@@ -2286,7 +2330,7 @@ pub(crate) fn effective_enemy_attack(
     if let Some(&legacy_total) = combat.cumbersome_reductions.get(id) {
         // Distribute old aggregate totals in attack order using the printed strengths.
         let earlier_damage = (0..attack_index)
-            .map(|index| get_enemy_attack_info_with_city(def, index, city_color).0)
+            .map(|index| get_enemy_attack_info_with_cities(def, index, city_colors).0)
             .sum();
         reduction =
             reduction.saturating_add(legacy_total.saturating_sub(earlier_damage).min(base_damage));
