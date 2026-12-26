@@ -185,6 +185,9 @@ export function App() {
         ...(params.randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(params.ambushVariant ? { ambushVariant: true } : {}),
         ...(params.pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(params.volkareCampTile && params.volkareCampTile !== "excluded"
+          ? { volkareCampTile: params.volkareCampTile }
+          : {}),
         ...(params.randomizeTeams ? { randomizeTeams: true } : {}),
         ...(params.cityLevel !== undefined ? { cityLevel: params.cityLevel } : {}),
         ...(params.startingLevel !== undefined ? { startingLevel: params.startingLevel } : {}),

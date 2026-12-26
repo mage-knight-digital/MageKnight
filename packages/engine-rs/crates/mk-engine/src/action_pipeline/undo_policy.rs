@@ -201,10 +201,12 @@ impl UndoPolicy {
             | LegalAction::BuyCityAdvancedAction { .. }
             | LegalAction::BuyCityAdvancedActionFromDeck
             | LegalAction::AddEliteToOffer
+            | LegalAction::AddRegularUnitToOffer
             | LegalAction::SelectArtifact { .. }
             | LegalAction::BuySpell { .. }
             | LegalAction::BurnMonastery
             | LegalAction::PerformIncantation
+            | LegalAction::PursueStragglers { .. }
             | LegalAction::SelectReward { .. }
             | LegalAction::AltarTribute { .. }
             | LegalAction::ResolveUnitMaintenance { .. }

@@ -126,6 +126,7 @@ async fn create_game_handler(
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
             pursuit_variant: req.pursuit_variant.unwrap_or(false),
+            volkare_camp_tile: req.volkare_camp_tile,
             randomize_teams: req.randomize_teams.unwrap_or(false),
         })
         .map_err(lobby_http_error)?;
@@ -927,6 +928,7 @@ async fn handle_ws_text_frame(
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            volkare_camp_tile,
             control_over_offers,
             city_level,
             starting_level,
@@ -976,6 +978,7 @@ async fn handle_ws_text_frame(
                     ambush_variant,
                     random_tile_orientation,
                     pursuit_variant,
+                    volkare_camp_tile,
                     control_over_offers,
                     city_level,
                     starting_level,
@@ -1040,6 +1043,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: None,
                     random_tile_orientation: None,
                     pursuit_variant: None,
+                    volkare_camp_tile: None,
                     control_over_offers: None,
                     city_level: None,
                     starting_level: None,
@@ -1107,6 +1111,7 @@ async fn handle_ws_text_frame(
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            volkare_camp_tile,
             city_level,
             starting_level,
             higher_level_influence_per_level,
@@ -1131,6 +1136,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
                     pursuit_variant: pursuit_variant.unwrap_or(false),
+                    volkare_camp_tile,
                     randomize_teams: randomize_teams.unwrap_or(false),
                 })
             })
@@ -2054,6 +2060,7 @@ mod tests {
                 ambush_variant,
                 random_tile_orientation,
                 pursuit_variant,
+                volkare_camp_tile,
                 city_level,
                 starting_level,
                 higher_level_influence_per_level,
@@ -2071,6 +2078,7 @@ mod tests {
                 assert!(ambush_variant.is_none());
                 assert!(random_tile_orientation.is_none());
                 assert!(pursuit_variant.is_none());
+                assert!(volkare_camp_tile.is_none());
                 assert!(city_level.is_none());
                 assert!(starting_level.is_none());
                 assert!(higher_level_influence_per_level.is_none());
@@ -2133,6 +2141,7 @@ mod tests {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            volkare_camp_tile: None,
             city_level: None,
             starting_level: None,
             higher_level_influence_per_level: None,

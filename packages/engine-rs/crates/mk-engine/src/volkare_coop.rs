@@ -1245,6 +1245,16 @@ fn finalize_volkare_coop(
             state,
             coop.mode == VolkareCoopMode::Defense,
         );
+        if state
+            .volkare_camp
+            .as_ref()
+            .is_some_and(|c| !c.is_conquered && c.coord == coop.volkare_coord)
+        {
+            crate::action_pipeline::combat_end::finalize_volkare_camp_conquest(
+                state,
+                coop.volkare_coord,
+            );
+        }
     }
 
     let mut troops_defeated = Vec::new();

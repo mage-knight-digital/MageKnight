@@ -77,7 +77,8 @@ pub(super) fn enumerate_unit_actions(
         return;
     }
 
-    // Guard: player must be on a hex with a recruitment site
+    // Guard: player must be on a hex with an accessible recruitment site
+    // (or at/adjacent to a conquered Volkare's Camp, #499).
     let pos = match player.position {
         Some(p) => p,
         None => return,
@@ -86,29 +87,24 @@ pub(super) fn enumerate_unit_actions(
         Some(h) => h,
         None => return,
     };
-    let site = match hex_state.site.as_ref() {
-        Some(s) => s,
-        None => return,
-    };
+    let camp_adjacent = crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos).is_some();
+    let site = hex_state.site.as_ref();
+    let recruit_site = site
+        .filter(|s| commerce::site_accessible_for_recruitment_at(state, pos, s, &player.id))
+        .and_then(|s| commerce::site_type_to_recruit_site(s.site_type));
 
-    // Map site type to recruit site
-    let recruit_site = match commerce::site_type_to_recruit_site(site.site_type) {
-        Some(rs) => rs,
-        None => return,
-    };
-
-    if !commerce::site_accessible_for_recruitment_at(state, pos, site, &player.id) {
+    if recruit_site.is_none() && !camp_adjacent {
         return;
     }
 
-    let city_color = site.city_color;
+    let city_color = site.and_then(|s| s.city_color);
 
     // Command limit check (bonds_of_loyalty adds +1 slot)
     if player.units.len() >= commerce::player_command_slots(player) {
         return;
     }
 
-    // Effective influence accounts for blanket reputation bonus + shield tokens
+    // Effective influence accounts for blanket reputation bonus + city/camp shield tokens
     let effective_influence = commerce::compute_effective_influence(state, player_idx);
 
     // Enumerate per unit in offer
@@ -118,14 +114,15 @@ pub(super) fn enumerate_unit_actions(
             None => continue,
         };
 
-        // Check unit is available at this site
-        if !commerce::unit_available_at_site(
+        // Check unit is available at this site or via conquered Volkare's Camp
+        if !commerce::unit_available_at_camp_or_site(
             unit,
             recruit_site,
             city_color,
             state
                 .scenario_config
                 .cross_recruit_keep_village_and_tower_monastery,
+            camp_adjacent,
         ) {
             continue;
         }
@@ -138,7 +135,7 @@ pub(super) fn enumerate_unit_actions(
             continue;
         }
 
-        let total_cost = commerce::compute_unit_recruit_cost(
+        let total_cost = commerce::compute_camp_or_site_recruit_cost(
             state,
             player_idx,
             site,

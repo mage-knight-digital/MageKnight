@@ -4,7 +4,9 @@ use mk_data::scenarios::{
     SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
 };
 use mk_types::client_state::ClientGameState;
-use mk_types::enums::{DayNightSequence, Hero, Team, VolkareCombatLevel, VolkareRaceLevel};
+use mk_types::enums::{
+    DayNightSequence, Hero, Team, VolkareCampTileMode, VolkareCombatLevel, VolkareRaceLevel,
+};
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
@@ -115,6 +117,9 @@ pub struct LobbyState {
     pub pursuit_variant: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub volkare_camp_tile: Option<VolkareCampTileMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub city_level: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -180,6 +185,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub pursuit_variant: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub volkare_camp_tile: Option<VolkareCampTileMode>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub city_level: Option<u32>,
@@ -289,6 +297,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "pursuitVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pursuit_variant: Option<bool>,
+        #[serde(default, rename = "volkareCampTile")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        volkare_camp_tile: Option<VolkareCampTileMode>,
         #[serde(default, rename = "controlOverOffers")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         control_over_offers: Option<bool>,
@@ -388,6 +399,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "pursuitVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pursuit_variant: Option<bool>,
+        #[serde(default, rename = "volkareCampTile")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        volkare_camp_tile: Option<VolkareCampTileMode>,
         #[serde(default, rename = "cityLevel")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         city_level: Option<u32>,

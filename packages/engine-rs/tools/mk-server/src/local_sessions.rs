@@ -14,7 +14,7 @@ use mk_engine::setup::{
 };
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{try_create_training_game_with_options, TrainingScenario};
-use mk_types::enums::{DayNightSequence, Hero};
+use mk_types::enums::{DayNightSequence, Hero, VolkareCampTileMode};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -23,8 +23,7 @@ use mk_types::state::GameState;
 
 use crate::lobby::{
     apply_balanced_development, apply_city_level_override, apply_higher_level_variant_option,
-    apply_volkare_difficulty_option,
-    build_multiplayer_initial_events,
+    apply_volkare_camp_variant, apply_volkare_difficulty_option, build_multiplayer_initial_events,
     constant_time_eq, generate_opaque_token, make_player_state_update, resolve_seed,
     validate_multiplayer_scenario, LobbyError,
 };
@@ -102,6 +101,7 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            volkare_camp_tile: _,
             control_over_offers,
         } = options;
         if starting_level.is_some() || higher_level_influence_per_level.is_some() {
@@ -176,6 +176,7 @@ impl GameSession {
                 ambush_variant: false,
                 random_tile_orientation: false,
                 pursuit_variant: false,
+                volkare_camp_tile: None,
                 control_over_offers: false,
             },
         )
@@ -201,6 +202,7 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            volkare_camp_tile,
             control_over_offers,
         } = options;
         day_night_sequence
@@ -224,6 +226,7 @@ impl GameSession {
         scenario_config.pursuit_variant = pursuit_variant;
         scenario_config.control_over_offers = control_over_offers;
         apply_city_level_override(&mut scenario_config, city_level)?;
+        apply_volkare_camp_variant(&mut scenario_config, volkare_camp_tile)?;
         apply_higher_level_variant_option(
             &mut scenario_config,
             starting_level,
@@ -279,6 +282,7 @@ impl GameSession {
                 ambush_variant: false,
                 random_tile_orientation: false,
                 pursuit_variant: false,
+                volkare_camp_tile: None,
                 control_over_offers: false,
             },
         )
@@ -304,6 +308,7 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            volkare_camp_tile,
             control_over_offers,
         } = options;
         if control_over_offers {
@@ -344,6 +349,7 @@ impl GameSession {
         scenario_config.pursuit_variant = pursuit_variant;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
+        apply_volkare_camp_variant(&mut scenario_config, volkare_camp_tile)?;
         apply_higher_level_variant_option(
             &mut scenario_config,
             starting_level,
@@ -524,6 +530,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) ambush_variant: bool,
     pub(crate) random_tile_orientation: bool,
     pub(crate) pursuit_variant: bool,
+    pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: bool,
     pub(crate) starting_level: Option<u32>,
     pub(crate) higher_level_influence_per_level: Option<u32>,
@@ -548,6 +555,7 @@ pub(crate) struct NewGameParams {
     pub(crate) ambush_variant: Option<bool>,
     pub(crate) random_tile_orientation: Option<bool>,
     pub(crate) pursuit_variant: Option<bool>,
+    pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: Option<bool>,
     pub(crate) city_level: Option<u32>,
     pub(crate) starting_level: Option<u32>,
@@ -579,6 +587,7 @@ pub(crate) fn create_session_from_new_game(
         ambush_variant: params.ambush_variant.unwrap_or(false),
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
         pursuit_variant: params.pursuit_variant.unwrap_or(false),
+        volkare_camp_tile: params.volkare_camp_tile,
         control_over_offers: params.control_over_offers.unwrap_or(false),
     };
 

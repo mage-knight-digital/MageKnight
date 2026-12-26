@@ -5,10 +5,19 @@
  * on conquered cities) — the client never recomputes leader tie-breaks.
  */
 
+import { SITE_VOLKARES_CAMP } from "@mage-knight/shared";
 import type { ClientPlayer, ClientSite } from "../rust";
 import { getHeroDisplayName, HERO_COLOR_PALETTE } from "../components/Setup/heroMeta";
 
 const SITE_TYPE_CITY = "city";
+
+function isCityOrCamp(site: ShieldSiteSummaryInput | null | undefined): boolean {
+  return (
+    !!site &&
+    !site.isDestroyed &&
+    (site.siteType === SITE_TYPE_CITY || site.siteType === SITE_VOLKARES_CAMP)
+  );
+}
 
 export type ShieldSiteSummaryInput = Pick<ClientSite, "siteType" | "isConquered" | "owner" | "isDestroyed">;
 
@@ -29,15 +38,13 @@ export interface CityShieldEntry extends ShieldAppearance {
 const FALLBACK_SHIELD_COLOR = { fillColor: 0x6b7280, colorHex: "#8b95a5" };
 
 /**
- * Single canonical rule for City Leader presentation: only conquered cities
- * expose an authoritative City Leader (`site.owner`).
+ * Single canonical rule for City / Camp Leader presentation: only conquered cities
+ * and conquered Volkare's Camps expose an authoritative leader (`site.owner`).
  */
 export function getConqueredCityLeaderId(
   site: ShieldSiteSummaryInput | null | undefined
 ): string | null {
-  return site?.siteType === SITE_TYPE_CITY && !site.isDestroyed && site.isConquered
-    ? (site.owner ?? null)
-    : null;
+  return isCityOrCamp(site) && site?.isConquered ? (site.owner ?? null) : null;
 }
 
 /**
@@ -82,7 +89,7 @@ export function summarizeCityShields(
   shieldTokens: readonly string[] | undefined,
   players?: readonly Pick<ClientPlayer, "id" | "hero">[]
 ): readonly CityShieldEntry[] {
-  if (site?.siteType !== SITE_TYPE_CITY || site.isDestroyed || !shieldTokens || shieldTokens.length === 0) {
+  if (!isCityOrCamp(site) || !shieldTokens || shieldTokens.length === 0) {
     return [];
   }
 

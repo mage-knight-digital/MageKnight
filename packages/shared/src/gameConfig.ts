@@ -235,6 +235,12 @@ export interface GameConfig {
   readonly ambushVariant?: boolean;
   /** Optional Shades of Tezla Pursuit Variant (rampaging enemies on newly revealed tiles pursue the revealing player). */
   readonly pursuitVariant?: boolean;
+  /** Optional Lost Legion variant: replace a city tile with Volkare's Camp. */
+  readonly volkareCampTile?:
+    | "excluded"
+    | "city_replacement_guaranteed"
+    | "city_replacement_final_challenge"
+    | "city_replacement_random";
   /** Optional Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end. */
   readonly controlOverOffers?: boolean;
   /** Optional Shades of Tezla "Starting at a Higher Level" pre-game draft variant. */

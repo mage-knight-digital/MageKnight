@@ -53,6 +53,7 @@ export type {
   ClientSite,
   ClientTilePlacement,
   ClientTileSlot,
+  ClientVolkareCampState,
   CreateGameRequest,
   DayNightSequence,
   ElementalValues,
@@ -72,6 +73,7 @@ export type {
   MazePath,
   OverlayTileType,
   PlayerScoreResult,
+  PursuitTarget,
   PvpArtifactLocation,
   PvpCombatOutcome,
   PvpCombatPhase,
@@ -90,6 +92,7 @@ export type {
   TileId,
   UnitId,
   VolkareAttackDecision,
+  VolkareCampTileMode,
 } from "./generated";
 
 // =============================================================================

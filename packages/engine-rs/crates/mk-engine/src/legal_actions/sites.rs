@@ -3,8 +3,9 @@
 use mk_data::sites::{
     adventure_site_enemies, draws_fresh_enemies, is_adventure_site, CITY_AA_PURCHASE_COST,
     CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST,
+    VOLKARE_CAMP_REGULAR_UNIT_COST,
 };
-use mk_types::enums::{BasicManaColor, MazePath, SiteType};
+use mk_types::enums::{BasicManaColor, MazePath, PursuitTarget, SiteType};
 use mk_types::legal_action::LegalAction;
 use mk_types::state::{GameState, PlayerFlags};
 
@@ -29,11 +30,6 @@ pub(super) fn enumerate_site_actions(
         None => return,
     };
 
-    let site = match hex_state.site.as_ref() {
-        Some(s) => s,
-        None => return,
-    };
-
     // Common guards: no combat, not resting, not sharing a non-exempt hex with another player
     if state.combat.is_some() || crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
         return;
@@ -43,6 +39,30 @@ pub(super) fn enumerate_site_actions(
     {
         return;
     }
+
+    let conquered_camp = crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos);
+
+    // PursueStragglers — combat action at or adjacent to a conquered Volkare's Camp
+    // (NOT blocked by X-space reputation -7; works on Camp, Village, and empty adjacent hexes).
+    if let Some(camp) = conquered_camp {
+        if !player
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+            && !camp.pursued_hexes.contains_key(&pos.key())
+        {
+            for target in [PursuitTarget::Green, PursuitTarget::Red, PursuitTarget::Both] {
+                if pursuit_target_colors(target)
+                    .iter()
+                    .all(|&color| pile_has_tokens(state, color, 1))
+                {
+                    actions.push(LegalAction::PursueStragglers { target });
+                }
+            }
+        }
+    }
+
+    let site = hex_state.site.as_ref();
+    if let Some(site) = site {
 
     if !player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
         && crate::liberation::can_enter(state, pos)
@@ -213,24 +233,40 @@ pub(super) fn enumerate_site_actions(
             });
         }
     }
+    } // end if let Some(site) = site
 
-    // === Inhabited site interactions below — blocked by X-space (rep -7) ===
+    if site.is_none() && conquered_camp.is_none() {
+        return;
+    }
+
+    // === Inhabited site & conquered Camp interactions below — blocked by X-space (rep -7) ===
     if commerce::is_blocked_by_x_space_reputation(state, player_idx) {
         return;
     }
 
-    // Check if the player is at an accessible inhabited site
     let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
 
     if !is_interacting {
-        if commerce::can_begin_interaction(state, player, site) {
+        if commerce::can_begin_interaction_at(state, player, pos, site) {
             actions.push(LegalAction::BeginInteraction);
         }
         return;
     }
 
-    // Compute effective influence once (accounts for reputation bonus + shield tokens)
+    // Compute effective influence once (accounts for reputation bonus + city/camp shield tokens)
     let effective_influence = commerce::compute_effective_influence(state, player_idx);
+
+    // Conquered Volkare's Camp benefit: pay 1 Influence to add 1 regular unit from deck to offer.
+    if conquered_camp.is_some()
+        && effective_influence >= VOLKARE_CAMP_REGULAR_UNIT_COST
+        && !state.decks.unit_deck.is_empty()
+    {
+        actions.push(LegalAction::AddRegularUnitToOffer);
+    }
+
+    let Some(site) = site else {
+        return;
+    };
 
     // InteractSite & HealUnitAtSite — healing at inhabited sites (Village: 3 Inf/HP, Monastery: 2 Inf/HP)
     if let Some(cost) = commerce::site_healing_cost_if_accessible(state, &player.id, site) {
@@ -459,6 +495,16 @@ pub(super) fn enumerate_incantation_action(
         .any(|color| pile_has_tokens(state, color, 1));
     if has_drawable_token {
         actions.push(LegalAction::PerformIncantation);
+    }
+}
+
+/// Enemy token colors drawn for a Hunting Stragglers `PursuitTarget` (#499).
+pub(crate) fn pursuit_target_colors(target: PursuitTarget) -> &'static [mk_types::enums::EnemyColor] {
+    use mk_types::enums::EnemyColor;
+    match target {
+        PursuitTarget::Green => &[EnemyColor::Green],
+        PursuitTarget::Red => &[EnemyColor::Red],
+        PursuitTarget::Both => &[EnemyColor::Green, EnemyColor::Red],
     }
 }
 

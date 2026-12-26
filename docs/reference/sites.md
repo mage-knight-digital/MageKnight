@@ -358,7 +358,9 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 **Site Type:** Volkare's Camp (Lost Legion expansion); `SiteType::VolkaresCamp` has `fortified: false` and grants no site fortification (troops with printed `Fortified` remain fortified, and assaulting across one of the tile's wall edges adds wall fortification per `#490`).
 
-**Tile:** `TileId::CoreVolkare` contains `SiteType::VolkaresCamp`. Scenario configuration can exclude it, require it in the non-city core section, or replace a city tile using guaranteed, final challenge, or random placement. Player-initiated assaults on Volkare are implemented (`#490`); Camp shield tracking, leader benefits, and straggler pursuit remain `#499`.
+**Tile:** `TileId::CoreVolkare` contains `SiteType::VolkaresCamp`. Scenario configuration can exclude it, require it in the non-city core section, or replace a city tile using guaranteed, final challenge, or random placement (`VolkareCampTileMode`).
+
+**City-Replacement Variant (`#499`):** Entering `VolkaresCamp` costs `2` Move Day and Night (plus `+1` across interior walls). Defeating Volkare's army awards `1` Shield per Red/White troop and `1` per `2` Gray/Green troops (rounded down) on `camp_hex.shield_tokens`, determining Camp Leader (`resolve_city_leader`). Once conquered, the Camp and all 6 adjacent spaces unlock: (1) Hand Limit `+(owned conquered Keeps) + usize::from(is_camp_leader)` for players with `>= 1` Camp shield; (2) `Keep` and `Village` unit recruiting (alongside local site services such as the `SE` Village's healing), `+1` Influence per Camp shield (blocked at rep `-7`), and `AddRegularUnitToOffer` (`1` Influence to add the top regular unit from `unit_deck`); and (3) `PursueStragglers` (`Green`/`Red`/`Both` unfortified pursuit combat, unblocked at rep `-7`, marking `VolkareCampState::pursued_hexes` for `+1` in `GreatestConqueror`). Conquered Camp counts toward `CityConquered` and `CityConquest` scoring (`+7` leader / `+4` participant). See [docs/reference/volkare.md](volkare.md).
 
 ---
 

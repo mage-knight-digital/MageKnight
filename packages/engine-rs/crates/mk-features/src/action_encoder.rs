@@ -25,11 +25,12 @@ use mk_types::state::GameState;
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{
-    ACTION_ABANDON_MAZE_ENTRY, ACTION_ACTIVATE_MAGICAL_GLADE, ACTION_CANCEL_VOLKARE_COOP,
-    ACTION_DECLINE_VOLKARE_COOP_DEFENSE, ACTION_ENTER_MAZE_PATH, ACTION_FLIP_SKILL_BACK,
-    ACTION_PERFORM_INCANTATION, ACTION_PROPOSE_VOLKARE_COOP, ACTION_RESOLVE_VOLKARE_ATTACK,
-    ACTION_RESPOND_TO_VOLKARE_COOP, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB,
-    CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
+    ACTION_ABANDON_MAZE_ENTRY, ACTION_ACTIVATE_MAGICAL_GLADE, ACTION_ADD_REGULAR_UNIT_TO_OFFER,
+    ACTION_CANCEL_VOLKARE_COOP, ACTION_DECLINE_VOLKARE_COOP_DEFENSE, ACTION_ENTER_MAZE_PATH,
+    ACTION_FLIP_SKILL_BACK, ACTION_PERFORM_INCANTATION, ACTION_PROPOSE_VOLKARE_COOP,
+    ACTION_PURSUE_STRAGGLERS, ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_RESPOND_TO_VOLKARE_COOP,
+    ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB,
+    UNIT_VOCAB,
 };
 
 // =============================================================================
@@ -251,6 +252,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::BuyCityAdvancedAction { .. } => "BUY_CITY_ADVANCED_ACTION",
         LegalAction::BuyCityAdvancedActionFromDeck => "BUY_CITY_ADVANCED_ACTION_FROM_DECK",
         LegalAction::AddEliteToOffer => "ADD_ELITE_TO_OFFER",
+        LegalAction::AddRegularUnitToOffer => ACTION_ADD_REGULAR_UNIT_TO_OFFER,
+        LegalAction::PursueStragglers { .. } => ACTION_PURSUE_STRAGGLERS,
         LegalAction::SelectArtifact { .. } => "SELECT_ARTIFACT",
         LegalAction::BurnMonastery => "BURN_MONASTERY",
         LegalAction::ActivateMagicalGlade { .. } => ACTION_ACTIVATE_MAGICAL_GLADE,
@@ -817,6 +820,18 @@ fn populate_action_features(
         }
         LegalAction::AddEliteToOffer => {
             scalars[SLOT_COST] = scale(2.0, 10.0);
+        }
+        LegalAction::AddRegularUnitToOffer => {
+            scalars[SLOT_COST] = scale(1.0, 10.0);
+        }
+        LegalAction::PursueStragglers { target } => {
+            let (amount, idx) = match target {
+                mk_types::enums::PursuitTarget::Green => (1.0, 0.0),
+                mk_types::enums::PursuitTarget::Red => (1.0, 1.0),
+                mk_types::enums::PursuitTarget::Both => (2.0, 2.0),
+            };
+            scalars[SLOT_AMOUNT] = scale(amount, 5.0);
+            scalars[SLOT_CHOICE_INDEX] = scale(idx, 5.0);
         }
         LegalAction::SelectArtifact { card_id }
         | LegalAction::SelectReward { card_id, .. }
@@ -1715,6 +1730,10 @@ mod tests {
             LegalAction::BuyCityAdvancedAction { card_id: card.clone(), offer_index: 0 },
             LegalAction::BuyCityAdvancedActionFromDeck,
             LegalAction::AddEliteToOffer,
+            LegalAction::AddRegularUnitToOffer,
+            LegalAction::PursueStragglers {
+                target: mk_types::enums::PursuitTarget::Green,
+            },
             LegalAction::SelectArtifact { card_id: card.clone() },
             LegalAction::BurnMonastery,
             LegalAction::ActivateMagicalGlade { replace_player: None },

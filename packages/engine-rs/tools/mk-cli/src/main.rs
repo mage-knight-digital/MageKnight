@@ -957,6 +957,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             replace_player: None,
         } => "Activate Magical Glade (place shield)".into(),
         LegalAction::PerformIncantation => "Perform Incantation".into(),
+        LegalAction::PursueStragglers { target } => {
+            format!("Hunt Stragglers ({target:?})")
+        }
         LegalAction::InteractSite { healing } => {
             format!("Interact with site (heal {} wounds)", healing)
         }
@@ -1176,6 +1179,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         }
         LegalAction::BuyCityAdvancedActionFromDeck => "Buy AA blind from deck (green city)".into(),
         LegalAction::AddEliteToOffer => "Add elite unit to offer (white city)".into(),
+        LegalAction::AddRegularUnitToOffer => {
+            "Add regular unit to offer (Volkare's Camp, 1 Influence)".into()
+        }
         LegalAction::SelectArtifact { card_id } => {
             format!("Select artifact: {}", card_name(card_id.as_str()))
         }

@@ -84,7 +84,8 @@ fn calculate_greatest_leader(player: &PlayerState) -> i32 {
     total
 }
 
-/// Greatest Conqueror: +2 per shield on keep/mage tower/monastery.
+/// Greatest Conqueror: +2 per shield on keep/mage tower/monastery, plus +1 per
+/// Volkare's Camp Hunting Stragglers pursuit shield (#499).
 fn calculate_greatest_conqueror(player: &PlayerState, state: &GameState) -> i32 {
     let mut count = 0i32;
     for hex in state.map.hexes.values() {
@@ -98,7 +99,13 @@ fn calculate_greatest_conqueror(player: &PlayerState, state: &GameState) -> i32 
             }
         }
     }
-    count * POINTS_PER_FORTIFIED_SHIELD
+    let pursuit_shields = state.volkare_camp.as_ref().map_or(0, |camp| {
+        camp.pursued_hexes
+            .values()
+            .filter(|id| **id == player.id)
+            .count() as i32
+    });
+    count * POINTS_PER_FORTIFIED_SHIELD + pursuit_shields
 }
 
 /// Greatest Adventurer: +2 per shield on adventure site (or per-site-type override
@@ -503,9 +510,19 @@ fn determine_title_bonuses(
 // Scenario objective
 // =============================================================================
 
-/// Number of conquered cities on the map.
+/// Whether `site` is a conquered City, or a conquered Volkare's Camp in a
+/// city-replacement variant (#499).
+fn is_conquered_city_or_camp(state: &GameState, site: &mk_types::state::Site) -> bool {
+    site.is_conquered
+        && (site.site_type == SiteType::City
+            || (site.site_type == SiteType::VolkaresCamp
+                && state.scenario_config.uses_volkare_camp_city_replacement()))
+}
+
+/// Number of conquered cities on the map (including conquered Volkare's Camp in
+/// city-replacement variants).
 fn conquered_city_count(state: &GameState) -> u32 {
-    state
+    let cities = state
         .map
         .hexes
         .values()
@@ -514,7 +531,12 @@ fn conquered_city_count(state: &GameState) -> u32 {
                 .as_ref()
                 .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered)
         })
-        .count() as u32
+        .count() as u32;
+    let camp = u32::from(
+        state.scenario_config.uses_volkare_camp_city_replacement()
+            && state.volkare_camp.as_ref().is_some_and(|c| c.is_conquered),
+    );
+    cities + camp
 }
 
 pub(crate) fn city_objective_completed(state: &GameState) -> bool {
@@ -850,12 +872,12 @@ fn objective_progress(state: &GameState, objective_id: &str) -> Option<(u32, u32
         OBJECTIVE_CITIES_CONQUERED => {
             let completed = conquered_city_count(state);
             let total = state.scenario_config.city_tile_count;
-            // Every player must be the leader of at least one conquered city.
+            // Every player must be the leader of at least one conquered city (or Camp).
             let every_player_participated = state.players.iter().all(|player| {
                 state.map.hexes.values().any(|hex| {
                     hex.site
                         .as_ref()
-                        .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered)
+                        .is_some_and(|s| is_conquered_city_or_camp(state, s))
                         && crate::end_turn::resolve_city_leader(&hex.shield_tokens)
                             == Some(&player.id)
                 })
@@ -1117,7 +1139,7 @@ fn count_city_conquest_per_player(state: &GameState) -> (Vec<u32>, Vec<u32>) {
         let is_conquered_city = hex
             .site
             .as_ref()
-            .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered);
+            .is_some_and(|s| is_conquered_city_or_camp(state, s));
         if !is_conquered_city || hex.shield_tokens.is_empty() {
             continue;
         }

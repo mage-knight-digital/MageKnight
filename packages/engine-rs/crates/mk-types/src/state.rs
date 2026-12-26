@@ -1887,11 +1887,37 @@ impl ScenarioConfig {
     pub fn is_destroyed_city(&self, site_type: SiteType) -> bool {
         self.destroyed_cities && matches!(site_type, SiteType::City | SiteType::VolkaresCamp)
     }
+
+    /// Whether `CoreVolkare` activates the "Volkare's Camp in Place of a City" variant (#499)
+    /// rather than a destroyed-city relic guard (Lost Relic).
+    pub const fn uses_volkare_camp_city_replacement(&self) -> bool {
+        self.volkare_camp_tile.is_city_replacement()
+            && !self.destroyed_cities
+            && self.cities_can_be_entered
+            && !self.cities_friendly_no_leader
+    }
 }
 
 // =============================================================================
 // GameState — the root
 // =============================================================================
+
+/// Tracks the revealed Volkare's Camp state in city-replacement variants (#499).
+///
+/// Camp assault shields live chronologically in `camp_hex.shield_tokens` (reusing
+/// `resolve_city_leader` and CityConquest scoring), while Hunting Stragglers marks
+/// live in `pursued_hexes` so pursuit shields on `camp_coord` never collide with
+/// assault shields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareCampState {
+    pub coord: HexCoord,
+    pub level: u32,
+    pub is_conquered: bool,
+    /// Hex keys (`"q,r"`) marked by a player's Shield after defeating >= 1
+    /// straggler token via `PursueStragglers`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pursued_hexes: BTreeMap<String, PlayerId>,
+}
 
 /// Full game state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1989,6 +2015,10 @@ pub struct GameState {
     // Lost Legion antagonist
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare: Option<VolkareState>,
+
+    // Lost Legion variant: Volkare's Camp in place of a city (#499)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volkare_camp: Option<VolkareCampState>,
 
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub faction_leaders: BTreeMap<Faction, FactionLeaderState>,

@@ -89,6 +89,44 @@ export const VARIANT_PURSUIT_LABEL = "Pursuit Variant" as const;
 export const VARIANT_PURSUIT_DESCRIPTION =
   "Rampaging enemies on newly revealed tiles pursue the player who revealed them (while remaining rampaging for all players)." as const;
 
+export const VOLKARE_CAMP_TILE_EXCLUDED = "excluded" as const;
+export const VOLKARE_CAMP_TILE_GUARANTEED = "city_replacement_guaranteed" as const;
+export const VOLKARE_CAMP_TILE_FINAL_CHALLENGE = "city_replacement_final_challenge" as const;
+export const VOLKARE_CAMP_TILE_RANDOM = "city_replacement_random" as const;
+
+export type VolkareCampVariantMode =
+  | typeof VOLKARE_CAMP_TILE_EXCLUDED
+  | typeof VOLKARE_CAMP_TILE_GUARANTEED
+  | typeof VOLKARE_CAMP_TILE_FINAL_CHALLENGE
+  | typeof VOLKARE_CAMP_TILE_RANDOM;
+
+export const VARIANT_VOLKARE_CAMP_LABEL = "Volkare's Camp" as const;
+export const VARIANT_VOLKARE_CAMP_OPTIONS: readonly {
+  readonly value: VolkareCampVariantMode;
+  readonly label: string;
+}[] = [
+  { value: VOLKARE_CAMP_TILE_EXCLUDED, label: "Off" },
+  { value: VOLKARE_CAMP_TILE_GUARANTEED, label: "Guaranteed" },
+  { value: VOLKARE_CAMP_TILE_FINAL_CHALLENGE, label: "Final Challenge" },
+  { value: VOLKARE_CAMP_TILE_RANDOM, label: "Random" },
+];
+
+/** True for conquest scenarios that support replacing a city tile with Volkare's Camp. */
+export function supportsVolkareCampVariant(scenarioId: string | undefined): boolean {
+  if (!scenarioId) return false;
+  return (
+    scenarioId === SCENARIO_SOLO_CONQUEST ||
+    scenarioId === SCENARIO_FULL_CONQUEST ||
+    scenarioId === SCENARIO_FULL_CONQUEST_2P ||
+    scenarioId === SCENARIO_FULL_CONQUEST_3P ||
+    scenarioId === SCENARIO_FULL_CONQUEST_4P ||
+    scenarioId === SCENARIO_BLITZ_CONQUEST ||
+    scenarioId === SCENARIO_BLITZ_CONQUEST_2P ||
+    scenarioId === SCENARIO_BLITZ_CONQUEST_3P ||
+    scenarioId === SCENARIO_BLITZ_CONQUEST_4P
+  );
+}
+
 export type ScenarioId =
   | typeof SCENARIO_FIRST_RECONNAISSANCE
   | typeof SCENARIO_FIRST_RECONNAISSANCE_2P

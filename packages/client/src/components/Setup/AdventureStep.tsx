@@ -12,6 +12,7 @@ import type {
   DayNightSequenceConfig,
   ExpansionId,
   TimeOfDay,
+  VolkareCampVariantMode,
   VolkareCombatLevel,
   VolkareRaceLevel,
 } from "@mage-knight/shared";
@@ -43,6 +44,8 @@ import {
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_DESCRIPTION,
   VARIANT_PURSUIT_LABEL,
+  VARIANT_VOLKARE_CAMP_LABEL,
+  VARIANT_VOLKARE_CAMP_OPTIONS,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -97,6 +100,8 @@ interface AdventureStepProps {
   readonly onToggleAmbushVariant?: () => void;
   readonly pursuitVariant?: boolean;
   readonly onTogglePursuitVariant?: () => void;
+  readonly volkareCampTile?: VolkareCampVariantMode;
+  readonly onVolkareCampTileChange?: (mode: VolkareCampVariantMode) => void;
   /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
   readonly controlOverOffers?: boolean;
   readonly onToggleControlOverOffers?: () => void;
@@ -151,6 +156,8 @@ export function AdventureStep({
   onToggleAmbushVariant,
   pursuitVariant,
   onTogglePursuitVariant,
+  volkareCampTile,
+  onVolkareCampTileChange,
   controlOverOffers,
   onToggleControlOverOffers,
   higherLevelStartEnabled,
@@ -417,6 +424,7 @@ export function AdventureStep({
           (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
           (ambushVariant !== undefined && onToggleAmbushVariant) ||
           (pursuitVariant !== undefined && onTogglePursuitVariant) ||
+          (volkareCampTile !== undefined && onVolkareCampTileChange) ||
           (controlOverOffers !== undefined && onToggleControlOverOffers) ||
           (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
@@ -461,6 +469,23 @@ export function AdventureStep({
               >
                 {VARIANT_PURSUIT_LABEL}
               </button>
+            )}
+            {volkareCampTile !== undefined && onVolkareCampTileChange && (
+              <div className="setup-feature__option" role="group" aria-label={VARIANT_VOLKARE_CAMP_LABEL}>
+                <span className="setup-feature__option-label">{VARIANT_VOLKARE_CAMP_LABEL}</span>
+                {VARIANT_VOLKARE_CAMP_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={`setup-toggle ${volkareCampTile === option.value ? "is-on" : ""}`}
+                    onClick={() => onVolkareCampTileChange(option.value)}
+                    aria-pressed={volkareCampTile === option.value}
+                    data-testid={`volkare-camp-mode-${option.value}`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
             )}
             {controlOverOffers !== undefined && onToggleControlOverOffers && (
               <button

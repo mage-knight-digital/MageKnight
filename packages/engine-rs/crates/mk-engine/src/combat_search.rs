@@ -2212,6 +2212,7 @@ fn build_combat_transposition_key(
         final_score_result: _,
         dummy_player,
         volkare: _,
+        volkare_camp: _,
         // Monotonic counters/transient buffers (explicitly omitted).
         action_epoch: _,
         next_instance_counter: _,
@@ -2783,6 +2784,7 @@ fn build_combat_transposition_key(
             CombatContext::LiberateLocation => 8,
             CombatContext::Incantation => 9,
             CombatContext::DestroyedCity => 10,
+            CombatContext::VolkarePursuit => 11,
         });
         e.write_u32(*fame_multiplier);
 
