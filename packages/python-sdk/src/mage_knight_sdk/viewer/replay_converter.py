@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
 
+from mage_knight_sdk.sim.hero_selection import ALL_HEROES
 from mage_knight_sdk.sim.reporting import (
     OUTCOME_ENDED,
     OUTCOME_IN_PROGRESS,
@@ -15,6 +17,45 @@ from mage_knight_sdk.sim.reporting import (
 from .ndjson_index import cleanup_temp_paths, create_temp_sibling, read_artifact_version
 
 SUCCESSFUL_REPLAY_OUTCOMES = frozenset({OUTCOME_ENDED, OUTCOME_IN_PROGRESS})
+VALID_HEROES = frozenset(hero.lower() for hero in ALL_HEROES)
+
+
+def read_replay_hero(replay_path: Path) -> str | None:
+    """Read the top-level hero field from a lightweight replay JSON file."""
+    try:
+        with open(replay_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    hero = data.get("hero")
+    return hero if isinstance(hero, str) else None
+
+
+def read_artifact_hero(artifact_path: Path) -> str | None:
+    """Stream the hero field from frame 0's gameStarted event, if present."""
+    import ijson
+
+    try:
+        with open(artifact_path, "rb") as f:
+            for frame in ijson.items(f, "messageLog.item", use_float=True):
+                if not isinstance(frame, dict):
+                    return None
+                payload = frame.get("payload")
+                if not isinstance(payload, dict):
+                    return None
+                events = payload.get("events")
+                if not isinstance(events, list):
+                    return None
+                for event in events:
+                    if isinstance(event, dict) and event.get("type") == "gameStarted":
+                        hero = event.get("hero")
+                        return hero if isinstance(hero, str) else None
+                return None
+    except (OSError, ijson.JSONError):
+        return None
+    return None
 
 
 def read_artifact_outcome(artifact_path: Path) -> str | None:
@@ -33,12 +74,27 @@ def read_artifact_outcome(artifact_path: Path) -> str | None:
     return None
 
 
-def is_valid_converted_artifact(artifact_path: Path) -> bool:
-    """Return True if artifact_path is artifact_version 2 with a successful conversion outcome."""
-    return (
-        read_artifact_version(artifact_path) == REPLAY_ARTIFACT_VERSION
-        and read_artifact_outcome(artifact_path) in SUCCESSFUL_REPLAY_OUTCOMES
-    )
+def is_valid_converted_artifact(
+    artifact_path: Path, replay_path: Path | None = None
+) -> bool:
+    """Return True if artifact_path is artifact_version 2 with a successful conversion outcome.
+
+    When replay_path is provided, also requires replay_path to declare a valid hero
+    and artifact_path's frame-0 gameStarted hero to match it.
+    """
+    if (
+        read_artifact_version(artifact_path) != REPLAY_ARTIFACT_VERSION
+        or read_artifact_outcome(artifact_path) not in SUCCESSFUL_REPLAY_OUTCOMES
+    ):
+        return False
+    if replay_path is not None:
+        replay_hero = read_replay_hero(replay_path)
+        if replay_hero is None or replay_hero.lower() not in VALID_HEROES:
+            return False
+        artifact_hero = read_artifact_hero(artifact_path)
+        if artifact_hero is None or artifact_hero.lower() != replay_hero.lower():
+            return False
+    return True
 
 
 def detect_format(json_path: Path) -> str:
@@ -87,10 +143,17 @@ def find_mk_cli() -> Path | None:
 def convert_replay_to_artifact(replay_path: Path, artifact_path: Path) -> bool:
     """Run mk-cli --replay <replay> --to-artifact <artifact>. Returns True on success.
 
-    Writes to a sibling temporary file and atomically promotes it only when mk-cli
-    exits 0 and records a non-failure run.outcome. Failed conversions leave no file
-    at artifact_path or in its directory.
+    Validates the replay hero before invoking mk-cli, writes to a sibling temporary
+    file, and atomically promotes it only when mk-cli exits 0, records a non-failure
+    run.outcome, and matches the requested hero. Failed conversions leave any
+    existing artifact at artifact_path untouched and clean up temporary files.
     """
+    replay_hero = read_replay_hero(replay_path)
+    if replay_hero is None or replay_hero.lower() not in VALID_HEROES:
+        print(f"  Invalid or unknown hero {replay_hero!r} in replay {replay_path}")
+        return False
+    expected_hero = replay_hero.lower()
+
     mk_cli = find_mk_cli()
     if mk_cli is None:
         return False
@@ -113,6 +176,13 @@ def convert_replay_to_artifact(replay_path: Path, artifact_path: Path) -> bool:
         outcome = read_artifact_outcome(tmp_path)
         if outcome not in SUCCESSFUL_REPLAY_OUTCOMES:
             print(f"  mk-cli produced non-success outcome {outcome!r} for {replay_path}")
+            return False
+        artifact_hero = read_artifact_hero(tmp_path)
+        if artifact_hero is None or artifact_hero.lower() != expected_hero:
+            print(
+                f"  mk-cli hero mismatch: expected {expected_hero!r}, "
+                f"got {artifact_hero!r} for {replay_path}"
+            )
             return False
         os.replace(tmp_path, artifact_path)
         promoted = True

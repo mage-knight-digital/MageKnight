@@ -70,7 +70,9 @@ def _has_valid_replay_cache(root: Path, json_path: Path) -> bool:
     if fmt != "replay":
         return True
     cache_artifact = root / VIEWER_CACHE_DIR / json_path.name
-    return cache_artifact.is_file() and is_valid_converted_artifact(cache_artifact)
+    return cache_artifact.is_file() and is_valid_converted_artifact(
+        cache_artifact, replay_path=json_path
+    )
 
 
 def _has_ready_states(states_path: Path, states_index_path: Path) -> bool:
@@ -149,7 +151,9 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
 
         def _ensure_replay_artifact() -> Path | None:
             cache_artifact = root / VIEWER_CACHE_DIR / artifact_key
-            if cache_artifact.is_file() and not is_valid_converted_artifact(cache_artifact):
+            if cache_artifact.is_file() and not is_valid_converted_artifact(
+                cache_artifact, replay_path=json_path
+            ):
                 if not _safe_unlink(cache_artifact):
                     return None
             if not cache_artifact.is_file():
@@ -163,7 +167,11 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
             """Return the artifact path to use for state building (may differ from json_path for replays)."""
             with build_lock:
                 cached = effective_json.get(artifact_key)
-            if cached is not None and cached.is_file() and is_valid_converted_artifact(cached):
+            if (
+                cached is not None
+                and cached.is_file()
+                and is_valid_converted_artifact(cached, replay_path=json_path)
+            ):
                 return cached
             if detect_format(json_path) == "replay":
                 return _ensure_replay_artifact()
