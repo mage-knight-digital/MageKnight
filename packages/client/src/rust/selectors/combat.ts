@@ -1,4 +1,4 @@
-import type { LegalAction } from "../types";
+import type { LegalAction, ManaColor } from "../types";
 
 export interface UnitActivation {
   abilityIndex: number;
@@ -235,7 +235,7 @@ export function extractThugsDamagePayment(actions: LegalAction[]): ThugsDamagePa
 }
 
 export interface InteractiveCombatColorOption {
-  color: "red" | "blue" | "green" | "white" | "gold" | "black";
+  color: ManaColor;
   action: LegalAction;
 }
 

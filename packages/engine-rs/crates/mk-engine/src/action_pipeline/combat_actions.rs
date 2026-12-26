@@ -1259,11 +1259,6 @@ pub(super) fn apply_select_interactive_combat_color(
     player_idx: usize,
     color: ManaColor,
 ) -> Result<ApplyResult, ApplyError> {
-    if !ALL_MANA_COLORS.contains(&color) {
-        return Err(ApplyError::InternalError(format!(
-            "SelectInteractiveCombatColor: invalid mana color {color:?}"
-        )));
-    }
     let actor_id = state.players[player_idx].id.clone();
     let fighting_player_id = crate::legal_actions::turn_owner_player_id(state)
         .cloned()

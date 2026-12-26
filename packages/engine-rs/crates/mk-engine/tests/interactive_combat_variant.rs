@@ -1,5 +1,7 @@
 use mk_data::cards::{CARD_RAGE, CARD_SWIFTNESS};
-use mk_data::enemies::{get_enemy, ENEMY_BLOOD_DEMON, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS};
+use mk_data::enemies::{
+    get_enemy, ENEMY_BLOOD_DEMON, ENEMY_ORC_SKIRMISHERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS,
+};
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::scenarios::{
     first_reconnaissance_2p, first_reconnaissance_3p, SCENARIO_FIRST_RECONNAISSANCE_2P,
@@ -21,8 +23,13 @@ use mk_types::enums::{
 };
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId, TacticId};
+use mk_types::ids::{
+    CardId, CombatInstanceId, EnemyId, EnemyTokenId, ModifierId, PlayerId, TacticId,
+};
 use mk_types::legal_action::LegalAction;
+use mk_types::modifier::{
+    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+};
 use mk_types::state::{
     CombatEnemyOrigin, GameState, HexEnemy, InteractiveCombatRevealStatus, Site, VolkareArmyState,
     VolkareMovementMode, VolkareState, VOLKARE_ACTOR_ID,
@@ -616,4 +623,242 @@ fn other_player_fortified_site_half_fame_includes_settled_interactive_bonus() {
 
     apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase);
     assert_eq!(state.players[0].fame, pre_fame + (base_fame + 1).div_ceil(2));
+}
+
+#[test]
+fn red_die_increases_target_enemy_attack_per_attack_and_block_threshold_and_respects_arcane_immunity() {
+    // 1. Single Arcane Immunity enemy (Blood Demon, base attack 6):
+    //    Red raises attack to 7 — block with 6 is NOT legal, block with 7 IS legal,
+    //    and unblocked AssignDamage reports total_damage == 7.
+    let mut state = setup_2p_interactive(1111);
+    let p0 = state.players[0].id.clone();
+    let base_attack = get_enemy(ENEMY_BLOOD_DEMON).unwrap().attack;
+    enter_single_enemy_combat(&mut state, 0, ENEMY_BLOOD_DEMON, 1, CombatContext::Standard);
+    let mut undo = UndoStack::new();
+    apply(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::SelectInteractiveCombatColor {
+            color: ManaColor::Red,
+        },
+    );
+    apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase); // RangedSiege -> Block
+
+    state.players[0].combat_accumulator.block = base_attack;
+    state.players[0].combat_accumulator.block_elements.physical = base_attack;
+    let can_block_with_base = enumerate_legal_actions_with_undo(&state, 0, &undo)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::DeclareBlock { .. }));
+    assert!(
+        !can_block_with_base,
+        "blocking with base_attack ({base_attack}) must fail against Red +1 Attack"
+    );
+
+    state.players[0].combat_accumulator.block = base_attack + 1;
+    state.players[0].combat_accumulator.block_elements.physical = base_attack + 1;
+    let can_block_with_plus_one = enumerate_legal_actions_with_undo(&state, 0, &undo)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::DeclareBlock { .. }));
+    assert!(
+        can_block_with_plus_one,
+        "blocking with base_attack + 1 ({}) must succeed against Red +1 Attack",
+        base_attack + 1
+    );
+
+    // Leave unblocked and verify AssignDamage exposes total_damage == base_attack + 1.
+    state.players[0].combat_accumulator.block = 0;
+    state.players[0].combat_accumulator.block_elements.physical = 0;
+    apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase); // Block -> AssignDamage
+    let assign_view = to_client_state(&state, &p0);
+    let enemy = &assign_view.combat.unwrap().enemies[0];
+    assert_eq!(enemy.attacks_damage_remaining.len(), 1);
+    // Blood Demon is Brutal, so Red +1 Attack (6 -> 7) doubles to 14 (not 13).
+    assert_eq!(
+        enemy.attacks_damage_remaining[0].total_damage,
+        (base_attack + 1) * 2
+    );
+
+    // 2. Multi-attack enemy (Orc Skirmishers, 2 × 1 Physical): Red grants +1 to EACH attack.
+    let mut multi_state = setup_2p_interactive(1212);
+    let mp0 = multi_state.players[0].id.clone();
+    let multi_attacks = get_enemy(ENEMY_ORC_SKIRMISHERS).unwrap().attacks.unwrap();
+    assert_eq!(multi_attacks.len(), 2);
+    enter_single_enemy_combat(
+        &mut multi_state,
+        0,
+        ENEMY_ORC_SKIRMISHERS,
+        1,
+        CombatContext::Standard,
+    );
+    let mut multi_undo = UndoStack::new();
+    apply(
+        &mut multi_state,
+        &mut multi_undo,
+        1,
+        &LegalAction::SelectInteractiveCombatColor {
+            color: ManaColor::Red,
+        },
+    );
+    apply(&mut multi_state, &mut multi_undo, 0, &LegalAction::EndCombatPhase); // -> Block
+    apply(&mut multi_state, &mut multi_undo, 0, &LegalAction::EndCombatPhase); // -> AssignDamage
+    let multi_view = to_client_state(&multi_state, &mp0);
+    let multi_enemy = &multi_view.combat.unwrap().enemies[0];
+    assert_eq!(multi_enemy.attacks_damage_remaining.len(), 2);
+    for (idx, printed) in multi_attacks.iter().enumerate() {
+        assert_eq!(
+            multi_enemy.attacks_damage_remaining[idx].total_damage,
+            printed.damage + 1,
+            "Red +1 Attack must apply to attack index {idx}"
+        );
+    }
+}
+
+#[test]
+fn blue_deferred_on_block_defeat_and_rival_keep_garrison_settlement() {
+    // 1. Blue defeated in Block (via DefeatIfBlocked while reveal_status == RuledOutRed)
+    //    with a second living enemy keeping combat alive until Attack phase reveal.
+    let mut state = setup_2p_interactive(1313);
+    let p0 = state.players[0].id.clone();
+    let base_fame = get_enemy(ENEMY_PROWLERS).unwrap().fame;
+    enter_single_enemy_combat(&mut state, 0, ENEMY_PROWLERS, 1, CombatContext::Standard);
+    let mut undo = UndoStack::new();
+    apply(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::SelectInteractiveCombatColor {
+            color: ManaColor::Blue,
+        },
+    );
+    let extra_token = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2));
+    state
+        .combat
+        .as_mut()
+        .unwrap()
+        .enemies
+        .push(mk_engine::combat::build_combat_enemy(
+            CombatInstanceId::from("enemy_1"),
+            EnemyId::from(ENEMY_PROWLERS),
+            1,
+            false,
+            None,
+            CombatEnemyOrigin::EncounterOnly {
+                token_id: Some(extra_token),
+            },
+        ));
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("test_defeat_if_blocked"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_RAGE),
+            player_id: p0.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: "enemy_0".to_string(),
+        },
+        effect: ModifierEffect::DefeatIfBlocked,
+        created_at_round: state.round,
+        created_by_player_id: p0.clone(),
+    });
+
+    apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase); // RangedSiege -> Block (RuledOutRed)
+    assert_eq!(
+        to_client_state(&state, &p0)
+            .combat
+            .unwrap()
+            .interactive_combat
+            .unwrap()
+            .reveal_status,
+        InteractiveCombatRevealStatus::RuledOutRed
+    );
+
+    let pre_fame = state.players[0].fame;
+    state.players[0].combat_accumulator.block = 10;
+    state.players[0].combat_accumulator.block_elements.physical = 10;
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from("enemy_0"),
+            attack_index: 0,
+        },
+    );
+    // Block -> AssignDamage triggers DefeatIfBlocked; Blue is still hidden (RuledOutRed).
+    apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase);
+    assert_eq!(state.players[0].fame, pre_fame + base_fame);
+    assert_eq!(
+        to_client_state(&state, &p0).combat.unwrap().enemies[0].fame,
+        base_fame
+    );
+    assert!(undo.can_undo());
+
+    // AssignDamage -> Attack reveals Blue, awards deferred +1 Fame, emits FameGained, checkpoints undo.
+    let attack_res = apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase);
+    assert!(!undo.can_undo());
+    assert_eq!(state.players[0].fame, pre_fame + base_fame + 1);
+    assert!(attack_res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::InteractiveCombatDieRevealed {
+            phase: CombatPhase::Attack,
+            revealed_color: Some(ManaColor::Blue),
+            ..
+        }
+    )));
+    assert!(attack_res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::FameGained { amount: 1, .. }
+    )));
+
+    // 2. Blue deferred settlement on a rival Keep garrison (`settle_interactive_combat_bonus_fame`
+    //    `is_garrison` branch -> half-fame rounded up includes the settled +1).
+    let mut keep_state = setup_2p_interactive(1414);
+    let coord = HexCoord::new(0, 0);
+    let p1 = keep_state.players[1].id.clone();
+    if let Some(hex) = keep_state.map.hexes.get_mut(&coord.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: Some(p1),
+            is_conquered: true,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    let token_id = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    let entry = CombatEnemyEntry::encounter_only(token_id, true);
+    execute_enter_combat_entries(
+        &mut keep_state,
+        0,
+        &[entry],
+        true,
+        Some(coord),
+        EnterCombatOptions {
+            combat_context: CombatContext::OtherPlayerFortifiedSite,
+            ..Default::default()
+        },
+    )
+    .expect("enter rival keep combat");
+    let mut keep_undo = UndoStack::new();
+    apply(
+        &mut keep_state,
+        &mut keep_undo,
+        1,
+        &LegalAction::SelectInteractiveCombatColor {
+            color: ManaColor::Blue,
+        },
+    );
+    let keep_pre_fame = keep_state.players[0].fame;
+    declare_and_resolve_siege(&mut keep_state, &mut keep_undo, 0, 0, 10);
+    assert_eq!(keep_state.players[0].fame, keep_pre_fame + base_fame);
+    apply(&mut keep_state, &mut keep_undo, 0, &LegalAction::EndCombatPhase);
+    assert_eq!(
+        keep_state.players[0].fame,
+        keep_pre_fame + (base_fame + 1).div_ceil(2)
+    );
 }
