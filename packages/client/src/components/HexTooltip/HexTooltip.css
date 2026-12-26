@@ -35,15 +35,14 @@
 }
 
 .hex-tooltip__content {
-  background:
-    var(--table-ground);
-  border: 2px solid var(--table-line);
+  background: var(--parchment-tint);
+  border: 1px solid var(--brass-rim);
   border-radius: var(--radius-sm);
   padding: 0.85em;
   /* Responsive width - scales with viewport for high-DPI displays (reduced ~15%) */
   min-width: clamp(220px, 24vw, 425px);
   max-width: clamp(305px, 32vw, 595px);
-  box-shadow: var(--elev-2);
+  box-shadow: var(--elev-plate);
 }
 
 .hex-tooltip__wall-badge {

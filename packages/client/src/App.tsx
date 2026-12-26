@@ -109,6 +109,7 @@ const RUNTIME_RUST_CONFIG = getRuntimeRustConfig();
 const REPLAY_MODE_REQUESTED = isReplayModeRequested();
 
 function GameShell({ onReturnToMenu }: { readonly onReturnToMenu?: () => void }) {
+  const [debugToggleHost, setDebugToggleHost] = useState<HTMLElement | null>(null);
   return (
     <TurnNotificationProvider>
       <AnimationDispatcherProvider>
@@ -118,8 +119,8 @@ function GameShell({ onReturnToMenu }: { readonly onReturnToMenu?: () => void })
               <DebugDisplayProvider>
                 <PixiAppProvider>
                   <CardInteractionProvider>
-                    <GameView onReturnToMenu={onReturnToMenu} />
-                    <DebugPanel />
+                    <GameView onReturnToMenu={onReturnToMenu} debugToggleRef={setDebugToggleHost} />
+                    <DebugPanel toggleHost={debugToggleHost} />
                   </CardInteractionProvider>
                 </PixiAppProvider>
               </DebugDisplayProvider>

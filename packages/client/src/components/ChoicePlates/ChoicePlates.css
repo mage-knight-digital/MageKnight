@@ -6,10 +6,10 @@
   max-width: min(34rem, 92vw);
   max-height: 80vh;
   padding: 1rem 1.1rem 1.1rem;
-  background: var(--table-ground);
-  border: 1px solid var(--table-line);
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
-  box-shadow: var(--elev-3);
+  box-shadow: var(--elev-plate);
 }
 
 .choice-plates__question {
@@ -24,7 +24,7 @@
 .choice-plates__note {
   max-width: 28rem;
   margin-bottom: 0.4rem;
-  font-size: 1.05rem;
+  font-size: max(12px, 1.05rem);
   line-height: 1.35;
   color: var(--text-secondary);
 }
@@ -50,27 +50,29 @@
   min-height: 3rem;
   padding: 0.45rem 0.9rem;
   font-family: var(--font-ui);
-  font-size: 1.1rem;
+  font-size: max(12px, 1.1rem);
   line-height: 1.25;
   text-align: left;
   color: var(--text-primary);
   background: var(--table-lit);
-  border: 0;
+  border: 1px solid var(--iron-edge);
   border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
   cursor: pointer;
-  transition: background var(--dur-fast), color var(--dur-fast);
+  transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
 }
-.choice-plates__plate:enabled:hover { color: var(--accent-ink); background: var(--accent); }
-.choice-plates__plate:disabled { color: var(--text-faint); background: var(--table-deep); cursor: default; }
-.choice-plates__plate[aria-pressed="true"] { color: var(--text-primary); box-shadow: inset 0 0 0 2px var(--accent); }
+.choice-plates__plate:enabled:hover { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.choice-plates__plate:disabled { color: var(--text-faint); background: var(--table-deep); border-color: rgb(67 73 85 / 0.5); box-shadow: none; cursor: default; }
+.choice-plates__plate[aria-pressed="true"] { color: var(--text-primary); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .choice-plates__plate--confirm {
   justify-content: center;
   margin-top: 0.3rem;
   font-weight: 600;
   color: var(--accent-ink);
   background: var(--accent);
+  border-color: var(--accent);
 }
-.choice-plates__plate--confirm:enabled:hover { filter: brightness(1.1); }
+.choice-plates__plate--confirm:enabled:hover { filter: brightness(1.08); }
 /* Inside the plate, since the list would cut off anything around it. */
 .choice-plates__plate:focus-visible,
 .choice-plates__undo:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

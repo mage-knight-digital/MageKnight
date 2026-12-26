@@ -6,10 +6,15 @@
   display: flex;
   align-items: center;
   gap: 0.9em;
-  padding: 0.7em 0.9em 0.8em;
+  padding: 0.7em 0.9em 0.8em 1em;
   font-size: var(--table-unit);
   color: var(--text-primary);
-  background: var(--table-deep);
+  background: var(--plate-surface);
+  border-bottom: 1px solid var(--brass-rim);
+  border-left: 1px solid var(--brass-rim);
+  border-bottom-left-radius: var(--radius-md);
+  box-shadow: var(--elev-plate);
+  isolation: isolate;
 }
 
 .mana-source-overlay--intro-hidden { visibility: hidden; }
