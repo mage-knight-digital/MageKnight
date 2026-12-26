@@ -9,6 +9,7 @@
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
+  normalizeCompetitiveVariants,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
   type GameConfig,
@@ -717,11 +718,9 @@ function extractSharedLaunchFields(
   const volkareCombatLevel = config.volkareCombatLevel;
   const volkareRaceLevel = config.volkareRaceLevel;
   const variants =
-    config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.variants?.magicalSeals
-      ? { magicalSeals: config.variants.magicalSeals }
-      : config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.variants?.ghostlyAttacks
-        ? { ghostlyAttacks: true }
-        : undefined;
+    config.launchMode === GAME_LAUNCH_MODE_HOTSEAT
+      ? normalizeCompetitiveVariants(config.variants)
+      : undefined;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,

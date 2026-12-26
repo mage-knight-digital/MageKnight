@@ -1013,6 +1013,7 @@ pub enum ActivePending {
         colors: ArrayVec<BasicManaColor, MAX_DEEP_MINE_COLORS>,
     },
     GladeWoundChoice,
+    PityWoundChoice,
     BannerProtectionChoice,
     SourceOpeningReroll {
         die_id: SourceDieId,

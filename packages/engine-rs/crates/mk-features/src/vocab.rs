@@ -39,12 +39,17 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v21: Volkare's Camp variant actions & sources (`AddRegularUnitToOffer`, `PursueStragglers`, `#499`)
 /// - v22: Lost Legion Magical Seals `RemoveMagicalSeal` action and sources (`#503`)
 /// - v23: Lost Legion Ghostly Attacks `ResolveGhostlyAttack` action, mode, and sources (`#505`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 23;
+/// - v24: Lost Legion Envy & Pity `ResolvePityWound` action, mode, and sources (`#504`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 24;
 
 pub(crate) const ACTION_RESOLVE_GHOSTLY_ATTACK: &str = "RESOLVE_GHOSTLY_ATTACK";
 pub(crate) const MODE_PENDING_GHOSTLY_ATTACK: &str = "pending_ghostly_attack";
 pub(crate) const SOURCE_GHOSTLY_ATTACK_FULL_TURN: &str = "ghostly_attack.full_turn";
 pub(crate) const SOURCE_GHOSTLY_ATTACK_LIMITED: &str = "ghostly_attack.limited";
+pub(crate) const ACTION_RESOLVE_PITY_WOUND: &str = "RESOLVE_PITY_WOUND";
+pub(crate) const MODE_PENDING_PITY_WOUND: &str = "pending_pity_wound";
+pub(crate) const SOURCE_PITY_WOUND_REMOVE: &str = "pity_wound.remove";
+pub(crate) const SOURCE_PITY_WOUND_SKIP: &str = "pity_wound.skip";
 
 pub(crate) const ACTION_ADD_REGULAR_UNIT_TO_OFFER: &str = "ADD_REGULAR_UNIT_TO_OFFER";
 pub(crate) const ACTION_PURSUE_STRAGGLERS: &str = "PURSUE_STRAGGLERS";
@@ -380,6 +385,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RESOLVE_DECOMPOSE",
     "RESOLVE_DISCARD_FOR_BONUS",
     "RESOLVE_GLADE_WOUND",
+    ACTION_RESOLVE_PITY_WOUND,
     "RESOLVE_HEX_COST_REDUCTION", "RESOLVE_MAXIMAL_EFFECT",
     "RESOLVE_MEDITATION", "RESOLVE_SOURCE_OPENING_REROLL",
     "RESOLVE_CARD_END_TURN_EFFECT", "RESOLVE_TACTIC_DECISION",
@@ -410,6 +416,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_deep_mine",
     "pending_discard_for_bonus",
     "pending_glade_wound",
+    MODE_PENDING_PITY_WOUND,
     "pending_hex_cost_reduction", "pending_level_up",
     "pending_maximal_effect", "pending_meditation",
     "pending_plunder_decision",
@@ -459,6 +466,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     SOURCE_GHOSTLY_ATTACK_FULL_TURN,
     SOURCE_GHOSTLY_ATTACK_LIMITED,
     "glade.discard", "glade.hand", "glade.skip",
+    SOURCE_PITY_WOUND_REMOVE, SOURCE_PITY_WOUND_SKIP,
     "hex_cost_reduction.coordinate",
     SOURCE_HIGHER_LEVEL_DRAFT_BUY_AA,
     SOURCE_HIGHER_LEVEL_DRAFT_BUY_ARTIFACT,
@@ -580,15 +588,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v23() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 23);
+    fn golden_vocab_fingerprints_match_v24() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 24);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 103, 0x2fe1_c26a_0982_00bf),
-            (MODE_VOCAB_NAME, 35, 0x1d4d_7768_54b7_74fc),
-            (SOURCE_VOCAB_NAME, 174, 0x8ecc_d2ce_a6bb_65ce),
+            (ACTION_TYPE_VOCAB_NAME, 104, 0xbec2_c044_4efc_fac8),
+            (MODE_VOCAB_NAME, 36, 0x30d1_dc6d_01ea_764e),
+            (SOURCE_VOCAB_NAME, 176, 0x4fe6_27a6_4f2e_2181),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -707,7 +715,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 23);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 24);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

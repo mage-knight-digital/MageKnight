@@ -112,6 +112,11 @@ export function formatAction(action: LegalAction): string {
   if ("RemoveTactic" in action) {
     return `Remove tactic: ${formatEntityName(action.RemoveTactic.tactic_id)}`;
   }
+  if ("ResolvePityWound" in action) {
+    return action.ResolvePityWound.remove_wound
+      ? "Envy & Pity: Remove 1 Wound"
+      : "Envy & Pity: Keep all Wounds";
+  }
   if ("Move" in action) {
     const t = action.Move.target;
     return `Move to (${t.q},${t.r})`;

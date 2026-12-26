@@ -61,7 +61,7 @@ pub(super) struct EventContext {
     pre_combat: bool,
     pre_pvp_combat: bool,
     pre_level: u32,
-    pre_wound_count: usize,
+    pre_wound_counts: Vec<usize>,
     pre_crystals: Vec<Crystals>,
     pre_defeated: Vec<CombatInstanceId>,
     pre_reputations: Vec<i8>,
@@ -83,7 +83,7 @@ impl EventContext {
         let pre_combat = state.combat.is_some();
         let pre_pvp_combat = state.pvp_combat.is_some();
         let pre_level = player.level;
-        let pre_wound_count = count_player_wounds(player);
+        let pre_wound_counts: Vec<usize> = state.players.iter().map(count_player_wounds).collect();
         let pre_crystals: Vec<Crystals> = state.players.iter().map(|p| p.crystals).collect();
         let pre_defeated: Vec<CombatInstanceId> = state
             .combat
@@ -116,7 +116,7 @@ impl EventContext {
             pre_combat,
             pre_pvp_combat,
             pre_level,
-            pre_wound_count,
+            pre_wound_counts,
             pre_crystals,
             pre_defeated,
             pre_reputations,
@@ -272,12 +272,27 @@ impl EventContext {
             });
         }
 
-        // Detect wound gain (count across all zones so drawing a wound from deck doesn't trigger)
-        let post_wound_count = count_player_wounds(&state.players[player_idx]);
-        for _ in self.pre_wound_count..post_wound_count {
-            delta_events.push(GameEvent::WoundTaken {
-                player_id: self.player_id.clone(),
-            });
+        // Detect wound gain across all players (count across all zones so drawing a wound
+        // doesn't trigger). Subtract any WoundTaken already recorded (e.g. Envy wound buffered
+        // in end_round so net-zero Glade heal + Envy still emits exactly once).
+        for (player, &pre_wounds) in state.players.iter().zip(self.pre_wound_counts.iter()) {
+            let post_wound_count = count_player_wounds(player);
+            let already_emitted = state
+                .event_buffer
+                .iter()
+                .chain(result.events.iter())
+                .filter(|e| {
+                    matches!(e, GameEvent::WoundTaken { player_id } if *player_id == player.id)
+                })
+                .count();
+            let delta_count = post_wound_count
+                .saturating_sub(pre_wounds)
+                .saturating_sub(already_emitted);
+            for _ in 0..delta_count {
+                delta_events.push(GameEvent::WoundTaken {
+                    player_id: player.id.clone(),
+                });
+            }
         }
 
         // Detect level up
@@ -887,6 +902,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact".to_string(),
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat".to_string(),
         LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal".to_string(),
+        LegalAction::ResolvePityWound { .. } => "ResolvePityWound".to_string(),
     }
 }
 
@@ -978,6 +994,11 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::RemoveMagicalSeal { row, mana_color } => {
             Some(format!("row {row} with {mana_color:?}"))
         }
+        LegalAction::ResolvePityWound { remove_wound } => Some(if *remove_wound {
+            "remove wound".to_string()
+        } else {
+            "keep wounds".to_string()
+        }),
         LegalAction::ResolveBannerProtection { remove_all } => Some(if *remove_all {
             "remove wounds".to_string()
         } else {

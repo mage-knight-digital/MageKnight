@@ -2287,13 +2287,62 @@ pub(crate) fn end_round_with_offer_choices(
         }
     }
 
-    // 5. Player round reset (reshuffle + draw) — skip eliminated players
+    // 5. Envy & Pity (Lost Legion competitive catch-up variant, #504)
+    let active_indices: Vec<usize> = (0..state.players.len())
+        .filter(|&i| !state.players[i].flags.contains(PlayerFlags::ELIMINATED))
+        .collect();
+    let is_competitive_multiplayer = state.players.len() >= 2
+        && state.dummy_player.is_none()
+        && !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    let (apply_envy, apply_pity) = if is_competitive_multiplayer && active_indices.len() >= 2 {
+        match state.scenario_config.variants.envy_and_pity {
+            None => (false, false),
+            Some(EnvyAndPityVariant::Normal) => (
+                previous_time == TimeOfDay::Day,
+                previous_time == TimeOfDay::Night,
+            ),
+            Some(EnvyAndPityVariant::Intense) => (true, true),
+        }
+    } else {
+        (false, false)
+    };
+    if apply_envy {
+        if let Some(max_fame) = active_indices.iter().map(|&i| state.players[i].fame).max() {
+            let leaders: Vec<usize> = active_indices
+                .iter()
+                .copied()
+                .filter(|&i| state.players[i].fame == max_fame)
+                .collect();
+            if leaders.len() == 1 {
+                let leader_idx = leaders[0];
+                let leader_id = state.players[leader_idx].id.clone();
+                state.players[leader_idx]
+                    .discard
+                    .push(CardId::from(CARD_WOUND));
+                if let Some(ref mut count) = state.wound_pile_count {
+                    *count = count.saturating_sub(1);
+                }
+                // WHY: Record Envy wound explicitly so EndTurn + Magical Glade auto-heal
+                // (net wound change == 0) still emits WoundTaken.
+                state.event_buffer.push(GameEvent::WoundTaken {
+                    player_id: leader_id,
+                });
+            }
+        }
+    }
+    let min_fame = apply_pity
+        .then(|| active_indices.iter().map(|&i| state.players[i].fame).min())
+        .flatten();
+
+    // 5a. Player round reset (reshuffle + draw) — skip eliminated players
     for player_idx in 0..state.players.len() {
         if !state.players[player_idx]
             .flags
             .contains(PlayerFlags::ELIMINATED)
         {
-            reset_player_round(state, player_idx);
+            let eligible_for_pity =
+                min_fame.is_some_and(|min| state.players[player_idx].fame == min);
+            reset_player_round(state, player_idx, eligible_for_pity);
         }
     }
 
@@ -2391,16 +2440,14 @@ pub(crate) fn end_round_with_offer_choices(
     darkness_check
 }
 
-/// Reset a single player for a new round: reshuffle all cards, draw up to hand limit.
+/// Reset a single player for a new round: gather all cards, reset round-scoped state,
+/// and either pause for a Pity wound removal decision or immediately shuffle/draw.
 ///
 /// Matches TS `processPlayerRoundReset()` in `playerRoundReset.ts`.
-fn reset_player_round(state: &mut GameState, player_idx: usize) {
-    // Compute site bonus before mutable borrow (needs shared access to map)
-    let site_bonus = count_adjacent_site_hand_bonus(state, player_idx);
-
+fn reset_player_round(state: &mut GameState, player_idx: usize, eligible_for_pity: bool) {
     let player = &mut state.players[player_idx];
 
-    // Collect all cards: hand + discard + play_area + deck (minus removedCards)
+    // Collect all cards: hand + discard + play_area + deck + time_bending_set_aside_cards
     let mut all_cards: Vec<CardId> = Vec::new();
     all_cards.append(&mut player.hand);
     all_cards.append(&mut player.discard);
@@ -2408,19 +2455,11 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     all_cards.append(&mut player.deck);
     all_cards.append(&mut player.time_bending_set_aside_cards);
 
-    // Shuffle all cards
-    state.rng.shuffle(&mut all_cards);
-
-    // Draw up to effective hand limit (base + carried-over hand limit bonus + site bonus)
-    let hand_limit =
-        (player.hand_limit as usize) + (player.meditation_hand_limit_bonus as usize) + site_bonus;
-    let hand_size = hand_limit.min(all_cards.len());
-
-    player.hand = all_cards.drain(..hand_size).collect();
-    player.deck = all_cards; // remaining cards go to deck
+    player.hand.clear();
     player.discard.clear();
     player.play_area.clear();
-    player.meditation_hand_limit_bonus = 0;
+    player.time_bending_set_aside_cards.clear();
+    player.deck = all_cards;
 
     // Ready all units
     for unit in player.units.iter_mut() {
@@ -2464,21 +2503,52 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
         banner.is_used_this_round = false;
     }
 
+    // WHY: Pity must resolve before the player's next-round shuffle/draw (so removing a
+    // Wound reduces the shuffle pool) and before UnitMaintenance is placed on pending.active
+    // (so Magic Familiars maintenance does not overwrite PityWoundChoice).
+    if eligible_for_pity && player.deck.iter().any(|c| c.as_str() == CARD_WOUND) {
+        player.pending.active = Some(ActivePending::PityWoundChoice);
+        return;
+    }
+
+    finish_player_round_draw_and_maintenance(state, player_idx);
+}
+
+/// Complete a player's round reset: shuffle `player.deck`, draw up to effective hand
+/// limit (preserving and consuming `meditation_hand_limit_bonus`), and queue Magic
+/// Familiars `UnitMaintenance` if applicable.
+pub(crate) fn finish_player_round_draw_and_maintenance(state: &mut GameState, player_idx: usize) {
+    // Compute site bonus before mutable borrow (needs shared access to map)
+    let site_bonus = count_adjacent_site_hand_bonus(state, player_idx);
+
+    let player = &mut state.players[player_idx];
+    let mut all_cards = std::mem::take(&mut player.deck);
+
+    // Shuffle all cards
+    state.rng.shuffle(&mut all_cards);
+
+    // Draw up to effective hand limit (base + carried-over hand limit bonus + site bonus)
+    let hand_limit =
+        (player.hand_limit as usize) + (player.meditation_hand_limit_bonus as usize) + site_bonus;
+    let hand_size = hand_limit.min(all_cards.len());
+
+    player.hand = all_cards.drain(..hand_size).collect();
+    player.deck = all_cards;
+    player.meditation_hand_limit_bonus = 0;
+
     // Set pendingUnitMaintenance if Magic Familiars present
-    {
-        let mut maintenance_entries =
-            ArrayVec::<mk_types::pending::UnitMaintenanceEntry, { mk_types::pending::MAX_UNIT_MAINTENANCE }>::new();
-        for unit in &player.units {
-            if unit.unit_id.as_str() == UNIT_MAGIC_FAMILIARS && unit.mana_token.is_some() {
-                maintenance_entries.push(mk_types::pending::UnitMaintenanceEntry {
-                    unit_instance_id: unit.instance_id.clone(),
-                    unit_id: unit.unit_id.clone(),
-                });
-            }
+    let mut maintenance_entries =
+        ArrayVec::<mk_types::pending::UnitMaintenanceEntry, { mk_types::pending::MAX_UNIT_MAINTENANCE }>::new();
+    for unit in &player.units {
+        if unit.unit_id.as_str() == UNIT_MAGIC_FAMILIARS && unit.mana_token.is_some() {
+            maintenance_entries.push(mk_types::pending::UnitMaintenanceEntry {
+                unit_instance_id: unit.instance_id.clone(),
+                unit_id: unit.unit_id.clone(),
+            });
         }
-        if !maintenance_entries.is_empty() {
-            player.pending.active = Some(ActivePending::UnitMaintenance(maintenance_entries));
-        }
+    }
+    if !maintenance_entries.is_empty() {
+        player.pending.active = Some(ActivePending::UnitMaintenance(maintenance_entries));
     }
 }
 

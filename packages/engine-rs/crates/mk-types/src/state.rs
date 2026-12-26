@@ -1718,11 +1718,14 @@ pub struct CompetitiveVariantsConfig {
     pub magical_seals: Option<MagicalSealsVariant>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ghostly_attacks: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub envy_and_pity: Option<EnvyAndPityVariant>,
 }
 
 impl CompetitiveVariantsConfig {
     pub fn is_empty(&self) -> bool {
-        self.magical_seals.is_none() && !self.ghostly_attacks
+        self.magical_seals.is_none() && !self.ghostly_attacks && self.envy_and_pity.is_none()
     }
 }
 

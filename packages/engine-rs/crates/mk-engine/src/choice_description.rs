@@ -383,6 +383,7 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
         ActivePending::LevelUpReward(_) => Cow::Borrowed("Level-up reward"),
         ActivePending::DeepMineChoice { .. } => Cow::Borrowed("Deep mine crystal"),
         ActivePending::GladeWoundChoice => Cow::Borrowed("Glade wound location"),
+        ActivePending::PityWoundChoice => Cow::Borrowed("Envy & Pity: remove a Wound"),
         ActivePending::BannerProtectionChoice => Cow::Borrowed("Banner of Protection"),
         ActivePending::SourceOpeningReroll { .. } => Cow::Borrowed("Source opening reroll"),
         ActivePending::Meditation(_) => Cow::Borrowed("Meditation"),
@@ -685,6 +686,7 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         )
         | ActivePending::LevelUpReward(_)
         | ActivePending::GladeWoundChoice
+        | ActivePending::PityWoundChoice
         | ActivePending::Meditation(_)
         | ActivePending::PlunderDecision
         | ActivePending::UnitMaintenance(_)
@@ -916,6 +918,7 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::TacticDecision(_)
         | ActivePending::LevelUpReward(_)
         | ActivePending::GladeWoundChoice
+        | ActivePending::PityWoundChoice
         | ActivePending::BannerProtectionChoice
         | ActivePending::SourceOpeningReroll { .. }
         | ActivePending::Meditation(_)

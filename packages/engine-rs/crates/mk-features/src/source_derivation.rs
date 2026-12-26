@@ -142,6 +142,13 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
                 mk_types::enums::GladeWoundChoice::Skip => "glade.skip",
             }
         }
+        LegalAction::ResolvePityWound { remove_wound } => {
+            if *remove_wound {
+                crate::vocab::SOURCE_PITY_WOUND_REMOVE
+            } else {
+                crate::vocab::SOURCE_PITY_WOUND_SKIP
+            }
+        }
 
         // === Units ===
         LegalAction::RecruitUnit { .. } => "normal.units.recruit",
@@ -518,6 +525,8 @@ mod tests {
             LegalAction::ResolveGladeWound {
                 choice: GladeWoundChoice::Skip,
             },
+            LegalAction::ResolvePityWound { remove_wound: true },
+            LegalAction::ResolvePityWound { remove_wound: false },
             LegalAction::RecruitUnit {
                 unit_id: unit_id.clone(),
                 offer_index: 0,

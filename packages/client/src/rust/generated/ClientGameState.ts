@@ -17,6 +17,7 @@ import type { ClientVolkareCoopState } from "./ClientVolkareCoopState";
 import type { ClientVolkareQuestState } from "./ClientVolkareQuestState";
 import type { ClientVolkareState } from "./ClientVolkareState";
 import type { DayNightSequence } from "./DayNightSequence";
+import type { EnvyAndPityVariant } from "./EnvyAndPityVariant";
 import type { FinalScoreResult } from "./FinalScoreResult";
 import type { GamePhase } from "./GamePhase";
 import type { MagicalSeal } from "./MagicalSeal";
@@ -88,4 +89,8 @@ magicalSeals?: Array<MagicalSeal>,
 /**
  * Client-visible Ghostly Attacks variant state (`#505`); hides face-down token IDs.
  */
-ghostlyAttacks?: ClientGhostlyAttacksState, };
+ghostlyAttacks?: ClientGhostlyAttacksState, 
+/**
+ * Active Envy & Pity competitive catch-up variant (`#504`), if enabled.
+ */
+envyAndPity?: EnvyAndPityVariant, };

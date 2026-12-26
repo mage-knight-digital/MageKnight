@@ -441,6 +441,9 @@ fn dispatch_action(
         LegalAction::RemoveMagicalSeal { row, mana_color } => {
             crate::fame::apply_remove_magical_seal(state, player_idx, *row, *mana_color)
         }
+        LegalAction::ResolvePityWound { remove_wound } => {
+            turn_flow::apply_resolve_pity_wound(state, player_idx, *remove_wound)
+        }
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)
@@ -886,7 +889,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::AssignPvpDamageToUnit { .. }
         | LegalAction::StealPvpArtifact { .. }
         | LegalAction::ForcePvpRetreat { .. }
-        | LegalAction::RemoveMagicalSeal { .. } => false,
+        | LegalAction::RemoveMagicalSeal { .. }
+        | LegalAction::ResolvePityWound { .. } => false,
         LegalAction::InitiatePvp { .. } => true,
     }
 }

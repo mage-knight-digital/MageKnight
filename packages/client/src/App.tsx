@@ -35,7 +35,7 @@ import {
   toWireDayNightSequence,
 } from "./rust";
 import { getRuntimeRustServerUrl } from "./runtime/rustServerUrl";
-import type { GameConfig } from "@mage-knight/shared";
+import { normalizeCompetitiveVariants, type GameConfig } from "@mage-knight/shared";
 
 const MODE_PARAM = "mode" as const;
 const PLAYER_ID_PARAM = "playerId" as const;
@@ -200,11 +200,9 @@ export function App() {
         ...(params.volkareRaceLevel !== undefined
           ? { volkareRaceLevel: params.volkareRaceLevel }
           : {}),
-        ...(params.variants?.magicalSeals
-          ? { variants: { magicalSeals: params.variants.magicalSeals } }
-          : params.variants?.ghostlyAttacks
-            ? { variants: { ghostlyAttacks: true } }
-            : {}),
+        ...(normalizeCompetitiveVariants(params.variants)
+          ? { variants: normalizeCompetitiveVariants(params.variants) }
+          : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

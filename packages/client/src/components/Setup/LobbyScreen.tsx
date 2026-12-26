@@ -14,7 +14,9 @@ import {
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
+  VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
+  formatEnvyAndPityLabel,
   formatMagicalSealsLabel,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
@@ -236,7 +238,7 @@ export function LobbyScreen({
               )}
             </div>
           )}
-          {(nonStandardDayNight || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks) && (
+          {(nonStandardDayNight || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
             <dl className="setup-feature__facts">
               {lobby.variants?.magicalSeals && (
                 <div>
@@ -250,6 +252,14 @@ export function LobbyScreen({
                 <div>
                   <dt>Variant</dt>
                   <dd>{VARIANT_LABEL_GHOSTLY_ATTACKS}</dd>
+                </div>
+              )}
+              {lobby.variants?.envyAndPity && (
+                <div>
+                  <dt>Variant</dt>
+                  <dd>
+                    {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(lobby.variants.envyAndPity)})
+                  </dd>
                 </div>
               )}
               {nonStandardDayNight && (

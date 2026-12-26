@@ -192,6 +192,16 @@ pub(super) fn enumerate_pending(
             actions.push(LegalAction::ResolveBannerProtection { remove_all: true });
             actions.push(LegalAction::ResolveBannerProtection { remove_all: false });
         }
+        ActivePending::PityWoundChoice => {
+            if state.players[player_idx]
+                .deck
+                .iter()
+                .any(|c| c.as_str() == CARD_WOUND)
+            {
+                actions.push(LegalAction::ResolvePityWound { remove_wound: true });
+            }
+            actions.push(LegalAction::ResolvePityWound { remove_wound: false });
+        }
         ActivePending::SourceOpeningReroll { .. } => {
             actions.push(LegalAction::ResolveSourceOpeningReroll { reroll: true });
             actions.push(LegalAction::ResolveSourceOpeningReroll { reroll: false });

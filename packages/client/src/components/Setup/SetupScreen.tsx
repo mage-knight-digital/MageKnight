@@ -14,7 +14,9 @@
 
 import { useCallback, useMemo, useState } from "react";
 import type {
+  CompetitiveVariantsConfig,
   DayNightSequenceConfig,
+  EnvyAndPityVariant,
   ExpansionId,
   GameConfig,
   HeroId,
@@ -95,6 +97,7 @@ import {
   SCENARIO_VOLKARES_QUEST_4P,
   isVolkareQuestScenario,
   isVolkareScenario,
+  normalizeCompetitiveVariants,
   type VolkareCombatLevel,
   type VolkareRaceLevel,
   SCENARIO_MINE_LIBERATION_2P,
@@ -759,7 +762,16 @@ function supportsMagicalSealsForScenario(scenarioId: ScenarioId | undefined): bo
   return Boolean(
     scenarioId &&
       !supportsBalancedDevelopment(scenarioId) &&
-      !isLostRelicScenario(scenarioId)
+      !isLostRelicScenario(scenarioId) &&
+      !isVolkareScenario(scenarioId)
+  );
+}
+
+function supportsEnvyAndPityForScenario(scenarioId: ScenarioId | undefined): boolean {
+  return Boolean(
+    scenarioId &&
+      !supportsBalancedDevelopment(scenarioId) &&
+      !isVolkareScenario(scenarioId)
   );
 }
 
@@ -786,7 +798,8 @@ export function createGameConfigForSetup(
   volkareRaceLevel?: VolkareRaceLevel,
   volkareCampTile: VolkareCampVariantMode = VOLKARE_CAMP_TILE_EXCLUDED,
   magicalSeals?: MagicalSealsVariant,
-  ghostlyAttacks = false
+  ghostlyAttacks = false,
+  envyAndPity?: EnvyAndPityVariant
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -844,11 +857,18 @@ export function createGameConfigForSetup(
     supportsMagicalSealsForScenario(launchConfig.scenarioId) &&
     !effectiveMagicalSeals &&
     ghostlyAttacks;
-  const variants = effectiveMagicalSeals
-    ? { magicalSeals: effectiveMagicalSeals }
-    : effectiveGhostlyAttacks
-      ? { ghostlyAttacks: true }
+  const effectiveEnvyAndPity =
+    playerCount >= 2 &&
+    supportsEnvyAndPityForScenario(launchConfig.scenarioId) &&
+    !effectiveMagicalSeals &&
+    !effectiveGhostlyAttacks
+      ? envyAndPity
       : undefined;
+  const variants = normalizeCompetitiveVariants({
+    magicalSeals: effectiveMagicalSeals,
+    ghostlyAttacks: effectiveGhostlyAttacks,
+    envyAndPity: effectiveEnvyAndPity,
+  });
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -899,10 +919,7 @@ export interface CreateOnlineRoomParams {
   readonly higherLevelInfluencePerLevel?: number;
   readonly volkareCombatLevel?: VolkareCombatLevel;
   readonly volkareRaceLevel?: VolkareRaceLevel;
-  readonly variants?: {
-    readonly magicalSeals?: MagicalSealsVariant;
-    readonly ghostlyAttacks?: boolean;
-  };
+  readonly variants?: CompetitiveVariantsConfig;
 }
 
 interface SetupScreenProps {
@@ -1003,6 +1020,7 @@ export function SetupScreen({
   const [volkareRaceLevel, setVolkareRaceLevel] = useState<VolkareRaceLevel>("fair");
   const [magicalSeals, setMagicalSeals] = useState<MagicalSealsVariant | undefined>(undefined);
   const [ghostlyAttacks, setGhostlyAttacks] = useState(false);
+  const [envyAndPity, setEnvyAndPity] = useState<EnvyAndPityVariant | undefined>(undefined);
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
@@ -1032,10 +1050,16 @@ export function SetupScreen({
     : VOLKARE_CAMP_TILE_EXCLUDED;
   const supportsMagicalSeals =
     playerCount >= 2 && supportsMagicalSealsForScenario(launchConfig?.scenarioId);
+  const supportsEnvyAndPity =
+    playerCount >= 2 && supportsEnvyAndPityForScenario(launchConfig?.scenarioId);
   const supportsHigherLevelStart = Boolean(launchConfig && !launchConfig.serverScenario);
   const effectiveMagicalSeals = supportsMagicalSeals ? magicalSeals : undefined;
   const effectiveGhostlyAttacks =
     supportsMagicalSeals && !effectiveMagicalSeals && ghostlyAttacks;
+  const effectiveEnvyAndPity =
+    supportsEnvyAndPity && !effectiveMagicalSeals && !effectiveGhostlyAttacks
+      ? envyAndPity
+      : undefined;
   const effectiveHigherLevelStart = useMemo(
     () =>
       supportsHigherLevelStart && higherLevelStartEnabled && !effectiveMagicalSeals
@@ -1144,6 +1168,9 @@ export function SetupScreen({
         setMagicalSeals(undefined);
         setGhostlyAttacks(false);
       }
+      if (nextCount < 2 || !supportsEnvyAndPityForScenario(nextLaunch?.scenarioId)) {
+        setEnvyAndPity(undefined);
+      }
       setCityLevelOverride(undefined);
     },
     [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
@@ -1202,12 +1229,24 @@ export function SetupScreen({
     if (variant !== undefined) {
       setHigherLevelStartEnabled(false);
       setGhostlyAttacks(false);
+      setEnvyAndPity(undefined);
     }
   }, []);
 
   const handleGhostlyAttacksChange = useCallback((enabled: boolean) => {
     setGhostlyAttacks(enabled);
-    if (enabled) setMagicalSeals(undefined);
+    if (enabled) {
+      setMagicalSeals(undefined);
+      setEnvyAndPity(undefined);
+    }
+  }, []);
+
+  const handleEnvyAndPityChange = useCallback((variant: EnvyAndPityVariant | undefined) => {
+    setEnvyAndPity(variant);
+    if (variant !== undefined) {
+      setMagicalSeals(undefined);
+      setGhostlyAttacks(false);
+    }
   }, []);
 
   const handlePlayerCountChange = useCallback(
@@ -1228,6 +1267,9 @@ export function SetupScreen({
       if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
         setGhostlyAttacks(false);
+      }
+      if (nextCount < 2 || !supportsEnvyAndPityForScenario(nextLaunch?.scenarioId)) {
+        setEnvyAndPity(undefined);
       }
       resizeSeats(nextCount, nextExpansions);
     },
@@ -1303,6 +1345,11 @@ export function SetupScreen({
     if (isOnlineCreate) {
       const heroId = selectedHeroes[0];
       if (!heroId || !launchConfig || !onCreateOnlineRoom) return;
+      const competitiveVariants = normalizeCompetitiveVariants({
+        magicalSeals: effectiveMagicalSeals,
+        ghostlyAttacks: effectiveGhostlyAttacks,
+        envyAndPity: effectiveEnvyAndPity,
+      });
       void onCreateOnlineRoom({
         playerCount,
         scenarioId: launchConfig.scenarioId,
@@ -1327,11 +1374,7 @@ export function SetupScreen({
         ...(isVolkareScenario(launchConfig.scenarioId)
           ? { volkareCombatLevel, volkareRaceLevel }
           : {}),
-        ...(effectiveMagicalSeals
-          ? { variants: { magicalSeals: effectiveMagicalSeals } }
-          : effectiveGhostlyAttacks
-            ? { variants: { ghostlyAttacks: true } }
-            : {}),
+        ...(competitiveVariants ? { variants: competitiveVariants } : {}),
       });
       return;
     }
@@ -1346,6 +1389,7 @@ export function SetupScreen({
     effectiveGhostlyAttacks,
     effectiveHigherLevelStart,
     effectiveMagicalSeals,
+    effectiveEnvyAndPity,
     isCurrentTeamScenario,
     isOnlineCreate,
     launchConfig,
@@ -1421,7 +1465,8 @@ export function SetupScreen({
       volkareRaceLevel,
       effectiveVolkareCampTile,
       effectiveMagicalSeals,
-      effectiveGhostlyAttacks
+      effectiveGhostlyAttacks,
+      effectiveEnvyAndPity
     );
     if (config) onComplete(config);
   }, [
@@ -1435,6 +1480,7 @@ export function SetupScreen({
     effectiveJustFame,
     effectiveVolkareCampTile,
     effectiveMagicalSeals,
+    effectiveEnvyAndPity,
     enabledExpansions,
     isCurrentTeamScenario,
     launchConfig,
@@ -1541,6 +1587,8 @@ export function SetupScreen({
           onMagicalSealsChange={supportsMagicalSeals ? handleMagicalSealsChange : undefined}
           ghostlyAttacks={effectiveGhostlyAttacks}
           onGhostlyAttacksChange={supportsMagicalSeals ? handleGhostlyAttacksChange : undefined}
+          envyAndPity={effectiveEnvyAndPity}
+          onEnvyAndPityChange={supportsEnvyAndPity ? handleEnvyAndPityChange : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -1592,6 +1640,7 @@ export function SetupScreen({
           higherLevelStart={effectiveHigherLevelStart}
           magicalSeals={effectiveMagicalSeals}
           ghostlyAttacks={effectiveGhostlyAttacks}
+          envyAndPity={effectiveEnvyAndPity}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

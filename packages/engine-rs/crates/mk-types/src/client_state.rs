@@ -133,6 +133,10 @@ pub struct ClientGameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub ghostly_attacks: Option<ClientGhostlyAttacksState>,
+    /// Active Envy & Pity competitive catch-up variant (`#504`), if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub envy_and_pity: Option<EnvyAndPityVariant>,
 }
 
 /// Client-visible state for the Ghostly Attacks catch-up variant (`#505`).
