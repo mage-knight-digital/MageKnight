@@ -8,7 +8,6 @@ import {
   TERRAIN_PLAINS,
   UNIT_FIRE_MAGES,
   UNIT_ICE_GOLEMS,
-  type PlayableCard,
 } from "@mage-knight/shared";
 import {
   CardInteractionProvider,
@@ -670,7 +669,6 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
             cardId: "shield_bash",
             cardIndex: 0,
             snapshotEpoch: 6,
-            playability: {} as PlayableCard,
             cardActions: { handIndex: 0, cardId: "shield_bash", powered: [], sideways: [] },
           },
           { epoch: 7, hasChoices: true, pending },
