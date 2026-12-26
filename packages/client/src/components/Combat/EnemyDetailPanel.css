@@ -131,3 +131,8 @@
 .enemy-detail-rule,
 .enemy-detail-note { margin: 0; font-size: 1rem; line-height: 1.5; color: var(--text-secondary); }
 .enemy-detail-tip { margin: 0.2rem 0 0; font-size: 1rem; line-height: 1.5; color: var(--text-primary); }
+
+.enemy-detail-resistance--removed .enemy-detail-resistance-icon,
+.enemy-detail-resistance--removed .enemy-detail-resistance-icon-fallback { opacity: 0.45; }
+.enemy-detail-resistance-name--removed { color: var(--text-faint); }
+.enemy-detail-resistance-status { font-size: 0.9rem; font-weight: 600; color: var(--stat-move); }
