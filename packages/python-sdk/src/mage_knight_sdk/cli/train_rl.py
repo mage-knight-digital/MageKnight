@@ -285,6 +285,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.episodes < 1:
         print("--episodes must be >= 1", file=sys.stderr)
         return 2
+    if args.batch_episodes < 1:
+        print("--batch-episodes must be >= 1", file=sys.stderr)
+        return 2
 
     components = _load_rl_components()
     if components is None:
@@ -485,7 +488,7 @@ def _train_native_sequential(
 
     for episode in range(args.episodes):
         global_ep = resume_episode_offset + episode + 1
-        seed = args.seed if args.fixed_seed else args.seed + resume_episode_offset + episode
+        seed = _episode_seed(args, global_ep - 1)
         hero = resolve_hero(args.hero, seed)
 
         result, stats = run_native_rl_game(
@@ -542,7 +545,7 @@ def _train_native_sequential(
             final_path,
             metadata={
                 "episode": final_ep,
-                "seed": args.seed + resume_episode_offset + args.episodes - 1,
+                "seed": _episode_seed(args, final_ep - 1),
                 "timestamp": datetime.now(UTC).isoformat(),
             },
         )
@@ -587,7 +590,7 @@ def _train_ppo_native(
         batch_discarded: list[bool] = []
 
         for i in range(batch_size):
-            seed = args.seed if args.fixed_seed else args.seed + resume_episode_offset + episode_num + i
+            seed = _episode_seed(args, resume_episode_offset + episode_num + i)
             hero = resolve_hero(args.hero, seed)
 
             result, transitions, terminated = run_native_rl_game_ppo(
@@ -682,7 +685,7 @@ def _train_ppo_native(
         # Log each episode in the batch
         for i, stats in enumerate(batch_stats):
             global_ep = resume_episode_offset + episode_num + i + 1
-            seed = args.seed if args.fixed_seed else args.seed + resume_episode_offset + episode_num + i
+            seed = _episode_seed(args, global_ep - 1)
             ep_result = batch_results[i]
             is_discarded = batch_discarded[i]
             reward_breakdown = None if is_discarded else ep_result.reward_breakdown
@@ -738,7 +741,7 @@ def _train_ppo_native(
                 checkpoint_path,
                 metadata={
                     "episode": global_ep_end,
-                    "seed": args.seed + resume_episode_offset + episode_num - 1,
+                    "seed": _episode_seed(args, global_ep_end - 1),
                     "timestamp": datetime.now(UTC).isoformat(),
                 },
                 reward_normalizer_state=reward_normalizer.state_dict(),
@@ -751,7 +754,7 @@ def _train_ppo_native(
             final_path,
             metadata={
                 "episode": final_ep,
-                "seed": args.seed + resume_episode_offset + args.episodes - 1,
+                "seed": _episode_seed(args, final_ep - 1),
                 "timestamp": datetime.now(UTC).isoformat(),
             },
             reward_normalizer_state=reward_normalizer.state_dict(),
@@ -1051,6 +1054,11 @@ def _train_curriculum(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _episode_seed(args: argparse.Namespace, zero_based_episode: int) -> int:
+    """Return the seed for a 0-based global episode index, respecting --fixed-seed."""
+    return args.seed if args.fixed_seed else args.seed + zero_based_episode
 
 
 def _with_opt(stats: Any, opt: Any) -> Any:
