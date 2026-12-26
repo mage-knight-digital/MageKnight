@@ -542,7 +542,7 @@ fn increment_crystal_count(crystals: &mut Crystals, color: BasicManaColor) {
     }
 }
 
-fn decrement_crystal_count(crystals: &mut Crystals, color: BasicManaColor) {
+pub(crate) fn decrement_crystal_count(crystals: &mut Crystals, color: BasicManaColor) {
     match color {
         BasicManaColor::Red => crystals.red -= 1,
         BasicManaColor::Blue => crystals.blue -= 1,

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arrayvec::ArrayVec;
 use mk_data::heroes::{
-    build_starting_deck_for_expansions, hero_crystal_colors, validate_hero_available,
+    build_starting_deck_for_expansions, hero_higher_level_crystals, validate_hero_available,
     validate_heroes_available, HeroSelectionError,
 };
 use mk_data::enemy_piles::create_enemy_token_piles_with_options;
@@ -196,7 +196,7 @@ fn create_player(
     };
     apply_scenario_skill_removals(&mut player, config);
     if starting_level > 1 {
-        for color in hero_crystal_colors(hero).into_iter().take(2) {
+        for color in hero_higher_level_crystals(hero) {
             crate::mana::gain_crystal(&mut player, color);
         }
         crate::end_turn::queue_level_up_rewards(&mut player, 1, level, rng);
@@ -1019,6 +1019,29 @@ pub fn place_initial_tiles(state: &mut GameState) {
         crate::liberation::apply_liberation_rules_on_coords(state, &coords);
     }
     if !secret_site_triggers.is_empty() {
+        // Defer player 0's initial LevelUpReward until setup secret-site placement finishes
+        // so Dungeon Lords + Higher-Level Start never clobbers the skill pick.
+        if let Some(player) = state.players.first_mut() {
+            if let Some(mk_types::pending::ActivePending::LevelUpReward(reward)) = matches!(
+                player.pending.active,
+                Some(mk_types::pending::ActivePending::LevelUpReward(_))
+            )
+            .then(|| player.pending.active.take())
+            .flatten()
+            {
+                if let Some(mk_types::pending::DeferredPending::LevelUpRewards(rewards)) =
+                    player.pending.deferred.iter_mut().find(|d| {
+                        matches!(d, mk_types::pending::DeferredPending::LevelUpRewards(_))
+                    })
+                {
+                    rewards.insert(0, reward);
+                } else {
+                    player.pending.deferred.push(
+                        mk_types::pending::DeferredPending::LevelUpRewards(vec![reward]),
+                    );
+                }
+            }
+        }
         crate::dungeon_lords::enqueue_secret_site_triggers(state, secret_site_triggers, 0, true);
     }
 }

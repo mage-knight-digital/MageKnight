@@ -22,6 +22,7 @@ const PENDING_KIND_CRYSTAL_CHOICE: &str = "crystal_choice";
 const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_selection";
 pub const PENDING_KIND_CONTROL_OVER_OFFERS: &str = "control_over_offers";
 pub const PENDING_KIND_SELECT_SECRET_SITE_HEX: &str = "select_secret_site_hex";
+pub const PENDING_KIND_HIGHER_LEVEL_DRAFT: &str = "higher_level_draft";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -135,6 +136,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             })
             .collect(),
         pursuit_variant: state.scenario_config.pursuit_variant,
+        higher_level_draft: state.scenario_config.higher_level_draft,
     }
 }
 
@@ -392,6 +394,22 @@ fn to_client_pending(
     } else {
         None
     };
+    let higher_level_draft_data = if is_self {
+        match active {
+            ActivePending::HigherLevelDraft(draft) => Some(ClientHigherLevelDraftData {
+                starting_level: draft.starting_level,
+                influence_remaining: draft.influence_remaining,
+                free_aas_remaining: draft.free_aas_remaining,
+                drawn_aas: draft.drawn_aas.clone(),
+                drawn_units: draft.drawn_units.clone(),
+                drawn_spells: draft.drawn_spells.clone(),
+                drawn_artifacts: draft.drawn_artifacts.clone(),
+            }),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let card_ids = pending_card_ids(active, player, is_self);
     let skill_ids = pending_skill_ids(active, is_self);
     let phase = pending_phase(active, is_self);
@@ -401,6 +419,7 @@ fn to_client_pending(
         options,
         selected,
         level_up_data,
+        higher_level_draft_data,
         card_ids,
         skill_ids,
         phase,
@@ -536,6 +555,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::PursuitMoveChoice(_) => "pursuit_move_choice",
         ActivePending::ControlOverOffers { .. } => PENDING_KIND_CONTROL_OVER_OFFERS,
         ActivePending::SelectSecretSiteHex(_) => PENDING_KIND_SELECT_SECRET_SITE_HEX,
+        ActivePending::HigherLevelDraft(_) => PENDING_KIND_HIGHER_LEVEL_DRAFT,
     }
 }
 

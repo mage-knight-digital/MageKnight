@@ -34,7 +34,18 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v16: Dungeon Lords secret site placement & underground travel actions, mode, and sources (`#464`)
 /// - v17: PvP initiation & Defender Attendance actions, mode, and sources (`#452`, `#453`)
 /// - v18: PvP Melee artifact stealing & forced retreat actions and sources (`#457`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 18;
+/// - v19: Shades of Tezla Starting at a Higher Level draft action, mode, and sources (`#546`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 19;
+
+pub(crate) const ACTION_RESOLVE_HIGHER_LEVEL_DRAFT: &str = "RESOLVE_HIGHER_LEVEL_DRAFT";
+pub(crate) const MODE_PENDING_HIGHER_LEVEL_DRAFT: &str = "pending_higher_level_draft";
+pub(crate) const SOURCE_HIGHER_LEVEL_DRAFT_CLAIM_AA: &str = "higher_level_draft.claim_aa";
+pub(crate) const SOURCE_HIGHER_LEVEL_DRAFT_BUY_AA: &str = "higher_level_draft.buy_aa";
+pub(crate) const SOURCE_HIGHER_LEVEL_DRAFT_BUY_UNIT: &str = "higher_level_draft.buy_unit";
+pub(crate) const SOURCE_HIGHER_LEVEL_DRAFT_BUY_SPELL: &str = "higher_level_draft.buy_spell";
+pub(crate) const SOURCE_HIGHER_LEVEL_DRAFT_BUY_ARTIFACT: &str = "higher_level_draft.buy_artifact";
+pub(crate) const SOURCE_HIGHER_LEVEL_DRAFT_BUY_CRYSTAL: &str = "higher_level_draft.buy_crystal";
+pub(crate) const SOURCE_HIGHER_LEVEL_DRAFT_FINISH: &str = "higher_level_draft.finish";
 
 pub(crate) const ACTION_CHOOSE_PVP_ATTENDANCE: &str = "CHOOSE_PVP_ATTENDANCE";
 pub(crate) const ACTION_FORCE_PVP_RETREAT: &str = "FORCE_PVP_RETREAT";
@@ -340,7 +351,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RESOLVE_MEDITATION", "RESOLVE_SOURCE_OPENING_REROLL",
     "RESOLVE_CARD_END_TURN_EFFECT", "RESOLVE_TACTIC_DECISION",
     "RESOLVE_TERRAIN_COST_REDUCTION", "RESOLVE_TRAINING",
-    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
+    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_HIGHER_LEVEL_DRAFT, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
     "RESPOND_TO_COOPERATIVE_PROPOSAL",
     "RETURN_INTERACTIVE_SKILL",
     ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
@@ -369,6 +380,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_maximal_effect", "pending_meditation",
     "pending_plunder_decision",
     MODE_PENDING_CONTROL_OVER_OFFERS,
+    MODE_PENDING_HIGHER_LEVEL_DRAFT,
     MODE_PENDING_PURSUIT_MOVE_CHOICE,
     MODE_PENDING_RAMPAGING_CHALLENGE,
     MODE_PENDING_SELECT_SECRET_SITE_HEX,
@@ -406,6 +418,13 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "discard_for_bonus.choice",
     "glade.discard", "glade.hand", "glade.skip",
     "hex_cost_reduction.coordinate",
+    SOURCE_HIGHER_LEVEL_DRAFT_BUY_AA,
+    SOURCE_HIGHER_LEVEL_DRAFT_BUY_ARTIFACT,
+    SOURCE_HIGHER_LEVEL_DRAFT_BUY_CRYSTAL,
+    SOURCE_HIGHER_LEVEL_DRAFT_BUY_SPELL,
+    SOURCE_HIGHER_LEVEL_DRAFT_BUY_UNIT,
+    SOURCE_HIGHER_LEVEL_DRAFT_CLAIM_AA,
+    SOURCE_HIGHER_LEVEL_DRAFT_FINISH,
     "level_up.aa", "level_up.common", "level_up.drawn",
     "maximal_effect.card",
     "meditation.done",
@@ -517,15 +536,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v18() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 18);
+    fn golden_vocab_fingerprints_match_v19() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 19);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 94, 0x3c8e_0901_0c45_66fc),
-            (MODE_VOCAB_NAME, 32, 0x8521_bdb4_8bfa_038f),
-            (SOURCE_VOCAB_NAME, 157, 0x786a_ce3d_b5f0_0bb2),
+            (ACTION_TYPE_VOCAB_NAME, 95, 0x1692_99a3_23c7_b981),
+            (MODE_VOCAB_NAME, 33, 0x16a8_916a_89fd_90eb),
+            (SOURCE_VOCAB_NAME, 164, 0x7921_9dac_f8b3_55f7),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -643,7 +662,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 18);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 19);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

@@ -3,4 +3,4 @@ import type { DayNightSequence } from "./DayNightSequence";
 import type { LobbySlot } from "./LobbySlot";
 import type { LobbyStatus } from "./LobbyStatus";
 
-export type LobbyState = { gameId: string, scenarioId: string, playerCount: number, status: LobbyStatus, slots: Array<LobbySlot>, dayNightSequence?: DayNightSequence, balancedDevelopment?: boolean, randomCities?: boolean, ambushVariant?: boolean, randomTileOrientation?: boolean, pursuitVariant?: boolean, cityLevel?: number, };
+export type LobbyState = { gameId: string, scenarioId: string, playerCount: number, status: LobbyStatus, slots: Array<LobbySlot>, dayNightSequence?: DayNightSequence, balancedDevelopment?: boolean, randomCities?: boolean, ambushVariant?: boolean, randomTileOrientation?: boolean, pursuitVariant?: boolean, cityLevel?: number, startingLevel?: number, higherLevelInfluencePerLevel?: number, };

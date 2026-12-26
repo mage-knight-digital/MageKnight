@@ -187,6 +187,10 @@ export function App() {
         ...(params.pursuitVariant ? { pursuitVariant: true } : {}),
         ...(params.randomizeTeams ? { randomizeTeams: true } : {}),
         ...(params.cityLevel !== undefined ? { cityLevel: params.cityLevel } : {}),
+        ...(params.startingLevel !== undefined ? { startingLevel: params.startingLevel } : {}),
+        ...(params.startingLevel !== undefined && params.higherLevelInfluencePerLevel !== undefined
+          ? { higherLevelInfluencePerLevel: params.higherLevelInfluencePerLevel }
+          : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

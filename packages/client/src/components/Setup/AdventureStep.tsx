@@ -25,11 +25,15 @@ import {
   EXPANSION_DISPLAY_NAMES,
   EXPANSION_SHADES_OF_TEZLA,
   MAX_CITY_LEVEL,
+  MAX_HIGHER_LEVEL,
+  MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   MIN_CITY_LEVEL,
+  MIN_HIGHER_LEVEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_DESCRIPTION,
@@ -91,6 +95,12 @@ interface AdventureStepProps {
   /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
   readonly controlOverOffers?: boolean;
   readonly onToggleControlOverOffers?: () => void;
+  readonly higherLevelStartEnabled?: boolean;
+  readonly higherLevelStartingLevel?: number;
+  readonly higherLevelInfluencePerLevel?: number;
+  readonly onToggleHigherLevelStart?: () => void;
+  readonly onHigherLevelStartingLevelChange?: (level: number) => void;
+  readonly onHigherLevelInfluencePerLevelChange?: (value: number) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -134,6 +144,12 @@ export function AdventureStep({
   onTogglePursuitVariant,
   controlOverOffers,
   onToggleControlOverOffers,
+  higherLevelStartEnabled,
+  higherLevelStartingLevel,
+  higherLevelInfluencePerLevel,
+  onToggleHigherLevelStart,
+  onHigherLevelStartingLevelChange,
+  onHigherLevelInfluencePerLevelChange,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -442,8 +458,86 @@ export function AdventureStep({
                 {VARIANT_LABEL_CONTROL_OVER_OFFERS}
               </button>
             )}
+            {higherLevelStartEnabled !== undefined && onToggleHigherLevelStart && (
+              <button
+                type="button"
+                className={`setup-toggle ${higherLevelStartEnabled ? "is-on" : ""}`}
+                onClick={onToggleHigherLevelStart}
+                aria-pressed={higherLevelStartEnabled}
+              >
+                {VARIANT_LABEL_HIGHER_LEVEL_START}
+              </button>
+            )}
           </div>
         )}
+
+        {higherLevelStartEnabled &&
+          higherLevelStartingLevel !== undefined &&
+          higherLevelInfluencePerLevel !== undefined &&
+          onHigherLevelStartingLevelChange &&
+          onHigherLevelInfluencePerLevelChange && (
+            <div className="setup-feature__option" role="group" aria-label="Higher-Level Start options">
+              <span className="setup-feature__option-label">Starting level</span>
+              <button
+                type="button"
+                className="setup-toggle setup-day-night__step"
+                onClick={() =>
+                  onHigherLevelStartingLevelChange(
+                    Math.max(MIN_HIGHER_LEVEL, higherLevelStartingLevel - 1)
+                  )
+                }
+                disabled={higherLevelStartingLevel <= MIN_HIGHER_LEVEL}
+                aria-label="Decrease starting level"
+              >
+                −
+              </button>
+              <span className="setup-city-level__value is-custom" aria-live="polite">
+                Level {higherLevelStartingLevel}
+              </span>
+              <button
+                type="button"
+                className="setup-toggle setup-day-night__step"
+                onClick={() =>
+                  onHigherLevelStartingLevelChange(
+                    Math.min(MAX_HIGHER_LEVEL, higherLevelStartingLevel + 1)
+                  )
+                }
+                disabled={higherLevelStartingLevel >= MAX_HIGHER_LEVEL}
+                aria-label="Increase starting level"
+              >
+                +
+              </button>
+
+              <span className="setup-feature__option-label">Influence / level</span>
+              {([4, 6, 8] as const).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`setup-toggle ${higherLevelInfluencePerLevel === preset ? "is-on" : ""}`}
+                  onClick={() => onHigherLevelInfluencePerLevelChange(preset)}
+                  aria-pressed={higherLevelInfluencePerLevel === preset}
+                >
+                  {preset}
+                </button>
+              ))}
+              <input
+                type="number"
+                min={0}
+                max={MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL}
+                value={higherLevelInfluencePerLevel}
+                aria-label="Custom influence per level"
+                className="setup-city-level__input"
+                onChange={(event) => {
+                  const parsed = Number.parseInt(event.target.value, 10);
+                  if (!Number.isNaN(parsed)) {
+                    onHigherLevelInfluencePerLevelChange(
+                      Math.max(0, Math.min(MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL, parsed))
+                    );
+                  }
+                }}
+              />
+            </div>
+          )}
 
         {cityLevelInfo && onCityLevelChange && (() => {
           const effectiveLevel = cityLevel ?? cityLevelInfo.defaultLevel;

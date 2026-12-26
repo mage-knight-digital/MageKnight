@@ -138,6 +138,27 @@ pub fn apply_city_level_override(
     Ok(())
 }
 
+/// Validates and applies the optional Shades of Tezla "Starting at a Higher Level" variant.
+///
+/// Rejects `higher_level_influence_per_level` when `starting_level` is omitted, and delegates
+/// range checks (`2..=10` level, `0..=20` influence per level) to `mk-data`.
+pub fn apply_higher_level_variant_option(
+    config: &mut ScenarioConfig,
+    starting_level: Option<u32>,
+    higher_level_influence_per_level: Option<u32>,
+) -> Result<(), LobbyError> {
+    match (starting_level, higher_level_influence_per_level) {
+        (None, Some(_)) => Err(LobbyError::InvalidScenario(
+            "higherLevelInfluencePerLevel requires startingLevel to be set.".to_string(),
+        )),
+        (None, None) => Ok(()),
+        (Some(level), influence_per_level) => {
+            mk_data::scenarios::apply_higher_level_variant(config, level, influence_per_level)
+                .map_err(LobbyError::InvalidScenario)
+        }
+    }
+}
+
 pub fn build_multiplayer_initial_events(
     state: &GameState,
     seed: u32,
@@ -492,6 +513,8 @@ pub struct CreateRoomOptions {
     pub day_night_sequence: Option<DayNightSequence>,
     pub balanced_development: bool,
     pub city_level: Option<u32>,
+    pub starting_level: Option<u32>,
+    pub higher_level_influence_per_level: Option<u32>,
     pub random_cities: bool,
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
@@ -518,6 +541,8 @@ struct GameRoom {
     random_tile_orientation: bool,
     pursuit_variant: bool,
     city_level: Option<u32>,
+    starting_level: Option<u32>,
+    higher_level_influence_per_level: Option<u32>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -538,6 +563,8 @@ impl GameRoom {
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
             city_level: self.city_level,
+            starting_level: self.starting_level,
+            higher_level_influence_per_level: self.higher_level_influence_per_level,
         }
     }
 
@@ -618,6 +645,12 @@ impl GameRoom {
             .expect("validated balanced_development must apply");
         apply_city_level_override(&mut scenario_config, self.city_level)
             .expect("validated city_level must apply");
+        apply_higher_level_variant_option(
+            &mut scenario_config,
+            self.starting_level,
+            self.higher_level_influence_per_level,
+        )
+        .expect("validated higher_level variant must apply");
 
         let mut state = match teams.as_deref() {
             Some(assigned) => try_create_multiplayer_game_with_teams(
@@ -796,6 +829,8 @@ impl RoomRegistry {
             day_night_sequence,
             balanced_development,
             city_level: None,
+            starting_level: None,
+            higher_level_influence_per_level: None,
             random_cities: false,
             ambush_variant: false,
             random_tile_orientation: false,
@@ -816,6 +851,8 @@ impl RoomRegistry {
             day_night_sequence,
             balanced_development,
             city_level,
+            starting_level,
+            higher_level_influence_per_level,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -834,6 +871,11 @@ impl RoomRegistry {
         }
         apply_balanced_development(&mut scenario_config, balanced_development)?;
         apply_city_level_override(&mut scenario_config, city_level)?;
+        apply_higher_level_variant_option(
+            &mut scenario_config,
+            starting_level,
+            higher_level_influence_per_level,
+        )?;
         if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
                 .map_err(LobbyError::HeroNotAvailable)?;
@@ -887,6 +929,8 @@ impl RoomRegistry {
             random_tile_orientation,
             pursuit_variant,
             city_level,
+            starting_level,
+            higher_level_influence_per_level,
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,

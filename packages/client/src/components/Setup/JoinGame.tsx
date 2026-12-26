@@ -356,6 +356,15 @@ export function JoinGame({
               City Level {lobby.cityLevel}
             </span>
           )}
+          {lobby.startingLevel !== undefined && (
+            <span className="setup-spine__context-value">
+              Higher-Level Start (L{lobby.startingLevel}
+              {lobby.higherLevelInfluencePerLevel !== undefined
+                ? `, ${lobby.higherLevelInfluencePerLevel} Inf/lvl`
+                : ""}
+              )
+            </span>
+          )}
           {lobby.ambushVariant && (
             <span className="setup-spine__context-value">
               {VARIANT_LABEL_AMBUSH_FULL}

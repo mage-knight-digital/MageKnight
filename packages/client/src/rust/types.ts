@@ -39,6 +39,7 @@ export type {
   ClientGameState,
   ClientHexEnemy,
   ClientHexState,
+  ClientHigherLevelDraftData,
   ClientMapState,
   ClientMessage,
   ClientOffers,
@@ -60,6 +61,7 @@ export type {
   GameEvent,
   Hero,
   HexEdge,
+  HigherLevelDraftAction,
   HttpErrorResponse,
   JoinGameRequest,
   LegalAction,
@@ -115,6 +117,7 @@ export const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION = "challenge_rampaging_s
 export const PENDING_KIND_PURSUIT_MOVE_CHOICE = "pursuit_move_choice" as const;
 export const PENDING_KIND_CONTROL_OVER_OFFERS = "control_over_offers" as const;
 export const PENDING_KIND_SELECT_SECRET_SITE_HEX = "select_secret_site_hex" as const;
+export const PENDING_KIND_HIGHER_LEVEL_DRAFT = "higher_level_draft" as const;
 
 export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
 export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
@@ -143,6 +146,7 @@ export const ACTION_END_MOVEMENT = "EndMovement" as const;
 export const ACTION_RESOLVE_PURSUIT_MOVE = "ResolvePursuitMove" as const;
 export const ACTION_UNDERGROUND_TRAVEL = "UndergroundTravel" as const;
 export const ACTION_SELECT_SECRET_SITE_HEX = "SelectSecretSiteHex" as const;
+export const ACTION_RESOLVE_HIGHER_LEVEL_DRAFT = "ResolveHigherLevelDraft" as const;
 export const ACTION_INITIATE_PVP = "InitiatePvp" as const;
 export const ACTION_CHOOSE_PVP_ATTENDANCE = "ChoosePvpAttendance" as const;
 export const ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT = "AssignPvpDamageToUnit" as const;

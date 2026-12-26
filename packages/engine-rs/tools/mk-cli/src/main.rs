@@ -1287,6 +1287,33 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             "Force PvP retreat to ({}, {}) (cost {})",
             destination.q, destination.r, cost
         ),
+        LegalAction::ResolveHigherLevelDraft { action } => match action {
+            mk_types::legal_action::HigherLevelDraftAction::ClaimFreeAdvancedAction { index } => {
+                format!("Draft: claim free AA #{index}")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyAdvancedAction { index } => {
+                format!("Draft: buy AA #{index} (6 Inf)")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index } => {
+                format!("Draft: recruit unit #{index}")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuySpell { index, use_crystal } => {
+                if *use_crystal {
+                    format!("Draft: buy spell #{index} (7 Inf + crystal)")
+                } else {
+                    format!("Draft: buy spell #{index} (9 Inf)")
+                }
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyArtifact { index } => {
+                format!("Draft: buy artifact #{index} (12 Inf)")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyCrystal { color } => {
+                format!("Draft: buy {color:?} crystal (3 Inf)")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::Finish => {
+                "Draft: finish higher-level draft".into()
+            }
+        },
     }
 }
 

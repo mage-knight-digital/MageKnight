@@ -87,6 +87,7 @@ function hasUnredactedPending(player: ClientPlayer): boolean {
     (pending.skillIds?.length ?? 0) > 0 ||
     (pending.selected?.length ?? 0) > 0 ||
     pending.levelUpData != null ||
+    pending.higherLevelDraftData != null ||
     pending.phase != null
   );
 }

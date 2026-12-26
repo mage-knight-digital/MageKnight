@@ -265,6 +265,9 @@ fn dispatch_action(
         LegalAction::SelectSecretSiteHex { coord } => {
             crate::dungeon_lords::apply_select_secret_site_hex(state, player_idx, *coord)
         }
+        LegalAction::ResolveHigherLevelDraft { action } => {
+            crate::higher_level_draft::apply_higher_level_draft(state, player_idx, *action)
+        }
         LegalAction::Explore { target_center } => {
             turn_flow::apply_explore(state, player_idx, *target_center)
         }
@@ -773,6 +776,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::ResolvePursuitMove { .. }
         | LegalAction::UndergroundTravel { .. }
         | LegalAction::SelectSecretSiteHex { .. }
+        | LegalAction::ResolveHigherLevelDraft { .. }
         | LegalAction::ResolveVolkareAttack { .. }
         | LegalAction::EndTurn
         | LegalAction::ForfeitTurn

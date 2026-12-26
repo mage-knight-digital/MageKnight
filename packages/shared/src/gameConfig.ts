@@ -28,6 +28,27 @@ export const VARIANT_LABEL_RANDOM_TILE_ORIENTATION = "Random Tile Orientation" a
 export const VARIANT_LABEL_AMBUSH = "Ambush" as const;
 export const VARIANT_LABEL_AMBUSH_FULL = "Ambush Variant" as const;
 export const VARIANT_LABEL_CONTROL_OVER_OFFERS = "Control Over the Offers" as const;
+export const VARIANT_LABEL_HIGHER_LEVEL_START = "Higher-Level Start" as const;
+/** Minimum valid starting level for the Higher-Level Start variant. */
+export const MIN_HIGHER_LEVEL = 2 as const;
+/** Maximum valid starting level for the Higher-Level Start variant. */
+export const MAX_HIGHER_LEVEL = 10 as const;
+/** Default Influence per starting level for the Higher-Level Start variant. */
+export const DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL = 6 as const;
+/** Maximum Influence per starting level for the Higher-Level Start variant. */
+export const MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL = 20 as const;
+
+export function isValidHigherLevel(level: number): boolean {
+  return Number.isInteger(level) && level >= MIN_HIGHER_LEVEL && level <= MAX_HIGHER_LEVEL;
+}
+
+export function isValidHigherLevelInfluencePerLevel(value: number): boolean {
+  return (
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL
+  );
+}
 /** Minimum valid standard city level (Megapolis 2-24 is out of scope). */
 export const MIN_CITY_LEVEL = 1 as const;
 /** Maximum valid standard city level (Megapolis 2-24 is out of scope). */
@@ -216,4 +237,9 @@ export interface GameConfig {
   readonly pursuitVariant?: boolean;
   /** Optional Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end. */
   readonly controlOverOffers?: boolean;
+  /** Optional Shades of Tezla "Starting at a Higher Level" pre-game draft variant. */
+  readonly higherLevelStart?: {
+    readonly startingLevel: number;
+    readonly influencePerLevel?: number;
+  };
 }

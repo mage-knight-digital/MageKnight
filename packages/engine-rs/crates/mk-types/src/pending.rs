@@ -1064,6 +1064,22 @@ pub enum ActivePending {
     },
     /// Dungeon Lords: choose an eligible adjacent hex for a Secret Dungeon or Secret Tomb.
     SelectSecretSiteHex(PendingSecretSiteChoice),
+    /// Shades of Tezla: pre-game Higher-Level Start drafting pool and budget.
+    HigherLevelDraft(PendingHigherLevelDraft),
+}
+
+/// Active pre-game drafting state for the Shades of Tezla "Starting at a Higher Level" variant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingHigherLevelDraft {
+    pub starting_level: u32,
+    pub influence_remaining: u32,
+    pub free_aas_remaining: u32,
+    pub drawn_aas: Vec<CardId>,
+    pub drawn_units: Vec<UnitId>,
+    pub drawn_spells: Vec<CardId>,
+    pub drawn_artifacts: Vec<CardId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub purchased_cards: Vec<CardId>,
 }
 
 /// Queued Village/Monastery trigger waiting to place a Secret Dungeon or Secret Tomb.

@@ -11,6 +11,8 @@ import {
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_HIGHER_LEVEL_START,
+  DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
@@ -38,6 +40,10 @@ interface MarchReviewProps {
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
   readonly controlOverOffers?: boolean;
+  readonly higherLevelStart?: {
+    readonly startingLevel: number;
+    readonly influencePerLevel?: number;
+  };
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -58,6 +64,7 @@ export function MarchReview({
   ambushVariant = false,
   pursuitVariant = false,
   controlOverOffers = false,
+  higherLevelStart,
   cityLevel,
   isLaunchable,
   onBack,
@@ -131,6 +138,16 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_LABEL_CONTROL_OVER_OFFERS}</dd>
+            </div>
+          )}
+          {higherLevelStart && (
+            <div>
+              <dt>Variant</dt>
+              <dd>
+                {VARIANT_LABEL_HIGHER_LEVEL_START} (Level {higherLevelStart.startingLevel},{" "}
+                {higherLevelStart.influencePerLevel ?? DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL}{" "}
+                Inf/lvl)
+              </dd>
             </div>
           )}
           {cityLevel !== undefined && (

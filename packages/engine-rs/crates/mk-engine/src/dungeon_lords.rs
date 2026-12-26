@@ -220,6 +220,23 @@ pub(crate) fn apply_select_secret_site_hex(
         next_player_idx,
         choice.setup_round_robin,
     ) {
+        if choice.setup_round_robin
+            && state.round_phase == mk_types::enums::RoundPhase::TacticsSelection
+            && state.round == 1
+            && state.scenario_config.starting_level > 1
+            && !state.players.iter().any(|p| {
+                matches!(
+                    p.pending.active,
+                    Some(ActivePending::LevelUpReward(_) | ActivePending::HigherLevelDraft(_))
+                )
+            })
+        {
+            for player in &mut state.players {
+                if crate::end_turn::promote_level_up_reward(player) {
+                    break;
+                }
+            }
+        }
         check_dungeon_lords_scenario_end(state);
     }
 

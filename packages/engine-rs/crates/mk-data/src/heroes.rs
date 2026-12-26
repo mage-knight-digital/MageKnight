@@ -315,6 +315,12 @@ pub const fn hero_crystal_colors(hero: Hero) -> [BasicManaColor; 3] {
     }
 }
 
+/// Return the first two starting crystals granted for the Higher-Level Start variant.
+pub const fn hero_higher_level_crystals(hero: Hero) -> [BasicManaColor; 2] {
+    let [first, second, _] = hero_crystal_colors(hero);
+    [first, second]
+}
+
 /// Get the 3 starting crystal colors for a hero (for dummy player).
 ///
 /// Returns a BTreeMap of crystal counts per basic mana color.

@@ -324,6 +324,11 @@ pub(super) fn enumerate_pending(
                 actions.push(LegalAction::SelectSecretSiteHex { coord });
             }
         }
+        ActivePending::HigherLevelDraft(ref draft) => {
+            crate::higher_level_draft::enumerate_higher_level_draft(
+                state, player_idx, draft, actions,
+            );
+        }
         ActivePending::ControlOverOffers {
             can_remove_middle_aa,
             can_remove_middle_spell,

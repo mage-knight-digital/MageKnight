@@ -98,6 +98,9 @@ pub struct ClientGameState {
     /// True when the Shades of Tezla Pursuit Variant is enabled for this game.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pursuit_variant: bool,
+    /// True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub higher_level_draft: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faction_leaders: Vec<ClientFactionLeaderState>,
 }
@@ -324,6 +327,10 @@ pub struct ClientPendingInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub level_up_data: Option<ClientLevelUpData>,
+    /// Owner-only data for the Higher-Level Start pre-game draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub higher_level_draft_data: Option<ClientHigherLevelDraftData>,
     /// Card IDs for pendings that need to display cards (meditation, crystal joy reclaim, preparation).
     /// For meditation/crystal joy: discard pile card IDs. For preparation: deck card IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -345,6 +352,20 @@ pub struct ClientLevelUpData {
     pub level: u8,
     pub drawn_skills: Vec<SkillId>,
     pub common_pool_skills: Vec<SkillId>,
+}
+
+/// Owner-only drafting pool and budget for the Higher-Level Start variant.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientHigherLevelDraftData {
+    pub starting_level: u32,
+    pub influence_remaining: u32,
+    pub free_aas_remaining: u32,
+    pub drawn_aas: Vec<CardId>,
+    pub drawn_units: Vec<UnitId>,
+    pub drawn_spells: Vec<CardId>,
+    pub drawn_artifacts: Vec<CardId>,
 }
 
 // =============================================================================

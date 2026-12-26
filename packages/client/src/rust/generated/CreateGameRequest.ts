@@ -2,4 +2,4 @@
 import type { DayNightSequence } from "./DayNightSequence";
 import type { Hero } from "./Hero";
 
-export type CreateGameRequest = { playerCount: number, scenarioId?: string | null, seed?: number | null, heroId?: Hero | null, dayNightSequence?: DayNightSequence | null, balancedDevelopment?: boolean | null, randomCities?: boolean | null, ambushVariant?: boolean | null, randomTileOrientation?: boolean | null, pursuitVariant?: boolean | null, cityLevel?: number | null, randomizeTeams?: boolean | null, };
+export type CreateGameRequest = { playerCount: number, scenarioId?: string | null, seed?: number | null, heroId?: Hero | null, dayNightSequence?: DayNightSequence | null, balancedDevelopment?: boolean | null, randomCities?: boolean | null, ambushVariant?: boolean | null, randomTileOrientation?: boolean | null, pursuitVariant?: boolean | null, cityLevel?: number | null, startingLevel?: number | null, higherLevelInfluencePerLevel?: number | null, randomizeTeams?: boolean | null, };

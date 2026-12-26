@@ -17,7 +17,7 @@ import { PIECE_CARD, PIECE_SKILL, PiecePicker, type PieceGroup } from "../PieceP
 const PENDING_KIND_LEVEL_UP_REWARD = "level_up_reward";
 
 export function LevelUpRewardSelection() {
-  const { legalActions, sendAction } = useGame();
+  const { state, legalActions, sendAction } = useGame();
   const player = useMyPlayer();
 
   const levelUp = player?.pending?.kind === PENDING_KIND_LEVEL_UP_REWARD ? player.pending.levelUpData : undefined;
@@ -64,11 +64,14 @@ export function LevelUpRewardSelection() {
   const { drawnSkills, commonPoolSkills } = levelUp;
   const groups: PieceGroup[] = [];
   if (drawnSkills.length > 0) groups.push({ id: "drawn", pieces: toPieces(drawnSkills, false) });
+  const isHigherLevelDraft = Boolean(state?.higherLevelDraft && state.round === 1);
   if (commonPoolSkills.length > 0) {
     groups.push({
       id: "common",
       heading: "Or take one from the common pool",
-      note: "Both of yours go into the pool, and you get the lowest Advanced Action instead of choosing one.",
+      note: isHigherLevelDraft
+        ? "Both of yours go into the pool. You will draft Advanced Actions separately next."
+        : "Both of yours go into the pool, and you get the lowest Advanced Action instead of choosing one.",
       pieces: toPieces(commonPoolSkills, true),
     });
   }

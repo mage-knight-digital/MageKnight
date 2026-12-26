@@ -88,7 +88,10 @@ import {
   isHeroAvailable,
   isLostRelicScenario,
   isTeamScenario,
+  DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   isValidCityLevel,
+  isValidHigherLevel,
+  isValidHigherLevelInfluencePerLevel,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
 } from "@mage-knight/shared";
@@ -672,11 +675,25 @@ export function createGameConfigForSetup(
   ambushVariant = false,
   pursuitVariant = false,
   controlOverOffers = false,
-  selectedTeams?: readonly TeamId[]
+  selectedTeams?: readonly TeamId[],
+  higherLevelStart?: {
+    readonly startingLevel: number;
+    readonly influencePerLevel?: number;
+  }
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
+  }
+  if (higherLevelStart) {
+    if (
+      launchConfig.serverScenario ||
+      !isValidHigherLevel(higherLevelStart.startingLevel) ||
+      (higherLevelStart.influencePerLevel !== undefined &&
+        !isValidHigherLevelInfluencePerLevel(higherLevelStart.influencePerLevel))
+    ) {
+      return null;
+    }
   }
   const teamScenario = isTeamScenario(launchConfig.scenarioId);
   const resolvedTeams = teamScenario ? (selectedTeams ?? DEFAULT_2V2_TEAMS) : undefined;
@@ -727,6 +744,7 @@ export function createGameConfigForSetup(
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
+    ...(higherLevelStart ? { higherLevelStart } : {}),
   };
 }
 
@@ -742,6 +760,8 @@ export interface CreateOnlineRoomParams {
   readonly pursuitVariant?: boolean;
   readonly randomizeTeams?: boolean;
   readonly cityLevel?: number;
+  readonly startingLevel?: number;
+  readonly higherLevelInfluencePerLevel?: number;
 }
 
 interface SetupScreenProps {
@@ -830,6 +850,11 @@ export function SetupScreen({
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
   const [controlOverOffers, setControlOverOffers] = useState(false);
+  const [higherLevelStartEnabled, setHigherLevelStartEnabled] = useState(false);
+  const [higherLevelStartingLevel, setHigherLevelStartingLevel] = useState(3);
+  const [higherLevelInfluencePerLevel, setHigherLevelInfluencePerLevel] = useState<number>(
+    DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL
+  );
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
@@ -853,6 +878,22 @@ export function SetupScreen({
   const isCurrentTeamScenario = isTeamScenario(scenarioId);
   const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
   const supportsRandomCities = !isLostRelicScenario(selectedScenarioKey);
+  const supportsHigherLevelStart = Boolean(launchConfig && !launchConfig.serverScenario);
+  const effectiveHigherLevelStart = useMemo(
+    () =>
+      supportsHigherLevelStart && higherLevelStartEnabled
+        ? {
+            startingLevel: higherLevelStartingLevel,
+            influencePerLevel: higherLevelInfluencePerLevel,
+          }
+        : undefined,
+    [
+      supportsHigherLevelStart,
+      higherLevelStartEnabled,
+      higherLevelStartingLevel,
+      higherLevelInfluencePerLevel,
+    ]
+  );
   const randomCities = supportsRandomCities && randomCitiesRequested;
   const effectiveExpansions = getScenarioExpansions(scenarioId, isOnlineCreate ? [] : enabledExpansions);
   const availableHeroes = getAvailableHeroes(effectiveExpansions);
@@ -934,6 +975,9 @@ export function SetupScreen({
         setSelectedTeams([...DEFAULT_2V2_TEAMS]);
         setRandomizeTeams(false);
       }
+      if (!nextLaunch || nextLaunch.serverScenario) {
+        setHigherLevelStartEnabled(false);
+      }
       setCityLevelOverride(undefined);
     },
     [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
@@ -977,6 +1021,10 @@ export function SetupScreen({
 
   const handleToggleControlOverOffers = useCallback(() => {
     setControlOverOffers((prev) => !prev);
+  }, []);
+
+  const handleToggleHigherLevelStart = useCallback(() => {
+    setHigherLevelStartEnabled((prev) => !prev);
   }, []);
 
   const handlePlayerCountChange = useCallback(
@@ -1080,6 +1128,12 @@ export function SetupScreen({
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
         ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
+        ...(effectiveHigherLevelStart
+          ? {
+              startingLevel: effectiveHigherLevelStart.startingLevel,
+              higherLevelInfluencePerLevel: effectiveHigherLevelStart.influencePerLevel,
+            }
+          : {}),
       });
       return;
     }
@@ -1091,6 +1145,7 @@ export function SetupScreen({
     effectiveBalanced,
     effectiveCityLevel,
     effectiveDayNightSequence,
+    effectiveHigherLevelStart,
     isCurrentTeamScenario,
     isOnlineCreate,
     launchConfig,
@@ -1157,7 +1212,8 @@ export function SetupScreen({
       ambushVariant,
       pursuitVariant,
       effectiveControlOverOffers,
-      isCurrentTeamScenario ? selectedTeams : undefined
+      isCurrentTeamScenario ? selectedTeams : undefined,
+      effectiveHigherLevelStart
     );
     if (config) onComplete(config);
   }, [
@@ -1166,6 +1222,7 @@ export function SetupScreen({
     effectiveBalanced,
     effectiveCityLevel,
     effectiveControlOverOffers,
+    effectiveHigherLevelStart,
     effectiveJustFame,
     enabledExpansions,
     isCurrentTeamScenario,
@@ -1239,6 +1296,20 @@ export function SetupScreen({
           onToggleControlOverOffers={
             supportsControlOverOffers ? handleToggleControlOverOffers : undefined
           }
+          higherLevelStartEnabled={supportsHigherLevelStart ? higherLevelStartEnabled : undefined}
+          higherLevelStartingLevel={supportsHigherLevelStart ? higherLevelStartingLevel : undefined}
+          higherLevelInfluencePerLevel={
+            supportsHigherLevelStart ? higherLevelInfluencePerLevel : undefined
+          }
+          onToggleHigherLevelStart={
+            supportsHigherLevelStart ? handleToggleHigherLevelStart : undefined
+          }
+          onHigherLevelStartingLevelChange={
+            supportsHigherLevelStart ? setHigherLevelStartingLevel : undefined
+          }
+          onHigherLevelInfluencePerLevelChange={
+            supportsHigherLevelStart ? setHigherLevelInfluencePerLevel : undefined
+          }
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -1287,6 +1358,7 @@ export function SetupScreen({
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
           controlOverOffers={effectiveControlOverOffers}
+          higherLevelStart={effectiveHigherLevelStart}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

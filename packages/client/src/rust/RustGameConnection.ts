@@ -707,6 +707,9 @@ function extractSharedLaunchFields(
   const controlOverOffers =
     config.launchMode === GAME_LAUNCH_MODE_SOLO && config.controlOverOffers === true;
   const cityLevel = config.cityLevel;
+  const startingLevel = config.higherLevelStart?.startingLevel;
+  const higherLevelInfluencePerLevel =
+    startingLevel !== undefined ? config.higherLevelStart?.influencePerLevel : undefined;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -724,6 +727,8 @@ function extractSharedLaunchFields(
     pursuitVariant,
     controlOverOffers,
     cityLevel,
+    startingLevel,
+    higherLevelInfluencePerLevel,
     abandonFields,
   };
 }
@@ -791,6 +796,8 @@ function buildNewGameMessage(
     pursuitVariant,
     controlOverOffers,
     cityLevel,
+    startingLevel,
+    higherLevelInfluencePerLevel,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -814,6 +821,8 @@ function buildNewGameMessage(
       ...(ambushVariant ? { ambushVariant: true } : {}),
       ...(pursuitVariant ? { pursuitVariant: true } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),
+      ...(startingLevel !== undefined ? { startingLevel } : {}),
+      ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
       ...abandonFields,
     };
   }
@@ -833,6 +842,8 @@ function buildNewGameMessage(
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
     ...(controlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
+    ...(startingLevel !== undefined ? { startingLevel } : {}),
+    ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
     ...abandonFields,
   };
 }

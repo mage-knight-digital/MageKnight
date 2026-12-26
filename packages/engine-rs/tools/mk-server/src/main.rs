@@ -118,6 +118,8 @@ async fn create_game_handler(
             day_night_sequence: req.day_night_sequence,
             balanced_development: req.balanced_development.unwrap_or(false),
             city_level: req.city_level,
+            starting_level: req.starting_level,
+            higher_level_influence_per_level: req.higher_level_influence_per_level,
             random_cities: req.random_cities.unwrap_or(false),
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
@@ -925,6 +927,8 @@ async fn handle_ws_text_frame(
             pursuit_variant,
             control_over_offers,
             city_level,
+            starting_level,
+            higher_level_influence_per_level,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -970,6 +974,8 @@ async fn handle_ws_text_frame(
                     pursuit_variant,
                     control_over_offers,
                     city_level,
+                    starting_level,
+                    higher_level_influence_per_level,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1030,6 +1036,8 @@ async fn handle_ws_text_frame(
                     pursuit_variant: None,
                     control_over_offers: None,
                     city_level: None,
+                    starting_level: None,
+                    higher_level_influence_per_level: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1092,6 +1100,8 @@ async fn handle_ws_text_frame(
             random_tile_orientation,
             pursuit_variant,
             city_level,
+            starting_level,
+            higher_level_influence_per_level,
             randomize_teams,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
@@ -1103,6 +1113,8 @@ async fn handle_ws_text_frame(
                     day_night_sequence,
                     balanced_development: balanced_development.unwrap_or(false),
                     city_level,
+                    starting_level,
+                    higher_level_influence_per_level,
                     random_cities: random_cities.unwrap_or(false),
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
@@ -2031,6 +2043,8 @@ mod tests {
                 random_tile_orientation,
                 pursuit_variant,
                 city_level,
+                starting_level,
+                higher_level_influence_per_level,
                 randomize_teams,
             } => {
                 assert_eq!(player_count, 3);
@@ -2044,6 +2058,8 @@ mod tests {
                 assert!(random_tile_orientation.is_none());
                 assert!(pursuit_variant.is_none());
                 assert!(city_level.is_none());
+                assert!(starting_level.is_none());
+                assert!(higher_level_influence_per_level.is_none());
                 assert!(randomize_teams.is_none());
             }
             _ => panic!("expected create_room"),
@@ -2102,6 +2118,8 @@ mod tests {
             random_tile_orientation: false,
             pursuit_variant: false,
             city_level: None,
+            starting_level: None,
+            higher_level_influence_per_level: None,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -8905,5 +8923,93 @@ mod tests {
             online_err.message(),
             "Control Over the Offers is only available in solo games."
         );
+    }
+
+    #[test]
+    fn higher_level_variant_validates_drills_bounds_and_missing_starting_level() {
+        // 1. Rejected on training drills.
+        let drill_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            starting_level: Some(3),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(drill_err.message().contains("training drills"));
+
+        // 2. Influence per level without startingLevel is rejected.
+        let inf_only_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            higher_level_influence_per_level: Some(6),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(inf_only_err.message().contains("requires startingLevel"));
+
+        // 3. Out-of-bounds startingLevel and influencePerLevel rejected.
+        for bad_level in [0, 1, 11] {
+            assert!(create_session_from_new_game(NewGameParams {
+                hero: Some(Hero::Arythea),
+                seed: Some(42),
+                launch_mode: Some(LaunchMode::Solo),
+                scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+                starting_level: Some(bad_level),
+                ..Default::default()
+            })
+            .is_err());
+        }
+        assert!(create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            starting_level: Some(3),
+            higher_level_influence_per_level: Some(21),
+            ..Default::default()
+        })
+        .is_err());
+
+        // 4. Valid solo scenario enables higher_level_draft and custom influence.
+        let session = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            starting_level: Some(4),
+            higher_level_influence_per_level: Some(8),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(session.state.scenario_config.starting_level, 4);
+        assert!(session.state.scenario_config.higher_level_draft);
+        assert_eq!(session.state.scenario_config.higher_level_influence_per_level, 8);
+        assert!(session.state.scenario_config.skills_enabled);
+
+        // 5. Lobby rejects influence without startingLevel and propagates valid config.
+        let mut registry = RoomRegistry::default();
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                higher_level_influence_per_level: Some(6),
+                ..Default::default()
+            })
+            .is_err());
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                starting_level: Some(3),
+                higher_level_influence_per_level: Some(4),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(created.lobby.starting_level, Some(3));
+        assert_eq!(created.lobby.higher_level_influence_per_level, Some(4));
     }
 }

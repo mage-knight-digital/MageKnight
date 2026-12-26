@@ -302,17 +302,22 @@ pub(super) fn apply_choose_level_up_skill(
             state.offers.common_skills.push(skill.clone());
         }
 
-        // Auto-resolve AA: forced lowest position
+        // Auto-resolve AA: forced lowest position (skipped during Higher-Level Start draft,
+        // where players draft AAs from their personal pool instead of the common offer).
         let mut events = Vec::new();
-        if let Some(aa) = state.offers.advanced_actions.pop() {
-            events.push(mk_types::events::GameEvent::CardGained {
-                player_id: state.players[player_idx].id.clone(),
-                card_id: aa.clone(),
-            });
-            state.players[player_idx].deck.insert(0, aa);
-            if !state.decks.advanced_action_deck.is_empty() {
-                let new_card = state.decks.advanced_action_deck.remove(0);
-                state.offers.advanced_actions.insert(0, new_card);
+        let skip_offer_aa = state.round_phase == mk_types::enums::RoundPhase::TacticsSelection
+            && state.scenario_config.higher_level_draft;
+        if !skip_offer_aa {
+            if let Some(aa) = state.offers.advanced_actions.pop() {
+                events.push(mk_types::events::GameEvent::CardGained {
+                    player_id: state.players[player_idx].id.clone(),
+                    card_id: aa.clone(),
+                });
+                state.players[player_idx].deck.insert(0, aa);
+                if !state.decks.advanced_action_deck.is_empty() {
+                    let new_card = state.decks.advanced_action_deck.remove(0);
+                    state.offers.advanced_actions.insert(0, new_card);
+                }
             }
         }
 
@@ -337,6 +342,12 @@ pub(super) fn apply_choose_level_up_skill(
             if i != skill_index {
                 state.offers.common_skills.push(skill.clone());
             }
+        }
+
+        let skip_offer_aa = state.round_phase == mk_types::enums::RoundPhase::TacticsSelection
+            && state.scenario_config.higher_level_draft;
+        if skip_offer_aa {
+            return finish_level_up(state, player_idx, Vec::new());
         }
 
         // Transition to AA selection phase
@@ -400,8 +411,23 @@ fn finish_level_up(
     mut events: Vec<mk_types::events::GameEvent>,
 ) -> Result<ApplyResult, ApplyError> {
     if state.round_phase == mk_types::enums::RoundPhase::TacticsSelection {
-        // Initial rewards advance in seat order without touching the reversed tactic order.
-        for player in &mut state.players[player_idx..] {
+        if end_turn::promote_level_up_reward(&mut state.players[player_idx]) {
+            return Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events,
+            });
+        }
+        if state.scenario_config.higher_level_draft {
+            crate::higher_level_draft::begin_higher_level_draft(state, player_idx);
+            return Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events,
+            });
+        }
+        // Initial quick-start rewards advance in seat order without touching reversed tactic order.
+        for player in &mut state.players[(player_idx + 1)..] {
             if end_turn::promote_level_up_reward(player) {
                 break;
             }

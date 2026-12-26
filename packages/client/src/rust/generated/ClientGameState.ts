@@ -63,4 +63,8 @@ pursuingEnemies: Array<ClientPursuingEnemy>,
 /**
  * True when the Shades of Tezla Pursuit Variant is enabled for this game.
  */
-pursuitVariant?: boolean, factionLeaders?: Array<ClientFactionLeaderState>, };
+pursuitVariant?: boolean, 
+/**
+ * True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
+ */
+higherLevelDraft?: boolean, factionLeaders?: Array<ClientFactionLeaderState>, };

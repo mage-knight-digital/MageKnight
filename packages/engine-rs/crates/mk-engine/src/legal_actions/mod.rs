@@ -474,9 +474,19 @@ pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize>
     match state.round_phase {
         RoundPhase::PlayerTurns => state.players.iter().position(has_immediate_blocking_pending),
         RoundPhase::TacticsSelection if state.round == 1 && state.scenario_config.starting_level > 1 => {
-            state.players.iter().position(|p| {
-                matches!(p.pending.active, Some(mk_types::pending::ActivePending::LevelUpReward(_)))
-            })
+            state
+                .players
+                .iter()
+                .position(|p| {
+                    matches!(
+                        p.pending.active,
+                        Some(
+                            mk_types::pending::ActivePending::LevelUpReward(_)
+                                | mk_types::pending::ActivePending::HigherLevelDraft(_)
+                        )
+                    )
+                })
+                .or_else(|| crate::dungeon_lords::secret_site_pending_player_idx(state))
         }
         RoundPhase::TacticsSelection => crate::dungeon_lords::secret_site_pending_player_idx(state),
         _ => None,

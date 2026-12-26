@@ -208,6 +208,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ResolveControlOverOffers { .. } => {
             crate::vocab::ACTION_RESOLVE_CONTROL_OVER_OFFERS
         }
+        LegalAction::ResolveHigherLevelDraft { .. } => {
+            crate::vocab::ACTION_RESOLVE_HIGHER_LEVEL_DRAFT
+        }
         LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
@@ -560,6 +563,76 @@ fn populate_action_features(
         }
         LegalAction::ChooseLevelUpAdvancedAction { advanced_action_id } => {
             entities.card_id = CARD_VOCAB.encode(advanced_action_id.as_str());
+        }
+        LegalAction::ResolveHigherLevelDraft { action } => {
+            use mk_types::legal_action::HigherLevelDraftAction;
+            let draft = match player.pending.active {
+                Some(ActivePending::HigherLevelDraft(ref d)) => Some(d),
+                _ => None,
+            };
+            match action {
+                HigherLevelDraftAction::ClaimFreeAdvancedAction { index } => {
+                    scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 12.0);
+                    scalars[SLOT_COST] = 0.0;
+                    if let Some(cid) = draft.and_then(|d| d.drawn_aas.get(*index)) {
+                        entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                        scalars[SLOT_HAS_CARD] = 1.0;
+                    }
+                }
+                HigherLevelDraftAction::BuyAdvancedAction { index } => {
+                    scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 12.0);
+                    scalars[SLOT_COST] =
+                        scale(mk_engine::higher_level_draft::AA_INFLUENCE_COST as f32, 12.0);
+                    if let Some(cid) = draft.and_then(|d| d.drawn_aas.get(*index)) {
+                        entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                        scalars[SLOT_HAS_CARD] = 1.0;
+                    }
+                }
+                HigherLevelDraftAction::BuyUnit { index } => {
+                    scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 12.0);
+                    if let Some(uid) = draft.and_then(|d| d.drawn_units.get(*index)) {
+                        entities.unit_id = UNIT_VOCAB.encode(uid.as_str());
+                        if let Some(def) = mk_data::units::get_unit(uid.as_str()) {
+                            scalars[SLOT_COST] = scale(def.influence_cost as f32, 12.0);
+                        }
+                    }
+                }
+                HigherLevelDraftAction::BuySpell { index, use_crystal } => {
+                    scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 12.0);
+                    let cost = if *use_crystal {
+                        mk_engine::higher_level_draft::SPELL_CRYSTAL_INFLUENCE_COST
+                    } else {
+                        mk_engine::higher_level_draft::SPELL_INFLUENCE_COST
+                    };
+                    scalars[SLOT_COST] = scale(cost as f32, 12.0);
+                    if let Some(cid) = draft.and_then(|d| d.drawn_spells.get(*index)) {
+                        entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                        scalars[SLOT_HAS_CARD] = 1.0;
+                        if *use_crystal {
+                            if let Some(color) = mk_data::cards::get_spell_color(cid.as_str()) {
+                                set_mana_color_one_hot(scalars, color.into());
+                            }
+                        }
+                    }
+                }
+                HigherLevelDraftAction::BuyArtifact { index } => {
+                    scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 12.0);
+                    scalars[SLOT_COST] =
+                        scale(mk_engine::higher_level_draft::ARTIFACT_INFLUENCE_COST as f32, 12.0);
+                    if let Some(cid) = draft.and_then(|d| d.drawn_artifacts.get(*index)) {
+                        entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                        scalars[SLOT_HAS_CARD] = 1.0;
+                    }
+                }
+                HigherLevelDraftAction::BuyCrystal { color } => {
+                    scalars[SLOT_COST] =
+                        scale(mk_engine::higher_level_draft::CRYSTAL_INFLUENCE_COST as f32, 12.0);
+                    set_mana_color_one_hot(scalars, (*color).into());
+                }
+                HigherLevelDraftAction::Finish => {
+                    scalars[SLOT_IS_END] = 1.0;
+                }
+            }
         }
         LegalAction::ChooseLevelUpSkill {
             skill_index,
@@ -1561,6 +1634,9 @@ mod tests {
             LegalAction::Move { target: hex, cost: 2 },
             LegalAction::UndergroundTravel { target: hex, cost: 2 },
             LegalAction::SelectSecretSiteHex { coord: hex },
+            LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::Finish,
+            },
             LegalAction::Explore { target_center: hex },
             LegalAction::ResolveChoice { choice_index: 0 },
             LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: 1 },

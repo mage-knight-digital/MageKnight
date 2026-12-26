@@ -806,6 +806,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::UndergroundTravel { .. } => "UndergroundTravel".to_string(),
         LegalAction::SelectSecretSiteHex { .. } => "SelectSecretSiteHex".to_string(),
         LegalAction::ResolveControlOverOffers { .. } => "ResolveControlOverOffers".to_string(),
+        LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft".to_string(),
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction".to_string(),
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction".to_string(),
         LegalAction::ResolveCrystalRollColor { .. } => "ResolveCrystalRollColor".to_string(),
@@ -850,6 +851,31 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::SelectSecretSiteHex { coord } => {
             Some(format!("hex ({}, {})", coord.q, coord.r))
         }
+        LegalAction::ResolveHigherLevelDraft { action } => Some(match action {
+            mk_types::legal_action::HigherLevelDraftAction::ClaimFreeAdvancedAction { index } => {
+                format!("claim free AA #{index}")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyAdvancedAction { index } => {
+                format!("buy AA #{index}")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index } => {
+                format!("buy unit #{index}")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuySpell { index, use_crystal } => {
+                if *use_crystal {
+                    format!("buy spell #{index} (crystal discount)")
+                } else {
+                    format!("buy spell #{index}")
+                }
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyArtifact { index } => {
+                format!("buy artifact #{index}")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyCrystal { color } => {
+                format!("buy {color:?} crystal")
+            }
+            mk_types::legal_action::HigherLevelDraftAction::Finish => "finish draft".to_string(),
+        }),
         LegalAction::ResolveControlOverOffers {
             remove_middle_aa,
             remove_middle_spell,

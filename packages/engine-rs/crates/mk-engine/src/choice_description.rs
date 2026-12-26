@@ -463,6 +463,10 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
             mk_types::enums::SiteType::Tomb => Cow::Borrowed("Choose a hex for the Secret Tomb"),
             _ => Cow::Borrowed("Choose a hex for the secret site"),
         },
+        ActivePending::HigherLevelDraft(draft) => Cow::Owned(format!(
+            "Higher-Level Start Draft (Level {})",
+            draft.starting_level
+        )),
     }
 }
 
@@ -677,7 +681,8 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         | ActivePending::CrystalRollColorChoice { .. }
         | ActivePending::CrystalChoice { .. }
         | ActivePending::ChallengeRampagingSelection(_)
-        | ActivePending::PursuitMoveChoice(_) => Vec::new(),
+        | ActivePending::PursuitMoveChoice(_)
+        | ActivePending::HigherLevelDraft(_) => Vec::new(),
     }
 }
 
@@ -914,7 +919,8 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::ChallengeRampagingSelection(_)
         | ActivePending::PursuitMoveChoice(_)
         | ActivePending::ControlOverOffers { .. }
-        | ActivePending::SelectSecretSiteHex(_) => None,
+        | ActivePending::SelectSecretSiteHex(_)
+        | ActivePending::HigherLevelDraft(_) => None,
     }
 }
 
