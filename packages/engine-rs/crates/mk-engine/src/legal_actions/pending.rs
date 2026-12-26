@@ -364,6 +364,21 @@ pub(super) fn enumerate_pending(
                 state, player_idx, draft, actions,
             );
         }
+        ActivePending::InitialAaDraft => {
+            if let Some(ref draft) = state.initial_aa_draft {
+                if let Some(hand) = draft.hands.get(player_idx) {
+                    for selection_index in 0..hand.len() {
+                        actions.push(LegalAction::ResolveInitialAaDraft { selection_index });
+                    }
+                }
+            }
+        }
+        ActivePending::DraftedAaDeckInsert => {
+            let len = state.players[player_idx].drafted_aa_cards.len();
+            for selection_index in 0..len {
+                actions.push(LegalAction::ResolveDraftedAaInsert { selection_index });
+            }
+        }
         ActivePending::ControlOverOffers {
             can_remove_middle_aa,
             can_remove_middle_spell,

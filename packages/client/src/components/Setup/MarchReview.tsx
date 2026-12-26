@@ -26,6 +26,7 @@ import {
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
+  VARIANT_LABEL_DRAFT_AT_START,
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_MEGAPOLIS,
@@ -70,6 +71,7 @@ interface MarchReviewProps {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
   };
+  readonly draftAtStart?: boolean;
   readonly magicalSeals?: MagicalSealsVariant;
   readonly ghostlyAttacks?: boolean;
   readonly envyAndPity?: EnvyAndPityVariant;
@@ -100,6 +102,7 @@ export function MarchReview({
   rampageVariant = RAMPAGE_VARIANT_NONE,
   controlOverOffers = false,
   higherLevelStart,
+  draftAtStart = false,
   magicalSeals,
   ghostlyAttacks = false,
   envyAndPity,
@@ -203,6 +206,12 @@ export function MarchReview({
                 {higherLevelStart.influencePerLevel ?? DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL}{" "}
                 Inf/lvl)
               </dd>
+            </div>
+          )}
+          {draftAtStart && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_DRAFT_AT_START}</dd>
             </div>
           )}
           {magicalSeals && (

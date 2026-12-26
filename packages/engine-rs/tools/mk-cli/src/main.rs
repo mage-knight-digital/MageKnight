@@ -1337,6 +1337,12 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
                 "Draft: finish higher-level draft".into()
             }
         },
+        LegalAction::ResolveInitialAaDraft { selection_index } => {
+            format!("Draft AA #{selection_index}")
+        }
+        LegalAction::ResolveDraftedAaInsert { selection_index } => {
+            format!("Shuffle drafted AA #{selection_index} into deck")
+        },
         LegalAction::ProposeVolkareCoop { distribution, .. } => {
             let summary = distribution
                 .iter()

@@ -718,6 +718,7 @@ function extractSharedLaunchFields(
     config.rampageVariant && config.rampageVariant !== RAMPAGE_VARIANT_NONE
       ? config.rampageVariant
       : undefined;
+  const draftAtStart = !config.serverScenario && config.draftAtStart === true;
   const controlOverOffers =
     config.launchMode === GAME_LAUNCH_MODE_SOLO && config.controlOverOffers === true;
   const cityLevel = config.cityLevel;
@@ -757,6 +758,7 @@ function extractSharedLaunchFields(
     pursuitVariant,
     interactiveCombatEnabled,
     rampageVariant,
+    draftAtStart,
     volkareCampTile,
     controlOverOffers,
     cityLevel,
@@ -836,6 +838,7 @@ function buildNewGameMessage(
     pursuitVariant,
     interactiveCombatEnabled,
     rampageVariant,
+    draftAtStart,
     volkareCampTile,
     controlOverOffers,
     cityLevel,
@@ -889,6 +892,7 @@ function buildNewGameMessage(
       ...(pursuitVariant ? { pursuitVariant: true } : {}),
       ...(interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
       ...(rampageVariant ? { rampageVariant } : {}),
+      ...(draftAtStart ? { draftAtStart: true } : {}),
       ...(volkareCampTile ? { volkareCampTile } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...(startingLevel !== undefined ? { startingLevel } : {}),
@@ -917,6 +921,7 @@ function buildNewGameMessage(
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
     ...(rampageVariant ? { rampageVariant } : {}),
+    ...(draftAtStart ? { draftAtStart: true } : {}),
     ...(volkareCampTile ? { volkareCampTile } : {}),
     ...(controlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),

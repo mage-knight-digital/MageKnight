@@ -23,6 +23,9 @@ import {
   extractUnitActions,
 } from "../../rust/legalActionUtils";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
+import { formatEntityName } from "@mage-knight/shared";
+import { getCardSpriteStyle } from "../../utils/cardAtlas";
+import "../Overlays/DraftAtStartOverlay.css";
 
 // Menu state types
 type MenuState =
@@ -57,6 +60,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
   const { state: cardInteractionState, dispatch: cardInteractionDispatch } = useCardInteraction();
   const [menuState, setMenuState] = useState<MenuState>({ type: "none" });
   const [handView, setHandView] = useState<HandView>("ready");
+  const [showDraftedAas, setShowDraftedAas] = useState(false);
   // Default to tactics - most game loads are at round start with tactic selection
   // Render-time synchronization moves to cards when no tactic is pending.
   const [carouselPane, setCarouselPane] = useState<CarouselPane>("tactics");
@@ -337,9 +341,61 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
             >
               Offers
             </button>
+            {(player.draftedAaCards?.length ?? 0) > 0 && (
+              <button
+                type="button"
+                className="hero-mat__tab"
+                data-testid="drafted-aas-toggle"
+                aria-pressed={showDraftedAas}
+                title="Your secret drafted Advanced Action cards"
+                onClick={() => setShowDraftedAas((prev) => !prev)}
+              >
+                {`Drafted AAs (${player.draftedAaCards?.length ?? 0})`}
+              </button>
+            )}
           </>
         }
       />
+
+      {showDraftedAas && (player.draftedAaCards?.length ?? 0) > 0 && (
+        <div
+          className="draft-at-start-popover"
+          data-testid="drafted-aas-popover"
+          role="dialog"
+          aria-label="Drafted Advanced Actions"
+        >
+          <div className="draft-at-start-popover__header">
+            <span>{`Drafted AAs (${player.draftedAaCards?.length ?? 0})`}</span>
+            <button
+              type="button"
+              className="draft-at-start-popover__close"
+              onClick={() => setShowDraftedAas(false)}
+            >
+              Close
+            </button>
+          </div>
+          <div className="draft-at-start__saved-row">
+            {player.draftedAaCards?.map((cardId, idx) => {
+              const spriteStyle = getCardSpriteStyle(cardId, 128);
+              const label = formatEntityName(cardId);
+              return spriteStyle ? (
+                <div
+                  key={`${cardId}-${idx}`}
+                  className="draft-at-start__face"
+                  role="img"
+                  aria-label={label}
+                  title={label}
+                  style={spriteStyle}
+                />
+              ) : (
+                <span key={`${cardId}-${idx}`} className="draft-at-start__name">
+                  {label}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </>
   );
 }

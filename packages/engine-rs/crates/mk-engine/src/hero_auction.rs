@@ -469,11 +469,13 @@ fn finalize_auction_winner(
                 Some(mk_types::pending::ActivePending::SelectSecretSiteHex(_))
             )
         });
-        if !has_secret_site_choice {
-            crate::end_turn::promote_level_up_reward(&mut state.players[0]);
-        }
         crate::setup::init_volkare_return_setup(state);
         crate::setup::init_volkare_quest_setup(state);
+        if state.scenario_config.draft_at_start {
+            crate::draft_at_start::init_initial_aa_draft(state);
+        } else if !has_secret_site_choice {
+            crate::end_turn::promote_level_up_reward(&mut state.players[0]);
+        }
 
         if let Some(first_selector) = state.current_tactic_selector.clone() {
             events.push(GameEvent::TurnStarted {

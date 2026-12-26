@@ -523,6 +523,14 @@ pub enum LegalAction {
     ResolvePityWound {
         remove_wound: bool,
     },
+    /// Drafting at the Start: pick one Advanced Action card from the current draft hand (`#493`).
+    ResolveInitialAaDraft {
+        selection_index: usize,
+    },
+    /// Drafting at the Start: pick one set-aside drafted AA to shuffle into deck at Day end (`#493`).
+    ResolveDraftedAaInsert {
+        selection_index: usize,
+    },
     /// Nominate an available Hero during the Auctioning the Heroes setup phase (`#475`).
     PickAuctionHero {
         hero: Hero,

@@ -479,6 +479,10 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
             "Higher-Level Start Draft (Level {})",
             draft.starting_level
         )),
+        ActivePending::InitialAaDraft => Cow::Borrowed("Draft an Advanced Action"),
+        ActivePending::DraftedAaDeckInsert => {
+            Cow::Borrowed("Choose a drafted Advanced Action to shuffle into your deck")
+        }
     }
 }
 
@@ -707,7 +711,9 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         | ActivePending::ChallengeRampagingSelection(_)
         | ActivePending::PursuitMoveChoice(_)
         | ActivePending::HigherLevelDraft(_)
-        | ActivePending::FreeExplore { .. } => Vec::new(),
+        | ActivePending::FreeExplore { .. }
+        | ActivePending::InitialAaDraft
+        | ActivePending::DraftedAaDeckInsert => Vec::new(),
     }
 }
 
@@ -948,7 +954,9 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::ControlOverOffers { .. }
         | ActivePending::SelectSecretSiteHex(_)
         | ActivePending::HigherLevelDraft(_)
-        | ActivePending::FreeExplore { .. } => None,
+        | ActivePending::FreeExplore { .. }
+        | ActivePending::InitialAaDraft
+        | ActivePending::DraftedAaDeckInsert => None,
     }
 }
 

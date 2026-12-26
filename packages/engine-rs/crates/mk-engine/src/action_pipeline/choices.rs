@@ -371,8 +371,9 @@ pub(super) fn apply_choose_level_up_skill(
         }
         maybe_add_volkare_solo_common_skill(state);
 
-        let skip_offer_aa = state.round_phase == mk_types::enums::RoundPhase::TacticsSelection
-            && state.scenario_config.higher_level_draft;
+        let skip_offer_aa = state.offers.advanced_actions.is_empty()
+            || (state.round_phase == mk_types::enums::RoundPhase::TacticsSelection
+                && state.scenario_config.higher_level_draft);
         if skip_offer_aa {
             return finish_level_up(state, player_idx, Vec::new());
         }

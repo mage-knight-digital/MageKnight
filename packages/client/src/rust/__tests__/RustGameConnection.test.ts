@@ -3805,3 +3805,101 @@ test("sendNewGame forwards rampageVariant, typechecks against wire types, and de
     online.connection.disconnect();
   }
 });
+
+test("sendNewGame forwards draftAtStart, typechecks against wire types, and decodeServerMessage validates lobby & state", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_SOLO,
+      playerIds: ["player_0"],
+      heroIds: [HERO_ARYTHEA],
+      seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      draftAtStart: false,
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!)).not.toHaveProperty("draftAtStart");
+
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_SOLO,
+      playerIds: ["player_0"],
+      heroIds: [HERO_ARYTHEA],
+      seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      draftAtStart: true,
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).draftAtStart).toBe(true);
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientGameState, ClientMessage, CreateGameRequest, LobbyState } from "${importPath}";
+      export const msg: ClientMessage = { type: "new_game", draftAtStart: true };
+      export const room: ClientMessage = { type: "create_room", playerCount: 2, draftAtStart: true };
+      export const req: CreateGameRequest = { playerCount: 2, draftAtStart: true };
+      export const lobbyVal: LobbyState["draftAtStart"] = true;
+      export const stateVal: ClientGameState["draftAtStart"] = true;
+    `);
+    expect(validDiagnostics).toEqual([]);
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const baseLobby = {
+      gameId: "DRFT01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const lobbyBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, draftAtStart: true },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls[lobbyBefore]?.[0].draftAtStart).toBe(true);
+
+    const errBefore = online.options.onError.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, draftAtStart: "yes" },
+      })
+    );
+    expect(online.options.onError.mock.calls.length).toBe(errBefore + 1);
+
+    const stateBefore = online.options.onGameUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { draftAtStart: true }),
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(online.options.onGameUpdate.mock.calls[stateBefore]?.[0].draftAtStart).toBe(true);
+
+    const errBeforeState = online.options.onError.mock.calls.length;
+    const stateBeforeInvalid = online.options.onGameUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { draftAtStart: "bad" }),
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(online.options.onGameUpdate.mock.calls.length).toBe(stateBeforeInvalid);
+    expect(online.options.onError.mock.calls.length).toBe(errBeforeState + 1);
+  } finally {
+    online.connection.disconnect();
+  }
+});

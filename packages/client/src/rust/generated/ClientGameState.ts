@@ -85,6 +85,10 @@ pursuitVariant?: boolean,
  */
 higherLevelDraft?: boolean, 
 /**
+ * True when the "Drafting at the Start" (Deck Building) variant is enabled.
+ */
+draftAtStart?: boolean, 
+/**
  * Active Rampage! / More Rampage! side-quest variant (omitted when `none`).
  */
 rampageVariant?: RampageVariant, factionLeaders?: Array<ClientFactionLeaderState>, 

@@ -29,6 +29,7 @@ export const VARIANT_LABEL_AMBUSH = "Ambush" as const;
 export const VARIANT_LABEL_AMBUSH_FULL = "Ambush Variant" as const;
 export const VARIANT_LABEL_CONTROL_OVER_OFFERS = "Control Over the Offers" as const;
 export const VARIANT_LABEL_HIGHER_LEVEL_START = "Higher-Level Start" as const;
+export const VARIANT_LABEL_DRAFT_AT_START = "Drafting at the Start" as const;
 export const VARIANT_LABEL_MAGICAL_SEALS = "Magical Seals" as const;
 export const VARIANT_LABEL_GHOSTLY_ATTACKS = "Ghostly Attacks" as const;
 export const MAGICAL_SEALS_MILD = "mild" as const;
@@ -434,6 +435,8 @@ export interface GameConfig {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
   };
+  /** Optional "Drafting at the Start" (Deck Building) pre-game AA pick-and-pass variant. */
+  readonly draftAtStart?: boolean;
   /** Optional Volkare's Return / Blitz independent combat difficulty level. */
   readonly volkareCombatLevel?: import("./scenarios").VolkareCombatLevel;
   /** Optional Volkare's Return / Blitz independent race difficulty level. */
