@@ -1196,6 +1196,72 @@ pub(crate) fn enter_assault_combat(
     )
 }
 
+/// Enter Volkare assault combat for both immediate moves and assaults resumed after a
+/// rampaging challenge selection.
+pub(crate) fn enter_volkare_assault_combat(
+    state: &mut GameState,
+    player_idx: usize,
+    rampaging_hexes: &[HexCoord],
+    assault_origin: HexCoord,
+    target: HexCoord,
+) -> Result<(), CombatError> {
+    let troop_token_ids: Vec<EnemyTokenId> = state
+        .volkare
+        .as_ref()
+        .and_then(|v| v.army.as_ref())
+        .map(|army| army.tokens.iter().map(|t| t.token_id.clone()).collect())
+        .unwrap_or_default();
+
+    let mut provoked_entries: Vec<CombatEnemyEntry> = rampaging_hexes
+        .iter()
+        .flat_map(|&h| {
+            let walled = has_wall_between(&state.map, target, h);
+            collect_rampaging_entries_at_hex(state, h)
+                .into_iter()
+                .map(move |entry| entry.with_wall_fortified(walled))
+        })
+        .collect();
+
+    let pursuit_movers =
+        crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)?.map(|snap| {
+            extend_entries_dedup_pursuers(&mut provoked_entries, snap.attacking_entries);
+            let mover_ids = filter_unengaged_pursuer_movers(snap.mover_ids, &provoked_entries);
+            (mover_ids, snap.unflipped_count)
+        });
+
+    let is_at_fortified_site = is_volkare_hex_fortified(state, target);
+    let is_wall_fortified = has_wall_between(&state.map, assault_origin, target);
+    combat::execute_enter_volkare_combat(
+        state,
+        player_idx,
+        combat::VolkareCombatOptions {
+            troop_token_ids,
+            provoked_entries,
+            pre_rolled_die: None,
+            is_at_fortified_site,
+            is_wall_fortified,
+            assault_origin: Some(assault_origin),
+            combat_hex_coord: Some(target),
+            night_mana_rules: false,
+            units_allowed: true,
+        },
+    )?;
+
+    if let Some((mover_ids, unflipped_count)) = pursuit_movers {
+        crate::pursuit::advance_pursuit_movers(
+            state,
+            player_idx,
+            mover_ids,
+            false,
+            None,
+            true,
+            unflipped_count,
+        );
+    }
+
+    Ok(())
+}
+
 /// Whether multiple heroes may share `hex` at the end of a turn (open Portal or conquered City).
 fn allows_hero_stacking(state: &GameState, hex: &HexState) -> bool {
     hex.site.as_ref().is_some_and(|s| {
@@ -1559,62 +1625,30 @@ pub fn execute_move(
 
     if crate::volkare::is_volkare_at(state, target) {
         assault = true;
-        // Rolling Volkare's mana die via `state.rng` and revealing army tokens is irreversible.
-        revealed_information = true;
-
-        let troop_token_ids: Vec<EnemyTokenId> = state
-            .volkare
-            .as_ref()
-            .and_then(|v| v.army.as_ref())
-            .map(|army| army.tokens.iter().map(|t| t.token_id.clone()).collect())
-            .unwrap_or_default();
-
         let provoked_hexes = provocation
             .as_ref()
-            .map(|p| p.provoked_hexes.as_slice())
-            .unwrap_or(&[]);
-        let mut provoked_entries: Vec<CombatEnemyEntry> = provoked_hexes
-            .iter()
-            .flat_map(|&h| collect_rampaging_entries_at_hex(state, h))
-            .collect();
+            .map(|p| p.provoked_hexes.clone())
+            .unwrap_or_default();
+        let optional_hexes = optional_adjacent_rampaging_hexes(state, target, &provoked_hexes);
 
-        let pursuit_movers = crate::pursuit::snapshot_pursuit_turn(state, player_idx, true)
-            .map_err(MoveError::CombatFailed)?
-            .map(|snap| {
-                extend_entries_dedup_pursuers(&mut provoked_entries, snap.attacking_entries);
-                let mover_ids = filter_unengaged_pursuer_movers(snap.mover_ids, &provoked_entries);
-                (mover_ids, snap.unflipped_count)
-            });
-
-        let is_at_fortified_site = is_volkare_hex_fortified(state, target);
-        let is_wall_fortified = has_wall_between(&state.map, from, target);
-        combat::execute_enter_volkare_combat(
-            state,
-            player_idx,
-            combat::VolkareCombatOptions {
-                troop_token_ids,
-                provoked_entries,
-                pre_rolled_die: None,
-                is_at_fortified_site,
-                is_wall_fortified,
-                assault_origin: Some(from),
-                combat_hex_coord: Some(target),
-                night_mana_rules: false,
-                units_allowed: true,
-            },
-        )
-        .map_err(MoveError::CombatFailed)?;
-
-        if let Some((mover_ids, unflipped_count)) = pursuit_movers {
-            crate::pursuit::advance_pursuit_movers(
-                state,
-                player_idx,
-                mover_ids,
-                false,
-                None,
-                true,
-                unflipped_count,
-            );
+        if optional_hexes.is_empty() {
+            // Rolling Volkare's mana die via `state.rng` and revealing army tokens is irreversible.
+            revealed_information = true;
+            enter_volkare_assault_combat(state, player_idx, &provoked_hexes, from, target)
+                .map_err(MoveError::CombatFailed)?;
+        } else {
+            // Defer Volkare reveal and mana die roll until optional rampaging challenges are confirmed.
+            state.players[player_idx].pending.active =
+                Some(mk_types::pending::ActivePending::ChallengeRampagingSelection(
+                    mk_types::pending::PendingRampagingChallenge {
+                        selected_hexes: provoked_hexes,
+                        available_hexes: optional_hexes,
+                        origin: mk_types::pending::RampagingChallengeOrigin::VolkareAssault {
+                            assault_origin: from,
+                            target,
+                        },
+                    },
+                ));
         }
 
         // Entering Volkare's space immediately ends movement (0 Reputation penalty).

@@ -119,6 +119,7 @@ fn enter_rampaging_challenge_combat(
     state: &mut GameState,
     player_idx: usize,
     pending: &PendingRampagingChallenge,
+    undo_stack: &mut UndoStack,
 ) -> Result<(), ApplyError> {
     match pending.origin {
         RampagingChallengeOrigin::Voluntary | RampagingChallengeOrigin::Provocation => {
@@ -222,6 +223,24 @@ fn enter_rampaging_challenge_combat(
             }
             Ok(())
         }
+        RampagingChallengeOrigin::VolkareAssault {
+            assault_origin,
+            target,
+        } => {
+            movement::enter_volkare_assault_combat(
+                state,
+                player_idx,
+                &pending.selected_hexes,
+                assault_origin,
+                target,
+            )
+            .map_err(|e| {
+                ApplyError::InternalError(format!("enter_volkare_assault_combat failed: {:?}", e))
+            })?;
+            // Rolling Volkare's mana die and revealing army tokens is irreversible.
+            undo_stack.set_checkpoint();
+            Ok(())
+        }
     }
 }
 
@@ -323,6 +342,7 @@ pub(super) fn apply_add_rampaging_hex(
     state: &mut GameState,
     player_idx: usize,
     hex: mk_types::hex::HexCoord,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let mut pending = match state.players[player_idx].pending.active.take() {
         Some(ActivePending::ChallengeRampagingSelection(p)) => p,
@@ -346,7 +366,7 @@ pub(super) fn apply_add_rampaging_hex(
     pending.selected_hexes.push(hex);
 
     if pending.available_hexes.is_empty() {
-        enter_rampaging_challenge_combat(state, player_idx, &pending)?;
+        enter_rampaging_challenge_combat(state, player_idx, &pending, undo_stack)?;
     } else {
         state.players[player_idx].pending.active =
             Some(ActivePending::ChallengeRampagingSelection(pending));
@@ -362,6 +382,7 @@ pub(super) fn apply_add_rampaging_hex(
 pub(super) fn apply_confirm_rampaging_challenge(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let pending = match state.players[player_idx].pending.active.take() {
         Some(ActivePending::ChallengeRampagingSelection(p)) => p,
@@ -374,7 +395,7 @@ pub(super) fn apply_confirm_rampaging_challenge(
         }
     };
 
-    enter_rampaging_challenge_combat(state, player_idx, &pending)?;
+    enter_rampaging_challenge_combat(state, player_idx, &pending, undo_stack)?;
 
     Ok(ApplyResult {
         needs_reenumeration: true,
