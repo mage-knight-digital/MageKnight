@@ -389,6 +389,7 @@ fn compute_wall_fortified_enemy_ids<'a>(
 fn install_combat_state(state: &mut GameState, player_idx: usize, combat: CombatState) {
     state.players[player_idx].healing_points = 0;
     state.completed_combat = None;
+    state.combat_garrison_fame_gained = 0;
     state.combat = Some(Box::new(combat));
 }
 
@@ -783,6 +784,7 @@ pub(crate) fn settle_defeated_enemies(
     }
 
     let mut base_fame = 0u32;
+    let mut garrison_base_fame = 0u32;
     let mut rep_delta = 0i32;
     let mut non_summoned_count = 0u32;
     let mut defeated_summoned_flags = Vec::with_capacity(enemy_indices.len());
@@ -804,12 +806,16 @@ pub(crate) fn settle_defeated_enemies(
                 defeated_token_ids.push(token_id.clone());
             }
             if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
-                base_fame += combat_enemy_defeat_fame(
+                let enemy_fame = combat_enemy_defeat_fame(
                     enemy,
                     def,
                     scenario_config,
                     combat.fame_multiplier,
                 );
+                base_fame += enemy_fame;
+                if enemy.is_required_for_conquest && !enemy.is_volkare() {
+                    garrison_base_fame += enemy_fame;
+                }
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
                 if let Some(faction) = def.faction.filter(|_| !enemy.is_faction_leader()) {
@@ -867,6 +873,11 @@ pub(crate) fn settle_defeated_enemies(
     );
     if actual_fame_gained > 0 {
         combat.fame_gained += actual_fame_gained;
+        // Allocate post-cap Fame to non-garrison/provoked enemies first so Keep
+        // half-fame reduction never steals Fame earned from provoked rampagers.
+        let non_garrison_fame = total_fame_gained.saturating_sub(garrison_base_fame);
+        let garrison_actual = actual_fame_gained.saturating_sub(non_garrison_fame);
+        state.combat_garrison_fame_gained += garrison_actual;
     }
     if non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;

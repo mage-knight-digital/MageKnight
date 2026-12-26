@@ -9124,5 +9124,48 @@ mod tests {
             })
             .expect("online 2p room should accept magical_seals");
         assert_eq!(created.lobby.variants, Some(seals));
+
+        // Co-op 2p scenario rejects magical_seals in both Hotseat and Online CreateRoom.
+        let coop_hotseat_err = create_session_from_new_game(NewGameParams {
+            seed: Some(29),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: "player_0".to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: "player_1".to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            variants: Some(seals),
+            ..NewGameParams::default()
+        });
+        assert!(matches!(coop_hotseat_err, Err(LobbyError::InvalidScenario(_))));
+        assert!(matches!(
+            registry.create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P.to_string()),
+                variants: Some(seals),
+                ..Default::default()
+            }),
+            Err(LobbyError::InvalidScenario(_))
+        ));
+
+        // Starting at a Higher Level cannot be combined with magical_seals.
+        assert!(matches!(
+            registry.create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                starting_level: Some(3),
+                variants: Some(seals),
+                ..Default::default()
+            }),
+            Err(LobbyError::InvalidScenario(_))
+        ));
     }
 }

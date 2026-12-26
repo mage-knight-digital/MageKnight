@@ -2071,6 +2071,11 @@ pub struct GameState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub magical_seals: Vec<MagicalSeal>,
 
+    /// Actual post-cap Fame awarded from defeating required garrison enemies in the
+    /// active combat (used by `OtherPlayerFortifiedSite` Keep half-fame settlement).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub combat_garrison_fame_gained: u32,
+
     /// Transient buffer for events emitted during effect queue resolution (e.g. auto-resolved choices).
     /// Drained by the action pipeline after each action. Not persisted or serialized.
     #[serde(skip)]

@@ -2,7 +2,7 @@
 
 use mk_data::levels::LEVEL_THRESHOLDS;
 use mk_types::enums::{
-    CombatPhase, MagicalSealsVariant, ManaColor, RoundPhase, ALL_MANA_COLORS,
+    CombatPhase, GamePhase, MagicalSealsVariant, ManaColor, RoundPhase, ALL_MANA_COLORS,
 };
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
@@ -121,7 +121,16 @@ pub fn award_fame(state: &mut GameState, player_idx: usize, amount: u32) -> u32 
 }
 
 fn can_attempt_seal_removal(state: &GameState, player_idx: usize) -> bool {
-    if state.round_phase != RoundPhase::PlayerTurns || state.pvp_combat.is_some() {
+    if state.phase != GamePhase::Round
+        || state.game_ended
+        || state.round_phase != RoundPhase::PlayerTurns
+        || state.pvp_combat.is_some()
+        || state.pending_cooperative_assault.is_some()
+        || state.pending_volkare_coop.is_some()
+        || crate::legal_actions::immediate_blocking_pending_player_idx(state).is_some()
+        || !crate::legal_actions::is_active_player(state, player_idx)
+        || crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx)
+    {
         return false;
     }
     if state
@@ -134,11 +143,22 @@ fn can_attempt_seal_removal(state: &GameState, player_idx: usize) -> bool {
     let Some(player) = state.players.get(player_idx) else {
         return false;
     };
-    !player.flags.contains(PlayerFlags::IS_RESTING)
-        && !player
+    if player.flags.contains(PlayerFlags::IS_RESTING)
+        || player
             .flags
             .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
-        && !player.pending.has_active()
+        || player.pending.has_active()
+    {
+        return false;
+    }
+    if state.combat.is_none()
+        && (crate::legal_actions::utils::must_forfeit_or_announce(state, player)
+            || crate::legal_actions::utils::all_wounds_blocks_turn(state, player)
+            || player.maze_entry.is_some())
+    {
+        return false;
+    }
+    true
 }
 
 /// Enumerate legal `RemoveMagicalSeal` actions for the lowest remaining seal.

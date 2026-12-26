@@ -202,7 +202,7 @@ fn create_player(
         pending: mk_types::pending::PendingQueue::new(),
     };
     apply_scenario_skill_removals(&mut player, config);
-    if starting_level > 1 {
+    if starting_level > 1 && level > 1 {
         for color in hero_higher_level_crystals(hero) {
             crate::mana::gain_crystal(&mut player, color);
         }
@@ -582,6 +582,7 @@ fn build_solo_game(
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
         magical_seals,
+        combat_garrison_fame_gained: 0,
 
         event_buffer: Vec::new(),
 
@@ -933,6 +934,7 @@ fn build_multiplayer_game(
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
         magical_seals,
+        combat_garrison_fame_gained: 0,
 
         event_buffer: Vec::new(),
 

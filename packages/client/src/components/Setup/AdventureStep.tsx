@@ -619,7 +619,7 @@ export function AdventureStep({
             </div>
           )}
 
-        {playerCount >= 2 && onMagicalSealsChange && (
+        {onMagicalSealsChange && (
           <div className="setup-feature__option" role="group" aria-label={VARIANT_LABEL_MAGICAL_SEALS}>
             <span className="setup-feature__option-label">{VARIANT_LABEL_MAGICAL_SEALS}</span>
             {(

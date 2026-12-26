@@ -291,15 +291,30 @@ impl EventContext {
 
         // Detect enemy defeats
         if let Some(combat) = &state.combat {
+            let mut remaining_fame = crate::fame::fame_cap(state)
+                .filter(|&cap| post_fame == cap)
+                .map(|_| post_fame.saturating_sub(self.pre_fame));
             for enemy in &combat.enemies {
                 if enemy.is_defeated && !self.pre_defeated.contains(&enemy.instance_id) {
                     let fame = crate::combat_resolution::enemy_definition(enemy).map(|def| {
-                        crate::combat::combat_enemy_defeat_fame(
-                            enemy,
-                            def,
-                            &state.scenario_config,
-                            combat.fame_multiplier,
-                        )
+                        let nominal = if enemy.is_summoned() {
+                            0
+                        } else {
+                            crate::combat::combat_enemy_defeat_fame(
+                                enemy,
+                                def,
+                                &state.scenario_config,
+                                combat.fame_multiplier,
+                            )
+                        };
+                        match remaining_fame.as_mut() {
+                            Some(rem) => {
+                                let capped = nominal.min(*rem);
+                                *rem -= capped;
+                                capped
+                            }
+                            None => nominal,
+                        }
                     });
                     delta_events.push(GameEvent::EnemyDefeated {
                         player_id: self.player_id.clone(),

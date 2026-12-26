@@ -300,6 +300,13 @@ fn excess_fame_above_seal_is_discarded_and_never_restored_on_unlock() {
         e,
         GameEvent::FameGained { amount: 1, .. }
     )));
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::EnemyDefeated {
+            fame_gained: Some(1),
+            ..
+        }
+    )));
 
     // Breaking the Row-3 seal in the same turn must not refund discarded excess Fame.
     let break_res = apply_action(
@@ -504,6 +511,27 @@ fn basic_seal_payment_lowest_only_free_action_source_die_and_undo() {
     assert!(!state.players[0]
         .flags
         .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+
+    // When the shared Source die budget is already spent, the Source cannot pay for a seal.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::USED_MANA_FROM_SOURCE);
+    assert!(!enumerate_legal_actions(&state, 0)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RemoveMagicalSeal { .. })));
+    assert!(matches!(
+        apply_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RemoveMagicalSeal {
+                row: 3,
+                mana_color: ManaColor::Blue,
+            },
+        ),
+        Err(ApplyError::InternalError(_))
+    ));
 }
 
 #[test]
@@ -558,12 +586,85 @@ fn seal_removal_blocked_during_assign_damage_resting_and_pending_choices() {
         .iter()
         .any(|a| matches!(a, LegalAction::RemoveMagicalSeal { .. })));
 
-    // Out-of-turn player cannot act.
+    // Out-of-turn player cannot act (enumeration AND direct execution).
     state.round_phase = RoundPhase::PlayerTurns;
     assert!(!enumerate_legal_actions(&state, 1)
         .actions
         .iter()
         .any(|a| matches!(a, LegalAction::RemoveMagicalSeal { .. })));
+    let mut reject_undo = UndoStack::new();
+    let seal_action = LegalAction::RemoveMagicalSeal {
+        row: 2,
+        mana_color: ManaColor::Red,
+    };
+    assert!(apply_action(&mut state, &mut reject_undo, 1, &seal_action).is_err());
+
+    // Ended game blocks direct execution.
+    state.game_ended = true;
+    assert!(apply_action(&mut state, &mut reject_undo, 0, &seal_action).is_err());
+    state.game_ended = false;
+
+    // Maze entry blocks enumeration and direct execution.
+    state.players[0].maze_entry = Some(mk_types::state::MazeEntryState {
+        hex_coord: HexCoord::new(0, 0),
+        site_type: SiteType::Maze,
+        chosen_unit_instance_id: None,
+        baseline_move_points: 0,
+    });
+    assert!(!enumerate_legal_actions(&state, 0)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RemoveMagicalSeal { .. })));
+    assert!(apply_action(&mut state, &mut reject_undo, 0, &seal_action).is_err());
+    state.players[0].maze_entry = None;
+
+    // Forced AnnounceEndOfRound/ForfeitTurn (empty hand & deck) blocks direct execution.
+    let saved_hand = std::mem::take(&mut state.players[0].hand);
+    let saved_deck = std::mem::take(&mut state.players[0].deck);
+    assert!(!enumerate_legal_actions(&state, 0)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RemoveMagicalSeal { .. })));
+    assert!(apply_action(&mut state, &mut reject_undo, 0, &seal_action).is_err());
+    state.players[0].hand = saved_hand;
+    state.players[0].deck = saved_deck;
+
+    // All-wounds lock blocks enumeration and direct execution.
+    let saved_hand = std::mem::replace(
+        &mut state.players[0].hand,
+        vec![mk_types::ids::CardId::from(mk_data::cards::CARD_WOUND)],
+    );
+    assert!(!enumerate_legal_actions(&state, 0)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RemoveMagicalSeal { .. })));
+    assert!(apply_action(&mut state, &mut reject_undo, 0, &seal_action).is_err());
+    state.players[0].hand = saved_hand;
+
+    // Cooperative assault pre-move blocks enumeration and direct execution.
+    state.cooperative_assault = Some(mk_types::state::CooperativeAssaultState {
+        target: mk_types::state::CooperativeAssaultTarget::default(),
+        proposer_idx: 0,
+        city_coord: HexCoord::new(0, 0),
+        city_color: None,
+        participants: vec![mk_types::state::CooperativeAssaultParticipant {
+            player_id: PlayerId::from("player_0"),
+            player_idx: 0,
+            assault_origin: HexCoord::new(0, 0),
+            assigned_garrison_tokens: Vec::new(),
+            challenged_rampaging_hexes: Vec::new(),
+            defeated_garrison_tokens: Vec::new(),
+            entered: false,
+            completed: false,
+        }],
+        active_participant_idx: 0,
+    });
+    assert!(!enumerate_legal_actions(&state, 0)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::RemoveMagicalSeal { .. })));
+    assert!(apply_action(&mut state, &mut reject_undo, 0, &seal_action).is_err());
+    state.cooperative_assault = None;
 }
 
 #[test]
@@ -647,7 +748,52 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     let expected_final = 7 - expected_awarded.saturating_sub(high_half);
     assert_eq!(state.players[0].fame, expected_final);
 
-    // 3. Blitz cascading level-up bonus must stop at the sealed Row 3 cap (7).
+    // 3. Provoked rampaging enemy + Keep garrison sequentially under seal cap:
+    // Start at fame 1, cap 7. Kill rampaging enemy first (fills fame to 7, +6 non-garrison),
+    // then kill required garrison enemy (+0 actual). Keep half-fame MUST NOT steal from
+    // the rampaging enemy's Fame -> final fame must stay 7.
+    let rampager_id = mk_data::enemies::ENEMY_PROWLERS;
+    let rampager_fame = mk_data::enemies::get_enemy(rampager_id).unwrap().fame;
+    let garrison_id = mk_data::enemies::ENEMY_IRONCLADS;
+    state.players[0].fame = 7u32.saturating_sub(rampager_fame);
+    state.combat_garrison_fame_gained = 0;
+    state.combat = Some(make_combat_state(
+        CombatPhase::Attack,
+        make_basic_enemy("r0", rampager_id, false),
+        CombatContext::OtherPlayerFortifiedSite,
+        false,
+        keep_coord,
+        Some(("r0", CombatType::Melee)),
+    ));
+    state
+        .combat
+        .as_mut()
+        .unwrap()
+        .enemies
+        .push(make_basic_enemy("g_seq", garrison_id, true));
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 7);
+    assert_eq!(state.combat_garrison_fame_gained, 0);
+
+    // Now kill the required garrison enemy at cap (0 actual Fame gained).
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    state.combat.as_mut().unwrap().declared_attack_targets =
+        Some(vec![CombatInstanceId::from("g_seq")]);
+    state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+    apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 7);
+    assert_eq!(state.combat_garrison_fame_gained, 0);
+    apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(
+        state.players[0].fame, 7,
+        "Keep half-fame reduction must not steal Fame earned from a provoked rampaging enemy"
+    );
+
+    // 4. Blitz cascading level-up bonus must stop at the sealed Row 3 cap (7).
     let mut blitz_cfg = blitz_conquest_2p();
     blitz_cfg.fame_per_level_crossed = 4;
     blitz_cfg.variants = CompetitiveVariantsConfig {

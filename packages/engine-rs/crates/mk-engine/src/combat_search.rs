@@ -2239,6 +2239,7 @@ fn build_combat_transposition_key(
         pending_source_opening_returns,
         night_incantation_players: _,
         magical_seals,
+        combat_garrison_fame_gained: _,
     } = state;
 
     let player = &players[0];
