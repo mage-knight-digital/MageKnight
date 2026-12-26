@@ -4,8 +4,9 @@ use mk_types::enums::*;
 use mk_types::hex::HexCoord;
 use mk_types::scoring::*;
 use mk_types::state::{
-    PredefinedSlotSpec, ScenarioConfig, VolkareDifficultyConfig, VolkareReturnConfig,
-    DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL, MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+    PredefinedSlotSpec, ScenarioConfig, VolkareDifficultyConfig, VolkareQuestConfig,
+    VolkareReturnConfig, DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+    MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL, VOLKARE_QUEST_CAMP_COORD, VOLKARE_QUEST_DIRECTIONS,
     VOLKARE_RETURN_DIRECTIONS,
 };
 use std::collections::BTreeMap;
@@ -88,6 +89,10 @@ define_scenarios!(
     SCENARIO_VOLKARES_RETURN_BLITZ_2P => ("volkares_return_blitz_2p", volkares_return_blitz_2p),
     SCENARIO_VOLKARES_RETURN_BLITZ_3P => ("volkares_return_blitz_3p", volkares_return_blitz_3p),
     SCENARIO_VOLKARES_RETURN_BLITZ_4P => ("volkares_return_blitz_4p", volkares_return_blitz_4p),
+    SCENARIO_VOLKARES_QUEST_1P => ("volkares_quest_1p", volkares_quest_1p),
+    SCENARIO_VOLKARES_QUEST_2P => ("volkares_quest_2p", volkares_quest_2p),
+    SCENARIO_VOLKARES_QUEST_3P => ("volkares_quest_3p", volkares_quest_3p),
+    SCENARIO_VOLKARES_QUEST_4P => ("volkares_quest_4p", volkares_quest_4p),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -240,6 +245,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -335,6 +341,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -422,6 +429,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -509,6 +517,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -612,6 +621,7 @@ fn build_one_to_return(
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::PortalReturn,
@@ -749,6 +759,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -836,6 +847,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -923,6 +935,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1070,6 +1083,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1157,6 +1171,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1245,6 +1260,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1571,6 +1587,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1678,6 +1695,7 @@ fn mine_liberation_base(
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::TilesRevealedAndMinesLiberated,
@@ -1818,6 +1836,7 @@ fn full_cooperation_base(
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::VoteOne,
         dummy_tactic_order: DummyTacticOrder::BeforeHumans,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1965,6 +1984,7 @@ fn conquer_and_hold_base(
         scale_owned_site_garrison_by_round: true,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::RoundLimit,
@@ -2110,6 +2130,7 @@ fn druid_nights_base(
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::DruidNights,
@@ -2272,6 +2293,7 @@ fn dungeon_lords_base(
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::AllDungeonsConqueredAndMapRevealed,
@@ -2510,6 +2532,7 @@ fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
             allow_city_plunder_and_fend_off: true,
             is_blitz,
         }),
+        volkare_quest: None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::VolkareDefeated,
@@ -2574,6 +2597,283 @@ pub fn volkares_return_blitz_3p() -> ScenarioConfig {
 /// Volkare's Return (Blitz) — 4-player cooperative scenario (Lost Legion).
 pub fn volkares_return_blitz_4p() -> ScenarioConfig {
     volkares_return_base(4, true)
+}
+
+/// Resolved difficulty parameters for Volkare's Quest (#508).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VolkareQuestDifficultyParams {
+    pub city_level: u32,
+    pub volkare_level: u32,
+    pub volkare_deck_wounds: u32,
+    pub fearful_unit_count: u32,
+    pub scoring: VolkareModuleConfig,
+}
+
+/// Canonical 3×3 × 1p..4p difficulty table for Volkare's Quest (#508).
+///
+/// Verified against official Lost Legion Rulebook pp. 15–16 and Scenario Card 335/377.
+/// Clamps `player_count` to `1..=4` so lookup indices stay in bounds.
+pub fn volkare_quest_difficulty_params(
+    player_count: usize,
+    difficulty: VolkareDifficultyConfig,
+) -> VolkareQuestDifficultyParams {
+    let idx = player_count.clamp(1, 4) - 1;
+    let (city_level, volkare_level, base_bonus) = match difficulty.combat_level {
+        VolkareCombatLevel::Daring => ([3, 4, 4, 5][idx], [8, 14, 20, 26][idx], 30),
+        VolkareCombatLevel::Heroic => ([4, 4, 5, 5][idx], [10, 18, 26, 34][idx], 40),
+        VolkareCombatLevel::Legendary => ([4, 5, 5, 6][idx], [14, 26, 38, 50][idx], 50),
+    };
+    let (volkare_deck_wounds, fearful_unit_count, race_multiplier) = match difficulty.race_level {
+        VolkareRaceLevel::Fair => (20, [1, 2, 3, 4][idx], 1.0),
+        VolkareRaceLevel::Tight => (16, [2, 3, 4, 5][idx], 1.5),
+        VolkareRaceLevel::Thrilling => (12, [3, 4, 5, 6][idx], 2.0),
+    };
+    VolkareQuestDifficultyParams {
+        city_level,
+        volkare_level,
+        volkare_deck_wounds,
+        fearful_unit_count,
+        scoring: VolkareModuleConfig {
+            base_bonus,
+            points_per_card: 2,
+            race_multiplier,
+        },
+    }
+}
+
+/// Apply a `VolkareDifficultyConfig` to a Volkare's Quest `ScenarioConfig`,
+/// updating `default_city_level`, `volkare_quest`, and the `ScoringModuleConfig::Volkare` module.
+pub fn apply_volkare_quest_difficulty(
+    config: &mut ScenarioConfig,
+    player_count: usize,
+    difficulty: VolkareDifficultyConfig,
+) {
+    let params = volkare_quest_difficulty_params(player_count, difficulty);
+    config.default_city_level = params.city_level;
+    config.volkare_quest = Some(VolkareQuestConfig {
+        difficulty,
+        volkare_level: params.volkare_level,
+        volkare_deck_wounds: params.volkare_deck_wounds,
+        fearful_unit_count: params.fearful_unit_count,
+        directions: VOLKARE_QUEST_DIRECTIONS,
+        retreat_wounds_by_round: [2, 3, 4],
+    });
+    if let Some(ref mut scoring) = config.scoring_config {
+        if let Some(module) = scoring
+            .modules
+            .iter_mut()
+            .find_map(|m| match m {
+                ScoringModuleConfig::Volkare(v) => Some(v),
+                _ => None,
+            })
+        {
+            *module = params.scoring;
+        } else {
+            scoring.modules.push(ScoringModuleConfig::Volkare(params.scoring));
+        }
+    }
+}
+
+/// Predefined Chiral-A tile layout for Volkare's Quest (`player_count` clamped to `1..=4`).
+///
+/// Excludes `StartingB` at `(0, 0)` (placed by `place_starting_tile`). Includes
+/// `CoreVolkare` at `VOLKARE_QUEST_CAMP_COORD` `(15, -10)` and the 3 revealed
+/// Countryside tiles adjacent to the Portal.
+pub fn volkare_quest_layout(player_count: usize) -> Vec<PredefinedSlotSpec> {
+    let slot = |q: i32, r: i32, tier: PredefinedTileTier, revealed_at_setup: bool| {
+        PredefinedSlotSpec {
+            coord: HexCoord::new(q, r),
+            tier,
+            revealed_at_setup,
+        }
+    };
+    let mut layout = vec![
+        // 3 revealed Countryside tiles adjacent to StartingB (0, 0)
+        slot(1, -3, PredefinedTileTier::Countryside, true),
+        slot(3, -2, PredefinedTileTier::Countryside, true),
+        slot(2, 1, PredefinedTileTier::Countryside, true),
+        // Revealed Volkare's Camp at (row=10, col=0)
+        slot(
+            VOLKARE_QUEST_CAMP_COORD.q,
+            VOLKARE_QUEST_CAMP_COORD.r,
+            PredefinedTileTier::Core,
+            true,
+        ),
+        // Common face-down Countryside slots (cols -1..=1)
+        slot(4, -5, PredefinedTileTier::Countryside, false),
+        slot(7, -7, PredefinedTileTier::Countryside, false),
+        slot(6, -4, PredefinedTileTier::Countryside, false),
+        slot(5, -1, PredefinedTileTier::Countryside, false),
+        slot(8, -3, PredefinedTileTier::Countryside, false),
+        // Common face-down CoreAny slots (cols -1..=1)
+        slot(13, -11, PredefinedTileTier::Core, false),
+        slot(12, -8, PredefinedTileTier::Core, false),
+        slot(10, -9, PredefinedTileTier::Core, false),
+        slot(14, -7, PredefinedTileTier::Core, false),
+        slot(11, -5, PredefinedTileTier::Core, false),
+    ];
+    // (row=6, col=0) = (9, -6): CoreAny in 1p, Countryside in 2p-4p.
+    let row6_col0_tier = if player_count <= 1 {
+        PredefinedTileTier::Core
+    } else {
+        PredefinedTileTier::Countryside
+    };
+    layout.push(slot(9, -6, row6_col0_tier, false));
+
+    if player_count >= 3 {
+        // col = +2 extension
+        layout.push(slot(4, 2, PredefinedTileTier::Countryside, false));
+        layout.push(slot(7, 0, PredefinedTileTier::Countryside, false));
+        layout.push(slot(13, -4, PredefinedTileTier::Core, false));
+        // (row=6, col=2) = (10, -2): CoreAny in 3p, Countryside in 4p.
+        let row6_col2_tier = if player_count == 3 {
+            PredefinedTileTier::Core
+        } else {
+            PredefinedTileTier::Countryside
+        };
+        layout.push(slot(10, -2, row6_col2_tier, false));
+    }
+    layout
+}
+
+fn volkares_quest_base(player_count: usize) -> ScenarioConfig {
+    let idx = player_count - 1;
+    let countryside_tile_count = [8, 9, 11, 12][idx];
+    let core_tile_count = [4, 3, 4, 3][idx];
+    let city_tile_count = [2, 2, 3, 3][idx];
+    let tactic_removal_mode = if player_count == 1 {
+        TacticRemovalMode::AllUsed
+    } else {
+        TacticRemovalMode::None
+    };
+    let difficulty = VolkareDifficultyConfig {
+        combat_level: VolkareCombatLevel::Heroic,
+        race_level: VolkareRaceLevel::Tight,
+    };
+    let params = volkare_quest_difficulty_params(player_count, difficulty);
+
+    let mut config = ScenarioConfig {
+        countryside_tile_count,
+        core_tile_count,
+        city_tile_count,
+        map_shape: MapShape::Predefined,
+        day_rounds: 3,
+        night_rounds: 3,
+        total_rounds: 6,
+        day_night_sequence: DayNightSequence::Standard,
+        min_players: player_count as u32,
+        max_players: player_count as u32,
+        starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: false,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![ExpansionId::LostLegion],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: true,
+        default_city_level: params.city_level,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 1,
+        extra_unit_offer_slots: 1,
+        city_levels: vec![],
+        remove_competitive_spells: true,
+        remove_interactive_skills: true,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: false,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        control_over_offers: false,
+        allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
+        teams_enabled: false,
+        initial_overlays: Vec::new(),
+        liberation_rules: Vec::new(),
+        initial_faction_leader_levels: BTreeMap::new(),
+        starting_tile: Some(TileId::StartingB),
+        predefined_layout: volkare_quest_layout(player_count),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
+        volkare_return: None,
+        volkare_quest: None,
+        variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        tactic_removal_mode,
+        dummy_tactic_order: DummyTacticOrder::None,
+        end_trigger: ScenarioEndTrigger::VolkareDefeated,
+        scoring_config: Some(ScenarioScoringConfig {
+            base_score_mode: BaseScoreMode::LowestFame,
+            achievements: AchievementsConfig {
+                enabled: true,
+                mode: AchievementMode::CoopBestOnly,
+                overrides: BTreeMap::new(),
+            },
+            modules: vec![
+                ScoringModuleConfig::ObjectiveCompletion(ObjectiveCompletionModuleConfig {
+                    objectives: vec![ObjectiveConfig {
+                        id: OBJECTIVE_CITIES_CONQUERED.to_string(),
+                        description: "City conquered".to_string(),
+                        points_each: 5,
+                        all_completed_bonus: None,
+                        every_player_participated_bonus: None,
+                    }],
+                }),
+                ScoringModuleConfig::Volkare(params.scoring),
+            ],
+        }),
+    };
+    apply_volkare_quest_difficulty(&mut config, player_count, difficulty);
+    config
+}
+
+/// Volkare's Quest — 1-player solo scenario (Lost Legion).
+pub fn volkares_quest_1p() -> ScenarioConfig {
+    volkares_quest_base(1)
+}
+
+/// Volkare's Quest — 2-player cooperative scenario (Lost Legion).
+pub fn volkares_quest_2p() -> ScenarioConfig {
+    volkares_quest_base(2)
+}
+
+/// Volkare's Quest — 3-player cooperative scenario (Lost Legion).
+pub fn volkares_quest_3p() -> ScenarioConfig {
+    volkares_quest_base(3)
+}
+
+/// Volkare's Quest — 4-player cooperative scenario (Lost Legion).
+pub fn volkares_quest_4p() -> ScenarioConfig {
+    volkares_quest_base(4)
 }
 
 #[cfg(test)]
@@ -2833,6 +3133,10 @@ mod tests {
             (SCENARIO_VOLKARES_RETURN_BLITZ_2P, "volkares_return_blitz_2p", volkares_return_blitz_2p),
             (SCENARIO_VOLKARES_RETURN_BLITZ_3P, "volkares_return_blitz_3p", volkares_return_blitz_3p),
             (SCENARIO_VOLKARES_RETURN_BLITZ_4P, "volkares_return_blitz_4p", volkares_return_blitz_4p),
+            (SCENARIO_VOLKARES_QUEST_1P, "volkares_quest_1p", volkares_quest_1p),
+            (SCENARIO_VOLKARES_QUEST_2P, "volkares_quest_2p", volkares_quest_2p),
+            (SCENARIO_VOLKARES_QUEST_3P, "volkares_quest_3p", volkares_quest_3p),
+            (SCENARIO_VOLKARES_QUEST_4P, "volkares_quest_4p", volkares_quest_4p),
         ];
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
@@ -3053,6 +3357,10 @@ mod tests {
                     | SCENARIO_VOLKARES_RETURN_BLITZ_2P
                     | SCENARIO_VOLKARES_RETURN_BLITZ_3P
                     | SCENARIO_VOLKARES_RETURN_BLITZ_4P
+                    | SCENARIO_VOLKARES_QUEST_1P
+                    | SCENARIO_VOLKARES_QUEST_2P
+                    | SCENARIO_VOLKARES_QUEST_3P
+                    | SCENARIO_VOLKARES_QUEST_4P
             );
             assert_eq!(
                 is_cooperative_scenario(&cfg),

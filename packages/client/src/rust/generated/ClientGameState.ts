@@ -13,6 +13,7 @@ import type { ClientPursuingEnemy } from "./ClientPursuingEnemy";
 import type { ClientPvpCombatState } from "./ClientPvpCombatState";
 import type { ClientVolkareCampState } from "./ClientVolkareCampState";
 import type { ClientVolkareCoopState } from "./ClientVolkareCoopState";
+import type { ClientVolkareQuestState } from "./ClientVolkareQuestState";
 import type { ClientVolkareState } from "./ClientVolkareState";
 import type { DayNightSequence } from "./DayNightSequence";
 import type { FinalScoreResult } from "./FinalScoreResult";
@@ -51,6 +52,10 @@ darknessFallen?: boolean,
  * True once the starting Portal has closed at the end of Day 1 (One to Return).
  */
 portalClosed?: boolean, dummyPlayer: ClientDummyPlayer | null, volkare?: ClientVolkareState, volkareCamp?: ClientVolkareCampState, 
+/**
+ * Dynamic client-visible state for Volkare's Quest (#508).
+ */
+volkareQuest?: ClientVolkareQuestState, 
 /**
  * Pending cooperative city assault proposal visible to participants and table.
  */

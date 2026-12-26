@@ -99,6 +99,10 @@ pub struct ClientGameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub volkare_camp: Option<ClientVolkareCampState>,
+    /// Dynamic client-visible state for Volkare's Quest (#508).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub volkare_quest: Option<ClientVolkareQuestState>,
     /// Pending cooperative city assault proposal visible to participants and table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -756,6 +760,19 @@ pub struct ClientVolkareState {
     pub deed_discard: Vec<CardId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub indecisive_unit_marks: Vec<Option<ManaColor>>,
+    #[serde(default)]
+    pub slowdown_kills: u32,
+}
+
+/// Client-visible Volkare's Quest state (#508).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientVolkareQuestState {
+    pub portal_coord: HexCoord,
+    pub portal_closed: bool,
+    pub fearful_unit_slots: Vec<ManaColor>,
+    pub volkare_won: bool,
 }
 
 /// Client-visible participant status in a Volkare cooperative combat (#491).

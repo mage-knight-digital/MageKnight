@@ -106,7 +106,9 @@ pub(crate) fn remove_unit_offer_at(state: &mut GameState, idx: usize) -> UnitId 
 pub(crate) fn push_unit_offer(state: &mut GameState, unit_id: UnitId) {
     state.offers.units.push(unit_id);
     if let Some(ref mut volkare) = state.volkare {
-        if state.scenario_config.volkare_return.is_some() {
+        if state.scenario_config.volkare_return.is_some()
+            || state.scenario_config.volkare_quest.is_some()
+        {
             while volkare.indecisive_unit_marks.len() + 1 < state.offers.units.len() {
                 volkare.indecisive_unit_marks.push(None);
             }
@@ -115,12 +117,16 @@ pub(crate) fn push_unit_offer(state: &mut GameState, unit_id: UnitId) {
     }
 }
 
-/// Assign Indecisive Unit mana crystal marks to the first `indecisive_unit_count` slots.
+/// Assign Indecisive / Fearful Unit mana crystal marks to the first `N` offer slots.
 pub(crate) fn refresh_indecisive_unit_marks(state: &mut GameState) {
-    let Some(ref vr) = state.scenario_config.volkare_return else {
+    let raw_count = if let Some(ref vr) = state.scenario_config.volkare_return {
+        vr.indecisive_unit_count as usize
+    } else if let Some(ref vq) = state.scenario_config.volkare_quest {
+        vq.fearful_unit_count as usize
+    } else {
         return;
     };
-    let count = (vr.indecisive_unit_count as usize).min(INDECISIVE_UNIT_COLORS.len());
+    let count = raw_count.min(INDECISIVE_UNIT_COLORS.len());
     let offer_len = state.offers.units.len();
     if let Some(ref mut volkare) = state.volkare {
         volkare.indecisive_unit_marks = (0..offer_len)
@@ -158,6 +164,7 @@ pub fn spawn_volkare(
         deed_discard: Vec::new(),
         indecisive_unit_marks: Vec::new(),
         extra_hero_skills: Vec::new(),
+        slowdown_kills: 0,
         pending_turn: None,
     });
     if movement_mode == VolkareMovementMode::Moving {
@@ -1163,11 +1170,245 @@ fn advance_volkare_steps(state: &mut GameState) -> VolkareTurnOutcome {
     }
 }
 
+/// Check if `coord` lies on any tile (revealed or unrevealed) of a predefined map.
+fn is_on_predefined_map(state: &GameState, coord: HexCoord) -> bool {
+    state
+        .map
+        .tile_slots
+        .values()
+        .any(|slot| slot.coord.distance(coord) <= 1)
+}
+
+/// Record the outcome of a completed Volkare combat (solo assault, solo defense,
+/// or finalized cooperative assault/defense).
+///
+/// - On army defeat: triggers `ScenarioEndTrigger::VolkareDefeated`, clears flipped-token
+///   skip flags on surviving Full-Turn defenders in Volkare's Quest so they still take
+///   their post-victory final turn, and sets `final_turns_remaining` (`surviving` for
+///   defense, `surviving + 1` for player-initiated assault).
+/// - Otherwise (Volkare's Quest): accumulates `slowdown_kills` across player attacks;
+///   reaching `2 * initial_player_count` flips Volkare's Round Order token and resets
+///   `slowdown_kills` to `0` (no surplus carryover).
+pub(crate) fn record_volkare_combat_result(
+    state: &mut GameState,
+    troops_defeated_count: usize,
+    volkare_army_defeated: bool,
+    is_defense: bool,
+    full_turn_defender_idxs: &[usize],
+) {
+    if volkare_army_defeated {
+        if !state.scenario_end_triggered
+            && state.scenario_config.end_trigger
+                == mk_types::enums::ScenarioEndTrigger::VolkareDefeated
+        {
+            state.scenario_end_triggered = true;
+            if is_defense && state.scenario_config.volkare_quest.is_some() {
+                for &idx in full_turn_defender_idxs {
+                    if let Some(player) = state.players.get_mut(idx) {
+                        if !player.flags.contains(PlayerFlags::ELIMINATED) {
+                            player.flags.remove(
+                                PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED
+                                    | PlayerFlags::TOOK_TURN_IN_ADVANCE,
+                            );
+                        }
+                    }
+                }
+            }
+            let surviving = state
+                .players
+                .iter()
+                .filter(|p| !p.flags.contains(PlayerFlags::ELIMINATED))
+                .count() as u32;
+            state.final_turns_remaining = Some(if is_defense { surviving } else { surviving + 1 });
+        }
+        return;
+    }
+
+    if state.scenario_config.volkare_quest.is_none() || troops_defeated_count == 0 {
+        return;
+    }
+    let threshold = 2 * state.players.len() as u32;
+    if let Some(ref mut volkare) = state.volkare {
+        volkare.slowdown_kills = volkare
+            .slowdown_kills
+            .saturating_add(troops_defeated_count as u32);
+        if volkare.slowdown_kills >= threshold {
+            volkare.round_order_token_flipped = true;
+            volkare.slowdown_kills = 0;
+        }
+    }
+}
+
+/// Execute one Volkare movement step in Volkare's Quest (#508).
+///
+/// Never reveals unrevealed tiles. Stepping while already on the Portal wins for Volkare;
+/// reaching distance `<= 3` closes the Portal and eliminates any Hero standing on it.
+fn execute_volkare_quest_move_step(state: &mut GameState, card_color: BasicManaColor) {
+    let (Some(vq_cfg), Some(portal_coord)) = (
+        state.scenario_config.volkare_quest.clone(),
+        state.volkare_quest.as_ref().map(|vq| vq.portal_coord),
+    ) else {
+        return;
+    };
+    let Some(pos) = state.volkare.as_ref().and_then(|v| v.position) else {
+        return;
+    };
+    if pos == portal_coord {
+        if let Some(ref mut vq) = state.volkare_quest {
+            vq.volkare_won = true;
+        }
+        crate::end_turn::finalize_volkare_loss(state);
+        return;
+    }
+
+    let next_coord = if pos.distance(portal_coord) == 1 {
+        portal_coord
+    } else {
+        let dir = direction_for_color(vq_cfg.directions, card_color);
+        let preferred = pos.neighbor(dir);
+        if is_on_predefined_map(state, preferred) {
+            preferred
+        } else {
+            let cur_dist = pos.distance(portal_coord);
+            HexDirection::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(dir_idx, d)| (dir_idx, pos.neighbor(d)))
+                .filter(|(_, n)| is_on_predefined_map(state, *n) && n.distance(portal_coord) < cur_dist)
+                .min_by_key(|(dir_idx, n)| (n.distance(portal_coord), *dir_idx))
+                .or_else(|| {
+                    HexDirection::ALL
+                        .into_iter()
+                        .enumerate()
+                        .map(|(dir_idx, d)| (dir_idx, pos.neighbor(d)))
+                        .filter(|(_, n)| is_on_predefined_map(state, *n))
+                        .min_by_key(|(dir_idx, n)| (n.distance(portal_coord), *dir_idx))
+                })
+                .map(|(_, n)| n)
+                .unwrap_or(preferred)
+        }
+    };
+
+    let _ = execute_volkare_move(state, next_coord);
+
+    if !state.portal_closed && next_coord.distance(portal_coord) <= 3 {
+        crate::end_turn::close_portal_and_eliminate_occupants(state);
+        if state
+            .players
+            .iter()
+            .all(|p| p.flags.contains(PlayerFlags::ELIMINATED))
+        {
+            crate::end_turn::finalize_volkare_loss(state);
+        }
+    }
+}
+
+/// Dispatch Volkare's flipped Deed card under Volkare's Quest (#508) rules.
+fn execute_volkare_quest_turn(
+    state: &mut GameState,
+    directive: VolkareTurnDirective,
+) -> VolkareTurnOutcome {
+    let Some(vq_cfg) = state.scenario_config.volkare_quest.clone() else {
+        return VolkareTurnOutcome::Completed;
+    };
+    let flee_wounds = match state.round {
+        1..=2 => vq_cfg.retreat_wounds_by_round[0],
+        3..=4 => vq_cfg.retreat_wounds_by_round[1],
+        _ => vq_cfg.retreat_wounds_by_round[2],
+    };
+
+    match directive {
+        VolkareTurnDirective::Wound { rolled_mana, .. } => {
+            // Fearful Units: permanently remove matching marked unit slot without army growth.
+            let remove_idx = state.volkare.as_ref().and_then(|v| {
+                v.indecisive_unit_marks
+                    .iter()
+                    .position(|mark| *mark == Some(rolled_mana))
+            });
+            if let Some(idx) = remove_idx {
+                if idx < state.offers.units.len() {
+                    let _ = remove_unit_offer_at(state, idx);
+                }
+            }
+            VolkareTurnOutcome::Completed
+        }
+        VolkareTurnDirective::Action {
+            color: BasicManaColor::Red,
+            ..
+        }
+        | VolkareTurnDirective::Spell {
+            color: BasicManaColor::Red,
+            ..
+        } => {
+            let max_range = if matches!(directive, VolkareTurnDirective::Spell { .. }) {
+                2
+            } else {
+                1
+            };
+            let Some(pos) = state.volkare.as_ref().and_then(|v| v.position) else {
+                return VolkareTurnOutcome::Completed;
+            };
+            let Some(target_idx) = select_red_target(state, pos, max_range) else {
+                return VolkareTurnOutcome::Completed;
+            };
+            let Some(target_coord) = state.players[target_idx].position else {
+                return VolkareTurnOutcome::Completed;
+            };
+            let defenders = active_heroes_at_coord(state, target_coord);
+            if defenders.len() > 1 {
+                let opts = crate::volkare_coop::VolkareCoopDefenseOptions {
+                    defender_player_idxs: defenders,
+                    combat_hex_coord: target_coord,
+                };
+                if crate::volkare_coop::initiate_volkare_cooperative_defense(state, opts).is_ok() {
+                    return VolkareTurnOutcome::PausedForInteraction;
+                }
+            } else {
+                let flee_consequence = VolkareFleeConsequence::Penalty {
+                    wounds_to_hand: flee_wounds,
+                    reputation_delta: 0,
+                    fame_delta: 0,
+                };
+                if let Ok(opts) =
+                    VolkareAttackOptions::standard(state, target_idx, flee_consequence)
+                {
+                    if initiate_volkare_attack(state, opts).is_ok() {
+                        return VolkareTurnOutcome::PausedForInteraction;
+                    }
+                }
+            }
+            VolkareTurnOutcome::Completed
+        }
+        VolkareTurnDirective::Action { color, .. } => {
+            execute_volkare_quest_move_step(state, color);
+            VolkareTurnOutcome::Completed
+        }
+        VolkareTurnDirective::Spell { color, .. } => {
+            for _ in 0..2 {
+                if state.game_ended || state.volkare_quest.as_ref().is_some_and(|v| v.volkare_won) {
+                    break;
+                }
+                execute_volkare_quest_move_step(state, color);
+            }
+            VolkareTurnOutcome::Completed
+        }
+        VolkareTurnDirective::Frenzy => {
+            for _ in 0..2 {
+                if state.game_ended || state.volkare_quest.as_ref().is_some_and(|v| v.volkare_won) {
+                    break;
+                }
+                execute_volkare_quest_move_step(state, BasicManaColor::Blue);
+            }
+            VolkareTurnOutcome::Completed
+        }
+    }
+}
+
 /// Execute Volkare's turn in `turn_order`.
 ///
 /// Returns immediately when absent, static, or defeated. When slowed (`round_order_token_flipped`),
 /// restores the token face up and ends without flipping a Deed card; otherwise runs the Deed Deck
-/// prelude and (for Volkare's Return / Blitz) dispatches Phase 1/2/3/Frenzy movement and combat AI.
+/// prelude and dispatches Volkare's Return / Blitz or Volkare's Quest AI.
 pub fn execute_volkare_turn(state: &mut GameState) -> VolkareTurnOutcome {
     if state.pending_volkare_attack.is_some() || state.pending_volkare_coop.is_some() {
         return VolkareTurnOutcome::PausedForInteraction;
@@ -1180,11 +1421,17 @@ pub fn execute_volkare_turn(state: &mut GameState) -> VolkareTurnOutcome {
     }
     if volkare.round_order_token_flipped {
         volkare.round_order_token_flipped = false;
+        volkare.slowdown_kills = 0;
         return VolkareTurnOutcome::Completed;
     }
+    // Unspent kills from previous player attacks expire when Volkare begins an unflipped turn.
+    volkare.slowdown_kills = 0;
     let Some(directive) = resolve_volkare_card_prelude(state) else {
         return VolkareTurnOutcome::Completed;
     };
+    if state.scenario_config.volkare_quest.is_some() {
+        return execute_volkare_quest_turn(state, directive);
+    }
     if state.scenario_config.volkare_return.is_none() {
         return VolkareTurnOutcome::Completed;
     }

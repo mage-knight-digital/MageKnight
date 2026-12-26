@@ -21,7 +21,7 @@ import {
   ALL_EXPANSIONS,
   VOLKARE_COMBAT_LEVELS,
   VOLKARE_RACE_LEVELS,
-  isVolkareReturnScenario,
+  isVolkareScenario,
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
@@ -518,7 +518,7 @@ export function AdventureStep({
           </div>
         )}
 
-        {isVolkareReturnScenario(selectedScenarioKey) &&
+        {isVolkareScenario(selectedScenarioKey) &&
           volkareCombatLevel &&
           volkareRaceLevel &&
           onVolkareCombatLevelChange &&

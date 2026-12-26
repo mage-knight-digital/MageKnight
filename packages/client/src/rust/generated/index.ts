@@ -51,6 +51,7 @@ export type { ClientVolkareArmy } from "./ClientVolkareArmy";
 export type { ClientVolkareCampState } from "./ClientVolkareCampState";
 export type { ClientVolkareCoopParticipant } from "./ClientVolkareCoopParticipant";
 export type { ClientVolkareCoopState } from "./ClientVolkareCoopState";
+export type { ClientVolkareQuestState } from "./ClientVolkareQuestState";
 export type { ClientVolkareState } from "./ClientVolkareState";
 export type { CombatInstanceId } from "./CombatInstanceId";
 export type { CombatPhase } from "./CombatPhase";

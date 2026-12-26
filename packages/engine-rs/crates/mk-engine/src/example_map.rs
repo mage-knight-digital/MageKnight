@@ -92,7 +92,7 @@ mod tests {
                 + config.countryside_tile_count
                 + config.core_tile_count
                 + config.city_tile_count
-                + u32::from(config.volkare_return.is_some());
+                + u32::from(config.volkare_return.is_some() || config.volkare_quest.is_some());
             assert_eq!(placed.len() as u32, total, "{id}");
 
             let tiles: BTreeSet<TileId> = placed.iter().map(|t| t.tile_id).collect();

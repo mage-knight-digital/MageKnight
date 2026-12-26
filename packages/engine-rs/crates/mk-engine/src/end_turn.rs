@@ -1256,9 +1256,9 @@ pub(crate) fn game_ended_reason(state: &GameState) -> &'static str {
     }
 }
 
-/// Close the starting Portal at the end of Day 1 in One to Return and eliminate
-/// every active player still standing on it while preserving `state.players` slots.
-fn close_portal_and_eliminate_occupants(state: &mut GameState) {
+/// Close the starting Portal (One to Return end of Day 1, or Volkare's Quest at distance <= 3)
+/// and eliminate every active player still standing on it while preserving `state.players` slots.
+pub(crate) fn close_portal_and_eliminate_occupants(state: &mut GameState) {
     state.portal_closed = true;
     let Some(portal_coord) = find_portal_coord(&state.map) else {
         return;
@@ -1287,6 +1287,10 @@ fn close_portal_and_eliminate_occupants(state: &mut GameState) {
     }
 
     if !eliminated_ids.is_empty() {
+        let active_actor = state
+            .turn_order
+            .get(state.current_player_index as usize)
+            .cloned();
         state.turn_order.retain(|id| !eliminated_ids.contains(id));
         state
             .players_with_final_turn
@@ -1301,11 +1305,9 @@ fn close_portal_and_eliminate_occupants(state: &mut GameState) {
         {
             state.current_tactic_selector = None;
         }
-        if state.turn_order.is_empty()
-            || (state.current_player_index as usize) >= state.turn_order.len()
-        {
-            state.current_player_index = 0;
-        }
+        state.current_player_index = active_actor
+            .and_then(|id| state.turn_order.iter().position(|t| t == &id))
+            .unwrap_or(0) as u32;
     }
 }
 

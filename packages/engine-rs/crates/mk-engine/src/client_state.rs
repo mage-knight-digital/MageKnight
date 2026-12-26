@@ -113,6 +113,21 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         dummy_player: state.dummy_player.as_ref().map(|d| to_client_dummy(d, &state.dummy_player_tactic)),
         volkare: state.volkare.as_ref().map(to_client_volkare),
         volkare_camp: state.volkare_camp.as_ref().map(to_client_volkare_camp),
+        volkare_quest: state.volkare_quest.as_ref().map(|vq| ClientVolkareQuestState {
+            portal_coord: vq.portal_coord,
+            portal_closed: state.portal_closed,
+            fearful_unit_slots: state
+                .volkare
+                .as_ref()
+                .map(|v| {
+                    v.indecisive_unit_marks
+                        .iter()
+                        .filter_map(|m| *m)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            volkare_won: vq.volkare_won,
+        }),
         faction_leaders: state.faction_leaders.values().map(to_client_faction_leader).collect(),
         pending_cooperative_assault: state
             .pending_cooperative_assault
@@ -1070,6 +1085,7 @@ fn to_client_volkare(volkare: &VolkareState) -> ClientVolkareState {
         deed_deck_count: volkare.deed_deck.len(),
         deed_discard: volkare.deed_discard.clone(),
         indecisive_unit_marks: volkare.indecisive_unit_marks.clone(),
+        slowdown_kills: volkare.slowdown_kills,
     }
 }
 

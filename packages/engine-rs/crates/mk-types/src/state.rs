@@ -1602,6 +1602,41 @@ pub struct VolkareReturnConfig {
     pub is_blitz: bool,
 }
 
+/// Verified from official Lost Legion Rulebook pp. 15–16 + Scenario Card `335/377`
+/// in the engine's `StartingB` / Chiral-A lattice frame (`StartingB=(0, 0)`, `CoreVolkare=(15, -10)`):
+/// `5 * W + 10 * SW` maps `(15, -10)` directly to `(0, 0)`.
+pub const VOLKARE_QUEST_DIRECTIONS: VolkareDirectionTable = VolkareDirectionTable {
+    green: crate::hex::HexDirection::W,
+    blue: crate::hex::HexDirection::SW,
+    white: crate::hex::HexDirection::SW,
+};
+
+/// Center coordinate of Volkare's Camp (`CoreVolkare`) in Volkare's Quest (`row=10, col=0`).
+pub const VOLKARE_QUEST_CAMP_COORD: HexCoord = HexCoord::new(15, -10);
+
+/// Resolved configuration for Volkare's Quest (#508).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolkareQuestConfig {
+    pub difficulty: VolkareDifficultyConfig,
+    pub volkare_level: u32,
+    pub volkare_deck_wounds: u32,
+    pub fearful_unit_count: u32,
+    pub directions: VolkareDirectionTable,
+    /// Retreat wounds for Rounds `[1-2, 3-4, 5-6]`.
+    pub retreat_wounds_by_round: [u32; 3],
+}
+
+/// Dynamic scenario state for Volkare's Quest (#508).
+///
+/// Portal closing reuses `GameState::portal_closed`, and Fearful Unit crystal markers
+/// reuse `VolkareState::indecisive_unit_marks` so there is no duplicated mutable state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareQuestState {
+    pub portal_coord: HexCoord,
+    pub volkare_won: bool,
+}
+
 /// Action kind driving a multi-step Volkare turn across combat pauses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1649,6 +1684,9 @@ pub struct VolkareState {
     /// Unused non-interactive skills from Volkare's Hero for solo Common Skill additions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_hero_skills: Vec<SkillId>,
+    /// Accumulated troop kills toward slowing Volkare down (`>= 2 * player_count`, #508).
+    #[serde(default)]
+    pub slowdown_kills: u32,
     /// Multi-step turn continuation (Spell/Frenzy Step 2 or post-combat Hero withdrawal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_turn: Option<PendingVolkareTurn>,
@@ -1888,6 +1926,9 @@ pub struct ScenarioConfig {
     /// Shared configuration for competitive catch-up variants (`#503`, `#504`, `#505`).
     #[serde(default, skip_serializing_if = "CompetitiveVariantsConfig::is_empty")]
     pub variants: CompetitiveVariantsConfig,
+    /// Volkare's Quest (#508) scenario configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volkare_quest: Option<VolkareQuestConfig>,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
@@ -2047,6 +2088,9 @@ pub struct GameState {
     // Lost Legion antagonist
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare: Option<VolkareState>,
+    /// Dynamic state for Volkare's Quest (#508).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volkare_quest: Option<VolkareQuestState>,
 
     // Lost Legion variant: Volkare's Camp in place of a city (#499)
     #[serde(default, skip_serializing_if = "Option::is_none")]
