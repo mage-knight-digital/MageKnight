@@ -1,5 +1,13 @@
 import type { LegalAction, ManaSourceInfo, PursuitTarget } from "../types";
 
+export interface RecruitActionInfo {
+  readonly unitId: string;
+  readonly offerIndex: number;
+  readonly influenceCost: number;
+  readonly useBondsOfLoyalty: boolean;
+  readonly action: LegalAction;
+}
+
 export interface SiteActionInfo {
   canBeginInteraction: boolean;
   beginInteractionAction?: LegalAction;
@@ -30,7 +38,7 @@ export interface SiteActionInfo {
   pursueStragglersActions: { target: PursuitTarget; action: LegalAction }[];
   canBuyCityAAFromDeck: boolean;
   buyCityAAFromDeckAction?: LegalAction;
-  recruitActions: { unitId: string; offerIndex: number; influenceCost: number; action: LegalAction }[];
+  recruitActions: RecruitActionInfo[];
   /** True if any site-related action is available */
   hasSiteActions: boolean;
 }
@@ -139,6 +147,7 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         unitId: action.RecruitUnit.unit_id,
         offerIndex: action.RecruitUnit.offer_index,
         influenceCost: action.RecruitUnit.influence_cost,
+        useBondsOfLoyalty: Boolean(action.RecruitUnit.use_bonds_of_loyalty),
         action,
       });
     } else if ("ActivateMagicalGlade" in action) {

@@ -13,6 +13,7 @@ import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractHigherLevelDraftActions } from "../../rust/legalActionUtils";
 import {
   ACTION_UNDO,
+  getEffectiveCommandSlots,
   PENDING_KIND_HIGHER_LEVEL_DRAFT,
   type CardId,
   type ClientHigherLevelDraftData,
@@ -111,7 +112,7 @@ export function HigherLevelDraftPanel({
           <span data-testid="draft-command-slots">
             Units:{" "}
             <strong>
-              {player.units.length} / {player.commandTokens}
+              {player.units.length} / {getEffectiveCommandSlots(player)}
             </strong>
           </span>
           <span data-testid="draft-crystals">

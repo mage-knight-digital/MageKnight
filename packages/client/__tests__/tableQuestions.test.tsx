@@ -44,12 +44,14 @@ import { useIntroReveal } from "../src/hooks/useIntroReveal";
 import { extractSiteActions } from "../src/rust/legalActionUtils";
 import { OfferView } from "../src/components/OfferView";
 import {
+  getEffectiveCommandSlots,
   PENDING_KIND_CARD_END_TURN,
   PENDING_KIND_DISCARD_FOR_BONUS,
   PENDING_KIND_REST_WOUND_DISCARD,
   PENDING_KIND_SITE_REWARD_CHOICE,
   PENDING_KIND_SOURCE_OPENING_REROLL,
   PENDING_KIND_UNIT_MAINTENANCE,
+  SKILL_NOROWAS_BONDS_OF_LOYALTY,
   type ClientPendingInfo,
   type ClientPlayer,
   type LegalAction,
@@ -1307,6 +1309,159 @@ describe("remaining legal-action workflows (#1230)", () => {
       expect(onAction).toHaveBeenCalledWith({ kind: "legalAction", action: blindDraw });
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("opens a Normal vs Bonds slot picker in OfferView and dispatches the chosen action", () => {
+    const normalRecruit: LegalAction = {
+      RecruitUnit: { unit_id: UNIT_PEASANTS, offer_index: 0, influence_cost: 4 },
+    };
+    const bondsRecruit: LegalAction = {
+      RecruitUnit: {
+        unit_id: UNIT_PEASANTS,
+        offer_index: 0,
+        influence_cost: 0,
+        use_bonds_of_loyalty: true,
+      },
+    };
+    const state = createMinimalState({
+      offers: {
+        units: [UNIT_PEASANTS],
+        spells: [],
+        advancedActions: [],
+        monasteryAdvancedActions: [],
+      },
+    });
+    const sent: LegalAction[] = [];
+    const onClose = mock(() => {});
+    const ctx = {
+      ...createMockGameContext(state, [normalRecruit, bondsRecruit]),
+      sendAction: (action: LegalAction) => {
+        sent.push(action);
+      },
+    };
+
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={ctx}>
+          <OfferView isVisible onClose={onClose} />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      const unitPiece = dom.query(".offer-view__row .piece");
+      expect(unitPiece).not.toBeNull();
+      act(() => (unitPiece as HTMLButtonElement).click());
+
+      // Picker stays open without closing OfferView yet
+      expect(onClose).not.toHaveBeenCalled();
+      expect(sent).toEqual([]);
+      expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).not.toBeNull();
+
+      // Cancel closes the picker without sending an action
+      const cancelBtn = Array.from(dom.queryAll("button")).find(
+        (b) => b.textContent?.trim() === "Not yet",
+      );
+      expect(cancelBtn).toBeDefined();
+      act(() => cancelBtn?.click());
+      expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).toBeNull();
+      expect(sent).toEqual([]);
+
+      // Re-open and choose Normal command slot
+      act(() => (unitPiece as HTMLButtonElement).click());
+      const normalBtn = dom.query('[data-testid="recruit-slot-normal"]') as HTMLButtonElement | null;
+      const bondsBtn = dom.query('[data-testid="recruit-slot-bonds"]') as HTMLButtonElement | null;
+      expect(normalBtn).not.toBeNull();
+      expect(bondsBtn).not.toBeNull();
+      act(() => normalBtn?.click());
+      expect(sent).toEqual([normalRecruit]);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("badges the Bonds of Loyalty unit and keeps next-level hints accurate in UnitRow", () => {
+    const player = createMinimalPlayer({
+      commandTokens: 1,
+      skills: [SKILL_NOROWAS_BONDS_OF_LOYALTY],
+    });
+    expect(getEffectiveCommandSlots(player)).toBe(2);
+
+    // 1 of 2 slots used (Bonds still open) -> "Room for another Unit"
+    const domOpen = mountInDom(
+      <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+        <UnitRow
+          units={[
+            {
+              instanceId: "unit_1",
+              unitId: UNIT_PEASANTS,
+              level: 1,
+              state: UNIT_STATE_READY,
+              wounded: false,
+              woundCount: 0,
+            },
+          ]}
+          commandTokens={1}
+          hasBondsOfLoyalty
+          bondsOfLoyaltyUnitInstanceId="unit_1"
+          viewMode="ready"
+          activations={new Map()}
+          openUnitId={null}
+          onOpenChange={() => {}}
+        />
+      </GameContext.Provider>,
+    );
+    try {
+      const badge = domOpen.query('[data-testid="unit-bonds-unit_1"]');
+      expect(badge?.textContent).toBe("Bonds of Loyalty");
+      expect(domOpen.query(".unit-row__empty")?.textContent).toBe("Room for another Unit");
+    } finally {
+      domOpen.unmount();
+    }
+
+    // 2 of 2 slots used at level 1 (commandTokens=1 + Bonds) -> next slot at level 3 (not 5)
+    const domFull = mountInDom(
+      <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+        <UnitRow
+          units={[
+            {
+              instanceId: "unit_1",
+              unitId: UNIT_PEASANTS,
+              level: 1,
+              state: UNIT_STATE_READY,
+              wounded: false,
+              woundCount: 0,
+            },
+            {
+              instanceId: "unit_2",
+              unitId: UNIT_PEASANTS,
+              level: 1,
+              state: UNIT_STATE_READY,
+              wounded: false,
+              woundCount: 0,
+            },
+          ]}
+          commandTokens={1}
+          hasBondsOfLoyalty
+          bondsOfLoyaltyUnitInstanceId="unit_2"
+          viewMode="ready"
+          activations={new Map()}
+          openUnitId={null}
+          onOpenChange={() => {}}
+        />
+      </GameContext.Provider>,
+    );
+    try {
+      expect(domFull.query('[data-testid="unit-bonds-unit_1"]')).toBeNull();
+      expect(domFull.query('[data-testid="unit-bonds-unit_2"]')?.textContent).toBe(
+        "Bonds of Loyalty",
+      );
+      expect(domFull.query(".unit-row__empty")?.textContent).toBe(
+        "Room for another Unit at level 3",
+      );
+    } finally {
+      domFull.unmount();
     }
   });
 });

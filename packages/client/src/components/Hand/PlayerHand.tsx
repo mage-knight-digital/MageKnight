@@ -22,6 +22,10 @@ import {
   extractTacticOptions,
   extractUnitActions,
 } from "../../rust/legalActionUtils";
+import {
+  getEffectiveCommandSlots,
+  SKILL_NOROWAS_BONDS_OF_LOYALTY,
+} from "../../rust/types";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { formatEntityName } from "@mage-knight/shared";
 import { getCardSpriteStyle } from "../../utils/cardAtlas";
@@ -267,6 +271,9 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     return null;
   }
 
+  const hasBondsOfLoyalty = player.skills.includes(SKILL_NOROWAS_BONDS_OF_LOYALTY);
+  const effectiveCommandTokens = getEffectiveCommandSlots(player);
+
   return (
     <>
       <TacticRow viewMode={handView} isActive={carouselPane === "tactics" && !isOfferViewVisible} />
@@ -287,6 +294,8 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
           units={player.units}
           attachedBanners={player.attachedBanners}
           commandTokens={player.commandTokens}
+          hasBondsOfLoyalty={hasBondsOfLoyalty}
+          bondsOfLoyaltyUnitInstanceId={player.bondsOfLoyaltyUnitInstanceId}
           viewMode={handView}
           activations={unitActions}
           openUnitId={openUnitId}
@@ -327,10 +336,10 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
               type="button"
               className="hero-mat__tab"
               aria-pressed={!isOfferViewVisible && carouselPane === "units" && handView !== "board"}
-              title={`Your units, ${player.units.length} of ${player.commandTokens} command tokens used (E)`}
+              title={`Your units, ${player.units.length} of ${effectiveCommandTokens} command tokens used (E)`}
               onClick={() => showPane("units")}
             >
-              {`Units ${player.units.length} of ${player.commandTokens}`}
+              {`Units ${player.units.length} of ${effectiveCommandTokens}`}
             </button>
             <button
               type="button"
