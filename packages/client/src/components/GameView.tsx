@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, type Ref } from "react";
 import { GAME_PHASE_SETUP } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
 import { useMyPlayer } from "../hooks/useMyPlayer";
@@ -61,9 +61,10 @@ const TIME_OF_DAY_ATTRIBUTE = "data-time-of-day";
 
 export interface GameViewProps {
   readonly onReturnToMenu?: () => void;
+  readonly debugToggleRef?: Ref<HTMLDivElement>;
 }
 
-export function GameView({ onReturnToMenu }: GameViewProps = {}) {
+export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {}) {
   const { state, legalActions } = useGame();
   const myPlayer = useMyPlayer();
   const { isInCinematic } = useCinematic();
@@ -199,7 +200,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         </>
       )}
 
-      <RoundBoard />
+      <RoundBoard debugToggleRef={debugToggleRef} />
       <ManaSourceOverlay />
 
       {/* Offer View - the three offers, laid out over the map (auto-opened for unit rewards) */}

@@ -18,8 +18,10 @@ import {
   TableGlyph,
   TABLE_GLYPH_ATTACK,
   TABLE_GLYPH_BLOCK,
+  TABLE_GLYPH_FORTIFIED,
   TABLE_GLYPH_HEAL,
   TABLE_GLYPH_INFLUENCE,
+  TABLE_GLYPH_UNFORTIFIED,
   type TableGlyphName,
 } from "../TableGlyph";
 import "./GameIcon.css";
@@ -59,14 +61,15 @@ const icon = (file: string): string => assetUrl(`icons/${file}`);
 const GLYPH_TYPES: Partial<Record<GameIconType, TableGlyphName>> = {
   attack: TABLE_GLYPH_ATTACK,
   block: TABLE_GLYPH_BLOCK,
+  fortified: TABLE_GLYPH_FORTIFIED,
   heal: TABLE_GLYPH_HEAL,
   influence: TABLE_GLYPH_INFLUENCE,
+  unfortified: TABLE_GLYPH_UNFORTIFIED,
   vampiric: TABLE_GLYPH_HEAL, // TODO: Add dedicated vampiric icon
 };
 
 const ICON_PATHS: Partial<Record<GameIconType, string>> = {
   combat: icon("combat.png"),
-  fortified: icon("fortified.png"),
   fame: icon("fame.png"),
   spell: icon("spell.png"),
   end_turn: icon("end_turn.png"),
@@ -77,7 +80,6 @@ const ICON_PATHS: Partial<Record<GameIconType, string>> = {
   paralyze: icon("paralyze.png"),
   summon: icon("summon.png"),
   cumbersome: icon("cumbersome.png"),
-  unfortified: icon("unfortified.png"),
   armor: icon("armor.png"),
   arcane_immune: icon("arcane_immune.png"),
   // Attack elements

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type Ref } from "react";
 import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   MANA_GOLD,
@@ -107,8 +107,12 @@ interface RoundPip {
   readonly modifierClass: "is-day" | "is-night" | "is-uncertain";
 }
 
+export interface RoundBoardProps {
+  readonly debugToggleRef?: Ref<HTMLDivElement>;
+}
+
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
-export function RoundBoard() {
+export function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
   const { state, concedeGame } = useGame();
   const revealState = useIntroReveal(UI_REVEAL_TIMING.topBar);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -253,19 +257,22 @@ export function RoundBoard() {
             </div>
           )}
         </div>
-        <button className="round-board__help" type="button" onClick={() => setIsHelpOpen(true)}>
-          Keys
-        </button>
-        {canOfferConcede && (
-          <button
-            className="round-board__help round-board__concede"
-            type="button"
-            data-testid="topbar-concede-btn"
-            onClick={() => setIsConcedeOpen(true)}
-          >
-            Concede
+        <div className="round-board__utils">
+          <button className="round-board__help" type="button" onClick={() => setIsHelpOpen(true)}>
+            Keys
           </button>
-        )}
+          {canOfferConcede && (
+            <button
+              className="round-board__help round-board__concede"
+              type="button"
+              data-testid="topbar-concede-btn"
+              onClick={() => setIsConcedeOpen(true)}
+            >
+              Concede
+            </button>
+          )}
+          <div className="round-board__debug-slot" ref={debugToggleRef} />
+        </div>
         <PlayerListPanel />
       </header>
       {/* Outside the board, so it lies over the other plates. */}

@@ -3,36 +3,43 @@
    ============================================ */
 
 :root {
-  /* The table: flat slate sampled from the day board's storm cloud. The map,
-     card and hero art is shown at full brightness, so what surrounds it stays
-     quiet. Night swaps the ground further down this file. */
-  --table-ground: #243049;
-  --table-lit: #364763;
-  --table-deep: #1b2438;
-  --table-line: #7d8ba3;
-  --table-ink: #1b2438;
+  /* Candlelit Cartographer's War-Table (Day): warm-weathered blue-slate ground,
+     dark oiled-stone corner plates, and low-saturation tarnished antique brass trims.
+     Official map, card, and hero art stay crisp and full-brightness. */
+  --table-ground: #263042;
+  --table-lit: #323c4e;
+  --table-deep: #1b212e;
+  --table-line: #6f7d95;
+  --table-ink: #191f2b;
+
+  /* Tarnished antique brass (decorative rims/dividers only — never competes with --accent) */
+  --brass-trim: #9a8150;
+  --brass-shadow: #4d3e24;
+  --brass-subtle: rgb(154 129 80 / 0.34);
+  --brass-rim: rgb(154 129 80 / 0.62);
+  --iron-edge: #434955;
 
   --surface-ground: var(--table-ground);
   --surface-canvas: var(--table-deep);
   --surface-raised: var(--table-ground);
-  --surface-chrome: var(--table-ground);
+  --surface-chrome: var(--table-deep);
   --surface-hover-lift: var(--table-lit);
 
-  --scrim-overlay: rgb(16 22 36 / 0.72);
-  --scrim-soft: rgb(16 22 36 / 0.55);
+  --scrim-overlay: rgb(12 16 26 / 0.76);
+  --scrim-soft: rgb(12 16 26 / 0.58);
 
-  --text-primary: #f6f4d6;
-  --text-secondary: #dfe2d6;
-  --text-muted: #c8d0d6;
-  --text-faint: #a3afc0;
+  --text-primary: #f6f1db;
+  --text-secondary: #dcdbd0;
+  --text-muted: #b8c1cf;
+  --text-faint: #a4afc0;
 
-  --border-subtle: rgb(125 139 163 / 0.35);
-  --border-default: rgb(125 139 163 / 0.6);
-  --border-on-raised: #5a6a86;
+  --border-subtle: var(--brass-subtle);
+  --border-default: var(--brass-rim);
+  --border-on-raised: #5a6477;
 
-  /* The sun on the day board. Only ever the thing to press next, or fame. */
+  /* Active Sun: strictly the thing to press next, fame, and active selection ring. */
   --accent: #efc337;
-  --accent-ink: #1b2438;
+  --accent-ink: #191f2b;
   --accent-muted: rgb(239 195 55 / 0.4);
 
   /* Something went wrong, or hurts */
@@ -56,8 +63,18 @@
   --resist-ice: #9fd2ee;
 
   /* Panels that carry the rules text of the moment */
-  --parchment-text: #f6f4d6;
-  --parchment-text-faint: #b3bfcd;
+  --parchment-tint: #2d2821;
+  --parchment-text: #f6f1db;
+  --parchment-text-faint: #b8c1cf;
+
+  /* Layered plate material (zero backdrop-filter over WebGL) */
+  --plate-surface:
+    linear-gradient(168deg, rgb(255 244 214 / 0.055) 0%, transparent 42%, rgb(6 9 16 / 0.24) 100%),
+    var(--table-deep);
+  --plate-surface-raised:
+    linear-gradient(170deg, rgb(255 244 214 / 0.05) 0%, transparent 46%, rgb(6 9 16 / 0.2) 100%),
+    var(--table-ground);
+  --bevel-highlight: inset 0 1px 0 rgb(255 244 214 / 0.11), inset 0 -1px 0 rgb(0 0 0 / 0.42);
 
   /* Motion */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -77,10 +94,14 @@
   /* Every hexagonal piece on the table shares the map's own outline */
   --hex-clip: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
 
-  /* Elevation: pieces resting on a table, not floating cards */
-  --elev-1: 0 1px 2px rgb(10 14 24 / 0.5);
-  --elev-2: 0 2px 5px rgb(10 14 24 / 0.5);
-  --elev-3: 0 6px 18px rgb(10 14 24 / 0.55);
+  /* Elevation: grounded dark contact shadows + inner bevels (pieces resting on a table) */
+  --elev-1: 0 1px 2px rgb(6 9 16 / 0.56);
+  --elev-2: 0 3px 8px rgb(6 9 16 / 0.58);
+  --elev-3: 0 8px 24px rgb(6 9 16 / 0.68);
+  --elev-plate:
+    inset 0 1px 0 rgb(255 244 214 / 0.09),
+    inset 0 -1px 0 rgb(0 0 0 / 0.48),
+    0 6px 20px rgb(6 9 16 / 0.62);
 
   /* Type */
   --font-title: "IM Fell English SC", "Spectral", Georgia, serif;
@@ -88,17 +109,50 @@
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-/* Night: the same table under the night board's indigo sky. Set by GameView. */
+/* Night: cool silver-indigo moonlit war-table. Set by GameView. */
 :root[data-time-of-day="night"] {
-  --table-ground: #1c2547;
-  --table-lit: #2d3966;
-  --table-deep: #131a36;
-  --table-line: #7683b4;
-  --scrim-overlay: rgb(10 13 30 / 0.76);
-  --scrim-soft: rgb(10 13 30 / 0.6);
-  --border-subtle: rgb(118 131 180 / 0.35);
-  --border-default: rgb(118 131 180 / 0.6);
-  --border-on-raised: #4f5c8e;
+  --table-ground: #14192c;
+  --table-lit: #232c4b;
+  --table-deep: #0e1222;
+  --table-line: #6474a0;
+  --table-ink: #0e1222;
+
+  --brass-trim: #7b728e;
+  --brass-shadow: #2e324a;
+  --brass-subtle: rgb(110 127 168 / 0.34);
+  --brass-rim: rgb(123 114 142 / 0.62);
+  --iron-edge: #3a4158;
+
+  --accent-ink: #111626;
+  --parchment-tint: #1b1f2e;
+  --parchment-text: #eef1f8;
+  --parchment-text-faint: #a4b2cc;
+
+  --text-primary: #eef1f8;
+  --text-secondary: #cfd6e6;
+  --text-muted: #a4b2cc;
+  --text-faint: #92a2bf;
+
+  --alert-bg: #842d35;
+  --alert-text: #fff1e6;
+
+  --scrim-overlay: rgb(6 8 20 / 0.8);
+  --scrim-soft: rgb(6 8 20 / 0.62);
+  --border-subtle: var(--brass-subtle);
+  --border-default: var(--brass-rim);
+  --border-on-raised: #4b5782;
+
+  --plate-surface:
+    linear-gradient(168deg, rgb(186 204 255 / 0.055) 0%, transparent 46%, rgb(4 6 14 / 0.3) 100%),
+    var(--table-deep);
+  --plate-surface-raised:
+    linear-gradient(170deg, rgb(186 204 255 / 0.05) 0%, transparent 46%, rgb(4 6 14 / 0.25) 100%),
+    var(--table-ground);
+  --bevel-highlight: inset 0 1px 0 rgb(198 214 255 / 0.11), inset 0 -1px 0 rgb(0 0 0 / 0.52);
+  --elev-plate:
+    inset 0 1px 0 rgb(198 214 255 / 0.1),
+    inset 0 -1px 0 rgb(0 0 0 / 0.56),
+    0 6px 22px rgb(4 6 14 / 0.74);
 }
 
 * {

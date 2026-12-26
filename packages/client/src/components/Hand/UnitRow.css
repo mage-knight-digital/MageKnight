@@ -58,7 +58,7 @@
 .unit-row__banner {
   overflow: hidden;
   padding: 0.1rem 0.25rem;
-  font-size: 0.72rem;
+  font-size: max(11px, 0.72rem);
   line-height: 1.15;
   text-align: center;
   text-overflow: ellipsis;
@@ -79,7 +79,7 @@
   right: 0;
   left: 0;
   padding: 0.15rem 0.3rem 0.25rem;
-  font-size: 0.95rem;
+  font-size: max(11px, 0.95rem);
   line-height: 1.15;
   text-align: center;
   background: var(--table-deep);

@@ -65,21 +65,26 @@
 }
 .card-stage__panel:disabled { background: rgb(27 36 56 / 0.42); box-shadow: none; cursor: not-allowed; }
 
-/* Hangs off the panel's bottom edge, clear of the card's name and the rules text. */
+/* Sits cleanly inside the dimmed effect box so it never straddles the card border. */
 .card-stage__reason {
   position: absolute;
-  top: 100%;
+  bottom: 2px;
   left: 50%;
-  padding: 0.2rem 0.8rem 0.3rem;
+  max-width: calc(100% - 8px);
+  padding: 0.08rem 0.55rem 0.12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-ui);
-  font-size: 1rem;
+  font-size: max(11px, 0.72rem);
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.15;
   white-space: nowrap;
   color: var(--text-primary);
-  background: var(--table-deep);
-  border-radius: var(--radius-sm);
-  transform: translate(-50%, -15%);
+  background: color-mix(in srgb, var(--table-deep) 92%, transparent);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-xs);
+  box-shadow: var(--elev-1);
+  transform: translateX(-50%);
 }
 
 .card-stage__payments {
@@ -88,7 +93,8 @@
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  background: rgb(27 36 56 / 0.35);
+  background: color-mix(in srgb, var(--table-deep) 56%, transparent);
+  border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-sm);
 }
 .card-stage__payment {
@@ -100,8 +106,9 @@
   font-size: 1rem;
   color: var(--text-primary);
   background: var(--table-ground);
-  border: 2px solid transparent;
+  border: 2px solid var(--brass-subtle);
   border-radius: 50%;
+  box-shadow: var(--elev-2);
   cursor: pointer;
 }
 .card-stage__payment .mana-piece { width: 100%; height: 100%; }
@@ -165,14 +172,14 @@
   background: var(--table-deep);
   border: 0;
   border-radius: 5px;
-  box-shadow: 0 0 0 3px #f6f4d6, var(--elev-2);
+  box-shadow: 0 0 0 2px var(--brass-trim), 0 0 0 3px var(--table-ink), var(--elev-2);
   cursor: pointer;
   transition: transform var(--dur-fast), box-shadow var(--dur-fast);
 }
 .card-stage__sideways-play:hover,
 .card-stage__sideways-play:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 4px var(--accent), var(--elev-2);
+  box-shadow: 0 0 0 3px var(--accent), var(--elev-3);
   transform: translateX(6px);
 }
 
@@ -192,12 +199,13 @@
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  padding: 0.3rem 0.5rem 0.4rem;
+  padding: 0.3rem 0.5rem 0.38rem;
   font-family: var(--font-ui);
-  font-size: 1.15rem;
+  font-size: max(12px, 1.1rem);
   font-weight: 600;
   color: var(--text-primary);
-  background: rgb(27 36 56 / 0.9);
+  background: color-mix(in srgb, var(--table-deep) 92%, transparent);
+  border-top: 1px solid var(--brass-subtle);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -20,7 +20,10 @@
   justify-content: center;
   gap: 0 1.2em;
   padding: 0.35em 1.4em 0.5em;
-  background: var(--table-deep);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elev-plate);
 }
 .tactic-row__title {
   margin: 0;
