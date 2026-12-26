@@ -369,7 +369,9 @@ pub(crate) fn public_choice_description(
                 }
             }
         }
-        ActivePending::SelectCombatEnemy { .. } | ActivePending::DeepMineChoice { .. } => {
+        ActivePending::SelectCombatEnemy { .. }
+        | ActivePending::DeepMineChoice { .. }
+        | ActivePending::SourceOpeningDieChoice { .. } => {
             crate::choice_description::describe_choice_option(pending, player, state, index)
         }
         // No other pending variant resolves with ResolveChoice.

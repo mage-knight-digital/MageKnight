@@ -28,6 +28,11 @@ pub fn option_action_identity(
                 choice_index: index,
             })
         }
+        ActivePending::SourceOpeningDieChoice { options, .. } => {
+            (index < options.len()).then_some(LegalAction::ResolveChoice {
+                choice_index: index,
+            })
+        }
         ActivePending::UnitAbilityChoice { options, .. } => {
             (index < options.len()).then_some(LegalAction::ResolveChoice {
                 choice_index: index,

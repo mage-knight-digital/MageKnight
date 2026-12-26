@@ -3907,7 +3907,8 @@ mod tests {
         assert_eq!(find_die(&state, DIE_2).taken_by_player_id.as_ref(), Some(&p1_id));
 
         // Co-participant (Tovak) now settles Step 8 EndTurn via enumerated action ->
-        // Goldyx gains 1 Blue crystal and Tovak receives SourceOpeningReroll for DIE_1.
+        // Tovak spent 2 distinct basic colors (DIE_2 Red, DIE_1 Blue), so EndTurn prompts
+        // SourceOpeningDieChoice before granting Goldyx's crystal and opening SourceOpeningReroll.
         let legal_tovak_end = enumerate_legal_actions(&state, 1);
         assert!(legal_tovak_end.actions.contains(&LegalAction::EndTurn));
         apply_legal_action(
@@ -3916,6 +3917,20 @@ mod tests {
             1,
             &LegalAction::EndTurn,
             legal_tovak_end.epoch,
+        )
+        .unwrap();
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::SourceOpeningDieChoice { ref options, .. })
+                if options.len() == 2 && options[1].die_id.as_str() == DIE_1
+        ));
+        let legal_die_choice = enumerate_legal_actions(&state, 1);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveChoice { choice_index: 1 },
+            legal_die_choice.epoch,
         )
         .unwrap();
         assert_eq!(state.players[0].crystals.blue, blue_before + 1);

@@ -3540,14 +3540,15 @@ fn cleanup_partial_defender_on_combat_end(
         let extra_dice_used = (state.players[defender_idx].used_die_ids.len() as u32)
             .saturating_sub(required_baseline);
         if extra_dice_used > 0 {
+            // Partial PvP cleanup has no end-turn stage, so auto-settle the most recently
+            // spent eligible basic die without pausing for die-choice or reroll prompts.
             if let Some((extra_die_id, basic)) = state.players[defender_idx]
                 .used_die_ids
                 .iter()
                 .rev()
                 .find_map(|die_id| {
-                    let die = state.source.dice.iter().find(|d| d.id == *die_id)?;
-                    let basic = crate::card_play::to_basic_mana_color(die.color)?;
-                    Some((die_id.clone(), basic))
+                    mana::source_opening_die_basic_color(state, defender_idx, die_id)
+                        .map(|color| (die_id.clone(), color))
                 })
             {
                 if let Some(owner_idx) =

@@ -1291,7 +1291,8 @@ fn enrich_resolve_choice(
         PendingChoiceOptionSemantics::ChoiceResolution(resolution_semantics) => {
             enrich_choice_resolution_semantics(resolution_semantics, entities, scalars);
         }
-        PendingChoiceOptionSemantics::DeepMineCrystal(color) => {
+        PendingChoiceOptionSemantics::DeepMineCrystal(color)
+        | PendingChoiceOptionSemantics::SourceOpeningDie(color) => {
             set_mana_color_one_hot(scalars, ManaColor::from(color));
         }
         PendingChoiceOptionSemantics::CombatEnemy { enemy_id, .. } => {

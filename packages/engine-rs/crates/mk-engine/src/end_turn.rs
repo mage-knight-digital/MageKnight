@@ -311,9 +311,10 @@ fn apply_banner_protection_choice(state: &mut GameState, player_idx: usize) -> b
 }
 
 /// Source Opening: settle any returned Source Opening for the ending player.
-/// If the returning player spent an extra die, grant a crystal of that die's basic color
-/// to the skill owner and prompt for reroll. Never clears unreturned center placements or
-/// another player's pending Source Opening settlement.
+/// When the returner spent an extra die, auto-settles directly into `SourceOpeningReroll`
+/// (granting the owner a crystal) if only 1 distinct basic color was spent, or pauses on
+/// `SourceOpeningDieChoice` when 2+ distinct basic colors are eligible. Never clears
+/// unreturned center placements or another player's pending Source Opening settlement.
 pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: usize) -> bool {
     let player_id = state.players[player_idx].id.clone();
     let base_allowance = crate::mana::normal_source_dice_allowance(state, player_idx) as u32;
@@ -333,24 +334,27 @@ pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: us
             .saturating_sub(required_baseline);
 
         if extra_dice_used > 0 {
-            if let Some((extra_die_id, basic)) = state.players[player_idx]
-                .used_die_ids
-                .iter()
-                .rev()
-                .find_map(|die_id| {
-                    let die = state.source.dice.iter().find(|d| d.id == *die_id)?;
-                    let basic = crate::card_play::to_basic_mana_color(die.color)?;
-                    Some((die_id.clone(), basic))
-                })
-            {
-                if let Some(owner_idx) =
-                    state.players.iter().position(|p| p.id == returned.owner_id)
-                {
-                    crate::effect_queue::gain_crystal_color(state, owner_idx, basic);
+            let eligible = crate::mana::eligible_source_opening_dice(state, player_idx);
+            match eligible.as_slice() {
+                [] => {}
+                [only] => {
+                    crate::skills::skills_interactive::settle_source_opening_die(
+                        state,
+                        player_idx,
+                        &returned.owner_id,
+                        only.die_id.clone(),
+                        only.color,
+                    );
+                    return true;
                 }
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::SourceOpeningReroll { die_id: extra_die_id });
-                return true;
+                _ => {
+                    state.players[player_idx].pending.active =
+                        Some(ActivePending::SourceOpeningDieChoice {
+                            owner_id: returned.owner_id,
+                            options: eligible,
+                        });
+                    return true;
+                }
             }
         }
     }

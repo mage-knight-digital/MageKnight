@@ -28,6 +28,7 @@ pub const PENDING_KIND_ACTION_UPGRADES: &str = "action_upgrades";
 pub const PENDING_KIND_FREE_EXPLORE: &str = "free_explore";
 pub const PENDING_KIND_INITIAL_AA_DRAFT: &str = "initial_aa_draft";
 pub const PENDING_KIND_DRAFTED_AA_DECK_INSERT: &str = "drafted_aa_deck_insert";
+pub const PENDING_KIND_SOURCE_OPENING_DIE_CHOICE: &str = "source_opening_die_choice";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -699,6 +700,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::GladeWoundChoice => "glade_wound_choice",
         ActivePending::PityWoundChoice => "pity_wound_choice",
         ActivePending::BannerProtectionChoice => "banner_protection",
+        ActivePending::SourceOpeningDieChoice { .. } => PENDING_KIND_SOURCE_OPENING_DIE_CHOICE,
         ActivePending::SourceOpeningReroll { .. } => "source_opening_reroll",
         ActivePending::Meditation(_) => "meditation",
         ActivePending::PlunderDecision => "plunder_decision",
@@ -3358,6 +3360,40 @@ mod tests {
         );
         let other_view = to_client_state(&state, &other_id);
         assert!(other_view.players[0].pending.as_ref().unwrap().options.is_empty());
+
+        // 2b. SourceOpeningDieChoice (owner sees options + heading, opponent sees empty options)
+        const SO_DIE_0: &str = "so_die_0";
+        const SO_DIE_1: &str = "so_die_1";
+        state.players[0].pending.active = Some(ActivePending::SourceOpeningDieChoice {
+            owner_id: other_id.clone(),
+            options: [
+                mk_types::pending::SourceOpeningDieOption {
+                    die_id: mk_types::ids::SourceDieId::from(SO_DIE_0),
+                    color: BasicManaColor::Green,
+                },
+                mk_types::pending::SourceOpeningDieOption {
+                    die_id: mk_types::ids::SourceDieId::from(SO_DIE_1),
+                    color: BasicManaColor::Blue,
+                },
+            ]
+            .into_iter()
+            .collect(),
+        });
+        let die_choice_self = to_client_state(&state, &self_id);
+        let die_choice_pending = die_choice_self.players[0].pending.as_ref().unwrap();
+        assert_eq!(die_choice_pending.kind, PENDING_KIND_SOURCE_OPENING_DIE_CHOICE);
+        assert_eq!(die_choice_pending.label, "Source Opening: choose extra die");
+        assert_eq!(
+            die_choice_pending.options,
+            vec!["Green Source die".to_string(), "Blue Source die".to_string()]
+        );
+        let die_choice_other = to_client_state(&state, &other_id);
+        assert!(die_choice_other.players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .options
+            .is_empty());
 
         state.players[0].pending.active = Some(ActivePending::SourceOpeningReroll {
             die_id: mk_types::ids::SourceDieId::from("missing_die"),

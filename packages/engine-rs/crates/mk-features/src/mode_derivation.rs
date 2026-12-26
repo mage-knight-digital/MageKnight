@@ -66,7 +66,11 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::GladeWoundChoice => "pending_glade_wound",
             ActivePending::PityWoundChoice => MODE_PENDING_PITY_WOUND,
             ActivePending::BannerProtectionChoice => "pending_banner_protection",
-            ActivePending::SourceOpeningReroll { .. } => "pending_source_opening_reroll",
+            // WHY: Reuse existing reroll mode token to avoid shifting FEATURE_VOCABULARY_VERSION;
+            // action_type (`RESOLVE_CHOICE` + color one-hot vs `RESOLVE_SOURCE_OPENING_REROLL`)
+            // distinguishes the two steps for the policy.
+            ActivePending::SourceOpeningDieChoice { .. }
+            | ActivePending::SourceOpeningReroll { .. } => "pending_source_opening_reroll",
             ActivePending::Meditation(_) => "pending_meditation",
             ActivePending::VolkareAttack(_) => MODE_PENDING_VOLKARE_ATTACK,
             ActivePending::GhostlyAttack(_) => MODE_PENDING_GHOSTLY_ATTACK,
@@ -165,7 +169,7 @@ mod tests {
     use mk_engine::setup::{create_solo_game, place_initial_tiles};
     use mk_types::effect::{CardDeckPosition, CardEndTurnEffect};
     use mk_types::enums::{DiscardForBonusFilter, Hero, RoundPhase};
-    use mk_types::ids::{CardId, SourceDieId, UnitInstanceId};
+    use mk_types::ids::{CardId, PlayerId, SourceDieId, UnitInstanceId};
     use mk_types::pending::{
         ActivePending, BookOfWisdomPhase, ChoiceResolution, DeferredPending, EffectMode,
         LevelUpRewardPhase, MeditationPhase, PendingArtifactSelection, PendingBookOfWisdom,
@@ -181,6 +185,7 @@ mod tests {
     use mk_data::cards::CARD_MARCH;
 
     const TEST_DIE_ID: &str = "die_0";
+    const TEST_PLAYER_ID: &str = "player_0";
     const TEST_UNIT_INST_ID: &str = "unit_0";
 
     fn base_turn_state() -> GameState {
@@ -289,6 +294,13 @@ mod tests {
             (
                 ActivePending::BannerProtectionChoice,
                 "pending_banner_protection",
+            ),
+            (
+                ActivePending::SourceOpeningDieChoice {
+                    owner_id: PlayerId::from(TEST_PLAYER_ID),
+                    options: Default::default(),
+                },
+                "pending_source_opening_reroll",
             ),
             (
                 ActivePending::SourceOpeningReroll {

@@ -93,6 +93,11 @@ pub(super) fn enumerate_pending(
                 actions.push(LegalAction::ResolveChoice { choice_index: i });
             }
         }
+        ActivePending::SourceOpeningDieChoice { options, .. } => {
+            for i in 0..options.len() {
+                actions.push(LegalAction::ResolveChoice { choice_index: i });
+            }
+        }
         ActivePending::VolkareAttack(choice) => {
             let in_volkare_coop = state.pending_volkare_coop.as_ref().is_some_and(|c| {
                 c.phase == VolkareCoopPhase::AwaitingAttention
