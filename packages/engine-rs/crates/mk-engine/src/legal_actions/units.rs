@@ -86,22 +86,12 @@ pub(super) fn enumerate_unit_actions(
         Some(h) => h,
         None => return,
     };
-    let site = match hex_state.site.as_ref() {
-        Some(s) => s,
-        None => return,
-    };
-
-    // Map site type to recruit site
-    let recruit_site = match commerce::site_type_to_recruit_site(site.site_type) {
-        Some(rs) => rs,
-        None => return,
-    };
-
-    if !commerce::site_accessible_for_recruitment_at(state, pos, site, &player.id) {
+    let site = hex_state.site.as_ref();
+    let at_conquered_camp =
+        crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos).is_some();
+    if site.is_none() && !at_conquered_camp {
         return;
     }
-
-    let city_color = site.city_color;
 
     // Command limit check (bonds_of_loyalty adds +1 slot)
     if player.units.len() >= commerce::player_command_slots(player) {
@@ -118,17 +108,11 @@ pub(super) fn enumerate_unit_actions(
             None => continue,
         };
 
-        // Check unit is available at this site
-        if !commerce::unit_available_at_site(
-            unit,
-            recruit_site,
-            city_color,
-            state
-                .scenario_config
-                .cross_recruit_keep_village_and_tower_monastery,
-        ) {
+        let Some((recruit_site, via_camp)) =
+            commerce::resolve_unit_recruit_site(state, pos, site, &player.id, unit)
+        else {
             continue;
-        }
+        };
 
         // Heroes/Thugs exclusion
         if commerce::violates_hero_thug_exclusion(
@@ -138,10 +122,11 @@ pub(super) fn enumerate_unit_actions(
             continue;
         }
 
-        let total_cost = commerce::compute_unit_recruit_cost(
+        let cost_site = (!via_camp).then_some(site).flatten();
+        let total_cost = commerce::compute_unit_recruit_cost_at(
             state,
             player_idx,
-            site,
+            cost_site,
             recruit_site,
             unit,
             effective_influence,

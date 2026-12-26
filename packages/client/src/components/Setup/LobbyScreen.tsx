@@ -15,7 +15,10 @@ import {
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_LABEL_VOLKARE_CAMP,
   VARIANT_PURSUIT_LABEL,
+  VOLKARE_CAMP_MODE_EXCLUDED,
+  VOLKARE_CAMP_MODE_LABELS,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -163,6 +166,9 @@ export function LobbyScreen({
                     ? `, ${lobby.higherLevelInfluencePerLevel} Inf/lvl`
                     : ""
                 })`
+              : ""}
+            {lobby.volkareCampTile && lobby.volkareCampTile !== VOLKARE_CAMP_MODE_EXCLUDED
+              ? ` · ${VARIANT_LABEL_VOLKARE_CAMP} (${VOLKARE_CAMP_MODE_LABELS[lobby.volkareCampTile]})`
               : ""}
           </span>
           <span

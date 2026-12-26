@@ -35,7 +35,13 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v17: PvP initiation & Defender Attendance actions, mode, and sources (`#452`, `#453`)
 /// - v18: PvP Melee artifact stealing & forced retreat actions and sources (`#457`)
 /// - v19: Shades of Tezla Starting at a Higher Level draft action, mode, and sources (`#546`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 19;
+/// - v20: Lost Legion Volkare's Camp regular unit offer addition & straggler pursuit actions and sources (`#499`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 20;
+
+pub(crate) const ACTION_ADD_REGULAR_UNIT_TO_OFFER: &str = "ADD_REGULAR_UNIT_TO_OFFER";
+pub(crate) const ACTION_PURSUE_STRAGGLERS: &str = "PURSUE_STRAGGLERS";
+pub(crate) const SOURCE_ADD_REGULAR_UNIT_TO_OFFER: &str = "normal.site.add_regular_unit_to_offer";
+pub(crate) const SOURCE_PURSUE_STRAGGLERS: &str = "normal.site.pursue_stragglers";
 
 pub(crate) const ACTION_RESOLVE_HIGHER_LEVEL_DRAFT: &str = "RESOLVE_HIGHER_LEVEL_DRAFT";
 pub(crate) const MODE_PENDING_HIGHER_LEVEL_DRAFT: &str = "pending_higher_level_draft";
@@ -360,8 +366,9 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
     "SPEND_MOVE_ON_CUMBERSOME",
     "UNDO", "USE_BANNER_FEAR", "USE_FACTION_TOKEN", "USE_SKILL",
-    "ADD_ELITE_TO_OFFER", "BUY_ARTIFACT",
+    "ADD_ELITE_TO_OFFER", ACTION_ADD_REGULAR_UNIT_TO_OFFER, "BUY_ARTIFACT",
     "BUY_CITY_ADVANCED_ACTION", "BUY_CITY_ADVANCED_ACTION_FROM_DECK",
+    ACTION_PURSUE_STRAGGLERS,
     "RESOLVE_CIRCLET_OF_PROFICIENCY", "RESOLVE_TOME_OF_ALL_SPELLS",
     "USE_BANNER_COURAGE",
 ]);
@@ -439,13 +446,14 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "normal.play_card.sideways.move", "normal.play_card.sideways.influence",
     "normal.play_card.sideways.attack", "normal.play_card.sideways.block",
     "normal.begin_peaceful_moment_healing",
-    "normal.site.add_elite_to_offer", "normal.site.altar_tribute",
+    "normal.site.add_elite_to_offer", SOURCE_ADD_REGULAR_UNIT_TO_OFFER, "normal.site.altar_tribute",
     "normal.site.begin_interaction",
     "normal.site.burn_monastery", "normal.site.buy_aa",
     "normal.site.buy_artifact", "normal.site.buy_city_aa",
     "normal.site.buy_city_aa_deck",
     "normal.site.buy_spell", "normal.site.enter",
     "normal.site.interact",
+    SOURCE_PURSUE_STRAGGLERS,
     SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
     SOURCE_ACTIVATE_MAGICAL_GLADE, SOURCE_PERFORM_INCANTATION,
     "normal.skills.activate", SOURCE_NORMAL_FLIP_SKILL_BACK, "normal.skills.return",
@@ -536,15 +544,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v19() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 19);
+    fn golden_vocab_fingerprints_match_v20() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 20);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 95, 0x1692_99a3_23c7_b981),
+            (ACTION_TYPE_VOCAB_NAME, 97, 0x2723_2d79_8bfe_5b1e),
             (MODE_VOCAB_NAME, 33, 0x16a8_916a_89fd_90eb),
-            (SOURCE_VOCAB_NAME, 164, 0x7921_9dac_f8b3_55f7),
+            (SOURCE_VOCAB_NAME, 166, 0x9968_7252_9f93_4b0c),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -662,7 +670,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 19);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 20);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

@@ -31,11 +31,19 @@ export function formatAction(action: LegalAction): string {
         return "Forfeit Turn";
       case "RotateMasterOfChaosFree":
         return "Master of Chaos (free advance)";
+      case "AddRegularUnitToOffer":
+        return "Add Regular Unit (1 Influence)";
       case ACTION_CANCEL_COOPERATIVE_PROPOSAL:
         return "Cancel cooperative assault";
       default:
         return splitPascalCase(action);
     }
+  }
+
+  if ("PursueStragglers" in action) {
+    const target = action.PursueStragglers.target;
+    const label = target === "green" ? "Green" : target === "red" ? "Red" : "Both";
+    return `Hunt Stragglers: ${label}`;
   }
 
   if (ACTION_RESOLVE_VOLKARE_ATTACK in action) {

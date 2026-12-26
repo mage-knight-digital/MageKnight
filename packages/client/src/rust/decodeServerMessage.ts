@@ -12,6 +12,7 @@ import {
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
+  isValidVolkareCampTileMode,
 } from "@mage-knight/shared";
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
@@ -143,6 +144,8 @@ function isLobby(value: unknown): boolean {
       (typeof value["higherLevelInfluencePerLevel"] === "number" &&
         isValidHigherLevelInfluencePerLevel(value["higherLevelInfluencePerLevel"]))) &&
     (value["higherLevelInfluencePerLevel"] === undefined || value["startingLevel"] !== undefined) &&
+    (value["volkareCampTile"] === undefined ||
+      isValidVolkareCampTileMode(value["volkareCampTile"])) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&

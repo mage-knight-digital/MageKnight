@@ -214,6 +214,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::BuyCityAdvancedAction { .. } => "normal.site.buy_city_aa",
         LegalAction::BuyCityAdvancedActionFromDeck => "normal.site.buy_city_aa_deck",
         LegalAction::AddEliteToOffer => "normal.site.add_elite_to_offer",
+        LegalAction::AddRegularUnitToOffer => crate::vocab::SOURCE_ADD_REGULAR_UNIT_TO_OFFER,
+        LegalAction::PursueStragglers { .. } => crate::vocab::SOURCE_PURSUE_STRAGGLERS,
         LegalAction::SelectArtifact { .. } => "pending.select_artifact",
         LegalAction::BurnMonastery => "normal.site.burn_monastery",
         LegalAction::ActivateMagicalGlade { .. } => SOURCE_ACTIVATE_MAGICAL_GLADE,
@@ -607,6 +609,10 @@ mod tests {
             },
             LegalAction::BuyCityAdvancedActionFromDeck,
             LegalAction::AddEliteToOffer,
+            LegalAction::AddRegularUnitToOffer,
+            LegalAction::PursueStragglers {
+                target: mk_types::enums::PursuitTarget::Green,
+            },
             LegalAction::SelectArtifact {
                 card_id: card_id.clone(),
             },

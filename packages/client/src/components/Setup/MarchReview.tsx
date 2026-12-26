@@ -5,7 +5,13 @@
  * button to begin.
  */
 
-import type { DayNightSequenceConfig, ExpansionId, HeroId, TeamId } from "@mage-knight/shared";
+import type {
+  DayNightSequenceConfig,
+  ExpansionId,
+  HeroId,
+  TeamId,
+  VolkareCampTileModeConfig,
+} from "@mage-knight/shared";
 import {
   EXPANSION_DISPLAY_NAMES,
   TEAM_LABELS,
@@ -15,7 +21,10 @@ import {
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_LABEL_VOLKARE_CAMP,
   VARIANT_PURSUIT_LABEL,
+  VOLKARE_CAMP_MODE_EXCLUDED,
+  VOLKARE_CAMP_MODE_LABELS,
   formatDayNightSequenceSummary,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
@@ -44,6 +53,7 @@ interface MarchReviewProps {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
   };
+  readonly volkareCampTile?: VolkareCampTileModeConfig;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -65,6 +75,7 @@ export function MarchReview({
   pursuitVariant = false,
   controlOverOffers = false,
   higherLevelStart,
+  volkareCampTile,
   cityLevel,
   isLaunchable,
   onBack,
@@ -148,6 +159,12 @@ export function MarchReview({
                 {higherLevelStart.influencePerLevel ?? DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL}{" "}
                 Inf/lvl)
               </dd>
+            </div>
+          )}
+          {volkareCampTile && volkareCampTile !== VOLKARE_CAMP_MODE_EXCLUDED && (
+            <div>
+              <dt>{VARIANT_LABEL_VOLKARE_CAMP}</dt>
+              <dd>{VOLKARE_CAMP_MODE_LABELS[volkareCampTile]}</dd>
             </div>
           )}
           {cityLevel !== undefined && (

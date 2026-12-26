@@ -122,6 +122,9 @@ pub struct LobbyState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub higher_level_influence_per_level: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub volkare_camp_tile: Option<mk_types::enums::VolkareCampTileMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +186,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub higher_level_influence_per_level: Option<u32>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub volkare_camp_tile: Option<mk_types::enums::VolkareCampTileMode>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub randomize_teams: Option<bool>,
@@ -289,6 +295,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "higherLevelInfluencePerLevel")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         higher_level_influence_per_level: Option<u32>,
+        #[serde(default, rename = "volkareCampTile")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        volkare_camp_tile: Option<mk_types::enums::VolkareCampTileMode>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -379,6 +388,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "higherLevelInfluencePerLevel")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         higher_level_influence_per_level: Option<u32>,
+        #[serde(default, rename = "volkareCampTile")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        volkare_camp_tile: Option<mk_types::enums::VolkareCampTileMode>,
         #[serde(default, rename = "randomizeTeams")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         randomize_teams: Option<bool>,

@@ -1567,6 +1567,17 @@ pub struct VolkareState {
     pub deed_discard: Vec<CardId>,
 }
 
+/// State of a live city-replacement Volkare's Camp (`CoreVolkare` variant).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareCampState {
+    pub coord: HexCoord,
+    pub level: u32,
+    pub is_conquered: bool,
+    /// Hex key (`"q,r"`) -> player who hunted stragglers here (at least 1 non-summoned enemy defeated).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pursued_hexes: BTreeMap<String, PlayerId>,
+}
+
 /// Dummy player for solo mode.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DummyPlayer {
@@ -1800,6 +1811,11 @@ impl ScenarioConfig {
     pub fn is_destroyed_city(&self, site_type: SiteType) -> bool {
         self.destroyed_cities && matches!(site_type, SiteType::City | SiteType::VolkaresCamp)
     }
+
+    /// True when Volkare's Camp replaces a live city (excluding ruined-camp scenarios like Lost Relic 4p).
+    pub fn is_live_volkare_camp_city_replacement(&self) -> bool {
+        self.volkare_camp_tile.is_city_replacement() && !self.destroyed_cities
+    }
 }
 
 // =============================================================================
@@ -1898,6 +1914,10 @@ pub struct GameState {
     // Lost Legion antagonist
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare: Option<VolkareState>,
+
+    /// Live city-replacement Volkare's Camp state (Lost Legion variant).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volkare_camp: Option<VolkareCampState>,
 
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub faction_leaders: BTreeMap<Faction, FactionLeaderState>,

@@ -84,6 +84,9 @@ pub struct ClientGameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub volkare: Option<ClientVolkareState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub volkare_camp: Option<ClientVolkareCampState>,
     /// Pending cooperative city assault proposal visible to participants and table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -732,6 +735,18 @@ pub struct ClientVolkareState {
     pub deed_deck_count: usize,
     #[serde(default)]
     pub deed_discard: Vec<CardId>,
+}
+
+/// Client-visible state of a live city-replacement Volkare's Camp.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientVolkareCampState {
+    pub coord: HexCoord,
+    pub level: u32,
+    pub is_conquered: bool,
+    #[serde(default)]
+    pub pursued_hexes: std::collections::BTreeMap<String, PlayerId>,
 }
 
 /// Filtered Player vs. Player combat state sent to clients.

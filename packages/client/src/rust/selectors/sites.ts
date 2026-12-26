@@ -24,6 +24,9 @@ export interface SiteActionInfo {
   buyArtifactAction?: LegalAction;
   canAddElite: boolean;
   addEliteAction?: LegalAction;
+  canAddRegularUnit: boolean;
+  addRegularUnitAction?: LegalAction;
+  pursueStragglersActions: { target: "green" | "red" | "both"; action: LegalAction }[];
   canBuyCityAAFromDeck: boolean;
   buyCityAAFromDeckAction?: LegalAction;
   recruitActions: { unitId: string; offerIndex: number; influenceCost: number; action: LegalAction }[];
@@ -48,6 +51,8 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     canPlunder: false,
     canBuyArtifact: false,
     canAddElite: false,
+    canAddRegularUnit: false,
+    pursueStragglersActions: [],
     canBuyCityAAFromDeck: false,
     recruitActions: [],
     hasSiteActions: false,
@@ -83,6 +88,10 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         case "AddEliteToOffer":
           info.canAddElite = true;
           info.addEliteAction = action;
+          break;
+        case "AddRegularUnitToOffer":
+          info.canAddRegularUnit = true;
+          info.addRegularUnitAction = action;
           break;
         case "BuyCityAdvancedActionFromDeck":
           info.canBuyCityAAFromDeck = true;
@@ -135,6 +144,11 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         replacePlayer: action.ActivateMagicalGlade.replace_player ?? null,
         action,
       });
+    } else if ("PursueStragglers" in action) {
+      info.pursueStragglersActions.push({
+        target: action.PursueStragglers.target,
+        action,
+      });
     }
   }
 
@@ -152,6 +166,8 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     info.canPlunder ||
     info.canBuyArtifact ||
     info.canAddElite ||
+    info.canAddRegularUnit ||
+    info.pursueStragglersActions.length > 0 ||
     info.canBuyCityAAFromDeck ||
     info.recruitActions.length > 0;
 

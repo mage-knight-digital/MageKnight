@@ -358,7 +358,19 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 **Site Type:** Volkare's Camp (Lost Legion expansion); `SiteType::VolkaresCamp` has `fortified: false` and grants no site fortification (troops with printed `Fortified` remain fortified, and assaulting across one of the tile's wall edges adds wall fortification per `#490`).
 
-**Tile:** `TileId::CoreVolkare` contains `SiteType::VolkaresCamp`. Scenario configuration can exclude it, require it in the non-city core section, or replace a city tile using guaranteed, final challenge, or random placement. Player-initiated assaults on Volkare are implemented (`#490`); Camp shield tracking, leader benefits, and straggler pursuit remain `#499`.
+**Movement & Reveal:** Moving onto `VolkaresCamp` costs `2` Move (`VOLKARE_CAMP_MOVE_COST`) both Day and Night (plus `+1` when crossing an interior wall edge on a live camp; ruined camps in `lost_relic_coop_4p` have `destroyed_cities: true` and do not pay the wall surcharge or spawn live Volkare). In live city-replacement modes (`ScenarioConfig::is_live_volkare_camp_city_replacement`), revealing `TileId::CoreVolkare` spawns static Volkare on the rotated camp coordinate with a face-down army sized by the next `city_levels` slot clamped to `VOLKARE_MIN_LEVEL = 4`, and moving adjacent reveals `volkare.army.tokens` both Day and Night.
+
+**Assault Shields & Conquest:** Assaulting Volkare at a live unconquered camp awards camp shields on `camp_hex.shield_tokens` equal to `red + white + floor((gray + green) / 2)` defeated troops. When the final troop is defeated, the camp becomes conquered, its owner (`site.owner`) is set via `resolve_city_leader(&camp_hex.shield_tokens)`, Volkare is removed from the map, and `CityConquered` end-of-game triggers are checked.
+
+**Conquered Camp Benefits (at Camp or adjacent hexes):**
+- **Hand Limit:** Holding at least one camp shield grants `owned_keeps + (is_camp_leader ? 1 : 0)` (adjacent Keeps are not double-counted; in cooperative/team modes, takes the max of Keep, City, and Camp bonuses).
+- **Recruiting & Influence:** `BeginInteraction` is available on the camp and adjacent hexes (including empty hexes and the SE Village, preserving Village healing) unless Reputation is `-7`. Each camp shield grants `+1` Influence during interaction. Keep and Village units can be recruited with no Refugee Camp surcharge.
+- **Silver Unit Action:** During interaction at/adjacent to a conquered camp, players may spend `1` Influence (`VOLKARE_CAMP_REGULAR_UNIT_COST`) via `AddRegularUnitToOffer` (Checkpoint, does not consume the turn action) to flip the top unit of `unit_deck` into the offer.
+- **Hunting Stragglers:** Before taking a turn action (even at Reputation `-7`), if a hex at/adjacent to the conquered camp has not yet been pursued (`VolkareCampState::pursued_hexes`), a player may spend their action via `PursueStragglers { target: Green | Red | Both }` to fight unfortified `EncounterOnly` enemy tokens (0 Reputation change, `Heroes` free). Tokens always return to discard; defeating at least one non-summoned enemy records the hex in `pursued_hexes` (never touching `camp_hex.shield_tokens`) for `+1` toward Greatest Conqueror.
+
+**Scoring:** Conquered live camps count toward `conquered_city_count`, `OBJECTIVE_CITIES_CONQUERED`, and `CityConquest` scoring (`+7` leader / `+4` non-leader shield holder). Each entry in `pursued_hexes` grants `+1` toward Greatest Conqueror.
+
+**Tile:** `TileId::CoreVolkare` contains `SiteType::VolkaresCamp`. Scenario configuration supports `Excluded`, `RequiredInCoreDeck`, `CityReplacementGuaranteed`, `CityReplacementFinalChallenge`, and `CityReplacementRandom`.
 
 ---
 

@@ -54,6 +54,22 @@ export function buildSiteActionItems(info: SiteActionInfo): SiteActionItem[] {
   addMove("draw", "Learn the top card of the Advanced Action deck", "K", info.buyCityAAFromDeckAction);
   addMove("artifact", "Buy an Artifact for 12 Influence", "A", info.buyArtifactAction);
   addMove("elite", "Add an elite Unit to the offer for 2 Influence", "U", info.addEliteAction);
+  addMove("regular-unit", "Add Regular Unit (1 Influence)", "V", info.addRegularUnitAction);
+  for (const pursuit of info.pursueStragglersActions) {
+    const label =
+      pursuit.target === "green"
+        ? "Hunt Stragglers: Green"
+        : pursuit.target === "red"
+          ? "Hunt Stragglers: Red"
+          : "Hunt Stragglers: Both";
+    const shortcut = pursuit.target === "green" ? "G" : pursuit.target === "red" ? "D" : "O";
+    items.push({
+      id: `pursue-${pursuit.target}`,
+      label,
+      shortcut,
+      siteAction: { kind: "legalAction", action: pursuit.action },
+    });
+  }
   addMove("burn", "Burn the monastery", "B", info.burnAction);
   addMove("plunder", "Plunder the village", "P", info.plunderAction);
   for (const [index, glade] of info.activateGladeActions.entries()) {

@@ -159,6 +159,43 @@ pub fn apply_higher_level_variant_option(
     }
 }
 
+/// Validates and applies the optional Volkare's Camp in Place of a City variant.
+///
+/// Rejects non-`Excluded` modes on scenarios without assaultable live cities
+/// (`city_tile_count == 0 || !cities_can_be_entered || destroyed_cities`). When
+/// `mode.is_city_replacement()`, merges `ExpansionId::LostLegion` into `enabled_expansions`.
+pub fn apply_volkare_camp_tile_option(
+    config: &mut ScenarioConfig,
+    volkare_camp_tile: Option<mk_types::enums::VolkareCampTileMode>,
+) -> Result<(), LobbyError> {
+    let Some(mode) = volkare_camp_tile else {
+        return Ok(());
+    };
+    if mode.is_excluded() {
+        return Ok(());
+    }
+    if config.city_tile_count == 0
+        || !config.cities_can_be_entered
+        || config.destroyed_cities
+        || config.cities_friendly_no_leader
+    {
+        return Err(LobbyError::InvalidScenario(
+            "Volkare's Camp variant requires a scenario with assaultable live cities.".to_string(),
+        ));
+    }
+    config.volkare_camp_tile = mode;
+    if mode.is_city_replacement()
+        && !config
+            .enabled_expansions
+            .contains(&mk_types::scoring::ExpansionId::LostLegion)
+    {
+        config
+            .enabled_expansions
+            .push(mk_types::scoring::ExpansionId::LostLegion);
+    }
+    Ok(())
+}
+
 pub fn build_multiplayer_initial_events(
     state: &GameState,
     seed: u32,
@@ -515,6 +552,7 @@ pub struct CreateRoomOptions {
     pub city_level: Option<u32>,
     pub starting_level: Option<u32>,
     pub higher_level_influence_per_level: Option<u32>,
+    pub volkare_camp_tile: Option<mk_types::enums::VolkareCampTileMode>,
     pub random_cities: bool,
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
@@ -543,6 +581,7 @@ struct GameRoom {
     city_level: Option<u32>,
     starting_level: Option<u32>,
     higher_level_influence_per_level: Option<u32>,
+    volkare_camp_tile: Option<mk_types::enums::VolkareCampTileMode>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -565,6 +604,7 @@ impl GameRoom {
             city_level: self.city_level,
             starting_level: self.starting_level,
             higher_level_influence_per_level: self.higher_level_influence_per_level,
+            volkare_camp_tile: self.volkare_camp_tile,
         }
     }
 
@@ -651,6 +691,8 @@ impl GameRoom {
             self.higher_level_influence_per_level,
         )
         .expect("validated higher_level variant must apply");
+        apply_volkare_camp_tile_option(&mut scenario_config, self.volkare_camp_tile)
+            .expect("validated volkare_camp_tile must apply");
 
         let mut state = match teams.as_deref() {
             Some(assigned) => try_create_multiplayer_game_with_teams(
@@ -831,6 +873,7 @@ impl RoomRegistry {
             city_level: None,
             starting_level: None,
             higher_level_influence_per_level: None,
+            volkare_camp_tile: None,
             random_cities: false,
             ambush_variant: false,
             random_tile_orientation: false,
@@ -853,6 +896,7 @@ impl RoomRegistry {
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            volkare_camp_tile,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -876,6 +920,7 @@ impl RoomRegistry {
             starting_level,
             higher_level_influence_per_level,
         )?;
+        apply_volkare_camp_tile_option(&mut scenario_config, volkare_camp_tile)?;
         if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
                 .map_err(LobbyError::HeroNotAvailable)?;
@@ -931,6 +976,7 @@ impl RoomRegistry {
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            volkare_camp_tile,
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,

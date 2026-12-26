@@ -246,6 +246,8 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::BuyCityAdvancedAction { .. } => "BUY_CITY_ADVANCED_ACTION",
         LegalAction::BuyCityAdvancedActionFromDeck => "BUY_CITY_ADVANCED_ACTION_FROM_DECK",
         LegalAction::AddEliteToOffer => "ADD_ELITE_TO_OFFER",
+        LegalAction::AddRegularUnitToOffer => crate::vocab::ACTION_ADD_REGULAR_UNIT_TO_OFFER,
+        LegalAction::PursueStragglers { .. } => crate::vocab::ACTION_PURSUE_STRAGGLERS,
         LegalAction::SelectArtifact { .. } => "SELECT_ARTIFACT",
         LegalAction::BurnMonastery => "BURN_MONASTERY",
         LegalAction::ActivateMagicalGlade { .. } => ACTION_ACTIVATE_MAGICAL_GLADE,
@@ -812,6 +814,17 @@ fn populate_action_features(
         }
         LegalAction::AddEliteToOffer => {
             scalars[SLOT_COST] = scale(2.0, 10.0);
+        }
+        LegalAction::AddRegularUnitToOffer => {
+            scalars[SLOT_COST] = scale(mk_data::sites::VOLKARE_CAMP_REGULAR_UNIT_COST as f32, 10.0);
+        }
+        LegalAction::PursueStragglers { target } => {
+            let idx = match target {
+                mk_types::enums::PursuitTarget::Green => 0.0,
+                mk_types::enums::PursuitTarget::Red => 1.0,
+                mk_types::enums::PursuitTarget::Both => 2.0,
+            };
+            scalars[SLOT_CHOICE_INDEX] = scale(idx, 3.0);
         }
         LegalAction::SelectArtifact { card_id }
         | LegalAction::SelectReward { card_id, .. }
@@ -1702,6 +1715,10 @@ mod tests {
             LegalAction::BuyCityAdvancedAction { card_id: card.clone(), offer_index: 0 },
             LegalAction::BuyCityAdvancedActionFromDeck,
             LegalAction::AddEliteToOffer,
+            LegalAction::AddRegularUnitToOffer,
+            LegalAction::PursueStragglers {
+                target: mk_types::enums::PursuitTarget::Green,
+            },
             LegalAction::SelectArtifact { card_id: card.clone() },
             LegalAction::BurnMonastery,
             LegalAction::ActivateMagicalGlade { replace_player: None },

@@ -29,6 +29,45 @@ export const VARIANT_LABEL_AMBUSH = "Ambush" as const;
 export const VARIANT_LABEL_AMBUSH_FULL = "Ambush Variant" as const;
 export const VARIANT_LABEL_CONTROL_OVER_OFFERS = "Control Over the Offers" as const;
 export const VARIANT_LABEL_HIGHER_LEVEL_START = "Higher-Level Start" as const;
+export const VARIANT_LABEL_VOLKARE_CAMP = "Volkare's Camp" as const;
+export const VOLKARE_CAMP_MODE_EXCLUDED = "excluded" as const;
+export const VOLKARE_CAMP_MODE_REQUIRED_IN_CORE_DECK = "required_in_core_deck" as const;
+export const VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED = "city_replacement_guaranteed" as const;
+export const VOLKARE_CAMP_MODE_CITY_REPLACEMENT_FINAL_CHALLENGE =
+  "city_replacement_final_challenge" as const;
+export const VOLKARE_CAMP_MODE_CITY_REPLACEMENT_RANDOM = "city_replacement_random" as const;
+
+export type VolkareCampTileModeConfig =
+  | typeof VOLKARE_CAMP_MODE_EXCLUDED
+  | typeof VOLKARE_CAMP_MODE_REQUIRED_IN_CORE_DECK
+  | typeof VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED
+  | typeof VOLKARE_CAMP_MODE_CITY_REPLACEMENT_FINAL_CHALLENGE
+  | typeof VOLKARE_CAMP_MODE_CITY_REPLACEMENT_RANDOM;
+
+export const VOLKARE_CAMP_VARIANT_MODES: readonly VolkareCampTileModeConfig[] = [
+  VOLKARE_CAMP_MODE_EXCLUDED,
+  VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED,
+  VOLKARE_CAMP_MODE_CITY_REPLACEMENT_FINAL_CHALLENGE,
+  VOLKARE_CAMP_MODE_CITY_REPLACEMENT_RANDOM,
+];
+
+export const VOLKARE_CAMP_MODE_LABELS: Record<VolkareCampTileModeConfig, string> = {
+  [VOLKARE_CAMP_MODE_EXCLUDED]: "Off",
+  [VOLKARE_CAMP_MODE_REQUIRED_IN_CORE_DECK]: "In Core Deck",
+  [VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED]: "Guaranteed",
+  [VOLKARE_CAMP_MODE_CITY_REPLACEMENT_FINAL_CHALLENGE]: "Final Challenge",
+  [VOLKARE_CAMP_MODE_CITY_REPLACEMENT_RANDOM]: "Random",
+};
+
+export function isValidVolkareCampTileMode(value: unknown): value is VolkareCampTileModeConfig {
+  return (
+    value === VOLKARE_CAMP_MODE_EXCLUDED ||
+    value === VOLKARE_CAMP_MODE_REQUIRED_IN_CORE_DECK ||
+    value === VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED ||
+    value === VOLKARE_CAMP_MODE_CITY_REPLACEMENT_FINAL_CHALLENGE ||
+    value === VOLKARE_CAMP_MODE_CITY_REPLACEMENT_RANDOM
+  );
+}
 /** Minimum valid starting level for the Higher-Level Start variant. */
 export const MIN_HIGHER_LEVEL = 2 as const;
 /** Maximum valid starting level for the Higher-Level Start variant. */
@@ -242,4 +281,6 @@ export interface GameConfig {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
   };
+  /** Optional Lost Legion "Volkare's Camp in Place of a City" variant mode. */
+  readonly volkareCampTile?: VolkareCampTileModeConfig;
 }

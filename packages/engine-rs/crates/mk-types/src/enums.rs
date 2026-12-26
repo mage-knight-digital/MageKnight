@@ -428,6 +428,18 @@ pub enum CombatContext {
     /// Druid Nights Incantation combat (2x Fame, tokens return to discard, crystal rolls at turn end).
     Incantation,
     DestroyedCity,
+    /// Lost Legion Hunting Stragglers combat at/adjacent to conquered Volkare's Camp.
+    VolkarePursuit,
+}
+
+/// Enemy token selection for Hunting Stragglers (`PursueStragglers`) at/adjacent to conquered Volkare's Camp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PursuitTarget {
+    Green,
+    Red,
+    Both,
 }
 
 // =============================================================================
@@ -1302,6 +1314,7 @@ mod tests {
 
 /// Controls inclusion of Volkare's Camp in the tile deck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum VolkareCampTileMode {
     #[default]
@@ -1315,6 +1328,15 @@ pub enum VolkareCampTileMode {
 impl VolkareCampTileMode {
     pub fn is_excluded(&self) -> bool {
         *self == Self::Excluded
+    }
+
+    pub const fn is_city_replacement(self) -> bool {
+        matches!(
+            self,
+            Self::CityReplacementGuaranteed
+                | Self::CityReplacementFinalChallenge
+                | Self::CityReplacementRandom
+        )
     }
 }
 

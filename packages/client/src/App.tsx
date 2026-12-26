@@ -191,6 +191,7 @@ export function App() {
         ...(params.startingLevel !== undefined && params.higherLevelInfluencePerLevel !== undefined
           ? { higherLevelInfluencePerLevel: params.higherLevelInfluencePerLevel }
           : {}),
+        ...(params.volkareCampTile !== undefined ? { volkareCampTile: params.volkareCampTile } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

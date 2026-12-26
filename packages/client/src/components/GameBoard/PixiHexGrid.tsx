@@ -667,6 +667,11 @@ export function PixiHexGrid({
         portalClosed={state?.portalClosed}
         ambushVariant={state?.ambushVariant}
         isSeparatedByWall={hasWallBetween(state?.map.walls, playerPosition, tooltipHoveredHex)}
+        pursuedByPlayerId={
+          tooltipHoveredHex
+            ? (state?.volkareCamp?.pursuedHexes[hexKey(tooltipHoveredHex)] ?? null)
+            : null
+        }
         onMouseEnter={handleTooltipMouseEnter}
         onMouseLeave={handleTooltipMouseLeave}
       />

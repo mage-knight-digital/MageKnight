@@ -80,6 +80,12 @@ pub const CITY_AA_PURCHASE_COST: u32 = 6;
 /// Influence cost to add an elite unit from the deck to the offer (white city).
 pub const CITY_ELITE_UNIT_COST: u32 = 2;
 
+/// Influence cost to add a regular unit from the deck to the offer at/adjacent to conquered Volkare's Camp.
+pub const VOLKARE_CAMP_REGULAR_UNIT_COST: u32 = 1;
+
+/// Fixed Move cost to enter Volkare's Camp (Day or Night, before wall surcharge).
+pub const VOLKARE_CAMP_MOVE_COST: u32 = 2;
+
 // =============================================================================
 // Conquest rewards
 // =============================================================================

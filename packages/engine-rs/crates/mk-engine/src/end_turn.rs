@@ -697,7 +697,11 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                 .any(|owner| owner == player_id || crate::teams::are_allies(state, player_id, owner))
         }
     };
-    let owned_keep_count = if is_team_or_coop {
+    let conquered_camp_hex = crate::volkare::conquered_volkare_camp_at_or_adjacent(state, player_pos)
+        .and_then(|camp| state.map.hexes.get(&camp.coord.key()));
+    let has_camp_shield = conquered_camp_hex
+        .is_some_and(|camp_hex| camp_hex.shield_tokens.contains(player_id));
+    let owned_keep_count = if is_team_or_coop || has_camp_shield {
         state
             .map
             .hexes
@@ -714,10 +718,16 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
     } else {
         0
     };
+    let camp_bonus = if let Some(camp_hex) = conquered_camp_hex.filter(|_| has_camp_shield) {
+        let is_camp_leader = resolve_city_leader(&camp_hex.shield_tokens) == Some(player_id);
+        owned_keep_count + usize::from(is_camp_leader)
+    } else {
+        0
+    };
     let mut adjacent_to_friendly_keep = false;
     let mut max_city_bonus = 0usize;
 
-    let mut bonus = 0usize;
+    let mut bonus = camp_bonus;
     for coord in &hexes_to_check {
         let key = coord.key();
         if let Some(hex_state) = state.map.hexes.get(&key) {
@@ -729,7 +739,11 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                     SiteType::Keep if is_team_or_coop && is_friendly_keep(hex_state, site) => {
                         adjacent_to_friendly_keep = true;
                     }
-                    SiteType::Keep if !is_team_or_coop && hex_state.shield_tokens.contains(player_id) => {
+                    SiteType::Keep
+                        if !is_team_or_coop
+                            && !has_camp_shield
+                            && hex_state.shield_tokens.contains(player_id) =>
+                    {
                         bonus += 1;
                     }
                     SiteType::City
@@ -759,7 +773,7 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
             0
         };
         // Rulebook p. 10 & p. 14: when near both Keep and City, apply only the higher bonus.
-        return keep_bonus.max(max_city_bonus);
+        return keep_bonus.max(max_city_bonus).max(camp_bonus);
     }
     bonus
 }

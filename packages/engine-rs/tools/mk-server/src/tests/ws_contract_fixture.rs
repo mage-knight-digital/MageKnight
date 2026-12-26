@@ -172,6 +172,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact",
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat",
         LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft",
+        LegalAction::AddRegularUnitToOffer => "AddRegularUnitToOffer",
+        LegalAction::PursueStragglers { .. } => "PursueStragglers",
         LegalAction::Undo => "Undo",
     }
 }
@@ -498,11 +500,15 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             token_id: faction_token_id,
             bonus: FactionTokenDiscardBonus::Fame,
         },
+        LegalAction::AddRegularUnitToOffer,
+        LegalAction::PursueStragglers {
+            target: mk_types::enums::PursuitTarget::Both,
+        },
         LegalAction::Undo,
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 100);
+    assert_eq!(unique_tags.len(), 102);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -1543,6 +1549,7 @@ async fn websocket_contract_fixture() {
         city_level: None,
         starting_level: None,
         higher_level_influence_per_level: None,
+        volkare_camp_tile: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

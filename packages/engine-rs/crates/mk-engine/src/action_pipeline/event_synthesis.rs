@@ -784,6 +784,8 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::BuyCityAdvancedAction { .. } => "BuyCityAdvancedAction".to_string(),
         LegalAction::BuyCityAdvancedActionFromDeck => "BuyCityAdvancedActionFromDeck".to_string(),
         LegalAction::AddEliteToOffer => "AddEliteToOffer".to_string(),
+        LegalAction::AddRegularUnitToOffer => "AddRegularUnitToOffer".to_string(),
+        LegalAction::PursueStragglers { .. } => "PursueStragglers".to_string(),
         LegalAction::SelectArtifact { .. } => "SelectArtifact".to_string(),
         LegalAction::BuySpell { .. } => "BuySpell".to_string(),
         LegalAction::LearnAdvancedAction { .. } => "LearnAdvancedAction".to_string(),

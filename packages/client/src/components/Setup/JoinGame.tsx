@@ -8,7 +8,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { HeroId } from "@mage-knight/shared";
 import {
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_VOLKARE_CAMP,
   VARIANT_PURSUIT_LABEL,
+  VOLKARE_CAMP_MODE_EXCLUDED,
+  VOLKARE_CAMP_MODE_LABELS,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -373,6 +376,11 @@ export function JoinGame({
           {lobby.pursuitVariant && (
             <span className="setup-spine__context-value">
               {VARIANT_PURSUIT_LABEL}
+            </span>
+          )}
+          {lobby.volkareCampTile && lobby.volkareCampTile !== VOLKARE_CAMP_MODE_EXCLUDED && (
+            <span className="setup-spine__context-value">
+              {VARIANT_LABEL_VOLKARE_CAMP}: {VOLKARE_CAMP_MODE_LABELS[lobby.volkareCampTile]}
             </span>
           )}
           {dayNightSummary && (

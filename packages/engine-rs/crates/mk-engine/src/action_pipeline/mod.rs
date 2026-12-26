@@ -192,6 +192,7 @@ fn dispatch_action(
             | LegalAction::AltarTribute { .. }
             | LegalAction::BeginInteraction
             | LegalAction::BurnMonastery
+            | LegalAction::PursueStragglers { .. }
             | LegalAction::PerformIncantation
             | LegalAction::DeclareRest
     ) {
@@ -621,6 +622,12 @@ fn dispatch_action(
             sites::apply_buy_city_aa_from_deck(state, player_idx)
         }
         LegalAction::AddEliteToOffer => sites::apply_add_elite_to_offer(state, player_idx),
+        LegalAction::AddRegularUnitToOffer => {
+            sites::apply_add_regular_unit_to_offer(state, player_idx)
+        }
+        LegalAction::PursueStragglers { target } => {
+            sites::apply_pursue_stragglers(state, player_idx, *target)
+        }
         LegalAction::SelectArtifact { card_id } => {
             sites::apply_select_artifact(state, player_idx, card_id)
         }
@@ -755,6 +762,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::BuyCityAdvancedAction { .. }
         | LegalAction::BuyCityAdvancedActionFromDeck
         | LegalAction::AddEliteToOffer
+        | LegalAction::AddRegularUnitToOffer
+        | LegalAction::PursueStragglers { .. }
         | LegalAction::UseFactionToken { .. }
         | LegalAction::DiscardFactionTokenForBonus { .. } => true,
 

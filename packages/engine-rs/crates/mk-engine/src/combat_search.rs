@@ -2235,6 +2235,7 @@ fn build_combat_transposition_key(
         interactive_skill_center,
         pending_source_opening_returns,
         night_incantation_players: _,
+        volkare_camp: _,
     } = state;
 
     let player = &players[0];
@@ -2781,6 +2782,7 @@ fn build_combat_transposition_key(
             CombatContext::LiberateLocation => 8,
             CombatContext::Incantation => 9,
             CombatContext::DestroyedCity => 10,
+            CombatContext::VolkarePursuit => 11,
         });
         e.write_u32(*fame_multiplier);
 

@@ -12,6 +12,7 @@ import type {
   DayNightSequenceConfig,
   ExpansionId,
   TimeOfDay,
+  VolkareCampTileModeConfig,
 } from "@mage-knight/shared";
 import {
   ALL_EXPANSIONS,
@@ -36,8 +37,11 @@ import {
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_LABEL_VOLKARE_CAMP,
   VARIANT_PURSUIT_DESCRIPTION,
   VARIANT_PURSUIT_LABEL,
+  VOLKARE_CAMP_MODE_LABELS,
+  VOLKARE_CAMP_VARIANT_MODES,
   expandDayNightSequencePreview,
   formatScenarioRounds,
   formatTimeOfDay,
@@ -101,6 +105,8 @@ interface AdventureStepProps {
   readonly onToggleHigherLevelStart?: () => void;
   readonly onHigherLevelStartingLevelChange?: (level: number) => void;
   readonly onHigherLevelInfluencePerLevelChange?: (value: number) => void;
+  readonly volkareCampTile?: VolkareCampTileModeConfig;
+  readonly onVolkareCampTileChange?: (mode: VolkareCampTileModeConfig) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -150,6 +156,8 @@ export function AdventureStep({
   onToggleHigherLevelStart,
   onHigherLevelStartingLevelChange,
   onHigherLevelInfluencePerLevelChange,
+  volkareCampTile,
+  onVolkareCampTileChange,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -539,6 +547,26 @@ export function AdventureStep({
               />
             </div>
           )}
+
+        {volkareCampTile !== undefined && onVolkareCampTileChange && (
+          <div className="setup-feature__option" role="group" aria-label={VARIANT_LABEL_VOLKARE_CAMP}>
+            <span className="setup-feature__option-label">{VARIANT_LABEL_VOLKARE_CAMP}</span>
+            {VOLKARE_CAMP_VARIANT_MODES.map((mode) => {
+              const selected = volkareCampTile === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`setup-toggle ${selected ? "is-on" : ""}`}
+                  onClick={() => onVolkareCampTileChange(mode)}
+                  aria-pressed={selected}
+                >
+                  {VOLKARE_CAMP_MODE_LABELS[mode]}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {cityLevelInfo && onCityLevelChange && (() => {
           const effectiveLevel = cityLevel ?? cityLevelInfo.defaultLevel;

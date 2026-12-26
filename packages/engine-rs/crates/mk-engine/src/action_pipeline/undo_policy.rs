@@ -197,6 +197,8 @@ impl UndoPolicy {
             | LegalAction::BuyCityAdvancedAction { .. }
             | LegalAction::BuyCityAdvancedActionFromDeck
             | LegalAction::AddEliteToOffer
+            | LegalAction::AddRegularUnitToOffer
+            | LegalAction::PursueStragglers { .. }
             | LegalAction::SelectArtifact { .. }
             | LegalAction::BuySpell { .. }
             | LegalAction::BurnMonastery

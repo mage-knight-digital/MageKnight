@@ -20,6 +20,7 @@ import type {
   HeroId,
   TeamId,
   TimeOfDay,
+  VolkareCampTileModeConfig,
 } from "@mage-knight/shared";
 import {
   ALL_EXPANSIONS,
@@ -89,9 +90,11 @@ import {
   isLostRelicScenario,
   isTeamScenario,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+  VOLKARE_CAMP_MODE_EXCLUDED,
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
+  isValidVolkareCampTileMode,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
 } from "@mage-knight/shared";
@@ -661,6 +664,28 @@ function isBalanced2v2(teams: readonly TeamId[]): boolean {
   return teamA === 2 && teamB === 2;
 }
 
+const VOLKARE_CAMP_SCENARIO_IDS = new Set<GameConfig["scenarioId"]>([
+  SCENARIO_SOLO_CONQUEST,
+  SCENARIO_FULL_CONQUEST_2P,
+  SCENARIO_FULL_CONQUEST_3P,
+  SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_BLITZ_CONQUEST_2P,
+  SCENARIO_BLITZ_CONQUEST_3P,
+  SCENARIO_BLITZ_CONQUEST_4P,
+]);
+
+function supportsVolkareCampScenarioKey(key: SetupScenarioKey): boolean {
+  return (
+    key === SETUP_SCENARIO_SOLO_CONQUEST ||
+    key === SETUP_SCENARIO_FULL_CONQUEST ||
+    key === SETUP_SCENARIO_BLITZ_CONQUEST
+  );
+}
+
+function supportsVolkareCampScenarioId(scenarioId: GameConfig["scenarioId"]): boolean {
+  return VOLKARE_CAMP_SCENARIO_IDS.has(scenarioId);
+}
+
 export function createGameConfigForSetup(
   playerCount: number,
   selectedHeroes: readonly (HeroId | null)[],
@@ -679,10 +704,14 @@ export function createGameConfigForSetup(
   higherLevelStart?: {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
-  }
+  },
+  volkareCampTile?: VolkareCampTileModeConfig
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
+    return null;
+  }
+  if (volkareCampTile !== undefined && !isValidVolkareCampTileMode(volkareCampTile)) {
     return null;
   }
   if (higherLevelStart) {
@@ -726,6 +755,13 @@ export function createGameConfigForSetup(
   const effectiveJustFame =
     justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
   const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
+  const effectiveVolkareCampTile =
+    !launchConfig.serverScenario &&
+    volkareCampTile !== undefined &&
+    volkareCampTile !== VOLKARE_CAMP_MODE_EXCLUDED &&
+    supportsVolkareCampScenarioId(launchConfig.scenarioId)
+      ? volkareCampTile
+      : undefined;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -745,6 +781,7 @@ export function createGameConfigForSetup(
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
+    ...(effectiveVolkareCampTile !== undefined ? { volkareCampTile: effectiveVolkareCampTile } : {}),
   };
 }
 
@@ -762,6 +799,7 @@ export interface CreateOnlineRoomParams {
   readonly cityLevel?: number;
   readonly startingLevel?: number;
   readonly higherLevelInfluencePerLevel?: number;
+  readonly volkareCampTile?: VolkareCampTileModeConfig;
 }
 
 interface SetupScreenProps {
@@ -855,6 +893,9 @@ export function SetupScreen({
   const [higherLevelInfluencePerLevel, setHigherLevelInfluencePerLevel] = useState<number>(
     DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL
   );
+  const [volkareCampTile, setVolkareCampTile] = useState<VolkareCampTileModeConfig>(
+    VOLKARE_CAMP_MODE_EXCLUDED
+  );
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
@@ -878,6 +919,11 @@ export function SetupScreen({
   const isCurrentTeamScenario = isTeamScenario(scenarioId);
   const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
   const supportsRandomCities = !isLostRelicScenario(selectedScenarioKey);
+  const supportsVolkareCamp = supportsVolkareCampScenarioKey(selectedScenarioKey);
+  const effectiveVolkareCampTile =
+    supportsVolkareCamp && volkareCampTile !== VOLKARE_CAMP_MODE_EXCLUDED
+      ? volkareCampTile
+      : undefined;
   const supportsHigherLevelStart = Boolean(launchConfig && !launchConfig.serverScenario);
   const effectiveHigherLevelStart = useMemo(
     () =>
@@ -977,6 +1023,9 @@ export function SetupScreen({
       }
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
+      }
+      if (!supportsVolkareCampScenarioKey(key)) {
+        setVolkareCampTile(VOLKARE_CAMP_MODE_EXCLUDED);
       }
       setCityLevelOverride(undefined);
     },
@@ -1134,6 +1183,9 @@ export function SetupScreen({
               higherLevelInfluencePerLevel: effectiveHigherLevelStart.influencePerLevel,
             }
           : {}),
+        ...(effectiveVolkareCampTile !== undefined
+          ? { volkareCampTile: effectiveVolkareCampTile }
+          : {}),
       });
       return;
     }
@@ -1146,6 +1198,7 @@ export function SetupScreen({
     effectiveCityLevel,
     effectiveDayNightSequence,
     effectiveHigherLevelStart,
+    effectiveVolkareCampTile,
     isCurrentTeamScenario,
     isOnlineCreate,
     launchConfig,
@@ -1213,7 +1266,8 @@ export function SetupScreen({
       pursuitVariant,
       effectiveControlOverOffers,
       isCurrentTeamScenario ? selectedTeams : undefined,
-      effectiveHigherLevelStart
+      effectiveHigherLevelStart,
+      effectiveVolkareCampTile
     );
     if (config) onComplete(config);
   }, [
@@ -1224,6 +1278,7 @@ export function SetupScreen({
     effectiveControlOverOffers,
     effectiveHigherLevelStart,
     effectiveJustFame,
+    effectiveVolkareCampTile,
     enabledExpansions,
     isCurrentTeamScenario,
     launchConfig,
@@ -1310,6 +1365,8 @@ export function SetupScreen({
           onHigherLevelInfluencePerLevelChange={
             supportsHigherLevelStart ? setHigherLevelInfluencePerLevel : undefined
           }
+          volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
+          onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -1359,6 +1416,7 @@ export function SetupScreen({
           pursuitVariant={pursuitVariant}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
+          volkareCampTile={effectiveVolkareCampTile}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

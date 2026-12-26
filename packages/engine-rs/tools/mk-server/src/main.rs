@@ -120,6 +120,7 @@ async fn create_game_handler(
             city_level: req.city_level,
             starting_level: req.starting_level,
             higher_level_influence_per_level: req.higher_level_influence_per_level,
+            volkare_camp_tile: req.volkare_camp_tile,
             random_cities: req.random_cities.unwrap_or(false),
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
@@ -929,6 +930,7 @@ async fn handle_ws_text_frame(
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            volkare_camp_tile,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -976,6 +978,7 @@ async fn handle_ws_text_frame(
                     city_level,
                     starting_level,
                     higher_level_influence_per_level,
+                    volkare_camp_tile,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1038,6 +1041,7 @@ async fn handle_ws_text_frame(
                     city_level: None,
                     starting_level: None,
                     higher_level_influence_per_level: None,
+                    volkare_camp_tile: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1102,6 +1106,7 @@ async fn handle_ws_text_frame(
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            volkare_camp_tile,
             randomize_teams,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
@@ -1115,6 +1120,7 @@ async fn handle_ws_text_frame(
                     city_level,
                     starting_level,
                     higher_level_influence_per_level,
+                    volkare_camp_tile,
                     random_cities: random_cities.unwrap_or(false),
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
@@ -2045,6 +2051,7 @@ mod tests {
                 city_level,
                 starting_level,
                 higher_level_influence_per_level,
+                volkare_camp_tile,
                 randomize_teams,
             } => {
                 assert_eq!(player_count, 3);
@@ -2060,6 +2067,7 @@ mod tests {
                 assert!(city_level.is_none());
                 assert!(starting_level.is_none());
                 assert!(higher_level_influence_per_level.is_none());
+                assert!(volkare_camp_tile.is_none());
                 assert!(randomize_teams.is_none());
             }
             _ => panic!("expected create_room"),
@@ -2120,6 +2128,7 @@ mod tests {
             city_level: None,
             starting_level: None,
             higher_level_influence_per_level: None,
+            volkare_camp_tile: None,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -9011,5 +9020,94 @@ mod tests {
             .unwrap();
         assert_eq!(created.lobby.starting_level, Some(3));
         assert_eq!(created.lobby.higher_level_influence_per_level, Some(4));
+    }
+
+    #[test]
+    fn volkare_camp_variant_validates_options_and_merges_lost_legion() {
+        use mk_types::enums::VolkareCampTileMode;
+
+        // 1. Rejected on training drills.
+        let drill_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            volkare_camp_tile: Some(VolkareCampTileMode::CityReplacementGuaranteed),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(drill_err.message().contains("Volkare's Camp"));
+
+        // 2. Rejected on scenarios with zero city tiles (First Reconnaissance).
+        let recon_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            volkare_camp_tile: Some(VolkareCampTileMode::CityReplacementGuaranteed),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(recon_err.message().contains("Volkare's Camp"));
+
+        // 3. Rejected on destroyed-cities scenarios (Lost Relic Co-op 4p).
+        let lost_relic_err = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_LOST_RELIC_COOP_4P.to_string()),
+            players: Some(vec![
+                NewGamePlayer { player_id: DEFAULT_PLAYER_ID.to_string(), hero: Hero::Arythea, team: None },
+                NewGamePlayer { player_id: TEST_PLAYER_1.to_string(), hero: Hero::Tovak, team: None },
+                NewGamePlayer { player_id: TEST_PLAYER_2.to_string(), hero: Hero::Goldyx, team: None },
+                NewGamePlayer { player_id: "player_3".to_string(), hero: Hero::Norowas, team: None },
+            ]),
+            volkare_camp_tile: Some(VolkareCampTileMode::CityReplacementRandom),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(lost_relic_err.message().contains("Volkare's Camp"));
+
+        // 4. Valid Solo Conquest merges LostLegion and configures camp mode.
+        let session = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            volkare_camp_tile: Some(VolkareCampTileMode::CityReplacementFinalChallenge),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            session.state.scenario_config.volkare_camp_tile,
+            VolkareCampTileMode::CityReplacementFinalChallenge
+        );
+        assert!(session
+            .state
+            .scenario_config
+            .enabled_expansions
+            .contains(&ExpansionId::LostLegion));
+
+        // 5. Lobby surfaces volkare_camp_tile on LobbyState and rejects invalid scenarios.
+        let mut registry = RoomRegistry::default();
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_MINE_LIBERATION_2P.to_string()),
+                volkare_camp_tile: Some(VolkareCampTileMode::CityReplacementGuaranteed),
+                ..Default::default()
+            })
+            .is_err());
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                volkare_camp_tile: Some(VolkareCampTileMode::CityReplacementGuaranteed),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            created.lobby.volkare_camp_tile,
+            Some(VolkareCampTileMode::CityReplacementGuaranteed)
+        );
     }
 }

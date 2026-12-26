@@ -9,7 +9,7 @@ use mk_data::levels::get_level_stats;
 use mk_data::sites::{
     acts_as_magical_glade, healing_cost, is_inhabited, CITY_AA_PURCHASE_COST,
     CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST,
-    SPELL_PURCHASE_COST,
+    SPELL_PURCHASE_COST, VOLKARE_CAMP_REGULAR_UNIT_COST,
 };
 use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
@@ -109,14 +109,19 @@ fn pending_interaction_bonus_with_rep_sign(
 
     let pos = player.position?;
     let hex_state = state.map.hexes.get(&pos.key())?;
-    let site = hex_state.site.as_ref()?;
+    let site = hex_state.site.as_ref();
+    let at_inhabited = site
+        .is_some_and(|s| is_inhabited(s.site_type) && !state.scenario_config.is_destroyed_city(s.site_type));
+    let conquered_camp = crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos);
 
-    if !is_inhabited(site.site_type) || state.scenario_config.is_destroyed_city(site.site_type) {
+    if !at_inhabited && conquered_camp.is_none() {
         return None;
     }
 
     let rep_bonus = rep_sign * reputation_influence_bonus(effective_reputation(state, player_idx));
-    let shield_bonus = if site.site_type == SiteType::City && site.is_conquered {
+    let city_shield_bonus = if site.is_some_and(|s| s.site_type == SiteType::City && s.is_conquered)
+        && !state.scenario_config.is_destroyed_city(SiteType::City)
+    {
         hex_state
             .shield_tokens
             .iter()
@@ -125,8 +130,18 @@ fn pending_interaction_bonus_with_rep_sign(
     } else {
         0
     };
+    let camp_shield_bonus = conquered_camp
+        .and_then(|camp| state.map.hexes.get(&camp.coord.key()))
+        .map(|camp_hex| {
+            camp_hex
+                .shield_tokens
+                .iter()
+                .filter(|id| **id == player.id)
+                .count() as i32
+        })
+        .unwrap_or(0);
 
-    Some(rep_bonus + shield_bonus)
+    Some(rep_bonus + city_shield_bonus + camp_shield_bonus)
 }
 
 /// Compute effective influence at a site, accounting for reputation bonus and
@@ -182,7 +197,8 @@ pub(crate) fn apply_interaction_bonus_if_needed(state: &mut GameState, player_id
 /// Validated site context for a commerce/recruitment action.
 pub(crate) struct CommerceSiteContext<'a> {
     pub coord: HexCoord,
-    pub site: &'a Site,
+    pub site: Option<&'a Site>,
+    pub at_conquered_camp: bool,
     pub effective_influence: u32,
 }
 
@@ -217,31 +233,43 @@ pub(crate) fn has_glade_recruitable_unit_in_offer(state: &GameState) -> bool {
     })
 }
 
-/// Whether the player can start an interaction window (`BeginInteraction`) at `site`.
-pub(crate) fn can_begin_interaction(state: &GameState, player: &PlayerState, site: &Site) -> bool {
+/// Whether the player can start an interaction window (`BeginInteraction`) at `pos`/`site`.
+pub(crate) fn can_begin_interaction(
+    state: &GameState,
+    player: &PlayerState,
+    pos: HexCoord,
+    site: Option<&Site>,
+) -> bool {
     let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
     let is_healing = player
         .flags
         .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
-    let site_supports_interaction = is_inhabited(site.site_type)
-        || (acts_as_magical_glade(site.site_type)
-            && player.position.is_some_and(|pos| {
-                site_accessible_for_recruitment_at(state, pos, site, &player.id)
-            })
-            && has_glade_recruitable_unit_in_offer(state));
-
-    !is_interacting
-        && !is_healing
-        && site_supports_interaction
-        && !player
+    if is_interacting
+        || is_healing
+        || player
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-        && site_accessible_for_interaction(state, &player.id, site)
-        && !site.is_burned
+    {
+        return false;
+    }
+
+    let local_site_ok = site.is_some_and(|s| {
+        let site_supports_interaction = is_inhabited(s.site_type)
+            || (acts_as_magical_glade(s.site_type)
+                && site_accessible_for_recruitment_at(state, pos, s, &player.id)
+                && has_glade_recruitable_unit_in_offer(state));
+        site_supports_interaction
+            && site_accessible_for_interaction(state, &player.id, s)
+            && !s.is_burned
+    });
+    let camp_ok = crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos).is_some();
+
+    local_site_ok || camp_ok
 }
 
 /// Common preconditions for all commerce and recruitment actions:
-/// not in combat, not resting, not at X-space reputation (-7), and standing on a site.
+/// not in combat, not resting, not at X-space reputation (-7), and standing on a site
+/// (or on/adjacent to a conquered Volkare's Camp).
 fn validate_commerce_context<'a>(
     state: &'a GameState,
     player_idx: usize,
@@ -276,14 +304,17 @@ fn validate_commerce_context<'a>(
         .hexes
         .get(&pos.key())
         .ok_or_else(|| format!("{action_name}: hex not found"))?;
-    let site = hex_state
-        .site
-        .as_ref()
-        .ok_or_else(|| format!("{action_name}: no site on hex"))?;
+    let at_conquered_camp =
+        crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos).is_some();
+    let site = hex_state.site.as_ref();
+    if site.is_none() && !at_conquered_camp {
+        return Err(format!("{action_name}: no site on hex"));
+    }
 
     Ok(CommerceSiteContext {
         coord: pos,
         site,
+        at_conquered_camp,
         effective_influence: compute_effective_influence(state, player_idx),
     })
 }
@@ -436,8 +467,11 @@ pub(crate) fn validate_interact_site(
     }
 
     let ctx = validate_commerce_context(state, player_idx, "InteractSite")?;
+    let site = ctx
+        .site
+        .ok_or_else(|| "InteractSite: no site on hex".to_string())?;
     let cost_per_wound =
-        site_healing_cost_if_accessible(state, &state.players[player_idx].id, ctx.site)
+        site_healing_cost_if_accessible(state, &state.players[player_idx].id, site)
         .ok_or_else(|| "InteractSite: site is not accessible for healing".to_string())?;
 
     let player = &state.players[player_idx];
@@ -470,8 +504,11 @@ pub(crate) fn validate_heal_unit_at_site(
     unit_instance_id: &UnitInstanceId,
 ) -> Result<UnitSiteHealPlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "HealUnitAtSite")?;
+    let site = ctx
+        .site
+        .ok_or_else(|| "HealUnitAtSite: no site on hex".to_string())?;
     let cost_per_hp =
-        site_healing_cost_if_accessible(state, &state.players[player_idx].id, ctx.site)
+        site_healing_cost_if_accessible(state, &state.players[player_idx].id, site)
         .ok_or_else(|| "HealUnitAtSite: site is not accessible for healing".to_string())?;
 
     let player = &state.players[player_idx];
@@ -507,10 +544,13 @@ pub(crate) fn validate_buy_spell(
     mana_color: BasicManaColor,
 ) -> Result<SpellPurchasePlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "BuySpell")?;
+    let site = ctx
+        .site
+        .ok_or_else(|| "BuySpell: no site on hex".to_string())?;
     let player = &state.players[player_idx];
 
-    if !can_buy_spell_at_mage_tower(state, ctx.site, player)
-        && !can_use_city_commerce(ctx.site, player, BasicManaColor::Blue)
+    if !can_buy_spell_at_mage_tower(state, site, player)
+        && !can_use_city_commerce(site, player, BasicManaColor::Blue)
     {
         return Err("BuySpell: site does not allow buying spells".into());
     }
@@ -557,7 +597,10 @@ pub(crate) fn validate_learn_advanced_action(
     offer_index: usize,
 ) -> Result<OfferCardPurchasePlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "LearnAA")?;
-    if !can_learn_aa_at_monastery(ctx.site) {
+    let site = ctx
+        .site
+        .ok_or_else(|| "LearnAA: no site on hex".to_string())?;
+    if !can_learn_aa_at_monastery(site) {
         return Err("LearnAA: site does not allow learning monastery advanced actions".into());
     }
 
@@ -587,9 +630,12 @@ pub(crate) fn validate_buy_city_advanced_action(
     offer_index: usize,
 ) -> Result<OfferCardPurchasePlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "BuyCityAA")?;
+    let site = ctx
+        .site
+        .ok_or_else(|| "BuyCityAA: no site on hex".to_string())?;
     let player = &state.players[player_idx];
 
-    if !can_use_city_commerce(ctx.site, player, BasicManaColor::Green) {
+    if !can_use_city_commerce(site, player, BasicManaColor::Green) {
         return Err("BuyCityAA: site does not allow green city AA purchases".into());
     }
 
@@ -617,9 +663,12 @@ pub(crate) fn validate_buy_city_aa_from_deck(
     player_idx: usize,
 ) -> Result<u32, String> {
     let ctx = validate_commerce_context(state, player_idx, "BuyCityAAFromDeck")?;
+    let site = ctx
+        .site
+        .ok_or_else(|| "BuyCityAAFromDeck: no site on hex".to_string())?;
     let player = &state.players[player_idx];
 
-    if !can_use_city_commerce(ctx.site, player, BasicManaColor::Green) {
+    if !can_use_city_commerce(site, player, BasicManaColor::Green) {
         return Err("BuyCityAAFromDeck: site does not allow green city AA purchases".into());
     }
 
@@ -637,9 +686,12 @@ pub(crate) fn validate_buy_city_aa_from_deck(
 /// Validate `BuyArtifact` (Red City).
 pub(crate) fn validate_buy_artifact(state: &GameState, player_idx: usize) -> Result<u32, String> {
     let ctx = validate_commerce_context(state, player_idx, "BuyArtifact")?;
+    let site = ctx
+        .site
+        .ok_or_else(|| "BuyArtifact: no site on hex".to_string())?;
     let player = &state.players[player_idx];
 
-    if !can_use_city_commerce(ctx.site, player, BasicManaColor::Red) {
+    if !can_use_city_commerce(site, player, BasicManaColor::Red) {
         return Err("BuyArtifact: site does not allow red city artifact purchases".into());
     }
 
@@ -660,9 +712,12 @@ pub(crate) fn validate_add_elite_to_offer(
     player_idx: usize,
 ) -> Result<u32, String> {
     let ctx = validate_commerce_context(state, player_idx, "AddEliteToOffer")?;
+    let site = ctx
+        .site
+        .ok_or_else(|| "AddEliteToOffer: no site on hex".to_string())?;
     let player = &state.players[player_idx];
 
-    if !can_use_city_commerce(ctx.site, player, BasicManaColor::White) {
+    if !can_use_city_commerce(site, player, BasicManaColor::White) {
         return Err("AddEliteToOffer: site does not allow white city elite addition".into());
     }
 
@@ -675,6 +730,32 @@ pub(crate) fn validate_add_elite_to_offer(
     }
 
     Ok(CITY_ELITE_UNIT_COST)
+}
+
+/// Validate `AddRegularUnitToOffer` (conquered Volkare's Camp or adjacent hex).
+pub(crate) fn validate_add_regular_unit_to_offer(
+    state: &GameState,
+    player_idx: usize,
+) -> Result<u32, String> {
+    if !state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::IS_INTERACTING)
+    {
+        return Err("AddRegularUnitToOffer: not interacting".into());
+    }
+    let ctx = validate_commerce_context(state, player_idx, "AddRegularUnitToOffer")?;
+    if !ctx.at_conquered_camp {
+        return Err(
+            "AddRegularUnitToOffer: not at or adjacent to conquered Volkare's Camp".into(),
+        );
+    }
+    if ctx.effective_influence < VOLKARE_CAMP_REGULAR_UNIT_COST {
+        return Err("AddRegularUnitToOffer: insufficient influence".into());
+    }
+    if state.decks.unit_deck.is_empty() {
+        return Err("AddRegularUnitToOffer: unit deck empty".into());
+    }
+    Ok(VOLKARE_CAMP_REGULAR_UNIT_COST)
 }
 
 // =============================================================================
@@ -829,13 +910,90 @@ pub(crate) fn maybe_bind_overflow_to_bonds_slot(
     }
 }
 
+/// Resolve the effective `RecruitSite` for `unit` at `coord`/`site`.
+///
+/// Returns `(recruit_site, via_camp)` where `via_camp` is `true` when recruited via
+/// a conquered Volkare's Camp at or adjacent to `coord` (Keep or Village units, `camp_mod = 0`,
+/// never treated as a Magical Glade).
+pub(crate) fn resolve_unit_recruit_site(
+    state: &GameState,
+    coord: HexCoord,
+    site: Option<&Site>,
+    player_id: &PlayerId,
+    unit: &UnitDefinition,
+) -> Option<(RecruitSite, bool)> {
+    let at_conquered_camp =
+        crate::volkare::conquered_volkare_camp_at_or_adjacent(state, coord).is_some();
+    let camp_eligible = at_conquered_camp
+        && (unit.recruit_sites.contains(&RecruitSite::Keep)
+            || unit.recruit_sites.contains(&RecruitSite::Village));
+
+    if let Some(s) = site {
+        if let Some(rs) = site_type_to_recruit_site(s.site_type) {
+            if site_accessible_for_recruitment_at(state, coord, s, player_id)
+                && unit_available_at_site(
+                    unit,
+                    rs,
+                    s.city_color,
+                    state
+                        .scenario_config
+                        .cross_recruit_keep_village_and_tower_monastery,
+                )
+            {
+                // Prefer Volkare's Camp (camp_mod = 0) over Refugee Camp's +1 modifier.
+                if rs == RecruitSite::Camp && camp_eligible {
+                    let camp_rs = if unit.recruit_sites.contains(&RecruitSite::Keep) {
+                        RecruitSite::Keep
+                    } else {
+                        RecruitSite::Village
+                    };
+                    return Some((camp_rs, true));
+                }
+                return Some((rs, false));
+            }
+        }
+    }
+
+    if camp_eligible {
+        let camp_rs = if unit.recruit_sites.contains(&RecruitSite::Keep) {
+            RecruitSite::Keep
+        } else {
+            RecruitSite::Village
+        };
+        return Some((camp_rs, true));
+    }
+
+    None
+}
+
 /// Compute the influence cost to recruit `unit` at `site` (`recruit_site`),
 /// given the player's `effective_influence` (which already accounts for any
-/// unapplied blanket reputation + city shield bonus).
+/// unapplied blanket reputation + city/camp shield bonus).
+#[cfg(test)]
 pub(crate) fn compute_unit_recruit_cost(
     state: &GameState,
     player_idx: usize,
     site: &Site,
+    recruit_site: RecruitSite,
+    unit: &UnitDefinition,
+    effective_influence: u32,
+) -> u32 {
+    compute_unit_recruit_cost_at(
+        state,
+        player_idx,
+        Some(site),
+        recruit_site,
+        unit,
+        effective_influence,
+    )
+}
+
+/// Variant of [`compute_unit_recruit_cost`] accepting an optional local `site`
+/// (`None` when recruiting via conquered Volkare's Camp on an empty hex or via Camp rules).
+pub(crate) fn compute_unit_recruit_cost_at(
+    state: &GameState,
+    player_idx: usize,
+    site: Option<&Site>,
     recruit_site: RecruitSite,
     unit: &UnitDefinition,
     effective_influence: u32,
@@ -845,7 +1003,7 @@ pub(crate) fn compute_unit_recruit_cost(
         .units_recruited_this_interaction
         .iter()
         .any(|id| is_hero_unit(id.as_str()));
-    let is_glade = acts_as_magical_glade(site.site_type);
+    let is_glade = site.is_some_and(|s| acts_as_magical_glade(s.site_type));
     let rep_bonus_applied = player
         .flags
         .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
@@ -915,13 +1073,6 @@ pub(crate) fn validate_recruit_unit(
     }
     let player = &state.players[player_idx];
 
-    let recruit_site = site_type_to_recruit_site(ctx.site.site_type)
-        .ok_or_else(|| "RecruitUnit: site does not allow recruitment".to_string())?;
-
-    if !site_accessible_for_recruitment_at(state, ctx.coord, ctx.site, &player.id) {
-        return Err("RecruitUnit: site is not accessible for recruitment".into());
-    }
-
     if player.units.len() >= player_command_slots(player) {
         return Err("RecruitUnit: command limit reached".into());
     }
@@ -937,20 +1088,15 @@ pub(crate) fn validate_recruit_unit(
     let unit_def = get_unit(unit_id.as_str())
         .ok_or_else(|| format!("RecruitUnit: unknown unit '{}'", unit_id.as_str()))?;
 
-    if !unit_available_at_site(
-        unit_def,
-        recruit_site,
-        ctx.site.city_color,
-        state
-            .scenario_config
-            .cross_recruit_keep_village_and_tower_monastery,
-    ) {
-        return Err(format!(
-            "RecruitUnit: unit '{}' is not available at {:?}",
-            unit_id.as_str(),
-            recruit_site
-        ));
-    }
+    let (recruit_site, via_camp) =
+        resolve_unit_recruit_site(state, ctx.coord, ctx.site, &player.id, unit_def).ok_or_else(
+            || {
+                format!(
+                    "RecruitUnit: unit '{}' is not available at this location",
+                    unit_id.as_str()
+                )
+            },
+        )?;
 
     if violates_hero_thug_exclusion(unit_id.as_str(), &player.units_recruited_this_interaction) {
         return Err(format!(
@@ -959,10 +1105,11 @@ pub(crate) fn validate_recruit_unit(
         ));
     }
 
-    let computed_cost = compute_unit_recruit_cost(
+    let cost_site = (!via_camp).then_some(ctx.site).flatten();
+    let computed_cost = compute_unit_recruit_cost_at(
         state,
         player_idx,
-        ctx.site,
+        cost_site,
         recruit_site,
         unit_def,
         ctx.effective_influence,

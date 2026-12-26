@@ -16,7 +16,9 @@ use mk_data::enemy_piles::{
     SUBSTITUTE_BROWN_TOKEN_ID,
 };
 use mk_data::pile_helpers::TokenPileStore;
-use mk_data::sites::{get_overlay_properties, get_site_properties, OverlayMoveCost};
+use mk_data::sites::{
+    get_overlay_properties, get_site_properties, OverlayMoveCost, VOLKARE_CAMP_MOVE_COST,
+};
 use mk_data::tiles::{get_tile_hexes, is_core_tile};
 use mk_types::enums::*;
 use mk_types::hex::{
@@ -421,10 +423,14 @@ fn site_move_cost_override(
         .map(|o| get_overlay_properties(o.overlay_type).move_cost)
         .or_else(|| {
             let site = hex.site.as_ref()?;
-            state
-                .scenario_config
-                .is_destroyed_city(site.site_type)
-                .then_some(OverlayMoveCost::Fixed(2))
+            if site.site_type == SiteType::VolkaresCamp {
+                Some(OverlayMoveCost::Fixed(VOLKARE_CAMP_MOVE_COST))
+            } else {
+                state
+                    .scenario_config
+                    .is_destroyed_city(site.site_type)
+                    .then_some(OverlayMoveCost::Fixed(2))
+            }
         })
 }
 
@@ -932,6 +938,11 @@ pub(crate) fn register_revealed_cities(
     register_revealed_cities_with_color(state, center, tile_hexes, rotation, color);
 }
 
+/// Combined count of revealed Cities and a revealed live Volkare's Camp (for `city_levels` indexing).
+fn revealed_city_slot_count(state: &GameState) -> usize {
+    state.cities.len() + usize::from(state.volkare_camp.is_some())
+}
+
 /// Only cities with a resolved color have a city card and garrison.
 pub(crate) fn register_revealed_cities_with_color(
     state: &mut GameState,
@@ -948,7 +959,7 @@ pub(crate) fn register_revealed_cities_with_color(
             continue;
         }
         let coord = rotated_world_coord(center, tile_hex.local, rotation);
-        let reveal_index = state.cities.len();
+        let reveal_index = revealed_city_slot_count(state);
         let level = state
             .scenario_config
             .city_levels
@@ -975,6 +986,53 @@ pub(crate) fn register_revealed_cities_with_color(
             }
         }
     }
+}
+
+/// Spawn static General Volkare, his face-down Clix army (clamped to `VOLKARE_MIN_LEVEL`),
+/// and `GameState::volkare_camp` when revealing a live city-replacement `CoreVolkare` tile.
+fn init_volkare_camp_on_reveal(
+    state: &mut GameState,
+    center: HexCoord,
+    tile_hexes: &[mk_data::tiles::TileHex],
+    rotation: u8,
+) {
+    if !state.scenario_config.is_live_volkare_camp_city_replacement()
+        || state.volkare_camp.is_some()
+    {
+        return;
+    }
+    let Some(camp_hex) = tile_hexes
+        .iter()
+        .find(|h| h.site_type == Some(SiteType::VolkaresCamp))
+    else {
+        return;
+    };
+    let camp_coord = rotated_world_coord(center, camp_hex.local, rotation);
+    let reveal_index = revealed_city_slot_count(state);
+    let raw_level = state
+        .scenario_config
+        .city_levels
+        .get(reveal_index)
+        .copied()
+        .unwrap_or(state.scenario_config.default_city_level);
+    let level = raw_level.max(mk_data::volkare_army::VOLKARE_MIN_LEVEL);
+
+    crate::volkare::spawn_volkare(state, Some(camp_coord), VolkareMovementMode::Static);
+    let army = crate::volkare_army::create_volkare_army(
+        level,
+        false,
+        &mut state.enemy_tokens,
+        &mut state.rng,
+    );
+    if let Some(ref mut volkare) = state.volkare {
+        volkare.army = Some(army);
+    }
+    state.volkare_camp = Some(VolkareCampState {
+        coord: camp_coord,
+        level,
+        is_conquered: false,
+        pursued_hexes: std::collections::BTreeMap::new(),
+    });
 }
 
 /// Draw city garrison defenders onto the target hex.
@@ -1449,17 +1507,30 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
         to.neighbors().to_vec()
     };
 
+    let volkare_pos = state
+        .volkare
+        .as_ref()
+        .filter(|v| !v.is_defeated)
+        .and_then(|v| v.position);
+    let mut reveal_volkare_army = false;
+
     for neighbor in to_hexes {
         let Some(hex) = state.map.hexes.get_mut(&neighbor.key()) else {
             continue;
         };
         let Some(site) = &hex.site else { continue };
         // A relic guard is not a garrison. Its reveal requires actual adjacency.
+        let distance = from.distance(neighbor);
+        let already_in_range = distance == 1 || (distance_2 && distance == 2);
         let reveal = if state.scenario_config.is_destroyed_city(site.site_type) {
             to.distance(neighbor) == 1
         } else {
-            let distance = from.distance(neighbor);
-            let already_in_range = distance == 1 || (distance_2 && distance == 2);
+            if !already_in_range
+                && site.site_type == SiteType::VolkaresCamp
+                && volkare_pos == Some(neighbor)
+            {
+                reveal_volkare_army = true;
+            }
             !already_in_range
                 && (is_day || site.site_type == SiteType::City)
                 && get_site_properties(site.site_type).fortified
@@ -1469,6 +1540,11 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
                 revealed_any |= !enemy.is_revealed;
                 enemy.is_revealed = true;
             }
+        }
+    }
+    if reveal_volkare_army {
+        if let Some(army) = state.volkare.as_mut().and_then(|v| v.army.as_mut()) {
+            revealed_any |= crate::volkare_army::reveal_all_volkare_tokens(army);
         }
     }
     revealed_any
@@ -2373,6 +2449,7 @@ pub(crate) fn execute_explore_with_params(
         rotation,
         Some(&exploring_player_id),
     );
+    init_volkare_camp_on_reveal(state, new_center, tile_hexes, rotation);
 
     if !state.scenario_config.liberation_rules.is_empty() {
         let coords: Vec<_> = tile_hexes.iter()

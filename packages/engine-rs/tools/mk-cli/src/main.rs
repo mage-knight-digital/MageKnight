@@ -1176,6 +1176,12 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         }
         LegalAction::BuyCityAdvancedActionFromDeck => "Buy AA blind from deck (green city)".into(),
         LegalAction::AddEliteToOffer => "Add elite unit to offer (white city)".into(),
+        LegalAction::AddRegularUnitToOffer => {
+            "Add regular unit to offer (Volkare's Camp, 1 Influence)".into()
+        }
+        LegalAction::PursueStragglers { target } => {
+            format!("Hunt stragglers ({target:?})")
+        }
         LegalAction::SelectArtifact { card_id } => {
             format!("Select artifact: {}", card_name(card_id.as_str()))
         }

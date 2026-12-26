@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::enums::{
     BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, ManaColor, ManaSourceType,
-    MazePath, PvpArtifactLocation, PvpDefenderAttendance, SidewaysAs, Terrain,
+    MazePath, PursuitTarget, PvpArtifactLocation, PvpDefenderAttendance, SidewaysAs, Terrain,
 };
 use crate::hex::HexCoord;
 use crate::ids::{
@@ -474,6 +474,13 @@ pub enum LegalAction {
     ForcePvpRetreat {
         destination: HexCoord,
         cost: u32,
+    },
+    /// Lost Legion: spend 1 Influence while interacting at/adjacent to conquered Volkare's Camp
+    /// to add the top regular unit from the unit deck to the offer.
+    AddRegularUnitToOffer,
+    /// Lost Legion: hunt stragglers on/adjacent to conquered Volkare's Camp.
+    PursueStragglers {
+        target: PursuitTarget,
     },
     Undo,
 }

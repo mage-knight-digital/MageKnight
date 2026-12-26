@@ -20,6 +20,7 @@ import {
   isStartingTile,
 } from "@mage-knight/shared";
 import type { ClientHexState, ClientPlayer, ClientSite } from "../../rust";
+import { getShieldAppearance } from "../../utils/cityShields";
 import { SiteTooltipContent } from "./SiteTooltipContent";
 import { EnemyTooltipContent } from "./EnemyTooltipContent";
 import { getTooltipLineStyle } from "./tooltipAnimation";
@@ -77,7 +78,7 @@ function countSiteLines(site: ClientSite, hex: ClientHexState): number {
     count += 1; // fallback
   }
 
-  if (type === "city" && hex.shieldTokens.length > 0) {
+  if ((type === "city" || type === SITE_VOLKARES_CAMP) && hex.shieldTokens.length > 0) {
     count += 1;
   }
 
@@ -107,6 +108,8 @@ export interface HexTooltipProps {
   ambushVariant?: boolean;
   /** True when a Lost Legion wall separates the local hero from this adjacent hex */
   isSeparatedByWall?: boolean;
+  /** Player ID that already pursued stragglers on this hex (Volkare's Camp variant). */
+  pursuedByPlayerId?: string | null;
   /** Show site information (default true) */
   showSite?: boolean;
   /** Show enemy information (default true) */
@@ -129,6 +132,7 @@ export function HexTooltip({
   portalClosed,
   ambushVariant,
   isSeparatedByWall = false,
+  pursuedByPlayerId = null,
   showSite = true,
   showEnemies = true,
   onMouseEnter,
@@ -141,16 +145,18 @@ export function HexTooltip({
 
   const hasSite = showSite && !!hex.site;
   const hasEnemies = showEnemies && hex.enemies && hex.enemies.length > 0;
+  const hasPursuitMark = Boolean(pursuedByPlayerId);
 
   // Don't show empty tooltip
-  if (!hasSite && !hasEnemies && !isSeparatedByWall) {
+  if (!hasSite && !hasEnemies && !isSeparatedByWall && !hasPursuitMark) {
     return null;
   }
 
   // Calculate starting index for enemy content (after wall badge and site lines)
   const wallLineOffset = isSeparatedByWall ? 1 : 0;
+  const pursuitLineOffset = hasPursuitMark ? 1 : 0;
   const enemyStartIndex =
-    wallLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex) : 0);
+    wallLineOffset + pursuitLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex) : 0);
 
   // Position tooltip directly adjacent to the right edge of the hex
   // Use actual hex radius (accounts for zoom) + tiny gap
@@ -178,6 +184,15 @@ export function HexTooltip({
             style={getTooltipLineStyle(0)}
           >
             Wall: normally +1 Move / Fortified
+          </div>
+        )}
+        {hasPursuitMark && pursuedByPlayerId && (
+          <div
+            className="hex-tooltip__wall-badge"
+            data-testid="hex-tooltip-pursuit-badge"
+            style={getTooltipLineStyle(wallLineOffset)}
+          >
+            Stragglers hunted ({getShieldAppearance(pursuedByPlayerId, players).displayName})
           </div>
         )}
         {hasSite && hex.site && (

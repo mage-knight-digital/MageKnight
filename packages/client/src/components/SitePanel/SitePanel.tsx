@@ -9,8 +9,9 @@
 
 import { useEffect, useState } from "react";
 import type { SiteOptions, TimeOfDay } from "@mage-knight/shared";
-import { getSitePanelInfo, getSiteStatus, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
+import { getSitePanelInfo, getSiteStatus, hexKey, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
 import type { ClientHexState } from "../../rust";
+import { getShieldAppearance } from "../../utils/cityShields";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
 import {
@@ -189,6 +190,17 @@ export function SitePanel({
           players={state?.players}
           variant="panel"
         />
+
+        {hex && (() => {
+          const pursuedBy = state?.volkareCamp?.pursuedHexes[hexKey(hex.coord)];
+          if (!pursuedBy) return null;
+          const displayName = getShieldAppearance(pursuedBy, state?.players).displayName;
+          return (
+            <div className="site-panel__status" data-testid="site-panel-pursuit-badge">
+              Stragglers hunted ({displayName})
+            </div>
+          );
+        })()}
 
         {scoutingInfo && (
           <SiteScoutingSections

@@ -710,6 +710,7 @@ function extractSharedLaunchFields(
   const startingLevel = config.higherLevelStart?.startingLevel;
   const higherLevelInfluencePerLevel =
     startingLevel !== undefined ? config.higherLevelStart?.influencePerLevel : undefined;
+  const volkareCampTile = config.volkareCampTile;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -729,6 +730,7 @@ function extractSharedLaunchFields(
     cityLevel,
     startingLevel,
     higherLevelInfluencePerLevel,
+    volkareCampTile,
     abandonFields,
   };
 }
@@ -798,6 +800,7 @@ function buildNewGameMessage(
     cityLevel,
     startingLevel,
     higherLevelInfluencePerLevel,
+    volkareCampTile,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -823,6 +826,7 @@ function buildNewGameMessage(
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...(startingLevel !== undefined ? { startingLevel } : {}),
       ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
+      ...(volkareCampTile !== undefined ? { volkareCampTile } : {}),
       ...abandonFields,
     };
   }
@@ -844,6 +848,7 @@ function buildNewGameMessage(
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(startingLevel !== undefined ? { startingLevel } : {}),
     ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
+    ...(volkareCampTile !== undefined ? { volkareCampTile } : {}),
     ...abandonFields,
   };
 }
