@@ -1008,12 +1008,20 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::RecruitUnit {
             unit_id,
             influence_cost,
+            use_bonds_of_loyalty,
             ..
         } => {
             let name = get_unit(unit_id.as_str())
                 .map(|d| d.name)
                 .unwrap_or("?");
-            format!("Recruit {} (cost: {} influence)", name, influence_cost)
+            if *use_bonds_of_loyalty {
+                format!(
+                    "Recruit {} (cost: {} influence) [Bonds of Loyalty]",
+                    name, influence_cost
+                )
+            } else {
+                format!("Recruit {} (cost: {} influence)", name, influence_cost)
+            }
         }
         LegalAction::ActivateUnit {
             unit_instance_id,
@@ -1778,6 +1786,34 @@ mod choice_label_tests {
         assert_eq!(
             format_unit_row(&unit, &attachments),
             "Peasants [Ready] (Banner of Courage (used))"
+        );
+    }
+
+    #[test]
+    fn format_action_labels_bonds_of_loyalty_recruit_distinctly() {
+        use mk_types::ids::UnitId;
+
+        let state = create_solo_game(42, Hero::Norowas);
+        let normal = LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+            use_bonds_of_loyalty: false,
+        };
+        let bonds = LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 0,
+            use_bonds_of_loyalty: true,
+        };
+
+        assert_eq!(
+            format_action(&normal, &state, 0),
+            "Recruit Peasants (cost: 4 influence)"
+        );
+        assert_eq!(
+            format_action(&bonds, &state, 0),
+            "Recruit Peasants (cost: 0 influence) [Bonds of Loyalty]"
         );
     }
 }

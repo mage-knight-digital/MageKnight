@@ -195,6 +195,7 @@ export const ACTION_BID_HERO_AUCTION = "BidHeroAuction" as const;
 export const ACTION_PASS_HERO_AUCTION = "PassHeroAuction" as const;
 export const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR = "SelectInteractiveCombatColor" as const;
 export const PENDING_KIND_PITY_WOUND = "pity_wound_choice" as const;
+export const SKILL_NOROWAS_BONDS_OF_LOYALTY = "norowas_bonds_of_loyalty" as const;
 export const PVP_ATTENDANCE_FULL = "full" as const;
 export const PVP_ATTENDANCE_PARTIAL = "partial" as const;
 export const PVP_ARTIFACT_LOCATION_DISCARD = "discard" as const;
@@ -282,6 +283,17 @@ export function isWireLegalAction(entry: unknown): entry is LegalAction {
     return typeof payload === "object" && payload !== null && !Array.isArray(payload);
   }
   return false;
+}
+
+/** Effective command slot count including Norowas's Bonds of Loyalty (+1 slot). */
+export function getEffectiveCommandSlots(player: {
+  readonly commandTokens: number;
+  readonly skills: readonly string[];
+}): number {
+  return (
+    player.commandTokens +
+    (player.skills.includes(SKILL_NOROWAS_BONDS_OF_LOYALTY) ? 1 : 0)
+  );
 }
 
 /** Check if a LegalAction matches a given variant name. */

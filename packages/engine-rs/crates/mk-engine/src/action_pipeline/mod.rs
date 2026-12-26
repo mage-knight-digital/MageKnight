@@ -483,7 +483,15 @@ fn dispatch_action(
             unit_id,
             offer_index,
             influence_cost,
-        } => units::apply_recruit_unit(state, player_idx, unit_id, *offer_index, *influence_cost),
+            use_bonds_of_loyalty,
+        } => units::apply_recruit_unit(
+            state,
+            player_idx,
+            unit_id,
+            *offer_index,
+            *influence_cost,
+            *use_bonds_of_loyalty,
+        ),
         LegalAction::ActivateUnit {
             unit_instance_id,
             ability_index,

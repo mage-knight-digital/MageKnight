@@ -337,6 +337,7 @@ fn indecisive_unit_marks_resist_midround_shifts_and_white_city_additions() {
             unit_id: peasant_id,
             offer_index: 0,
             influence_cost: 4,
+            use_bonds_of_loyalty: false,
         },
         epoch,
     )

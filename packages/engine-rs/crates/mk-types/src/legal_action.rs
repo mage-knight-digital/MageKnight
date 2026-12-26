@@ -216,6 +216,13 @@ pub enum LegalAction {
         unit_id: UnitId,
         offer_index: usize,
         influence_cost: u32,
+        /// When `true`, recruit into Norowas's `Bonds of Loyalty` command slot
+        /// (-5 Influence, dungeon-usable, cannot be disbanded).
+        // WHY: Parameterized inline instead of a follow-up ChoiceResolution so each
+        // action carries its real Influence cost up front, Undo stays single-step,
+        // and RL/commerce_search need no extra pending ply.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        use_bonds_of_loyalty: bool,
     },
     ActivateUnit {
         unit_instance_id: UnitInstanceId,

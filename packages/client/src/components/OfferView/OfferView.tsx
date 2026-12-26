@@ -18,8 +18,11 @@ import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
+import type { RecruitActionInfo } from "../../rust/legalActionUtils";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
+import { ChoicePlates } from "../ChoicePlates";
 import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT } from "../PiecePicker";
+import { TableQuestion } from "../TableQuestion";
 import {
   buildOfferPaneCards,
   buildUnitRewardViewModel,
@@ -52,6 +55,12 @@ interface OfferDescription {
 interface DisbandSelection {
   readonly unitInstanceId: string;
   readonly playerId: string;
+  readonly epoch: number;
+}
+
+interface RecruitSlotSelection {
+  readonly unitId: string;
+  readonly options: readonly RecruitActionInfo[];
   readonly epoch: number;
 }
 
@@ -89,11 +98,16 @@ function OfferTable({
   const viewport = useViewport();
   const [pane, setPane] = useState<OfferPane>(isRewardMode ? OFFER_PANE_UNITS : initialTab);
   const [selection, setSelection] = useState<DisbandSelection | null>(null);
+  const [recruitSlotSelection, setRecruitSlotSelection] =
+    useState<RecruitSlotSelection | null>(null);
   const [prevRewardEpoch, setPrevRewardEpoch] = useState<number | null>(
     isRewardMode ? epoch : null,
   );
   useRegisterOverlay(true);
   const heldKeyboard = useHeldKeyboard(".offer-view__tab[aria-pressed=true]");
+
+  const activeRecruitSlotChoice =
+    !isRewardMode && recruitSlotSelection?.epoch === epoch ? recruitSlotSelection : null;
 
   // Always land on Units when entering reward mode or advancing to a new reward epoch,
   // while preserving Q/W/E inspection within the same reward and across reconnects.
@@ -106,13 +120,17 @@ function OfferTable({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isEditableHotkeyTarget(event.target)) return;
+      if (activeRecruitSlotChoice) {
+        if (matchesHotkey(event, ["escape"], ["Escape"])) setRecruitSlotSelection(null);
+        return;
+      }
       const offer = OFFERS.find(({ hotkey, code }) => matchesHotkey(event, [hotkey], [code]));
       if (offer) setPane(offer.pane);
       else if (!isRewardMode && matchesHotkey(event, ["escape"], ["Escape"])) onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, isRewardMode]);
+  }, [onClose, isRewardMode, activeRecruitSlotChoice]);
 
   const rawSelectedDisbandUnitId =
     isRewardMode &&
@@ -144,6 +162,14 @@ function OfferTable({
   // Back to the table once a normal offer card is bought; during reward mode the
   // server state update closes the overlay (or advances to the next reward).
   const takeCard = (card: OfferCardData) => {
+    if (!isRewardMode && card.recruitSlotOptions && card.recruitSlotOptions.length > 1) {
+      setRecruitSlotSelection({
+        unitId: card.id,
+        options: card.recruitSlotOptions,
+        epoch,
+      });
+      return;
+    }
     if (isRewardMode) setSelection(null);
     card.onAcquire?.();
     if (!isRewardMode) onClose();
@@ -183,13 +209,14 @@ function OfferTable({
   const dialogLabel = isRewardMode && rewardModel ? rewardModel.banner.title : "Offers";
 
   return (
-    <div
-      {...heldKeyboard}
-      className={`offer-view${isRewardMode ? " offer-view--reward" : ""}`}
-      role="dialog"
-      aria-label={dialogLabel}
-      aria-modal={isRewardMode || undefined}
-    >
+    <>
+      <div
+        {...heldKeyboard}
+        className={`offer-view${isRewardMode ? " offer-view--reward" : ""}`}
+        role="dialog"
+        aria-label={dialogLabel}
+        aria-modal={isRewardMode || undefined}
+      >
       <button
         type="button"
         className="offer-view__away"
@@ -316,7 +343,38 @@ function OfferTable({
           </button>
         </div>
       )}
-    </div>
+      </div>
+      {activeRecruitSlotChoice && (
+        <TableQuestion testId="bonds-recruit-slot-dialog">
+          <ChoicePlates
+            question={`Recruit ${getUnitDisplayName(activeRecruitSlotChoice.unitId)}`}
+            note="Choose which Command token this Unit occupies."
+            plates={activeRecruitSlotChoice.options.map((opt) => ({
+              id: opt.useBondsOfLoyalty ? "bonds" : "normal",
+              text: opt.useBondsOfLoyalty
+                ? `Bonds of Loyalty slot — ${opt.influenceCost} Influence`
+                : `Normal command slot — ${opt.influenceCost} Influence`,
+              detail: opt.useBondsOfLoyalty
+                ? "-5 Influence discount, usable in dungeons, cannot be disbanded"
+                : "Keeps Bonds of Loyalty open; can be disbanded later",
+              testId: opt.useBondsOfLoyalty ? "recruit-slot-bonds" : "recruit-slot-normal",
+            }))}
+            onSelect={(id) => {
+              const picked = activeRecruitSlotChoice.options.find(
+                (opt) => (opt.useBondsOfLoyalty ? "bonds" : "normal") === id,
+              );
+              const selectionEpoch = activeRecruitSlotChoice.epoch;
+              setRecruitSlotSelection(null);
+              if (picked) {
+                sendAction(picked.action, selectionEpoch);
+                onClose();
+              }
+            }}
+            onCancel={() => setRecruitSlotSelection(null)}
+          />
+        </TableQuestion>
+      )}
+    </>
   );
 }
 

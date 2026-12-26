@@ -57,6 +57,8 @@ interface UnitRowProps {
   readonly units: readonly ClientPlayerUnit[];
   readonly attachedBanners?: readonly BannerAttachment[];
   readonly commandTokens: number;
+  readonly effectiveCommandTokens?: number;
+  readonly bondsOfLoyaltyUnitInstanceId?: string;
   readonly viewMode: CardFanViewMode;
   readonly activations: ReadonlyMap<string, readonly UnitActivation[]>;
   readonly openUnitId: string | null;
@@ -70,8 +72,14 @@ function describeCondition(unit: ClientPlayerUnit & { readonly woundCount?: numb
   return wound ?? (isSpent ? "Spent" : null);
 }
 
-function describeNextPlace(unitCount: number, commandTokens: number): string | null {
-  if (unitCount < commandTokens) return unitCount === 0 ? "Recruit your first Unit at a village" : "Room for another Unit";
+function describeNextPlace(
+  unitCount: number,
+  commandTokens: number,
+  effectiveCommandTokens: number,
+): string | null {
+  if (unitCount < effectiveCommandTokens) {
+    return unitCount === 0 ? "Recruit your first Unit at a village" : "Room for another Unit";
+  }
   const level = COMMAND_TOKEN_LEVELS[commandTokens];
   return level === undefined ? null : `Room for another Unit at level ${level}`;
 }
@@ -80,6 +88,8 @@ export function UnitRow({
   units,
   attachedBanners = [],
   commandTokens,
+  effectiveCommandTokens = commandTokens,
+  bondsOfLoyaltyUnitInstanceId,
   viewMode,
   activations,
   openUnitId,
@@ -96,7 +106,7 @@ export function UnitRow({
     else bannersByUnit.set(attachment.unitInstanceId, [attachment]);
   }
 
-  const nextPlace = describeNextPlace(units.length, commandTokens);
+  const nextPlace = describeNextPlace(units.length, commandTokens, effectiveCommandTokens);
   const places = units.length + (nextPlace ? 1 : 0);
   const isFocus = viewMode === "focus";
   const middleWidth = getTableMiddle(viewport).width;
@@ -123,7 +133,15 @@ export function UnitRow({
               )
               .join(", ")
           : null;
-        const ariaLabel = [name, condition, bannerSummary].filter(Boolean).join(", ");
+        const isBondsUnit = bondsOfLoyaltyUnitInstanceId === unit.instanceId;
+        const ariaLabel = [
+          name,
+          isBondsUnit ? "Bonds of Loyalty" : null,
+          condition,
+          bannerSummary,
+        ]
+          .filter(Boolean)
+          .join(", ");
         const className = [
           "unit-row__unit",
           canAct && "unit-row__unit--ready",
@@ -153,6 +171,11 @@ export function UnitRow({
               onPointerLeave={() => setRaisedId(null)}
               onClick={() => canAct && onOpenChange(isOpen ? null : unit.instanceId)}
             >
+              {isBondsUnit && (
+                <span className="unit-row__bonds" data-testid={`unit-bonds-${unit.instanceId}`}>
+                  Bonds of Loyalty
+                </span>
+              )}
               {unitBanners.length > 0 && (
                 <span className="unit-row__banners" data-testid={`unit-banners-${unit.instanceId}`}>
                   {unitBanners.map(({ bannerId, isUsedThisRound }, index) => (
