@@ -468,14 +468,7 @@ fn normal_day_envy_emits_wound_taken_when_magical_glade_heals_same_turn() {
     )
     .expect("EndTurn on Magical Glade should end round");
 
-    assert_eq!(
-        state.round, 2,
-        "round did not advance; pending={:?}, stage={:?}, wounds={}, events={:?}",
-        state.players[0].pending.active,
-        state.players[0].end_turn_step,
-        count_all_wounds(&state, 0),
-        res.events
-    );
+    assert_eq!(state.round, 2);
     // Net wound count is unchanged (1 healed by Glade, 1 added by Envy).
     assert_eq!(count_all_wounds(&state, 0), 1);
     let leader_wound_events = res
