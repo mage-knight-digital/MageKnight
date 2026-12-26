@@ -143,6 +143,7 @@ export function LobbyScreen({
   const openSeats = lobby.slots.filter((slot) => slot.playerId === null).length;
   const isConnected = connectionStatus === "connected";
   const nonStandardDayNight = getNonStandardDayNightSequence(lobby.dayNightSequence);
+  const customMapSummary = lobby.customMap ? formatCustomMapSummary(lobby.customMap) : "";
 
   return (
     <div className="setup-screen">
@@ -174,7 +175,7 @@ export function LobbyScreen({
               ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(lobby.variants.magicalSeals)})`
               : ""}
             {lobby.variants?.ghostlyAttacks ? ` · ${VARIANT_LABEL_GHOSTLY_ATTACKS}` : ""}
-            {lobby.customMap ? ` · ${formatCustomMapSummary(lobby.customMap)}` : ""}
+            {customMapSummary ? ` · ${customMapSummary}` : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}
@@ -240,7 +241,7 @@ export function LobbyScreen({
               )}
             </div>
           )}
-          {(nonStandardDayNight || lobby.customMap || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
+          {(nonStandardDayNight || customMapSummary || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
             <dl className="setup-feature__facts">
               {lobby.variants?.magicalSeals && (
                 <div>
@@ -270,10 +271,10 @@ export function LobbyScreen({
                   <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
                 </div>
               )}
-              {lobby.customMap && (
+              {customMapSummary && (
                 <div>
                   <dt>Map</dt>
-                  <dd>{formatCustomMapSummary(lobby.customMap)}</dd>
+                  <dd>{customMapSummary}</dd>
                 </div>
               )}
             </dl>

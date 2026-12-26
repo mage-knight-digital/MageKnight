@@ -1862,5 +1862,104 @@ describe("day / night sequence setup", () => {
       />
     );
     expect(lobbyHtml).toContain("Open (4 cols) · 6 CS · 1 City");
+
+    const emptySummaryHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={{
+          gameId: "MAP477",
+          scenarioId: SCENARIO_FULL_CONQUEST_2P,
+          playerCount: 2,
+          status: "lobby",
+          slots: [
+            { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+            { playerId: null, heroId: null, ready: false },
+          ],
+          balancedDevelopment: false,
+          randomCities: false,
+          ambushVariant: false,
+          randomTileOrientation: false,
+          pursuitVariant: false,
+          customMap: {},
+        }}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(emptySummaryHtml).not.toContain("<dt>Map</dt>");
+    expect(emptySummaryHtml).not.toContain(" · </span>");
+  });
+
+  it("blocks SetupSpine navigation when customMap becomes invalid and forwards valid online customMap", () => {
+    const created: CreateOnlineRoomParams[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Full Conquest 2p defaults: Wedge, 8 CS, 1 Core, 2 Cities.
+      click("Full Conquest");
+      click("Choose your hero");
+      click("Arythea");
+      // Go back to Beat I via SetupSpine and invalidate custom map.
+      click("IAdventure");
+      const decCs = () =>
+        dom.container.querySelector(
+          'button[aria-label="Decrease countryside tiles"]'
+        ) as HTMLButtonElement;
+      const incCs = () =>
+        dom.container.querySelector(
+          'button[aria-label="Increase countryside tiles"]'
+        ) as HTMLButtonElement;
+      const incCore = () =>
+        dom.container.querySelector(
+          'button[aria-label="Increase core tiles"]'
+        ) as HTMLButtonElement;
+
+      for (let i = 0; i < 4; i++) {
+        act(() => {
+          decCs().click();
+        });
+      }
+      act(() => {
+        incCore().click();
+      });
+      // C=4, Core=2, City=2 is valid.
+      expect(button("Choose your hero").disabled).toBe(false);
+      expect(button("IIYour Hero").disabled).toBe(false);
+
+      // Step to C=5 (invalid for Wedge with Core+City=4): spine and Next CTA must both lock.
+      act(() => {
+        incCs().click();
+      });
+      expect(dom.container.textContent).toContain("supports at most 3 core+city tiles");
+      expect(button("Choose your hero").disabled).toBe(true);
+      expect(button("IIYour Hero").disabled).toBe(true);
+      click("IIYour Hero");
+      expect(dom.container.textContent).toContain("Map & Tiles");
+      expect(created).toHaveLength(0);
+
+      // Restore C=4, navigate via SetupSpine, and create online room with sparse customMap override.
+      act(() => {
+        decCs().click();
+      });
+      expect(button("IIYour Hero").disabled).toBe(false);
+      click("IIYour Hero");
+      click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.customMap).toEqual({
+        countrysideTileCount: 4,
+        coreTileCount: 2,
+      });
+    } finally {
+      dom.unmount();
+    }
   });
 });

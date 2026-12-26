@@ -78,11 +78,12 @@ export function normalizeCompetitiveVariants(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export const VARIANT_LABEL_CUSTOM_MAP = "Custom Map" as const;
 export const MAP_SHAPE_WEDGE = "wedge" as const;
 export const MAP_SHAPE_OPEN3 = "open3" as const;
 export const MAP_SHAPE_OPEN4 = "open4" as const;
 export const MAP_SHAPE_OPEN5 = "open5" as const;
+export const MAP_SHAPE_OPEN = "open" as const;
+export const MAP_SHAPE_PREDEFINED = "predefined" as const;
 
 export const CUSTOM_MAP_SHAPES = [
   MAP_SHAPE_WEDGE,
@@ -99,10 +100,6 @@ export const MAP_SHAPE_LABELS: Readonly<Record<MapShapeId, string>> = {
   [MAP_SHAPE_OPEN4]: "Open (4 cols)",
   [MAP_SHAPE_OPEN5]: "Open (5 cols)",
 };
-
-export const MAX_BASE_COUNTRYSIDE_TILES = 11 as const;
-export const MAX_BASE_NON_CITY_CORE_TILES = 4 as const;
-export const MAX_BASE_CITY_TILES = 4 as const;
 
 /** Optional overrides for a scenario's map shape and per-type tile counts. */
 export interface CustomMapConfig {
@@ -131,7 +128,8 @@ export function formatCustomMapSummary(customMap: {
 }): string {
   const parts: string[] = [];
   if (customMap.mapShape) {
-    const normalized = customMap.mapShape === "open" ? MAP_SHAPE_OPEN5 : customMap.mapShape;
+    const normalized =
+      customMap.mapShape === MAP_SHAPE_OPEN ? MAP_SHAPE_OPEN5 : customMap.mapShape;
     parts.push(MAP_SHAPE_LABELS[normalized as MapShapeId] ?? customMap.mapShape);
   }
   if (customMap.countrysideTileCount != null) {

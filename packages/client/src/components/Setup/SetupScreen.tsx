@@ -36,6 +36,7 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
+  MAP_SHAPE_WEDGE,
   SCENARIO_BLITZ_CONQUEST_2P,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_BLITZ_CONQUEST_4P,
@@ -848,7 +849,7 @@ export function createGameConfigForSetup(
       return null;
     }
     const resolved: ResolvedMapSettings = {
-      mapShape: customMap.mapShape ?? normalizeMapShapeId(defaults.mapShape) ?? "wedge",
+      mapShape: customMap.mapShape ?? normalizeMapShapeId(defaults.mapShape) ?? MAP_SHAPE_WEDGE,
       countrysideTileCount: customMap.countrysideTileCount ?? defaults.countrysideTileCount,
       coreTileCount: customMap.coreTileCount ?? defaults.coreTileCount,
       cityTileCount: customMap.cityTileCount ?? defaults.cityTileCount,
@@ -1145,9 +1146,6 @@ export function SetupScreen({
       selectedHeroes.every((h) => h !== null),
     [selectedHeroes, requiredSeatCount]
   );
-  /** A party that has since gained an empty seat or imbalanced teams cannot jump ahead to March. */
-  const reachableStep =
-    allSelected && (isOnlineCreate || teamsBalanced) ? maxStep : Math.min(maxStep, 1);
   const scenarioMapDefaults = getScenarioMapDefaults(launchConfig);
   const supportsCustomMap = Boolean(scenarioMapDefaults && scenarioMapDefaults.allowsCustomMap);
   const effectiveCustomMapSettings =
@@ -1166,6 +1164,12 @@ export function SetupScreen({
       ? diffCustomMapConfig(effectiveCustomMapSettings, scenarioMapDefaults)
       : undefined;
   const isLaunchable = Boolean(launchConfig) && customMapError === null;
+  /** An invalid custom map blocks advancing past Adventure; an incomplete or imbalanced party blocks March. */
+  const reachableStep = !isLaunchable
+    ? 0
+    : allSelected && (isOnlineCreate || teamsBalanced)
+      ? maxStep
+      : Math.min(maxStep, 1);
   const allowsDayNightSequence = Boolean(launchConfig && supportsDayNightSequence(launchConfig));
   const effectiveDayNightSequence = allowsDayNightSequence
     ? getNonStandardDayNightSequence(dayNightSequence)
@@ -1378,6 +1382,7 @@ export function SetupScreen({
 
   /** Advance from Adventure → Party / Your Hero, focusing the first open seat. */
   const enterParty = useCallback(() => {
+    if (!isLaunchable) return;
     resizeSeats(playerCount);
     setActiveSeatIndex(
       Math.max(
@@ -1387,7 +1392,7 @@ export function SetupScreen({
     );
     setStep(SETUP_STEP_PARTY);
     setMaxStep((m) => Math.max(m, 1));
-  }, [playerCount, resizeSeats, selectedHeroes]);
+  }, [isLaunchable, playerCount, resizeSeats, selectedHeroes]);
 
   const assignHero = useCallback(
     (hero: HeroId) => {
@@ -1431,6 +1436,7 @@ export function SetupScreen({
   }, []);
 
   const enterMarchOrCreate = useCallback(() => {
+    if (!isLaunchable) return;
     if (isOnlineCreate) {
       const heroId = selectedHeroes[0];
       if (!heroId || !launchConfig || !onCreateOnlineRoom) return;
@@ -1482,6 +1488,7 @@ export function SetupScreen({
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
     isCurrentTeamScenario,
+    isLaunchable,
     isOnlineCreate,
     launchConfig,
     onCreateOnlineRoom,

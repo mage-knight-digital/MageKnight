@@ -1617,7 +1617,9 @@ pub fn validate_and_apply_custom_map(
     let city = custom.city_tile_count.unwrap_or(config.city_tile_count);
 
     if config.use_all_available_tiles
-        && (countryside != config.countryside_tile_count || core != config.core_tile_count)
+        && (countryside != config.countryside_tile_count
+            || core != config.core_tile_count
+            || city != config.city_tile_count)
     {
         return Err(CustomMapConfigError::FixedTilePool);
     }
@@ -3489,7 +3491,19 @@ mod tests {
             ),
             Err(CustomMapConfigError::CityOutOfRange { got: 5, max: 4 })
         );
-        // Failed validation must leave config unchanged.
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut cfg,
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Open3),
+                    countryside_tile_count: Some(5),
+                    core_tile_count: Some(2),
+                    city_tile_count: Some(0),
+                },
+            ),
+            Err(CustomMapConfigError::CityRequiredForEndTrigger)
+        );
+        // Failed validation must leave config unchanged (including on mixed valid+invalid input).
         assert_eq!(cfg.countryside_tile_count, 7);
         assert_eq!(cfg.core_tile_count, 2);
         assert_eq!(cfg.city_tile_count, 2);

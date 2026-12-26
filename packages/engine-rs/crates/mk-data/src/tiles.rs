@@ -600,9 +600,14 @@ pub fn create_tile_deck(
                 get_tile_hexes(id)
                     .is_some_and(|hexes| hexes.iter().any(|h| h.site_type == Some(site_type)))
             });
-        rng.shuffle(&mut others);
-        preserved.extend(others.into_iter().take(target_count.saturating_sub(preserved.len())));
-        rng.shuffle(&mut preserved);
+        if target_count < preserved.len() {
+            rng.shuffle(&mut preserved);
+            preserved.truncate(target_count);
+        } else {
+            rng.shuffle(&mut others);
+            preserved.extend(others.into_iter().take(target_count - preserved.len()));
+            rng.shuffle(&mut preserved);
+        }
         preserved
     } else if has_lost_legion {
         // Lost Legion shuffles all 14 and takes N; Quest keeps them shuffled for face-down dealing,
@@ -1415,5 +1420,45 @@ mod tests {
                 max_city: 1,
             }
         );
+    }
+
+    #[test]
+    fn preserve_site_tiles_truncates_when_target_count_is_below_preserved_pool() {
+        use mk_types::enums::SiteType;
+        use mk_types::scoring::ExpansionId;
+
+        let mut base_cfg = crate::scenarios::druid_nights_2p();
+        base_cfg.countryside_tile_count = 3;
+        let base_deck = create_tile_deck(&base_cfg, &mut mk_types::rng::RngState::new(42));
+        assert_eq!(base_deck.countryside.len(), 3);
+        for &tile_id in &base_deck.countryside {
+            assert!(get_tile_hexes(tile_id)
+                .is_some_and(|hexes| hexes.iter().any(|h| h.site_type == Some(SiteType::MagicalGlade))));
+        }
+
+        let mut ll_cfg = crate::scenarios::druid_nights_2p();
+        ll_cfg.enabled_expansions = vec![ExpansionId::LostLegion];
+        ll_cfg.countryside_tile_count = 5;
+        let ll_deck = create_tile_deck(&ll_cfg, &mut mk_types::rng::RngState::new(42));
+        assert_eq!(ll_deck.countryside.len(), 5);
+        for &tile_id in &ll_deck.countryside {
+            assert!(get_tile_hexes(tile_id)
+                .is_some_and(|hexes| hexes.iter().any(|h| h.site_type == Some(SiteType::MagicalGlade))));
+        }
+
+        // Verify target_count >= preserved.len() remains valid and keeps every glade tile.
+        let mut default_cfg = crate::scenarios::druid_nights_2p();
+        default_cfg.countryside_tile_count = 8;
+        let default_deck = create_tile_deck(&default_cfg, &mut mk_types::rng::RngState::new(42));
+        assert_eq!(default_deck.countryside.len(), 8);
+        let preserved_count = default_deck
+            .countryside
+            .iter()
+            .filter(|&&tile_id| {
+                get_tile_hexes(tile_id)
+                    .is_some_and(|hexes| hexes.iter().any(|h| h.site_type == Some(SiteType::MagicalGlade)))
+            })
+            .count();
+        assert_eq!(preserved_count, 5);
     }
 }

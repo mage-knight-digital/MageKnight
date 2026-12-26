@@ -7,9 +7,11 @@
  */
 
 import {
+  MAP_SHAPE_OPEN,
   MAP_SHAPE_OPEN3,
   MAP_SHAPE_OPEN4,
   MAP_SHAPE_OPEN5,
+  MAP_SHAPE_PREDEFINED,
   MAP_SHAPE_WEDGE,
   type CustomMapConfig,
   type MapShapeId,
@@ -89,9 +91,9 @@ export function normalizeMapShapeId(shape: MapShape): MapShapeId | null {
     case MAP_SHAPE_OPEN4:
       return MAP_SHAPE_OPEN4;
     case MAP_SHAPE_OPEN5:
-    case "open":
+    case MAP_SHAPE_OPEN:
       return MAP_SHAPE_OPEN5;
-    case "predefined":
+    case MAP_SHAPE_PREDEFINED:
       return null;
   }
 }
@@ -144,7 +146,8 @@ export function validateCustomMapConfig(
   if (
     !defaults.allowsTileCounts &&
     (countrysideTileCount !== defaults.countrysideTileCount ||
-      coreTileCount !== defaults.coreTileCount)
+      coreTileCount !== defaults.coreTileCount ||
+      cityTileCount !== defaults.cityTileCount)
   ) {
     return "This scenario uses all available tiles; tile counts cannot be changed.";
   }

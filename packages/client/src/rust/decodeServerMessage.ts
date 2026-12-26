@@ -7,6 +7,7 @@ import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
+  MAP_SHAPE_OPEN,
   TEAM_A,
   TEAM_B,
   TIME_OF_DAY_DAY,
@@ -180,7 +181,10 @@ function isCustomMapConfig(value: unknown): boolean {
   if (
     shape !== undefined &&
     shape !== null &&
-    !(typeof shape === "string" && ((CUSTOM_MAP_SHAPES as readonly string[]).includes(shape) || shape === "open"))
+    !(
+      typeof shape === "string" &&
+      ((CUSTOM_MAP_SHAPES as readonly string[]).includes(shape) || shape === MAP_SHAPE_OPEN)
+    )
   ) {
     return false;
   }
