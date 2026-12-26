@@ -125,6 +125,9 @@ pub struct ClientGameState {
     /// True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub higher_level_draft: bool,
+    /// True when the "Drafting at the Start" (Deck Building) variant is enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft_at_start: bool,
     /// Active Rampage! / More Rampage! side-quest variant (omitted when `none`).
     #[serde(default, skip_serializing_if = "RampageVariant::is_none")]
     pub rampage_variant: RampageVariant,
@@ -308,6 +311,12 @@ pub struct ClientPlayer {
     pub deck_count: usize,
     pub discard_count: usize,
     pub play_area: Vec<CardId>,
+    /// Secret drafted Advanced Action cards (full list for self, empty for other players).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafted_aa_cards: Vec<CardId>,
+    /// Always set — count of secret drafted Advanced Action cards remaining.
+    #[serde(default)]
+    pub drafted_aa_count: usize,
 
     // Units
     pub units: Vec<ClientPlayerUnit>,

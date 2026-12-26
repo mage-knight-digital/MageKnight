@@ -162,6 +162,33 @@ pub fn take_from_monastery_offer(monastery_offer: &mut Vec<CardId>, card_id: &st
     }
 }
 
+/// End-of-round Advanced Action + Monastery offer refresh enforcing the rulebook
+/// AA deck shortage hierarchy (`docs/rules/rulebook.md`):
+///
+/// 1. Return old `monastery_offer` cards to the bottom of `aa_deck` FIRST.
+/// 2. Refresh/top up the main `aa_offer` to [`AA_OFFER_SIZE`] (partial refill if short).
+/// 3. Deal up to `unburned_monastery_count` new monastery AAs from the remaining deck
+///    (giving 0 if the deck is exhausted after filling the main AA offer).
+pub fn refresh_aa_offer_prioritizing_shortage(
+    aa_offer: &mut Vec<CardId>,
+    monastery_offer: &mut Vec<CardId>,
+    aa_deck: &mut Vec<CardId>,
+    unburned_monastery_count: usize,
+    remove_bottom: bool,
+    remove_middle: bool,
+) {
+    let old_monastery_aas = std::mem::take(monastery_offer);
+    aa_deck.extend(old_monastery_aas);
+
+    refresh_offer_slots(aa_offer, aa_deck, AA_OFFER_SIZE, remove_bottom, remove_middle);
+
+    for _ in 0..unburned_monastery_count {
+        if draw_monastery_aa(monastery_offer, aa_deck).is_none() {
+            break;
+        }
+    }
+}
+
 // =============================================================================
 // Tests
 // =============================================================================
@@ -199,6 +226,74 @@ mod tests {
         assert_eq!(offer.len(), AA_OFFER_SIZE);
         assert_eq!(deck.len(), 44 - AA_OFFER_SIZE);
         assert_eq!(deck.len() + offer.len(), 44);
+    }
+
+    #[test]
+    fn refresh_aa_offer_shortage_fills_main_before_monastery() {
+        let mut aa_offer = vec![CardId::from(crate::cards::CARD_AGILITY)];
+        let mut monastery_offer = vec![CardId::from(crate::cards::CARD_DIPLOMACY)];
+        let mut aa_deck = Vec::new();
+
+        refresh_aa_offer_prioritizing_shortage(
+            &mut aa_offer,
+            &mut monastery_offer,
+            &mut aa_deck,
+            1,
+            true,
+            false,
+        );
+
+        assert_eq!(aa_offer.len(), 2);
+        assert!(aa_offer.contains(&CardId::from(crate::cards::CARD_AGILITY)));
+        assert!(aa_offer.contains(&CardId::from(crate::cards::CARD_DIPLOMACY)));
+        assert!(monastery_offer.is_empty());
+        assert!(aa_deck.is_empty());
+    }
+
+    #[test]
+    fn refresh_aa_offer_shortage_starves_monastery_when_exact_fill() {
+        let mut aa_offer = vec![
+            CardId::from(crate::cards::CARD_AGILITY),
+            CardId::from(crate::cards::CARD_DIPLOMACY),
+        ];
+        let mut monastery_offer = vec![CardId::from(crate::cards::CARD_IN_NEED)];
+        let mut aa_deck = Vec::new();
+
+        refresh_aa_offer_prioritizing_shortage(
+            &mut aa_offer,
+            &mut monastery_offer,
+            &mut aa_deck,
+            2,
+            true,
+            false,
+        );
+
+        assert_eq!(aa_offer.len(), AA_OFFER_SIZE);
+        assert!(monastery_offer.is_empty());
+        assert!(aa_deck.is_empty());
+    }
+
+    #[test]
+    fn refresh_aa_offer_shortage_deals_monastery_from_remainder_only() {
+        let mut aa_offer = vec![
+            CardId::from(crate::cards::CARD_AGILITY),
+            CardId::from(crate::cards::CARD_DIPLOMACY),
+        ];
+        let mut monastery_offer = vec![CardId::from(crate::cards::CARD_IN_NEED)];
+        let mut aa_deck = vec![CardId::from(crate::cards::CARD_INTIMIDATE)];
+
+        refresh_aa_offer_prioritizing_shortage(
+            &mut aa_offer,
+            &mut monastery_offer,
+            &mut aa_deck,
+            2,
+            true,
+            false,
+        );
+
+        assert_eq!(aa_offer.len(), AA_OFFER_SIZE);
+        assert_eq!(monastery_offer.len(), 1);
+        assert!(aa_deck.is_empty());
     }
 
     #[test]

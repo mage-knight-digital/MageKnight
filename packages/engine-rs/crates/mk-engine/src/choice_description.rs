@@ -487,6 +487,10 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
                 Cow::Borrowed("Action Upgrades: choose an Action card to throw away")
             }
         },
+        ActivePending::InitialAaDraft => Cow::Borrowed("Draft an Advanced Action"),
+        ActivePending::DraftedAaDeckInsert => {
+            Cow::Borrowed("Choose a drafted Advanced Action to shuffle into your deck")
+        }
     }
 }
 
@@ -716,7 +720,9 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         | ActivePending::PursuitMoveChoice(_)
         | ActivePending::HigherLevelDraft(_)
         | ActivePending::ActionUpgrades(_)
-        | ActivePending::FreeExplore { .. } => Vec::new(),
+        | ActivePending::FreeExplore { .. }
+        | ActivePending::InitialAaDraft
+        | ActivePending::DraftedAaDeckInsert => Vec::new(),
     }
 }
 
@@ -958,7 +964,9 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::SelectSecretSiteHex(_)
         | ActivePending::HigherLevelDraft(_)
         | ActivePending::ActionUpgrades(_)
-        | ActivePending::FreeExplore { .. } => None,
+        | ActivePending::FreeExplore { .. }
+        | ActivePending::InitialAaDraft
+        | ActivePending::DraftedAaDeckInsert => None,
     }
 }
 

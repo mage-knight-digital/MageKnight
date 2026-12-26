@@ -18,6 +18,7 @@ pub mod combat_resolution;
 pub(crate) mod commerce;
 pub mod commerce_search;
 pub mod cooperative_assault;
+pub mod draft_at_start;
 pub mod dummy_player;
 pub mod dungeon_lords;
 pub mod effect_queue;

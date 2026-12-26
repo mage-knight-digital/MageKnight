@@ -239,6 +239,8 @@ impl UndoPolicy {
             | LegalAction::InitiatePvp { .. }
             | LegalAction::ChoosePvpAttendance { .. }
             | LegalAction::ForcePvpRetreat { .. }
+            | LegalAction::ResolveInitialAaDraft { .. }
+            | LegalAction::ResolveDraftedAaInsert { .. }
             | LegalAction::PickAuctionHero { .. }
             | LegalAction::BidHeroAuction { .. }
             | LegalAction::PassHeroAuction => Self::Checkpoint,

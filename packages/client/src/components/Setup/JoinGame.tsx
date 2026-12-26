@@ -11,6 +11,7 @@ import {
   RAMPAGE_VARIANT_NONE,
   VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_DRAFT_AT_START,
   VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_ENVY_AND_PITY,
@@ -438,6 +439,11 @@ export function JoinGame({
           {lobby.rampageVariant && lobby.rampageVariant !== RAMPAGE_VARIANT_NONE && (
             <span className="setup-spine__context-value">
               {RAMPAGE_VARIANT_DISPLAY_NAMES[lobby.rampageVariant]}
+            </span>
+          )}
+          {lobby.draftAtStart && (
+            <span className="setup-spine__context-value">
+              {VARIANT_LABEL_DRAFT_AT_START}
             </span>
           )}
           {dayNightSummary && (

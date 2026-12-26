@@ -2245,6 +2245,7 @@ fn build_combat_transposition_key(
         combat_garrison_fame_gained,
         hero_auction: _,
         volkare_quest: _,
+        initial_aa_draft: _,
     } = state;
 
     let player = &players[0];
@@ -2267,6 +2268,8 @@ fn build_combat_transposition_key(
         discard,
         play_area,
         removed_cards,
+        drafted_aa_cards: _,
+        pending_drafted_aa_insert: _,
         units,
         bonds_of_loyalty_unit_instance_id,
         attached_banners,

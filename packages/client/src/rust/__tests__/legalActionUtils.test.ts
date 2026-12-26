@@ -30,7 +30,9 @@ import {
   extractCrystalRollColorOptions,
   extractDamageToHeroOptions,
   extractDamageToUnitOptions,
+  extractDraftedAaInsertOptions,
   extractHexCostReductionTargets,
+  extractInitialAaDraftOptions,
   extractMazeEntryActions,
   extractPursuitMoveTargets,
   extractRewardSelectionActions,
@@ -858,5 +860,16 @@ describe("Volkare cooperative combat active participant selector", () => {
     });
     expect(isVolkareCoopActiveParticipant(inCombatState, "player_1", ["EndCombatPhase"])).toBe(true);
     expect(isVolkareCoopActiveParticipant(inCombatState, "player_0", ["EndCombatPhase"])).toBe(false);
+  });
+
+  it("extracts ResolveInitialAaDraft and ResolveDraftedAaInsert options", () => {
+    const actions: LegalAction[] = [
+      { ResolveInitialAaDraft: { selection_index: 0 } },
+      { ResolveInitialAaDraft: { selection_index: 2 } },
+      { ResolveDraftedAaInsert: { selection_index: 1 } },
+      "Undo",
+    ];
+    expect(extractInitialAaDraftOptions(actions).map((o) => o.selectionIndex)).toEqual([0, 2]);
+    expect(extractDraftedAaInsertOptions(actions).map((o) => o.selectionIndex)).toEqual([1]);
   });
 });

@@ -63,6 +63,7 @@ import {
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
+  VARIANT_LABEL_DRAFT_AT_START,
   VARIANT_LABEL_MEGAPOLIS,
   VARIANT_LABEL_NO_INTERACTIVE_SKILLS,
   VARIANT_LABEL_NO_INTERACTIVE_SPELLS,
@@ -151,6 +152,8 @@ interface AdventureStepProps {
   readonly onToggleHigherLevelStart?: () => void;
   readonly onHigherLevelStartingLevelChange?: (level: number) => void;
   readonly onHigherLevelInfluencePerLevelChange?: (value: number) => void;
+  readonly draftAtStart?: boolean;
+  readonly onToggleDraftAtStart?: () => void;
   readonly volkareCombatLevel?: VolkareCombatLevel;
   readonly volkareRaceLevel?: VolkareRaceLevel;
   readonly onVolkareCombatLevelChange?: (level: VolkareCombatLevel) => void;
@@ -235,6 +238,8 @@ export function AdventureStep({
   onToggleHigherLevelStart,
   onHigherLevelStartingLevelChange,
   onHigherLevelInfluencePerLevelChange,
+  draftAtStart,
+  onToggleDraftAtStart,
   volkareCombatLevel,
   volkareRaceLevel,
   onVolkareCombatLevelChange,
@@ -521,6 +526,7 @@ export function AdventureStep({
           (volkareCampTile !== undefined && onVolkareCampTileChange) ||
           (controlOverOffers !== undefined && onToggleControlOverOffers) ||
           (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart) ||
+          (draftAtStart !== undefined && onToggleDraftAtStart) ||
           (auctionHeroes !== undefined && onToggleAuctionHeroes)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
@@ -624,6 +630,16 @@ export function AdventureStep({
                 {VARIANT_LABEL_HIGHER_LEVEL_START}
               </button>
             )}
+            {draftAtStart !== undefined && onToggleDraftAtStart && (
+              <button
+                type="button"
+                className={`setup-toggle ${draftAtStart ? "is-on" : ""}`}
+                onClick={onToggleDraftAtStart}
+                aria-pressed={draftAtStart}
+              >
+                {VARIANT_LABEL_DRAFT_AT_START}
+              </button>
+            )}
             {auctionHeroes !== undefined && onToggleAuctionHeroes && (
               <button
                 type="button"
@@ -640,6 +656,13 @@ export function AdventureStep({
         {actionUpgrades && (
           <p className="setup-feature__premise" role="note" data-testid="action-upgrades-hint">
             {VARIANT_ACTION_UPGRADES_HINT}
+          </p>
+        )}
+
+        {draftAtStart && (
+          <p className="setup-hint" data-testid="draft-at-start-difficulty-note">
+            Heroes grow stronger faster with Drafting at the Start — consider increasing the city
+            level or choosing a harder scenario.
           </p>
         )}
 

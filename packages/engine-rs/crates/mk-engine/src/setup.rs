@@ -148,6 +148,8 @@ fn create_placeholder_player(
         discard: Vec::new(),
         play_area: Vec::new(),
         removed_cards: Vec::new(),
+        drafted_aa_cards: Vec::new(),
+        pending_drafted_aa_insert: false,
 
         units: ArrayVec::new(),
         bonds_of_loyalty_unit_instance_id: None,
@@ -368,7 +370,7 @@ fn init_faction_tokens(config: &ScenarioConfig, rng: &mut RngState) -> FactionTo
 }
 
 /// Spell IDs the scenario removes from the Spell deck before shuffling.
-fn scenario_excluded_spells(config: &ScenarioConfig) -> &'static [&'static str] {
+pub(crate) fn scenario_excluded_spells(config: &ScenarioConfig) -> &'static [&'static str] {
     if config.remove_competitive_spells {
         &mk_data::offers::COMPETITIVE_SPELL_IDS
     } else {
@@ -519,37 +521,67 @@ fn build_solo_game(
         initial_fame_cap,
         &mut rng,
     );
-    crate::end_turn::promote_level_up_reward(&mut player);
+    if !scenario_config.draft_at_start {
+        crate::end_turn::promote_level_up_reward(&mut player);
+    }
 
     let initial_time = scenario_config.day_night_sequence.time_of_day_for_round(1);
     let require_all_basic = scenario_config
         .day_night_sequence
         .rerolls_initial_special_mana();
 
-    // Create mana source
-    let source = create_mana_source(
-        1,
-        scenario_config.extra_source_dice,
-        initial_time,
-        require_all_basic,
-        &mut rng,
-    );
+    // Create mana source (deferred until initial AA draft finishes when draft_at_start is true)
+    let source = if scenario_config.draft_at_start {
+        ManaSource { dice: Vec::new() }
+    } else {
+        create_mana_source(
+            1,
+            scenario_config.extra_source_dice,
+            initial_time,
+            require_all_basic,
+            &mut rng,
+        )
+    };
 
     // Create enemy token piles
     let enemy_tokens =
         create_enemy_token_piles_with_options(&mut rng, scenario_config.sort_enemies_by_faction);
     let ghostly_attacks: Option<GhostlyAttacksState> = None;
 
-    // Create offers and decks
-    let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
-    let (spell_deck, spell_offer) =
-        create_spell_deck_and_offer_excluding(&mut rng, scenario_excluded_spells(&scenario_config));
-    let (unit_deck, elite_unit_deck, unit_offer) =
-        mk_data::unit_offers::create_unit_deck_and_offer_with_options(
-            &mut rng,
-            1,
-            (&scenario_config).into(),
-        );
+    // Create offers and decks (deferred until initial AA draft finishes when draft_at_start is true)
+    let (aa_deck, aa_offer, spell_deck, spell_offer, unit_deck, elite_unit_deck, unit_offer) =
+        if scenario_config.draft_at_start {
+            (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        } else {
+            let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
+            let (spell_deck, spell_offer) = create_spell_deck_and_offer_excluding(
+                &mut rng,
+                scenario_excluded_spells(&scenario_config),
+            );
+            let (unit_deck, elite_unit_deck, unit_offer) =
+                mk_data::unit_offers::create_unit_deck_and_offer_with_options(
+                    &mut rng,
+                    1,
+                    (&scenario_config).into(),
+                );
+            (
+                aa_deck,
+                aa_offer,
+                spell_deck,
+                spell_offer,
+                unit_deck,
+                elite_unit_deck,
+                unit_offer,
+            )
+        };
 
     // Create dummy player for solo mode (skipped when dummy_tactic_order is None, e.g. Volkare's Return/Quest)
     let dummy_player = if scenario_config.dummy_tactic_order == DummyTacticOrder::None
@@ -668,6 +700,7 @@ fn build_solo_game(
         pending_ghostly_attack: None,
         pending_action_upgrades: None,
         combat_garrison_fame_gained: 0,
+        initial_aa_draft: None,
         hero_auction: None,
 
         event_buffer: Vec::new(),
@@ -677,6 +710,9 @@ fn build_solo_game(
     };
     init_volkare_return_setup(&mut state);
     init_volkare_quest_setup(&mut state);
+    if state.scenario_config.draft_at_start {
+        crate::draft_at_start::init_initial_aa_draft(&mut state);
+    }
     Ok(state)
 }
 
@@ -957,7 +993,7 @@ fn build_multiplayer_game_inner(
         player_ids.push(PlayerId::from(pid.as_str()));
         players.push(player);
     }
-    if !is_auction {
+    if !is_auction && !scenario_config.draft_at_start {
         crate::end_turn::promote_level_up_reward(&mut players[0]);
     }
 
@@ -966,14 +1002,18 @@ fn build_multiplayer_game_inner(
         .day_night_sequence
         .rerolls_initial_special_mana();
 
-    // Create mana source (player_count + 2 + extra_source_dice dice)
-    let source = create_mana_source(
-        player_count as u32,
-        scenario_config.extra_source_dice,
-        initial_time,
-        require_all_basic,
-        &mut rng,
-    );
+    // Create mana source (deferred until initial AA draft finishes when draft_at_start is true)
+    let source = if scenario_config.draft_at_start {
+        ManaSource { dice: Vec::new() }
+    } else {
+        create_mana_source(
+            player_count as u32,
+            scenario_config.extra_source_dice,
+            initial_time,
+            require_all_basic,
+            &mut rng,
+        )
+    };
 
     // Create enemy token piles
     let mut enemy_tokens =
@@ -987,16 +1027,40 @@ fn build_multiplayer_game_inner(
         &mut rng,
     );
 
-    // Create offers and decks
-    let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
-    let (spell_deck, spell_offer) =
-        create_spell_deck_and_offer_excluding(&mut rng, scenario_excluded_spells(&scenario_config));
-    let (unit_deck, elite_unit_deck, unit_offer) =
-        mk_data::unit_offers::create_unit_deck_and_offer_with_options(
-            &mut rng,
-            player_count,
-            (&scenario_config).into(),
-        );
+    // Create offers and decks (deferred until initial AA draft finishes when draft_at_start is true)
+    let (aa_deck, aa_offer, spell_deck, spell_offer, unit_deck, elite_unit_deck, unit_offer) =
+        if scenario_config.draft_at_start {
+            (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        } else {
+            let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
+            let (spell_deck, spell_offer) = create_spell_deck_and_offer_excluding(
+                &mut rng,
+                scenario_excluded_spells(&scenario_config),
+            );
+            let (unit_deck, elite_unit_deck, unit_offer) =
+                mk_data::unit_offers::create_unit_deck_and_offer_with_options(
+                    &mut rng,
+                    player_count,
+                    (&scenario_config).into(),
+                );
+            (
+                aa_deck,
+                aa_offer,
+                spell_deck,
+                spell_offer,
+                unit_deck,
+                elite_unit_deck,
+                unit_offer,
+            )
+        };
 
     // Initial tactics matching Round 1 time of day
     let mut available_tactics: Vec<TacticId> = get_tactics_for_time(initial_time)
@@ -1159,6 +1223,7 @@ fn build_multiplayer_game_inner(
         pending_ghostly_attack: None,
         pending_action_upgrades: None,
         combat_garrison_fame_gained: 0,
+        initial_aa_draft: None,
         hero_auction,
 
         event_buffer: Vec::new(),
@@ -1169,6 +1234,9 @@ fn build_multiplayer_game_inner(
     if !is_auction {
         init_volkare_return_setup(&mut state);
         init_volkare_quest_setup(&mut state);
+        if state.scenario_config.draft_at_start {
+            crate::draft_at_start::init_initial_aa_draft(&mut state);
+        }
     }
     Ok(state)
 }
@@ -1192,6 +1260,10 @@ pub fn create_two_player_game(seed: u32, hero1: Hero, hero2: Hero) -> GameState 
 /// at NE and E from origin. Should be called after `create_solo_game()` for
 /// games that need the full starting map (e.g., the UI server).
 pub fn place_initial_tiles(state: &mut GameState) {
+    if let Some(ref mut draft) = state.initial_aa_draft {
+        draft.place_initial_tiles_on_finish = true;
+        return;
+    }
     let random_orientation = state.scenario_config.random_tile_orientation;
     let mut placements: Vec<(TileId, HexCoord, u8)> = Vec::new();
     if state.scenario_config.map_shape == MapShape::Predefined {

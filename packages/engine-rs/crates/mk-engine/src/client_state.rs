@@ -26,6 +26,8 @@ pub const PENDING_KIND_SELECT_SECRET_SITE_HEX: &str = "select_secret_site_hex";
 pub const PENDING_KIND_HIGHER_LEVEL_DRAFT: &str = "higher_level_draft";
 pub const PENDING_KIND_ACTION_UPGRADES: &str = "action_upgrades";
 pub const PENDING_KIND_FREE_EXPLORE: &str = "free_explore";
+pub const PENDING_KIND_INITIAL_AA_DRAFT: &str = "initial_aa_draft";
+pub const PENDING_KIND_DRAFTED_AA_DECK_INSERT: &str = "drafted_aa_deck_insert";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -163,6 +165,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .collect(),
         pursuit_variant: state.scenario_config.pursuit_variant,
         higher_level_draft: state.scenario_config.higher_level_draft,
+        draft_at_start: state.scenario_config.draft_at_start,
         magical_seals: state.magical_seals.clone(),
         ghostly_attacks: state.ghostly_attacks.as_ref().map(|ga| {
             let queued_attacks = ga
@@ -383,6 +386,12 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
         deck_count: player.deck.len(),
         discard_count: player.discard.len(),
         play_area: player.play_area.clone(),
+        drafted_aa_cards: if is_self {
+            player.drafted_aa_cards.clone()
+        } else {
+            Vec::new()
+        },
+        drafted_aa_count: player.drafted_aa_cards.len(),
 
         units: player
             .units
@@ -550,7 +559,7 @@ fn to_client_pending(
     } else {
         None
     };
-    let card_ids = pending_card_ids(active, player, is_self);
+    let card_ids = pending_card_ids(active, player, is_self, state);
     let skill_ids = pending_skill_ids(active, is_self);
     let phase = pending_phase(active, is_self);
     ClientPendingInfo {
@@ -568,7 +577,12 @@ fn to_client_pending(
 }
 
 /// Expose card IDs for pendings that require the client to show a card selection UI.
-fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool) -> Vec<CardId> {
+fn pending_card_ids(
+    active: &ActivePending,
+    player: &PlayerState,
+    is_self: bool,
+    state: &GameState,
+) -> Vec<CardId> {
     match active {
         ActivePending::Meditation(med) => match med.phase {
             mk_types::pending::MeditationPhase::SelectCards => player.discard.clone(),
@@ -620,6 +634,19 @@ fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool)
             TomeOfAllSpellsPhase::SelectSpell => tome.available_spells.clone(),
         },
         ActivePending::ArtifactSelection(sel) if is_self => sel.choices.to_vec(),
+        ActivePending::InitialAaDraft if is_self => state
+            .players
+            .iter()
+            .position(|p| p.id == player.id)
+            .and_then(|idx| {
+                state
+                    .initial_aa_draft
+                    .as_ref()
+                    .and_then(|d| d.hands.get(idx))
+                    .cloned()
+            })
+            .unwrap_or_default(),
+        ActivePending::DraftedAaDeckInsert if is_self => player.drafted_aa_cards.clone(),
         _ => Vec::new(),
     }
 }
@@ -701,6 +728,8 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::HigherLevelDraft(_) => PENDING_KIND_HIGHER_LEVEL_DRAFT,
         ActivePending::ActionUpgrades(_) => PENDING_KIND_ACTION_UPGRADES,
         ActivePending::FreeExplore { .. } => PENDING_KIND_FREE_EXPLORE,
+        ActivePending::InitialAaDraft => PENDING_KIND_INITIAL_AA_DRAFT,
+        ActivePending::DraftedAaDeckInsert => PENDING_KIND_DRAFTED_AA_DECK_INSERT,
     }
 }
 

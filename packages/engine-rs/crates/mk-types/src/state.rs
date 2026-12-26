@@ -460,6 +460,12 @@ pub struct PlayerState {
     pub discard: Vec<CardId>,
     pub play_area: Vec<CardId>,
     pub removed_cards: Vec<CardId>,
+    /// Secret set-aside Advanced Action cards drafted at the start of the game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafted_aa_cards: Vec<CardId>,
+    /// Set when `PityWoundChoice` defers a Day-round `DraftedAaDeckInsert` until resolved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_drafted_aa_insert: bool,
 
     // Units
     pub units: ArrayVec<PlayerUnit, MAX_UNITS>,
@@ -2118,6 +2124,9 @@ pub struct ScenarioConfig {
     /// Defeating a rampaging Elementalist token grants a free non-adjacent Explore (Hidden Valley).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free_explore_on_elementalist_defeat: bool,
+    /// Drafting at the Start (Deck Building) variant: pre-game AA pick-and-pass draft.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft_at_start: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
@@ -2231,6 +2240,20 @@ pub struct ActionUpgradesState {
     pub displayed_aas: Vec<CardId>,
     pub remaining_pick_order: Vec<PlayerId>,
     pub scores: Vec<ActionUpgradePlayerScore>,
+}
+
+/// Pre-game pick-and-pass state for the Drafting at the Start variant (#493).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InitialAaDraftState {
+    /// Current draft hands held per human player (indexed by `player_idx`).
+    pub hands: Vec<Vec<CardId>>,
+    /// Current pick-and-pass round (`0..3`).
+    pub round: u8,
+    /// Index of the player currently picking in this round (`0..players.len()`).
+    pub current_drafter_idx: usize,
+    /// Set when `place_initial_tiles()` is called before initial draft completes.
+    #[serde(default)]
+    pub place_initial_tiles_on_finish: bool,
 }
 
 /// Sub-phase within `GamePhase::Setup` when Auctioning the Heroes (#475) is active.
@@ -2411,6 +2434,10 @@ pub struct GameState {
     /// active combat (used by `OtherPlayerFortifiedSite` Keep half-fame settlement).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub combat_garrison_fame_gained: u32,
+
+    /// Active pre-game AA draft state for the Drafting at the Start variant (#493).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_aa_draft: Option<InitialAaDraftState>,
 
     /// Active Auctioning the Heroes state during `GamePhase::Setup` (#475).
     #[serde(default, skip_serializing_if = "Option::is_none")]

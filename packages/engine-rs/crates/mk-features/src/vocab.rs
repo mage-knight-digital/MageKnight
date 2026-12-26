@@ -44,8 +44,9 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v26: Shades of Tezla The Hidden Valley FreeExplore mode, SkipFreeExplore action and source (`#542`)
 /// - v27: Interactive Combat variant `SelectInteractiveCombatColor` action, mode, and source (`#488`)
 /// - v28: Auctioning the Heroes `PickAuctionHero`, `BidHeroAuction`, `PassHeroAuction`, mode, and sources (`#475`)
-/// - v29: Action Upgrades deck-building variant action, mode, and sources (`#492`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 29;
+/// - v29: Drafting at the Start variant InitialAaDraft & DraftedAaDeckInsert actions, modes, and sources (`#493`)
+/// - v30: Action Upgrades deck-building variant action, mode, and sources (`#492`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 30;
 
 pub(crate) const ACTION_RESOLVE_ACTION_UPGRADES: &str = "RESOLVE_ACTION_UPGRADES";
 pub(crate) const MODE_PENDING_ACTION_UPGRADES: &str = "pending_action_upgrades";
@@ -56,6 +57,13 @@ pub(crate) const SOURCE_ACTION_UPGRADES_SKIP: &str = "action_upgrades.skip";
 pub(crate) const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR: &str = "SELECT_INTERACTIVE_COMBAT_COLOR";
 pub(crate) const MODE_INTERACTIVE_COMBAT_SELECTION: &str = "interactive_combat_selection";
 pub(crate) const SOURCE_COMBAT_INTERACTIVE_SELECT_COLOR: &str = "combat.interactive.select_color";
+
+pub(crate) const ACTION_RESOLVE_INITIAL_AA_DRAFT: &str = "RESOLVE_INITIAL_AA_DRAFT";
+pub(crate) const ACTION_RESOLVE_DRAFTED_AA_INSERT: &str = "RESOLVE_DRAFTED_AA_INSERT";
+pub(crate) const MODE_PENDING_INITIAL_AA_DRAFT: &str = "pending_initial_aa_draft";
+pub(crate) const MODE_PENDING_DRAFTED_AA_INSERT: &str = "pending_drafted_aa_insert";
+pub(crate) const SOURCE_INITIAL_AA_DRAFT_CARD: &str = "initial_aa_draft.card";
+pub(crate) const SOURCE_DRAFTED_AA_INSERT_CARD: &str = "drafted_aa_insert.card";
 
 pub(crate) const ACTION_SKIP_FREE_EXPLORE: &str = "SKIP_FREE_EXPLORE";
 pub(crate) const MODE_PENDING_FREE_EXPLORE: &str = "pending_free_explore";
@@ -422,7 +430,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RESOLVE_MEDITATION", "RESOLVE_SOURCE_OPENING_REROLL",
     "RESOLVE_CARD_END_TURN_EFFECT", "RESOLVE_TACTIC_DECISION",
     "RESOLVE_TERRAIN_COST_REDUCTION", "RESOLVE_TRAINING",
-    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_ACTION_UPGRADES, ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_HIGHER_LEVEL_DRAFT, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
+    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_ACTION_UPGRADES, ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_DRAFTED_AA_INSERT, ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_HIGHER_LEVEL_DRAFT, ACTION_RESOLVE_INITIAL_AA_DRAFT, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
     "RESPOND_TO_COOPERATIVE_PROPOSAL",
     "RETURN_INTERACTIVE_SKILL",
     ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
@@ -458,7 +466,9 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_plunder_decision",
     MODE_PENDING_ACTION_UPGRADES,
     MODE_PENDING_CONTROL_OVER_OFFERS,
+    MODE_PENDING_DRAFTED_AA_INSERT,
     MODE_PENDING_HIGHER_LEVEL_DRAFT,
+    MODE_PENDING_INITIAL_AA_DRAFT,
     MODE_PENDING_PURSUIT_MOVE_CHOICE,
     MODE_PENDING_RAMPAGING_CHALLENGE,
     MODE_PENDING_SELECT_SECRET_SITE_HEX,
@@ -504,10 +514,12 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "crystal_roll.color",
     "decompose.card",
     "discard_for_bonus.choice",
+    SOURCE_DRAFTED_AA_INSERT_CARD,
     SOURCE_FREE_EXPLORE_SKIP,
     SOURCE_GHOSTLY_ATTACK_FULL_TURN,
     SOURCE_GHOSTLY_ATTACK_LIMITED,
     "glade.discard", "glade.hand", "glade.skip",
+    SOURCE_INITIAL_AA_DRAFT_CARD,
     SOURCE_PITY_WOUND_REMOVE, SOURCE_PITY_WOUND_SKIP,
     SOURCE_HERO_AUCTION_PICK, SOURCE_HERO_AUCTION_BID, SOURCE_HERO_AUCTION_PASS,
     "hex_cost_reduction.coordinate",
@@ -631,15 +643,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v29() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 29);
+    fn golden_vocab_fingerprints_match_v30() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 30);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 111, 0x6b7b_43c4_577f_032c),
-            (MODE_VOCAB_NAME, 40, 0x33d1_9baa_0ef8_6a3a),
-            (SOURCE_VOCAB_NAME, 185, 0xfdc3_e9bb_2a38_a32c),
+            (ACTION_TYPE_VOCAB_NAME, 113, 0x00d3_06a2_f24c_61f0),
+            (MODE_VOCAB_NAME, 42, 0xa61e_5ce8_d0f6_c348),
+            (SOURCE_VOCAB_NAME, 187, 0x8e68_dded_b736_7d3e),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -758,7 +770,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 29);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 30);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

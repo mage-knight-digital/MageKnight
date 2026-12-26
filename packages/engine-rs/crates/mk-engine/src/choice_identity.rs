@@ -118,6 +118,8 @@ pub fn option_action_identity(
         | ActivePending::SelectSecretSiteHex(_)
         | ActivePending::HigherLevelDraft(_)
         | ActivePending::ActionUpgrades(_)
-        | ActivePending::FreeExplore { .. } => None,
+        | ActivePending::FreeExplore { .. }
+        | ActivePending::InitialAaDraft
+        | ActivePending::DraftedAaDeckInsert => None,
     }
 }

@@ -293,6 +293,7 @@ function isLobby(value: unknown): boolean {
     (value["pursuitVariant"] === undefined || typeof value["pursuitVariant"] === "boolean") &&
     (value["actionUpgrades"] === undefined || typeof value["actionUpgrades"] === "boolean") &&
     (value["rampageVariant"] === undefined || isRampageVariant(value["rampageVariant"])) &&
+    (value["draftAtStart"] === undefined || typeof value["draftAtStart"] === "boolean") &&
     (value["interactiveCombatEnabled"] === undefined ||
       typeof value["interactiveCombatEnabled"] === "boolean") &&
     (value["cityLevel"] === undefined ||
@@ -484,7 +485,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft, magicalSeals, ghostlyAttacks, envyAndPity, heroAuction, rampageVariant, actionUpgrades,
+    higherLevelDraft, draftAtStart, magicalSeals, ghostlyAttacks, envyAndPity, heroAuction, rampageVariant, actionUpgrades,
     pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
@@ -518,6 +519,7 @@ function isSnapshot(value: unknown): boolean {
     (concedeAllowed === undefined || typeof concedeAllowed === "boolean") &&
     (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
     (higherLevelDraft === undefined || typeof higherLevelDraft === "boolean") &&
+    (draftAtStart === undefined || typeof draftAtStart === "boolean") &&
     (magicalSeals === undefined ||
       (Array.isArray(magicalSeals) && magicalSeals.every(isMagicalSeal))) &&
     (ghostlyAttacks === undefined || isGhostlyAttacksState(ghostlyAttacks)) &&

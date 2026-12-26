@@ -1044,6 +1044,7 @@ export function createGameConfigForSetup(
   megapolis?: MegapolisConfig,
   interactiveCombatEnabled = false,
   auctionHeroes = false,
+  draftAtStart = false,
   actionUpgrades = false
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
@@ -1065,6 +1066,9 @@ export function createGameConfigForSetup(
     }
   }
   if (rampageVariant !== RAMPAGE_VARIANT_NONE && launchConfig.serverScenario) {
+    return null;
+  }
+  if (draftAtStart && launchConfig.serverScenario) {
     return null;
   }
   const hasCustomMap = hasCustomMapOverride(customMap);
@@ -1199,6 +1203,7 @@ export function createGameConfigForSetup(
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
+    ...(draftAtStart ? { draftAtStart: true } : {}),
     ...(isVolkareScenario(launchConfig.scenarioId) && volkareCombatLevel
       ? { volkareCombatLevel }
       : {}),
@@ -1238,6 +1243,7 @@ export interface CreateOnlineRoomParams {
   readonly friendlyVariants?: FriendlyGameVariants;
   readonly megapolis?: MegapolisConfig;
   readonly customMap?: CustomMapConfig;
+  readonly draftAtStart?: boolean;
 }
 
 interface SetupScreenProps {
@@ -1332,6 +1338,7 @@ export function SetupScreen({
     VOLKARE_CAMP_TILE_EXCLUDED
   );
   const [controlOverOffers, setControlOverOffers] = useState(false);
+  const [draftAtStart, setDraftAtStart] = useState(false);
   const [higherLevelStartEnabled, setHigherLevelStartEnabled] = useState(false);
   const [higherLevelStartingLevel, setHigherLevelStartingLevel] = useState(3);
   const [higherLevelInfluencePerLevel, setHigherLevelInfluencePerLevel] = useState<number>(
@@ -1395,6 +1402,8 @@ export function SetupScreen({
   const supportsRampageVariant = supportsHigherLevelStart;
   const effectiveActionUpgrades = supportsHigherLevelStart && actionUpgrades;
   const effectiveRampageVariant = supportsRampageVariant ? rampageVariant : RAMPAGE_VARIANT_NONE;
+  const supportsDraftAtStart = supportsHigherLevelStart;
+  const effectiveDraftAtStart = supportsDraftAtStart && draftAtStart;
   const effectiveHigherLevelStart = useMemo(
     () =>
       supportsHigherLevelStart && higherLevelStartEnabled && !effectiveMagicalSeals
@@ -1883,6 +1892,7 @@ export function SetupScreen({
         ...(effectiveRampageVariant !== RAMPAGE_VARIANT_NONE
           ? { rampageVariant: effectiveRampageVariant }
           : {}),
+        ...(effectiveDraftAtStart ? { draftAtStart: true } : {}),
         ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
         ...(effectiveHigherLevelStart
@@ -1917,6 +1927,7 @@ export function SetupScreen({
     effectiveEnvyAndPity,
     effectiveMegapolis,
     effectiveRampageVariant,
+    effectiveDraftAtStart,
     isCurrentTeamScenario,
     isLaunchable,
     isOnlineCreate,
@@ -2003,6 +2014,7 @@ export function SetupScreen({
       effectiveMegapolis,
       playerCount >= 2 && interactiveCombatEnabled,
       effectiveAuctionHeroes,
+      effectiveDraftAtStart,
       effectiveActionUpgrades
     );
     if (config) onComplete(config);
@@ -2023,6 +2035,7 @@ export function SetupScreen({
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
     effectiveRampageVariant,
+    effectiveDraftAtStart,
     enabledExpansions,
     isCurrentTeamScenario,
     launchConfig,
@@ -2115,6 +2128,10 @@ export function SetupScreen({
           onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
           rampageVariant={supportsRampageVariant ? rampageVariant : undefined}
           onRampageVariantChange={supportsRampageVariant ? setRampageVariant : undefined}
+          draftAtStart={supportsDraftAtStart ? draftAtStart : undefined}
+          onToggleDraftAtStart={
+            supportsDraftAtStart ? () => setDraftAtStart((prev) => !prev) : undefined
+          }
           controlOverOffers={supportsControlOverOffers ? controlOverOffers : undefined}
           onToggleControlOverOffers={
             supportsControlOverOffers ? handleToggleControlOverOffers : undefined
@@ -2218,6 +2235,7 @@ export function SetupScreen({
           actionUpgrades={effectiveActionUpgrades}
           interactiveCombatEnabled={playerCount >= 2 && interactiveCombatEnabled}
           rampageVariant={effectiveRampageVariant}
+          draftAtStart={effectiveDraftAtStart}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
           magicalSeals={effectiveMagicalSeals}

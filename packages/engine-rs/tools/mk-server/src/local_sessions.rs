@@ -107,6 +107,7 @@ impl GameSession {
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            draft_at_start,
             interactive_combat_enabled,
             volkare_camp_tile: _,
             control_over_offers,
@@ -155,6 +156,11 @@ impl GameSession {
         if action_upgrades {
             return Err(LobbyError::InvalidPayload(
                 "Action Upgrades is not supported for training drills.".to_string(),
+            ));
+        }
+        if draft_at_start {
+            return Err(LobbyError::InvalidPayload(
+                "Drafting at the Start variant is not supported on training drills.".to_string(),
             ));
         }
         if interactive_combat_enabled {
@@ -229,6 +235,7 @@ impl GameSession {
                 random_tile_orientation: false,
                 pursuit_variant: false,
                 rampage_variant: RampageVariant::None,
+                draft_at_start: false,
                 interactive_combat_enabled: false,
                 volkare_camp_tile: None,
                 control_over_offers: false,
@@ -264,6 +271,7 @@ impl GameSession {
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            draft_at_start,
             interactive_combat_enabled,
             volkare_camp_tile,
             control_over_offers,
@@ -303,6 +311,9 @@ impl GameSession {
         scenario_config.random_tile_orientation = random_tile_orientation;
         scenario_config.pursuit_variant |= pursuit_variant;
         scenario_config.rampage_variant = rampage_variant;
+        if draft_at_start {
+            mk_data::scenarios::apply_draft_at_start_variant(&mut scenario_config);
+        }
         scenario_config.control_over_offers = control_over_offers;
         if action_upgrades {
             mk_data::scenarios::apply_action_upgrades_variant(&mut scenario_config);
@@ -372,6 +383,7 @@ impl GameSession {
                 random_tile_orientation: false,
                 pursuit_variant: false,
                 rampage_variant: RampageVariant::None,
+                draft_at_start: false,
                 interactive_combat_enabled: false,
                 volkare_camp_tile: None,
                 control_over_offers: false,
@@ -407,6 +419,7 @@ impl GameSession {
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            draft_at_start,
             interactive_combat_enabled,
             volkare_camp_tile,
             control_over_offers,
@@ -460,6 +473,9 @@ impl GameSession {
             mk_data::scenarios::apply_action_upgrades_variant(&mut scenario_config);
         }
         scenario_config.rampage_variant = rampage_variant;
+        if draft_at_start {
+            mk_data::scenarios::apply_draft_at_start_variant(&mut scenario_config);
+        }
         scenario_config.interactive_combat_enabled =
             interactive_combat_enabled && player_count >= 2;
         apply_friendly_variants(&mut scenario_config, friendly_variants);
@@ -555,6 +571,7 @@ impl GameSession {
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            draft_at_start,
             interactive_combat_enabled,
             volkare_camp_tile,
             control_over_offers,
@@ -586,6 +603,9 @@ impl GameSession {
         scenario_config.random_tile_orientation = random_tile_orientation;
         scenario_config.pursuit_variant = pursuit_variant;
         scenario_config.rampage_variant = rampage_variant;
+        if draft_at_start {
+            mk_data::scenarios::apply_draft_at_start_variant(&mut scenario_config);
+        }
         scenario_config.interactive_combat_enabled =
             interactive_combat_enabled && player_count >= 2;
         if action_upgrades {
@@ -754,6 +774,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) random_tile_orientation: bool,
     pub(crate) pursuit_variant: bool,
     pub(crate) rampage_variant: RampageVariant,
+    pub(crate) draft_at_start: bool,
     pub(crate) interactive_combat_enabled: bool,
     pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: bool,
@@ -787,6 +808,7 @@ pub(crate) struct NewGameParams {
     pub(crate) random_tile_orientation: Option<bool>,
     pub(crate) pursuit_variant: Option<bool>,
     pub(crate) rampage_variant: Option<RampageVariant>,
+    pub(crate) draft_at_start: Option<bool>,
     pub(crate) interactive_combat_enabled: Option<bool>,
     pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: Option<bool>,
@@ -831,6 +853,7 @@ pub(crate) fn create_session_from_new_game(
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
         pursuit_variant: params.pursuit_variant.unwrap_or(false),
         rampage_variant: params.rampage_variant.unwrap_or_default(),
+        draft_at_start: params.draft_at_start.unwrap_or(false),
         interactive_combat_enabled: params.interactive_combat_enabled.unwrap_or(false),
         volkare_camp_tile: params.volkare_camp_tile,
         control_over_offers: params.control_over_offers.unwrap_or(false),

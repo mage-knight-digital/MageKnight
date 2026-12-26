@@ -140,6 +140,8 @@ export const PENDING_KIND_CONTROL_OVER_OFFERS = "control_over_offers" as const;
 export const PENDING_KIND_SELECT_SECRET_SITE_HEX = "select_secret_site_hex" as const;
 export const PENDING_KIND_HIGHER_LEVEL_DRAFT = "higher_level_draft" as const;
 export const PENDING_KIND_ACTION_UPGRADES = "action_upgrades" as const;
+export const PENDING_KIND_INITIAL_AA_DRAFT = "initial_aa_draft" as const;
+export const PENDING_KIND_DRAFTED_AA_DECK_INSERT = "drafted_aa_deck_insert" as const;
 export const PENDING_KIND_FREE_EXPLORE = "free_explore" as const;
 
 export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
@@ -178,6 +180,8 @@ export const ACTION_UNDERGROUND_TRAVEL = "UndergroundTravel" as const;
 export const ACTION_SELECT_SECRET_SITE_HEX = "SelectSecretSiteHex" as const;
 export const ACTION_RESOLVE_HIGHER_LEVEL_DRAFT = "ResolveHigherLevelDraft" as const;
 export const ACTION_RESOLVE_ACTION_UPGRADES = "ResolveActionUpgrades" as const;
+export const ACTION_RESOLVE_INITIAL_AA_DRAFT = "ResolveInitialAaDraft" as const;
+export const ACTION_RESOLVE_DRAFTED_AA_INSERT = "ResolveDraftedAaInsert" as const;
 export const ACTION_SKIP_FREE_EXPLORE = "SkipFreeExplore" as const;
 export const ACTION_INITIATE_PVP = "InitiatePvp" as const;
 export const ACTION_CHOOSE_PVP_ATTENDANCE = "ChoosePvpAttendance" as const;

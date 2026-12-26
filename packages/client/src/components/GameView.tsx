@@ -45,6 +45,7 @@ import { VolkareCoopOverlay } from "./Overlays/VolkareCoopOverlay";
 import { HandCardQuestion } from "./Overlays/HandCardQuestion";
 import { SpokenQuestionOverlay } from "./Overlays/SpokenQuestionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
+import { DraftAtStartOverlay } from "./Overlays/DraftAtStartOverlay";
 import { HigherLevelDraftOverlay } from "./Overlays/HigherLevelDraftOverlay";
 import { ActionUpgradesOverlay } from "./Overlays/ActionUpgradesOverlay";
 import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
@@ -150,6 +151,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <RewardSelection />
       <LevelUpRewardSelection />
       <HigherLevelDraftOverlay />
+      <DraftAtStartOverlay />
       <ManaStealDecision />
       <RethinkDecision />
       <MidnightMeditationDecision />

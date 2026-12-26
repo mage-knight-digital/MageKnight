@@ -156,6 +156,7 @@ export function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): Clie
     deckCount: 10,
     discardCount: 0,
     playArea: [],
+    draftedAaCount: 0,
     units: [],
     attachedBanners: [],
     skills: [],

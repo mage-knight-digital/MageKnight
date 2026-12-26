@@ -557,8 +557,8 @@ fn aa_shortage_starves_monastery_first_and_skips_when_zero_remain() {
     assert_eq!(
         zero.offers.advanced_actions,
         vec![
-            CardId::from(CARD_TEMPORAL_PORTAL),
             CardId::from(CARD_MARCH),
+            CardId::from(CARD_TEMPORAL_PORTAL),
             CardId::from(CARD_RAGE),
         ]
     );

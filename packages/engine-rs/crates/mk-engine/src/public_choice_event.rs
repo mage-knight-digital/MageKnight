@@ -404,7 +404,9 @@ pub(crate) fn public_choice_description(
         | ActivePending::SelectSecretSiteHex(_)
         | ActivePending::HigherLevelDraft(_)
         | ActivePending::ActionUpgrades(_)
-        | ActivePending::FreeExplore { .. } => None,
+        | ActivePending::FreeExplore { .. }
+        | ActivePending::InitialAaDraft
+        | ActivePending::DraftedAaDeckInsert => None,
     }
 }
 

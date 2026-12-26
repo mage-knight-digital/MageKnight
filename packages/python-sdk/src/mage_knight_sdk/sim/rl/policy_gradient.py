@@ -62,8 +62,9 @@ from .vocabularies import (
 # - vocabulary v26 (#542): added Shades of Tezla The Hidden Valley FreeExplore mode, SkipFreeExplore action and source.
 # - vocabulary v27 (#488): added Interactive Combat variant SelectInteractiveCombatColor action, mode, and source.
 # - vocabulary v28 (#475): added Auctioning the Heroes PickAuctionHero, BidHeroAuction, PassHeroAuction, mode, and sources.
-# - vocabulary v29 (#492): added Action Upgrades deck-building variant action, mode, and sources.
-CHECKPOINT_VOCABULARY_VERSION = 29
+# - vocabulary v29 (#493): added Drafting at the Start InitialAaDraft & DraftedAaDeckInsert actions, modes, and sources.
+# - vocabulary v30 (#492): added Action Upgrades deck-building variant action, mode, and sources.
+CHECKPOINT_VOCABULARY_VERSION = 30
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (

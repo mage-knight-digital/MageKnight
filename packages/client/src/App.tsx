@@ -196,6 +196,7 @@ export function App() {
         ...(params.rampageVariant && params.rampageVariant !== RAMPAGE_VARIANT_NONE
           ? { rampageVariant: params.rampageVariant }
           : {}),
+        ...(params.draftAtStart ? { draftAtStart: true } : {}),
         ...(params.volkareCampTile && params.volkareCampTile !== "excluded"
           ? { volkareCampTile: params.volkareCampTile }
           : {}),
