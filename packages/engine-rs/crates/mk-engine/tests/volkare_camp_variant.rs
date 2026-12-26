@@ -7,9 +7,9 @@ use mk_data::{
     enemies::{ENEMY_ALTEM_GUARDSMEN, ENEMY_FIRE_DRAGON, ENEMY_GUARDSMEN, ENEMY_PROWLERS},
     enemy_piles::format_enemy_token_id,
     scenarios::{
-        blitz_conquest_2p, full_conquest_2p, lost_relic_coop_4p, solo_conquest,
-        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_FULL_CONQUEST_2P, SCENARIO_LOST_RELIC_COOP_4P,
-        SCENARIO_SOLO_CONQUEST,
+        blitz_conquest_2p, full_conquest_2p, full_cooperation_2p, lost_relic_coop_4p,
+        solo_conquest, SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_FULL_CONQUEST_2P,
+        SCENARIO_FULL_COOPERATION_2P, SCENARIO_LOST_RELIC_COOP_4P, SCENARIO_SOLO_CONQUEST,
     },
     tiles::CORE_VOLKARE,
     units::{
@@ -33,7 +33,7 @@ use mk_types::{
         SiteType, Terrain, TileId, TimeOfDay, UnitState, VolkareCampTileMode,
     },
     hex::{rotate_hex_offset, HexCoord, HexDirection, HexEdge},
-    ids::{CardId, EnemyTokenId, UnitId, UnitInstanceId},
+    ids::{CardId, CombatInstanceId, EnemyTokenId, UnitId, UnitInstanceId},
     legal_action::LegalAction,
     modifier::{
         ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
@@ -47,6 +47,9 @@ use mk_types::{
 };
 
 const UNIT_INSTANCE_HEROES: &str = "unit_heroes_0";
+const TEST_MODIFIER_DIST2: &str = "test_dist2";
+const TEST_SKILL_DIST2: &str = "test_skill";
+const TEST_SUMMONED_INSTANCE: &str = "summoned_test_0";
 
 fn rotated_world_coord(center: HexCoord, local: HexCoord, rotation: u8) -> HexCoord {
     let offset = rotate_hex_offset(local, rotation);
@@ -416,9 +419,9 @@ fn move_cost_is_2_day_and_night_plus_1_for_wall_and_reveals_army_at_night() {
     // Also test GarrisonRevealDistance2 and !already_in_range.
     state.volkare.as_mut().unwrap().army.as_mut().unwrap().tokens[0].is_revealed = false;
     state.active_modifiers.push(ActiveModifier {
-        id: "test_dist2".into(),
+        id: TEST_MODIFIER_DIST2.into(),
         source: ModifierSource::Skill {
-            skill_id: "test_skill".into(),
+            skill_id: TEST_SKILL_DIST2.into(),
             player_id: state.players[0].id.clone(),
         },
         duration: ModifierDuration::Turn,
@@ -753,8 +756,25 @@ fn pursue_stragglers_works_at_rep_minus_7_and_separates_pursuit_marks_from_camp_
     assert!(legal.actions.contains(&LegalAction::PursueStragglers { target: PursuitTarget::Both }));
 
     // Case 1: defeat 0 enemies -> discarded, hex NOT marked pursued.
+    // Also verify UNIT_HEROES requires no Influence / no PayHeroesAssaultInfluence in pursuit combat.
+    state.players[0].influence_points = 0;
     apply(&mut state, &mut undo, LegalAction::PursueStragglers { target: PursuitTarget::Green });
     assert_eq!(state.combat.as_ref().unwrap().combat_context, CombatContext::VolkarePursuit);
+    finish_block_and_damage_skip(&mut state, &mut undo);
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    let combat_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !combat_legal.actions.contains(&LegalAction::PayHeroesAssaultInfluence),
+        "PursueStragglers must not gate UNIT_HEROES behind PayHeroesAssaultInfluence"
+    );
+    assert!(
+        combat_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index: 0 }
+                if unit_instance_id.as_str() == UNIT_INSTANCE_HEROES
+        )),
+        "UNIT_HEROES Attack ability must be activatable for free during PursueStragglers"
+    );
     finish_combat_surviving(&mut state, &mut undo);
     assert!(state.volkare_camp.as_ref().unwrap().pursued_hexes.is_empty());
     assert_eq!(state.players[0].reputation, -7, "pursuit never changes reputation");
@@ -822,7 +842,7 @@ fn pursue_stragglers_works_at_rep_minus_7_and_separates_pursuit_marks_from_camp_
     assert_eq!(p0_city.map_or(0, |m| m.points), 0);
     assert_eq!(p1_city.points, 12, "camp leader scores +7 base +5 title bonus");
     assert_eq!(p1_city.title.as_ref().map(|t| t.bonus), Some(5));
-    // Check objective progress with non-leader shield holder (+4) too.
+    // Check non-leader shield holder (+4) too.
     state.map.hexes.get_mut(&camp.key()).unwrap().shield_tokens.push(p0.clone());
     let scores2 = calculate_final_scores(&state);
     let p0_score2 = scores2.player_results.iter().find(|s| s.player_id == p0.as_str()).unwrap();
@@ -832,7 +852,167 @@ fn pursue_stragglers_works_at_rep_minus_7_and_separates_pursuit_marks_from_camp_
         .find(|m| m.module_type == ScoringModuleType::CityConquest)
         .unwrap();
     assert_eq!(p0_city2.points, 4, "non-leader camp shield holder scores +4 CityConquest");
-    let _ = OBJECTIVE_CITIES_CONQUERED;
+}
+
+#[test]
+fn pursuit_both_empty_pile_suppression_and_summoned_only_defeat() {
+    let (mut state, mut undo) = setup_solo_camp_state(VolkareCampTileMode::CityReplacementGuaranteed);
+    let camp = HexCoord::new(0, 0);
+    let adj = HexCoord::new(1, 0);
+    setup_flat_camp_map(&mut state, camp, true);
+    state.players[0].position = Some(adj);
+    state.players[0].flags = PlayerFlags::empty();
+
+    // PursuitTarget::Both draws 2 tokens (Green + Red) and discards both at combat end.
+    let green_before = state.enemy_tokens.green_draw.len() + state.enemy_tokens.green_discard.len();
+    let red_before = state.enemy_tokens.red_draw.len() + state.enemy_tokens.red_discard.len();
+    apply(&mut state, &mut undo, LegalAction::PursueStragglers { target: PursuitTarget::Both });
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 2);
+    // Inject a defeated summoned enemy; surviving real pursuit tokens must prevent marking pursued.
+    let real_id = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    state.combat.as_mut().unwrap().enemies.push(mk_types::state::CombatEnemy {
+        instance_id: CombatInstanceId::from(TEST_SUMMONED_INSTANCE),
+        enemy_id: mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+        is_blocked: false,
+        is_defeated: true,
+        damage_assigned: true,
+        is_required_for_conquest: false,
+        summoned_by_instance_id: Some(real_id),
+        is_summoner_hidden: false,
+        attacks_blocked: vec![false],
+        attacks_damage_assigned: vec![true],
+        attacks_cancelled: vec![false],
+        origin: mk_types::state::CombatEnemyOrigin::SummonedReturned,
+    });
+    finish_combat_surviving(&mut state, &mut undo);
+    assert_eq!(
+        state.enemy_tokens.green_draw.len() + state.enemy_tokens.green_discard.len(),
+        green_before
+    );
+    assert_eq!(
+        state.enemy_tokens.red_draw.len() + state.enemy_tokens.red_discard.len(),
+        red_before
+    );
+    assert!(
+        !state.volkare_camp.as_ref().unwrap().pursued_hexes.contains_key(&adj.key()),
+        "summoned-only defeat must not mark hex pursued"
+    );
+
+    // Empty Red pile suppresses Red and Both, leaving only Green.
+    state.players[0].flags = PlayerFlags::empty();
+    state.players[0].pending = Default::default();
+    state.players[0].wounds_received_this_turn = Default::default();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.enemy_tokens.red_draw.clear();
+    state.enemy_tokens.red_discard.clear();
+    let only_green = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        only_green.actions.contains(&LegalAction::PursueStragglers { target: PursuitTarget::Green }),
+        "expected Green pursuit when Red empty; got {:?}",
+        only_green.actions
+    );
+    assert!(!only_green.actions.contains(&LegalAction::PursueStragglers { target: PursuitTarget::Red }));
+    assert!(!only_green.actions.contains(&LegalAction::PursueStragglers { target: PursuitTarget::Both }));
+
+    // Empty Green pile too suppresses all pursuit actions.
+    state.enemy_tokens.green_draw.clear();
+    state.enemy_tokens.green_discard.clear();
+    let none_left = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!none_left.actions.iter().any(|a| matches!(a, LegalAction::PursueStragglers { .. })));
+}
+
+#[test]
+fn coop_objective_cities_conquered_and_hand_limit_max_include_live_camp() {
+    let mut cfg = full_cooperation_2p();
+    cfg.volkare_camp_tile = VolkareCampTileMode::CityReplacementGuaranteed;
+    // Ensure Full Cooperation's objective config actually uses OBJECTIVE_CITIES_CONQUERED.
+    let has_city_obj = cfg
+        .scoring_config
+        .as_ref()
+        .unwrap()
+        .modules
+        .iter()
+        .any(|m| match m {
+            mk_types::scoring::ScoringModuleConfig::ObjectiveCompletion(obj) => {
+                obj.objectives.iter().any(|o| o.id == OBJECTIVE_CITIES_CONQUERED)
+            }
+            _ => false,
+        });
+    assert!(has_city_obj);
+
+    let mut state = create_multiplayer_game(
+        17,
+        &[Hero::Arythea, Hero::Tovak],
+        cfg,
+        SCENARIO_FULL_COOPERATION_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    let camp = HexCoord::new(0, 0);
+    let city = HexCoord::new(1, 0);
+    let keep1 = HexCoord::new(0, 1);
+    let keep2 = HexCoord::new(3, 0);
+    setup_flat_camp_map(&mut state, camp, true);
+    let p0 = state.players[0].id.clone();
+    let p1 = state.players[1].id.clone();
+
+    // Conquered City led by p0, conquered live Camp led by p1.
+    let mut city_site = make_site(SiteType::City, true);
+    city_site.owner = Some(p0.clone());
+    let city_hex = state.map.hexes.get_mut(&city.key()).unwrap();
+    city_hex.site = Some(city_site);
+    city_hex.shield_tokens = vec![p0.clone(), p0.clone()];
+
+    let camp_hex = state.map.hexes.get_mut(&camp.key()).unwrap();
+    camp_hex.site.as_mut().unwrap().owner = Some(p1.clone());
+    camp_hex.shield_tokens = vec![p1.clone(), p1.clone(), p0.clone()];
+
+    let scores = calculate_final_scores(&state);
+    let obj = scores.player_results[0]
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::ObjectiveCompletion)
+        .unwrap();
+    assert_eq!(obj.breakdown[0].quantity, Some(2), "conquered city + live camp = 2");
+    assert!(
+        obj.breakdown.iter().any(|b| b.description.contains("every player leads a city")),
+        "p0 leading City and p1 leading live Camp must satisfy every_player_participated"
+    );
+
+    // If p0 leads BOTH, every_player_participated bonus is not awarded.
+    state.map.hexes.get_mut(&camp.key()).unwrap().site.as_mut().unwrap().owner = Some(p0.clone());
+    state.map.hexes.get_mut(&camp.key()).unwrap().shield_tokens = vec![p0.clone(), p0.clone(), p1.clone()];
+    let scores_one_leader = calculate_final_scores(&state);
+    let obj_one = scores_one_leader.player_results[0]
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::ObjectiveCompletion)
+        .unwrap();
+    assert!(
+        !obj_one.breakdown.iter().any(|b| b.description.contains("every player leads a city")),
+        "p1 not leading any city or camp must not satisfy every_player_participated"
+    );
+
+    // Co-op hand limit uses max(keep_bonus, max_city_bonus, camp_bonus):
+    // p0 owns 2 keeps (1 adjacent -> keep_bonus 2), leads camp (+3), and has 1 shield at adjacent city (city_bonus 1) => 5 + 3 = 8.
+    for k in [keep1, keep2] {
+        let mut s = make_site(SiteType::Keep, true);
+        s.owner = Some(p0.clone());
+        let h = state.map.hexes.get_mut(&k.key()).unwrap();
+        h.site = Some(s);
+        h.shield_tokens.push(p0.clone());
+    }
+    state.map.hexes.get_mut(&city.key()).unwrap().shield_tokens = vec![p1.clone(), p1.clone(), p0.clone()];
+    state.map.hexes.get_mut(&city.key()).unwrap().site.as_mut().unwrap().owner = Some(p1.clone());
+    state.players[0].position = Some(camp);
+    state.players[1].position = Some(HexCoord::new(4, 3));
+    state.players[0].hand.clear();
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 12];
+    state.players[0].discard.clear();
+    state.players[0].flags = PlayerFlags::empty();
+    let mut undo = UndoStack::new();
+    apply_for(&mut state, &mut undo, 0, LegalAction::EndTurn);
+    assert_eq!(state.players[0].hand.len(), 8);
 }
 
 #[test]

@@ -279,12 +279,15 @@ export const ALL_EXPANSIONS: readonly ExpansionId[] = [
 export function getScenarioExpansions(
   scenarioId: string | undefined,
   selected: readonly ExpansionId[] = [],
+  includeLostLegion = false,
 ): readonly ExpansionId[] {
   const withTezla =
     isLostRelicScenario(scenarioId) && !selected.includes(EXPANSION_SHADES_OF_TEZLA)
       ? [...selected, EXPANSION_SHADES_OF_TEZLA]
       : selected;
-  return scenarioId === SCENARIO_LOST_RELIC_COOP_4P && !withTezla.includes(EXPANSION_LOST_LEGION)
+  const requiresLostLegion =
+    includeLostLegion || scenarioId === SCENARIO_LOST_RELIC_COOP_4P;
+  return requiresLostLegion && !withTezla.includes(EXPANSION_LOST_LEGION)
     ? [...withTezla, EXPANSION_LOST_LEGION]
     : withTezla;
 }

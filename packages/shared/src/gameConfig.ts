@@ -68,6 +68,17 @@ export function isValidVolkareCampTileMode(value: unknown): value is VolkareCamp
     value === VOLKARE_CAMP_MODE_CITY_REPLACEMENT_RANDOM
   );
 }
+
+/** True for Volkare's Camp modes that replace a city tile and require Lost Legion. */
+export function isVolkareCampCityReplacementMode(
+  mode: VolkareCampTileModeConfig | undefined
+): boolean {
+  return (
+    mode === VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED ||
+    mode === VOLKARE_CAMP_MODE_CITY_REPLACEMENT_FINAL_CHALLENGE ||
+    mode === VOLKARE_CAMP_MODE_CITY_REPLACEMENT_RANDOM
+  );
+}
 /** Minimum valid starting level for the Higher-Level Start variant. */
 export const MIN_HIGHER_LEVEL = 2 as const;
 /** Maximum valid starting level for the Higher-Level Start variant. */

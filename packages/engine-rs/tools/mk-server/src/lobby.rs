@@ -1217,8 +1217,9 @@ impl RoomRegistry {
             return Err(LobbyError::NotInLobby);
         }
 
-        let scenario_config = mk_data::scenarios::get_scenario(&entry.room.scenario_id)
+        let mut scenario_config = mk_data::scenarios::get_scenario(&entry.room.scenario_id)
             .expect("validated scenario must exist");
+        apply_volkare_camp_tile_option(&mut scenario_config, entry.room.volkare_camp_tile)?;
         mk_data::heroes::validate_hero_available(hero_id, &scenario_config.enabled_expansions)
             .map_err(LobbyError::HeroNotAvailable)?;
 

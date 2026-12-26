@@ -1526,6 +1526,7 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
             to.distance(neighbor) == 1
         } else {
             if !already_in_range
+                && state.scenario_config.is_live_volkare_camp_city_replacement()
                 && site.site_type == SiteType::VolkaresCamp
                 && volkare_pos == Some(neighbor)
             {

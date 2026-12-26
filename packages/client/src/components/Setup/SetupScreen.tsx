@@ -95,6 +95,7 @@ import {
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
   isValidVolkareCampTileMode,
+  isVolkareCampCityReplacementMode,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
 } from "@mage-knight/shared";
@@ -707,13 +708,24 @@ export function createGameConfigForSetup(
   },
   volkareCampTile?: VolkareCampTileModeConfig
 ): GameConfig | null {
-  const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
   }
   if (volkareCampTile !== undefined && !isValidVolkareCampTileMode(volkareCampTile)) {
     return null;
   }
+  const effectiveVolkareCampTile =
+    !launchConfig.serverScenario &&
+    volkareCampTile !== undefined &&
+    volkareCampTile !== VOLKARE_CAMP_MODE_EXCLUDED &&
+    supportsVolkareCampScenarioId(launchConfig.scenarioId)
+      ? volkareCampTile
+      : undefined;
+  const enabledExpansions = getScenarioExpansions(
+    launchConfig.scenarioId,
+    selectedExpansions,
+    isVolkareCampCityReplacementMode(effectiveVolkareCampTile)
+  );
   if (higherLevelStart) {
     if (
       launchConfig.serverScenario ||
@@ -755,13 +767,6 @@ export function createGameConfigForSetup(
   const effectiveJustFame =
     justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
   const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
-  const effectiveVolkareCampTile =
-    !launchConfig.serverScenario &&
-    volkareCampTile !== undefined &&
-    volkareCampTile !== VOLKARE_CAMP_MODE_EXCLUDED &&
-    supportsVolkareCampScenarioId(launchConfig.scenarioId)
-      ? volkareCampTile
-      : undefined;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -941,7 +946,11 @@ export function SetupScreen({
     ]
   );
   const randomCities = supportsRandomCities && randomCitiesRequested;
-  const effectiveExpansions = getScenarioExpansions(scenarioId, isOnlineCreate ? [] : enabledExpansions);
+  const effectiveExpansions = getScenarioExpansions(
+    scenarioId,
+    isOnlineCreate ? [] : enabledExpansions,
+    isVolkareCampCityReplacementMode(effectiveVolkareCampTile)
+  );
   const availableHeroes = getAvailableHeroes(effectiveExpansions);
 
   const requiredSeatCount = isOnlineCreate ? 1 : playerCount;
@@ -1000,9 +1009,15 @@ export function SetupScreen({
       const next = getSetupScenario(key);
       const nextCount = clampPlayerCount(playerCount, next);
       const nextLaunch = getLaunchConfig(next, nextCount);
+      const nextSupportsCamp = supportsVolkareCampScenarioKey(key);
+      const nextCampMode = nextSupportsCamp ? volkareCampTile : VOLKARE_CAMP_MODE_EXCLUDED;
       setSelectedScenarioKey(key);
       setPlayerCount(nextCount);
-      const nextExpansions = getScenarioExpansions(nextLaunch?.scenarioId, isOnlineCreate ? [] : enabledExpansions);
+      const nextExpansions = getScenarioExpansions(
+        nextLaunch?.scenarioId,
+        isOnlineCreate ? [] : enabledExpansions,
+        isVolkareCampCityReplacementMode(nextCampMode)
+      );
       resizeSeats(nextCount, nextExpansions);
       if (!nextExpansions.includes(EXPANSION_SHADES_OF_TEZLA)) setJustFameVariant(false);
       if (!nextLaunch || !supportsBalancedDevelopment(nextLaunch.scenarioId)) {
@@ -1024,12 +1039,12 @@ export function SetupScreen({
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
       }
-      if (!supportsVolkareCampScenarioKey(key)) {
+      if (!nextSupportsCamp) {
         setVolkareCampTile(VOLKARE_CAMP_MODE_EXCLUDED);
       }
       setCityLevelOverride(undefined);
     },
-    [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
+    [playerCount, resizeSeats, isOnlineCreate, enabledExpansions, volkareCampTile]
   );
 
   const handleToggleBalancedDevelopment = useCallback(() => {
@@ -1076,6 +1091,19 @@ export function SetupScreen({
     setHigherLevelStartEnabled((prev) => !prev);
   }, []);
 
+  const handleVolkareCampTileChange = useCallback(
+    (mode: VolkareCampTileModeConfig) => {
+      setVolkareCampTile(mode);
+      const nextExpansions = getScenarioExpansions(
+        scenarioId,
+        isOnlineCreate ? [] : enabledExpansions,
+        isVolkareCampCityReplacementMode(mode)
+      );
+      resizeSeats(playerCount, nextExpansions);
+    },
+    [enabledExpansions, isOnlineCreate, playerCount, resizeSeats, scenarioId]
+  );
+
   const handlePlayerCountChange = useCallback(
     (count: number) => {
       const nextCount = clampPlayerCount(count, scenario);
@@ -1088,7 +1116,8 @@ export function SetupScreen({
       );
       const nextExpansions = getScenarioExpansions(
         nextLaunch?.scenarioId,
-        isOnlineCreate ? [] : enabledExpansions
+        isOnlineCreate ? [] : enabledExpansions,
+        isVolkareCampCityReplacementMode(effectiveVolkareCampTile)
       );
       setPlayerCount(nextCount);
       resizeSeats(nextCount, nextExpansions);
@@ -1098,6 +1127,7 @@ export function SetupScreen({
       resizeSeats,
       isOnlineCreate,
       enabledExpansions,
+      effectiveVolkareCampTile,
       supportsRevealedMap,
       revealedMap,
       supportsCompetitiveGlades,
@@ -1232,14 +1262,18 @@ export function SetupScreen({
         nextSet.add(expansionId);
       }
       const nextExpansions = ALL_EXPANSIONS.filter((exp) => nextSet.has(exp));
-      const effective = getScenarioExpansions(scenarioId, nextExpansions);
+      const effective = getScenarioExpansions(
+        scenarioId,
+        nextExpansions,
+        isVolkareCampCityReplacementMode(effectiveVolkareCampTile)
+      );
       setEnabledExpansions(nextExpansions);
       if (!effective.includes(EXPANSION_SHADES_OF_TEZLA)) {
         setJustFameVariant(false);
       }
       resizeSeats(playerCount, effective);
     },
-    [enabledExpansions, scenarioId, playerCount, resizeSeats]
+    [enabledExpansions, effectiveVolkareCampTile, scenarioId, playerCount, resizeSeats]
   );
 
   const handleDayNightSequenceChange = useCallback((next: DayNightSequenceConfig) => {
@@ -1316,7 +1350,11 @@ export function SetupScreen({
           isLaunchable={isLaunchable}
           nextLabel={isOnlineCreate ? "Choose your hero" : undefined}
           enabledExpansions={!isOnlineCreate ? effectiveExpansions : undefined}
-          requiredExpansions={getScenarioExpansions(scenarioId)}
+          requiredExpansions={getScenarioExpansions(
+            scenarioId,
+            [],
+            isVolkareCampCityReplacementMode(effectiveVolkareCampTile)
+          )}
           onToggleExpansion={!isOnlineCreate ? toggleExpansion : undefined}
           dayNightSequence={allowsDayNightSequence ? dayNightSequence : undefined}
           savedCustomPattern={savedCustomPattern}
@@ -1366,7 +1404,7 @@ export function SetupScreen({
             supportsHigherLevelStart ? setHigherLevelInfluencePerLevel : undefined
           }
           volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
-          onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
+          onVolkareCampTileChange={supportsVolkareCamp ? handleVolkareCampTileChange : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}

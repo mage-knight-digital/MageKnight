@@ -1,14 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  EXPANSION_LOST_LEGION,
   HERO_ARYTHEA,
   HERO_TOVAK,
+  HERO_WOLFHAWK,
   SCENARIO_FULL_CONQUEST_2P,
   SITE_VOLKARES_CAMP,
   VOLKARE_CAMP_MODE_CITY_REPLACEMENT_FINAL_CHALLENGE,
   VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED,
   VOLKARE_CAMP_MODE_CITY_REPLACEMENT_RANDOM,
   VOLKARE_CAMP_MODE_EXCLUDED,
+  getScenarioExpansions,
+  isVolkareCampCityReplacementMode,
 } from "@mage-knight/shared";
 import { CityShieldSummary } from "../../CityShieldSummary/CityShieldSummary";
 import { HexTooltip } from "../../HexTooltip";
@@ -36,7 +40,7 @@ describe("Volkare's Camp in Place of a City setup and presentation", () => {
     const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
     const guaranteed = createGameConfigForSetup(
       1,
-      [HERO_ARYTHEA],
+      [HERO_WOLFHAWK],
       soloLaunch,
       [],
       undefined,
@@ -53,6 +57,14 @@ describe("Volkare's Camp in Place of a City setup and presentation", () => {
       VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED
     );
     expect(guaranteed?.volkareCampTile).toBe(VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED);
+    expect(guaranteed?.enabledExpansions).toContain(EXPANSION_LOST_LEGION);
+    expect(
+      getScenarioExpansions(
+        SCENARIO_FULL_CONQUEST_2P,
+        [],
+        isVolkareCampCityReplacementMode(VOLKARE_CAMP_MODE_CITY_REPLACEMENT_GUARANTEED)
+      )
+    ).toContain(EXPANSION_LOST_LEGION);
 
     const excluded = createGameConfigForSetup(
       1,
@@ -73,6 +85,27 @@ describe("Volkare's Camp in Place of a City setup and presentation", () => {
       VOLKARE_CAMP_MODE_EXCLUDED
     );
     expect(excluded?.volkareCampTile).toBeUndefined();
+    expect(excluded?.enabledExpansions ?? []).not.toContain(EXPANSION_LOST_LEGION);
+
+    const wolfhawkExcluded = createGameConfigForSetup(
+      1,
+      [HERO_WOLFHAWK],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      VOLKARE_CAMP_MODE_EXCLUDED
+    );
+    expect(wolfhawkExcluded).toBeNull();
 
     const reconLaunch = getSetupScenarioLaunchConfig("standard", 1)!;
     const unsupported = createGameConfigForSetup(
@@ -175,6 +208,7 @@ describe("Volkare's Camp in Place of a City setup and presentation", () => {
       />
     );
     expect(lobbyHtml).toContain("Volkare&#x27;s Camp (Random)");
+    expect(lobbyHtml).toContain("Wolfhawk");
 
     const decoded = decodeServerMessage(JSON.stringify({ type: "lobby_update", lobby }));
     expect(decoded?.type).toBe("lobby_update");
@@ -199,6 +233,7 @@ describe("Volkare's Camp in Place of a City setup and presentation", () => {
       />
     );
     expect(joinHtml).toContain("Volkare&#x27;s Camp: Random");
+    expect(joinHtml).toContain("Wolfhawk");
   });
 
   it("supports Volkare's Camp shields, wording, pursuit badges, actions, and formatting", () => {
@@ -259,15 +294,19 @@ describe("Volkare's Camp in Place of a City setup and presentation", () => {
     const pursueGreen = { PursueStragglers: { target: "green" as const } };
     const pursueRed = { PursueStragglers: { target: "red" as const } };
     const pursueBoth = { PursueStragglers: { target: "both" as const } };
+    const activateGlade = { ActivateMagicalGlade: {} };
     const items = buildSiteActionItems(
-      extractSiteActions([addRegular, pursueGreen, pursueRed, pursueBoth])
+      extractSiteActions([addRegular, pursueGreen, pursueRed, pursueBoth, activateGlade])
     );
     expect(items.map((i) => i.label)).toEqual([
       "Add Regular Unit (1 Influence)",
       "Hunt Stragglers: Green",
       "Hunt Stragglers: Red",
       "Hunt Stragglers: Both",
+      "Mark magical glade",
     ]);
+    const shortcuts = items.map((i) => i.shortcut);
+    expect(new Set(shortcuts).size).toBe(shortcuts.length);
     expect(formatAction(addRegular)).toContain("Regular Unit");
     expect(formatAction(pursueBoth)).toContain("Stragglers");
   });

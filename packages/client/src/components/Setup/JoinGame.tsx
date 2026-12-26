@@ -16,6 +16,7 @@ import {
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   getScenarioExpansions,
+  isVolkareCampCityReplacementMode,
 } from "@mage-knight/shared";
 import type { LobbyState, OnlineSessionParams } from "../../rust";
 import {
@@ -67,8 +68,15 @@ export function JoinGame({
   const mountedRef = useRef(true);
 
   const availableHeroes = useMemo(
-    () => getAvailableHeroes(getScenarioExpansions(lobby?.scenarioId)),
-    [lobby?.scenarioId]
+    () =>
+      getAvailableHeroes(
+        getScenarioExpansions(
+          lobby?.scenarioId,
+          [],
+          isVolkareCampCityReplacementMode(lobby?.volkareCampTile)
+        )
+      ),
+    [lobby?.scenarioId, lobby?.volkareCampTile]
   );
   const mySeatIndex = lobby?.slots.findIndex((slot) => slot.playerId === null) ?? -1;
   /** The room as it will look once this player has joined with the hero they picked. */

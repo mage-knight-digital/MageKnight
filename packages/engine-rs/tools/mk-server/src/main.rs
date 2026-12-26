@@ -9050,6 +9050,8 @@ mod tests {
         .unwrap_err();
         assert!(recon_err.message().contains("Volkare's Camp"));
 
+        const TEST_PLAYER_3: &str = "player_3";
+
         // 3. Rejected on destroyed-cities scenarios (Lost Relic Co-op 4p).
         let lost_relic_err = create_session_from_new_game(NewGameParams {
             seed: Some(42),
@@ -9059,7 +9061,7 @@ mod tests {
                 NewGamePlayer { player_id: DEFAULT_PLAYER_ID.to_string(), hero: Hero::Arythea, team: None },
                 NewGamePlayer { player_id: TEST_PLAYER_1.to_string(), hero: Hero::Tovak, team: None },
                 NewGamePlayer { player_id: TEST_PLAYER_2.to_string(), hero: Hero::Goldyx, team: None },
-                NewGamePlayer { player_id: "player_3".to_string(), hero: Hero::Norowas, team: None },
+                NewGamePlayer { player_id: TEST_PLAYER_3.to_string(), hero: Hero::Norowas, team: None },
             ]),
             volkare_camp_tile: Some(VolkareCampTileMode::CityReplacementRandom),
             ..Default::default()
@@ -9101,6 +9103,7 @@ mod tests {
             .create_room_with_options(CreateRoomOptions {
                 player_count: 2,
                 scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                hero_id: Some(Hero::Arythea),
                 volkare_camp_tile: Some(VolkareCampTileMode::CityReplacementGuaranteed),
                 ..Default::default()
             })
@@ -9109,5 +9112,35 @@ mod tests {
             created.lobby.volkare_camp_tile,
             Some(VolkareCampTileMode::CityReplacementGuaranteed)
         );
+
+        // 6. Joining player can select Lost Legion hero (Wolfhawk) and room auto-starts cleanly.
+        let (tx0, mut rx0) = tokio::sync::mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let (_conn0, _close0) = registry
+            .attach_connection(&created.game_id, &created.session_token, tx0)
+            .unwrap();
+        let (joined, is_new) = registry
+            .join_or_rejoin_room(&created.game_id, None)
+            .unwrap();
+        assert!(is_new);
+        let (tx1, mut rx1) = tokio::sync::mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let (conn1, _close1) = registry
+            .attach_connection(&created.game_id, &joined.session_token, tx1)
+            .unwrap();
+        registry
+            .select_hero(&created.game_id, &joined.player_id, conn1.conn_id, Hero::Wolfhawk)
+            .expect("joining player must be allowed to pick Wolfhawk in volkare_camp_tile room");
+        let mut p0_started = false;
+        while let Ok(msg) = rx0.try_recv() {
+            if matches!(msg, ServerMessage::GameStarted { .. }) {
+                p0_started = true;
+            }
+        }
+        let mut p1_started = false;
+        while let Ok(msg) = rx1.try_recv() {
+            if matches!(msg, ServerMessage::GameStarted { .. }) {
+                p1_started = true;
+            }
+        }
+        assert!(p0_started && p1_started, "selecting Wolfhawk must auto-start room for both players");
     }
 }

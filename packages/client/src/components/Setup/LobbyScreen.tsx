@@ -23,6 +23,7 @@ import {
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   getScenarioExpansions,
+  isVolkareCampCityReplacementMode,
 } from "@mage-knight/shared";
 import type { ConnectionStatus, LobbyState } from "../../rust";
 import { buildShareableGameUrl } from "../../rust";
@@ -267,7 +268,13 @@ export function LobbyScreen({
         </section>
 
         <HeroChoices
-          heroes={getAvailableHeroes(getScenarioExpansions(lobby.scenarioId))}
+          heroes={getAvailableHeroes(
+            getScenarioExpansions(
+              lobby.scenarioId,
+              [],
+              isVolkareCampCityReplacementMode(lobby.volkareCampTile)
+            )
+          )}
           seats={lobby.slots.map((slot) => slot.heroId)}
           mySeatIndex={mySlotIndex}
           seatNote={(seat) => onlineSeatNote(seat, mySlotIndex)}

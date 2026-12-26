@@ -62,7 +62,7 @@ export function buildSiteActionItems(info: SiteActionInfo): SiteActionItem[] {
         : pursuit.target === "red"
           ? "Hunt Stragglers: Red"
           : "Hunt Stragglers: Both";
-    const shortcut = pursuit.target === "green" ? "G" : pursuit.target === "red" ? "D" : "O";
+    const shortcut = pursuit.target === "green" ? "F" : pursuit.target === "red" ? "D" : "O";
     items.push({
       id: `pursue-${pursuit.target}`,
       label,
