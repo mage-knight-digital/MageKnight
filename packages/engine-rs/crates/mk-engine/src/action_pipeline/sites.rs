@@ -44,7 +44,12 @@ pub(super) fn apply_begin_interaction(
         ));
     }
     let player_id = state.players[player_idx].id.clone();
-    let site_type = crate::movement::player_site_type(state, player_idx);
+    let site_type = crate::movement::player_site_type(state, player_idx).or_else(|| {
+        state.players[player_idx]
+            .position
+            .and_then(|pos| crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos))
+            .map(|_| SiteType::VolkaresCamp)
+    });
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::IS_INTERACTING);
@@ -1509,6 +1514,121 @@ pub(super) fn apply_add_elite_to_offer(
         needs_reenumeration: true,
         game_ended: false,
         events: vec![],
+    })
+}
+
+/// Pay 1 Influence to add the top regular (silver) unit from `unit_deck` to the offer
+/// while interacting at or adjacent to a conquered Volkare's Camp (#499).
+pub(super) fn apply_add_regular_unit_to_offer(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    let cost = commerce::validate_add_regular_unit_to_offer(state, player_idx)
+        .map_err(ApplyError::InternalError)?;
+
+    // Apply blanket reputation + shield bonus (once per turn)
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
+
+    state.players[player_idx].influence_points -= cost;
+    let unit_id = state.decks.unit_deck.remove(0);
+    crate::volkare::push_unit_offer(state, unit_id);
+
+    // Free action — does NOT set HAS_TAKEN_ACTION_THIS_TURN
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+/// Initiate Hunting Stragglers combat at or adjacent to a conquered Volkare's Camp (#499).
+pub(super) fn apply_pursue_stragglers(
+    state: &mut GameState,
+    player_idx: usize,
+    target: PursuitTarget,
+) -> Result<ApplyResult, ApplyError> {
+    if state.combat.is_some() {
+        return Err(ApplyError::InternalError(
+            "PursueStragglers: already in combat".into(),
+        ));
+    }
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Err(ApplyError::InternalError(
+            "PursueStragglers: cannot pursue while sharing a non-exempt hex".into(),
+        ));
+    }
+    let player = &state.players[player_idx];
+    if player.flags.intersects(
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+            | PlayerFlags::IS_RESTING
+            | PlayerFlags::HAS_RESTED_THIS_TURN
+            | PlayerFlags::KNOCKED_OUT,
+    ) {
+        return Err(ApplyError::InternalError(
+            "PursueStragglers: cannot pursue in current state".into(),
+        ));
+    }
+    let pos = player
+        .position
+        .ok_or_else(|| ApplyError::InternalError("PursueStragglers: no position".into()))?;
+    let Some(camp) = crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos) else {
+        return Err(ApplyError::InternalError(
+            "PursueStragglers: not at or adjacent to a conquered Volkare's Camp".into(),
+        ));
+    };
+    if camp.pursued_hexes.contains_key(&pos.key()) {
+        return Err(ApplyError::InternalError(
+            "PursueStragglers: hex has already been pursued".into(),
+        ));
+    }
+
+    let colors = crate::legal_actions::sites::pursuit_target_colors(target);
+    if !colors
+        .iter()
+        .all(|&color| crate::legal_actions::sites::pile_has_tokens(state, color, 1))
+    {
+        return Err(ApplyError::InternalError(
+            "PursueStragglers: insufficient enemy tokens in pile".into(),
+        ));
+    }
+
+    let mut entries = Vec::with_capacity(colors.len());
+    for &color in colors {
+        let token_id = state
+            .enemy_tokens
+            .draw_token(color, &mut state.rng)
+            .ok_or_else(|| {
+                ApplyError::InternalError(
+                    "PursueStragglers: failed to draw enemy token".into(),
+                )
+            })?;
+        entries.push(combat::CombatEnemyEntry::encounter_only(token_id, false));
+    }
+
+    state.players[player_idx]
+        .flags
+        .remove(PlayerFlags::IS_INTERACTING);
+
+    let options = combat::EnterCombatOptions {
+        units_allowed: true,
+        night_mana_rules: false,
+        assault_origin: None,
+        combat_context: CombatContext::VolkarePursuit,
+        ..Default::default()
+    };
+    combat::execute_enter_combat_entries(state, player_idx, &entries, false, Some(pos), options)
+        .map_err(|e| {
+            ApplyError::InternalError(format!("PursueStragglers: enter_combat failed: {e:?}"))
+        })?;
+
+    let player = &mut state.players[player_idx];
+    player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    player.flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
     })
 }
 

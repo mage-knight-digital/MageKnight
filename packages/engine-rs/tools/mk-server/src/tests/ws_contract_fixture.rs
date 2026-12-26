@@ -143,6 +143,8 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::BuyCityAdvancedAction { .. } => "BuyCityAdvancedAction",
         LegalAction::BuyCityAdvancedActionFromDeck => "BuyCityAdvancedActionFromDeck",
         LegalAction::AddEliteToOffer => "AddEliteToOffer",
+        LegalAction::AddRegularUnitToOffer => "AddRegularUnitToOffer",
+        LegalAction::PursueStragglers { .. } => "PursueStragglers",
         LegalAction::ConvertMoveToAttack { .. } => "ConvertMoveToAttack",
         LegalAction::ConvertInfluenceToBlock { .. } => "ConvertInfluenceToBlock",
         LegalAction::ApplyBlockBoost { .. } => "ApplyBlockBoost",
@@ -457,6 +459,16 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::BuyCityAdvancedActionFromDeck,
         LegalAction::AddEliteToOffer,
+        LegalAction::AddRegularUnitToOffer,
+        LegalAction::PursueStragglers {
+            target: mk_types::enums::PursuitTarget::Green,
+        },
+        LegalAction::PursueStragglers {
+            target: mk_types::enums::PursuitTarget::Red,
+        },
+        LegalAction::PursueStragglers {
+            target: mk_types::enums::PursuitTarget::Both,
+        },
         LegalAction::ConvertMoveToAttack {
             move_points: 2,
             attack_type: CombatValueType::Attack,
@@ -517,7 +529,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 104);
+    assert_eq!(unique_tags.len(), 106);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -1555,6 +1567,7 @@ async fn websocket_contract_fixture() {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        volkare_camp_tile: None,
         city_level: None,
         starting_level: None,
         higher_level_influence_per_level: None,

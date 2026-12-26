@@ -193,6 +193,10 @@ function describeAction(actionType: string): string | null {
       return "performed an incantation!";
     case "AddEliteToOffer":
       return "added elite unit to offer";
+    case "AddRegularUnitToOffer":
+      return "added regular unit to offer";
+    case "PursueStragglers":
+      return "hunted Volkare's stragglers!";
     case "BuyCityAdvancedActionFromDeck":
       return "drew an advanced action";
     case "PayHeroesAssaultInfluence":

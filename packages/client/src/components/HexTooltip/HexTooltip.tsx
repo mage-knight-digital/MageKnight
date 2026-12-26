@@ -77,7 +77,7 @@ function countSiteLines(site: ClientSite, hex: ClientHexState): number {
     count += 1; // fallback
   }
 
-  if (type === "city" && hex.shieldTokens.length > 0) {
+  if ((type === "city" || type === SITE_VOLKARES_CAMP) && hex.shieldTokens.length > 0) {
     count += 1;
   }
 
@@ -107,6 +107,8 @@ export interface HexTooltipProps {
   ambushVariant?: boolean;
   /** True when a Lost Legion wall separates the local hero from this adjacent hex */
   isSeparatedByWall?: boolean;
+  /** Player ID whose Hunting Stragglers pursuit shield marks this hex (#499) */
+  pursuedByPlayerId?: string | null;
   /** Show site information (default true) */
   showSite?: boolean;
   /** Show enemy information (default true) */
@@ -129,6 +131,7 @@ export function HexTooltip({
   portalClosed,
   ambushVariant,
   isSeparatedByWall = false,
+  pursuedByPlayerId = null,
   showSite = true,
   showEnemies = true,
   onMouseEnter,
@@ -143,14 +146,15 @@ export function HexTooltip({
   const hasEnemies = showEnemies && hex.enemies && hex.enemies.length > 0;
 
   // Don't show empty tooltip
-  if (!hasSite && !hasEnemies && !isSeparatedByWall) {
+  if (!hasSite && !hasEnemies && !isSeparatedByWall && !pursuedByPlayerId) {
     return null;
   }
 
   // Calculate starting index for enemy content (after wall badge and site lines)
   const wallLineOffset = isSeparatedByWall ? 1 : 0;
+  const pursuitLineOffset = pursuedByPlayerId ? 1 : 0;
   const enemyStartIndex =
-    wallLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex) : 0);
+    wallLineOffset + pursuitLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex) : 0);
 
   // Position tooltip directly adjacent to the right edge of the hex
   // Use actual hex radius (accounts for zoom) + tiny gap
@@ -178,6 +182,15 @@ export function HexTooltip({
             style={getTooltipLineStyle(0)}
           >
             Wall: normally +1 Move / Fortified
+          </div>
+        )}
+        {pursuedByPlayerId && (
+          <div
+            className="hex-tooltip__pursuit-badge"
+            data-testid="hex-tooltip-pursuit-badge"
+            style={getTooltipLineStyle(wallLineOffset)}
+          >
+            Stragglers Pursued ({players?.find((p) => p.id === pursuedByPlayerId)?.hero ?? pursuedByPlayerId})
           </div>
         )}
         {hasSite && hex.site && (

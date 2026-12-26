@@ -67,6 +67,8 @@ struct CombatEndSummary {
     surviving_pursuer_ids: Vec<u64>,
     incantation_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)>,
     incantation_crystal_rolls: u32,
+    pursuit_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)>,
+    pursuit_defeated_any: bool,
     participant_player_ids: Vec<PlayerId>,
 }
 
@@ -151,7 +153,7 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
     let site_conquered = if combat.is_volkare_combat()
         || matches!(
             combat.combat_context,
-            CombatContext::Pursuit | CombatContext::Incantation
+            CombatContext::Pursuit | CombatContext::Incantation | CombatContext::VolkarePursuit
         )
         || !has_combat_hex_defender
     {
@@ -171,8 +173,17 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
     let mut surviving_pursuer_ids: Vec<u64> = Vec::new();
     let mut incantation_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
     let mut incantation_crystal_rolls: u32 = 0;
+    let mut pursuit_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
+    let mut pursuit_defeated_any = false;
 
     for enemy in &combat.enemies {
+        if combat.combat_context == CombatContext::VolkarePursuit
+            && !enemy.is_summoned()
+            && !enemy.is_volkare()
+            && enemy.is_defeated
+        {
+            pursuit_defeated_any = true;
+        }
         match &enemy.origin {
             CombatEnemyOrigin::MapToken {
                 hex_coord,
@@ -222,9 +233,20 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                     _ => 1,
                 };
             }
+            CombatEnemyOrigin::EncounterOnly { token_id } => {
+                if combat.combat_context == CombatContext::VolkarePursuit {
+                    if let Some(tid) = token_id {
+                        let enemy_id = enemy_id_from_token(tid);
+                        if let Some(color) =
+                            mk_data::enemies::get_enemy(&enemy_id).map(|def| def.color)
+                        {
+                            pursuit_tokens_to_discard.push((tid.clone(), color));
+                        }
+                    }
+                }
+            }
             CombatEnemyOrigin::VolkarePersonal { .. }
             | CombatEnemyOrigin::FactionLeader { .. }
-            | CombatEnemyOrigin::EncounterOnly { .. }
             | CombatEnemyOrigin::SummonedReturned => {}
         }
     }
@@ -267,7 +289,10 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         defeated_garrison_fame,
         has_any_required,
         is_at_fortified_site: combat.is_at_fortified_site
-            && combat.combat_context != CombatContext::Incantation,
+            && !matches!(
+                combat.combat_context,
+                CombatContext::Incantation | CombatContext::VolkarePursuit
+            ),
         assault_origin: combat.assault_origin,
         defeated_map_tokens_by_hex,
         failure_discard_tokens_by_hex,
@@ -277,6 +302,8 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         surviving_pursuer_ids,
         incantation_tokens_to_discard,
         incantation_crystal_rolls,
+        pursuit_tokens_to_discard,
+        pursuit_defeated_any,
         participant_player_ids,
     }
 }
@@ -421,6 +448,11 @@ fn reconcile_combat_tokens(
         discard_unless_held(&mut state.enemy_tokens, &summary.incantation_tokens_to_discard);
     }
 
+    // 3c. Discard all Volkare's Camp Hunting Stragglers tokens (defeated and surviving alike).
+    if !summary.pursuit_tokens_to_discard.is_empty() {
+        discard_unless_held(&mut state.enemy_tokens, &summary.pursuit_tokens_to_discard);
+    }
+
     // 4. Remove defeated pursuing enemies & discard their tokens (unless kept for Puppet Master),
     //    awarding rampaging reputation bonuses for Pursuit Variant pursuers;
     //    flip surviving pursuing enemies face-down in place so they recover next turn.
@@ -535,11 +567,47 @@ pub(crate) fn check_volkare_defeated_scenario_end(
     }
 }
 
+/// Camp shield formula (#499): 1 Shield per Red or White troop defeated,
+/// plus 1 Shield per 2 Gray or Green troops defeated (rounded down).
+pub(crate) fn compute_camp_shields(troops_defeated: &[(EnemyTokenId, EnemyColor)]) -> usize {
+    let mut elite = 0usize;
+    let mut common = 0usize;
+    for &(_, color) in troops_defeated {
+        match color {
+            EnemyColor::Red | EnemyColor::White => elite += 1,
+            EnemyColor::Gray | EnemyColor::Green => common += 1,
+            EnemyColor::Brown | EnemyColor::Violet => {}
+        }
+    }
+    elite + common / 2
+}
+
+/// Mark Volkare's Camp conquered, resolve Camp Leader from `camp_hex.shield_tokens`,
+/// and evaluate the `CityConquered` end trigger (#499).
+pub(crate) fn finalize_volkare_camp_conquest(state: &mut GameState, camp_coord: HexCoord) {
+    let Some(camp) = state.volkare_camp.as_mut() else {
+        return;
+    };
+    if camp.is_conquered || camp.coord != camp_coord {
+        return;
+    }
+    camp.is_conquered = true;
+    if let Some(hex) = state.map.hexes.get_mut(&camp_coord.key()) {
+        let leader = crate::end_turn::resolve_city_leader(&hex.shield_tokens).cloned();
+        if let Some(ref mut site) = hex.site {
+            site.is_conquered = true;
+            site.owner = leader;
+        }
+    }
+    check_city_conquered_scenario_end(state);
+}
+
 /// Apply context-specific site conquest ownership, shield tokens, and special rewards.
 fn resolve_site_conquest(
     state: &mut GameState,
     player_idx: usize,
     summary: &CombatEndSummary,
+    eliminated_volkare_tokens: &[(EnemyTokenId, EnemyColor)],
     defer_coop_city_resolution: bool,
     defer_volkare_coop_resolution: bool,
 ) -> CombatEndOutcomes {
@@ -710,9 +778,27 @@ fn resolve_site_conquest(
             }
         }
         CombatContext::Volkare => {
-            // Fighting Volkare never conquers any site or places shields on combat_hex_coord.
-            // During Volkare Cooperative Combat, withdrawal and defeat removal are deferred
-            // until all legs finish in `volkare_coop::on_leg_combat_ended`.
+            // Fighting Volkare never conquers a regular site. When assaulting an
+            // unconquered Volkare's Camp (#499), place Camp assault shields
+            // chronologically per combat leg so coop tie-break order matches combat order.
+            let camp_coord = state
+                .volkare_camp
+                .as_ref()
+                .filter(|c| !c.is_conquered && Some(c.coord) == summary.combat_hex_coord)
+                .map(|c| c.coord);
+            if let Some(coord) = camp_coord {
+                let shield_count = compute_camp_shields(eliminated_volkare_tokens);
+                if shield_count > 0 {
+                    if let Some(hex) = state.map.hexes.get_mut(&coord.key()) {
+                        for _ in 0..shield_count {
+                            hex.shield_tokens.push(player_id.clone());
+                        }
+                    }
+                }
+            }
+            // During Volkare Cooperative Combat, withdrawal, defeat removal, and camp
+            // conquest finalization are deferred until all legs finish in
+            // `volkare_coop::on_leg_combat_ended`.
             if !defer_volkare_coop_resolution {
                 if !summary.all_volkare_troops_defeated && summary.assault_origin.is_some() {
                     outcomes.withdraw_to = summary.assault_origin;
@@ -724,6 +810,20 @@ fn resolve_site_conquest(
                     .is_some_and(VolkareArmyState::is_defeated)
                 {
                     crate::volkare::remove_volkare_from_map(state);
+                    if let Some(coord) = camp_coord {
+                        finalize_volkare_camp_conquest(state, coord);
+                    }
+                }
+            }
+        }
+        CombatContext::VolkarePursuit => {
+            // Hunting Stragglers marks `pursued_hexes` separately from `hex.shield_tokens`
+            // so pursuit shields on `camp_coord` never collide with Camp assault shields.
+            if summary.pursuit_defeated_any {
+                if let (Some(coord), Some(camp)) =
+                    (summary.combat_hex_coord, state.volkare_camp.as_mut())
+                {
+                    camp.pursued_hexes.entry(coord.key()).or_insert(player_id);
                 }
             }
         }
@@ -904,6 +1004,7 @@ pub(super) fn end_combat(
                 state,
                 player_idx,
                 summary,
+                &eliminated_volkare_tokens,
                 defer_coop_city_resolution,
                 defer_volkare_coop_resolution,
             );

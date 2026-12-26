@@ -699,23 +699,28 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                 .any(|owner| owner == player_id || crate::teams::are_allies(state, player_id, owner))
         }
     };
-    let owned_keep_count = if is_team_or_coop {
-        state
-            .map
-            .hexes
-            .values()
-            .filter(|h| {
-                h.site.as_ref().is_some_and(|s| {
-                    s.site_type == SiteType::Keep
-                        && s.is_conquered
-                        && (s.owner.as_ref() == Some(player_id)
-                            || (s.owner.is_none() && h.shield_tokens.contains(player_id)))
-                })
+    let owned_keep_count = state
+        .map
+        .hexes
+        .values()
+        .filter(|h| {
+            h.site.as_ref().is_some_and(|s| {
+                s.site_type == SiteType::Keep
+                    && s.is_conquered
+                    && (s.owner.as_ref() == Some(player_id)
+                        || (s.owner.is_none() && h.shield_tokens.contains(player_id)))
             })
-            .count()
-    } else {
-        0
-    };
+        })
+        .count();
+    let camp_hand_info = crate::volkare::conquered_volkare_camp_at_or_adjacent(state, player_pos)
+        .and_then(|camp| {
+            let camp_hex = state.map.hexes.get(&camp.coord.key())?;
+            if !camp_hex.shield_tokens.contains(player_id) {
+                return None;
+            }
+            let is_camp_leader = resolve_city_leader(&camp_hex.shield_tokens) == Some(player_id);
+            Some(owned_keep_count + usize::from(is_camp_leader))
+        });
     let mut adjacent_to_friendly_keep = false;
     let mut max_city_bonus = 0usize;
 
@@ -731,7 +736,11 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                     SiteType::Keep if is_team_or_coop && is_friendly_keep(hex_state, site) => {
                         adjacent_to_friendly_keep = true;
                     }
-                    SiteType::Keep if !is_team_or_coop && hex_state.shield_tokens.contains(player_id) => {
+                    SiteType::Keep
+                        if !is_team_or_coop
+                            && camp_hand_info.is_none()
+                            && hex_state.shield_tokens.contains(player_id) =>
+                    {
                         bonus += 1;
                     }
                     SiteType::City
@@ -756,15 +765,15 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
         }
     }
     if is_team_or_coop {
-        let keep_bonus = if adjacent_to_friendly_keep {
-            owned_keep_count
-        } else {
-            0
+        let keep_bonus = match camp_hand_info {
+            Some(camp_bonus) => camp_bonus,
+            None if adjacent_to_friendly_keep => owned_keep_count,
+            None => 0,
         };
         // Rulebook p. 10 & p. 14: when near both Keep and City, apply only the higher bonus.
         return keep_bonus.max(max_city_bonus);
     }
-    bonus
+    bonus + camp_hand_info.unwrap_or(0)
 }
 
 /// Resolve the City Leader from a city hex's chronological `shield_tokens` slice.

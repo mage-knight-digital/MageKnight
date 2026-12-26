@@ -190,6 +190,12 @@ export function SitePanel({
           variant="panel"
         />
 
+        {hex && state?.volkareCamp?.pursuedHexes[`${hex.coord.q},${hex.coord.r}`] && (
+          <div className="site-panel__pursuit-badge" data-testid="site-panel-pursuit-badge">
+            Stragglers Pursued
+          </div>
+        )}
+
         {scoutingInfo && (
           <SiteScoutingSections
             info={scoutingInfo}

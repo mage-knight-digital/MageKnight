@@ -51,6 +51,18 @@ pub(crate) fn is_volkare_at(state: &GameState, coord: HexCoord) -> bool {
             .is_some_and(|a| !a.is_defeated())
 }
 
+/// Return the conquered Volkare's Camp state when `coord` is on the Camp hex
+/// or one of its 6 adjacent spaces (#499).
+pub(crate) fn conquered_volkare_camp_at_or_adjacent(
+    state: &GameState,
+    coord: HexCoord,
+) -> Option<&mk_types::state::VolkareCampState> {
+    state
+        .volkare_camp
+        .as_ref()
+        .filter(|camp| camp.is_conquered && coord.distance(camp.coord) <= 1)
+}
+
 /// Errors from Volkare step movement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VolkareMoveError {

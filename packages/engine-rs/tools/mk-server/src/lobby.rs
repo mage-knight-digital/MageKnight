@@ -9,7 +9,7 @@ use mk_engine::setup::{
     create_multiplayer_game, place_initial_tiles, try_create_multiplayer_game_with_teams,
 };
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{DayNightSequence, Hero, Team};
+use mk_types::enums::{DayNightSequence, Hero, Team, VolkareCampTileMode};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -135,6 +135,46 @@ pub fn apply_city_level_override(
     }
     config.default_city_level = level;
     config.city_levels.clear();
+    Ok(())
+}
+
+/// Validates and applies the optional Lost Legion "Volkare's Camp in Place of a City"
+/// variant (`#499`).
+///
+/// Rejects non-`Excluded` modes on scenarios without assaultable unconquered cities
+/// (`city_tile_count == 0`, `!cities_can_be_entered`, `cities_friendly_no_leader`,
+/// or `destroyed_cities`) or non-city-replacement tile modes. Merges
+/// `ExpansionId::LostLegion` into `enabled_expansions` when activated.
+pub fn apply_volkare_camp_variant(
+    config: &mut ScenarioConfig,
+    mode: Option<VolkareCampTileMode>,
+) -> Result<(), LobbyError> {
+    let Some(mode) = mode else {
+        return Ok(());
+    };
+    if mode == VolkareCampTileMode::Excluded {
+        return Ok(());
+    }
+    if config.city_tile_count == 0
+        || !config.cities_can_be_entered
+        || config.cities_friendly_no_leader
+        || config.destroyed_cities
+        || !mode.is_city_replacement()
+    {
+        return Err(LobbyError::InvalidScenario(
+            "Volkare's Camp city-replacement variant is only available for conquest scenarios with assaultable cities."
+                .to_string(),
+        ));
+    }
+    config.volkare_camp_tile = mode;
+    if !config
+        .enabled_expansions
+        .contains(&mk_types::scoring::ExpansionId::LostLegion)
+    {
+        config
+            .enabled_expansions
+            .push(mk_types::scoring::ExpansionId::LostLegion);
+    }
     Ok(())
 }
 
@@ -544,6 +584,7 @@ pub struct CreateRoomOptions {
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
+    pub volkare_camp_tile: Option<VolkareCampTileMode>,
     pub randomize_teams: bool,
 }
 
@@ -565,6 +606,7 @@ struct GameRoom {
     ambush_variant: bool,
     random_tile_orientation: bool,
     pursuit_variant: bool,
+    volkare_camp_tile: Option<VolkareCampTileMode>,
     city_level: Option<u32>,
     starting_level: Option<u32>,
     higher_level_influence_per_level: Option<u32>,
@@ -589,6 +631,7 @@ impl GameRoom {
             ambush_variant: self.ambush_variant,
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
+            volkare_camp_tile: self.volkare_camp_tile,
             city_level: self.city_level,
             starting_level: self.starting_level,
             higher_level_influence_per_level: self.higher_level_influence_per_level,
@@ -670,6 +713,8 @@ impl GameRoom {
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         scenario_config.pursuit_variant = self.pursuit_variant;
+        apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
+            .expect("validated volkare_camp_tile must apply");
         apply_balanced_development(&mut scenario_config, self.balanced_development)
             .expect("validated balanced_development must apply");
         apply_city_level_override(&mut scenario_config, self.city_level)
@@ -873,6 +918,7 @@ impl RoomRegistry {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            volkare_camp_tile: None,
             randomize_teams: false,
         })
     }
@@ -897,6 +943,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            volkare_camp_tile,
             randomize_teams,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
@@ -911,6 +958,7 @@ impl RoomRegistry {
         }
         apply_balanced_development(&mut scenario_config, balanced_development)?;
         apply_city_level_override(&mut scenario_config, city_level)?;
+        apply_volkare_camp_variant(&mut scenario_config, volkare_camp_tile)?;
         apply_higher_level_variant_option(
             &mut scenario_config,
             starting_level,
@@ -974,6 +1022,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            volkare_camp_tile,
             city_level,
             starting_level,
             higher_level_influence_per_level,
@@ -3553,5 +3602,83 @@ mod tests {
         }
         assert!(validate_multiplayer_scenario(3, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_2P).is_err());
         assert!(validate_multiplayer_scenario(2, mk_data::scenarios::SCENARIO_ONE_TO_RETURN_EPIC_4P).is_err());
+    }
+
+    #[test]
+    fn validates_and_applies_volkare_camp_city_replacement_variant() {
+        for mode in [
+            VolkareCampTileMode::CityReplacementGuaranteed,
+            VolkareCampTileMode::CityReplacementFinalChallenge,
+            VolkareCampTileMode::CityReplacementRandom,
+        ] {
+            let mut cfg = mk_data::scenarios::solo_conquest();
+            assert!(!cfg.enabled_expansions.contains(&mk_types::scoring::ExpansionId::LostLegion));
+            apply_volkare_camp_variant(&mut cfg, Some(mode)).expect("valid conquest mode");
+            assert_eq!(cfg.volkare_camp_tile, mode);
+            assert!(cfg.enabled_expansions.contains(&mk_types::scoring::ExpansionId::LostLegion));
+        }
+
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        assert!(apply_volkare_camp_variant(
+            &mut cfg,
+            Some(VolkareCampTileMode::CityReplacementGuaranteed),
+        )
+        .is_err());
+
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        assert!(apply_volkare_camp_variant(
+            &mut cfg,
+            Some(VolkareCampTileMode::RequiredInCoreDeck),
+        )
+        .is_err());
+        assert_eq!(cfg.volkare_camp_tile, VolkareCampTileMode::Excluded);
+
+        let mut cfg = mk_data::scenarios::solo_conquest();
+        cfg.destroyed_cities = true;
+        assert!(apply_volkare_camp_variant(
+            &mut cfg,
+            Some(VolkareCampTileMode::CityReplacementRandom),
+        )
+        .is_err());
+
+        // Excluded / None are no-ops.
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        apply_volkare_camp_variant(&mut cfg, Some(VolkareCampTileMode::Excluded)).unwrap();
+        apply_volkare_camp_variant(&mut cfg, None).unwrap();
+
+        // End-to-end room creation propagates CityReplacementFinalChallenge and CityReplacementRandom.
+        for mode in [
+            VolkareCampTileMode::CityReplacementFinalChallenge,
+            VolkareCampTileMode::CityReplacementRandom,
+        ] {
+            let mut reg = RoomRegistry::new();
+            let p0 = reg
+                .create_room_with_options(CreateRoomOptions {
+                    player_count: 2,
+                    scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P.to_string()),
+                    seed: Some(7),
+                    hero_id: Some(Hero::Arythea),
+                    volkare_camp_tile: Some(mode),
+                    ..Default::default()
+                })
+                .expect("create room with volkare_camp_tile");
+            assert_eq!(p0.lobby.volkare_camp_tile, Some(mode));
+
+            let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+            assert_eq!(p1.lobby.volkare_camp_tile, Some(mode));
+            let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+            let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+            reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+                .unwrap();
+
+            let entry = reg.rooms.get(&p0.game_id).unwrap();
+            let started = entry.room.started_game.as_ref().unwrap();
+            assert_eq!(started.state.scenario_config.volkare_camp_tile, mode);
+            assert!(started
+                .state
+                .scenario_config
+                .enabled_expansions
+                .contains(&mk_types::scoring::ExpansionId::LostLegion));
+        }
     }
 }

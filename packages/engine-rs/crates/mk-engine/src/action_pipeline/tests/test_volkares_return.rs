@@ -2,7 +2,7 @@
 
 use super::*;
 use arrayvec::ArrayVec;
-use crate::commerce::{can_begin_interaction, can_use_city_commerce};
+use crate::commerce::{can_begin_interaction_at, can_use_city_commerce};
 use crate::end_turn::{count_adjacent_site_hand_bonus, end_round, finalize_volkare_loss};
 use crate::scoring::calculate_final_scores;
 use crate::setup::{
@@ -507,7 +507,12 @@ fn volkare_phase3_plunder_fend_off_and_loss_conditions() {
     let burned = state.map.hexes[&city.key()].site.as_ref().unwrap();
     assert!(burned.is_burned);
     assert!(burned.is_conquered);
-    assert!(!can_begin_interaction(&state, &state.players[0], burned));
+    assert!(!can_begin_interaction_at(
+        &state,
+        &state.players[0],
+        city,
+        Some(burned),
+    ));
     assert!(!can_use_city_commerce(
         burned,
         &state.players[0],

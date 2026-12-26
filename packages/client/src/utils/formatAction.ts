@@ -33,6 +33,8 @@ export function formatAction(action: LegalAction): string {
         return "Declare Rest";
       case "ForfeitTurn":
         return "Forfeit Turn";
+      case "AddRegularUnitToOffer":
+        return "Add Regular Unit (1 Influence)";
       case "RotateMasterOfChaosFree":
         return "Master of Chaos (free advance)";
       case ACTION_CANCEL_COOPERATIVE_PROPOSAL:
@@ -100,6 +102,11 @@ export function formatAction(action: LegalAction): string {
   }
   if ("Explore" in action) {
     return "Explore";
+  }
+  if ("PursueStragglers" in action) {
+    const target = action.PursueStragglers.target;
+    const label = target === "green" ? "Green" : target === "red" ? "Red" : "Both";
+    return `Hunt Stragglers: ${label}`;
   }
   if ("ResolveChoice" in action) {
     return `Choose option ${action.ResolveChoice.choice_index}`;

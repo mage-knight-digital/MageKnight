@@ -11,6 +11,7 @@ import type { ClientOffers } from "./ClientOffers";
 import type { ClientPlayer } from "./ClientPlayer";
 import type { ClientPursuingEnemy } from "./ClientPursuingEnemy";
 import type { ClientPvpCombatState } from "./ClientPvpCombatState";
+import type { ClientVolkareCampState } from "./ClientVolkareCampState";
 import type { ClientVolkareCoopState } from "./ClientVolkareCoopState";
 import type { ClientVolkareState } from "./ClientVolkareState";
 import type { DayNightSequence } from "./DayNightSequence";
@@ -22,7 +23,7 @@ import type { ScenarioId } from "./ScenarioId";
 import type { TimeOfDay } from "./TimeOfDay";
 
 /**
- * Filtered game state sent to a specific player.
+ * Top-level filtered game state sent to a specific player.
  */
 export type ClientGameState = { phase: GamePhase, roundPhase: RoundPhase, timeOfDay: TimeOfDay, round: number, currentPlayerId: PlayerId, 
 /**
@@ -48,7 +49,7 @@ darknessFallen?: boolean,
 /**
  * True once the starting Portal has closed at the end of Day 1 (One to Return).
  */
-portalClosed?: boolean, dummyPlayer: ClientDummyPlayer | null, volkare?: ClientVolkareState, 
+portalClosed?: boolean, dummyPlayer: ClientDummyPlayer | null, volkare?: ClientVolkareState, volkareCamp?: ClientVolkareCampState, 
 /**
  * Pending cooperative city assault proposal visible to participants and table.
  */

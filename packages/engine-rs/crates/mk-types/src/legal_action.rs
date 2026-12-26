@@ -368,6 +368,13 @@ pub enum LegalAction {
     BuyCityAdvancedActionFromDeck,
     /// Pay 2 Influence to add an elite unit from the unit deck to the offer (white city).
     AddEliteToOffer,
+    /// Pay 1 Influence to add a regular (silver) unit from the unit deck to the offer
+    /// at or adjacent to a conquered Volkare's Camp (#499).
+    AddRegularUnitToOffer,
+    /// Hunt Stragglers at or adjacent to a conquered Volkare's Camp (#499).
+    PursueStragglers {
+        target: crate::enums::PursuitTarget,
+    },
     /// Convert accumulated move points to attack during combat (Agility card).
     ConvertMoveToAttack {
         move_points: u32,

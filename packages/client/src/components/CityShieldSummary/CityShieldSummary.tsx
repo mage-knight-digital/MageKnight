@@ -3,6 +3,7 @@
  */
 
 import type { CSSProperties } from "react";
+import { SITE_VOLKARES_CAMP } from "@mage-knight/shared";
 import type { ClientPlayer } from "../../rust";
 import {
   summarizeCityShields,
@@ -12,12 +13,17 @@ import { GameIcon } from "../Icons";
 import "./CityShieldSummary.css";
 
 const CITY_SHIELDS_TITLE = "City Shields";
+const CAMP_SHIELDS_TITLE = "Camp Shields";
 const PARTIAL_ASSAULT_SHIELDS_TITLE = "Partial Assault Shields";
 
-const CONQUERED_BENEFIT_NOTE =
+const CONQUERED_CITY_BENEFIT_NOTE =
   "Leader: +2 hand limit • Participant: +1 hand limit • +1 Influence per own shield";
-const UNCONQUERED_PERSISTENCE_NOTE =
+const CONQUERED_CAMP_BENEFIT_NOTE =
+  "Leader: +owned Keeps + 1 hand limit • Participant: +owned Keeps hand limit • +1 Influence per own shield";
+const UNCONQUERED_CITY_PERSISTENCE_NOTE =
   "City unconquered — shields persist across assault waves";
+const UNCONQUERED_CAMP_PERSISTENCE_NOTE =
+  "Camp unconquered — shields persist across assault waves";
 
 const ROLE_LEADER = "leader";
 const ROLE_PARTICIPANT = "participant";
@@ -42,8 +48,20 @@ export function CityShieldSummary({
     return null;
   }
 
+  const isCamp = site?.siteType === SITE_VOLKARES_CAMP;
   const isConquered = site?.isConquered ?? false;
-  const title = isConquered ? CITY_SHIELDS_TITLE : PARTIAL_ASSAULT_SHIELDS_TITLE;
+  const title = isConquered
+    ? isCamp
+      ? CAMP_SHIELDS_TITLE
+      : CITY_SHIELDS_TITLE
+    : PARTIAL_ASSAULT_SHIELDS_TITLE;
+  const note = isConquered
+    ? isCamp
+      ? CONQUERED_CAMP_BENEFIT_NOTE
+      : CONQUERED_CITY_BENEFIT_NOTE
+    : isCamp
+      ? UNCONQUERED_CAMP_PERSISTENCE_NOTE
+      : UNCONQUERED_CITY_PERSISTENCE_NOTE;
 
   const body = (
     <div className={`city-shield-summary city-shield-summary--${variant}`}>
@@ -76,9 +94,7 @@ export function CityShieldSummary({
           );
         })}
       </ul>
-      <p className="city-shield-summary__note">
-        {isConquered ? CONQUERED_BENEFIT_NOTE : UNCONQUERED_PERSISTENCE_NOTE}
-      </p>
+      <p className="city-shield-summary__note">{note}</p>
     </div>
   );
 

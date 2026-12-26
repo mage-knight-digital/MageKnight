@@ -20,6 +20,7 @@ import type {
   HeroId,
   TeamId,
   TimeOfDay,
+  VolkareCampVariantMode,
 } from "@mage-knight/shared";
 import {
   ALL_EXPANSIONS,
@@ -58,6 +59,8 @@ import {
   SCENARIO_FULL_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_FULL_CONQUEST_4P_TEAMS,
+  VOLKARE_CAMP_TILE_EXCLUDED,
+  supportsVolkareCampVariant,
   SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES,
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_FULL_COOPERATION_3P,
@@ -710,7 +713,8 @@ export function createGameConfigForSetup(
     readonly influencePerLevel?: number;
   },
   volkareCombatLevel?: VolkareCombatLevel,
-  volkareRaceLevel?: VolkareRaceLevel
+  volkareRaceLevel?: VolkareRaceLevel,
+  volkareCampTile: VolkareCampVariantMode = VOLKARE_CAMP_TILE_EXCLUDED
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -773,6 +777,10 @@ export function createGameConfigForSetup(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(volkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED &&
+    supportsVolkareCampVariant(launchConfig.scenarioId)
+      ? { volkareCampTile }
+      : {}),
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
@@ -795,6 +803,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly volkareCampTile?: VolkareCampVariantMode;
   readonly randomizeTeams?: boolean;
   readonly cityLevel?: number;
   readonly startingLevel?: number;
@@ -888,6 +897,9 @@ export function SetupScreen({
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
+  const [volkareCampTile, setVolkareCampTile] = useState<VolkareCampVariantMode>(
+    VOLKARE_CAMP_TILE_EXCLUDED
+  );
   const [controlOverOffers, setControlOverOffers] = useState(false);
   const [higherLevelStartEnabled, setHigherLevelStartEnabled] = useState(false);
   const [higherLevelStartingLevel, setHigherLevelStartingLevel] = useState(3);
@@ -919,6 +931,10 @@ export function SetupScreen({
   const isCurrentTeamScenario = isTeamScenario(scenarioId);
   const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
   const supportsRandomCities = !isLostRelicScenario(selectedScenarioKey);
+  const supportsVolkareCamp = supportsVolkareCampVariant(scenarioId);
+  const effectiveVolkareCampTile = supportsVolkareCamp
+    ? volkareCampTile
+    : VOLKARE_CAMP_TILE_EXCLUDED;
   const supportsHigherLevelStart = Boolean(launchConfig && !launchConfig.serverScenario);
   const effectiveHigherLevelStart = useMemo(
     () =>
@@ -1167,6 +1183,9 @@ export function SetupScreen({
         ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
+          ? { volkareCampTile: effectiveVolkareCampTile }
+          : {}),
         ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
         ...(effectiveHigherLevelStart
@@ -1200,6 +1219,7 @@ export function SetupScreen({
     randomizeTeams,
     ambushVariant,
     pursuitVariant,
+    effectiveVolkareCampTile,
     selectedHeroes,
     teamsBalanced,
     volkareCombatLevel,
@@ -1261,7 +1281,8 @@ export function SetupScreen({
       isCurrentTeamScenario ? selectedTeams : undefined,
       effectiveHigherLevelStart,
       volkareCombatLevel,
-      volkareRaceLevel
+      volkareRaceLevel,
+      effectiveVolkareCampTile
     );
     if (config) onComplete(config);
   }, [
@@ -1272,6 +1293,7 @@ export function SetupScreen({
     effectiveControlOverOffers,
     effectiveHigherLevelStart,
     effectiveJustFame,
+    effectiveVolkareCampTile,
     enabledExpansions,
     isCurrentTeamScenario,
     launchConfig,
@@ -1342,6 +1364,8 @@ export function SetupScreen({
           onToggleAmbushVariant={handleToggleAmbushVariant}
           pursuitVariant={pursuitVariant}
           onTogglePursuitVariant={handleTogglePursuitVariant}
+          volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
+          onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
           controlOverOffers={supportsControlOverOffers ? controlOverOffers : undefined}
           onToggleControlOverOffers={
             supportsControlOverOffers ? handleToggleControlOverOffers : undefined

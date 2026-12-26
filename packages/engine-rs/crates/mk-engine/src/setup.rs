@@ -559,6 +559,7 @@ fn build_solo_game(
 
         dummy_player,
         volkare: None,
+        volkare_camp: None,
 
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
@@ -897,6 +898,7 @@ fn build_multiplayer_game(
 
         dummy_player,
         volkare: None,
+        volkare_camp: None,
 
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
