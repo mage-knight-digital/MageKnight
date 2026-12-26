@@ -133,6 +133,7 @@ async fn create_game_handler(
             volkare_camp_tile: req.volkare_camp_tile,
             friendly_variants: req.friendly_variants.unwrap_or_default(),
             randomize_teams: req.randomize_teams.unwrap_or(false),
+            auction_heroes: req.auction_heroes.unwrap_or(false),
             custom_map: req.custom_map,
         })
         .map_err(lobby_http_error)?;
@@ -944,6 +945,8 @@ async fn handle_ws_text_frame(
             volkare_combat_level,
             volkare_race_level,
             variants,
+            auction_heroes,
+            player_count,
             friendly_variants,
             megapolis,
             custom_map,
@@ -1000,6 +1003,8 @@ async fn handle_ws_text_frame(
                     volkare_combat_level,
                     volkare_race_level,
                     variants,
+                    auction_heroes,
+                    player_count,
                     friendly_variants,
                     megapolis,
                     custom_map,
@@ -1071,6 +1076,8 @@ async fn handle_ws_text_frame(
                     volkare_combat_level: None,
                     volkare_race_level: None,
                     variants: None,
+                    auction_heroes: None,
+                    player_count: None,
                     friendly_variants: None,
                     megapolis: None,
                     custom_map: None,
@@ -1146,6 +1153,7 @@ async fn handle_ws_text_frame(
             variants,
             megapolis,
             randomize_teams,
+            auction_heroes,
             friendly_variants,
             custom_map,
         } => {
@@ -1173,6 +1181,7 @@ async fn handle_ws_text_frame(
                     volkare_camp_tile,
                     friendly_variants: friendly_variants.unwrap_or_default(),
                     randomize_teams: randomize_teams.unwrap_or(false),
+                    auction_heroes: auction_heroes.unwrap_or(false),
                     custom_map,
                 })
             })
@@ -2107,6 +2116,7 @@ mod tests {
                 variants,
                 megapolis,
                 randomize_teams,
+                auction_heroes,
                 friendly_variants,
                 custom_map,
             } => {
@@ -2131,6 +2141,7 @@ mod tests {
                 assert!(variants.is_none());
                 assert!(megapolis.is_none());
                 assert!(randomize_teams.is_none());
+                assert!(auction_heroes.is_none());
                 assert!(friendly_variants.is_none());
                 assert!(custom_map.is_none());
             }
@@ -2200,6 +2211,7 @@ mod tests {
             variants: None,
             megapolis: None,
             enabled_expansions: Vec::new(),
+            auction_heroes: false,
             friendly_variants: None,
             custom_map: None,
         };
@@ -9434,6 +9446,106 @@ mod tests {
             }),
             Err(LobbyError::InvalidPlayerCount(1))
         ));
+    }
+
+    #[test]
+    fn auction_heroes_validates_online_and_hotseat_and_starts_in_setup_on_full_lobby() {
+        let mut registry = RoomRegistry::new();
+
+        // Solo room creation rejected.
+        assert!(matches!(
+            registry.create_room_with_options(CreateRoomOptions {
+                player_count: 1,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+                auction_heroes: true,
+                ..Default::default()
+            }),
+            Err(LobbyError::InvalidPlayerCount(1))
+        ));
+
+        // 5p full_conquest_5p includes Lost Legion (5 heroes available), so auction creation succeeds.
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 5,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_CONQUEST_5P.to_string()),
+                auction_heroes: true,
+                ..Default::default()
+            })
+            .is_ok());
+
+        // Solo hotseat/local rejected.
+        assert!(matches!(
+            create_session_from_new_game(NewGameParams {
+                hero: Some(Hero::Arythea),
+                seed: Some(1),
+                launch_mode: Some(LaunchMode::Solo),
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+                auction_heroes: Some(true),
+                ..Default::default()
+            }),
+            Err(LobbyError::InvalidScenario(_))
+        ));
+
+        // Hotseat 2p auction starts cleanly in GamePhase::Setup without players array.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(77),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            auction_heroes: Some(true),
+            player_count: Some(2),
+            ..Default::default()
+        })
+        .expect("hotseat 2p auction should succeed");
+        assert_eq!(hotseat.state.phase, mk_types::enums::GamePhase::Setup);
+        assert!(hotseat.state.hero_auction.is_some());
+
+        // Online 2p room ignores creator heroId, rejects SelectHero, and auto-starts on join.
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(19),
+                hero_id: Some(Hero::Arythea),
+                auction_heroes: true,
+                ..Default::default()
+            })
+            .expect("online 2p auction room should be created");
+        assert!(created.lobby.auction_heroes);
+        assert_eq!(created.lobby.slots[0].hero_id, None);
+        assert_eq!(created.lobby.status, LobbyStatus::Lobby);
+
+        let (tx0, mut rx0) = tokio::sync::mpsc::channel(16);
+        let (attached0, _close0) = registry
+            .attach_connection(&created.game_id, &created.session_token, tx0)
+            .expect("attach player 0");
+        assert!(matches!(
+            registry.select_hero(&created.game_id, &attached0.player_id, attached0.conn_id, Hero::Tovak),
+            Err(LobbyError::ActionNotLegal)
+        ));
+
+        let (joined1, is_new) = registry
+            .join_or_rejoin_room(&created.game_id, None)
+            .expect("player 1 joins");
+        assert!(is_new);
+        assert_eq!(joined1.lobby.status, LobbyStatus::Started);
+
+        let mut saw_auction_started = false;
+        while let Ok(msg) = rx0.try_recv() {
+            if let ServerMessage::StateUpdate { state, events, .. } = msg {
+                if state.phase == mk_types::enums::GamePhase::Setup
+                    && state.hero_auction.is_some()
+                    && events
+                        .iter()
+                        .any(|e| matches!(e, mk_types::events::GameEvent::HeroAuctionStarted { .. }))
+                {
+                    saw_auction_started = true;
+                }
+            }
+        }
+        assert!(
+            saw_auction_started,
+            "expected player 0 to receive state_update in Setup with HeroAuctionStarted"
+        );
     }
 
     #[test]

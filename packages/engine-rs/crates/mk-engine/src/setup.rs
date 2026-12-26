@@ -106,14 +106,13 @@ pub fn effective_starting_reputation(config: &ScenarioConfig) -> i8 {
     }
 }
 
-/// Create a player with shuffled deck and drawn hand.
-fn create_player(
+/// Build a player shell with level/fame/stats initialized and empty hero-specific zones.
+fn create_placeholder_player(
     id: &str,
-    hero: Hero,
+    placeholder_hero: Hero,
     position: HexCoord,
     config: &ScenarioConfig,
     fame_cap: Option<u32>,
-    rng: &mut RngState,
 ) -> PlayerState {
     use mk_data::levels::{get_level_from_fame, get_level_stats, LEVEL_THRESHOLDS, MAX_LEVEL};
 
@@ -124,17 +123,13 @@ fn create_player(
     let fame = match fame_cap {
         Some(cap) => raw_fame.min(cap),
         None => raw_fame,
-    };
+    } as i32;
     let level = get_level_from_fame(fame);
     let stats = get_level_stats(level);
-    let mut deck = build_starting_deck_for_expansions(hero, &config.enabled_expansions);
-    rng.shuffle(&mut deck);
 
-    let hand = deck.drain(..stats.hand_limit as usize).collect();
-
-    let mut player = PlayerState {
+    PlayerState {
         id: PlayerId::from(id),
-        hero,
+        hero: placeholder_hero,
         team: None,
         position: Some(position),
         turn_move_history: Vec::new(),
@@ -148,8 +143,8 @@ fn create_player(
         hand_limit: stats.hand_limit,
         command_tokens: stats.command_slots,
 
-        hand,
-        deck,
+        hand: Vec::new(),
+        deck: Vec::new(),
         discard: Vec::new(),
         play_area: Vec::new(),
         removed_cards: Vec::new(),
@@ -161,10 +156,7 @@ fn create_player(
         skills: Vec::new(),
         skill_cooldowns: SkillCooldowns::default(),
         skill_flip_state: SkillFlipState::default(),
-        remaining_hero_skills: mk_data::skills::get_hero_skill_ids(hero)
-            .iter()
-            .map(|&s| SkillId::from(s))
-            .collect(),
+        remaining_hero_skills: Vec::new(),
         master_of_chaos_state: None,
 
         kept_enemy_tokens: Vec::new(),
@@ -209,14 +201,66 @@ fn create_player(
 
         flags: PlayerFlags::empty(),
         pending: mk_types::pending::PendingQueue::new(),
-    };
-    apply_scenario_skill_removals(&mut player, config);
+    }
+}
+
+/// Populate a player's hero, shuffled starting deck, opening hand, skills, and higher-level bonuses.
+pub(crate) fn assign_hero_to_player(
+    player: &mut PlayerState,
+    hero: Hero,
+    config: &ScenarioConfig,
+    fame_cap: Option<u32>,
+    rng: &mut RngState,
+) {
+    use mk_data::levels::{get_level_from_fame, get_level_stats, LEVEL_THRESHOLDS, MAX_LEVEL};
+
+    let starting_level = config.starting_level.clamp(1, MAX_LEVEL);
+    let raw_fame = config
+        .starting_fame
+        .max(LEVEL_THRESHOLDS[(starting_level - 1) as usize]);
+    let fame = match fame_cap {
+        Some(cap) => raw_fame.min(cap),
+        None => raw_fame,
+    } as i32;
+    let level = get_level_from_fame(fame);
+    let stats = get_level_stats(level);
+
+    let mut deck = build_starting_deck_for_expansions(hero, &config.enabled_expansions);
+    rng.shuffle(&mut deck);
+    let hand = deck.drain(..stats.hand_limit as usize).collect();
+
+    player.hero = hero;
+    player.fame = fame;
+    player.level = level;
+    player.armor = stats.armor;
+    player.hand_limit = stats.hand_limit;
+    player.command_tokens = stats.command_slots;
+    player.deck = deck;
+    player.hand = hand;
+    player.remaining_hero_skills = mk_data::skills::get_hero_skill_ids(hero)
+        .iter()
+        .map(|&s| SkillId::from(s))
+        .collect();
+    apply_scenario_skill_removals(player, config);
     if starting_level > 1 && level > 1 {
         for color in hero_higher_level_crystals(hero) {
-            crate::mana::gain_crystal(&mut player, color);
+            crate::mana::gain_crystal(player, color);
         }
-        crate::end_turn::queue_level_up_rewards(&mut player, 1, level, rng);
+        crate::end_turn::queue_level_up_rewards(player, 1, level, rng);
     }
+}
+
+/// Create a player with shuffled deck and drawn hand.
+fn create_player(
+    id: &str,
+    hero: Hero,
+    position: HexCoord,
+    config: &ScenarioConfig,
+    fame_cap: Option<u32>,
+    rng: &mut RngState,
+) -> PlayerState {
+    let mut player = create_placeholder_player(id, hero, position, config, fame_cap);
+    assign_hero_to_player(&mut player, hero, config, fame_cap, rng);
     player
 }
 
@@ -364,6 +408,7 @@ pub enum SetupError {
     Liberation(crate::liberation::LiberationSetupError),
     InvalidFactionLeaderLevel { faction: Faction, level: u8 },
     InvalidTeamAssignment(String),
+    InvalidAuctionSetup(String),
 }
 
 impl std::fmt::Display for SetupError {
@@ -374,6 +419,7 @@ impl std::fmt::Display for SetupError {
             Self::InvalidFactionLeaderLevel { faction, level } =>
                 write!(f, "Invalid {faction:?} leader level {level}"),
             Self::InvalidTeamAssignment(reason) => write!(f, "Invalid team assignment: {reason}"),
+            Self::InvalidAuctionSetup(reason) => write!(f, "Invalid auction setup: {reason}"),
         }
     }
 }
@@ -621,6 +667,7 @@ fn build_solo_game(
         ghostly_attacks,
         pending_ghostly_attack: None,
         combat_garrison_fame_gained: 0,
+        hero_auction: None,
 
         event_buffer: Vec::new(),
 
@@ -633,7 +680,7 @@ fn build_solo_game(
 }
 
 /// Shared Volkare's Return (#506) / Blitz (#507) setup for both solo and multiplayer games.
-fn init_volkare_return_setup(state: &mut GameState) {
+pub(crate) fn init_volkare_return_setup(state: &mut GameState) {
     let Some(vr) = state.scenario_config.volkare_return.clone() else {
         return;
     };
@@ -641,7 +688,7 @@ fn init_volkare_return_setup(state: &mut GameState) {
 }
 
 /// Shared Volkare's Quest (#508) setup for both solo and multiplayer games.
-fn init_volkare_quest_setup(state: &mut GameState) {
+pub(crate) fn init_volkare_quest_setup(state: &mut GameState) {
     let Some(vq) = state.scenario_config.volkare_quest.clone() else {
         return;
     };
@@ -737,6 +784,51 @@ pub fn create_multiplayer_game(
         .expect("valid multiplayer scenario")
 }
 
+/// Create a multiplayer game starting in `GamePhase::Setup` for Auctioning the Heroes (#475).
+pub fn try_create_multiplayer_auction_game_with_teams(
+    seed: u32,
+    player_count: usize,
+    teams: Option<&[Team]>,
+    mut scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> Result<GameState, SetupError> {
+    if !(2..=MAX_PLAYERS).contains(&player_count) {
+        return Err(SetupError::InvalidAuctionSetup(format!(
+            "Auctioning the Heroes requires 2-{MAX_PLAYERS} players, got {player_count}."
+        )));
+    }
+    let available = mk_data::heroes::available_heroes(&scenario_config.enabled_expansions);
+    if available.len() < player_count {
+        return Err(SetupError::InvalidAuctionSetup(format!(
+            "Auctioning the Heroes for {player_count} players requires at least {player_count} available heroes, got {}.",
+            available.len()
+        )));
+    }
+    scenario_config.auction_heroes = true;
+    build_multiplayer_game_inner(seed, player_count, None, teams, scenario_config, scenario_id)
+}
+
+/// Create a multiplayer auction game (2-5 players) without team assignments.
+pub fn try_create_multiplayer_auction_game(
+    seed: u32,
+    player_count: usize,
+    scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> Result<GameState, SetupError> {
+    try_create_multiplayer_auction_game_with_teams(seed, player_count, None, scenario_config, scenario_id)
+}
+
+/// Convenience wrapper creating a multiplayer auction game for tests.
+pub fn create_multiplayer_auction_game(
+    seed: u32,
+    player_count: usize,
+    scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> GameState {
+    try_create_multiplayer_auction_game(seed, player_count, scenario_config, scenario_id)
+        .expect("valid multiplayer auction scenario")
+}
+
 fn resolve_team_assignments(
     player_count: usize,
     teams_enabled: bool,
@@ -773,17 +865,36 @@ fn build_multiplayer_game(
     seed: u32,
     heroes: &[Hero],
     teams: Option<&[Team]>,
+    scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> Result<GameState, SetupError> {
+    let player_count = heroes.len();
+    assert!(
+        (2..=MAX_PLAYERS).contains(&player_count),
+        "Multiplayer requires 2-{MAX_PLAYERS} players, got {player_count}"
+    );
+    build_multiplayer_game_inner(
+        seed,
+        player_count,
+        Some(heroes),
+        teams,
+        scenario_config,
+        scenario_id,
+    )
+}
+
+fn build_multiplayer_game_inner(
+    seed: u32,
+    player_count: usize,
+    heroes: Option<&[Hero]>,
+    teams: Option<&[Team]>,
     mut scenario_config: ScenarioConfig,
     scenario_id: &str,
 ) -> Result<GameState, SetupError> {
     crate::liberation::validate_rules(&scenario_config.liberation_rules).map_err(SetupError::Liberation)?;
     let faction_leaders = create_faction_leaders_for_scenario(&scenario_config)?;
-    let player_count = heroes.len();
     let resolved_teams = resolve_team_assignments(player_count, scenario_config.teams_enabled, teams)?;
-    assert!(
-        (2..=MAX_PLAYERS).contains(&player_count),
-        "Multiplayer requires 2-{MAX_PLAYERS} players, got {player_count}"
-    );
+    let is_auction = heroes.is_none();
 
     scenario_config.tactic_removal_mode =
         mk_data::scenarios::effective_tactic_removal_mode(player_count, &scenario_config);
@@ -816,26 +927,38 @@ fn build_multiplayer_game(
     let magical_seals = crate::fame::init_magical_seals(scenario_config.variants.magical_seals, &mut rng);
     let initial_fame_cap = crate::fame::fame_cap_for_seals(&magical_seals);
 
-    // Create players
+    // Create players (placeholders with empty decks/hands when Auctioning the Heroes is active)
+    let available_auction_heroes = is_auction
+        .then(|| mk_data::heroes::available_heroes(&scenario_config.enabled_expansions));
     let mut players = Vec::with_capacity(player_count);
     let mut player_ids = Vec::with_capacity(player_count);
-    for (i, &hero) in heroes.iter().enumerate() {
+    for i in 0..player_count {
         let pid = format!("player_{}", i);
-        let mut player = create_player(
-            &pid,
-            hero,
-            player_pos,
-            &scenario_config,
-            initial_fame_cap,
-            &mut rng,
-        );
+        let mut player = match heroes {
+            Some(selected) => create_player(
+                &pid,
+                selected[i],
+                player_pos,
+                &scenario_config,
+                initial_fame_cap,
+                &mut rng,
+            ),
+            None => {
+                let placeholder = available_auction_heroes
+                    .as_ref()
+                    .expect("present when is_auction")[i];
+                create_placeholder_player(&pid, placeholder, player_pos, &scenario_config, initial_fame_cap)
+            }
+        };
         if let Some(team_arr) = resolved_teams {
             player.team = Some(team_arr[i]);
         }
         player_ids.push(PlayerId::from(pid.as_str()));
         players.push(player);
     }
-    crate::end_turn::promote_level_up_reward(&mut players[0]);
+    if !is_auction {
+        crate::end_turn::promote_level_up_reward(&mut players[0]);
+    }
 
     let initial_time = scenario_config.day_night_sequence.time_of_day_for_round(1);
     let require_all_basic = scenario_config
@@ -881,26 +1004,29 @@ fn build_multiplayer_game(
         .collect();
 
     // Cooperative multiplayer scenarios with a dummy tactic order include a Dummy player
-    // when an unused hero is available (e.g., 4-player Lost Relic Cooperative with expansions;
-    // base-game 4p cooperative games have only 4 heroes and cannot spawn a Dummy).
-    let has_unused_dummy_hero =
-        mk_data::heroes::available_heroes(&scenario_config.enabled_expansions)
-            .iter()
-            .any(|h| !heroes.contains(h));
-    let should_spawn_dummy = mk_data::scenarios::is_cooperative_scenario(&scenario_config)
-        && scenario_config.dummy_tactic_order != DummyTacticOrder::None
-        && has_unused_dummy_hero;
-    let dummy_player = if should_spawn_dummy {
-        let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
-            heroes,
-            &scenario_config.enabled_expansions,
-            &mut rng,
-        );
-        Some(dummy_player::create_dummy_player_for_expansions(
-            dummy_hero,
-            &scenario_config.enabled_expansions,
-            &mut rng,
-        ))
+    // when an unused hero is available. In auction mode, spawn after all human heroes win.
+    let dummy_player = if let Some(selected_heroes) = heroes {
+        let has_unused_dummy_hero =
+            mk_data::heroes::available_heroes(&scenario_config.enabled_expansions)
+                .iter()
+                .any(|h| !selected_heroes.contains(h));
+        let should_spawn_dummy = mk_data::scenarios::is_cooperative_scenario(&scenario_config)
+            && scenario_config.dummy_tactic_order != DummyTacticOrder::None
+            && has_unused_dummy_hero;
+        if should_spawn_dummy {
+            let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
+                selected_heroes,
+                &scenario_config.enabled_expansions,
+                &mut rng,
+            );
+            Some(dummy_player::create_dummy_player_for_expansions(
+                dummy_hero,
+                &scenario_config.enabled_expansions,
+                &mut rng,
+            ))
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -921,16 +1047,37 @@ fn build_multiplayer_game(
         None
     };
 
-    // Tactic selection order: reversed (last player in turn order picks first)
-    let tactics_selection_order: Vec<PlayerId> = player_ids.iter().rev().cloned().collect();
-    let current_tactic_selector = tactics_selection_order.first().cloned();
+    let (phase, tactics_selection_order, current_tactic_selector, hero_auction) =
+        if let Some(available_heroes) = available_auction_heroes {
+            let mut selection_order = player_ids.clone();
+            rng.shuffle(&mut selection_order);
+            let picker_id = selection_order[0].clone();
+            let auction = HeroAuctionState {
+                selection_order,
+                available_heroes,
+                assigned_heroes: BTreeMap::new(),
+                bids_paid: BTreeMap::new(),
+                sub_phase: HeroAuctionSubPhase::Picking,
+                picker_id,
+                nominated_hero: None,
+                highest_bidder: None,
+                highest_bid: 0,
+                folded: Vec::new(),
+                awaiting_response: Vec::new(),
+            };
+            (GamePhase::Setup, Vec::new(), None, Some(auction))
+        } else {
+            let order: Vec<PlayerId> = player_ids.iter().rev().cloned().collect();
+            let first = order.first().cloned();
+            (GamePhase::Round, order, first, None)
+        };
 
     let ruins_tokens = create_ruins_token_piles(&mut rng);
     let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
 
     let mut state = GameState {
         faction_leaders,
-        phase: GamePhase::Round,
+        phase,
         time_of_day: initial_time,
         darkness_fallen: false,
         portal_closed: false,
@@ -1010,14 +1157,17 @@ fn build_multiplayer_game(
         ghostly_attacks,
         pending_ghostly_attack: None,
         combat_garrison_fame_gained: 0,
+        hero_auction,
 
         event_buffer: Vec::new(),
 
         completed_combat: None,
         pvp_combat: None,
     };
-    init_volkare_return_setup(&mut state);
-    init_volkare_quest_setup(&mut state);
+    if !is_auction {
+        init_volkare_return_setup(&mut state);
+        init_volkare_quest_setup(&mut state);
+    }
     Ok(state)
 }
 

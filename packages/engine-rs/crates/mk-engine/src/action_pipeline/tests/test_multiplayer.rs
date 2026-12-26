@@ -1064,7 +1064,7 @@ fn assault_other_player_keep_half_fame_on_victory() {
         combat.fame_gained = full_fame;
     }
     state.combat_garrison_fame_gained = full_fame;
-    state.players[0].fame += full_fame;
+    state.players[0].fame += full_fame as i32;
 
     // Call end_combat directly
     super::combat_end::end_combat(&mut state, 0);
@@ -1075,7 +1075,7 @@ fn assault_other_player_keep_half_fame_on_victory() {
     let expected_fame = (full_fame + 1) / 2;
     let actual_fame = state.players[0].fame - fame_before;
     assert_eq!(
-        actual_fame, expected_fame,
+        actual_fame, expected_fame as i32,
         "Player should receive half fame (rounded up): full={}, expected={}, got={}",
         full_fame, expected_fame, actual_fame
     );

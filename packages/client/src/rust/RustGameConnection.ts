@@ -730,6 +730,8 @@ function extractSharedLaunchFields(
     config.launchMode === GAME_LAUNCH_MODE_HOTSEAT
       ? normalizeCompetitiveVariants(config.variants)
       : undefined;
+  const auctionHeroes =
+    config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.auctionHeroes === true;
   const friendlyVariants = hasAnyFriendlyVariant(config.friendlyVariants)
     ? config.friendlyVariants
     : undefined;
@@ -763,6 +765,7 @@ function extractSharedLaunchFields(
     volkareCombatLevel,
     volkareRaceLevel,
     variants,
+    auctionHeroes,
     friendlyVariants,
     megapolis,
     customMap,
@@ -841,6 +844,7 @@ function buildNewGameMessage(
     volkareCombatLevel,
     volkareRaceLevel,
     variants,
+    auctionHeroes,
     friendlyVariants,
     megapolis,
     customMap,
@@ -848,16 +852,33 @@ function buildNewGameMessage(
   } = extractSharedLaunchFields(config, abandonCredentials);
 
   if (config.launchMode === GAME_LAUNCH_MODE_HOTSEAT) {
+    const hasTeams = config.seats.some((seat) => seat.team !== undefined);
     return {
       type: CLIENT_MSG_NEW_GAME,
       seed,
       launchMode: config.launchMode,
       scenarioId: config.scenarioId,
-      players: config.seats.map((seat) => ({
-        playerId: seat.playerId,
-        hero: seat.heroId,
-        ...(seat.team ? { team: seat.team } : {}),
-      })),
+      ...(auctionHeroes
+        ? {
+            auctionHeroes: true,
+            playerCount: config.seats.length,
+            ...(hasTeams
+              ? {
+                  players: config.seats.map((seat) => ({
+                    playerId: seat.playerId,
+                    hero: seat.heroId,
+                    ...(seat.team ? { team: seat.team } : {}),
+                  })),
+                }
+              : {}),
+          }
+        : {
+            players: config.seats.map((seat) => ({
+              playerId: seat.playerId,
+              hero: seat.heroId,
+              ...(seat.team ? { team: seat.team } : {}),
+            })),
+          }),
       ...(enabledExpansions ? { enabledExpansions } : {}),
       ...(dayNightSequence ? { dayNightSequence } : {}),
       ...(balancedDevelopment ? { balancedDevelopment: true } : {}),

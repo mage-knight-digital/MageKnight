@@ -609,11 +609,11 @@ fn conquer_and_hold_no_rep_loss_no_spell_cross_recruit_and_scaled_assault_fame()
             s.combat.as_mut().unwrap().fame_gained = full_fame;
             s.combat_garrison_fame_gained = full_fame;
             s.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-            s.players[0].fame = full_fame;
+            s.players[0].fame = full_fame as i32;
             let mut u = UndoStack::new();
             let l = enumerate_legal_actions_with_undo(&s, 0, &u);
             apply_legal_action(&mut s, &mut u, 0, &LegalAction::EndCombatPhase, l.epoch).unwrap();
-            assert_eq!(s.players[0].fame, full_fame.div_ceil(2));
+            assert_eq!(s.players[0].fame, full_fame.div_ceil(2) as i32);
             let hex = s.map.hexes.get(&t_coord.key()).unwrap();
             assert_eq!(hex.site.as_ref().unwrap().owner.as_ref().map(|p| p.as_str()), Some("player_0"));
             assert_eq!(hex.shield_tokens, vec![PlayerId::from("player_0")]);
@@ -626,13 +626,13 @@ fn conquer_and_hold_no_rep_loss_no_spell_cross_recruit_and_scaled_assault_fame()
             s.combat.as_mut().unwrap().fame_gained = defeated_fame;
             s.combat_garrison_fame_gained = defeated_fame;
             s.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-            s.players[0].fame = defeated_fame;
+            s.players[0].fame = defeated_fame as i32;
             let mut u = UndoStack::new();
             let l = enumerate_legal_actions_with_undo(&s, 0, &u);
             apply_legal_action(&mut s, &mut u, 0, &LegalAction::EndCombatPhase, l.epoch).unwrap();
             assert_eq!(
                 s.players[0].fame,
-                defeated_fame.div_ceil(2),
+                defeated_fame.div_ceil(2) as i32,
                 "partial-defeat retreat must halve defeated garrison fame rounded up"
             );
             // Ownership stays with player_1 and hero retreats to (0,0).

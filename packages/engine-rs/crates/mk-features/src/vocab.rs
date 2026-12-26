@@ -43,7 +43,8 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v25: Shades of Tezla Realm of the Dead SealGraveyard action and source (`#538`)
 /// - v26: Shades of Tezla The Hidden Valley FreeExplore mode, SkipFreeExplore action and source (`#542`)
 /// - v27: Interactive Combat variant `SelectInteractiveCombatColor` action, mode, and source (`#488`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 27;
+/// - v28: Auctioning the Heroes `PickAuctionHero`, `BidHeroAuction`, `PassHeroAuction`, mode, and sources (`#475`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 28;
 
 pub(crate) const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR: &str = "SELECT_INTERACTIVE_COMBAT_COLOR";
 pub(crate) const MODE_INTERACTIVE_COMBAT_SELECTION: &str = "interactive_combat_selection";
@@ -55,6 +56,14 @@ pub(crate) const SOURCE_FREE_EXPLORE_SKIP: &str = "free_explore.skip";
 
 pub(crate) const ACTION_SEAL_GRAVEYARD: &str = "SEAL_GRAVEYARD";
 pub(crate) const SOURCE_SEAL_GRAVEYARD: &str = "normal.site.seal_graveyard";
+
+pub(crate) const ACTION_PICK_AUCTION_HERO: &str = "PICK_AUCTION_HERO";
+pub(crate) const ACTION_BID_HERO_AUCTION: &str = "BID_HERO_AUCTION";
+pub(crate) const ACTION_PASS_HERO_AUCTION: &str = "PASS_HERO_AUCTION";
+pub(crate) const MODE_HERO_AUCTION: &str = "hero_auction";
+pub(crate) const SOURCE_HERO_AUCTION_PICK: &str = "hero_auction.pick";
+pub(crate) const SOURCE_HERO_AUCTION_BID: &str = "hero_auction.bid";
+pub(crate) const SOURCE_HERO_AUCTION_PASS: &str = "hero_auction.pass";
 
 pub(crate) const ACTION_RESOLVE_GHOSTLY_ATTACK: &str = "RESOLVE_GHOSTLY_ATTACK";
 pub(crate) const MODE_PENDING_GHOSTLY_ATTACK: &str = "pending_ghostly_attack";
@@ -401,6 +410,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RESOLVE_DISCARD_FOR_BONUS",
     "RESOLVE_GLADE_WOUND",
     ACTION_RESOLVE_PITY_WOUND,
+    ACTION_PICK_AUCTION_HERO, ACTION_BID_HERO_AUCTION, ACTION_PASS_HERO_AUCTION,
     "RESOLVE_HEX_COST_REDUCTION", "RESOLVE_MAXIMAL_EFFECT",
     "RESOLVE_MEDITATION", "RESOLVE_SOURCE_OPENING_REROLL",
     "RESOLVE_CARD_END_TURN_EFFECT", "RESOLVE_TACTIC_DECISION",
@@ -435,6 +445,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     MODE_PENDING_FREE_EXPLORE,
     "pending_glade_wound",
     MODE_PENDING_PITY_WOUND,
+    MODE_HERO_AUCTION,
     "pending_hex_cost_reduction", "pending_level_up",
     "pending_maximal_effect", "pending_meditation",
     "pending_plunder_decision",
@@ -487,6 +498,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     SOURCE_GHOSTLY_ATTACK_LIMITED,
     "glade.discard", "glade.hand", "glade.skip",
     SOURCE_PITY_WOUND_REMOVE, SOURCE_PITY_WOUND_SKIP,
+    SOURCE_HERO_AUCTION_PICK, SOURCE_HERO_AUCTION_BID, SOURCE_HERO_AUCTION_PASS,
     "hex_cost_reduction.coordinate",
     SOURCE_HIGHER_LEVEL_DRAFT_BUY_AA,
     SOURCE_HIGHER_LEVEL_DRAFT_BUY_ARTIFACT,
@@ -608,15 +620,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v27() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 27);
+    fn golden_vocab_fingerprints_match_v28() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 28);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 107, 0x2bf2_099f_75d4_adef),
-            (MODE_VOCAB_NAME, 38, 0xc59b_1635_9a4d_0cf4),
-            (SOURCE_VOCAB_NAME, 179, 0x6dc0_aac6_ffc9_310d),
+            (ACTION_TYPE_VOCAB_NAME, 110, 0xda28_3d28_2466_5893),
+            (MODE_VOCAB_NAME, 39, 0x2b8a_5401_d317_09d8),
+            (SOURCE_VOCAB_NAME, 182, 0x4371_83e7_7cd1_c976),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -735,7 +747,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 27);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 28);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

@@ -27,9 +27,11 @@ import {
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
   ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT,
+  ACTION_BID_HERO_AUCTION,
   ACTION_CHOOSE_PVP_ATTENDANCE,
   ACTION_FORCE_PVP_RETREAT,
   ACTION_INITIATE_PVP,
+  ACTION_PICK_AUCTION_HERO,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_PROPOSE_VOLKARE_COOP,
   ACTION_REMOVE_MAGICAL_SEAL,
@@ -167,6 +169,36 @@ function isGhostlyAttacksState(value: unknown): boolean {
   );
 }
 
+function isHeroAuctionSubPhase(value: unknown): boolean {
+  return value === "picking" || value === "challengeCheck" || value === "bidding";
+}
+
+function isHeroAuctionState(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    Array.isArray(value["selectionOrder"]) &&
+    value["selectionOrder"].every(isId) &&
+    Array.isArray(value["availableHeroes"]) &&
+    value["availableHeroes"].every(isId) &&
+    Array.isArray(value["assignments"]) &&
+    value["assignments"].every(
+      (entry) =>
+        isRecord(entry) &&
+        isId(entry["playerId"]) &&
+        isId(entry["hero"]) &&
+        isCounter(entry["famePaid"])
+    ) &&
+    isHeroAuctionSubPhase(value["subPhase"]) &&
+    isId(value["pickerId"]) &&
+    (value["nominatedHero"] === null || isId(value["nominatedHero"])) &&
+    (value["highestBidder"] === null || isId(value["highestBidder"])) &&
+    isCounter(value["highestBid"]) &&
+    (value["currentActorId"] === null || isId(value["currentActorId"])) &&
+    (value["minBid"] === null || isCounter(value["minBid"])) &&
+    typeof value["canMatch"] === "boolean"
+  );
+}
+
 function isManaColorValue(value: unknown): value is ManaColor {
   return typeof value === "string" && (ALL_MANA_COLORS as readonly string[]).includes(value);
 }
@@ -259,6 +291,7 @@ function isLobby(value: unknown): boolean {
       value["volkareRaceLevel"] === "tight" ||
       value["volkareRaceLevel"] === "thrilling") &&
     (value["variants"] === undefined || isCompetitiveVariantsConfig(value["variants"])) &&
+    (value["auctionHeroes"] === undefined || typeof value["auctionHeroes"] === "boolean") &&
     (value["friendlyVariants"] === undefined ||
       isFriendlyGameVariants(value["friendlyVariants"])) &&
     (value["megapolis"] === undefined ||
@@ -430,7 +463,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft, magicalSeals, ghostlyAttacks, envyAndPity, rampageVariant,
+    higherLevelDraft, magicalSeals, ghostlyAttacks, envyAndPity, heroAuction, rampageVariant,
     pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
@@ -468,6 +501,7 @@ function isSnapshot(value: unknown): boolean {
       (Array.isArray(magicalSeals) && magicalSeals.every(isMagicalSeal))) &&
     (ghostlyAttacks === undefined || isGhostlyAttacksState(ghostlyAttacks)) &&
     (envyAndPity === undefined || isEnvyAndPityVariant(envyAndPity)) &&
+    (heroAuction === undefined || isHeroAuctionState(heroAuction)) &&
     (rampageVariant === undefined || isRampageVariant(rampageVariant)) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault)) &&
@@ -585,6 +619,12 @@ export function isActionToken(value: unknown): value is LegalAction {
   }
   if (variant === ACTION_RESOLVE_PITY_WOUND) {
     return typeof payload["remove_wound"] === "boolean";
+  }
+  if (variant === ACTION_PICK_AUCTION_HERO) {
+    return isId(payload["hero"]);
+  }
+  if (variant === ACTION_BID_HERO_AUCTION) {
+    return isCounter(payload["fame"]) && payload["fame"] >= 1;
   }
   return true;
 }

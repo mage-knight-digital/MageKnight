@@ -103,6 +103,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             ghostly_attacks: None,
             pending_ghostly_attack: None,
             combat_garrison_fame_gained: 0,
+            hero_auction: None,
             event_buffer: Vec::new(),
             completed_combat: None,
         }
@@ -6588,7 +6589,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Should have gained 2 items (crystals or fame)
         let crystal_gain = final_crystals - initial_crystals;
         let fame_gain = final_fame - initial_fame;
-        assert_eq!(crystal_gain as u32 + fame_gain, 2);
+        assert_eq!(crystal_gain as i32 + fame_gain, 2);
     }
 
     #[test]

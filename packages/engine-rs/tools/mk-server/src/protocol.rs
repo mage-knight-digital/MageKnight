@@ -151,6 +151,8 @@ pub struct LobbyState {
     pub megapolis: Option<MegapolisConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enabled_expansions: Vec<ExpansionId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auction_heroes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub friendly_variants: Option<FriendlyGameVariants>,
@@ -243,6 +245,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub randomize_teams: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub auction_heroes: Option<bool>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub friendly_variants: Option<FriendlyGameVariants>,
@@ -371,6 +376,12 @@ pub enum ClientMessage {
         #[serde(default)]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         variants: Option<CompetitiveVariantsConfig>,
+        #[serde(default, rename = "auctionHeroes")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        auction_heroes: Option<bool>,
+        #[serde(default, rename = "playerCount")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        player_count: Option<usize>,
         #[serde(default, rename = "friendlyVariants")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         friendly_variants: Option<FriendlyGameVariants>,
@@ -495,6 +506,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "randomizeTeams")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         randomize_teams: Option<bool>,
+        #[serde(default, rename = "auctionHeroes")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        auction_heroes: Option<bool>,
         #[serde(default, rename = "friendlyVariants")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         friendly_variants: Option<FriendlyGameVariants>,

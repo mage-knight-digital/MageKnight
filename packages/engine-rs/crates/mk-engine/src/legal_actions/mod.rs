@@ -87,7 +87,22 @@ pub fn enumerate_legal_actions_with_undo(
     }
 
     // Guard: game phase.
-    if state.phase != GamePhase::Round || state.game_ended {
+    if state.game_ended {
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions,
+        };
+    }
+    if state.phase == GamePhase::Setup {
+        crate::hero_auction::enumerate_auction_actions(state, player_idx, &mut actions);
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions,
+        };
+    }
+    if state.phase != GamePhase::Round {
         return LegalActionSet {
             epoch,
             player_idx,
@@ -522,6 +537,9 @@ pub(crate) fn pity_pending_player_idx(state: &GameState) -> Option<usize> {
 /// A setup reward, secret site placement, or pre-draw Pity choice blocks tactics
 /// selection, while ordinary tactic decisions still wait until their owner's turn.
 pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize> {
+    if state.phase != GamePhase::Round {
+        return None;
+    }
     match state.round_phase {
         RoundPhase::PlayerTurns => state.players.iter().position(has_immediate_blocking_pending),
         RoundPhase::TacticsSelection if state.round == 1 && state.scenario_config.starting_level > 1 => {
@@ -549,6 +567,12 @@ pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize>
 /// end-turn participants and `TacticsSelection` selector), excluding mid-combat
 /// cooperative damage-assignment handoffs.
 pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
+    if state.phase == GamePhase::Setup {
+        return state
+            .hero_auction
+            .as_ref()
+            .and_then(HeroAuctionState::current_actor_id);
+    }
     match state.round_phase {
         RoundPhase::TacticsSelection => immediate_blocking_pending_player_idx(state)
             .map(|idx| &state.players[idx].id)

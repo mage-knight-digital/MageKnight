@@ -255,7 +255,7 @@ fn two_prior_turn_copies_same_name_cooldown_blocks_second_copy() {
     .unwrap();
     assert_eq!(
         state.players[0].fame,
-        fame_before + FACTION_TOKEN_INTERACTION_FAME
+        fame_before + FACTION_TOKEN_INTERACTION_FAME as i32
     );
     assert_eq!(state.players[0].faction_tokens.len(), 1);
     assert!(!state.players[0].faction_tokens[0].acquired_this_turn);
@@ -286,7 +286,7 @@ fn two_prior_turn_copies_same_name_cooldown_blocks_second_copy() {
     .is_err());
     assert_eq!(
         state.players[0].fame,
-        fame_before + FACTION_TOKEN_INTERACTION_FAME
+        fame_before + FACTION_TOKEN_INTERACTION_FAME as i32
     );
     assert_eq!(state.players[0].influence_points, inf_before);
     assert_eq!(state.players[0].faction_tokens.len(), 1);
@@ -818,7 +818,7 @@ fn other_defeat_paths_set_checkpoint_and_interaction_discard_is_reversible_via_u
             epoch,
         )
         .unwrap();
-        assert_eq!(state.players[0].fame, fame_before + FACTION_TOKEN_INTERACTION_FAME);
+        assert_eq!(state.players[0].fame, fame_before + FACTION_TOKEN_INTERACTION_FAME as i32);
         assert!(state.players[0].faction_tokens.is_empty());
         assert!(state.players[0].used_faction_tokens_this_turn.contains(&ice_shard));
         assert!(state.faction_tokens.elementalist_discard.contains(&ice_shard));
@@ -875,7 +875,7 @@ fn knocked_out_player_can_discard_faction_token_without_satisfying_minimum_turn_
     )
     .unwrap();
 
-    assert_eq!(state.players[0].fame, FACTION_TOKEN_INTERACTION_FAME);
+    assert_eq!(state.players[0].fame, FACTION_TOKEN_INTERACTION_FAME as i32);
     assert!(!state.players[0].flags.intersects(
         PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
             | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
@@ -1297,7 +1297,7 @@ fn just_fame_multi_defeat_grants_plus_one_per_faction_enemy_keeps_undo_and_match
     let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
         .unwrap();
 
-    assert_eq!(state.players[0].fame - pre_fame, expected_total);
+    assert_eq!(state.players[0].fame - pre_fame, expected_total as i32);
     assert!(state.players[0].faction_tokens.is_empty());
     assert!(!res
         .events
@@ -1437,7 +1437,7 @@ fn just_fame_summoned_faction_enemy_and_defeat_if_blocked_and_select_enemy() {
         block_epoch,
     )
     .unwrap();
-    assert_eq!(block_state.players[0].fame - pre_block_fame, skel_fame + 1);
+    assert_eq!(block_state.players[0].fame - pre_block_fame, (skel_fame + 1) as i32);
     assert!(block_state.players[0].faction_tokens.is_empty());
     assert!(block_undo.can_undo());
     assert!(block_res.events.iter().any(|e| matches!(
@@ -1481,7 +1481,7 @@ fn just_fame_summoned_faction_enemy_and_defeat_if_blocked_and_select_enemy() {
         sel_epoch,
     )
     .unwrap();
-    assert_eq!(sel_state.players[0].fame - pre_sel_fame, air_fame + 1);
+    assert_eq!(sel_state.players[0].fame - pre_sel_fame, (air_fame + 1) as i32);
     assert!(sel_state.players[0].faction_tokens.is_empty());
     assert!(sel_undo.can_undo());
     assert!(sel_res.events.iter().any(|e| matches!(
@@ -1524,7 +1524,7 @@ fn just_fame_without_shades_of_tezla_awards_no_bonus_fame() {
     let epoch = state.action_epoch;
     let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
         .unwrap();
-    assert_eq!(state.players[0].fame - pre_fame, vampire_fame);
+    assert_eq!(state.players[0].fame - pre_fame, vampire_fame as i32);
     assert!(state.players[0].faction_tokens.is_empty());
     assert!(res.events.iter().any(|e| matches!(
         e,
@@ -1587,7 +1587,7 @@ fn just_fame_keep_conquest_halving_includes_bonus_fame() {
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
     assert_eq!(
         state.players[0].fame - pre_fame,
-        expected_garrison + prowlers_fame
+        (expected_garrison + prowlers_fame) as i32
     );
 
     let end_epoch = state.action_epoch;
@@ -1595,7 +1595,7 @@ fn just_fame_keep_conquest_halving_includes_bonus_fame() {
     assert!(state.combat.is_none());
     assert_eq!(
         state.players[0].fame - pre_fame,
-        expected_final_delta,
+        expected_final_delta as i32,
         "OtherPlayerKeep conquest halving must include Just Fame +1 bonus on required faction garrison"
     );
 }

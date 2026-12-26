@@ -422,7 +422,7 @@ fn incantation_gating_2x_fame_discard_and_knocked_out_crystal_rolls() {
     // Defeating the Incantation enemy awards 2x printed Fame.
     let pre_fame = state.players[0].fame;
     crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
-    assert_eq!(state.players[0].fame, pre_fame + expected_double_fame);
+    assert_eq!(state.players[0].fame, pre_fame + expected_double_fame as i32);
 
     // End combat returns token to brown discard, queues 1 crystal roll, leaves plains empty.
     crate::action_pipeline::combat_end::end_combat(&mut state, 0);
@@ -461,7 +461,7 @@ fn incantation_gating_2x_fame_discard_and_knocked_out_crystal_rolls() {
         + state.players[0].crystals.green as u32
         + state.players[0].crystals.white as u32;
     assert!(
-        total_crystals + state.players[0].fame >= 1,
+        total_crystals as i32 + state.players[0].fame >= 1,
         "KNOCKED_OUT player must still receive their Incantation crystal roll"
     );
 }

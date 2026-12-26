@@ -496,6 +496,37 @@ pub enum GameEvent {
         mana_color: ManaColor,
     },
 
+    /// The Auctioning the Heroes setup phase began (`#475`).
+    HeroAuctionStarted {
+        selection_order: Vec<PlayerId>,
+    },
+
+    /// A player nominated a Hero during the auction (`#475`).
+    HeroAuctionPicked {
+        player_id: PlayerId,
+        hero: Hero,
+    },
+
+    /// A player challenged, matched, or raised a Hero auction bid (`#475`).
+    HeroAuctionBid {
+        player_id: PlayerId,
+        hero: Hero,
+        fame: u32,
+    },
+
+    /// A player agreed with a pick or passed during a Hero auction (`#475`).
+    HeroAuctionPassed {
+        player_id: PlayerId,
+        hero: Hero,
+    },
+
+    /// A player won a Hero during the auction (`#475`).
+    HeroAuctionWon {
+        player_id: PlayerId,
+        hero: Hero,
+        fame_paid: u32,
+    },
+
     /// Interactive Combat (`#488`): overseer secretly selected a spare mana die color (color redacted).
     InteractiveCombatDieSelected {
         overseer_id: PlayerId,

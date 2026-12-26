@@ -445,6 +445,15 @@ fn dispatch_action(
         LegalAction::ResolvePityWound { remove_wound } => {
             turn_flow::apply_resolve_pity_wound(state, player_idx, *remove_wound)
         }
+        LegalAction::PickAuctionHero { hero } => {
+            crate::hero_auction::apply_pick_auction_hero(state, player_idx, *hero)
+        }
+        LegalAction::BidHeroAuction { fame } => {
+            crate::hero_auction::apply_bid_hero_auction(state, player_idx, *fame)
+        }
+        LegalAction::PassHeroAuction => {
+            crate::hero_auction::apply_pass_hero_auction(state, player_idx)
+        }
         LegalAction::SelectInteractiveCombatColor { color } => {
             combat_actions::apply_select_interactive_combat_color(state, player_idx, *color)
         }
@@ -901,6 +910,9 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::ForcePvpRetreat { .. }
         | LegalAction::RemoveMagicalSeal { .. }
         | LegalAction::ResolvePityWound { .. }
+        | LegalAction::PickAuctionHero { .. }
+        | LegalAction::BidHeroAuction { .. }
+        | LegalAction::PassHeroAuction
         | LegalAction::SelectInteractiveCombatColor { .. } => false,
         LegalAction::InitiatePvp { .. } => true,
     }

@@ -54,6 +54,7 @@ import {
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
+  VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_FRIENDLY_MANA,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
@@ -156,6 +157,8 @@ interface AdventureStepProps {
   readonly onGhostlyAttacksChange?: (enabled: boolean) => void;
   readonly envyAndPity?: EnvyAndPityVariant;
   readonly onEnvyAndPityChange?: (variant: EnvyAndPityVariant | undefined) => void;
+  readonly auctionHeroes?: boolean;
+  readonly onToggleAuctionHeroes?: () => void;
   readonly friendlyVariants?: FriendlyGameVariants;
   readonly onToggleFriendlyVariant?: (key: FriendlyGameVariantKey) => void;
   readonly megapolisCityCount?: 1 | 2 | 3;
@@ -174,6 +177,8 @@ interface AdventureStepProps {
   readonly onResetCustomMap?: () => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
+  readonly isSubmitting?: boolean;
+  readonly errorMessage?: string | null;
   readonly onNext: () => void;
 }
 
@@ -234,6 +239,8 @@ export function AdventureStep({
   onGhostlyAttacksChange,
   envyAndPity,
   onEnvyAndPityChange,
+  auctionHeroes,
+  onToggleAuctionHeroes,
   friendlyVariants,
   onToggleFriendlyVariant,
   megapolisCityCount,
@@ -252,6 +259,8 @@ export function AdventureStep({
   onResetCustomMap,
   onSelectScenario,
   onPlayerCountChange,
+  isSubmitting = false,
+  errorMessage = null,
   onNext,
 }: AdventureStepProps) {
   const handleSelectDayNightMode = (mode: DayNightMode) => {
@@ -504,7 +513,8 @@ export function AdventureStep({
           (interactiveCombatEnabled !== undefined && onToggleInteractiveCombat) ||
           (volkareCampTile !== undefined && onVolkareCampTileChange) ||
           (controlOverOffers !== undefined && onToggleControlOverOffers) ||
-          (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart)) && (
+          (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart) ||
+          (auctionHeroes !== undefined && onToggleAuctionHeroes)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
             {randomCities !== undefined && onToggleRandomCities && (
@@ -594,6 +604,17 @@ export function AdventureStep({
                 aria-pressed={higherLevelStartEnabled}
               >
                 {VARIANT_LABEL_HIGHER_LEVEL_START}
+              </button>
+            )}
+            {auctionHeroes !== undefined && onToggleAuctionHeroes && (
+              <button
+                type="button"
+                className={`setup-toggle ${auctionHeroes ? "is-on" : ""}`}
+                data-testid="toggle-auction-heroes"
+                onClick={onToggleAuctionHeroes}
+                aria-pressed={auctionHeroes}
+              >
+                {VARIANT_LABEL_AUCTION_HEROES}
               </button>
             )}
           </div>
@@ -1167,10 +1188,16 @@ export function AdventureStep({
         )}
       </section>
 
+      {errorMessage && (
+        <div className="setup-alert" role="alert">
+          {errorMessage}
+        </div>
+      )}
+
       <button
         type="button"
         className="setup-button setup-button--primary setup-adventure__next"
-        disabled={!isLaunchable}
+        disabled={!isLaunchable || isSubmitting}
         onClick={onNext}
       >
         {nextLabel}

@@ -102,13 +102,13 @@ pub(crate) fn award_fame_to_player(
         return 0;
     }
     let old_fame = player.fame;
-    let raw_new = old_fame.saturating_add(amount);
+    let raw_new = old_fame.saturating_add_unsigned(amount);
     let new_fame = match cap {
-        Some(cap) => raw_new.min(cap.max(old_fame)),
+        Some(cap) => raw_new.min(i32::try_from(cap).unwrap_or(i32::MAX).max(old_fame)),
         None => raw_new,
     };
     player.fame = new_fame;
-    new_fame - old_fame
+    new_fame.abs_diff(old_fame)
 }
 
 /// Award `amount` Fame to `player_idx`, clamping at the lowest remaining Magical Seal.
