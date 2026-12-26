@@ -96,8 +96,20 @@ function formatObjectiveBanner(result: FinalScoreResult): {
   if (result.objectiveCompleted === undefined) {
     return null;
   }
+  const hasRelic = result.config.modules.some((m) => m.type === SCORING_MODULE_RELIC);
+  const isCoopOrSoloRelic = result.config.modules.some(
+    (m) => m.type === SCORING_MODULE_RELIC && !m.titleName
+  );
   if (!result.objectiveCompleted) {
-    return { text: "Game Over — Mission Incomplete", succeeded: false };
+    return {
+      text: isCoopOrSoloRelic
+        ? "Defeat — Not All Relic Pieces Found"
+        : "Game Over — Mission Incomplete",
+      succeeded: false,
+    };
+  }
+  if (hasRelic) {
+    return { text: "Victory — All Relic Pieces Found!", succeeded: true };
   }
   const isCityObjective = result.config.modules.some(
     (m) =>

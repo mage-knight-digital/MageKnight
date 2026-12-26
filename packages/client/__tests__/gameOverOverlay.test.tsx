@@ -308,6 +308,33 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
     }
   });
 
+  it("shows coop/solo relic victory and defeat banners when titleName is absent", () => {
+    for (const [objectiveCompleted, expectedText] of [
+      [true, "Victory — All Relic Pieces Found!"],
+      [false, "Defeat — Not All Relic Pieces Found"],
+    ] as const) {
+      const state = createTwoOrThreePlayerEndedState({ gameEnded: true, objectiveCompleted });
+      state.finalScoreResult!.config.modules = [{
+        type: SCORING_MODULE_RELIC,
+        pointsPerPiece: 5,
+        everyPlayerFoundBonus: 5,
+        allPiecesFoundBonus: 10,
+      }];
+      const dom = mountInDom(
+        <GameContext.Provider value={createMockGameContext(state, [])}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        expect(dom.query('[data-testid="game-over-objective-banner"]')?.textContent).toBe(expectedText);
+      } finally {
+        dom.unmount();
+      }
+    }
+  });
+
   it("renders sole winner standings, achievements, CityConquest title breakdown, and return-to-menu action", () => {
     const onReturnToMenu = mock(() => {});
     const state = createTwoOrThreePlayerEndedState({

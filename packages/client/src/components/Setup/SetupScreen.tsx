@@ -65,6 +65,11 @@ import {
   SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   SCENARIO_LOST_RELIC_COMPETITIVE_3P,
   SCENARIO_LOST_RELIC_COMPETITIVE_4P,
+  SCENARIO_LOST_RELIC_COOP,
+  SCENARIO_LOST_RELIC_COOP_2P,
+  SCENARIO_LOST_RELIC_COOP_3P,
+  SCENARIO_LOST_RELIC_COOP_4P,
+  SCENARIO_LOST_RELIC_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -81,6 +86,7 @@ import {
   getNonStandardDayNightSequence,
   getScenarioExpansions,
   isHeroAvailable,
+  isLostRelicScenario,
   isTeamScenario,
   isValidCityLevel,
   supportsBalancedDevelopment,
@@ -109,6 +115,8 @@ const SETUP_SCENARIO_FULL_CONQUEST_TEAMS = "full_conquest_teams" as const;
 const SETUP_SCENARIO_FULL_CONQUEST_TEAMS_2CITIES = "full_conquest_teams_2cities" as const;
 const SETUP_SCENARIO_FULL_COOPERATION = "full_cooperation" as const;
 const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
+const SETUP_SCENARIO_LOST_RELIC_COOP = SCENARIO_LOST_RELIC_COOP;
+const SETUP_SCENARIO_LOST_RELIC_SOLO = SCENARIO_LOST_RELIC_SOLO;
 const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 const SETUP_SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
 const SETUP_SCENARIO_DRUID_NIGHTS = "druid_nights" as const;
@@ -143,6 +151,8 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_FULL_COOPERATION
   | typeof SETUP_SCENARIO_BLITZ_CONQUEST
   | typeof SCENARIO_LOST_RELIC_COMPETITIVE
+  | typeof SETUP_SCENARIO_LOST_RELIC_COOP
+  | typeof SETUP_SCENARIO_LOST_RELIC_SOLO
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -346,6 +356,40 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 2,
     tableLength: "Short game",
     objective: "Recover all relic pieces",
+  },
+  {
+    key: SETUP_SCENARIO_LOST_RELIC_COOP,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LOST_RELIC_COOP],
+    tagline: "Cooperate to recover every relic piece",
+    premise:
+      "Work together over one Day and one Night with a Dummy Player (even at 4 players) to recover every relic piece from the ruined cities. In 4-player games, Volkare's Camp joins as a fifth ruined city.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_LOST_RELIC_COOP_2P },
+      3: { scenarioId: SCENARIO_LOST_RELIC_COOP_3P },
+      4: { scenarioId: SCENARIO_LOST_RELIC_COOP_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 2,
+    tableLength: "Short game",
+    objective: "Recover all relic pieces together",
+  },
+  {
+    key: SETUP_SCENARIO_LOST_RELIC_SOLO,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LOST_RELIC_SOLO],
+    tagline: "Solo relic hunt in 2 rounds",
+    premise:
+      "Brave the ruined cities alone over one Day and one Night with a Dummy Player. Start at Level 3 with a skill and an Advanced Action, and recover both relic pieces before Round 2 ends.",
+    launchConfig: {
+      scenarioId: SCENARIO_LOST_RELIC_SOLO,
+    },
+    minPlayers: 1,
+    maxPlayers: 1,
+    rounds: 2,
+    tableLength: "Short game",
+    objective: "Recover both relic pieces",
   },
   {
     key: SETUP_SCENARIO_MINE_LIBERATION,
@@ -808,7 +852,7 @@ export function SetupScreen({
   const scenarioId = launchConfig?.scenarioId;
   const isCurrentTeamScenario = isTeamScenario(scenarioId);
   const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
-  const supportsRandomCities = selectedScenarioKey !== SCENARIO_LOST_RELIC_COMPETITIVE;
+  const supportsRandomCities = !isLostRelicScenario(selectedScenarioKey);
   const randomCities = supportsRandomCities && randomCitiesRequested;
   const effectiveExpansions = getScenarioExpansions(scenarioId, isOnlineCreate ? [] : enabledExpansions);
   const availableHeroes = getAvailableHeroes(effectiveExpansions);
@@ -938,10 +982,32 @@ export function SetupScreen({
   const handlePlayerCountChange = useCallback(
     (count: number) => {
       const nextCount = clampPlayerCount(count, scenario);
+      const nextLaunch = getLaunchConfig(
+        scenario,
+        nextCount,
+        supportsRevealedMap && revealedMap,
+        supportsCompetitiveGlades && competitiveGlades,
+        supportsEpicDruidNights && epicDruidNights
+      );
+      const nextExpansions = getScenarioExpansions(
+        nextLaunch?.scenarioId,
+        isOnlineCreate ? [] : enabledExpansions
+      );
       setPlayerCount(nextCount);
-      resizeSeats(nextCount);
+      resizeSeats(nextCount, nextExpansions);
     },
-    [scenario, resizeSeats]
+    [
+      scenario,
+      resizeSeats,
+      isOnlineCreate,
+      enabledExpansions,
+      supportsRevealedMap,
+      revealedMap,
+      supportsCompetitiveGlades,
+      competitiveGlades,
+      supportsEpicDruidNights,
+      epicDruidNights,
+    ]
   );
 
   /** Advance from Adventure → Party / Your Hero, focusing the first open seat. */

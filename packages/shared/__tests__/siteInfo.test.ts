@@ -4,6 +4,7 @@ import {
   SITE_HIDDEN_VALLEY,
   SITE_MAGICAL_GLADE,
   SITE_NECROPOLIS,
+  SITE_VOLKARES_CAMP,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   getSitePanelInfo,
@@ -292,5 +293,36 @@ describe("all 15 board site definitions", () => {
       expect(liberated?.name).toBe(expectedName);
       expect(liberated?.interaction).toBe(`End turn: Gain ${color} crystal`);
     }
+  });
+
+  it("renders Volkare's Camp as a destroyed city ruin when isDestroyed is true", () => {
+    const tooltip = getSiteTooltipInfo({
+      siteType: SITE_VOLKARES_CAMP,
+      isConquered: false,
+      isDestroyed: true,
+      hasUnrevealedEnemies: true,
+    });
+    expect(tooltip?.fight).toContain("red Draconum");
+    expect(tooltip?.reward).toBe("1 relic piece");
+    expect(tooltip?.special).toContain("2 Move to enter · One hero per space");
+    expect(tooltip?.special).toContain("Reveal the guard when adjacent, day or night");
+
+    const panel = getSitePanelInfo({
+      siteType: SITE_VOLKARES_CAMP,
+      isConquered: false,
+      isDestroyed: true,
+    });
+    expect(panel?.isFortified).toBe(false);
+    expect(panel?.reward).toBe("1 relic piece");
+    expect(panel?.services).toBeUndefined();
+
+    const conqueredPanel = getSitePanelInfo({
+      siteType: SITE_VOLKARES_CAMP,
+      isConquered: true,
+      isDestroyed: true,
+    });
+    expect(conqueredPanel?.isFortified).toBe(false);
+    expect(conqueredPanel?.services).toBeUndefined();
+    expect(conqueredPanel?.special).toEqual(["2 Move to enter · One hero per space"]);
   });
 });

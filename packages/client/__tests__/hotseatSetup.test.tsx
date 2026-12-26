@@ -46,6 +46,11 @@ import {
   SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   SCENARIO_LOST_RELIC_COMPETITIVE_3P,
   SCENARIO_LOST_RELIC_COMPETITIVE_4P,
+  SCENARIO_LOST_RELIC_COOP,
+  SCENARIO_LOST_RELIC_COOP_2P,
+  SCENARIO_LOST_RELIC_COOP_3P,
+  SCENARIO_LOST_RELIC_COOP_4P,
+  SCENARIO_LOST_RELIC_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   VARIANT_PURSUIT_LABEL,
   SCENARIO_MINE_LIBERATION_3P,
@@ -416,6 +421,65 @@ describe("The Lost Relic (Competitive)", () => {
       expect(created).toEqual([{
         playerCount: 2, scenarioId: SCENARIO_LOST_RELIC_COMPETITIVE_2P, heroId: HERO_BRAEVALAR,
       }]);
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("The Lost Relic (Cooperative & Solo)", () => {
+  it("selects cooperative and solo launch configs and map sizes", () => {
+    expect(getSetupScenarioLaunchConfig(SCENARIO_LOST_RELIC_COOP, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_LOST_RELIC_COOP_2P, 13],
+      [3, SCENARIO_LOST_RELIC_COOP_3P, 16],
+      [4, SCENARIO_LOST_RELIC_COOP_4P, 19],
+    ] as const) {
+      expect(getSetupScenarioLaunchConfig(SCENARIO_LOST_RELIC_COOP, count)?.scenarioId).toBe(scenarioId);
+      expect(getSetupScenarioMap(SCENARIO_LOST_RELIC_COOP, count)).toHaveLength(tileCount);
+    }
+    expect(getSetupScenarioLaunchConfig(SCENARIO_LOST_RELIC_SOLO, 1)?.scenarioId).toBe(SCENARIO_LOST_RELIC_SOLO);
+    expect(getSetupScenarioMap(SCENARIO_LOST_RELIC_SOLO, 1)).toHaveLength(10);
+  });
+
+  it("enables Lost Legion only at 4p coop and clears Wolfhawk when switching 4p -> 3p", () => {
+    const dom = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} onComplete={() => {}} />
+    );
+    const { click, button } = setupControls(dom);
+    try {
+      click("The Lost Relic (Cooperative)");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+      expect(button("The Lost Legion").disabled).toBe(false);
+      click("4");
+      expect(button("The Lost Legion").disabled).toBe(true);
+      expect(button("The Lost Legion").getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Wolfhawk");
+      expect(dom.container.textContent).toContain("Wolfhawk");
+      click("IAdventure");
+      click("3");
+      expect(button("The Lost Legion").disabled).toBe(false);
+      expect(button("The Lost Legion").getAttribute("aria-pressed")).toBe("false");
+      click("Take your seats");
+      expect(dom.container.textContent).not.toContain("Wolfhawk");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("hides random cities and locks Shades of Tezla for solo Lost Relic", () => {
+    const dom = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_SOLO} onComplete={() => {}} />
+    );
+    const { click, button } = setupControls(dom);
+    try {
+      click("The Lost Relic (Solo)");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
     } finally {
       dom.unmount();
     }

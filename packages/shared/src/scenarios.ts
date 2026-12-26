@@ -24,6 +24,11 @@ export const SCENARIO_LOST_RELIC_COMPETITIVE = "lost_relic_competitive" as const
 export const SCENARIO_LOST_RELIC_COMPETITIVE_2P = "lost_relic_competitive_2p" as const;
 export const SCENARIO_LOST_RELIC_COMPETITIVE_3P = "lost_relic_competitive_3p" as const;
 export const SCENARIO_LOST_RELIC_COMPETITIVE_4P = "lost_relic_competitive_4p" as const;
+export const SCENARIO_LOST_RELIC_COOP = "lost_relic_coop" as const;
+export const SCENARIO_LOST_RELIC_COOP_2P = "lost_relic_coop_2p" as const;
+export const SCENARIO_LOST_RELIC_COOP_3P = "lost_relic_coop_3p" as const;
+export const SCENARIO_LOST_RELIC_COOP_4P = "lost_relic_coop_4p" as const;
+export const SCENARIO_LOST_RELIC_SOLO = "lost_relic_solo" as const;
 export const SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 export const SCENARIO_MINE_LIBERATION_2P = "mine_liberation_2p" as const;
 export const SCENARIO_MINE_LIBERATION_3P = "mine_liberation_3p" as const;
@@ -93,6 +98,11 @@ export type ScenarioId =
   | typeof SCENARIO_LOST_RELIC_COMPETITIVE_2P
   | typeof SCENARIO_LOST_RELIC_COMPETITIVE_3P
   | typeof SCENARIO_LOST_RELIC_COMPETITIVE_4P
+  | typeof SCENARIO_LOST_RELIC_COOP
+  | typeof SCENARIO_LOST_RELIC_COOP_2P
+  | typeof SCENARIO_LOST_RELIC_COOP_3P
+  | typeof SCENARIO_LOST_RELIC_COOP_4P
+  | typeof SCENARIO_LOST_RELIC_SOLO
   | typeof SCENARIO_MINE_LIBERATION
   | typeof SCENARIO_MINE_LIBERATION_2P
   | typeof SCENARIO_MINE_LIBERATION_3P
@@ -149,6 +159,11 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_LOST_RELIC_COMPETITIVE_2P]: "The Lost Relic (Competitive)",
   [SCENARIO_LOST_RELIC_COMPETITIVE_3P]: "The Lost Relic (Competitive)",
   [SCENARIO_LOST_RELIC_COMPETITIVE_4P]: "The Lost Relic (Competitive)",
+  [SCENARIO_LOST_RELIC_COOP]: "The Lost Relic (Cooperative)",
+  [SCENARIO_LOST_RELIC_COOP_2P]: "The Lost Relic (Cooperative)",
+  [SCENARIO_LOST_RELIC_COOP_3P]: "The Lost Relic (Cooperative)",
+  [SCENARIO_LOST_RELIC_COOP_4P]: "The Lost Relic (Cooperative)",
+  [SCENARIO_LOST_RELIC_SOLO]: "The Lost Relic (Solo)",
   [SCENARIO_MINE_LIBERATION]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_2P]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_3P]: "Mine Liberation",
@@ -218,11 +233,29 @@ export function isTeamScenario(scenarioId: string | undefined): boolean {
   );
 }
 
+/** Returns `true` for any Lost Relic scenario ID (Competitive, Cooperative, or Solo). */
+export function isLostRelicScenario(scenarioId: string | undefined): boolean {
+  return (
+    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE ||
+    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE_2P ||
+    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE_3P ||
+    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE_4P ||
+    scenarioId === SCENARIO_LOST_RELIC_COOP ||
+    scenarioId === SCENARIO_LOST_RELIC_COOP_2P ||
+    scenarioId === SCENARIO_LOST_RELIC_COOP_3P ||
+    scenarioId === SCENARIO_LOST_RELIC_COOP_4P ||
+    scenarioId === SCENARIO_LOST_RELIC_SOLO
+  );
+}
+
 /** Returns `true` for scenarios that support the Balanced Development scoring variant. */
 export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
   return (
     scenarioId === SCENARIO_FULL_COOPERATION_2P ||
-    scenarioId === SCENARIO_FULL_COOPERATION_3P
+    scenarioId === SCENARIO_FULL_COOPERATION_3P ||
+    scenarioId === SCENARIO_LOST_RELIC_COOP_2P ||
+    scenarioId === SCENARIO_LOST_RELIC_COOP_3P ||
+    scenarioId === SCENARIO_LOST_RELIC_COOP_4P
   );
 }
 
@@ -247,14 +280,13 @@ export function getScenarioExpansions(
   scenarioId: string | undefined,
   selected: readonly ExpansionId[] = [],
 ): readonly ExpansionId[] {
-  const needsTezla =
-    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE ||
-    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE_2P ||
-    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE_3P ||
-    scenarioId === SCENARIO_LOST_RELIC_COMPETITIVE_4P;
-  return needsTezla && !selected.includes(EXPANSION_SHADES_OF_TEZLA)
-    ? [...selected, EXPANSION_SHADES_OF_TEZLA]
-    : selected;
+  const withTezla =
+    isLostRelicScenario(scenarioId) && !selected.includes(EXPANSION_SHADES_OF_TEZLA)
+      ? [...selected, EXPANSION_SHADES_OF_TEZLA]
+      : selected;
+  return scenarioId === SCENARIO_LOST_RELIC_COOP_4P && !withTezla.includes(EXPANSION_LOST_LEGION)
+    ? [...withTezla, EXPANSION_LOST_LEGION]
+    : withTezla;
 }
 
 export const EXPANSION_DISPLAY_NAMES: Record<ExpansionId, string> = {

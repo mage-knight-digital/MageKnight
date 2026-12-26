@@ -1776,7 +1776,7 @@ fn is_default_starting_level(level: &u32) -> bool {
 
 impl ScenarioConfig {
     pub fn is_destroyed_city(&self, site_type: SiteType) -> bool {
-        self.destroyed_cities && site_type == SiteType::City
+        self.destroyed_cities && matches!(site_type, SiteType::City | SiteType::VolkaresCamp)
     }
 }
 

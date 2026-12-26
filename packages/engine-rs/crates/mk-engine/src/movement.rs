@@ -654,15 +654,20 @@ pub fn evaluate_move_step(
 ) -> MoveEntryResult {
     let mut result = evaluate_move_entry(state, player_idx, to);
     if let Some(cost) = result.cost {
-        if !is_rule_active(
-            state,
-            player_idx,
-            mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
-        ) && !is_rule_active(
-            state,
-            player_idx,
-            mk_types::modifier::RuleOverride::IgnoreWallCost,
-        ) && has_wall_between(&state.map, from, to)
+        let target_is_destroyed_city = get_effective_site_type(state, to)
+            .is_some_and(|st| state.scenario_config.is_destroyed_city(st));
+        if !target_is_destroyed_city
+            && !is_rule_active(
+                state,
+                player_idx,
+                mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+            )
+            && !is_rule_active(
+                state,
+                player_idx,
+                mk_types::modifier::RuleOverride::IgnoreWallCost,
+            )
+            && has_wall_between(&state.map, from, to)
         {
             result.cost = Some(cost + 1);
         }
@@ -839,7 +844,7 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
     let site = hex.site.as_ref()?;
 
     let props = get_site_properties(site.site_type);
-    if !props.fortified {
+    if !props.fortified && !state.scenario_config.is_destroyed_city(site.site_type) {
         return None;
     }
 
@@ -1164,9 +1169,9 @@ pub(crate) fn enter_assault_combat(
     city_color: Option<BasicManaColor>,
     is_other_player_fortified_site: bool,
 ) -> Result<(), CombatError> {
-    let is_wall_fortified = has_wall_between(&state.map, assault_origin, combat_hex);
     let destroyed = get_effective_site_type(state, combat_hex)
         .is_some_and(|site_type| state.scenario_config.is_destroyed_city(site_type));
+    let is_wall_fortified = !destroyed && has_wall_between(&state.map, assault_origin, combat_hex);
     let options = combat::EnterCombatOptions {
         is_wall_fortified,
         assault_origin: Some(assault_origin),
@@ -2383,8 +2388,11 @@ pub(crate) fn execute_explore_with_params(
     draw_monastery_aas_on_tile(state, tile_hexes);
 
     let city_tile = mk_data::tiles::is_city_tile(tile_id);
+    let has_destroyed_city_site = tile_hexes
+        .iter()
+        .any(|h| h.site_type.is_some_and(|st| state.scenario_config.is_destroyed_city(st)));
     let mut fame = state.scenario_config.fame_per_tile_explored;
-    if city_tile {
+    if city_tile || has_destroyed_city_site {
         fame += state.scenario_config.fame_per_city_tile_explored;
     }
     if fame > 0 {

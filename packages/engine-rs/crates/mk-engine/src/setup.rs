@@ -719,10 +719,16 @@ fn build_multiplayer_game(
         .map(|&s| TacticId::from(s))
         .collect();
 
-    // Cooperative multiplayer (2-3 players) includes a Dummy player (rulebook: up to 3 players).
-    let should_spawn_dummy = player_count < 4
-        && mk_data::scenarios::is_cooperative_scenario(&scenario_config)
-        && scenario_config.dummy_tactic_order != DummyTacticOrder::None;
+    // Cooperative multiplayer scenarios with a dummy tactic order include a Dummy player
+    // when an unused hero is available (e.g., 4-player Lost Relic Cooperative with expansions;
+    // base-game 4p cooperative games have only 4 heroes and cannot spawn a Dummy).
+    let has_unused_dummy_hero =
+        mk_data::heroes::available_heroes(&scenario_config.enabled_expansions)
+            .iter()
+            .any(|h| !heroes.contains(h));
+    let should_spawn_dummy = mk_data::scenarios::is_cooperative_scenario(&scenario_config)
+        && scenario_config.dummy_tactic_order != DummyTacticOrder::None
+        && has_unused_dummy_hero;
     let dummy_player = if should_spawn_dummy {
         let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
             heroes,

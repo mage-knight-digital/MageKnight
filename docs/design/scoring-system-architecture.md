@@ -106,8 +106,10 @@ Some scenarios modify standard achievement calculations.
 | Mine Liberation | +4/mine on Countryside, +7/mine on Core, Greatest Liberator title |
 | Dungeon Lords | Implemented: `dungeon_tomb_points_per_shield: Some(4)` on `GreatestAdventurer` (other adventure sites stay `2`), `"Greatest Dungeon Crawler"` title (`+5` sole / `+2` tied) |
 | The Lost Relic (Competitive) | 4 per piece, Greatest Relic Hunter adds 4 for a sole leader or 2 each for a positive tie |
+| The Lost Relic (Cooperative) | Shared score (`LowestFame`, `CoopBestOnly`): 5 per total piece, +5 if every player found ≥1, +10 if all pieces found; Time Efficiency (+1/Dummy card, +5 if End of Round not announced; 0/early-round row omitted) |
+| The Lost Relic (Solo) | Individual score (`IndividualFame`, `Solo`): 5 per piece, +10 if all pieces found; Time Efficiency (+30/early round, +1/Dummy card, +5 if End of Round not announced) |
 
-In `mk-engine/src/scoring.rs`, `ScoringModuleConfig::Relic` uses the competitive counted-module scorer with each player's `relic_pieces`. The total across players determines mission completion and the final-turn trigger. Individual rankings still apply if the group misses its target.
+In `mk-engine/src/scoring.rs`, `ScoringModuleConfig::Relic` branches on `title_name`: when `Some(...)` (Competitive / Team), it uses the competitive counted-module scorer with each player's `relic_pieces`; when `None` (Cooperative / Solo), it emits a shared `ModuleScoreResult` counting total pieces across all players plus the configured `every_player_found_bonus` and `all_pieces_found_bonus`. The total across players determines mission completion and the final-turn trigger. Individual rankings still apply in competitive mode if the group misses its target; cooperative and solo modes treat an incomplete mission as a defeat (`winning_player_id == None`).
 
 ### Pattern 7: Alternative Victory (No Scoring)
 
