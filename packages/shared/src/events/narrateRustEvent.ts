@@ -288,6 +288,10 @@ function describeAction(actionType: string): string | null {
       return "used a skill from the middle of the table";
     case "FlipSkillBack":
       return "flipped a skill back face-up";
+    case "UseFactionToken":
+      return "used a faction token";
+    case "DiscardFactionTokenForBonus":
+      return "discarded a faction token";
     default:
       return null;
   }
@@ -1117,6 +1121,17 @@ export function narrateRustEvent(
       const skillId = field(event, "skill_id", "skillId") as string | undefined;
       const skillLabel = skillId ? formatEntityName(skillId) : "a skill";
       return msg(`${name} returned ${skillLabel}`, EVENT_CATEGORY.PROGRESSION, pid);
+    }
+
+    // ---- Faction Tokens ----
+
+    case "factionTokenDrawn": {
+      const name = pid ? heroName(players, pid) : "Hero";
+      const tokenId = field(event, "token_id", "tokenId") as string | undefined;
+      const faction = event["faction"] as string | undefined;
+      const tokenLabel = tokenId ? formatEntityName(tokenId) : "a faction token";
+      const factionSuffix = faction ? ` (${formatEntityName(faction)})` : "";
+      return msg(`${name} drew ${tokenLabel}${factionSuffix}`, EVENT_CATEGORY.PROGRESSION, pid);
     }
 
     // ---- Subset Selection ----

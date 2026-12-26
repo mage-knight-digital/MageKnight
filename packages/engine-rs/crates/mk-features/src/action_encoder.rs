@@ -1460,7 +1460,8 @@ fn enrich_choice_resolution_semantics(
                 | ChoiceManaColorKind::Polarization { .. }
                 | ChoiceManaColorKind::BloodBasicMana(_)
                 | ChoiceManaColorKind::PayBlueForLake
-                | ChoiceManaColorKind::RerollSourceDie => {
+                | ChoiceManaColorKind::RerollSourceDie
+                | ChoiceManaColorKind::OrbOfTwilightFlip => {
                     // Explicit omission: color one-hot (plus direct option effect scalars when present)
                     // carries the full choice signal.
                 }
@@ -1591,6 +1592,13 @@ fn enrich_choice_resolution_semantics(
             scalars[SLOT_TARGET_DQ] = scale(dq as f32, 10.0);
             scalars[SLOT_TARGET_DR] = scale(dr as f32, 10.0);
             scalars[SLOT_COST] = scale(move_cost as f32, 10.0);
+        }
+        Sem::MysticalMapSlot { dq, dr, .. } => {
+            scalars[SLOT_TARGET_DQ] = scale(dq as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale(dr as f32, 10.0);
+        }
+        Sem::SkillTarget { skill_id, .. } => {
+            entities.skill_id = SKILL_VOCAB.encode(skill_id.as_str());
         }
         Sem::EffectDriven => {
             // Explicit omission: Standard, CrystallizeConsume, ManaDrawTakeDie,

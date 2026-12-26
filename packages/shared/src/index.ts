@@ -127,3 +127,6 @@ export * from "./mapConstants.js";
 
 // Scoring constants (wire types live in generated client/src/rust/generated)
 export * from "./scoring/constants.js";
+
+// Shades of Tezla faction tokens
+export * from "./factionTokens.js";

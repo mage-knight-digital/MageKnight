@@ -1,5 +1,15 @@
 import type { ManaColor } from "@mage-knight/shared";
-import { ACTION_END_MOVEMENT, ACTION_REMOVE_MAGICAL_SEAL, ACTION_UNDO, type LegalAction } from "../types";
+import {
+  ACTION_DISCARD_FACTION_TOKEN_FOR_BONUS,
+  ACTION_END_MOVEMENT,
+  ACTION_REMOVE_MAGICAL_SEAL,
+  ACTION_UNDO,
+  ACTION_USE_FACTION_TOKEN,
+  FACTION_TOKEN_BONUS_FAME,
+  FACTION_TOKEN_BONUS_INFLUENCE,
+  type FactionTokenId,
+  type LegalAction,
+} from "../types";
 
 export type TacticOptionKind = "select" | "remove";
 
@@ -112,4 +122,30 @@ export function extractMagicalSealActions(actions: LegalAction[]): MagicalSealAc
     }
   }
   return result;
+}
+
+export interface FactionTokenActions {
+  readonly usable: ReadonlyMap<FactionTokenId, LegalAction>;
+  readonly discardForFame: ReadonlyMap<FactionTokenId, LegalAction>;
+  readonly discardForInfluence: ReadonlyMap<FactionTokenId, LegalAction>;
+}
+
+export function extractFactionTokenActions(actions: readonly LegalAction[]): FactionTokenActions {
+  const usable = new Map<FactionTokenId, LegalAction>();
+  const discardForFame = new Map<FactionTokenId, LegalAction>();
+  const discardForInfluence = new Map<FactionTokenId, LegalAction>();
+  for (const action of actions) {
+    if (typeof action === "string") continue;
+    if (ACTION_USE_FACTION_TOKEN in action) {
+      usable.set(action.UseFactionToken.token_id, action);
+    } else if (ACTION_DISCARD_FACTION_TOKEN_FOR_BONUS in action) {
+      const { token_id, bonus } = action.DiscardFactionTokenForBonus;
+      if (bonus === FACTION_TOKEN_BONUS_FAME) {
+        discardForFame.set(token_id, action);
+      } else if (bonus === FACTION_TOKEN_BONUS_INFLUENCE) {
+        discardForInfluence.set(token_id, action);
+      }
+    }
+  }
+  return { usable, discardForFame, discardForInfluence };
 }

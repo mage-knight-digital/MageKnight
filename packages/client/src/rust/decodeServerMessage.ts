@@ -32,6 +32,7 @@ import {
   ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT,
   ACTION_BID_HERO_AUCTION,
   ACTION_CHOOSE_PVP_ATTENDANCE,
+  ACTION_DISCARD_FACTION_TOKEN_FOR_BONUS,
   ACTION_FORCE_PVP_RETREAT,
   ACTION_INITIATE_PVP,
   ACTION_PICK_AUCTION_HERO,
@@ -45,6 +46,9 @@ import {
   ACTION_RESPOND_TO_VOLKARE_COOP,
   ACTION_SELECT_INTERACTIVE_COMBAT_COLOR,
   ACTION_STEAL_PVP_ARTIFACT,
+  ACTION_USE_FACTION_TOKEN,
+  FACTION_TOKEN_BONUS_FAME,
+  FACTION_TOKEN_BONUS_INFLUENCE,
   PVP_ARTIFACT_LOCATION_DISCARD,
   PVP_ARTIFACT_LOCATION_PLAY_AREA,
   PVP_ARTIFACT_LOCATION_WOUNDED_UNIT,
@@ -219,6 +223,14 @@ function isMagicalSeal(value: unknown): boolean {
     value["row"] >= 1 &&
     isCounter(value["threshold"]) &&
     isManaColorValue(value["color"])
+  );
+}
+
+function isClientFactionToken(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isId(value["tokenId"]) &&
+    typeof value["acquiredThisTurn"] === "boolean"
   );
 }
 
@@ -561,7 +573,10 @@ function isSnapshot(value: unknown): boolean {
       (player: unknown) =>
         isRecord(player) &&
         isId(player["id"]) &&
-        (player["team"] === undefined || isTeam(player["team"]))
+        (player["team"] === undefined || isTeam(player["team"])) &&
+        (player["factionTokens"] === undefined ||
+          (Array.isArray(player["factionTokens"]) &&
+            player["factionTokens"].every(isClientFactionToken)))
     ) &&
     isClientMap(map) &&
     isRecord(source) && Array.isArray(source["dice"]) &&
@@ -701,6 +716,16 @@ export function isActionToken(value: unknown): value is LegalAction {
   }
   if (variant === ACTION_REMOVE_MAGICAL_SEAL) {
     return isCounter(payload["row"]) && payload["row"] >= 1 && isManaColorValue(payload["mana_color"]);
+  }
+  if (variant === ACTION_USE_FACTION_TOKEN) {
+    return isId(payload["token_id"]);
+  }
+  if (variant === ACTION_DISCARD_FACTION_TOKEN_FOR_BONUS) {
+    const bonus = payload["bonus"];
+    return (
+      isId(payload["token_id"]) &&
+      (bonus === FACTION_TOKEN_BONUS_FAME || bonus === FACTION_TOKEN_BONUS_INFLUENCE)
+    );
   }
   if (variant === ACTION_RESOLVE_PITY_WOUND) {
     return typeof payload["remove_wound"] === "boolean";

@@ -104,6 +104,14 @@ pub enum ChoiceManaColorKind {
     BloodBasicMana(mk_types::legal_action::ManaSourceInfo),
     PayBlueForLake,
     RerollSourceDie,
+    OrbOfTwilightFlip,
+}
+
+/// Typed skill-targeting action for a choice option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceSkillAction {
+    SwapOut,
+    Take,
 }
 
 /// Typed semantics of a single `ChoiceResolution` option at `choice_index`.
@@ -205,6 +213,17 @@ pub enum ChoiceResolutionOptionSemantics {
         dq: i32,
         dr: i32,
         move_cost: u32,
+    },
+    /// Mystical Map tile slot selection.
+    MysticalMapSlot {
+        coord: HexCoord,
+        dq: i32,
+        dr: i32,
+    },
+    /// Targets a skill (e.g. Tome of Relearning swap-out or take).
+    SkillTarget {
+        skill_id: SkillId,
+        action: ChoiceSkillAction,
     },
     /// Choice whose semantics live solely in `PendingChoice::options[choice_index]`
     /// with no resolution-side target, offset, or color metadata.
@@ -347,17 +366,25 @@ pub fn pending_label_for_viewer(active: &ActivePending, is_self: bool) -> std::b
 pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
     use std::borrow::Cow;
     match active {
-        ActivePending::Choice(choice) => {
-            if matches!(
-                choice.resolution,
-                ChoiceResolution::DiscardThenContinue { .. }
-                    | ChoiceResolution::MagicTalentDiscardSelect { .. }
-            ) {
+        ActivePending::Choice(choice) => match choice.resolution {
+            ChoiceResolution::DiscardThenContinue { .. }
+            | ChoiceResolution::MagicTalentDiscardSelect { .. } => {
                 Cow::Borrowed("Choose a card to discard")
-            } else {
-                Cow::Borrowed("Choose an option")
             }
-        }
+            ChoiceResolution::OrbOfTwilightColor { .. } => {
+                Cow::Borrowed("Orb of Twilight: Choose a die to flip")
+            }
+            ChoiceResolution::MysticalMapSlot { .. } => {
+                Cow::Borrowed("Mystical Map: Choose a tile to reveal")
+            }
+            ChoiceResolution::TomeOfRelearningGiveSkill { .. } => {
+                Cow::Borrowed("Tome of Relearning: Choose a skill to swap out")
+            }
+            ChoiceResolution::TomeOfRelearningTakeSkill { .. } => {
+                Cow::Borrowed("Tome of Relearning: Choose a skill to take")
+            }
+            _ => Cow::Borrowed("Choose an option"),
+        },
         ActivePending::DiscardForBonus(_) => Cow::Borrowed("Discard for bonus"),
         ActivePending::Decompose(_) => Cow::Borrowed("Decompose a card"),
         ActivePending::MaximalEffect(_) => Cow::Borrowed("Maximal effect choice"),
@@ -1545,6 +1572,34 @@ pub fn describe_choice_resolution_semantics(
                 unit_id: u.unit_id.clone(),
                 action: ChoiceUnitAction::Select,
             }),
+        ChoiceResolution::OrbOfTwilightColor { colors } => {
+            colors.get(choice_index).copied().map(|color| Sem::ManaColorOption {
+                color,
+                kind: ChoiceManaColorKind::OrbOfTwilightFlip,
+            })
+        }
+        ChoiceResolution::MysticalMapSlot { slots } => {
+            let pos = player.position.unwrap_or(HexCoord::new(0, 0));
+            slots.get(choice_index).copied().map(|coord| Sem::MysticalMapSlot {
+                coord,
+                dq: coord.q - pos.q,
+                dr: coord.r - pos.r,
+            })
+        }
+        ChoiceResolution::TomeOfRelearningGiveSkill { eligible_skill_ids } => eligible_skill_ids
+            .get(choice_index)
+            .cloned()
+            .map(|skill_id| Sem::SkillTarget {
+                skill_id,
+                action: ChoiceSkillAction::SwapOut,
+            }),
+        ChoiceResolution::TomeOfRelearningTakeSkill { offer_skill_ids, .. } => offer_skill_ids
+            .get(choice_index)
+            .cloned()
+            .map(|skill_id| Sem::SkillTarget {
+                skill_id,
+                action: ChoiceSkillAction::Take,
+            }),
         ChoiceResolution::Standard
         | ChoiceResolution::BorrowedSkill
         | ChoiceResolution::CrystallizeConsume
@@ -1552,10 +1607,6 @@ pub fn describe_choice_resolution_semantics(
         | ChoiceResolution::ManaOverloadColorSelect
         | ChoiceResolution::ManaOverloadBonusSelect { .. }
         | ChoiceResolution::MasterOfChaosGoldChoice
-        | ChoiceResolution::OrbOfTwilightColor { .. }
-        | ChoiceResolution::MysticalMapSlot { .. }
-        | ChoiceResolution::TomeOfRelearningGiveSkill { .. }
-        | ChoiceResolution::TomeOfRelearningTakeSkill { .. }
         | ChoiceResolution::MazeUnitSelect { .. } => Some(Sem::EffectDriven),
     }
 }
@@ -1713,6 +1764,11 @@ pub(crate) fn describe_choice_resolution(
             }
             ChoiceManaColorKind::PayBlueForLake => "Pay Blue mana for lake movement".to_string(),
             ChoiceManaColorKind::RerollSourceDie => format!("Reroll {:?} die", color),
+            ChoiceManaColorKind::OrbOfTwilightFlip => match color {
+                ManaColor::Black => "Change Black die to Gold".to_string(),
+                ManaColor::Gold => "Change Gold die to Black".to_string(),
+                other => format!("Flip {:?} die", other),
+            },
         }),
         Sem::RitualOfPainDiscard { wound_count } => Some(if wound_count == 0 {
             "Skip".to_string()
@@ -1784,6 +1840,13 @@ pub(crate) fn describe_choice_resolution(
         } else {
             format!("Fly to {} (Move {})", coord, move_cost)
         }),
+        Sem::MysticalMapSlot { coord, .. } => {
+            Some(format!("Reveal tile at ({}, {})", coord.q, coord.r))
+        }
+        Sem::SkillTarget { skill_id, action } => Some(match action {
+            ChoiceSkillAction::SwapOut => format!("Swap out {}", skill_display_name(&skill_id)),
+            ChoiceSkillAction::Take => format!("Take {}", skill_display_name(&skill_id)),
+        }),
         Sem::EffectDriven => None,
     }
 }
@@ -1803,5 +1866,127 @@ mod pvp_label_tests {
             SCENARIO_FULL_CONQUEST_2P,
         );
         assert_eq!(enemy_name_from_instance("player_0", &state), "Opponent Attack");
+    }
+}
+
+#[cfg(test)]
+mod faction_token_choice_label_tests {
+    use super::*;
+    use mk_data::skills::{
+        SKILL_ARYTHEA_BURNING_POWER, SKILL_ARYTHEA_DARK_PATHS, SKILL_TOVAK_DOUBLE_TIME,
+        SKILL_TOVAK_SHIELD_MASTERY,
+    };
+    use mk_types::effect::CardEffect;
+    use mk_types::enums::{Hero, ManaColor};
+    use mk_types::hex::HexCoord;
+    use mk_types::ids::SkillId;
+    use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
+
+    fn test_state() -> GameState {
+        crate::setup::create_solo_game(42, Hero::Arythea)
+    }
+
+    fn pending_noop_choice(count: usize, resolution: ChoiceResolution) -> ActivePending {
+        ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop; count],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution,
+        })
+    }
+
+    #[test]
+    fn orb_of_twilight_choice_options_have_descriptive_labels() {
+        let state = test_state();
+        let active = pending_noop_choice(
+            2,
+            ChoiceResolution::OrbOfTwilightColor {
+                colors: vec![ManaColor::Black, ManaColor::Gold],
+            },
+        );
+        let desc = describe_pending(&active, &state.players[0], &state);
+        assert_eq!(desc.label, "Orb of Twilight: Choose a die to flip");
+        let labels: Vec<&str> = desc.options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["Change Black die to Gold", "Change Gold die to Black"]
+        );
+        assert_eq!(
+            describe_choice_option(&active, &state.players[0], &state, 0).as_deref(),
+            Some("Change Black die to Gold")
+        );
+        assert_eq!(
+            describe_choice_option(&active, &state.players[0], &state, 1).as_deref(),
+            Some("Change Gold die to Black")
+        );
+    }
+
+    #[test]
+    fn mystical_map_slot_choice_options_have_descriptive_labels() {
+        let state = test_state();
+        let active = pending_noop_choice(
+            2,
+            ChoiceResolution::MysticalMapSlot {
+                slots: vec![HexCoord::new(2, -1), HexCoord::new(-1, 2)],
+            },
+        );
+        let desc = describe_pending(&active, &state.players[0], &state);
+        assert_eq!(desc.label, "Mystical Map: Choose a tile to reveal");
+        let labels: Vec<&str> = desc.options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["Reveal tile at (2, -1)", "Reveal tile at (-1, 2)"]
+        );
+    }
+
+    #[test]
+    fn tome_of_relearning_give_and_take_skill_options_have_descriptive_labels() {
+        let state = test_state();
+        let give_active = pending_noop_choice(
+            2,
+            ChoiceResolution::TomeOfRelearningGiveSkill {
+                eligible_skill_ids: vec![
+                    SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+                    SkillId::from(SKILL_ARYTHEA_BURNING_POWER),
+                ],
+            },
+        );
+        let give_desc = describe_pending(&give_active, &state.players[0], &state);
+        assert_eq!(
+            give_desc.label,
+            "Tome of Relearning: Choose a skill to swap out"
+        );
+        let give_labels: Vec<&str> = give_desc.options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(
+            give_labels,
+            vec![
+                "Swap out Arythea Dark Paths",
+                "Swap out Arythea Burning Power",
+            ]
+        );
+
+        let take_active = pending_noop_choice(
+            2,
+            ChoiceResolution::TomeOfRelearningTakeSkill {
+                give_skill_id: SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+                offer_skill_ids: vec![
+                    SkillId::from(SKILL_TOVAK_DOUBLE_TIME),
+                    SkillId::from(SKILL_TOVAK_SHIELD_MASTERY),
+                ],
+            },
+        );
+        let take_desc = describe_pending(&take_active, &state.players[0], &state);
+        assert_eq!(
+            take_desc.label,
+            "Tome of Relearning: Choose a skill to take"
+        );
+        let take_labels: Vec<&str> = take_desc.options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(
+            take_labels,
+            vec!["Take Tovak Double Time", "Take Tovak Shield Mastery"]
+        );
     }
 }
