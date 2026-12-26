@@ -106,6 +106,7 @@ impl GameSession {
             pursuit_variant,
             rampage_variant,
             draft_at_start,
+            interactive_combat_enabled,
             volkare_camp_tile: _,
             control_over_offers,
             friendly_variants,
@@ -145,6 +146,11 @@ impl GameSession {
         if draft_at_start {
             return Err(LobbyError::InvalidPayload(
                 "Drafting at the Start variant is not supported on training drills.".to_string(),
+            ));
+        }
+        if interactive_combat_enabled {
+            return Err(LobbyError::InvalidPayload(
+                "Interactive Combat requires at least 2 players.".to_string(),
             ));
         }
         let mut result = try_create_training_game_with_options(
@@ -214,6 +220,7 @@ impl GameSession {
                 pursuit_variant: false,
                 rampage_variant: RampageVariant::None,
                 draft_at_start: false,
+                interactive_combat_enabled: false,
                 volkare_camp_tile: None,
                 control_over_offers: false,
                 friendly_variants: FriendlyGameVariants::default(),
@@ -246,11 +253,17 @@ impl GameSession {
             pursuit_variant,
             rampage_variant,
             draft_at_start,
+            interactive_combat_enabled,
             volkare_camp_tile,
             control_over_offers,
             friendly_variants,
             custom_map,
         } = options;
+        if interactive_combat_enabled {
+            return Err(LobbyError::InvalidPayload(
+                "Interactive Combat requires at least 2 players.".to_string(),
+            ));
+        }
         day_night_sequence
             .validate()
             .map_err(LobbyError::InvalidPayload)?;
@@ -340,6 +353,7 @@ impl GameSession {
                 pursuit_variant: false,
                 rampage_variant: RampageVariant::None,
                 draft_at_start: false,
+                interactive_combat_enabled: false,
                 volkare_camp_tile: None,
                 control_over_offers: false,
                 friendly_variants: FriendlyGameVariants::default(),
@@ -372,6 +386,7 @@ impl GameSession {
             pursuit_variant,
             rampage_variant,
             draft_at_start,
+            interactive_combat_enabled,
             volkare_camp_tile,
             control_over_offers,
             friendly_variants,
@@ -417,6 +432,8 @@ impl GameSession {
         if draft_at_start {
             mk_data::scenarios::apply_draft_at_start_variant(&mut scenario_config);
         }
+        scenario_config.interactive_combat_enabled =
+            interactive_combat_enabled && player_count >= 2;
         apply_friendly_variants(&mut scenario_config, friendly_variants);
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
@@ -606,6 +623,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) pursuit_variant: bool,
     pub(crate) rampage_variant: RampageVariant,
     pub(crate) draft_at_start: bool,
+    pub(crate) interactive_combat_enabled: bool,
     pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: bool,
     pub(crate) starting_level: Option<u32>,
@@ -637,6 +655,7 @@ pub(crate) struct NewGameParams {
     pub(crate) pursuit_variant: Option<bool>,
     pub(crate) rampage_variant: Option<RampageVariant>,
     pub(crate) draft_at_start: Option<bool>,
+    pub(crate) interactive_combat_enabled: Option<bool>,
     pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: Option<bool>,
     pub(crate) city_level: Option<u32>,
@@ -677,6 +696,7 @@ pub(crate) fn create_session_from_new_game(
         pursuit_variant: params.pursuit_variant.unwrap_or(false),
         rampage_variant: params.rampage_variant.unwrap_or_default(),
         draft_at_start: params.draft_at_start.unwrap_or(false),
+        interactive_combat_enabled: params.interactive_combat_enabled.unwrap_or(false),
         volkare_camp_tile: params.volkare_camp_tile,
         control_over_offers: params.control_over_offers.unwrap_or(false),
         friendly_variants: params.friendly_variants.unwrap_or_default(),

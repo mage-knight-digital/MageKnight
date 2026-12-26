@@ -496,6 +496,23 @@ pub enum GameEvent {
         mana_color: ManaColor,
     },
 
+    /// Interactive Combat (`#488`): overseer secretly selected a spare mana die color (color redacted).
+    InteractiveCombatDieSelected {
+        overseer_id: PlayerId,
+        fighting_player_id: PlayerId,
+    },
+
+    /// Interactive Combat (`#488`): phase-start die reveal or elimination announcement.
+    InteractiveCombatDieRevealed {
+        fighting_player_id: PlayerId,
+        phase: CombatPhase,
+        /// `None` for "It is not white" (`RangedSiege`) or "It is not red" (`Block`);
+        /// `Some(color)` when the die color is revealed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        revealed_color: Option<ManaColor>,
+    },
+
     /// The game has ended.
     GameEnded {
         reason: String,

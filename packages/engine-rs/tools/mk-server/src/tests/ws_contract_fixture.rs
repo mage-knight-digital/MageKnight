@@ -102,6 +102,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::ResolveVolkareAttack { .. } => "ResolveVolkareAttack",
         LegalAction::ResolveGladeWound { .. } => "ResolveGladeWound",
         LegalAction::ResolvePityWound { .. } => "ResolvePityWound",
+        LegalAction::SelectInteractiveCombatColor { .. } => "SelectInteractiveCombatColor",
         LegalAction::RecruitUnit { .. } => "RecruitUnit",
         LegalAction::ActivateUnit { .. } => "ActivateUnit",
         LegalAction::AssignDamageToHero { .. } => "AssignDamageToHero",
@@ -338,6 +339,9 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::ResolvePityWound { remove_wound: true },
         LegalAction::ResolvePityWound { remove_wound: false },
+        LegalAction::SelectInteractiveCombatColor {
+            color: ManaColor::Red,
+        },
         LegalAction::RecruitUnit {
             unit_id: unit_id.clone(),
             offer_index: 0,
@@ -553,7 +557,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 112);
+    assert_eq!(unique_tags.len(), 113);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -623,6 +627,8 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::PvpAttackCancelled { .. } => "pvpAttackCancelled",
         GameEvent::PvpCombatEnded { .. } => "pvpCombatEnded",
         GameEvent::MagicalSealRemoved { .. } => "magicalSealRemoved",
+        GameEvent::InteractiveCombatDieSelected { .. } => "interactiveCombatDieSelected",
+        GameEvent::InteractiveCombatDieRevealed { .. } => "interactiveCombatDieRevealed",
         GameEvent::GameEnded { .. } => "gameEnded",
     }
 }
@@ -1030,14 +1036,28 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             winning_player_id: Some(player_id.clone()),
         },
         GameEvent::MagicalSealRemoved {
-            player_id,
+            player_id: player_id.clone(),
             row: 3,
             mana_color: ManaColor::Red,
+        },
+        GameEvent::InteractiveCombatDieSelected {
+            overseer_id: player_id.clone(),
+            fighting_player_id: player_id.clone(),
+        },
+        GameEvent::InteractiveCombatDieRevealed {
+            fighting_player_id: player_id.clone(),
+            phase: CombatPhase::RangedSiege,
+            revealed_color: Some(ManaColor::White),
+        },
+        GameEvent::InteractiveCombatDieRevealed {
+            fighting_player_id: player_id,
+            phase: CombatPhase::Block,
+            revealed_color: None,
         },
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 57);
+    assert_eq!(unique_tags.len(), 59);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();
@@ -1704,6 +1724,7 @@ async fn websocket_contract_fixture() {
         pursuit_variant: false,
         rampage_variant: RampageVariant::None,
         draft_at_start: false,
+        interactive_combat_enabled: false,
         volkare_camp_tile: None,
         city_level: None,
         starting_level: None,

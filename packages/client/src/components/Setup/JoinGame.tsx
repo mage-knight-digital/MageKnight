@@ -16,6 +16,7 @@ import {
   VARIANT_LABEL_MAGICAL_SEALS,
   formatEnvyAndPityLabel,
   formatMagicalSealsLabel,
+  VARIANT_INTERACTIVE_COMBAT_LABEL,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   formatFriendlyVariantLabels,
@@ -411,6 +412,11 @@ export function JoinGame({
           {lobby.pursuitVariant && (
             <span className="setup-spine__context-value">
               {VARIANT_PURSUIT_LABEL}
+            </span>
+          )}
+          {lobby.interactiveCombatEnabled && (
+            <span className="setup-spine__context-value">
+              {VARIANT_INTERACTIVE_COMBAT_LABEL}
             </span>
           )}
           {friendlyLabels.map((label) => (

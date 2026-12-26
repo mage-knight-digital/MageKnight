@@ -875,6 +875,43 @@ pub struct CombatState {
     /// cooperative participant. They still fight (and attack) but cannot be targeted.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub exhausted_leader_ids: BTreeSet<CombatInstanceId>,
+
+    /// Optional Interactive Combat variant state (single-enemy non-cooperative, non-PvP, non-Volkare fights).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interactive_combat: Option<InteractiveCombatState>,
+}
+
+/// Reveal progression for the Interactive Combat variant's hidden spare mana die.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum InteractiveCombatRevealStatus {
+    AwaitingSelection,
+    RuledOutWhite,
+    RuledOutRed,
+    Revealed,
+}
+
+/// State for the Interactive Combat variant (`#488`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct InteractiveCombatState {
+    pub overseer_id: PlayerId,
+    pub target_enemy_instance_id: CombatInstanceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_color: Option<ManaColor>,
+    pub reveal_status: InteractiveCombatRevealStatus,
+    #[serde(default)]
+    pub bonus_fame_settled: bool,
+}
+
+impl InteractiveCombatState {
+    /// Whether the chosen spare mana die grants `+1` Fame on defeating the target enemy.
+    pub fn grants_fame_bonus(&self) -> bool {
+        matches!(
+            self.selected_color,
+            Some(ManaColor::White | ManaColor::Red | ManaColor::Blue)
+        )
+    }
 }
 
 impl Default for CombatState {
@@ -922,6 +959,7 @@ impl Default for CombatState {
             defeat_order: Vec::new(),
             faction_leader_attacked_in_phase: BTreeSet::new(),
             exhausted_leader_ids: BTreeSet::new(),
+            interactive_combat: None,
         }
     }
 }
@@ -1888,6 +1926,9 @@ pub struct ScenarioConfig {
     pub elite_units_enabled: bool,
     pub guarantee_village_unit_in_offer: bool,
     pub pvp_enabled: bool,
+    /// Enable the Interactive Combat multiplayer variant (`#488`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interactive_combat_enabled: bool,
     pub spells_available: bool,
     pub advanced_actions_available: bool,
     pub enabled_expansions: Vec<crate::scoring::ExpansionId>,

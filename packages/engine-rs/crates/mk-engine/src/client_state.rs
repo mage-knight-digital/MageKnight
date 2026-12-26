@@ -76,7 +76,10 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         source: to_client_source(&state.source, &state.players),
         offers: to_client_offers(&state.offers),
         deck_counts: to_client_deck_counts(&state.decks),
-        combat: state.combat.as_ref().map(|c| to_client_combat(c, state, &current_player_id)),
+        combat: state
+            .combat
+            .as_ref()
+            .map(|c| to_client_combat(c, state, &current_player_id, for_player_id)),
         pvp_combat: state.pvp_combat.as_deref().map(to_client_pvp_combat),
 
         wound_pile_count: state.wound_pile_count,
@@ -897,6 +900,7 @@ fn to_client_combat(
     combat: &CombatState,
     state: &GameState,
     current_player_id: &PlayerId,
+    for_player_id: &PlayerId,
 ) -> ClientCombatState {
     let active_player = state
         .players
@@ -984,6 +988,16 @@ fn to_client_combat(
             .and_then(|idx| combat.cooperative_participants.get(idx))
             .cloned(),
         enemy_assignments: combat.enemy_assignments.clone(),
+        interactive_combat: combat.interactive_combat.as_ref().map(|ic| {
+            let can_see_color = ic.reveal_status == InteractiveCombatRevealStatus::Revealed
+                || *for_player_id == ic.overseer_id;
+            ClientInteractiveCombatState {
+                overseer_id: ic.overseer_id.clone(),
+                target_enemy_instance_id: ic.target_enemy_instance_id.clone(),
+                reveal_status: ic.reveal_status,
+                selected_color: can_see_color.then_some(ic.selected_color).flatten(),
+            }
+        }),
     }
 }
 
@@ -1125,7 +1139,18 @@ fn hydrate_combat_enemy(
         attack_element: def.map(|d| d.attack_element).unwrap_or(Element::Physical),
         armor,
         effective_armor,
-        fame: def.map(|d| d.fame).unwrap_or(0),
+        fame: {
+            let mut fame = def.map(|d| d.fame).unwrap_or(0);
+            if let Some(ic) = combat.interactive_combat.as_ref() {
+                if enemy.instance_id == ic.target_enemy_instance_id
+                    && ic.reveal_status == InteractiveCombatRevealStatus::Revealed
+                    && ic.grants_fame_bonus()
+                {
+                    fame += 1;
+                }
+            }
+            fame
+        },
         resistances: def
             .map(|d| d.resistances.to_vec())
             .unwrap_or_default(),

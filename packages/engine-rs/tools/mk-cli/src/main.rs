@@ -1360,6 +1360,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ResolveGhostlyAttack { decision } => {
             mk_engine::choice_description::ghostly_attack_label(*decision).into()
         }
+        LegalAction::SelectInteractiveCombatColor { color } => {
+            format!("Interactive Combat die: {color:?}")
+        }
     }
 }
 

@@ -59,8 +59,9 @@ from .vocabularies import (
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
 # - vocabulary v26 (#542): added Shades of Tezla The Hidden Valley FreeExplore mode, SkipFreeExplore action and source.
-# - vocabulary v27 (#493): added Drafting at the Start InitialAaDraft & DraftedAaDeckInsert actions, modes, and sources.
-CHECKPOINT_VOCABULARY_VERSION = 27
+# - vocabulary v27 (#488): added Interactive Combat variant SelectInteractiveCombatColor action, mode, and source.
+# - vocabulary v28 (#493): added Drafting at the Start InitialAaDraft & DraftedAaDeckInsert actions, modes, and sources.
+CHECKPOINT_VOCABULARY_VERSION = 28
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (

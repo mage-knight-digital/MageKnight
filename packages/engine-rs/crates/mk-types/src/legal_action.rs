@@ -531,6 +531,10 @@ pub enum LegalAction {
     ResolveDraftedAaInsert {
         selection_index: usize,
     },
+    /// Interactive Combat (`#488`): overseer secretly selects a spare mana die color.
+    SelectInteractiveCombatColor {
+        color: ManaColor,
+    },
     Undo,
 }
 

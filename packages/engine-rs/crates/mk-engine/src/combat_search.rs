@@ -2776,6 +2776,7 @@ fn build_combat_transposition_key(
             defeat_order: _,
             faction_leader_attacked_in_phase,
             exhausted_leader_ids,
+            interactive_combat,
         } = combat_state.as_ref();
 
         e.write_u8(match phase {
@@ -2917,6 +2918,18 @@ fn build_combat_transposition_key(
         // shield attribution share one single source of truth.
         let eligible_defeat_players = crate::combat::collect_city_shield_owners(combat_state);
         e.write_slice(&eligible_defeat_players, |e, pid| e.write_str(pid.as_str()));
+        e.write_option(interactive_combat, |e, ic| {
+            e.write_str(ic.overseer_id.as_str());
+            e.write_str(ic.target_enemy_instance_id.as_str());
+            e.write_option(&ic.selected_color, |e, color| e.write_mana_color(*color));
+            e.write_u8(match ic.reveal_status {
+                mk_types::state::InteractiveCombatRevealStatus::AwaitingSelection => 0,
+                mk_types::state::InteractiveCombatRevealStatus::RuledOutWhite => 1,
+                mk_types::state::InteractiveCombatRevealStatus::RuledOutRed => 2,
+                mk_types::state::InteractiveCombatRevealStatus::Revealed => 3,
+            });
+            e.write_bool(ic.bonus_fame_settled);
+        });
     });
 
     enc.write_slice(&source.dice, |e, die| e.write_source_die(die));
@@ -5653,7 +5666,7 @@ mod tests {
 
         let k1 = combat_transposition_key_with_root(&s1, &s1);
         assert!(
-            k1.encoded_len() <= 256,
+            k1.encoded_len() <= 264,
             "root-relative key should be compact, got {} bytes",
             k1.encoded_len()
         );

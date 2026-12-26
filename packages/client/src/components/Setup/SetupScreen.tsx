@@ -1042,6 +1042,7 @@ export function createGameConfigForSetup(
   customMap?: CustomMapConfig,
   friendlyVariants?: FriendlyGameVariants,
   megapolis?: MegapolisConfig,
+  interactiveCombatEnabled = false,
   draftAtStart = false
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
@@ -1180,6 +1181,7 @@ export function createGameConfigForSetup(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(playerCount >= 2 && interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
     ...(volkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED &&
     supportsVolkareCampVariant(launchConfig.scenarioId)
       ? { volkareCampTile }
@@ -1212,6 +1214,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly interactiveCombatEnabled?: boolean;
   readonly rampageVariant?: RampageVariant;
   readonly volkareCampTile?: VolkareCampVariantMode;
   readonly randomizeTeams?: boolean;
@@ -1312,6 +1315,7 @@ export function SetupScreen({
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
+  const [interactiveCombatEnabled, setInteractiveCombatEnabled] = useState(false);
   const [rampageVariant, setRampageVariant] = useState<RampageVariant>(RAMPAGE_VARIANT_NONE);
   const [volkareCampTile, setVolkareCampTile] = useState<VolkareCampVariantMode>(
     VOLKARE_CAMP_TILE_EXCLUDED
@@ -1600,6 +1604,10 @@ export function SetupScreen({
     setPursuitVariant((prev) => !prev);
   }, []);
 
+  const handleToggleInteractiveCombat = useCallback(() => {
+    setInteractiveCombatEnabled((prev) => !prev);
+  }, []);
+
   const handleToggleControlOverOffers = useCallback(() => {
     setControlOverOffers((prev) => !prev);
   }, []);
@@ -1762,6 +1770,7 @@ export function SetupScreen({
         ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(playerCount >= 2 && interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
         ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
           ? { volkareCampTile: effectiveVolkareCampTile }
           : {}),
@@ -1815,6 +1824,7 @@ export function SetupScreen({
     randomizeTeams,
     ambushVariant,
     pursuitVariant,
+    interactiveCombatEnabled,
     effectiveVolkareCampTile,
     selectedHeroes,
     teamsBalanced,
@@ -1886,6 +1896,7 @@ export function SetupScreen({
       effectiveCustomMapOverride,
       effectiveFriendlyVariants,
       effectiveMegapolis,
+      playerCount >= 2 && interactiveCombatEnabled,
       effectiveDraftAtStart
     );
     if (config) onComplete(config);
@@ -1914,6 +1925,7 @@ export function SetupScreen({
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    interactiveCombatEnabled,
     selectedHeroes,
     selectedTeams,
     volkareCombatLevel,
@@ -1976,6 +1988,10 @@ export function SetupScreen({
           onToggleAmbushVariant={handleToggleAmbushVariant}
           pursuitVariant={pursuitVariant}
           onTogglePursuitVariant={handleTogglePursuitVariant}
+          interactiveCombatEnabled={playerCount >= 2 ? interactiveCombatEnabled : undefined}
+          onToggleInteractiveCombat={
+            playerCount >= 2 ? handleToggleInteractiveCombat : undefined
+          }
           volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
           onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
           rampageVariant={supportsRampageVariant ? rampageVariant : undefined}
@@ -2080,6 +2096,7 @@ export function SetupScreen({
           randomTileOrientation={randomTileOrientation}
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
+          interactiveCombatEnabled={playerCount >= 2 && interactiveCombatEnabled}
           rampageVariant={effectiveRampageVariant}
           draftAtStart={effectiveDraftAtStart}
           controlOverOffers={effectiveControlOverOffers}
