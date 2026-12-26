@@ -85,7 +85,6 @@ export { formatEntityName, splitPascalCase } from "./events/entityName.js";
 
 // Focused UI-facing types
 export type {
-  ManaSourceInfo,
   MoveTarget,
   ReachableHex,
   PlayableCard,
