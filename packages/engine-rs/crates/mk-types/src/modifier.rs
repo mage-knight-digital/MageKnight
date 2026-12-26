@@ -31,6 +31,10 @@ fn default_physical() -> Element {
     Element::Physical
 }
 
+fn default_ice() -> Element {
+    Element::Ice
+}
+
 /// What a modifier applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -232,7 +236,10 @@ pub enum ModifierEffect {
         resistances: Vec<ResistanceElement>,
     },
     DoublePhysicalAttacks,
-    ColdToughnessBlock,
+    ColdToughnessBlock {
+        #[serde(default = "default_ice")]
+        element: Element,
+    },
     RecruitDiscount {
         discount: u32,
         reputation_change: i32,
@@ -623,6 +630,10 @@ impl ModifierEffect {
             ModifierEffect::VampiricChalicePending => {
                 Some("After combat, discard up to 4 wounds from hand".to_string())
             }
+            ModifierEffect::ColdToughnessBlock { element } => Some(format!(
+                "+1 {} Block per enemy ability, resistance, or attack color",
+                element.label()
+            )),
             _ => None,
         }
     }
@@ -852,5 +863,29 @@ mod tests {
         }
         .describe()
         .is_none());
+        assert_eq!(
+            ModifierEffect::ColdToughnessBlock {
+                element: Element::Ice,
+            }
+            .describe()
+            .as_deref(),
+            Some("+1 Ice Block per enemy ability, resistance, or attack color")
+        );
+        assert_eq!(
+            ModifierEffect::ColdToughnessBlock {
+                element: Element::ColdFire,
+            }
+            .describe()
+            .as_deref(),
+            Some("+1 ColdFire Block per enemy ability, resistance, or attack color")
+        );
+        let legacy: ModifierEffect =
+            serde_json::from_str(r#"{"type":"cold_toughness_block"}"#).unwrap();
+        assert_eq!(
+            legacy,
+            ModifierEffect::ColdToughnessBlock {
+                element: Element::Ice,
+            }
+        );
     }
 }

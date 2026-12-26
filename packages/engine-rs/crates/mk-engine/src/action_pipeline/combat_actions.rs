@@ -39,6 +39,15 @@ fn combat_mut<'a>(
         .ok_or_else(|| ApplyError::InternalError(format!("{context}: not in combat")))
 }
 
+fn clear_cold_toughness_block_modifiers(state: &mut GameState, player_id: &PlayerId) {
+    state.active_modifiers.retain(|m| {
+        !(matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::ColdToughnessBlock { .. }
+        ) && crate::modifiers::modifier_applies_to_player(m, player_id))
+    });
+}
+
 pub(super) fn apply_declare_block(
     state: &mut GameState,
     player_idx: usize,
@@ -83,8 +92,14 @@ pub(super) fn apply_declare_block(
         &state.active_modifiers,
         &player_id,
     );
-    let block_result = combat_resolution::evaluate_block(
+    let effective_block = combat_resolution::effective_block_elements_for_enemy(
         &state.players[player_idx].combat_accumulator.block_elements,
+        def,
+        &state.active_modifiers,
+        &player_id,
+    );
+    let block_result = combat_resolution::evaluate_block(
+        &effective_block,
         attack.damage,
         attack.element,
         attack.is_swift,
@@ -120,6 +135,7 @@ pub(super) fn apply_declare_block(
     player.combat_accumulator.block_elements = ElementalValues::default();
     player.combat_accumulator.assigned_block = 0;
     player.combat_accumulator.assigned_block_elements = ElementalValues::default();
+    clear_cold_toughness_block_modifiers(state, &player_id);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1061,6 +1077,7 @@ pub(super) fn apply_end_combat_phase(
             accumulator.swift_block_elements = ElementalValues::default();
             accumulator.assigned_block = 0;
             accumulator.assigned_block_elements = ElementalValues::default();
+            clear_cold_toughness_block_modifiers(state, &player_id);
 
             // Set all_damage_blocked_this_phase for conditional effects (e.g. BlockedSuccessfully)
             let all_blocked = {

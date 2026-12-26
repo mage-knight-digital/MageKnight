@@ -1171,7 +1171,7 @@ fn extract_headline_values(effect: &CardEffect) -> HeadlineValues {
             h.combat_type = Some(*combat_type);
             h.element = Some(*element);
         }
-        CardEffect::GainBlock { amount, element } | CardEffect::GainBlockElement { amount, element } => {
+        CardEffect::GainBlock { amount, element } => {
             h.block_val = *amount;
             h.element = Some(*element);
         }

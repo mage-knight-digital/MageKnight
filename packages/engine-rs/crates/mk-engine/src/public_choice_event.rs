@@ -56,7 +56,6 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::Cure { .. }
         | CardEffect::CardBoost { .. }
         | CardEffect::HandLimitBonus { .. }
-        | CardEffect::GainBlockElement { .. }
         | CardEffect::ConvertManaToCrystal
         | CardEffect::Training { .. }
         | CardEffect::Decompose { .. }
@@ -140,6 +139,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
             | ModifierEffect::DefeatIfBlocked
             | ModifierEffect::AddSiegeToAttacks
             | ModifierEffect::TransformAttacksColdFire
+            | ModifierEffect::ColdToughnessBlock { .. }
             | ModifierEffect::RecruitDiscount { .. }
             | ModifierEffect::UnitCombatBonus { .. }
             | ModifierEffect::UnitArmorBonus { .. }
