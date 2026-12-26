@@ -1980,6 +1980,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 use_bonds_of_loyalty: true,
             }]
         );
+        let before_undo_depth = undo.depth();
         let err = apply_legal_action(
             &mut state,
             &mut undo,
@@ -1994,6 +1995,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
         );
         assert!(err.is_err(), "Unaffordable normal recruit must be rejected");
         assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
     }
 
     // B. Normal slots full (Level 1 = 1 normal slot, 1 normal unit owned), Bonds empty:
@@ -2072,6 +2074,23 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
             ],
             "Both normal and Bonds slots must be offered even when normal_cost == bonds_cost == 0"
         );
+        let normal_action = recruit_actions[0].clone();
+        let bonds_action = recruit_actions[1].clone();
+
+        let mut normal_state = state.clone();
+        let mut normal_undo = UndoStack::new();
+        apply_legal_action(&mut normal_state, &mut normal_undo, 0, &normal_action, legal.epoch)
+            .unwrap();
+        assert_eq!(normal_state.players[0].bonds_of_loyalty_unit_instance_id, None);
+
+        let mut bonds_state = state;
+        let mut bonds_undo = UndoStack::new();
+        apply_legal_action(&mut bonds_state, &mut bonds_undo, 0, &bonds_action, legal.epoch)
+            .unwrap();
+        assert_eq!(
+            bonds_state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+            Some(&bonds_state.players[0].units[0].instance_id)
+        );
     }
 
     // D. Forged use_bonds_of_loyalty: true without skill, when already occupied, or with mismatched cost.
@@ -2081,6 +2100,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
 
         // Mismatched costs (normal with discounted cost / Bonds with undiscounted cost)
         let epoch = state.action_epoch;
+        let before_undo_depth = undo.depth();
         assert!(apply_legal_action(
             &mut state,
             &mut undo,
@@ -2094,6 +2114,9 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
             epoch,
         )
         .is_err());
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
+
         assert!(apply_legal_action(
             &mut state,
             &mut undo,
@@ -2107,6 +2130,8 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
             epoch,
         )
         .is_err());
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
 
         // Without skill
         state.players[0].skills.clear();
@@ -2123,6 +2148,8 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
             epoch,
         )
         .is_err());
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
 
         // Already occupied Bonds slot
         const INSTANCE_BOUND: &str = "unit_bound";
@@ -2148,6 +2175,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
         )
         .is_err());
         assert_eq!(state.players[0].units.len(), 1);
+        assert_eq!(undo.depth(), before_undo_depth);
     }
 }
 

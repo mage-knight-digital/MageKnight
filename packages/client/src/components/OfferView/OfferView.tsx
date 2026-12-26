@@ -162,7 +162,7 @@ function OfferTable({
   // Back to the table once a normal offer card is bought; during reward mode the
   // server state update closes the overlay (or advances to the next reward).
   const takeCard = (card: OfferCardData) => {
-    if (card.recruitSlotOptions && card.recruitSlotOptions.length > 1) {
+    if (!isRewardMode && card.recruitSlotOptions && card.recruitSlotOptions.length > 1) {
       setRecruitSlotSelection({
         unitId: card.id,
         options: card.recruitSlotOptions,
