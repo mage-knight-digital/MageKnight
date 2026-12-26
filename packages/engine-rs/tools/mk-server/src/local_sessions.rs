@@ -25,7 +25,7 @@ use crate::lobby::{
     apply_balanced_development, apply_city_level_override, apply_higher_level_variant_option,
     build_multiplayer_initial_events,
     constant_time_eq, generate_opaque_token, make_player_state_update, resolve_seed,
-    validate_multiplayer_scenario, LobbyError,
+    validate_multiplayer_scenario, LobbyError, GHOSTLY_ATTACKS_COMPETITIVE_ONLY_ERROR,
 };
 use crate::protocol::{
     LaunchMode, NewGamePlayer, ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL,
@@ -104,7 +104,7 @@ impl GameSession {
         } = options;
         if ghostly_attacks {
             return Err(LobbyError::InvalidPayload(
-                "Ghostly Attacks is only available in 2+ player competitive games.".to_string(),
+                GHOSTLY_ATTACKS_COMPETITIVE_ONLY_ERROR.to_string(),
             ));
         }
         if starting_level.is_some() || higher_level_influence_per_level.is_some() {
@@ -201,7 +201,7 @@ impl GameSession {
         } = options;
         if ghostly_attacks {
             return Err(LobbyError::InvalidPayload(
-                "Ghostly Attacks is only available in 2+ player competitive games.".to_string(),
+                GHOSTLY_ATTACKS_COMPETITIVE_ONLY_ERROR.to_string(),
             ));
         }
         day_night_sequence
@@ -329,7 +329,7 @@ impl GameSession {
             .map_err(|e| LobbyError::InvalidPayload(e.message()))?;
         if ghostly_attacks && mk_data::scenarios::is_cooperative_scenario(&scenario_config) {
             return Err(LobbyError::InvalidPayload(
-                "Ghostly Attacks is only available in 2+ player competitive games.".to_string(),
+                GHOSTLY_ATTACKS_COMPETITIVE_ONLY_ERROR.to_string(),
             ));
         }
 

@@ -839,7 +839,7 @@ pub(crate) fn settle_defeated_enemies(
         player.fame += total_fame_gained;
         combat.fame_gained += total_fame_gained;
     }
-    if non_summoned_count > 0 {
+    if !is_ghostly_attack && non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;
     }
     if !keepable_tokens.is_empty() {

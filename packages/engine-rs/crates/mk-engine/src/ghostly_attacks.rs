@@ -312,6 +312,8 @@ pub(crate) fn apply_resolve_ghostly_attack(
             // Delay turn-start tactic pending restoration, Plunder, and Sparing Power until
             // Ghostly Combat ends so they do not block the combat prompt.
             crate::end_turn::start_player_turn(state, player_idx);
+        } else {
+            crate::end_turn::apply_turn_start_site_mana(state, player_idx);
         }
     } else {
         state.players[player_idx]
@@ -339,25 +341,42 @@ mod tests {
     use crate::undo::UndoStack;
     use mk_data::cards::{
         CARD_BANNER_OF_GLORY, CARD_MANA_DRAW, CARD_MARCH, CARD_SPACE_BENDING, CARD_SWIFTNESS,
-        CARD_WOUND,
+        CARD_SWORD_OF_JUSTICE, CARD_WOUND,
     };
     use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_THUGS_GRAY};
     use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::faction_tokens::VAMPIRIC_CHALICE;
     use mk_data::scenarios::{
         first_reconnaissance_2p, first_reconnaissance_3p, full_cooperation_2p,
         SCENARIO_FIRST_RECONNAISSANCE_2P, SCENARIO_FIRST_RECONNAISSANCE_3P,
         SCENARIO_FULL_COOPERATION_2P,
     };
     use mk_data::skills::{SKILL_ARYTHEA_BURNING_POWER, SKILL_BRAEVALAR_THUNDERSTORM};
-    use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
+    use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_THE_RIGHT_MOMENT};
     use mk_data::units::UNIT_UTEM_CROSSBOWMEN;
-    use mk_types::enums::{BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase, UnitState};
-    use mk_types::ids::{CardId, SkillId, TacticId, UnitId, UnitInstanceId};
+    use mk_types::enums::{
+        BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase, SiteType, TimeOfDay, UnitState,
+    };
+    use mk_types::ids::{
+        CardId, FactionTokenId, ModifierId, SkillId, TacticId, UnitId, UnitInstanceId,
+    };
     use mk_types::legal_action::LegalAction;
     use mk_types::modifier::{
         ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        RuleOverride,
     };
-    use mk_types::state::{BannerAttachment, CombatEnemyOrigin, PlayerUnit};
+    use mk_types::state::{
+        BannerAttachment, CombatEnemyOrigin, OwnedFactionToken, PlayerUnit, Site,
+    };
+
+    const TEST_ENEMY_0: &str = "enemy_0";
+    const TEST_ENEMY_2: &str = "enemy_2";
+    const TEST_UNIT_CROSSBOWMEN: &str = "unit_crossbowmen_0";
+    const TEST_MOD_BOW: &str = "bow_test";
+    const TEST_MOD_DUEL: &str = "duel_test";
+    const TEST_MOD_SOUL: &str = "soul_harvester_test";
+    const TEST_MOD_CHALICE: &str = "vampiric_chalice_test";
+    const TEST_MOD_TIME_BENDING: &str = "time_bending_test";
 
     fn setup_ghostly_2p(seed: u32) -> (GameState, UndoStack) {
         let mut cfg = first_reconnaissance_2p();
@@ -541,8 +560,8 @@ mod tests {
         state.round_phase = RoundPhase::PlayerTurns;
         state.current_player_index = 0;
 
-        // Equip unit with Banner of Glory, BowPhaseFameTracking, and DuelingTarget.
-        let unit_id = UnitInstanceId::from("unit_crossbowmen_0");
+        // Equip unit with Banner of Glory and BowPhaseFameTracking.
+        let unit_id = UnitInstanceId::from(TEST_UNIT_CROSSBOWMEN);
         state.players[0].units.push(PlayerUnit {
             instance_id: unit_id.clone(),
             unit_id: UnitId::from(UNIT_UTEM_CROSSBOWMEN),
@@ -582,10 +601,10 @@ mod tests {
         let combat_view = to_client_state(&state, &state.players[0].id);
         assert!(combat_view.combat.unwrap().is_ghostly_attack);
 
-        // Attach BowPhaseFameTracking and DuelingTarget modifiers on enemy_2 (Prowlers).
+        // Attach BowPhaseFameTracking modifier.
         let p0_id = state.players[0].id.clone();
         state.active_modifiers.push(ActiveModifier {
-            id: mk_types::ids::ModifierId::from("bow_test"),
+            id: ModifierId::from(TEST_MOD_BOW),
             source: ModifierSource::Card {
                 card_id: CardId::from(CARD_SWIFTNESS),
                 player_id: p0_id.clone(),
@@ -593,22 +612,6 @@ mod tests {
             duration: ModifierDuration::Combat,
             scope: ModifierScope::SelfScope,
             effect: ModifierEffect::BowPhaseFameTracking { fame_per_enemy: 2 },
-            created_at_round: state.round,
-            created_by_player_id: p0_id.clone(),
-        });
-        state.active_modifiers.push(ActiveModifier {
-            id: mk_types::ids::ModifierId::from("duel_test"),
-            source: ModifierSource::Skill {
-                skill_id: SkillId::from(SKILL_ARYTHEA_BURNING_POWER),
-                player_id: p0_id.clone(),
-            },
-            duration: ModifierDuration::Combat,
-            scope: ModifierScope::SelfScope,
-            effect: ModifierEffect::DuelingTarget {
-                enemy_instance_id: "enemy_2".to_string(),
-                attack_applied: false,
-                unit_involved: false,
-            },
             created_at_round: state.round,
             created_by_player_id: p0_id,
         });
@@ -641,7 +644,7 @@ mod tests {
             .enemies
             .iter()
             .filter(|e| !e.is_defeated)
-            .position(|e| e.instance_id.as_str() == "enemy_2")
+            .position(|e| e.instance_id.as_str() == TEST_ENEMY_2)
             .unwrap();
         apply_ok(
             &mut state,
@@ -957,6 +960,360 @@ mod tests {
         assert_eq!(
             state.ghostly_attacks.as_ref().unwrap().queued_attacks[&0].len(),
             1
+        );
+    }
+
+    #[test]
+    fn ghostly_dueling_soul_harvester_chalice_and_sword_of_justice_grant_no_rewards() {
+        let (mut state, mut undo) = setup_ghostly_2p(61);
+        let tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 601));
+        state
+            .ghostly_attacks
+            .as_mut()
+            .unwrap()
+            .queued_attacks
+            .insert(0, vec![tok]);
+        state.players[0].hand = vec![
+            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_SWORD_OF_JUSTICE),
+        ];
+        state.players[0].deck.clear();
+        state.players[0].faction_tokens.push(OwnedFactionToken {
+            token_id: FactionTokenId::from(VAMPIRIC_CHALICE),
+            acquired_this_turn: false,
+        });
+        for (i, die) in state.source.dice.iter_mut().enumerate() {
+            die.color = if i == 0 { ManaColor::White } else { ManaColor::Blue };
+            die.is_depleted = i != 0;
+        }
+        let fame_before = state.players[0].fame;
+        let crystals_before = state.players[0].crystals;
+
+        assert!(maybe_trigger_for_turn_slot(&mut state, 0, true));
+        apply_ok(
+            &mut state,
+            &mut undo,
+            0,
+            LegalAction::ResolveGhostlyAttack {
+                decision: GhostlyAttackDecision::FullTurn,
+            },
+        );
+
+        let p0_id = state.players[0].id.clone();
+        // No unit activated: DuelingTarget stays unit_involved == false all the way to combat end.
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(TEST_MOD_DUEL),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from(SKILL_ARYTHEA_BURNING_POWER),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::DuelingTarget {
+                enemy_instance_id: TEST_ENEMY_0.to_string(),
+                attack_applied: false,
+                unit_involved: false,
+            },
+            created_at_round: state.round,
+            created_by_player_id: p0_id.clone(),
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(TEST_MOD_SOUL),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_SWIFTNESS),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::SoulHarvesterCrystalTracking {
+                limit: 2,
+                track_by_attack: false,
+            },
+            created_at_round: state.round,
+            created_by_player_id: p0_id.clone(),
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(TEST_MOD_CHALICE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_SWIFTNESS),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::VampiricChalicePending,
+            created_at_round: state.round,
+            created_by_player_id: p0_id,
+        });
+
+        // Defeat Prowlers in RangedSiege with powered Swiftness and NO units.
+        apply_ok(
+            &mut state,
+            &mut undo,
+            0,
+            LegalAction::PlayCardPowered {
+                card_id: CardId::from(CARD_SWIFTNESS),
+                hand_index: 0,
+                mana_color: Some(BasicManaColor::White),
+            },
+        );
+        apply_ok(&mut state, &mut undo, 0, LegalAction::SubsetSelect { index: 0 });
+        apply_ok(&mut state, &mut undo, 0, LegalAction::ResolveAttack);
+
+        // Verify DuelingTarget.unit_involved is still false right before ending combat.
+        let duel_mod = state
+            .active_modifiers
+            .iter()
+            .find(|m| m.id.as_str() == TEST_MOD_DUEL)
+            .expect("DuelingTarget still active");
+        assert!(matches!(
+            duel_mod.effect,
+            ModifierEffect::DuelingTarget {
+                unit_involved: false,
+                ..
+            }
+        ));
+        assert_eq!(state.players[0].crystals, crystals_before, "Soul Harvester must grant 0 crystals");
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
+
+        // End combat directly (all enemies defeated in RangedSiege).
+        apply_ok(&mut state, &mut undo, 0, LegalAction::EndCombatPhase);
+        assert!(state.combat.is_none());
+        assert_eq!(state.players[0].fame, fame_before, "Dueling must grant 0 Fame in GhostlyAttack");
+        assert_eq!(state.players[0].crystals, crystals_before, "Soul Harvester must grant 0 crystals");
+        assert_eq!(
+            state.completed_combat.as_ref().unwrap().enemies_defeated,
+            0,
+            "completed_combat.enemies_defeated must be 0 for GhostlyAttack"
+        );
+        assert!(
+            state.players[0].hand.contains(&CardId::from(CARD_WOUND)),
+            "in-combat Vampiric Chalice must discard 0 wounds"
+        );
+
+        // Post-combat Vampiric Chalice faction token must not be offered when enemies_defeated == 0.
+        let post_combat_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !post_combat_legal.actions.contains(&LegalAction::UseFactionToken {
+                token_id: FactionTokenId::from(VAMPIRIC_CHALICE),
+            }),
+            "post-combat Vampiric Chalice must not be legal after GhostlyAttack"
+        );
+        assert!(
+            state.players[0].hand.contains(&CardId::from(CARD_WOUND)),
+            "post-combat Vampiric Chalice must discard 0 wounds"
+        );
+
+        // Sword of Justice (FamePerEnemyDefeated) evaluated after GhostlyAttack must grant 0 Fame.
+        crate::effect_queue::continuation::run_effect(
+            &mut state,
+            0,
+            crate::effect_queue::QueuedEffect {
+                effect: mk_types::effect::CardEffect::FamePerEnemyDefeated {
+                    amount: 1,
+                    exclude_summoned: true,
+                },
+                source_card_id: Some(CardId::from(CARD_SWORD_OF_JUSTICE)),
+            },
+            Vec::new(),
+            crate::effect_queue::continuation::PendingChoiceAttribution::none(),
+            Some(&mut undo),
+        );
+        assert_eq!(
+            state.players[0].fame, fame_before,
+            "Sword of Justice must grant 0 retroactive Fame for GhostlyAttack defeats"
+        );
+    }
+
+    fn place_on_magical_glade(state: &mut GameState, player_idx: usize) {
+        state.time_of_day = TimeOfDay::Day;
+        let pos = state.players[player_idx].position.unwrap();
+        let hex = state.map.hexes.get_mut(&pos.key()).unwrap();
+        hex.site = Some(Site {
+            site_type: SiteType::MagicalGlade,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+
+    fn finish_limited_ghostly_combat_by_ending_phases(
+        state: &mut GameState,
+        undo: &mut UndoStack,
+        player_idx: usize,
+    ) {
+        apply_ok(
+            state,
+            undo,
+            player_idx,
+            LegalAction::ResolveGhostlyAttack {
+                decision: GhostlyAttackDecision::LimitedCombat,
+            },
+        );
+        apply_ok(state, undo, player_idx, LegalAction::EndCombatPhase);
+        apply_ok(state, undo, player_idx, LegalAction::EndCombatPhase);
+        apply_ok(state, undo, player_idx, LegalAction::EndCombatPhase);
+        assert!(state.combat.is_none());
+        assert!(state.pending_ghostly_attack.is_none());
+    }
+
+    #[test]
+    fn ghostly_round_start_and_extra_turn_limited_combat_preserve_glade_mana() {
+        // 1. Round start via SelectTactic (tactics.rs) — LimitedCombat preserves glade mana.
+        let (mut rs_state, mut rs_undo) = setup_ghostly_2p(71);
+        place_on_magical_glade(&mut rs_state, 0);
+        rs_state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+        rs_state.players[0].pure_mana.clear();
+        rs_state.players[1].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+        rs_state.players[0].selected_tactic = None;
+        rs_state.available_tactics = vec![TacticId::from(TACTIC_EARLY_BIRD)];
+        rs_state.turn_order = vec![rs_state.players[0].id.clone(), rs_state.players[1].id.clone()];
+        rs_state.round_phase = RoundPhase::TacticsSelection;
+        rs_state.current_player_index = 0;
+        rs_state.current_tactic_selector = Some(rs_state.players[0].id.clone());
+        rs_state.tactics_selection_order = vec![rs_state.players[0].id.clone()];
+        rs_state
+            .ghostly_attacks
+            .as_mut()
+            .unwrap()
+            .queued_attacks
+            .insert(0, vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 701))]);
+
+        apply_ok(
+            &mut rs_state,
+            &mut rs_undo,
+            0,
+            LegalAction::SelectTactic {
+                tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
+            },
+        );
+        assert!(rs_state.pending_ghostly_attack.is_some());
+        assert!(
+            rs_state.players[0].pure_mana.is_empty(),
+            "Magical Glade mana must be deferred while GhostlyAttack awaits response"
+        );
+        finish_limited_ghostly_combat_by_ending_phases(&mut rs_state, &mut rs_undo, 0);
+        assert!(
+            rs_state.players[0]
+                .pure_mana
+                .iter()
+                .any(|m| m.color == ManaColor::Gold),
+            "round-start LimitedCombat must restore Magical Glade Gold mana for the regular turn"
+        );
+
+        // 2. Round start via SelectTactic — FullTurn grants glade mana at combat entry.
+        let (mut ft_state, mut ft_undo) = setup_ghostly_2p(72);
+        place_on_magical_glade(&mut ft_state, 0);
+        ft_state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+        ft_state.players[0].pure_mana.clear();
+        ft_state.players[1].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+        ft_state.players[0].selected_tactic = None;
+        ft_state.available_tactics = vec![TacticId::from(TACTIC_EARLY_BIRD)];
+        ft_state.turn_order = vec![ft_state.players[0].id.clone(), ft_state.players[1].id.clone()];
+        ft_state.round_phase = RoundPhase::TacticsSelection;
+        ft_state.current_player_index = 0;
+        ft_state.current_tactic_selector = Some(ft_state.players[0].id.clone());
+        ft_state.tactics_selection_order = vec![ft_state.players[0].id.clone()];
+        ft_state
+            .ghostly_attacks
+            .as_mut()
+            .unwrap()
+            .queued_attacks
+            .insert(0, vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 702))]);
+
+        apply_ok(
+            &mut ft_state,
+            &mut ft_undo,
+            0,
+            LegalAction::SelectTactic {
+                tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
+            },
+        );
+        assert!(ft_state.players[0].pure_mana.is_empty());
+        apply_ok(
+            &mut ft_state,
+            &mut ft_undo,
+            0,
+            LegalAction::ResolveGhostlyAttack {
+                decision: GhostlyAttackDecision::FullTurn,
+            },
+        );
+        assert!(
+            ft_state.players[0]
+                .pure_mana
+                .iter()
+                .any(|m| m.color == ManaColor::Gold),
+            "round-start FullTurn must receive Magical Glade Gold mana immediately on entry"
+        );
+
+        // 3. The Right Moment extra turn (end_turn.rs extra_turn_pending).
+        let (mut rm_state, mut rm_undo) = setup_ghostly_2p(73);
+        place_on_magical_glade(&mut rm_state, 0);
+        rm_state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_MARCH)];
+        rm_state.players[0].pure_mana.clear();
+        rm_state.players[0].tactic_state.extra_turn_pending = true;
+        rm_state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        rm_state
+            .ghostly_attacks
+            .as_mut()
+            .unwrap()
+            .queued_attacks
+            .insert(0, vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 703))]);
+
+        apply_ok(&mut rm_state, &mut rm_undo, 0, LegalAction::EndTurn);
+        assert!(rm_state.pending_ghostly_attack.is_some());
+        assert!(rm_state.players[0].pure_mana.is_empty());
+        finish_limited_ghostly_combat_by_ending_phases(&mut rm_state, &mut rm_undo, 0);
+        assert!(
+            rm_state.players[0]
+                .pure_mana
+                .iter()
+                .any(|m| m.color == ManaColor::Gold),
+            "The Right Moment LimitedCombat must preserve Magical Glade Gold mana for the extra turn"
+        );
+
+        // 4. Time Bending extra turn (end_turn.rs is_time_bending).
+        let (mut tb_state, mut tb_undo) = setup_ghostly_2p(74);
+        place_on_magical_glade(&mut tb_state, 0);
+        tb_state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_MARCH)];
+        tb_state.players[0].pure_mana.clear();
+        tb_state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let p0_id = tb_state.players[0].id.clone();
+        tb_state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(TEST_MOD_TIME_BENDING),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_SPACE_BENDING),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+            created_at_round: tb_state.round,
+            created_by_player_id: p0_id,
+        });
+        tb_state
+            .ghostly_attacks
+            .as_mut()
+            .unwrap()
+            .queued_attacks
+            .insert(0, vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 704))]);
+
+        apply_ok(&mut tb_state, &mut tb_undo, 0, LegalAction::EndTurn);
+        assert!(tb_state.pending_ghostly_attack.is_some());
+        assert!(tb_state.players[0].pure_mana.is_empty());
+        finish_limited_ghostly_combat_by_ending_phases(&mut tb_state, &mut tb_undo, 0);
+        assert!(
+            tb_state.players[0]
+                .pure_mana
+                .iter()
+                .any(|m| m.color == ManaColor::Gold),
+            "Time Bending LimitedCombat must preserve Magical Glade Gold mana for the extra turn"
         );
     }
 }

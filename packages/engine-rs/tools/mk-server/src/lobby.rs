@@ -44,6 +44,8 @@ pub const DEFAULT_ABANDONED_LOBBY_TTL: Duration = Duration::from_secs(15 * 60);
 pub const DEFAULT_DISCONNECTED_GAME_TTL: Duration = Duration::from_secs(30 * 60);
 pub const DEFAULT_ENDED_GAME_TTL: Duration = Duration::from_secs(5 * 60);
 pub const ROOM_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
+pub(crate) const GHOSTLY_ATTACKS_COMPETITIVE_ONLY_ERROR: &str =
+    "Ghostly Attacks is only available in 2+ player competitive games.";
 
 static GENERATED_SEED_COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -879,7 +881,7 @@ impl RoomRegistry {
             && (player_count < 2 || mk_data::scenarios::is_cooperative_scenario(&scenario_config))
         {
             return Err(LobbyError::InvalidPayload(
-                "Ghostly Attacks is only available in 2+ player competitive games.".to_string(),
+                GHOSTLY_ATTACKS_COMPETITIVE_ONLY_ERROR.to_string(),
             ));
         }
         apply_balanced_development(&mut scenario_config, balanced_development)?;

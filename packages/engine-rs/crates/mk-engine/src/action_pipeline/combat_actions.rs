@@ -428,8 +428,10 @@ pub(super) fn apply_resolve_attack(
         total_fame_gained = settlement.total_fame_gained;
         total_fame_gained += mark_faction_leader_levels(state, player_idx, &leader_outcomes)?;
 
-        // Hook: SoulHarvesterCrystalTracking — award crystals per defeated enemy
-        resolve_soul_harvester_crystals(state, player_idx, &settlement.defeated_summoned_flags);
+        // Hook: SoulHarvesterCrystalTracking — award crystals per defeated enemy (skip Ghostly Attacks)
+        if combat_ref(state, "ResolveAttack")?.combat_context != CombatContext::GhostlyAttack {
+            resolve_soul_harvester_crystals(state, player_idx, &settlement.defeated_summoned_flags);
+        }
     }
 
     let player_id = state.players[player_idx].id.clone();

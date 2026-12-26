@@ -97,11 +97,15 @@ fn completed_combat(
         } else {
             combat.enemies.iter().all(|e| e.is_defeated)
         },
-        enemies_defeated: combat
-            .enemies
-            .iter()
-            .filter(|e| e.is_defeated && !e.is_volkare())
-            .count() as u32,
+        enemies_defeated: if combat.combat_context == CombatContext::GhostlyAttack {
+            0
+        } else {
+            combat
+                .enemies
+                .iter()
+                .filter(|e| e.is_defeated && !e.is_volkare())
+                .count() as u32
+        },
         fame_gained,
         wounds_taken: wounds.hand + wounds.discard,
         knocked_out: player.flags.contains(PlayerFlags::KNOCKED_OUT),
@@ -937,25 +941,27 @@ pub(super) fn end_combat(
     });
 
     // Vampiric Chalice: discard up to min(enemies_defeated, 4) wounds strictly from hand.
-    if let Some(cc) = state.completed_combat.as_ref() {
-        let enemies_defeated = cc.enemies_defeated;
-        let chalice_player_ids: Vec<PlayerId> = state
-            .active_modifiers
-            .iter()
-            .filter(|m| {
-                matches!(
-                    m.effect,
-                    mk_types::modifier::ModifierEffect::VampiricChalicePending
-                )
-            })
-            .map(|m| m.created_by_player_id.clone())
-            .collect();
-        for chalice_pid in chalice_player_ids {
-            if let Some(p_idx) = state.players.iter().position(|p| p.id == chalice_pid) {
-                crate::faction_tokens::discard_wounds_from_hand_for_chalice(
-                    &mut state.players[p_idx],
-                    enemies_defeated,
-                );
+    if combat_context != Some(CombatContext::GhostlyAttack) {
+        if let Some(cc) = state.completed_combat.as_ref() {
+            let enemies_defeated = cc.enemies_defeated;
+            let chalice_player_ids: Vec<PlayerId> = state
+                .active_modifiers
+                .iter()
+                .filter(|m| {
+                    matches!(
+                        m.effect,
+                        mk_types::modifier::ModifierEffect::VampiricChalicePending
+                    )
+                })
+                .map(|m| m.created_by_player_id.clone())
+                .collect();
+            for chalice_pid in chalice_player_ids {
+                if let Some(p_idx) = state.players.iter().position(|p| p.id == chalice_pid) {
+                    crate::faction_tokens::discard_wounds_from_hand_for_chalice(
+                        &mut state.players[p_idx],
+                        enemies_defeated,
+                    );
+                }
             }
         }
     }
