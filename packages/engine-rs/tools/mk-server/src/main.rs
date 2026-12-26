@@ -130,6 +130,7 @@ async fn create_game_handler(
             rampage_variant: req.rampage_variant.unwrap_or_default(),
             interactive_combat_enabled: req.interactive_combat_enabled.unwrap_or(false),
             volkare_camp_tile: req.volkare_camp_tile,
+            friendly_variants: req.friendly_variants.unwrap_or_default(),
             randomize_teams: req.randomize_teams.unwrap_or(false),
             custom_map: req.custom_map,
         })
@@ -942,6 +943,7 @@ async fn handle_ws_text_frame(
             volkare_combat_level,
             volkare_race_level,
             variants,
+            friendly_variants,
             custom_map,
             abandon_session_id,
             abandon_session_token,
@@ -996,6 +998,7 @@ async fn handle_ws_text_frame(
                     volkare_combat_level,
                     volkare_race_level,
                     variants,
+                    friendly_variants,
                     custom_map,
                 },
                 abandon_session_id.as_deref(),
@@ -1065,6 +1068,7 @@ async fn handle_ws_text_frame(
                     volkare_combat_level: None,
                     volkare_race_level: None,
                     variants: None,
+                    friendly_variants: None,
                     custom_map: None,
                 },
                 abandon_session_id.as_deref(),
@@ -1137,6 +1141,7 @@ async fn handle_ws_text_frame(
             volkare_race_level,
             variants,
             randomize_teams,
+            friendly_variants,
             custom_map,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
@@ -1160,6 +1165,7 @@ async fn handle_ws_text_frame(
                     rampage_variant: rampage_variant.unwrap_or_default(),
                     interactive_combat_enabled: interactive_combat_enabled.unwrap_or(false),
                     volkare_camp_tile,
+                    friendly_variants: friendly_variants.unwrap_or_default(),
                     randomize_teams: randomize_teams.unwrap_or(false),
                     custom_map,
                 })
@@ -2094,6 +2100,7 @@ mod tests {
                 volkare_race_level,
                 variants,
                 randomize_teams,
+                friendly_variants,
                 custom_map,
             } => {
                 assert_eq!(player_count, 3);
@@ -2116,6 +2123,7 @@ mod tests {
                 assert!(volkare_race_level.is_none());
                 assert!(variants.is_none());
                 assert!(randomize_teams.is_none());
+                assert!(friendly_variants.is_none());
                 assert!(custom_map.is_none());
             }
             _ => panic!("expected create_room"),
@@ -2183,6 +2191,7 @@ mod tests {
             volkare_race_level: None,
             variants: None,
             enabled_expansions: Vec::new(),
+            friendly_variants: None,
             custom_map: None,
         };
 
@@ -9416,6 +9425,208 @@ mod tests {
             }),
             Err(LobbyError::InvalidPlayerCount(1))
         ));
+    }
+
+    #[tokio::test]
+    async fn friendly_variants_propagate_over_http_ws_solo_drill_and_hotseat() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use mk_data::offers::COMPETITIVE_SPELL_IDS;
+        use mk_data::skills::is_interactive_skill;
+        use mk_types::state::FriendlyGameVariants;
+        use tower::ServiceExt;
+
+        let all_friendly = FriendlyGameVariants {
+            no_interactive_spells: true,
+            no_interactive_skills: true,
+            no_pvp_combat: true,
+            friendly_mana: true,
+        };
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        // 1. Solo scenario
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            friendly_variants: Some(FriendlyGameVariants {
+                friendly_mana: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(solo.state.scenario_config.friendly_mana);
+
+        // 2. Solo training drill
+        let drill = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            friendly_variants: Some(FriendlyGameVariants {
+                friendly_mana: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(drill.state.scenario_config.friendly_mana);
+
+        // 3. Hotseat multiplayer
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            friendly_variants: Some(all_friendly),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!hotseat.state.scenario_config.pvp_enabled);
+        assert!(hotseat.state.scenario_config.friendly_mana);
+        for id in COMPETITIVE_SPELL_IDS {
+            assert!(!hotseat.state.decks.spell_deck.iter().any(|c| c.as_str() == id));
+            assert!(!hotseat.state.offers.spells.iter().any(|c| c.as_str() == id));
+        }
+        for player in &hotseat.state.players {
+            assert!(player
+                .remaining_hero_skills
+                .iter()
+                .all(|s| !is_interactive_skill(s.as_str())));
+        }
+
+        // 4. HTTP POST /games with friendlyVariants active serializes it on LobbyState
+        let http_req = Request::builder()
+            .method("POST")
+            .uri("/games")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+            .body(Body::from(
+                serde_json::json!({
+                    "playerCount": 2,
+                    "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                    "friendlyVariants": {
+                        "noInteractiveSpells": true,
+                        "noInteractiveSkills": false,
+                        "noPvpCombat": true,
+                        "friendlyMana": true
+                    }
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let http_resp = app.clone().oneshot(http_req).await.unwrap();
+        assert_eq!(http_resp.status(), StatusCode::CREATED);
+        let http_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(http_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            http_body["lobby"]["friendlyVariants"],
+            serde_json::json!({
+                "noInteractiveSpells": true,
+                "noInteractiveSkills": false,
+                "noPvpCombat": true,
+                "friendlyMana": true
+            })
+        );
+
+        // 5. Default, null, and all-false friendlyVariants omit LobbyState.friendlyVariants
+        for payload in [
+            serde_json::json!({
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P
+            }),
+            serde_json::json!({
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "friendlyVariants": null
+            }),
+            serde_json::json!({
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "friendlyVariants": {
+                    "noInteractiveSpells": false,
+                    "noInteractiveSkills": false,
+                    "noPvpCombat": false,
+                    "friendlyMana": false
+                }
+            }),
+        ] {
+            let default_req = Request::builder()
+                .method("POST")
+                .uri("/games")
+                .header("content-type", "application/json")
+                .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                .body(Body::from(payload.to_string()))
+                .unwrap();
+            let default_resp = app.clone().oneshot(default_req).await.unwrap();
+            assert_eq!(default_resp.status(), StatusCode::CREATED);
+            let default_body: serde_json::Value = serde_json::from_slice(
+                &axum::body::to_bytes(default_resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(default_body["lobby"].get("friendlyVariants").is_none());
+        }
+
+        // 6. WS create_room propagates friendlyVariants
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let ws_url = format!("ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}");
+        let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+        let _hello = ws_recv_json(&mut ws).await;
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "heroId": Hero::Arythea,
+                "friendlyVariants": {
+                    "noInteractiveSpells": true,
+                    "noInteractiveSkills": true,
+                    "noPvpCombat": true,
+                    "friendlyMana": true
+                }
+            }),
+        )
+        .await;
+        let joined = ws_recv_json(&mut ws).await;
+        assert_eq!(joined["type"], "session_joined");
+        assert_eq!(
+            joined["lobby"]["friendlyVariants"],
+            serde_json::json!({
+                "noInteractiveSpells": true,
+                "noInteractiveSkills": true,
+                "noPvpCombat": true,
+                "friendlyMana": true
+            })
+        );
+        server_task.abort();
     }
 
     #[tokio::test]

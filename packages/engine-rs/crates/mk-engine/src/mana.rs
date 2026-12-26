@@ -43,6 +43,37 @@ pub(crate) fn is_in_source(state: &GameState, die: &SourceDie) -> bool {
         && !is_round_claim(state, &die.id)
 }
 
+/// Friendly Mana variant: during Day, a Gold die may not stand in for a basic
+/// color while an unused, undepleted die of that color remains in the Source.
+pub(crate) fn is_gold_die_blocked_for_color(
+    state: &GameState,
+    target_color: ManaColor,
+    excluded_die_ids: &[SourceDieId],
+) -> bool {
+    state.scenario_config.friendly_mana
+        && state.time_of_day == TimeOfDay::Day
+        && target_color.is_basic()
+        && state.source.dice.iter().any(|die| {
+            die.color == target_color
+                && !die.is_depleted
+                && is_in_source(state, die)
+                && !excluded_die_ids.contains(&die.id)
+        })
+}
+
+/// Friendly Mana variant: during Day, a Gold die may not be rerolled or reset
+/// while any non-gold die remains in the Source.
+pub(crate) fn is_gold_die_reroll_or_reset_blocked(state: &GameState, die: &SourceDie) -> bool {
+    state.scenario_config.friendly_mana
+        && state.time_of_day == TimeOfDay::Day
+        && die.color == ManaColor::Gold
+        && state
+            .source
+            .dice
+            .iter()
+            .any(|other| is_in_source(state, other) && other.color != ManaColor::Gold)
+}
+
 fn is_round_claim(state: &GameState, die_id: &SourceDieId) -> bool {
     state.active_modifiers.iter().any(|modifier| {
         matches!(
@@ -703,6 +734,8 @@ fn payment_candidates<'a, 's>(
 ) -> impl Iterator<Item = (BorrowedManaPayment<'a>, bool)> + use<'a, 's> {
     let player = &state.players[player_idx];
     let allow_gold_wild = needed.is_basic() && gold_allowed;
+    let allow_gold_die_wild =
+        allow_gold_wild && !is_gold_die_blocked_for_color(state, needed, &search.used_die_ids);
     let shared_budget = search.shared_dice_budget;
 
     let token = move |color: ManaColor| {
@@ -738,10 +771,10 @@ fn payment_candidates<'a, 's>(
             PaymentCategory::MatchingSharedDie => die(needed, true),
             PaymentCategory::MatchingStolenDie => die(needed, false),
             PaymentCategory::GoldSharedDie => {
-                allow_gold_wild.then(|| die(ManaColor::Gold, true)).flatten()
+                allow_gold_die_wild.then(|| die(ManaColor::Gold, true)).flatten()
             }
             PaymentCategory::GoldStolenDie => {
-                allow_gold_wild.then(|| die(ManaColor::Gold, false)).flatten()
+                allow_gold_die_wild.then(|| die(ManaColor::Gold, false)).flatten()
             }
             PaymentCategory::MatchingCrystal => to_basic_mana_color(needed)
                 .filter(|&basic| {
@@ -1174,6 +1207,8 @@ pub(crate) fn validate_mana_sources_for_costs(
     let mut plan = Vec::with_capacity(sources.len());
 
     let mut provided = [0usize; 6];
+    let mut gold_tokens_used = 0usize;
+    let mut gold_dice_used = 0usize;
     let color_slot = |c: ManaColor| match c {
         ManaColor::Red => 0,
         ManaColor::Blue => 1,
@@ -1196,6 +1231,9 @@ pub(crate) fn validate_mana_sources_for_costs(
                 let index = find_unused_token(&player.pure_mana, source.color, &used_token_indices)
                     .ok_or_else(|| format!("missing {:?} mana token", source.color))?;
                 used_token_indices.push(index);
+                if source.color == ManaColor::Gold {
+                    gold_tokens_used += 1;
+                }
                 plan.push(ManaPaymentSource::Token {
                     index,
                     color: source.color,
@@ -1235,6 +1273,9 @@ pub(crate) fn validate_mana_sources_for_costs(
                         .spend(die.color)
                         .ok_or_else(|| "shared Source die budget exceeded".to_string())?;
                 }
+                if die.color == ManaColor::Gold {
+                    gold_dice_used += 1;
+                }
                 used_die_ids.push(die.id.clone());
                 plan.push(ManaPaymentSource::Die {
                     die_id: die.id.clone(),
@@ -1263,17 +1304,35 @@ pub(crate) fn validate_mana_sources_for_costs(
     }
 
     // Check basic color coverage and remaining Gold wild budget.
+    const BASIC_COLORS: [ManaColor; 4] = [
+        ManaColor::Red,
+        ManaColor::Blue,
+        ManaColor::Green,
+        ManaColor::White,
+    ];
     let mut basic_shortfall = 0usize;
-    for slot in 0..4 {
+    let mut blocked_shortfall = 0usize;
+    for (slot, &basic_color) in BASIC_COLORS.iter().enumerate() {
         if provided[slot] > required[slot] {
             return Err("provided mana color does not match required cost".into());
         }
-        basic_shortfall += required[slot] - provided[slot];
+        let shortfall = required[slot] - provided[slot];
+        basic_shortfall += shortfall;
+        if shortfall > 0 && is_gold_die_blocked_for_color(state, basic_color, &used_die_ids) {
+            blocked_shortfall += shortfall;
+        }
     }
 
     // Explicit Gold costs plus basic shortfalls must equal provided Gold.
     if provided[4] != required[4] + basic_shortfall {
         return Err("provided Gold mana does not match required cost".into());
+    }
+
+    if gold_dice_used > 0 && blocked_shortfall > gold_tokens_used {
+        return Err(
+            "Friendly Mana: cannot use Gold die while an unused matching-color die is in the Source"
+                .into(),
+        );
     }
 
     Ok(plan)
@@ -1580,5 +1639,168 @@ mod tests {
             created_by_player_id: state.players[0].id.clone(),
         });
         assert!(is_die_usable_for_payment(&gold, &state, 0));
+    }
+
+    #[test]
+    fn friendly_mana_gold_die_blocking_and_multi_cost_validation() {
+        const DIE_RED_1: &str = "die_red_1";
+        const DIE_RED_2: &str = "die_red_2";
+        const DIE_GOLD_1: &str = "die_gold_1";
+        const DIE_GOLD_2: &str = "die_gold_2";
+
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        state.time_of_day = TimeOfDay::Day;
+        state.scenario_config.friendly_mana = true;
+        state.players[0].pure_mana.clear();
+        state.players[0].crystals = Default::default();
+        state.source.dice = vec![
+            SourceDie {
+                id: SourceDieId::from(DIE_RED_1),
+                color: ManaColor::Red,
+                is_depleted: false,
+                taken_by_player_id: None,
+            },
+            SourceDie {
+                id: SourceDieId::from(DIE_GOLD_1),
+                color: ManaColor::Gold,
+                is_depleted: false,
+                taken_by_player_id: None,
+            },
+        ];
+
+        assert!(is_gold_die_blocked_for_color(&state, ManaColor::Red, &[]));
+        assert!(!is_gold_die_blocked_for_color(&state, ManaColor::Blue, &[]));
+        assert!(!is_gold_die_blocked_for_color(
+            &state,
+            ManaColor::Red,
+            &[SourceDieId::from(DIE_RED_1)],
+        ));
+        assert!(is_gold_die_reroll_or_reset_blocked(&state, &state.source.dice[1]));
+        assert!(!is_gold_die_reroll_or_reset_blocked(&state, &state.source.dice[0]));
+
+        // With ExtraSourceDie: [Red_1, Gold_1] satisfies [Red, Red] because Red_1 is excluded.
+        let player_id = state.players[0].id.clone();
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("mod_extra_die"),
+            source: ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_RAGE),
+                player_id: player_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::ExtraSourceDie,
+            },
+            created_at_round: state.round,
+            created_by_player_id: player_id,
+        });
+
+        let red_1_info = ManaSourceInfo {
+            source_type: ManaSourceType::Die,
+            color: ManaColor::Red,
+            die_id: Some(DIE_RED_1.into()),
+        };
+        let gold_1_info = ManaSourceInfo {
+            source_type: ManaSourceType::Die,
+            color: ManaColor::Gold,
+            die_id: Some(DIE_GOLD_1.into()),
+        };
+        let red_token_info = ManaSourceInfo {
+            source_type: ManaSourceType::Token,
+            color: ManaColor::Red,
+            die_id: None,
+        };
+        let gold_token_info = ManaSourceInfo {
+            source_type: ManaSourceType::Token,
+            color: ManaColor::Gold,
+            die_id: None,
+        };
+
+        // plan_mana_payment for [Red, Red] spends Red_1 then Gold_1.
+        let plan = plan_mana_payment(&state, 0, &[ManaColor::Red, ManaColor::Red])
+            .expect("[Red, Red] must be payable using Red_1 + Gold_1");
+        assert_eq!(
+            plan,
+            vec![
+                ManaPaymentSource::Die {
+                    die_id: SourceDieId::from(DIE_RED_1),
+                    color: ManaColor::Red,
+                },
+                ManaPaymentSource::Die {
+                    die_id: SourceDieId::from(DIE_GOLD_1),
+                    color: ManaColor::Gold,
+                },
+            ]
+        );
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red, ManaColor::Red],
+            &[red_1_info.clone(), gold_1_info.clone()],
+        )
+        .is_ok());
+
+        // [Red_token, Gold_1] for [Red, Red] fails while Red_1 stays unused in Source.
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red, ManaColor::Red],
+            &[red_token_info, gold_1_info.clone()],
+        )
+        .is_err());
+
+        // [Gold_token, Gold_1] for [Red, Blue] succeeds (Gold_token covers Red, Gold_1 covers Blue).
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Gold,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red, ManaColor::Blue],
+            &[gold_token_info, gold_1_info.clone()],
+        )
+        .is_ok());
+
+        // With a second unused Red die in Source, [Red_1, Gold_1] for [Red, Red] MUST fail.
+        state.source.dice.push(SourceDie {
+            id: SourceDieId::from(DIE_RED_2),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: None,
+        });
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red, ManaColor::Red],
+            &[red_1_info, gold_1_info.clone()],
+        )
+        .is_err());
+
+        // Explicit [Gold, Red] with [Gold_1, Gold_2] fails because Red_1/Red_2 are unused in Source.
+        state.source.dice.push(SourceDie {
+            id: SourceDieId::from(DIE_GOLD_2),
+            color: ManaColor::Gold,
+            is_depleted: false,
+            taken_by_player_id: None,
+        });
+        let gold_2_info = ManaSourceInfo {
+            source_type: ManaSourceType::Die,
+            color: ManaColor::Gold,
+            die_id: Some(DIE_GOLD_2.into()),
+        };
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Gold, ManaColor::Red],
+            &[gold_1_info, gold_2_info],
+        )
+        .is_err());
     }
 }

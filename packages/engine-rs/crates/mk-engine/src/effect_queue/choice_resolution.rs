@@ -112,8 +112,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
             ..
         } => {
             let die_id = die_ids.get(choice_index).filter(|die_id| {
-                state.source.dice.iter().any(|die| die.id == **die_id
-                    && crate::mana::is_in_source(state, die))
+                state.source.dice.iter().any(|die| {
+                    die.id == **die_id
+                        && crate::mana::is_in_source(state, die)
+                        && !crate::mana::is_gold_die_reroll_or_reset_blocked(state, die)
+                })
             });
             let Some(die_id) = die_id else {
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
@@ -132,8 +135,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
             // Take the die (depleted dice included, Mana Draw S7) and set its color. It returns
             // to the Source unrerolled at End of Turn via `mana_draw_die_ids` (S8).
             if let CardEffect::GainMana { color, .. } = &chosen_effect {
-                let Some(index) = state.source.dice.iter().position(|die| die.id == *die_id
-                    && crate::mana::is_in_source(state, die)) else {
+                let Some(index) = state.source.dice.iter().position(|die| {
+                    die.id == *die_id
+                        && crate::mana::is_in_source(state, die)
+                        && !crate::mana::is_gold_die_reroll_or_reset_blocked(state, die)
+                }) else {
                     state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                     return Err(ResolveChoiceError::InternalError("Mana Draw die is no longer available".into()));
                 };
