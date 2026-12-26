@@ -3540,24 +3540,15 @@ fn cleanup_partial_defender_on_combat_end(
         let extra_dice_used = (state.players[defender_idx].used_die_ids.len() as u32)
             .saturating_sub(required_baseline);
         if extra_dice_used > 0 {
-            if let Some((extra_die_id, basic)) = state.players[defender_idx]
-                .used_die_ids
-                .iter()
-                .rev()
-                .find_map(|die_id| {
-                    let die = state.source.dice.iter().find(|d| d.id == *die_id)?;
-                    let basic = crate::card_play::to_basic_mana_color(die.color)?;
-                    Some((die_id.clone(), basic))
-                })
-            {
+            if let Some(option) = mana::eligible_source_opening_dice(state, defender_idx).pop() {
                 if let Some(owner_idx) =
                     state.players.iter().position(|p| p.id == returned.owner_id)
                 {
-                    crate::effect_queue::gain_crystal_color(state, owner_idx, basic);
+                    crate::effect_queue::gain_crystal_color(state, owner_idx, option.color);
                 }
                 // Consume/reroll the matched die so a second Source Opening return
                 // cannot double-credit the same extra die.
-                mana::return_source_opening_die(state, defender_idx, &extra_die_id, true);
+                mana::return_source_opening_die(state, defender_idx, &option.die_id, true);
             }
         }
     }

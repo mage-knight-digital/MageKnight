@@ -50,6 +50,18 @@ pub(super) fn apply_resolve_choice(
         });
     }
 
+    // Check if this is a SourceOpeningDieChoice (end-turn settlement, handled without EffectQueue)
+    if matches!(
+        state.players[player_idx].pending.active,
+        Some(ActivePending::SourceOpeningDieChoice { .. })
+    ) {
+        return skills_interactive::apply_resolve_source_opening_die_choice(
+            state,
+            player_idx,
+            choice_index,
+        );
+    }
+
     // Check if this is a UnitAbilityChoice
     if let Some(ActivePending::UnitAbilityChoice { .. }) =
         state.players[player_idx].pending.active

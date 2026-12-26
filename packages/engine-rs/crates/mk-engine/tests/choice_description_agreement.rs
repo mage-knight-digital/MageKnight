@@ -129,6 +129,81 @@ fn source_opening_skip_and_die_keep_their_original_indices_and_are_private() {
 }
 
 #[test]
+fn source_opening_die_choice_labels_agree_and_are_private() {
+    use mk_types::{
+        enums::BasicManaColor,
+        ids::SourceDieId,
+        pending::SourceOpeningDieOption,
+        state::SourceDie,
+    };
+    const DIE_GREEN: &str = "die_green";
+    const DIE_BLUE: &str = "die_blue";
+
+    let mut state = create_two_player_game(42, Hero::Goldyx, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let owner_id = state.players[1].id.clone();
+    let returner_id = state.players[0].id.clone();
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_GREEN),
+            color: ManaColor::Green,
+            is_depleted: false,
+            taken_by_player_id: Some(returner_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_BLUE),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: Some(returner_id),
+        },
+    ];
+    state.players[0].used_die_ids = vec![
+        SourceDieId::from(DIE_GREEN),
+        SourceDieId::from(DIE_BLUE),
+    ];
+    state.players[0].pending.active = Some(ActivePending::SourceOpeningDieChoice {
+        owner_id,
+        options: [
+            SourceOpeningDieOption {
+                die_id: SourceDieId::from(DIE_GREEN),
+                color: BasicManaColor::Green,
+            },
+            SourceOpeningDieOption {
+                die_id: SourceDieId::from(DIE_BLUE),
+                color: BasicManaColor::Blue,
+            },
+        ]
+        .into_iter()
+        .collect(),
+    });
+
+    let green_before = state.players[1].crystals.green;
+    let blue_before = state.players[1].crystals.blue;
+
+    let chose_green = assert_choice_agrees(&state, 0, "Green Source die");
+    assert_eq!(chose_green.players[1].crystals.green, green_before + 1);
+    assert!(matches!(
+        chose_green.players[0].pending.active,
+        Some(ActivePending::SourceOpeningReroll { ref die_id }) if die_id.as_str() == DIE_GREEN
+    ));
+
+    let chose_blue = assert_choice_agrees(&state, 1, "Blue Source die");
+    assert_eq!(chose_blue.players[1].crystals.blue, blue_before + 1);
+    assert!(matches!(
+        chose_blue.players[0].pending.active,
+        Some(ActivePending::SourceOpeningReroll { ref die_id }) if die_id.as_str() == DIE_BLUE
+    ));
+
+    let opponent = to_client_state(&state, &state.players[1].id);
+    assert!(opponent.players[0]
+        .pending
+        .as_ref()
+        .unwrap()
+        .options
+        .is_empty());
+}
+
+#[test]
 fn spell_payment_choice_describes_selected_source() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;

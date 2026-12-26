@@ -1889,10 +1889,17 @@ fn source_opening_end_to_end_in_turn_and_out_of_turn_across_real_end_turn() {
     });
     assert_eq!(state.players[1].used_die_ids.len(), 2);
 
-    // Player 1 executes real EndTurn → Goldyx gains 1 Blue crystal (extra die) and Player 1 gets SourceOpeningReroll(DIE_1).
+    // Player 1 executes real EndTurn → pauses on SourceOpeningDieChoice (Green, Blue);
+    // choosing Blue grants Goldyx 1 Blue crystal and opens SourceOpeningReroll(DIE_1).
     let blue_before = state.players[0].crystals.blue;
     let green_before = state.players[0].crystals.green;
     apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { ref options, .. })
+            if options.len() == 2
+    ));
+    resolve_source_opening_die_choice_color(&mut state, &mut undo, 1, BasicManaColor::Blue);
     assert_eq!(state.players[0].crystals.blue, blue_before + 1);
     assert_eq!(state.players[0].crystals.green, green_before);
     assert!(matches!(
@@ -1944,6 +1951,7 @@ fn source_opening_end_to_end_in_turn_and_out_of_turn_across_real_end_turn() {
     let oot_blue_before = oot.players[0].crystals.blue;
     let oot_green_before = oot.players[0].crystals.green;
     apply_enumerated_for(&mut oot, &mut oot_undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    resolve_source_opening_die_choice_color(&mut oot, &mut oot_undo, 1, BasicManaColor::Blue);
     assert_eq!(oot.players[0].crystals.blue, oot_blue_before + 1);
     assert_eq!(oot.players[0].crystals.green, oot_green_before);
     assert!(matches!(
@@ -2350,9 +2358,10 @@ fn multi_source_opening_returns_settle_all_entries_across_reroll_resume() {
     let p0_blue_before = state.players[0].crystals.blue;
     let p1_white_before = state.players[1].crystals.white;
 
-    // EndTurn settles player_1's return first (LIFO: DIE_2 White), then pauses for reroll
+    // EndTurn settles player_1's return first (LIFO): choose DIE_2 (White), then pause for reroll
     // before settling player_0's earlier return.
     apply_enumerated_for(&mut state, &mut undo, 2, |a| matches!(a, LegalAction::EndTurn));
+    resolve_source_opening_die_choice_color(&mut state, &mut undo, 2, BasicManaColor::White);
     assert_eq!(state.players[1].crystals.white, p1_white_before + 1);
     assert_eq!(state.players[0].crystals.blue, p0_blue_before);
     assert_eq!(state.pending_source_opening_returns.len(), 1);
@@ -2362,10 +2371,11 @@ fn multi_source_opening_returns_settle_all_entries_across_reroll_resume() {
             if die_id.as_str() == DIE_2
     ));
 
-    // Resolving the first reroll must resume EndTurnStage::SourceOpening and settle player_0's return (DIE_1 Blue).
+    // Resolving the first reroll must resume EndTurnStage::SourceOpening and prompt for player_0's return (choose DIE_1 Blue).
     apply_enumerated_for(&mut state, &mut undo, 2, |a| {
         matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
     });
+    resolve_source_opening_die_choice_color(&mut state, &mut undo, 2, BasicManaColor::Blue);
     assert_eq!(state.players[0].crystals.blue, p0_blue_before + 1);
     assert!(matches!(
         state.players[2].pending.active,
@@ -2412,8 +2422,9 @@ fn multi_source_opening_returns_before_spending_do_not_settle_normal_die() {
     let p0_before = state.players[0].crystals;
     let p1_blue_before = state.players[1].crystals.blue;
 
-    // EndTurn settles player_1's return against the 1 extra Blue die (DIE_1).
+    // EndTurn opens die choice for player_1's return; selecting Blue settles DIE_1.
     apply_enumerated_for(&mut state, &mut undo, 2, |a| matches!(a, LegalAction::EndTurn));
+    resolve_source_opening_die_choice_color(&mut state, &mut undo, 2, BasicManaColor::Blue);
     assert_eq!(state.players[1].crystals.blue, p1_blue_before + 1);
     assert_eq!(state.players[0].crystals, p0_before);
     assert!(matches!(
@@ -2476,6 +2487,7 @@ fn multi_source_opening_returns_before_spending_do_not_settle_normal_die() {
     let both_p1_white = both.players[1].crystals.white;
 
     apply_enumerated_for(&mut both, &mut both_undo, 2, |a| matches!(a, LegalAction::EndTurn));
+    resolve_source_opening_die_choice_color(&mut both, &mut both_undo, 2, BasicManaColor::White);
     assert_eq!(both.players[1].crystals.white, both_p1_white + 1);
     assert!(matches!(
         both.players[2].pending.active,
@@ -2485,6 +2497,7 @@ fn multi_source_opening_returns_before_spending_do_not_settle_normal_die() {
     apply_enumerated_for(&mut both, &mut both_undo, 2, |a| {
         matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
     });
+    resolve_source_opening_die_choice_color(&mut both, &mut both_undo, 2, BasicManaColor::Blue);
     assert_eq!(both.players[0].crystals.blue, both_p0_blue + 1);
     assert!(matches!(
         both.players[2].pending.active,
@@ -2550,12 +2563,21 @@ fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events(
     let end_turn_res =
         apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
     assert!(
-        end_turn_res.events.iter().any(|e| matches!(
+        !end_turn_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::CrystalGained { .. })),
+        "EndTurn pausing on SourceOpeningDieChoice must not emit CrystalGained yet"
+    );
+    let choice_res =
+        resolve_source_opening_die_choice_color(&mut state, &mut undo, 1, BasicManaColor::Blue);
+    assert!(
+        choice_res.events.iter().any(|e| matches!(
             e,
             GameEvent::CrystalGained { player_id, color }
                 if player_id.as_str() == TEST_PLAYER_0 && *color == BasicManaColor::Blue
         )),
-        "EndTurn settling Source Opening must emit CrystalGained for the skill owner"
+        "Resolving SourceOpeningDieChoice must emit CrystalGained for the skill owner"
     );
 
     let reroll_res = apply_enumerated_for(&mut state, &mut undo, 1, |a| {
@@ -2609,8 +2631,13 @@ fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events(
     apply_enumerated_for(&mut cap_state, &mut cap_undo, 1, |a| {
         matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
     });
-    let cap_res =
-        apply_enumerated_for(&mut cap_state, &mut cap_undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    apply_enumerated_for(&mut cap_state, &mut cap_undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    let cap_res = resolve_source_opening_die_choice_color(
+        &mut cap_state,
+        &mut cap_undo,
+        1,
+        BasicManaColor::Blue,
+    );
     assert!(
         !cap_res
             .events
@@ -2664,7 +2691,9 @@ fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events(
     apply_enumerated(&mut solo, &mut solo_undo, |a| {
         matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
     });
-    let solo_res = apply_enumerated(&mut solo, &mut solo_undo, |a| matches!(a, LegalAction::EndTurn));
+    apply_enumerated(&mut solo, &mut solo_undo, |a| matches!(a, LegalAction::EndTurn));
+    let solo_res =
+        resolve_source_opening_die_choice_color(&mut solo, &mut solo_undo, 0, BasicManaColor::Blue);
     let crystal_events: Vec<_> = solo_res
         .events
         .iter()
@@ -3413,6 +3442,454 @@ fn source_opening_extra_basic_die_unlocks_non_spell_mana_uses() {
     });
     assert_eq!(pol_state.players[1].used_die_ids.len(), 2);
     assert!(pol_state.players[1].pure_mana.iter().any(|t| t.color == ManaColor::Red));
+}
+
+#[test]
+fn source_opening_two_distinct_basic_dice_prompts_returner_to_choose_settlement_die() {
+    let (mut state, mut undo) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Blue, false),
+    ]);
+    state.players[1].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SPACE_BENDING),
+    ];
+    activate_and_return_source_opening(&mut state, &mut undo, 1);
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    assert_eq!(state.players[1].used_die_ids.len(), 2);
+
+    let green_before = state.players[0].crystals.green;
+    let blue_before = state.players[0].crystals.blue;
+
+    // EndTurn must pause to let Player 1 choose between Green (DIE_0) and Blue (DIE_1)
+    // before granting a crystal or opening SourceOpeningReroll.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(
+        state.players[0].crystals.green, green_before,
+        "must not auto-grant Green crystal before returner chooses"
+    );
+    assert_eq!(
+        state.players[0].crystals.blue, blue_before,
+        "must not auto-grant Blue crystal before returner chooses"
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert_eq!(
+        legal.actions,
+        vec![
+            LegalAction::ResolveChoice { choice_index: 0 },
+            LegalAction::ResolveChoice { choice_index: 1 },
+        ],
+        "expected 2 ResolveChoice options for Green and Blue Source dice"
+    );
+
+    // Choose index 0 (Green, DIE_0): Goldyx gets Green crystal and Player 1 gets reroll for DIE_0.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 0 }
+    });
+    assert_eq!(state.players[0].crystals.green, green_before + 1);
+    assert_eq!(state.players[0].crystals.blue, blue_before);
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_0
+    ));
+}
+
+fn resolve_source_opening_die_choice_color(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    expected_color: BasicManaColor,
+) -> crate::action_pipeline::ApplyResult {
+    let idx = match &state.players[player_idx].pending.active {
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { options, .. }) => options
+            .iter()
+            .position(|opt| opt.color == expected_color)
+            .unwrap_or_else(|| {
+                panic!("Expected {expected_color:?} in SourceOpeningDieChoice options {options:?}")
+            }),
+        other => panic!("Expected SourceOpeningDieChoice pending, got {other:?}"),
+    };
+    apply_enumerated_for(state, undo, player_idx, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: idx }
+    })
+}
+
+#[test]
+fn source_opening_identical_color_dice_auto_settle_and_duplicates_deduplicate() {
+    use mk_data::cards::{CARD_MANA_DRAW, CARD_STAMINA};
+    const DIE_2: &str = "die_2";
+
+    // Case 1: Two identical-color basic dice (Green + Green) auto-settle with NO die-choice prompt.
+    let (mut same, mut undo_same) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Green, false),
+    ]);
+    same.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+    activate_and_return_source_opening(&mut same, &mut undo_same, 1);
+    play_powered_with_die(&mut same, &mut undo_same, 1, CARD_MARCH, None, DIE_0);
+    play_powered_with_die(&mut same, &mut undo_same, 1, CARD_MARCH, None, DIE_1);
+    assert_eq!(same.players[1].used_die_ids.len(), 2);
+
+    let green_before = same.players[0].crystals.green;
+    apply_enumerated_for(&mut same, &mut undo_same, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(same.players[0].crystals.green, green_before + 1);
+    assert!(
+        matches!(
+            same.players[1].pending.active,
+            Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+                if die_id.as_str() == DIE_0
+        ),
+        "2 identical-color basic dice must auto-settle directly to SourceOpeningReroll"
+    );
+
+    // Case 2: Green + Green + Blue (with Mana Draw basic) deduplicates to exactly 2 options: Green, Blue.
+    let (mut dedup, mut undo_dedup) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Green, false),
+        (DIE_2, ManaColor::Blue, false),
+    ]);
+    dedup.players[1].hand = vec![
+        CardId::from(CARD_MANA_DRAW),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+    ];
+    activate_and_return_source_opening(&mut dedup, &mut undo_dedup, 1);
+    apply_enumerated_for(&mut dedup, &mut undo_dedup, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_DRAW)
+    });
+    play_powered_with_die(&mut dedup, &mut undo_dedup, 1, CARD_MARCH, None, DIE_0);
+    play_powered_with_die(&mut dedup, &mut undo_dedup, 1, CARD_MARCH, None, DIE_1);
+    play_powered_with_die(&mut dedup, &mut undo_dedup, 1, CARD_STAMINA, None, DIE_2);
+    assert_eq!(dedup.players[1].used_die_ids.len(), 3);
+
+    apply_enumerated_for(&mut dedup, &mut undo_dedup, 1, |a| matches!(a, LegalAction::EndTurn));
+    match &dedup.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { options, .. }) => {
+            let colors: Vec<_> = options.iter().map(|o| o.color).collect();
+            assert_eq!(
+                colors,
+                vec![BasicManaColor::Green, BasicManaColor::Blue],
+                "duplicate Green dice must collapse to 2 unique basic-color options"
+            );
+        }
+        other => panic!("Expected SourceOpeningDieChoice, got {other:?}"),
+    }
+}
+
+#[test]
+fn source_opening_mana_draw_basic_vs_powered_and_mana_steal_rules() {
+    use mk_data::cards::{CARD_MANA_DRAW, CARD_STAMINA, CARD_WINGS_OF_WIND};
+    use mk_types::state::StoredManaDie;
+    const DIE_2: &str = "die_2";
+    const DIE_3: &str = "die_3";
+
+    // Case 1: Mana Draw basic + mid-turn Source Opening return after spending Blue first:
+    // spending 3 distinct basic dice (Blue, Green, White) offers all 3 colors regardless of order.
+    let (mut state, mut undo) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Blue, false),
+        (DIE_1, ManaColor::Green, false),
+        (DIE_2, ManaColor::White, false),
+    ]);
+    state.players[1].hand = vec![
+        CardId::from(CARD_MANA_DRAW),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_WINGS_OF_WIND),
+    ];
+    // Goldyx places Source Opening in center and ends turn.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 0 }
+    });
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+
+    // Player 1 plays Mana Draw basic, spends Blue (DIE_0) BEFORE returning Source Opening,
+    // then returns Source Opening, then spends Green (DIE_1) and White (DIE_2).
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_DRAW)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_STAMINA)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 0 }
+    });
+    assert_eq!(state.players[1].used_die_ids.len(), 3);
+
+    let blue_before = state.players[0].crystals.blue;
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    match &state.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { options, .. }) => {
+            let colors: Vec<_> = options.iter().map(|o| o.color).collect();
+            assert_eq!(
+                colors,
+                vec![
+                    BasicManaColor::Blue,
+                    BasicManaColor::Green,
+                    BasicManaColor::White,
+                ],
+                "all 3 spent basic dice (including die spent before returning) must be selectable"
+            );
+        }
+        other => panic!("Expected SourceOpeningDieChoice with 3 colors, got {other:?}"),
+    }
+    // Choose Blue (the die spent BEFORE returning Source Opening).
+    resolve_source_opening_die_choice_color(&mut state, &mut undo, 1, BasicManaColor::Blue);
+    assert_eq!(state.players[0].crystals.blue, blue_before + 1);
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_0
+    ));
+
+    // Case 2: Mana Draw basic + Source Opening where only 2 dice are spent (normal + Mana Draw):
+    // extra_dice_used == 0 -> Source Opening is NOT settled.
+    let (mut two_only, mut undo_two) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Blue, false),
+        (DIE_1, ManaColor::Green, false),
+    ]);
+    two_only.players[1].hand = vec![
+        CardId::from(CARD_MANA_DRAW),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_MARCH),
+    ];
+    activate_and_return_source_opening(&mut two_only, &mut undo_two, 1);
+    apply_enumerated_for(&mut two_only, &mut undo_two, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_DRAW)
+    });
+    apply_enumerated_for(&mut two_only, &mut undo_two, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_STAMINA)
+    });
+    apply_enumerated_for(&mut two_only, &mut undo_two, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    let crystals_before = two_only.players[0].crystals;
+    apply_enumerated_for(&mut two_only, &mut undo_two, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(two_only.players[0].crystals, crystals_before);
+    assert!(two_only.players[1].pending.active.is_none());
+    assert_eq!(two_only.current_player_index, 0);
+
+    // Case 3: Mana Draw powered (`mana_draw_die_ids`) and Mana Steal (`stored_mana_die`)
+    // are never offered as Source Opening options.
+    let (mut excl, mut undo_excl) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Blue, false),
+        (DIE_2, ManaColor::Red, false),
+        (DIE_3, ManaColor::White, false),
+    ]);
+    excl.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SPACE_BENDING)];
+    activate_and_return_source_opening(&mut excl, &mut undo_excl, 1);
+    // Attach DIE_2 as a Mana Draw powered die and DIE_3 as a stored Mana Steal die.
+    excl.source.dice[2].taken_by_player_id = Some(excl.players[1].id.clone());
+    excl.players[1].mana_draw_die_ids.push(mk_types::ids::SourceDieId::from(DIE_2));
+    excl.source.dice[3].taken_by_player_id = Some(excl.players[1].id.clone());
+    excl.players[1].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: mk_types::ids::SourceDieId::from(DIE_3),
+        color: ManaColor::White,
+    });
+    excl.players[1].tactic_state.mana_steal_used_this_turn = true;
+
+    apply_enumerated_for(&mut excl, &mut undo_excl, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut excl, &mut undo_excl, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    apply_enumerated_for(&mut excl, &mut undo_excl, 1, |a| matches!(a, LegalAction::EndTurn));
+    match &excl.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { options, .. }) => {
+            let colors: Vec<_> = options.iter().map(|o| o.color).collect();
+            assert_eq!(
+                colors,
+                vec![BasicManaColor::Green, BasicManaColor::Blue],
+                "Mana Draw powered (Red) and Mana Steal (White) dice must never be offered"
+            );
+        }
+        other => panic!("Expected SourceOpeningDieChoice with Green and Blue only, got {other:?}"),
+    }
+}
+
+#[test]
+fn source_opening_dual_owners_sequential_choices_remove_settled_die() {
+    use mk_data::cards::CARD_WINGS_OF_WIND;
+    const DIE_2: &str = "die_2";
+
+    let (mut state, mut undo) = setup_three_player_dual_source_opening(
+        vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SPACE_BENDING),
+            CardId::from(CARD_WINGS_OF_WIND),
+        ],
+        vec![
+            (DIE_0, ManaColor::Green),
+            (DIE_1, ManaColor::Blue),
+            (DIE_2, ManaColor::White),
+        ],
+    );
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 0 }
+    });
+
+    // EndTurn opens choice for player_1 (LIFO) with [Green, Blue, White].
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| matches!(a, LegalAction::EndTurn));
+    let p1_green_before = state.players[1].crystals.green;
+    resolve_source_opening_die_choice_color(&mut state, &mut undo, 2, BasicManaColor::Green);
+    assert_eq!(state.players[1].crystals.green, p1_green_before + 1);
+    assert!(matches!(
+        state.players[2].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_0
+    ));
+
+    // Resolving reroll removes DIE_0 (Green), so player_0's prompt offers ONLY [Blue, White].
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
+    });
+    match &state.players[2].pending.active {
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { owner_id, options }) => {
+            assert_eq!(owner_id.as_str(), TEST_PLAYER_0);
+            let colors: Vec<_> = options.iter().map(|o| o.color).collect();
+            assert_eq!(
+                colors,
+                vec![BasicManaColor::Blue, BasicManaColor::White],
+                "already-settled Green die must not be offered for the second owner"
+            );
+        }
+        other => panic!("Expected second SourceOpeningDieChoice, got {other:?}"),
+    }
+}
+
+#[test]
+fn source_opening_die_choice_offers_maxed_color_rejects_invalid_and_checkpoints_undo() {
+    let (mut state, mut undo) = setup_source_opening_with_dice(vec![
+        (DIE_0, ManaColor::Green, false),
+        (DIE_1, ManaColor::Blue, false),
+    ]);
+    state.players[0].crystals.blue = 3;
+    state.players[1].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SPACE_BENDING),
+    ];
+    activate_and_return_source_opening(&mut state, &mut undo, 1);
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert!(!undo.can_undo(), "EndTurn must checkpoint undo before SourceOpeningDieChoice");
+
+    // Both Green and maxed-out Blue must be offered.
+    match &state.players[1].pending.active {
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { options, .. }) => {
+            let colors: Vec<_> = options.iter().map(|o| o.color).collect();
+            assert_eq!(colors, vec![BasicManaColor::Green, BasicManaColor::Blue]);
+        }
+        other => panic!("Expected SourceOpeningDieChoice, got {other:?}"),
+    }
+
+    // Out-of-range index must fail without mutating state, pending, crystals, or undo stack.
+    let epoch = state.action_epoch;
+    let crystals_before = state.players[0].crystals;
+    let pure_mana_before = state.players[0].pure_mana.len();
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 9 },
+        epoch,
+    );
+    assert!(err.is_err(), "out-of-range SourceOpeningDieChoice must fail");
+    assert_eq!(state.players[0].crystals, crystals_before);
+    assert_eq!(state.players[0].pure_mana.len(), pure_mana_before);
+    assert_eq!(undo.depth(), 0);
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { .. })
+    ));
+
+    // Stale/ineligible die must fail without mutating pending, crystals, or undo stack.
+    let mut stale_state = state.clone();
+    let mut stale_undo = UndoStack::new();
+    stale_state.players[1].used_die_ids.retain(|id| id.as_str() != DIE_1);
+    let stale_err = apply_legal_action(
+        &mut stale_state,
+        &mut stale_undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    );
+    assert!(stale_err.is_err(), "ineligible die in SourceOpeningDieChoice must fail");
+    assert_eq!(stale_state.players[0].crystals, crystals_before);
+    assert_eq!(stale_state.players[0].pure_mana.len(), pure_mana_before);
+    assert!(matches!(
+        stale_state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { .. })
+    ));
+
+    // Selecting maxed Blue overflows to a mana token on Goldyx, opens SourceOpeningReroll,
+    // and enforces UndoPolicy::Checkpoint so Player 1 cannot undo past cross-player settlement.
+    let res =
+        resolve_source_opening_die_choice_color(&mut state, &mut undo, 1, BasicManaColor::Blue);
+    assert!(
+        !res.events
+            .iter()
+            .any(|e| matches!(e, mk_types::events::GameEvent::CrystalGained { .. })),
+        "maxed Blue crystal overflow must not emit CrystalGained"
+    );
+    assert_eq!(state.players[0].crystals.blue, 3);
+    assert_eq!(state.players[0].pure_mana.len(), pure_mana_before + 1);
+    assert_eq!(state.players[0].pure_mana.last().unwrap().color, ManaColor::Blue);
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_1
+    ));
+    assert!(
+        !undo.can_undo(),
+        "ResolveChoice under SourceOpeningDieChoice must checkpoint undo"
+    );
+    let legal_after = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        !legal_after.actions.contains(&LegalAction::Undo),
+        "Undo must not be legal after cross-player Source Opening crystal settlement"
+    );
 }
 
 // ---- Howl of the Pack (Wolf's Howl) ----
