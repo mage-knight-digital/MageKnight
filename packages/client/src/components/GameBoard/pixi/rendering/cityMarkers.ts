@@ -56,16 +56,23 @@ export type CityOverrideHex = ClientHexState & {
 
 /**
  * Returns `true` when `hex` holds a city whose active `cityColor` differs from
- * the printed city color of `hex.tileId`. Standard (matching) cities return `false`
+ * the printed city color of `hex.tileId`, or when `hex` is the extension (`E`)
+ * hex of a Megapolis (not a tile center). Standard matching cities return `false`
  * so existing tile art remains untouched.
  */
-export function shouldRenderCityMarker(hex: ClientHexState): hex is CityOverrideHex {
+export function shouldRenderCityMarker(
+  hex: ClientHexState,
+  tileCenters?: ReadonlySet<string>
+): hex is CityOverrideHex {
   if (hex.site?.siteType !== "city") {
     return false;
   }
   const cityColor = hex.site.cityColor;
   if (!cityColor) {
     return false;
+  }
+  if (hex.site.partnerCoord && tileCenters && !tileCenters.has(hexKey(hex.coord))) {
+    return true;
   }
   return cityColor !== DEFAULT_TILE_CITY_COLOR[hex.tileId];
 }
@@ -112,13 +119,14 @@ export async function renderCityMarkers(
   layers: WorldLayers,
   hexes: Record<string, ClientHexState>,
   excludeHexKeys?: ReadonlySet<string>,
-  isCancelled?: () => boolean
+  isCancelled?: () => boolean,
+  tileCenters?: ReadonlySet<string>
 ): Promise<RenderCityMarkersResult> {
   const entries = Object.keys(hexes)
     .sort()
     .map((key) => {
       const hex = hexes[key];
-      if (!hex || !shouldRenderCityMarker(hex)) return null;
+      if (!hex || !shouldRenderCityMarker(hex, tileCenters)) return null;
       const canonicalKey = hexKey(hex.coord);
       if (excludeHexKeys?.has(canonicalKey)) return null;
       return {

@@ -78,8 +78,13 @@ pub(super) fn enumerate_cooperative_pre_move(
     let entry_cost = cooperative_assault::entry_move_cost(state, player_idx, coop);
     let can_skip_unaffordable = move_points < entry_cost && actions.is_empty();
 
-    // Voluntary rampaging challenges around the target city (FAQ S14).
-    for hex in crate::movement::find_adjacent_rampaging_hexes(state, coop.city_coord) {
+    // Voluntary rampaging challenges around the target hex the participant enters (FAQ S14).
+    let entry_coord = cooperative_assault::entry_coord_for_participant(
+        state,
+        coop.city_coord,
+        participant.assault_origin,
+    );
+    for hex in crate::movement::find_adjacent_rampaging_hexes(state, entry_coord) {
         if !participant.challenged_rampaging_hexes.contains(&hex) {
             actions.push(LegalAction::ChallengeRampaging { hex });
         }
@@ -276,16 +281,21 @@ pub(super) fn enumerate_cooperative_actions(
         return;
     }
 
+    let mut visited_anchors = std::collections::BTreeSet::new();
     for neighbor in player_pos.neighbors() {
+        let anchor = crate::movement::city_anchor_coord(state, neighbor);
+        if !visited_anchors.insert((anchor.q, anchor.r)) {
+            continue;
+        }
         // An unconquered city, or an active Faction Leader's space.
         let Ok((target, garrison_size)) =
-            cooperative_assault::resolve_cooperative_target(state, neighbor)
+            cooperative_assault::resolve_cooperative_target(state, anchor)
         else {
             continue;
         };
 
         // Find eligible invitees for this target
-        let invitees = cooperative_assault::find_eligible_invitees(state, player_idx, neighbor);
+        let invitees = cooperative_assault::find_eligible_invitees(state, player_idx, anchor);
         if invitees.is_empty() {
             continue;
         }
@@ -299,7 +309,7 @@ pub(super) fn enumerate_cooperative_actions(
         );
         for dist in distributions {
             actions.push(LegalAction::ProposeCooperativeAssault {
-                hex_coord: neighbor,
+                hex_coord: anchor,
                 invited_player_idxs: invitees.clone(),
                 distribution: dist,
             });

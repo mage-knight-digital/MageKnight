@@ -238,11 +238,15 @@ export function runBoardIntroStage(
           );
           if (isCancelledOrReset()) return;
 
+          const introTileCenters = new Set(
+            currentMap.tiles.map((t) => hexKey(t.centerCoord))
+          );
           const introCityMarkersResult = await renderCityMarkers(
             layers,
             currentMap.hexes,
             undefined,
-            isCancelledOrReset
+            isCancelledOrReset,
+            introTileCenters
           );
           if (isCancelledOrReset()) return;
 
