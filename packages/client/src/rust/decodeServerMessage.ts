@@ -10,6 +10,8 @@ import {
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   isValidCityLevel,
+  isValidHigherLevel,
+  isValidHigherLevelInfluencePerLevel,
 } from "@mage-knight/shared";
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
@@ -135,6 +137,12 @@ function isLobby(value: unknown): boolean {
     (value["pursuitVariant"] === undefined || typeof value["pursuitVariant"] === "boolean") &&
     (value["cityLevel"] === undefined ||
       (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
+    (value["startingLevel"] === undefined ||
+      (typeof value["startingLevel"] === "number" && isValidHigherLevel(value["startingLevel"]))) &&
+    (value["higherLevelInfluencePerLevel"] === undefined ||
+      (typeof value["higherLevelInfluencePerLevel"] === "number" &&
+        isValidHigherLevelInfluencePerLevel(value["higherLevelInfluencePerLevel"]))) &&
+    (value["higherLevelInfluencePerLevel"] === undefined || value["startingLevel"] !== undefined) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&
@@ -275,6 +283,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
+    higherLevelDraft,
     pendingCooperativeAssault, cooperativeAssault,
   } = value;
   return isId(phase) &&
@@ -303,6 +312,7 @@ function isSnapshot(value: unknown): boolean {
     (portalClosed === undefined || typeof portalClosed === "boolean") &&
     (concedeAllowed === undefined || typeof concedeAllowed === "boolean") &&
     (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
+    (higherLevelDraft === undefined || typeof higherLevelDraft === "boolean") &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault));
 }

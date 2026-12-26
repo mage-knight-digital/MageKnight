@@ -1844,6 +1844,26 @@ The opposing team should not know which player has been chosen. Store both Shiel
 
 At the end of the second Night, reveal these Shield tokens. If one of them belongs to a player that currently stands on the portal, their team has won the game. If no player stands on the portal, or if a player whose Shield token was not chosen stands there, no one has won the game.
 
+### Variant: Starting at a Higher Level (Shades of Tezla)
+
+Any scenario may be played with players starting at a chosen level `L` (`2`–`10`) instead of Level 1:
+
+1. **Setup:** Each player starts with Fame at least equal to the threshold for Level `L`, with Level `L` Armor, Hand limit, and Command tokens, `skills_enabled` forced on, and the first 2 printed crystals of their Hero.
+2. **Skill Picks (Sequential, Seat Order):** Before Round 1 Tactics Selection, players resolve their initial even-level Skill picks (`2, 4, 6, ... <= L`) sequentially in seat order. Unlike normal level-ups, these picks do **not** award an Advanced Action from the common offer (players draft Advanced Actions from their personal pool next).
+3. **Personal Drafting Pool:** Immediately after a player finishes their Skill picks, they draw from the decks:
+   - `L + 2` Advanced Actions (if `advanced_actions_available`)
+   - `L + 1` Units
+   - `L` Spells (if `spells_available`)
+   - `L - 1` Artifacts (lazily populating and shuffling the Artifact deck if not yet initialized)
+4. **Budget & Free Picks:** Each player receives `floor((L - 1) / 2)` free Advanced Actions (must be claimed before buying paid AAs or finishing, unless the drawn AA pool is empty) and `L × I` Influence, where `I` defaults to `6` (configurable `0`–`20`; e.g., Level 3 defaults to 18 Influence and 1 free AA).
+5. **Purchases:**
+   - Advanced Action: **6** Influence
+   - Unit: unit's printed Influence cost (respecting the player's Command token cap; recruited ready and unwounded)
+   - Spell: **9** Influence, or **7** Influence plus **1** matching-color crystal
+   - Artifact: **12** Influence
+   - Crystal: **3** Influence (any basic color, up to the cap of 3 per color)
+6. **Finish Draft:** If any Influence remains unspent, the player gains **+1 Fame total** (not per point). The player's starting hand and all purchased cards are shuffled together into their Deed deck and redrawn up to their Hand limit. All unpicked pool cards are returned to their respective decks and shuffled. Play then advances to the next player's Skill picks (or begins Round 1 Tactics Selection after the last player).
+
 ---
 
 ## Summary

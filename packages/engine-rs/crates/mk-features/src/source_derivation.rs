@@ -39,6 +39,29 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::EndMovement => SOURCE_NORMAL_END_MOVEMENT,
         LegalAction::ResolvePursuitMove { .. } => SOURCE_PURSUIT_MOVE_CHOICE,
         LegalAction::ResolveControlOverOffers { .. } => SOURCE_CONTROL_OVER_OFFERS_RESOLVE,
+        LegalAction::ResolveHigherLevelDraft { action } => match action {
+            mk_types::legal_action::HigherLevelDraftAction::ClaimFreeAdvancedAction { .. } => {
+                crate::vocab::SOURCE_HIGHER_LEVEL_DRAFT_CLAIM_AA
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyAdvancedAction { .. } => {
+                crate::vocab::SOURCE_HIGHER_LEVEL_DRAFT_BUY_AA
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyUnit { .. } => {
+                crate::vocab::SOURCE_HIGHER_LEVEL_DRAFT_BUY_UNIT
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuySpell { .. } => {
+                crate::vocab::SOURCE_HIGHER_LEVEL_DRAFT_BUY_SPELL
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyArtifact { .. } => {
+                crate::vocab::SOURCE_HIGHER_LEVEL_DRAFT_BUY_ARTIFACT
+            }
+            mk_types::legal_action::HigherLevelDraftAction::BuyCrystal { .. } => {
+                crate::vocab::SOURCE_HIGHER_LEVEL_DRAFT_BUY_CRYSTAL
+            }
+            mk_types::legal_action::HigherLevelDraftAction::Finish => {
+                crate::vocab::SOURCE_HIGHER_LEVEL_DRAFT_FINISH
+            }
+        },
         LegalAction::AddRampagingHex { .. } => SOURCE_RAMPAGING_CHALLENGE_ADD,
         LegalAction::ConfirmRampagingChallenge => SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
 
@@ -648,6 +671,36 @@ mod tests {
             LegalAction::ResolvePursuitMove { target: hex },
             LegalAction::UndergroundTravel { target: hex, cost: 2 },
             LegalAction::SelectSecretSiteHex { coord: hex },
+            LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::ClaimFreeAdvancedAction {
+                    index: 0,
+                },
+            },
+            LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::BuyAdvancedAction {
+                    index: 0,
+                },
+            },
+            LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index: 0 },
+            },
+            LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::BuySpell {
+                    index: 0,
+                    use_crystal: false,
+                },
+            },
+            LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::BuyArtifact { index: 0 },
+            },
+            LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::BuyCrystal {
+                    color: mk_types::enums::BasicManaColor::Red,
+                },
+            },
+            LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::Finish,
+            },
             LegalAction::ResolveControlOverOffers {
                 remove_middle_aa: false,
                 remove_middle_spell: false,

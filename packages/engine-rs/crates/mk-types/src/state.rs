@@ -1578,6 +1578,11 @@ pub struct DummyPlayer {
     pub current_turn_index: usize,
 }
 
+/// Default Influence budget per starting level for the Higher-Level Start variant.
+pub const DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL: u32 = 6;
+/// Maximum allowed Influence budget per starting level for the Higher-Level Start variant.
+pub const MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL: u32 = 20;
+
 /// Scenario configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScenarioConfig {
@@ -1600,6 +1605,15 @@ pub struct ScenarioConfig {
     pub starting_fame: u32,
     #[serde(default = "default_starting_level", skip_serializing_if = "is_default_starting_level")]
     pub starting_level: u32,
+    /// Enable the Shades of Tezla "Starting at a Higher Level" pre-game draft.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub higher_level_draft: bool,
+    /// Influence granted per starting level during the Higher-Level Start draft.
+    #[serde(
+        default = "default_higher_level_influence_per_level",
+        skip_serializing_if = "is_default_higher_level_influence_per_level"
+    )]
+    pub higher_level_influence_per_level: u32,
     pub starting_reputation: i8,
 
     // Special rules
@@ -1772,6 +1786,14 @@ fn default_starting_level() -> u32 {
 
 fn is_default_starting_level(level: &u32) -> bool {
     *level == default_starting_level()
+}
+
+fn default_higher_level_influence_per_level() -> u32 {
+    DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL
+}
+
+fn is_default_higher_level_influence_per_level(value: &u32) -> bool {
+    *value == DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL
 }
 
 impl ScenarioConfig {

@@ -157,6 +157,13 @@ export function LobbyScreen({
             {lobby.ambushVariant ? ` · ${VARIANT_LABEL_AMBUSH_FULL}` : ""}
             {lobby.pursuitVariant ? ` · ${VARIANT_PURSUIT_LABEL}` : ""}
             {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
+            {lobby.startingLevel !== undefined
+              ? ` · Higher-Level Start (L${lobby.startingLevel}${
+                  lobby.higherLevelInfluencePerLevel !== undefined
+                    ? `, ${lobby.higherLevelInfluencePerLevel} Inf/lvl`
+                    : ""
+                })`
+              : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}

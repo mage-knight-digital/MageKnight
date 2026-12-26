@@ -160,7 +160,16 @@ impl UndoPolicy {
             | LegalAction::DiscardFactionTokenForBonus { .. }
             | LegalAction::EndMovement
             | LegalAction::ActivateMagicalGlade { .. }
-            | LegalAction::ResolvePursuitMove { .. } => Self::Save,
+            | LegalAction::ResolvePursuitMove { .. }
+            | LegalAction::ResolveHigherLevelDraft {
+                action:
+                    mk_types::legal_action::HigherLevelDraftAction::ClaimFreeAdvancedAction { .. }
+                    | mk_types::legal_action::HigherLevelDraftAction::BuyAdvancedAction { .. }
+                    | mk_types::legal_action::HigherLevelDraftAction::BuyUnit { .. }
+                    | mk_types::legal_action::HigherLevelDraftAction::BuySpell { .. }
+                    | mk_types::legal_action::HigherLevelDraftAction::BuyArtifact { .. }
+                    | mk_types::legal_action::HigherLevelDraftAction::BuyCrystal { .. },
+            } => Self::Save,
 
             // Unconditionally irreversible actions (RNG, hidden draws, offer/pool changes,
             // turn boundaries, or cross-player settlement).
@@ -199,6 +208,9 @@ impl UndoPolicy {
             | LegalAction::ForfeitUnitReward
             | LegalAction::DisbandUnitForReward { .. }
             | LegalAction::ResolveControlOverOffers { .. }
+            | LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::Finish,
+            }
             | LegalAction::InitiatePvp { .. }
             | LegalAction::ChoosePvpAttendance { .. }
             | LegalAction::ForcePvpRetreat { .. } => Self::Checkpoint,

@@ -171,6 +171,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::AssignPvpDamageToUnit { .. } => "AssignPvpDamageToUnit",
         LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact",
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat",
+        LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft",
         LegalAction::Undo => "Undo",
     }
 }
@@ -279,6 +280,9 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         LegalAction::ForcePvpRetreat {
             destination: coord,
             cost: 2,
+        },
+        LegalAction::ResolveHigherLevelDraft {
+            action: mk_types::legal_action::HigherLevelDraftAction::Finish,
         },
         LegalAction::InteractSite { healing: 1 },
         LegalAction::HealUnitAtSite {
@@ -498,7 +502,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 99);
+    assert_eq!(unique_tags.len(), 100);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -1537,6 +1541,8 @@ async fn websocket_contract_fixture() {
         random_tile_orientation: false,
         pursuit_variant: false,
         city_level: None,
+        starting_level: None,
+        higher_level_influence_per_level: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

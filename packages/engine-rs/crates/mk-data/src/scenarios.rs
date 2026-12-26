@@ -3,7 +3,10 @@
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
 use mk_types::scoring::*;
-use mk_types::state::{PredefinedSlotSpec, ScenarioConfig};
+use mk_types::state::{
+    PredefinedSlotSpec, ScenarioConfig, DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+    MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+};
 use std::collections::BTreeMap;
 
 /// Defines canonical `pub const SCENARIO_*` wire IDs, `ALL_SCENARIO_IDS`,
@@ -114,6 +117,39 @@ pub fn effective_tactic_removal_mode(
     }
 }
 
+/// Configure a scenario for the Shades of Tezla "Starting at a Higher Level" variant.
+///
+/// Validates `starting_level` (`2..=MAX_LEVEL`) and `influence_per_level`
+/// (`0..=MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL`, defaulting to
+/// `DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL`), raises `starting_fame` to at least
+/// the threshold for `starting_level`, enables skills, and enables the pre-game draft.
+pub fn apply_higher_level_variant(
+    config: &mut ScenarioConfig,
+    starting_level: u32,
+    influence_per_level: Option<u32>,
+) -> Result<(), String> {
+    if !(2..=crate::levels::MAX_LEVEL).contains(&starting_level) {
+        return Err(format!(
+            "starting_level must be between 2 and {} (got {starting_level})",
+            crate::levels::MAX_LEVEL
+        ));
+    }
+    let inf_per_level = influence_per_level.unwrap_or(DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL);
+    if inf_per_level > MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL {
+        return Err(format!(
+            "higher_level_influence_per_level must be between 0 and {MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL} (got {inf_per_level})"
+        ));
+    }
+    config.starting_level = starting_level;
+    if crate::levels::get_level_from_fame(config.starting_fame) != starting_level {
+        config.starting_fame = crate::levels::LEVEL_THRESHOLDS[(starting_level - 1) as usize];
+    }
+    config.higher_level_draft = true;
+    config.higher_level_influence_per_level = inf_per_level;
+    config.skills_enabled = true;
+    Ok(())
+}
+
 /// First Reconnaissance — solo introductory scenario.
 ///
 /// Map: Wedge shape, 8 countryside + 2 non-city core + 1 city tile.
@@ -132,6 +168,8 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         min_players: 1,
         max_players: 1,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: false,
@@ -223,6 +261,8 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         min_players: 2,
         max_players: 2,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: false,
@@ -306,6 +346,8 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         min_players: 3,
         max_players: 3,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: false,
@@ -389,6 +431,8 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         min_players: 4,
         max_players: 4,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: false,
@@ -488,6 +532,8 @@ fn build_one_to_return(
         min_players: players,
         max_players: players,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         destroyed_cities: false,
         fame_per_city_tile_explored: 0,
         starting_fame: 0,
@@ -621,6 +667,8 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         min_players: 2,
         max_players: 2,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -704,6 +752,8 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         min_players: 3,
         max_players: 3,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -787,6 +837,8 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         min_players: 4,
         max_players: 4,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -930,6 +982,8 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         min_players: 2,
         max_players: 2,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 1,
         starting_reputation: 2,
         skills_enabled: true,
@@ -1013,6 +1067,8 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         min_players: 3,
         max_players: 3,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 1,
         starting_reputation: 2,
         skills_enabled: true,
@@ -1097,6 +1153,8 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         min_players: 4,
         max_players: 4,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 1,
         starting_reputation: 2,
         skills_enabled: true,
@@ -1417,6 +1475,8 @@ pub fn solo_conquest() -> ScenarioConfig {
         min_players: 1,
         max_players: 1,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -1520,6 +1580,8 @@ fn mine_liberation_base(
         min_players: player_count,
         max_players: player_count,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -1656,6 +1718,8 @@ fn full_cooperation_base(
         min_players: player_count,
         max_players: player_count,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -1793,6 +1857,8 @@ fn conquer_and_hold_base(
         min_players: player_count,
         max_players: player_count,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
         skills_enabled: true,
@@ -1940,6 +2006,8 @@ fn druid_nights_base(
         min_players: player_count,
         max_players: player_count,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         destroyed_cities: false,
         fame_per_city_tile_explored: 0,
         starting_fame: 0,
@@ -2098,6 +2166,8 @@ fn dungeon_lords_base(
         min_players: player_count,
         max_players: player_count,
         starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         destroyed_cities: false,
         fame_per_city_tile_explored: 0,
         starting_fame: 0,
@@ -2354,6 +2424,15 @@ mod tests {
             assert!(
                 !config.control_over_offers,
                 "{id}: control_over_offers should default false"
+            );
+            assert!(
+                !config.higher_level_draft,
+                "{id}: higher_level_draft should default false"
+            );
+            assert_eq!(
+                config.higher_level_influence_per_level,
+                DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+                "{id}: higher_level_influence_per_level should default to {DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL}"
             );
         }
     }

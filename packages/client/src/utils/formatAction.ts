@@ -117,6 +117,27 @@ export function formatAction(action: LegalAction): string {
   if ("ChooseLevelUpAdvancedAction" in action) {
     return `Level AA: ${formatEntityName(action.ChooseLevelUpAdvancedAction.advanced_action_id)}`;
   }
+  if ("ResolveHigherLevelDraft" in action) {
+    const sub = action.ResolveHigherLevelDraft.action;
+    switch (sub.type) {
+      case "claim_free_advanced_action":
+        return `Claim free AA #${sub.index + 1}`;
+      case "buy_advanced_action":
+        return `Buy AA #${sub.index + 1}`;
+      case "buy_unit":
+        return `Recruit unit #${sub.index + 1}`;
+      case "buy_spell":
+        return sub.use_crystal
+          ? `Buy spell #${sub.index + 1} (crystal discount)`
+          : `Buy spell #${sub.index + 1}`;
+      case "buy_artifact":
+        return `Buy artifact #${sub.index + 1}`;
+      case "buy_crystal":
+        return `Buy ${formatEntityName(sub.color)} crystal`;
+      case "finish":
+        return "Finish draft";
+    }
+  }
 
   // Fallback: humanize variant name + first string field value
   const type = actionType(action);

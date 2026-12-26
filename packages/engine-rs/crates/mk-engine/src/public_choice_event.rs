@@ -399,7 +399,8 @@ pub(crate) fn public_choice_description(
         | ActivePending::ChallengeRampagingSelection(_)
         | ActivePending::PursuitMoveChoice(_)
         | ActivePending::ControlOverOffers { .. }
-        | ActivePending::SelectSecretSiteHex(_) => None,
+        | ActivePending::SelectSecretSiteHex(_)
+        | ActivePending::HigherLevelDraft(_) => None,
     }
 }
 

@@ -66,6 +66,20 @@ pub enum VolkareAttackDecision {
     FaceVolkareLimited,
 }
 
+/// Sub-action for the Shades of Tezla "Starting at a Higher Level" pre-game draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HigherLevelDraftAction {
+    ClaimFreeAdvancedAction { index: usize },
+    BuyAdvancedAction { index: usize },
+    BuyUnit { index: usize },
+    BuySpell { index: usize, use_crystal: bool },
+    BuyArtifact { index: usize },
+    BuyCrystal { color: BasicManaColor },
+    Finish,
+}
+
 /// A fully parameterized, executable action.
 ///
 /// Every variant carries all data needed for execution — no further
@@ -429,6 +443,10 @@ pub enum LegalAction {
     ResolveControlOverOffers {
         remove_middle_aa: bool,
         remove_middle_spell: bool,
+    },
+    /// Shades of Tezla: take one action in the Higher-Level Start pre-game draft.
+    ResolveHigherLevelDraft {
+        action: HigherLevelDraftAction,
     },
     /// Initiate Player vs. Player combat against a rival sharing the same non-exempt hex.
     InitiatePvp {

@@ -3092,3 +3092,73 @@ test("sendNewGame forwards hotseat teams, sendSelectTeam queues before handshake
     onlinePending.connection.disconnect();
   }
 });
+
+test("sendNewGame forwards higherLevelStart and decodeServerMessage validates lobby startingLevel & influence", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame({
+      launchMode: "solo",
+      playerIds: ["player_0"],
+      heroIds: ["arythea"],
+      seats: [{ playerId: "player_0", heroId: "arythea", controller: "local" }],
+      scenarioId: "solo_conquest",
+      higherLevelStart: { startingLevel: 4, influencePerLevel: 8 },
+    });
+    const sent = JSON.parse(conn.sent[conn.sent.length - 1]!);
+    expect(sent.startingLevel).toBe(4);
+    expect(sent.higherLevelInfluencePerLevel).toBe(8);
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const baseLobby = {
+      gameId: "HLVL01",
+      scenarioId: "full_conquest_2p",
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: "arythea", ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const validBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, startingLevel: 3, higherLevelInfluencePerLevel: 6 },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls.length).toBe(validBefore + 1);
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].startingLevel).toBe(3);
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].higherLevelInfluencePerLevel).toBe(6);
+
+    const errBefore = online.options.onError.mock.calls.length;
+    // Reject out-of-bounds startingLevel
+    online.deliver(
+      JSON.stringify({ type: SERVER_MSG_LOBBY_UPDATE, lobby: { ...baseLobby, startingLevel: 1 } })
+    );
+    online.deliver(
+      JSON.stringify({ type: SERVER_MSG_LOBBY_UPDATE, lobby: { ...baseLobby, startingLevel: 11 } })
+    );
+    // Reject out-of-bounds higherLevelInfluencePerLevel
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, startingLevel: 3, higherLevelInfluencePerLevel: 21 },
+      })
+    );
+    // Reject higherLevelInfluencePerLevel without startingLevel
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, higherLevelInfluencePerLevel: 6 },
+      })
+    );
+    expect(online.options.onError.mock.calls.length).toBe(errBefore + 4);
+  } finally {
+    online.connection.disconnect();
+  }
+});
