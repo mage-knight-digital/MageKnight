@@ -331,6 +331,7 @@ pub(super) fn apply_resolve_unit_maintenance(
         entries.retain(|e| e.unit_instance_id != *unit_instance_id);
         if entries.is_empty() {
             player.pending.active = None;
+            player.pending.restore_stashed_turn_start_pending();
         }
     }
 

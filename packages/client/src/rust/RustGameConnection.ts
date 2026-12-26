@@ -11,6 +11,7 @@ import {
   GAME_LAUNCH_MODE_SOLO,
   hasCustomMapOverride,
   normalizeCompetitiveVariants,
+  RAMPAGE_VARIANT_NONE,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
   type GameConfig,
@@ -710,6 +711,10 @@ function extractSharedLaunchFields(
     config.volkareCampTile && config.volkareCampTile !== "excluded"
       ? config.volkareCampTile
       : undefined;
+  const rampageVariant =
+    config.rampageVariant && config.rampageVariant !== RAMPAGE_VARIANT_NONE
+      ? config.rampageVariant
+      : undefined;
   const controlOverOffers =
     config.launchMode === GAME_LAUNCH_MODE_SOLO && config.controlOverOffers === true;
   const cityLevel = config.cityLevel;
@@ -741,6 +746,7 @@ function extractSharedLaunchFields(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    rampageVariant,
     volkareCampTile,
     controlOverOffers,
     cityLevel,
@@ -815,6 +821,7 @@ function buildNewGameMessage(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    rampageVariant,
     volkareCampTile,
     controlOverOffers,
     cityLevel,
@@ -846,6 +853,7 @@ function buildNewGameMessage(
       ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
       ...(ambushVariant ? { ambushVariant: true } : {}),
       ...(pursuitVariant ? { pursuitVariant: true } : {}),
+      ...(rampageVariant ? { rampageVariant } : {}),
       ...(volkareCampTile ? { volkareCampTile } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...(startingLevel !== undefined ? { startingLevel } : {}),
@@ -871,6 +879,7 @@ function buildNewGameMessage(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(rampageVariant ? { rampageVariant } : {}),
     ...(volkareCampTile ? { volkareCampTile } : {}),
     ...(controlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),

@@ -8,6 +8,9 @@ import {
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   MAP_SHAPE_OPEN,
+  RAMPAGE_VARIANT_MORE_RAMPAGE,
+  RAMPAGE_VARIANT_NONE,
+  RAMPAGE_VARIANT_RAMPAGE,
   TEAM_A,
   TEAM_B,
   TIME_OF_DAY_DAY,
@@ -201,6 +204,14 @@ function isTeam(value: unknown): boolean {
   return value === TEAM_A || value === TEAM_B;
 }
 
+function isRampageVariant(value: unknown): boolean {
+  return (
+    value === RAMPAGE_VARIANT_NONE ||
+    value === RAMPAGE_VARIANT_RAMPAGE ||
+    value === RAMPAGE_VARIANT_MORE_RAMPAGE
+  );
+}
+
 function isLobby(value: unknown): boolean {
   return isRecord(value) &&
     isId(value["gameId"]) &&
@@ -215,6 +226,7 @@ function isLobby(value: unknown): boolean {
       typeof value["randomTileOrientation"] === "boolean") &&
     (value["ambushVariant"] === undefined || typeof value["ambushVariant"] === "boolean") &&
     (value["pursuitVariant"] === undefined || typeof value["pursuitVariant"] === "boolean") &&
+    (value["rampageVariant"] === undefined || isRampageVariant(value["rampageVariant"])) &&
     (value["cityLevel"] === undefined ||
       (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
     (value["startingLevel"] === undefined ||
@@ -373,7 +385,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft, magicalSeals, ghostlyAttacks, envyAndPity,
+    higherLevelDraft, magicalSeals, ghostlyAttacks, envyAndPity, rampageVariant,
     pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
@@ -407,6 +419,7 @@ function isSnapshot(value: unknown): boolean {
       (Array.isArray(magicalSeals) && magicalSeals.every(isMagicalSeal))) &&
     (ghostlyAttacks === undefined || isGhostlyAttacksState(ghostlyAttacks)) &&
     (envyAndPity === undefined || isEnvyAndPityVariant(envyAndPity)) &&
+    (rampageVariant === undefined || isRampageVariant(rampageVariant)) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault)) &&
     (pendingVolkareCoop === undefined || isVolkareCoopState(pendingVolkareCoop));

@@ -3,4 +3,4 @@
 /**
  * Objective configuration within a scoring module.
  */
-export type ObjectiveConfig = { id: string, description: string, pointsEach: number, allCompletedBonus?: number, everyPlayerParticipatedBonus?: number, };
+export type ObjectiveConfig = { id: string, description: string, pointsEach: number, allCompletedBonus?: number, everyPlayerParticipatedBonus?: number, everyPlayerCompletedAllBonus?: number, };

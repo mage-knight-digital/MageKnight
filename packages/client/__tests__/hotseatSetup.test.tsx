@@ -25,6 +25,10 @@ import {
   MAP_SHAPE_OPEN4,
   MAP_SHAPE_OPEN5,
   MAP_SHAPE_WEDGE,
+  RAMPAGE_VARIANT_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_MORE_RAMPAGE,
+  RAMPAGE_VARIANT_NONE,
+  RAMPAGE_VARIANT_RAMPAGE,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_BLITZ_CONQUEST_5P,
   SCENARIO_CONQUER_AND_HOLD_2P,
@@ -61,6 +65,15 @@ import {
   SCENARIO_LOST_RELIC_COOP_3P,
   SCENARIO_LOST_RELIC_COOP_4P,
   SCENARIO_LOST_RELIC_SOLO,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P,
+  SCENARIO_LIFE_AND_DEATH_COOP,
+  SCENARIO_LIFE_AND_DEATH_COOP_2P,
+  SCENARIO_LIFE_AND_DEATH_COOP_3P,
+  SCENARIO_LIFE_AND_DEATH_COOP_4P,
+  SCENARIO_LIFE_AND_DEATH_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   TILE_HEX_OFFSETS,
   VARIANT_PURSUIT_LABEL,
@@ -528,7 +541,6 @@ describe("The Lost Relic (Cooperative & Solo)", () => {
       onlineDom.unmount();
     }
   });
-
   it("enables Lost Legion only at 4p coop and clears Wolfhawk when switching 4p -> 3p", () => {
     const dom = mountInDom(
       <SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} onComplete={() => {}} />
@@ -1756,6 +1768,7 @@ describe("day / night sequence setup", () => {
         undefined,
         false,
         undefined,
+        undefined,
         { mapShape: MAP_SHAPE_OPEN3 }
       )
     ).toBeNull();
@@ -1781,6 +1794,7 @@ describe("day / night sequence setup", () => {
         undefined,
         undefined,
         false,
+        undefined,
         undefined,
         { mapShape: MAP_SHAPE_OPEN3 }
       )
@@ -1961,6 +1975,218 @@ describe("day / night sequence setup", () => {
       });
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("propagates rampageVariant through createGameConfigForSetup, local setup/MarchReview, online create, and rejects drills", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const drillLaunch = getSetupScenarioLaunchConfig("recon_explore", 1)!;
+
+    const noneConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      RAMPAGE_VARIANT_NONE
+    );
+    expect(noneConfig?.rampageVariant).toBeUndefined();
+
+    const rampageConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      RAMPAGE_VARIANT_RAMPAGE
+    );
+    expect(rampageConfig?.rampageVariant).toBe(RAMPAGE_VARIANT_RAMPAGE);
+
+    expect(
+      createGameConfigForSetup(
+        1,
+        [HERO_ARYTHEA],
+        drillLaunch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        RAMPAGE_VARIANT_MORE_RAMPAGE
+      )
+    ).toBeNull();
+
+    // Local flow: select More Rampage!, verify MarchReview displays it, launch with rampageVariant.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(
+        localControls.button(RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_NONE]).getAttribute("aria-pressed")
+      ).toBe("true");
+      localControls.click(RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_MORE_RAMPAGE]);
+      expect(
+        localControls.button(RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_MORE_RAMPAGE]).getAttribute("aria-pressed")
+      ).toBe("true");
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Side Quest</dt><dd>${RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_MORE_RAMPAGE]}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.rampageVariant).toBe(RAMPAGE_VARIANT_MORE_RAMPAGE);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: select Rampage!, verify onCreateOnlineRoom receives rampageVariant.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_RAMPAGE]);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.rampageVariant).toBe(RAMPAGE_VARIANT_RAMPAGE);
+    } finally {
+      onlineDom.unmount();
+    }
+  });
+});
+
+describe("Life and Death", () => {
+  it("configures Competitive, Cooperative, and Solo launch mappings and masks Random Cities", () => {
+    expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_COMPETITIVE, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P, 12],
+      [3, SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P, 15],
+      [4, SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P, 18],
+    ] as const) {
+      expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_COMPETITIVE, count)?.scenarioId).toBe(
+        scenarioId
+      );
+      expect(getSetupScenarioMap(SCENARIO_LIFE_AND_DEATH_COMPETITIVE, count)).toHaveLength(tileCount);
+    }
+    expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_COOP, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_LIFE_AND_DEATH_COOP_2P, 13],
+      [3, SCENARIO_LIFE_AND_DEATH_COOP_3P, 16],
+      [4, SCENARIO_LIFE_AND_DEATH_COOP_4P, 19],
+    ] as const) {
+      expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_COOP, count)?.scenarioId).toBe(
+        scenarioId
+      );
+      expect(getSetupScenarioMap(SCENARIO_LIFE_AND_DEATH_COOP, count)).toHaveLength(tileCount);
+    }
+    expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_SOLO, 1)?.scenarioId).toBe(
+      SCENARIO_LIFE_AND_DEATH_SOLO
+    );
+    expect(getSetupScenarioMap(SCENARIO_LIFE_AND_DEATH_SOLO, 1)).toHaveLength(12);
+
+    const compLaunch = getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_COMPETITIVE, 2)!;
+    const maskedConfig = createGameConfigForSetup(
+      2,
+      [HERO_ARYTHEA, HERO_BRAEVALAR],
+      compLaunch,
+      [EXPANSION_SHADES_OF_TEZLA],
+      undefined,
+      false,
+      false,
+      undefined,
+      true
+    );
+    expect(maskedConfig?.randomCities).toBeUndefined();
+
+    // Hotseat Coop 4p: Shades of Tezla locked, Lost Legion NOT locked, Random Cities hidden, Braevalar enabled.
+    const hotseat = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} onComplete={() => {}} />
+    );
+    const { click, button } = setupControls(hotseat);
+    try {
+      click("Life and Death (Cooperative)");
+      click("4");
+      expect(hotseat.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+      expect(button("The Lost Legion").disabled).toBe(false);
+      expect(button("The Lost Legion").getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      hotseat.unmount();
+    }
+
+    // Solo filter lists Life and Death (Solo) with Shades of Tezla locked.
+    const solo = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_SOLO} onComplete={() => {}} />
+    );
+    const soloControls = setupControls(solo);
+    try {
+      soloControls.click("Life and Death (Solo)");
+      expect(solo.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(soloControls.button("Shades of Tezla").disabled).toBe(true);
+      expect(soloControls.button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      solo.unmount();
     }
   });
 });

@@ -592,6 +592,26 @@ pub fn create_tile_deck(
     let countryside = if config.use_all_available_tiles {
         rng.shuffle(&mut countryside_pool);
         countryside_pool
+    } else if let Some(glade_count) = config.countryside_glade_tile_count {
+        let target_count = config.countryside_tile_count as usize;
+        let glade_target = (glade_count as usize).min(target_count);
+        let (mut glades, mut non_glades): (Vec<TileId>, Vec<TileId>) = countryside_pool
+            .into_iter()
+            .partition(|&id| {
+                get_tile_hexes(id).is_some_and(|hexes| {
+                    hexes.iter().any(|h| h.site_type == Some(SiteType::MagicalGlade))
+                })
+            });
+        rng.shuffle(&mut glades);
+        rng.shuffle(&mut non_glades);
+        let mut selected: Vec<TileId> = glades.into_iter().take(glade_target).collect();
+        selected.extend(
+            non_glades
+                .into_iter()
+                .take(target_count.saturating_sub(selected.len())),
+        );
+        rng.shuffle(&mut selected);
+        selected
     } else if let Some(site_type) = config.preserve_site_tiles {
         let target_count = config.countryside_tile_count as usize;
         let (mut preserved, mut others): (Vec<TileId>, Vec<TileId>) = countryside_pool
@@ -660,31 +680,62 @@ pub fn create_tile_deck(
 
     let mode = config.volkare_camp_tile;
     let city_count = config.city_tile_count as usize;
-    let mut city_pool = if !config.fixed_city_tiles.is_empty()
-        && matches!(mode, VolkareCampTileMode::Excluded | VolkareCampTileMode::RequiredInCoreDeck)
-    {
-        config.fixed_city_tiles.clone()
-    } else {
-        all_city_core_tiles()
-    };
-    if mode == VolkareCampTileMode::CityReplacementRandom {
-        city_pool = all_city_core_tiles();
-        city_pool.push(TileId::CoreVolkare);
-        rng.shuffle(&mut city_pool);
-    } else if config.fixed_city_tiles.is_empty()
-        || matches!(mode, VolkareCampTileMode::CityReplacementGuaranteed | VolkareCampTileMode::CityReplacementFinalChallenge)
-    {
-        rng.shuffle(&mut city_pool);
-    }
+    let use_required_cities = !config.required_city_tiles.is_empty()
+        && matches!(
+            mode,
+            VolkareCampTileMode::Excluded | VolkareCampTileMode::RequiredInCoreDeck
+        );
     let replacement = matches!(
         mode,
         VolkareCampTileMode::CityReplacementGuaranteed
             | VolkareCampTileMode::CityReplacementFinalChallenge
     ) && city_count > 0;
-    let mut cities: Vec<_> = city_pool
-        .into_iter()
-        .take(city_count.saturating_sub(usize::from(replacement)))
-        .collect();
+    let mut cities: Vec<_> = if use_required_cities {
+        let mut required = Vec::new();
+        for &tile_id in &config.required_city_tiles {
+            if is_city_tile(tile_id) && !required.contains(&tile_id) {
+                required.push(tile_id);
+            }
+        }
+        let mut remaining: Vec<_> = all_city_core_tiles()
+            .into_iter()
+            .filter(|tile_id| !required.contains(tile_id))
+            .collect();
+        rng.shuffle(&mut remaining);
+        let mut selected: Vec<_> = required.into_iter().take(city_count).collect();
+        selected.extend(
+            remaining
+                .into_iter()
+                .take(city_count.saturating_sub(selected.len())),
+        );
+        rng.shuffle(&mut selected);
+        selected
+    } else {
+        let mut city_pool = if !config.fixed_city_tiles.is_empty()
+            && matches!(mode, VolkareCampTileMode::Excluded | VolkareCampTileMode::RequiredInCoreDeck)
+        {
+            config.fixed_city_tiles.clone()
+        } else {
+            all_city_core_tiles()
+        };
+        if mode == VolkareCampTileMode::CityReplacementRandom {
+            city_pool = all_city_core_tiles();
+            city_pool.push(TileId::CoreVolkare);
+            rng.shuffle(&mut city_pool);
+        } else if config.fixed_city_tiles.is_empty()
+            || matches!(
+                mode,
+                VolkareCampTileMode::CityReplacementGuaranteed
+                    | VolkareCampTileMode::CityReplacementFinalChallenge
+            )
+        {
+            rng.shuffle(&mut city_pool);
+        }
+        city_pool
+            .into_iter()
+            .take(city_count.saturating_sub(usize::from(replacement)))
+            .collect()
+    };
     if replacement {
         cities.push(TileId::CoreVolkare);
         if mode == VolkareCampTileMode::CityReplacementGuaranteed {

@@ -13,6 +13,7 @@ import type {
   EnvyAndPityVariant,
   ExpansionId,
   MagicalSealsVariant,
+  RampageVariant,
   TimeOfDay,
   VolkareCampVariantMode,
   VolkareCombatLevel,
@@ -20,6 +21,7 @@ import type {
 } from "@mage-knight/shared";
 import {
   ALL_EXPANSIONS,
+  ALL_RAMPAGE_VARIANTS,
   CUSTOM_MAP_SHAPES,
   VOLKARE_COMBAT_LEVELS,
   VOLKARE_RACE_LEVELS,
@@ -42,6 +44,9 @@ import {
   MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   MIN_CITY_LEVEL,
   MIN_HIGHER_LEVEL,
+  RAMPAGE_VARIANT_DESCRIPTION,
+  RAMPAGE_VARIANT_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_LABEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
@@ -115,6 +120,8 @@ interface AdventureStepProps {
   readonly onToggleAmbushVariant?: () => void;
   readonly pursuitVariant?: boolean;
   readonly onTogglePursuitVariant?: () => void;
+  readonly rampageVariant?: RampageVariant;
+  readonly onRampageVariantChange?: (variant: RampageVariant) => void;
   readonly volkareCampTile?: VolkareCampVariantMode;
   readonly onVolkareCampTileChange?: (mode: VolkareCampVariantMode) => void;
   /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
@@ -183,6 +190,8 @@ export function AdventureStep({
   onToggleAmbushVariant,
   pursuitVariant,
   onTogglePursuitVariant,
+  rampageVariant,
+  onRampageVariantChange,
   volkareCampTile,
   onVolkareCampTileChange,
   controlOverOffers,
@@ -581,6 +590,28 @@ export function AdventureStep({
               ))}
             </div>
           )}
+
+        {rampageVariant !== undefined && onRampageVariantChange && (
+          <div
+            className="setup-feature__option"
+            role="group"
+            aria-label={RAMPAGE_VARIANT_LABEL}
+            title={RAMPAGE_VARIANT_DESCRIPTION}
+          >
+            <span className="setup-feature__option-label">{RAMPAGE_VARIANT_LABEL}</span>
+            {ALL_RAMPAGE_VARIANTS.map((variant) => (
+              <button
+                key={variant}
+                type="button"
+                className={`setup-toggle ${rampageVariant === variant ? "is-on" : ""}`}
+                onClick={() => onRampageVariantChange(variant)}
+                aria-pressed={rampageVariant === variant}
+              >
+                {RAMPAGE_VARIANT_DISPLAY_NAMES[variant]}
+              </button>
+            ))}
+          </div>
+        )}
 
         {higherLevelStartEnabled &&
           higherLevelStartingLevel !== undefined &&

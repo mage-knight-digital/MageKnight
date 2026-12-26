@@ -1503,8 +1503,9 @@ pub(super) fn apply_add_elite_to_offer(
     // Deduct influence
     state.players[player_idx].influence_points -= cost;
 
-    // Pop from unit deck and add to unit offer
-    if let Some(unit_id) = state.decks.unit_deck.pop() {
+    // Draw from top of unit deck (index 0) and add to unit offer
+    if !state.decks.unit_deck.is_empty() {
+        let unit_id = state.decks.unit_deck.remove(0);
         crate::volkare::push_unit_offer(state, unit_id);
     }
 

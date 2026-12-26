@@ -7,7 +7,7 @@
 
 import { formatTimeOfDay } from "./events/narrateRustEvent.js";
 import type { HeroId } from "./hero.js";
-import type { ExpansionId, ScenarioId, TeamId } from "./scenarios.js";
+import type { ExpansionId, RampageVariant, ScenarioId, TeamId } from "./scenarios.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "./stateConstants.js";
 
 export const GAME_LAUNCH_MODE_SOLO = "solo" as const;
@@ -355,6 +355,8 @@ export interface GameConfig {
     | "city_replacement_guaranteed"
     | "city_replacement_final_challenge"
     | "city_replacement_random";
+  /** Optional Rampage! / More Rampage! side-quest variant. */
+  readonly rampageVariant?: RampageVariant;
   /** Optional Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end. */
   readonly controlOverOffers?: boolean;
   /** Optional Shades of Tezla "Starting at a Higher Level" pre-game draft variant. */

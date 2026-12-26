@@ -1045,6 +1045,22 @@ pub enum ScenarioEndTrigger {
     AllDungeonsConqueredAndMapRevealed,
     /// Volkare's Return (#506) / Blitz (#507): ends when Volkare's army is destroyed.
     VolkareDefeated,
+    FactionLeadersDefeated,
+}
+
+/// Scenario-specific faction tile placement and reveal rules (Shades of Tezla).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FactionTileRules {
+    #[default]
+    None,
+    LifeAndDeath,
+}
+
+impl FactionTileRules {
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
 }
 
 // =============================================================================
@@ -1060,6 +1076,27 @@ pub enum TacticRemovalMode {
     VoteOne,
     RemoveOne,
     RemoveTwo,
+}
+
+// =============================================================================
+// Rampage! Side-Quest Variant
+// =============================================================================
+
+/// Optional Rampage! / More Rampage! side-quest variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RampageVariant {
+    #[default]
+    None,
+    Rampage,
+    MoreRampage,
+}
+
+impl RampageVariant {
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
 }
 
 // =============================================================================

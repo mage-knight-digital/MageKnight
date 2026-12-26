@@ -127,6 +127,7 @@ async fn create_game_handler(
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
             pursuit_variant: req.pursuit_variant.unwrap_or(false),
+            rampage_variant: req.rampage_variant.unwrap_or_default(),
             volkare_camp_tile: req.volkare_camp_tile,
             randomize_teams: req.randomize_teams.unwrap_or(false),
             custom_map: req.custom_map,
@@ -930,6 +931,7 @@ async fn handle_ws_text_frame(
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             control_over_offers,
             city_level,
@@ -982,6 +984,7 @@ async fn handle_ws_text_frame(
                     ambush_variant,
                     random_tile_orientation,
                     pursuit_variant,
+                    rampage_variant,
                     volkare_camp_tile,
                     control_over_offers,
                     city_level,
@@ -1049,6 +1052,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: None,
                     random_tile_orientation: None,
                     pursuit_variant: None,
+                    rampage_variant: None,
                     volkare_camp_tile: None,
                     control_over_offers: None,
                     city_level: None,
@@ -1119,6 +1123,7 @@ async fn handle_ws_text_frame(
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             city_level,
             starting_level,
@@ -1147,6 +1152,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
                     pursuit_variant: pursuit_variant.unwrap_or(false),
+                    rampage_variant: rampage_variant.unwrap_or_default(),
                     volkare_camp_tile,
                     randomize_teams: randomize_teams.unwrap_or(false),
                     custom_map,
@@ -2072,6 +2078,7 @@ mod tests {
                 ambush_variant,
                 random_tile_orientation,
                 pursuit_variant,
+                rampage_variant,
                 volkare_camp_tile,
                 city_level,
                 starting_level,
@@ -2092,6 +2099,7 @@ mod tests {
                 assert!(ambush_variant.is_none());
                 assert!(random_tile_orientation.is_none());
                 assert!(pursuit_variant.is_none());
+                assert!(rampage_variant.is_none());
                 assert!(volkare_camp_tile.is_none());
                 assert!(city_level.is_none());
                 assert!(starting_level.is_none());
@@ -2157,6 +2165,7 @@ mod tests {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            rampage_variant: mk_types::enums::RampageVariant::None,
             volkare_camp_tile: None,
             city_level: None,
             starting_level: None,
@@ -7653,7 +7662,7 @@ mod tests {
     async fn city_level_validates_and_overrides_solo_conquest_garrisons_over_http_ws_and_local() {
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
-        use mk_data::city_garrison::get_city_garrison;
+        use mk_data::city_garrison::get_scaled_city_garrison;
         use mk_data::scenarios::{SCENARIO_FULL_CONQUEST_2P, SCENARIO_SOLO_CONQUEST};
         use mk_types::enums::{BasicManaColor, SiteType, TileId};
         use mk_types::hex::HexCoord;
@@ -7878,7 +7887,7 @@ mod tests {
                 .map(|e| e.color)
                 .collect(),
         );
-        let expected_green = sorted_colors(get_city_garrison(BasicManaColor::Green, 9).to_vec());
+        let expected_green = sorted_colors(get_scaled_city_garrison(BasicManaColor::Green, 9));
         assert_eq!(actual_green, expected_green);
 
         state.combat = None;
@@ -7892,8 +7901,8 @@ mod tests {
                 .map(|e| e.color)
                 .collect(),
         );
-        let expected_blue = sorted_colors(get_city_garrison(BasicManaColor::Blue, 9).to_vec());
-        let blue_level_8 = sorted_colors(get_city_garrison(BasicManaColor::Blue, 8).to_vec());
+        let expected_blue = sorted_colors(get_scaled_city_garrison(BasicManaColor::Blue, 9));
+        let blue_level_8 = sorted_colors(get_scaled_city_garrison(BasicManaColor::Blue, 8));
         assert_eq!(actual_blue, expected_blue);
         assert_ne!(actual_blue, blue_level_8);
 
@@ -9402,9 +9411,12 @@ mod tests {
 
     #[tokio::test]
     async fn custom_map_propagates_and_rejects_invalid_and_drill_requests() {
+        use axum::body::Body;
+        use axum::http::Request;
         use mk_data::scenarios::SCENARIO_SOLO_CONQUEST;
         use mk_types::enums::MapShape;
         use mk_types::state::CustomMapConfig;
+        use tower::ServiceExt;
 
         // 1. Solo drill rejects customMap.
         let drill_err = create_session_from_new_game(NewGameParams {
@@ -9512,9 +9524,6 @@ mod tests {
         assert_eq!(hotseat.state.scenario_config.city_tile_count, 1);
 
         // 5. HTTP POST /games rejects invalid customMap with ERR_INVALID_MAP_CONFIG and echoes valid override.
-        use axum::body::Body;
-        use axum::http::Request;
-        use tower::ServiceExt;
         let app = build_router(
             Arc::new(Mutex::new(RoomRegistry::default())),
             Arc::new(Mutex::new(LocalSessionRegistry::default())),
@@ -9551,6 +9560,7 @@ mod tests {
         assert_eq!(bad_body["error"], protocol::ERR_INVALID_MAP_CONFIG);
 
         let ok_resp = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -9590,5 +9600,301 @@ mod tests {
                 "cityTileCount": 1
             })
         );
+    }
+
+    #[tokio::test]
+    async fn rampage_variant_propagates_over_http_solo_hotseat_and_room_lobby() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use mk_types::enums::RampageVariant;
+        use tower::ServiceExt;
+
+        // 1. Solo new_game propagates rampage_variant and overrides starting reputation.
+        for (input, expected_variant, expected_rep) in [
+            (None, RampageVariant::None, 0),
+            (Some(RampageVariant::Rampage), RampageVariant::Rampage, -2),
+            (Some(RampageVariant::MoreRampage), RampageVariant::MoreRampage, -4),
+        ] {
+            let solo = create_session_from_new_game(NewGameParams {
+                hero: Some(Hero::Arythea),
+                seed: Some(42),
+                launch_mode: Some(LaunchMode::Solo),
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+                rampage_variant: input,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(solo.state.scenario_config.rampage_variant, expected_variant);
+            assert_eq!(solo.state.players[0].reputation, expected_rep);
+            let client = mk_engine::client_state::to_client_state(
+                &solo.state,
+                &PlayerId::from(DEFAULT_PLAYER_ID),
+            );
+            assert_eq!(client.rampage_variant, expected_variant);
+        }
+
+        // 2. Training drill rejects non-none rampage_variant.
+        assert!(create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            rampage_variant: Some(RampageVariant::Rampage),
+            ..Default::default()
+        })
+        .is_err());
+
+        // 3. Hotseat Blitz Conquest overrides +2 starting rep down to -4 under MoreRampage.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            rampage_variant: Some(RampageVariant::MoreRampage),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            hotseat.state.scenario_config.rampage_variant,
+            RampageVariant::MoreRampage
+        );
+        assert!(hotseat.state.players.iter().all(|p| p.reputation == -4));
+
+        // 4. HTTP POST /games propagates rampageVariant into LobbyState and omits when none.
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                            "rampageVariant": "more_rampage"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let bootstrap: RoomBootstrapResponse = read_json_body(resp).await;
+        assert_eq!(bootstrap.lobby.rampage_variant, RampageVariant::MoreRampage);
+        let lobby_json = serde_json::to_value(&bootstrap.lobby).unwrap();
+        assert_eq!(lobby_json["rampageVariant"], "more_rampage");
+
+        let default_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(default_resp.status(), StatusCode::CREATED);
+        let default_bootstrap: RoomBootstrapResponse = read_json_body(default_resp).await;
+        assert_eq!(default_bootstrap.lobby.rampage_variant, RampageVariant::None);
+        let default_json = serde_json::to_value(&default_bootstrap.lobby).unwrap();
+        assert!(default_json.get("rampageVariant").is_none());
+
+        // 5. Explicit null deserializes cleanly as None on HTTP DTO and WS messages.
+        let req_null: CreateGameRequest = serde_json::from_value(serde_json::json!({
+            "playerCount": 2,
+            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+            "rampageVariant": null
+        }))
+        .unwrap();
+        assert!(req_null.rampage_variant.is_none());
+        let new_game_null: ClientMessage = serde_json::from_value(serde_json::json!({
+            "type": "new_game",
+            "hero": "arythea",
+            "rampageVariant": null
+        }))
+        .unwrap();
+        assert!(matches!(
+            new_game_null,
+            ClientMessage::NewGame {
+                rampage_variant: None,
+                ..
+            }
+        ));
+        let create_room_null: ClientMessage = serde_json::from_value(serde_json::json!({
+            "type": "create_room",
+            "playerCount": 2,
+            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+            "rampageVariant": null
+        }))
+        .unwrap();
+        assert!(matches!(
+            create_room_null,
+            ClientMessage::CreateRoom {
+                rampage_variant: None,
+                ..
+            }
+        ));
+
+        let null_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                            "rampageVariant": null
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(null_resp.status(), StatusCode::CREATED);
+        let null_body: serde_json::Value = read_json_body(null_resp).await;
+        assert!(null_body["lobby"].get("rampageVariant").is_none());
+
+        // 6. Live WS new_game and 2-player WS create_room -> join_game -> select_hero (start_game_if_ready).
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // 6a. WS new_game (solo) propagates rampageVariant: "rampage" and -2 reputation.
+        let (mut ws_solo, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws solo");
+        assert_eq!(ws_recv_json(&mut ws_solo).await["type"], "hello");
+        ws_send_json(
+            &mut ws_solo,
+            serde_json::json!({
+                "type": "new_game",
+                "hero": "arythea",
+                "seed": 42,
+                "launchMode": "solo",
+                "scenarioId": mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+                "rampageVariant": "rampage"
+            }),
+        )
+        .await;
+        let mut saw_solo_rampage = false;
+        for _ in 0..5 {
+            let msg = ws_recv_json(&mut ws_solo).await;
+            if msg["type"] == "state_update" {
+                assert_eq!(msg["state"]["rampageVariant"], serde_json::json!("rampage"));
+                assert_eq!(msg["state"]["players"][0]["reputation"], serde_json::json!(-2));
+                saw_solo_rampage = true;
+                break;
+            }
+        }
+        assert!(saw_solo_rampage, "expected solo state_update with rampageVariant: rampage");
+
+        // 6b. WS create_room -> join_game -> select_hero starts online room with more_rampage and -4 rep for both players.
+        let (mut ws1, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws 1");
+        assert_eq!(ws_recv_json(&mut ws1).await["type"], "hello");
+        ws_send_json(
+            &mut ws1,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_BLITZ_CONQUEST_2P,
+                "heroId": "arythea",
+                "rampageVariant": "more_rampage"
+            }),
+        )
+        .await;
+        let joined = ws_recv_json(&mut ws1).await;
+        assert_eq!(joined["type"], "session_joined");
+        assert_eq!(
+            joined["lobby"]["rampageVariant"],
+            serde_json::json!("more_rampage")
+        );
+        let room_id = joined["gameId"].as_str().unwrap().to_string();
+
+        let (mut ws2, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws 2");
+        assert_eq!(ws_recv_json(&mut ws2).await["type"], "hello");
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({
+                "type": "join_game",
+                "gameId": room_id
+            }),
+        )
+        .await;
+        let _ = ws_recv_json(&mut ws2).await;
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({
+                "type": "select_hero",
+                "heroId": "tovak"
+            }),
+        )
+        .await;
+        let mut saw_room_rampage = false;
+        for _ in 0..5 {
+            let msg = ws_recv_json(&mut ws2).await;
+            if msg["type"] == "state_update" {
+                assert_eq!(
+                    msg["state"]["rampageVariant"],
+                    serde_json::json!("more_rampage")
+                );
+                let players = msg["state"]["players"].as_array().unwrap();
+                assert_eq!(players.len(), 2);
+                assert!(players.iter().all(|p| p["reputation"] == serde_json::json!(-4)));
+                saw_room_rampage = true;
+                break;
+            }
+        }
+        assert!(
+            saw_room_rampage,
+            "expected started room state_update with rampageVariant: more_rampage and -4 rep"
+        );
+
+        server_task.abort();
     }
 }

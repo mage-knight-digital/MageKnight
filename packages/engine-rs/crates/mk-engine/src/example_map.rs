@@ -19,14 +19,21 @@ fn is_touching(a: HexCoord, b: HexCoord) -> bool {
 }
 
 fn is_legal_explore_slot(
-    coord: HexCoord,
+    tile_id: TileId,
     is_core: bool,
     slot: &TileSlot,
     shape: MapShape,
     all_slots: &BTreeMap<String, TileSlot>,
     placed: &[TilePlacement],
+    state: Option<&mk_types::state::GameState>,
 ) -> bool {
+    let coord = slot.coord;
     if is_core && is_coastline_slot(slot, shape, all_slots) {
+        return false;
+    }
+    if mk_data::tiles::is_city_tile(tile_id)
+        && state.is_some_and(|st| crate::faction_scenarios::is_forbidden_city_slot(st, slot))
+    {
         return false;
     }
     let adj_count = placed
@@ -65,6 +72,7 @@ fn try_greedy(
     deck: &[(TileId, bool)],
     map: &MapState,
     shape: MapShape,
+    state: Option<&mk_types::state::GameState>,
 ) -> Option<Vec<TilePlacement>> {
     let mut remaining = free_slots.to_vec();
     let mut placed = map.tiles.clone();
@@ -73,12 +81,13 @@ fn try_greedy(
             .iter()
             .position(|slot| {
                 is_legal_explore_slot(
-                    slot.coord,
+                    tile_id,
                     is_core,
                     slot,
                     shape,
                     &map.tile_slots,
                     &placed,
+                    state,
                 )
             })?;
         placed.push(TilePlacement {
@@ -97,6 +106,7 @@ struct BacktrackSolver<'a> {
     deck: &'a [(TileId, bool)],
     map: &'a MapState,
     shape: MapShape,
+    state: Option<&'a mk_types::state::GameState>,
     used: Vec<bool>,
     placed: Vec<TilePlacement>,
     failed: BTreeSet<(usize, Vec<bool>)>,
@@ -114,12 +124,13 @@ impl BacktrackSolver<'_> {
         for (slot_idx, slot) in self.free_slots.iter().enumerate() {
             if self.used[slot_idx]
                 || !is_legal_explore_slot(
-                    slot.coord,
+                    tile_id,
                     is_core,
                     slot,
                     self.shape,
                     &self.map.tile_slots,
                     &self.placed,
+                    self.state,
                 )
             {
                 continue;
@@ -151,6 +162,22 @@ impl BacktrackSolver<'_> {
 /// memoized backtracking if the greedy order stalls. Predefined maps match each
 /// tile to a free slot of the same `slot_tier`.
 pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
+    example_map_inner(map, shape, None)
+}
+
+/// Deal remaining tiles while honoring scenario placement bans (e.g., Life and Death Open4 Southern city ban).
+pub fn example_map_for_state(
+    map: &MapState,
+    state: &mk_types::state::GameState,
+) -> Vec<TilePlacement> {
+    example_map_inner(map, state.scenario_config.map_shape, Some(state))
+}
+
+fn example_map_inner(
+    map: &MapState,
+    shape: MapShape,
+    state: Option<&mk_types::state::GameState>,
+) -> Vec<TilePlacement> {
     let mut free_slots: Vec<&TileSlot> = map.tile_slots.values().filter(|s| !s.filled).collect();
     free_slots.sort_by_key(|slot| {
         let (first, last) = row_column_bounds(slot.row, &map.tile_slots);
@@ -188,7 +215,7 @@ pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
         return placed;
     }
 
-    if let Some(placed) = try_greedy(&free_slots, &deck, map, shape) {
+    if let Some(placed) = try_greedy(&free_slots, &deck, map, shape, state) {
         return placed;
     }
 
@@ -197,6 +224,7 @@ pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
         deck: &deck,
         map,
         shape,
+        state,
         used: vec![false; free_slots.len()],
         placed: map.tiles.clone(),
         failed: BTreeSet::new(),
@@ -230,7 +258,7 @@ mod tests {
         let mut state =
             create_solo_game_with_scenario(1, Hero::Arythea, config.clone(), scenario_id);
         place_initial_tiles(&mut state);
-        let placed = example_map(&state.map, config.map_shape);
+        let placed = example_map_for_state(&state.map, &state);
         (config, state.map, placed)
     }
 
@@ -269,12 +297,13 @@ mod tests {
             );
             assert!(
                 is_legal_explore_slot(
-                    tile.center_coord,
+                    tile.tile_id,
                     is_core,
                     slot,
                     config.map_shape,
                     &map.tile_slots,
                     earlier,
+                    None,
                 ),
                 "{label} could not place {:?} at {:?}",
                 tile.tile_id,
@@ -440,7 +469,7 @@ mod tests {
         });
         assert_eq!(free_slots.len(), 3);
         assert!(
-            try_greedy(&free_slots, &deck, &state.map, cfg.map_shape).is_none(),
+            try_greedy(&free_slots, &deck, &state.map, cfg.map_shape, None).is_none(),
             "greedy must stall after placing the extra countryside tile at (2,1)"
         );
 
@@ -449,6 +478,7 @@ mod tests {
             deck: &deck,
             map: &state.map,
             shape: cfg.map_shape,
+            state: None,
             used: vec![false; free_slots.len()],
             placed: state.map.tiles.clone(),
             failed: BTreeSet::new(),

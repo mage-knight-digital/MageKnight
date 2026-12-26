@@ -663,8 +663,9 @@ pub(super) fn execute_free_recruit(
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
-    // Replenish offer from unit deck
-    if let Some(next_unit) = state.decks.unit_deck.pop() {
+    // Replenish offer from top of unit deck (index 0)
+    if !state.decks.unit_deck.is_empty() {
+        let next_unit = state.decks.unit_deck.remove(0);
         crate::volkare::push_unit_offer(state, next_unit);
         if let Some(stack) = undo {
             stack.set_checkpoint();

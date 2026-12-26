@@ -9,7 +9,7 @@ use mk_engine::setup::{
     create_multiplayer_game, place_initial_tiles, try_create_multiplayer_game_with_teams,
 };
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{DayNightSequence, Hero, Team, VolkareCampTileMode};
+use mk_types::enums::{DayNightSequence, Hero, RampageVariant, Team, VolkareCampTileMode};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -126,7 +126,11 @@ pub fn apply_city_level_override(
     if !mk_data::city_garrison::is_valid_city_level(level) {
         return Err(LobbyError::InvalidCityLevel(level));
     }
-    if !config.cities_can_be_entered || config.cities_friendly_no_leader || config.destroyed_cities {
+    if !config.cities_can_be_entered
+        || config.cities_friendly_no_leader
+        || config.destroyed_cities
+        || config.faction_tile_rules != mk_types::enums::FactionTileRules::None
+    {
         return Err(LobbyError::InvalidScenario(
             "City level override is only available for scenarios with assaultable cities."
                 .to_string(),
@@ -671,6 +675,7 @@ pub struct CreateRoomOptions {
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
+    pub rampage_variant: RampageVariant,
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
     pub randomize_teams: bool,
     pub custom_map: Option<CustomMapConfig>,
@@ -694,6 +699,7 @@ struct GameRoom {
     ambush_variant: bool,
     random_tile_orientation: bool,
     pursuit_variant: bool,
+    rampage_variant: RampageVariant,
     volkare_camp_tile: Option<VolkareCampTileMode>,
     city_level: Option<u32>,
     starting_level: Option<u32>,
@@ -722,6 +728,7 @@ impl GameRoom {
             ambush_variant: self.ambush_variant,
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
+            rampage_variant: self.rampage_variant,
             volkare_camp_tile: self.volkare_camp_tile,
             city_level: self.city_level,
             starting_level: self.starting_level,
@@ -807,6 +814,7 @@ impl GameRoom {
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         scenario_config.pursuit_variant = self.pursuit_variant;
+        scenario_config.rampage_variant = self.rampage_variant;
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
         apply_balanced_development(&mut scenario_config, self.balanced_development)
@@ -1021,6 +1029,7 @@ impl RoomRegistry {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            rampage_variant: RampageVariant::None,
             volkare_camp_tile: None,
             randomize_teams: false,
             custom_map: None,
@@ -1048,6 +1057,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             randomize_teams,
             custom_map,
@@ -1131,6 +1141,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             city_level,
             starting_level,
@@ -3238,6 +3249,7 @@ mod tests {
             SCENARIO_CONQUER_AND_HOLD_2P,
             SCENARIO_MINE_LIBERATION_2P,
             mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+            mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
         ] {
             let err = reg
                 .create_room_with_options(CreateRoomOptions {

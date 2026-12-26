@@ -22,6 +22,7 @@ import type {
   GameConfig,
   HeroId,
   MagicalSealsVariant,
+  RampageVariant,
   ScenarioId,
   TeamId,
   TimeOfDay,
@@ -37,6 +38,7 @@ import {
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
   MAP_SHAPE_WEDGE,
+  RAMPAGE_VARIANT_NONE,
   SCENARIO_BLITZ_CONQUEST_2P,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_BLITZ_CONQUEST_4P,
@@ -102,6 +104,15 @@ import {
   normalizeCompetitiveVariants,
   type VolkareCombatLevel,
   type VolkareRaceLevel,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P,
+  SCENARIO_LIFE_AND_DEATH_COOP,
+  SCENARIO_LIFE_AND_DEATH_COOP_2P,
+  SCENARIO_LIFE_AND_DEATH_COOP_3P,
+  SCENARIO_LIFE_AND_DEATH_COOP_4P,
+  SCENARIO_LIFE_AND_DEATH_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -119,6 +130,7 @@ import {
   getScenarioExpansions,
   hasCustomMapOverride,
   isHeroAvailable,
+  isLifeAndDeathScenario,
   isLostRelicScenario,
   isTeamScenario,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
@@ -208,6 +220,9 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_VOLKARES_RETURN
   | typeof SETUP_SCENARIO_VOLKARES_RETURN_BLITZ
   | typeof SETUP_SCENARIO_VOLKARES_QUEST
+  | typeof SCENARIO_LIFE_AND_DEATH_COMPETITIVE
+  | typeof SCENARIO_LIFE_AND_DEATH_COOP
+  | typeof SCENARIO_LIFE_AND_DEATH_SOLO
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -506,6 +521,58 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 2,
     tableLength: "Short game",
     objective: "Recover both relic pieces",
+  },
+  {
+    key: SCENARIO_LIFE_AND_DEATH_COMPETITIVE,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LIFE_AND_DEATH_COMPETITIVE],
+    tagline: "Defeat both Avatars of Tezla in 6 rounds",
+    premise:
+      "The Elementalists and Dark Crusaders wage war across a divided realm. Battle into Hidden Valley and the Necropolis to defeat both Avatars of Tezla and claim the title of Greatest Enemy.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P },
+      3: { scenarioId: SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P },
+      4: { scenarioId: SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "About 2–3 hours",
+    objective: "Defeat both Faction Leaders",
+  },
+  {
+    key: SCENARIO_LIFE_AND_DEATH_COOP,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LIFE_AND_DEATH_COOP],
+    tagline: "Unite to defeat both Avatars of Tezla",
+    premise:
+      "Join forces across a fully open realm with a Dummy Player to liberate Magical Glades and Graveyards, then topple both the Elementalist and Dark Crusader Faction Leaders before Round 6 ends.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_LIFE_AND_DEATH_COOP_2P },
+      3: { scenarioId: SCENARIO_LIFE_AND_DEATH_COOP_3P },
+      4: { scenarioId: SCENARIO_LIFE_AND_DEATH_COOP_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "About 2–3 hours",
+    objective: "Defeat both Faction Leaders together",
+  },
+  {
+    key: SCENARIO_LIFE_AND_DEATH_SOLO,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LIFE_AND_DEATH_SOLO],
+    tagline: "Solo battle against both Avatars of Tezla",
+    premise:
+      "Venture alone against the warring factions of Shades of Tezla. Race the Dummy Player across six rounds to defeat both level 6 Faction Leaders in Hidden Valley and the Necropolis.",
+    launchConfig: {
+      scenarioId: SCENARIO_LIFE_AND_DEATH_SOLO,
+    },
+    minPlayers: 1,
+    maxPlayers: 1,
+    rounds: 6,
+    tableLength: "About 2 hours",
+    objective: "Defeat both Faction Leaders",
   },
   {
     key: SETUP_SCENARIO_MINE_LIBERATION,
@@ -833,10 +900,14 @@ export function createGameConfigForSetup(
   magicalSeals?: MagicalSealsVariant,
   ghostlyAttacks = false,
   envyAndPity?: EnvyAndPityVariant,
+  rampageVariant: RampageVariant = RAMPAGE_VARIANT_NONE,
   customMap?: CustomMapConfig
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
+    return null;
+  }
+  if (rampageVariant !== RAMPAGE_VARIANT_NONE && launchConfig.serverScenario) {
     return null;
   }
   const hasCustomMap = hasCustomMapOverride(customMap);
@@ -922,6 +993,8 @@ export function createGameConfigForSetup(
     ghostlyAttacks: effectiveGhostlyAttacks,
     envyAndPity: effectiveEnvyAndPity,
   });
+  const effectiveRandomCities =
+    randomCities && !isLifeAndDeathScenario(launchConfig.scenarioId);
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -934,7 +1007,7 @@ export function createGameConfigForSetup(
     ...(nonStandardDayNight ? { dayNightSequence: nonStandardDayNight } : {}),
     ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
     ...(effectiveJustFame ? { justFameVariant: true } : {}),
-    ...(randomCities ? { randomCities: true } : {}),
+    ...(effectiveRandomCities ? { randomCities: true } : {}),
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
@@ -942,6 +1015,7 @@ export function createGameConfigForSetup(
     supportsVolkareCampVariant(launchConfig.scenarioId)
       ? { volkareCampTile }
       : {}),
+    ...(rampageVariant !== RAMPAGE_VARIANT_NONE ? { rampageVariant } : {}),
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
@@ -966,6 +1040,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly rampageVariant?: RampageVariant;
   readonly volkareCampTile?: VolkareCampVariantMode;
   readonly randomizeTeams?: boolean;
   readonly cityLevel?: number;
@@ -1062,6 +1137,7 @@ export function SetupScreen({
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
+  const [rampageVariant, setRampageVariant] = useState<RampageVariant>(RAMPAGE_VARIANT_NONE);
   const [volkareCampTile, setVolkareCampTile] = useState<VolkareCampVariantMode>(
     VOLKARE_CAMP_TILE_EXCLUDED
   );
@@ -1099,7 +1175,8 @@ export function SetupScreen({
   const scenarioId = launchConfig?.scenarioId;
   const isCurrentTeamScenario = isTeamScenario(scenarioId);
   const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
-  const supportsRandomCities = !isLostRelicScenario(selectedScenarioKey);
+  const supportsRandomCities =
+    !isLostRelicScenario(selectedScenarioKey) && !isLifeAndDeathScenario(selectedScenarioKey);
   const supportsVolkareCamp = supportsVolkareCampVariant(scenarioId);
   const effectiveVolkareCampTile = supportsVolkareCamp
     ? volkareCampTile
@@ -1116,6 +1193,8 @@ export function SetupScreen({
     supportsEnvyAndPity && !effectiveMagicalSeals && !effectiveGhostlyAttacks
       ? envyAndPity
       : undefined;
+  const supportsRampageVariant = supportsHigherLevelStart;
+  const effectiveRampageVariant = supportsRampageVariant ? rampageVariant : RAMPAGE_VARIANT_NONE;
   const effectiveHigherLevelStart = useMemo(
     () =>
       supportsHigherLevelStart && higherLevelStartEnabled && !effectiveMagicalSeals
@@ -1251,6 +1330,7 @@ export function SetupScreen({
       }
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
+        setRampageVariant(RAMPAGE_VARIANT_NONE);
       }
       if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
@@ -1458,6 +1538,9 @@ export function SetupScreen({
         ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
           ? { volkareCampTile: effectiveVolkareCampTile }
           : {}),
+        ...(effectiveRampageVariant !== RAMPAGE_VARIANT_NONE
+          ? { rampageVariant: effectiveRampageVariant }
+          : {}),
         ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
         ...(effectiveHigherLevelStart
@@ -1487,6 +1570,7 @@ export function SetupScreen({
     effectiveHigherLevelStart,
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
+    effectiveRampageVariant,
     isCurrentTeamScenario,
     isLaunchable,
     isOnlineCreate,
@@ -1565,6 +1649,7 @@ export function SetupScreen({
       effectiveMagicalSeals,
       effectiveGhostlyAttacks,
       effectiveEnvyAndPity,
+      effectiveRampageVariant,
       effectiveCustomMapOverride
     );
     if (config) onComplete(config);
@@ -1581,6 +1666,7 @@ export function SetupScreen({
     effectiveVolkareCampTile,
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
+    effectiveRampageVariant,
     enabledExpansions,
     isCurrentTeamScenario,
     launchConfig,
@@ -1653,6 +1739,8 @@ export function SetupScreen({
           onTogglePursuitVariant={handleTogglePursuitVariant}
           volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
           onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
+          rampageVariant={supportsRampageVariant ? rampageVariant : undefined}
+          onRampageVariantChange={supportsRampageVariant ? setRampageVariant : undefined}
           controlOverOffers={supportsControlOverOffers ? controlOverOffers : undefined}
           onToggleControlOverOffers={
             supportsControlOverOffers ? handleToggleControlOverOffers : undefined
@@ -1742,6 +1830,7 @@ export function SetupScreen({
           randomTileOrientation={randomTileOrientation}
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
+          rampageVariant={effectiveRampageVariant}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
           magicalSeals={effectiveMagicalSeals}

@@ -1198,6 +1198,10 @@ pub struct MapState {
     /// Per-path conquered shield ownership for Maze/Labyrinth hexes, keyed by `HexCoord::key()`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub maze_path_shields: BTreeMap<String, BTreeMap<MazePath, PlayerId>>,
+    /// Cleared rampaging hexes awaiting end-of-round respawn rolls under Rampage! variants,
+    /// keyed by `HexCoord::key()` and storing the hex's original `RampagingEnemyType` slot(s).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub defeated_rampaging_hexes: BTreeMap<String, ArrayVec<RampagingEnemyType, MAX_RAMPAGING_PER_HEX>>,
 }
 
 /// A single-hex location overlay tile placed over a revealed map hex.
@@ -1961,6 +1965,9 @@ pub struct ScenarioConfig {
     /// tiles gain Pursuit targeting the player who revealed that tile.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pursuit_variant: bool,
+    /// Optional Rampage! / More Rampage! side-quest variant.
+    #[serde(default, skip_serializing_if = "RampageVariant::is_none")]
+    pub rampage_variant: RampageVariant,
     /// Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub control_over_offers: bool,
@@ -1998,6 +2005,15 @@ pub struct ScenarioConfig {
     /// Volkare's Quest (#508) scenario configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare_quest: Option<VolkareQuestConfig>,
+    /// Exact number of countryside tiles containing a Magical Glade to include in the deck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countryside_glade_tile_count: Option<u32>,
+    /// City tiles guaranteed to be included in the city deck (shuffled with any remaining slots).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_city_tiles: Vec<TileId>,
+    /// Scenario-specific faction tile placement and reveal rules (Shades of Tezla).
+    #[serde(default, skip_serializing_if = "FactionTileRules::is_none")]
+    pub faction_tile_rules: FactionTileRules,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

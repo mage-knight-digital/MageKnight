@@ -48,6 +48,7 @@ pub(crate) fn final_turns_after_scenario_objective(state: &GameState) -> u32 {
 
 struct CombatEndSummary {
     site_conquered: bool,
+    any_leader_survived: bool,
     all_non_summoned_defeated: bool,
     all_volkare_troops_defeated: bool,
     city_shield_owners: Vec<PlayerId>,
@@ -143,8 +144,10 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                 }
                 CombatEnemyOrigin::EncounterOnly { .. } => true,
                 CombatEnemyOrigin::FactionLeader { hex_coord, .. } => {
-                    combat.combat_context == CombatContext::LiberateLocation
-                        && *hex_coord == combat.combat_hex_coord
+                    matches!(
+                        combat.combat_context,
+                        CombatContext::LiberateLocation | CombatContext::Standard
+                    ) && *hex_coord == combat.combat_hex_coord
                 }
                 CombatEnemyOrigin::Pursuer { .. }
                 | CombatEnemyOrigin::Incantation { .. }
@@ -287,8 +290,17 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         })
         .unwrap_or_default();
 
+    let any_leader_survived = combat.enemies.iter().any(|e| {
+        matches!(
+            e.origin,
+            CombatEnemyOrigin::FactionLeader { hex_coord, .. }
+                if hex_coord == combat.combat_hex_coord
+        ) && !e.is_defeated
+    });
+
     CombatEndSummary {
         site_conquered,
+        any_leader_survived,
         all_non_summoned_defeated,
         all_volkare_troops_defeated,
         city_shield_owners,
@@ -392,19 +404,40 @@ fn reconcile_combat_tokens(
 
             // Clear rampaging enemy type slots whose tokens have all been defeated,
             // and accumulate reputation bonus for each cleared rampaging encounter.
-            // Draconum: +2 rep, Marauding Orcs: +1 rep per token defeated.
-            if !to_remove.is_empty() {
+            // Base game: Draconum +2, Marauding Orcs +1 once all matching-color tokens are gone.
+            // Rampage! variants: retain all rampaging slots while any token remains on the hex,
+            // award per-token reputation immediately (+2 Red, +1 Green/Brown), and record the
+            // original slot(s) in `defeated_rampaging_hexes` only once the hex is fully cleared.
+            if !to_remove.is_empty() && !hex.rampaging_enemies.is_empty() {
                 let mut rampaging_rep_delta: i32 = 0;
-                let remaining_colors: Vec<EnemyColor> = hex.enemies.iter().map(|e| e.color).collect();
-                hex.rampaging_enemies.retain(|rampaging_type| {
-                    let color = rampaging_enemy_color(*rampaging_type);
-                    if remaining_colors.contains(&color) {
-                        true // matching-color enemies still on hex, keep slot
-                    } else {
-                        rampaging_rep_delta += rampaging_reputation_bonus(*rampaging_type);
-                        false // all enemies of this color defeated, clear slot
+                if state.scenario_config.rampage_variant == RampageVariant::None {
+                    let remaining_colors: Vec<EnemyColor> =
+                        hex.enemies.iter().map(|e| e.color).collect();
+                    hex.rampaging_enemies.retain(|rampaging_type| {
+                        let color = rampaging_enemy_color(*rampaging_type);
+                        if remaining_colors.contains(&color) {
+                            true // matching-color enemies still on hex, keep slot
+                        } else {
+                            rampaging_rep_delta += rampaging_reputation_bonus(*rampaging_type);
+                            false // all enemies of this color defeated, clear slot
+                        }
+                    });
+                } else {
+                    for &(_, color) in &to_remove {
+                        rampaging_rep_delta += match color {
+                            EnemyColor::Red => 2,
+                            EnemyColor::Green | EnemyColor::Brown => 1,
+                            _ => 0,
+                        };
                     }
-                });
+                    if hex.enemies.is_empty() {
+                        let cleared_slots = hex.rampaging_enemies.drain(..).collect();
+                        state
+                            .map
+                            .defeated_rampaging_hexes
+                            .insert(hex_key.clone(), cleared_slots);
+                    }
+                }
                 if rampaging_rep_delta > 0 {
                     state.players[player_idx].reputation =
                         (state.players[player_idx].reputation as i32 + rampaging_rep_delta)
@@ -633,6 +666,8 @@ fn resolve_site_conquest(
                     return outcomes;
                 }
                 crate::liberation::complete_liberation(state, player_idx, coord);
+            } else {
+                outcomes.withdraw_to = summary.assault_origin;
             }
         }
         CombatContext::BurnMonastery => {
@@ -766,7 +801,7 @@ fn resolve_site_conquest(
             }
             if !defer_coop_city_resolution
                 && !summary.site_conquered
-                && summary.is_at_fortified_site
+                && (summary.is_at_fortified_site || summary.any_leader_survived)
             {
                 outcomes.withdraw_to = summary.assault_origin;
             }
@@ -1081,6 +1116,7 @@ pub(super) fn end_combat(
     crate::modifiers::expire_modifiers_combat(&mut state.active_modifiers);
 
     settle_faction_leaders_combat_end(state);
+    crate::faction_scenarios::check_faction_leader_scenario_end(state);
 
     // Clear combat state
     state.combat = None;
