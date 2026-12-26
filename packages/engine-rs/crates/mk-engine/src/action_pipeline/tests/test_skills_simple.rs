@@ -6644,3 +6644,70 @@ fn battle_frenzy_eligibility_requires_attack_or_add_siege_to_attacks() {
         other => panic!("expected CircletOfProficiency pending, got {other:?}"),
     }
 }
+
+#[test]
+fn circlet_basic_blocks_once_per_turn_skill_in_limited_combat() {
+    use mk_types::pending::{EffectMode, PendingCircletOfProficiency};
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_ARYTHEA_DARK_FIRE_MAGIC);
+    state.players[0].skills.clear();
+    state.offers.common_skills = vec![
+        SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+        SkillId::from(SKILL_ARYTHEA_DARK_FIRE_MAGIC),
+        SkillId::from(SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT),
+    ];
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+        epoch,
+    )
+    .unwrap();
+    match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(c)) => {
+            let ids: Vec<&str> = c.available_skills.iter().map(SkillId::as_str).collect();
+            assert!(
+                !ids.contains(&SKILL_ARYTHEA_DARK_PATHS),
+                "OncePerTurn skill must not be offered via Circlet in limited combat"
+            );
+            assert!(
+                ids.contains(&SKILL_ARYTHEA_DARK_FIRE_MAGIC),
+                "OncePerRound skill must remain borrowable via Circlet in limited combat"
+            );
+            assert!(
+                ids.contains(&SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT),
+                "Second OncePerRound skill must remain borrowable via Circlet in limited combat"
+            );
+        }
+        other => panic!("expected CircletOfProficiency pending, got {other:?}"),
+    }
+
+    // Defensive execution guard: direct ResolveCircletOfProficiency with a OncePerTurn skill fails.
+    state.players[0].pending.active =
+        Some(ActivePending::CircletOfProficiency(PendingCircletOfProficiency {
+            mode: EffectMode::Basic,
+            available_skills: vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS)],
+        }));
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+            epoch,
+        )
+        .is_err(),
+        "apply_borrowed_skill must reject OncePerTurn skills in limited combat"
+    );
+}

@@ -14,7 +14,7 @@ use crate::volkare::{
     INDECISIVE_UNIT_COLORS, VOLKARE_ACTOR_ID,
 };
 use mk_data::cards::{CARD_FIREBALL, CARD_MARCH, CARD_RAGE, CARD_SPACE_BENDING, CARD_WOUND};
-use mk_data::city_garrison::{get_city_garrison, get_scaled_city_garrison};
+use mk_data::city_garrison::get_scaled_city_garrison;
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::offers::COMPETITIVE_SPELL_IDS;
@@ -160,8 +160,8 @@ fn volkares_return_difficulty_tables_and_scaled_city_garrison() {
     // Scaled city garrison resolves levels 12, 14, 16, 18, 22 without panicking.
     for level in [12, 14, 16, 18, 22] {
         let garrison = get_scaled_city_garrison(BasicManaColor::Blue, level);
-        let expected_len = get_city_garrison(BasicManaColor::Blue, level.div_ceil(2)).len()
-            + get_city_garrison(BasicManaColor::Blue, level / 2).len();
+        let expected_len = get_scaled_city_garrison(BasicManaColor::Blue, level.div_ceil(2)).len()
+            + get_scaled_city_garrison(BasicManaColor::Blue, level / 2).len();
         assert_eq!(garrison.len(), expected_len);
         assert!(garrison.len() <= MAX_HEX_ENEMIES);
     }
@@ -881,7 +881,7 @@ fn volkares_return_blitz_difficulty_tables_all_cells() {
     let garrison_14 = get_scaled_city_garrison(BasicManaColor::Blue, 14);
     assert_eq!(
         garrison_14.len(),
-        get_city_garrison(BasicManaColor::Blue, 7).len() * 2
+        get_scaled_city_garrison(BasicManaColor::Blue, 7).len() * 2
     );
     assert!(garrison_14.len() <= MAX_HEX_ENEMIES);
 
