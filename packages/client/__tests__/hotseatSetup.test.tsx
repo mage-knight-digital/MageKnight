@@ -21,6 +21,10 @@ import {
   HERO_KRANG,
   HERO_TOVAK,
   HERO_WOLFHAWK,
+  RAMPAGE_VARIANT_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_MORE_RAMPAGE,
+  RAMPAGE_VARIANT_NONE,
+  RAMPAGE_VARIANT_RAMPAGE,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_BLITZ_CONQUEST_5P,
   SCENARIO_CONQUER_AND_HOLD_2P,
@@ -1663,6 +1667,142 @@ describe("day / night sequence setup", () => {
       expect(launched[0]?.volkareRaceLevel).toBe(thrilling);
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("propagates rampageVariant through createGameConfigForSetup, local setup/MarchReview, online create, and rejects drills", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const drillLaunch = getSetupScenarioLaunchConfig("recon_explore", 1)!;
+
+    const noneConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      RAMPAGE_VARIANT_NONE
+    );
+    expect(noneConfig?.rampageVariant).toBeUndefined();
+
+    const rampageConfig = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      RAMPAGE_VARIANT_RAMPAGE
+    );
+    expect(rampageConfig?.rampageVariant).toBe(RAMPAGE_VARIANT_RAMPAGE);
+
+    expect(
+      createGameConfigForSetup(
+        1,
+        [HERO_ARYTHEA],
+        drillLaunch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        RAMPAGE_VARIANT_MORE_RAMPAGE
+      )
+    ).toBeNull();
+
+    // Local flow: select More Rampage!, verify MarchReview displays it, launch with rampageVariant.
+    const launched: GameConfig[] = [];
+    const localDom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_SOLO}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const localControls = setupControls(localDom);
+    try {
+      expect(
+        localControls.button(RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_NONE]).getAttribute("aria-pressed")
+      ).toBe("true");
+      localControls.click(RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_MORE_RAMPAGE]);
+      expect(
+        localControls.button(RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_MORE_RAMPAGE]).getAttribute("aria-pressed")
+      ).toBe("true");
+      localControls.click("Take your seats");
+      localControls.click("Arythea");
+      localControls.click("Review the muster");
+      expect(localDom.container.innerHTML).toContain(
+        `<dt>Side Quest</dt><dd>${RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_MORE_RAMPAGE]}</dd>`
+      );
+      localControls.click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.rampageVariant).toBe(RAMPAGE_VARIANT_MORE_RAMPAGE);
+    } finally {
+      localDom.unmount();
+    }
+
+    // Online create flow: select Rampage!, verify onCreateOnlineRoom receives rampageVariant.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click(RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_RAMPAGE]);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.rampageVariant).toBe(RAMPAGE_VARIANT_RAMPAGE);
+    } finally {
+      onlineDom.unmount();
     }
   });
 });

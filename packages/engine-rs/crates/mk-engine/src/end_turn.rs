@@ -11,7 +11,9 @@
 
 use arrayvec::ArrayVec;
 use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_SPACE_BENDING, CARD_WOUND};
+use mk_data::enemy_piles::rampaging_enemy_color;
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
+use mk_data::pile_helpers::TokenPileStore;
 use mk_data::sites::{acts_as_magical_glade, is_dark_magic_site};
 use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
 use mk_data::tactics::{
@@ -2117,6 +2119,115 @@ pub(crate) fn resolve_next_round_time_of_day(
     }
 }
 
+fn respawn_rampaging_enemies(state: &mut GameState, ended_time_of_day: TimeOfDay) {
+    let variant = state.scenario_config.rampage_variant;
+    if variant == RampageVariant::None || state.map.defeated_rampaging_hexes.is_empty() {
+        return;
+    }
+
+    // Prune orphaned keys and already-occupied hexes so no die is rolled for them.
+    state.map.defeated_rampaging_hexes.retain(|hex_key, _| {
+        state
+            .map
+            .hexes
+            .get(hex_key)
+            .is_some_and(|hex| hex.enemies.is_empty())
+    });
+
+    if state.map.defeated_rampaging_hexes.is_empty() {
+        return;
+    }
+
+    let mut targets: Vec<(
+        HexCoord,
+        String,
+        ArrayVec<RampagingEnemyType, MAX_RAMPAGING_PER_HEX>,
+    )> = state
+        .map
+        .defeated_rampaging_hexes
+        .iter()
+        .filter_map(|(hex_key, ramp_types)| {
+            let hex = state.map.hexes.get(hex_key)?;
+            Some((hex.coord, hex_key.clone(), ramp_types.clone()))
+        })
+        .collect();
+    // Numeric (q, r) order matches movement helpers and guarantees seed determinism.
+    targets.sort_by_key(|(coord, _, _)| (coord.q, coord.r));
+
+    for (_, hex_key, ramp_types) in targets {
+        let rolled_color = ManaColor::roll(&mut state.rng);
+        let is_trigger_color = match ended_time_of_day {
+            TimeOfDay::Day => matches!(
+                rolled_color,
+                ManaColor::Red | ManaColor::Green | ManaColor::Gold
+            ),
+            TimeOfDay::Night => matches!(
+                rolled_color,
+                ManaColor::White | ManaColor::Blue | ManaColor::Black
+            ),
+        };
+        let is_bonus_trigger_color = match ended_time_of_day {
+            TimeOfDay::Day => rolled_color == ManaColor::Gold,
+            TimeOfDay::Night => rolled_color == ManaColor::Black,
+        };
+        let spawn_primary = match variant {
+            RampageVariant::Rampage => is_trigger_color,
+            RampageVariant::MoreRampage => true,
+            RampageVariant::None => false,
+        };
+        let spawn_brown = match variant {
+            RampageVariant::Rampage => is_bonus_trigger_color,
+            RampageVariant::MoreRampage => is_trigger_color,
+            RampageVariant::None => false,
+        };
+        if !spawn_primary {
+            continue;
+        }
+
+        let mut drawn: ArrayVec<HexEnemy, MAX_HEX_ENEMIES> = ArrayVec::new();
+        for &ramp_type in &ramp_types {
+            if drawn.is_full() {
+                break;
+            }
+            let color = rampaging_enemy_color(ramp_type);
+            if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
+                drawn.push(HexEnemy {
+                    token_id,
+                    color,
+                    is_revealed: true,
+                });
+            }
+        }
+        if spawn_brown && !drawn.is_full() {
+            if let Some(token_id) = state
+                .enemy_tokens
+                .draw_token(EnemyColor::Brown, &mut state.rng)
+            {
+                drawn.push(HexEnemy {
+                    token_id,
+                    color: EnemyColor::Brown,
+                    is_revealed: true,
+                });
+            }
+        }
+
+        if drawn.is_empty() {
+            continue;
+        }
+
+        if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
+            for enemy in drawn {
+                if hex.enemies.is_full() {
+                    break;
+                }
+                hex.enemies.push(enemy);
+            }
+            hex.rampaging_enemies = ramp_types;
+            state.map.defeated_rampaging_hexes.remove(&hex_key);
+        }
+    }
+}
+
 /// Process end of round: day/night transition, mana reset, deck reshuffle, new tactics.
 ///
 /// Matches TS `createEndRoundCommand()` in `endRound/index.ts`.
@@ -2172,8 +2283,9 @@ pub(crate) fn end_round_with_offer_choices(
         }
     }
 
-    // 1. Resolve time of day for the upcoming round
+    // 1. Resolve Rampage! respawns for the ending round before changing time of day
     let previous_time = state.time_of_day;
+    respawn_rampaging_enemies(state, previous_time);
     let darkness_check = resolve_next_round_time_of_day(state);
     let new_time = state.time_of_day;
 
@@ -8354,5 +8466,297 @@ mod tests {
         two_p.combat = None;
         two_p.phase = GamePhase::End;
         assert_eq!(can_concede(&two_p, 0), Err(ConcedeError::GameAlreadyEnded));
+    }
+
+    fn seed_for_mana_die(target: ManaColor) -> u32 {
+        (0..10_000)
+            .find(|&seed| ManaColor::roll(&mut mk_types::rng::RngState::new(seed)) == target)
+            .expect("seed must produce target mana die color")
+    }
+
+    fn queue_defeated_hex(
+        state: &mut GameState,
+        coord: HexCoord,
+        slot: RampagingEnemyType,
+    ) {
+        let mut slots = ArrayVec::new();
+        slots.push(slot);
+        state.map.hexes.entry(coord.key()).or_insert_with(|| HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        });
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.enemies.clear();
+        hex.rampaging_enemies.clear();
+        state.map.defeated_rampaging_hexes.insert(coord.key(), slots);
+    }
+
+    #[test]
+    fn rampage_respawn_day_and_night_die_color_matrix() {
+        let target = HexCoord::new(1, -1);
+
+        // Base Rampage at end of Day: Red/Green spawn 1 primary, Gold spawns primary+Brown, cold spawns 0.
+        for (color, expect_primary, expect_brown) in [
+            (ManaColor::Red, true, false),
+            (ManaColor::Green, true, false),
+            (ManaColor::Gold, true, true),
+            (ManaColor::White, false, false),
+            (ManaColor::Blue, false, false),
+            (ManaColor::Black, false, false),
+        ] {
+            let mut state = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+            state.scenario_config.rampage_variant = RampageVariant::Rampage;
+            state.time_of_day = TimeOfDay::Day;
+            state.round = 1;
+            queue_defeated_hex(&mut state, target, RampagingEnemyType::OrcMarauder);
+            state.rng = mk_types::rng::RngState::new(seed_for_mana_die(color));
+
+            end_round(&mut state);
+            assert_eq!(state.time_of_day, TimeOfDay::Night);
+
+            let hex = state.map.hexes.get(&target.key()).unwrap();
+            let expected_len = usize::from(expect_primary) + usize::from(expect_brown);
+            assert_eq!(hex.enemies.len(), expected_len, "Day roll {color:?}");
+            if expect_primary {
+                assert_eq!(hex.enemies[0].color, EnemyColor::Green);
+                assert!(hex.enemies[0].is_revealed);
+                assert_eq!(hex.rampaging_enemies.as_slice(), &[RampagingEnemyType::OrcMarauder]);
+                assert!(!state.map.defeated_rampaging_hexes.contains_key(&target.key()));
+            } else {
+                assert!(hex.rampaging_enemies.is_empty());
+                assert!(state.map.defeated_rampaging_hexes.contains_key(&target.key()));
+            }
+            if expect_brown {
+                assert_eq!(hex.enemies[1].color, EnemyColor::Brown);
+                assert!(hex.enemies[1].is_revealed);
+            }
+        }
+
+        // Base Rampage at end of Night: White/Blue spawn 1 primary, Black spawns primary+Brown, warm spawns 0.
+        for (color, expect_primary, expect_brown) in [
+            (ManaColor::White, true, false),
+            (ManaColor::Blue, true, false),
+            (ManaColor::Black, true, true),
+            (ManaColor::Red, false, false),
+            (ManaColor::Green, false, false),
+            (ManaColor::Gold, false, false),
+        ] {
+            let mut state = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+            state.scenario_config.rampage_variant = RampageVariant::Rampage;
+            state.time_of_day = TimeOfDay::Night;
+            state.round = 2;
+            state.scenario_config.total_rounds = 4;
+            queue_defeated_hex(&mut state, target, RampagingEnemyType::Draconum);
+            state.rng = mk_types::rng::RngState::new(seed_for_mana_die(color));
+
+            end_round(&mut state);
+            assert_eq!(state.time_of_day, TimeOfDay::Day);
+
+            let hex = state.map.hexes.get(&target.key()).unwrap();
+            let expected_len = usize::from(expect_primary) + usize::from(expect_brown);
+            assert_eq!(hex.enemies.len(), expected_len, "Night roll {color:?}");
+            if expect_primary {
+                assert_eq!(hex.enemies[0].color, EnemyColor::Red);
+                assert!(!state.map.defeated_rampaging_hexes.contains_key(&target.key()));
+            } else {
+                assert!(state.map.defeated_rampaging_hexes.contains_key(&target.key()));
+            }
+            if expect_brown {
+                assert_eq!(hex.enemies[1].color, EnemyColor::Brown);
+            }
+        }
+    }
+
+    #[test]
+    fn more_rampage_always_spawns_primary_and_adds_brown_on_matching_time_colors() {
+        let target = HexCoord::new(1, -1);
+
+        for (ended_time, color, expect_brown) in [
+            (TimeOfDay::Day, ManaColor::Red, true),
+            (TimeOfDay::Day, ManaColor::Green, true),
+            (TimeOfDay::Day, ManaColor::Gold, true),
+            (TimeOfDay::Day, ManaColor::Blue, false),
+            (TimeOfDay::Night, ManaColor::White, true),
+            (TimeOfDay::Night, ManaColor::Blue, true),
+            (TimeOfDay::Night, ManaColor::Black, true),
+            (TimeOfDay::Night, ManaColor::Red, false),
+        ] {
+            let mut state = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+            state.scenario_config.rampage_variant = RampageVariant::MoreRampage;
+            state.scenario_config.total_rounds = 4;
+            state.time_of_day = ended_time;
+            state.round = if ended_time == TimeOfDay::Day { 1 } else { 2 };
+            queue_defeated_hex(&mut state, target, RampagingEnemyType::OrcMarauder);
+            state.rng = mk_types::rng::RngState::new(seed_for_mana_die(color));
+
+            end_round(&mut state);
+
+            let hex = state.map.hexes.get(&target.key()).unwrap();
+            assert_eq!(
+                hex.enemies.len(),
+                1 + usize::from(expect_brown),
+                "{ended_time:?} roll {color:?}"
+            );
+            assert_eq!(hex.enemies[0].color, EnemyColor::Green);
+            if expect_brown {
+                assert_eq!(hex.enemies[1].color, EnemyColor::Brown);
+            }
+            assert!(!state.map.defeated_rampaging_hexes.contains_key(&target.key()));
+        }
+    }
+
+    #[test]
+    fn rampage_respawn_persists_across_rounds_skips_final_round_and_handles_occupied_and_player_hexes() {
+        let target = HexCoord::new(1, -1);
+
+        // Cold roll at end of Day 1 keeps hex queued; cold roll at end of Night 1 respawns and removes.
+        let mut state = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+        state.scenario_config.rampage_variant = RampageVariant::Rampage;
+        state.scenario_config.total_rounds = 4;
+        state.round = 1;
+        state.time_of_day = TimeOfDay::Day;
+        queue_defeated_hex(&mut state, target, RampagingEnemyType::OrcMarauder);
+        state.rng = mk_types::rng::RngState::new(seed_for_mana_die(ManaColor::Blue));
+        end_round(&mut state);
+        assert!(state.map.defeated_rampaging_hexes.contains_key(&target.key()));
+        assert!(state.map.hexes.get(&target.key()).unwrap().enemies.is_empty());
+
+        // Player standing on cleared hex when enemy respawns can still move away normally.
+        state.players[0].position = Some(target);
+        state.rng = mk_types::rng::RngState::new(seed_for_mana_die(ManaColor::Blue));
+        end_round(&mut state);
+        assert!(!state.map.defeated_rampaging_hexes.contains_key(&target.key()));
+        assert_eq!(state.map.hexes.get(&target.key()).unwrap().enemies.len(), 1);
+        let exit_result = crate::movement::evaluate_move_entry(&state, 0, HexCoord::new(0, 0));
+        assert!(exit_result.cost.is_some());
+        assert_eq!(exit_result.block_reason, None);
+        assert!(
+            crate::movement::find_provoked_rampaging_enemies(
+                &state,
+                0,
+                target,
+                HexCoord::new(0, 0),
+            )
+            .is_empty()
+        );
+
+        // Final-round limit and final_turns_remaining skip respawn and consume 0 RNG.
+        for trigger_final_turns in [false, true] {
+            let mut ending = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+            ending.scenario_config.rampage_variant = RampageVariant::MoreRampage;
+            ending.scenario_config.total_rounds = 4;
+            ending.time_of_day = TimeOfDay::Day;
+            if trigger_final_turns {
+                ending.round = 1;
+                ending.scenario_end_triggered = true;
+                ending.final_turns_remaining = Some(1);
+            } else {
+                ending.round = 4;
+            }
+            queue_defeated_hex(&mut ending, target, RampagingEnemyType::Draconum);
+            let rng_before = ending.rng.clone();
+
+            end_round(&mut ending);
+            assert!(ending.game_ended);
+            assert_eq!(ending.rng, rng_before);
+            assert!(ending.map.hexes.get(&target.key()).unwrap().enemies.is_empty());
+        }
+
+        // Already-occupied hex is dropped from queue with 0 RNG consumed.
+        let mut occupied = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+        occupied.scenario_config.rampage_variant = RampageVariant::MoreRampage;
+        occupied.scenario_config.total_rounds = 4;
+        occupied.round = 1;
+        occupied.time_of_day = TimeOfDay::Day;
+        queue_defeated_hex(&mut occupied, target, RampagingEnemyType::OrcMarauder);
+        occupied.map.hexes.get_mut(&target.key()).unwrap().enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format!(
+                "{}_99",
+                mk_data::enemies::ENEMY_DIGGERS
+            )),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        let rng_before_occupied = occupied.rng.clone();
+        respawn_rampaging_enemies(&mut occupied, TimeOfDay::Day);
+        assert_eq!(occupied.rng, rng_before_occupied);
+        assert!(!occupied.map.defeated_rampaging_hexes.contains_key(&target.key()));
+    }
+
+    #[test]
+    fn rampage_respawn_reshuffles_discard_keeps_empty_pile_queued_and_sorts_by_numeric_qr() {
+        let hex_two = HexCoord::new(2, 0);
+        let hex_ten = HexCoord::new(10, 0);
+
+        // Reshuffle discard when draw is empty.
+        let mut reshuffle = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+        reshuffle.scenario_config.rampage_variant = RampageVariant::MoreRampage;
+        reshuffle.enemy_tokens.green_draw.clear();
+        let discarded_tok = EnemyTokenId::from(format!("{}_77", mk_data::enemies::ENEMY_DIGGERS));
+        reshuffle.enemy_tokens.green_discard = vec![discarded_tok.clone()];
+        queue_defeated_hex(&mut reshuffle, hex_two, RampagingEnemyType::OrcMarauder);
+        reshuffle.rng = mk_types::rng::RngState::new(seed_for_mana_die(ManaColor::Blue));
+        respawn_rampaging_enemies(&mut reshuffle, TimeOfDay::Day);
+        assert_eq!(reshuffle.map.hexes.get(&hex_two.key()).unwrap().enemies[0].token_id, discarded_tok);
+        assert!(reshuffle.enemy_tokens.green_discard.is_empty());
+
+        // Completely empty piles keep hex queued without restoring rampaging slot.
+        let mut empty = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+        empty.scenario_config.rampage_variant = RampageVariant::MoreRampage;
+        empty.enemy_tokens.green_draw.clear();
+        empty.enemy_tokens.green_discard.clear();
+        empty.enemy_tokens.brown_draw.clear();
+        empty.enemy_tokens.brown_discard.clear();
+        queue_defeated_hex(&mut empty, hex_two, RampagingEnemyType::OrcMarauder);
+        respawn_rampaging_enemies(&mut empty, TimeOfDay::Day);
+        assert!(empty.map.defeated_rampaging_hexes.contains_key(&hex_two.key()));
+        assert!(empty.map.hexes.get(&hex_two.key()).unwrap().enemies.is_empty());
+        assert!(empty.map.hexes.get(&hex_two.key()).unwrap().rampaging_enemies.is_empty());
+
+        // Numeric (q, r) ordering rolls (2, 0) before (10, 0), NOT lexicographical "10,0" before "2,0".
+        // Both hexes share green_draw so swapping order swaps which token each hex receives.
+        let mut ordered = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+        ordered.scenario_config.rampage_variant = RampageVariant::MoreRampage;
+        queue_defeated_hex(&mut ordered, hex_ten, RampagingEnemyType::OrcMarauder);
+        queue_defeated_hex(&mut ordered, hex_two, RampagingEnemyType::OrcMarauder);
+        let first_tok = ordered.enemy_tokens.green_draw[0].clone();
+        let second_tok = ordered.enemy_tokens.green_draw[1].clone();
+        // Blue at Day end adds no Brown token, so RNG advances identically by two die rolls.
+        let seed = seed_for_mana_die(ManaColor::Blue);
+        ordered.rng = mk_types::rng::RngState::new(seed);
+        let mut mirror_rng = mk_types::rng::RngState::new(seed);
+        let _ = ManaColor::roll(&mut mirror_rng);
+        let _ = ManaColor::roll(&mut mirror_rng);
+        respawn_rampaging_enemies(&mut ordered, TimeOfDay::Day);
+        assert_eq!(ordered.map.hexes.get(&hex_two.key()).unwrap().enemies[0].token_id, first_tok);
+        assert_eq!(ordered.map.hexes.get(&hex_ten.key()).unwrap().enemies[0].token_id, second_tok);
+        assert_eq!(ordered.rng, mirror_rng);
+
+        // Under base Rampage at Day end, a warm-then-cold seed must respawn (2, 0) and leave (10, 0) queued.
+        let warm_then_cold_seed = (0..10_000)
+            .find(|&s| {
+                let mut r = mk_types::rng::RngState::new(s);
+                let first = ManaColor::roll(&mut r);
+                let second = ManaColor::roll(&mut r);
+                matches!(first, ManaColor::Red | ManaColor::Green)
+                    && matches!(second, ManaColor::White | ManaColor::Blue | ManaColor::Black)
+            })
+            .expect("seed must roll warm then cold");
+        let mut ordered_rampage = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+        ordered_rampage.scenario_config.rampage_variant = RampageVariant::Rampage;
+        queue_defeated_hex(&mut ordered_rampage, hex_ten, RampagingEnemyType::OrcMarauder);
+        queue_defeated_hex(&mut ordered_rampage, hex_two, RampagingEnemyType::OrcMarauder);
+        ordered_rampage.rng = mk_types::rng::RngState::new(warm_then_cold_seed);
+        respawn_rampaging_enemies(&mut ordered_rampage, TimeOfDay::Day);
+        assert_eq!(ordered_rampage.map.hexes.get(&hex_two.key()).unwrap().enemies.len(), 1);
+        assert!(!ordered_rampage.map.defeated_rampaging_hexes.contains_key(&hex_two.key()));
+        assert!(ordered_rampage.map.hexes.get(&hex_ten.key()).unwrap().enemies.is_empty());
+        assert!(ordered_rampage.map.defeated_rampaging_hexes.contains_key(&hex_ten.key()));
     }
 }

@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HeroId, TeamId } from "@mage-knight/shared";
 import {
+  RAMPAGE_VARIANT_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_NONE,
   TEAM_A,
   TEAM_B,
   TEAM_LABELS,
@@ -161,6 +163,9 @@ export function LobbyScreen({
             {lobby.randomTileOrientation ? ` · ${VARIANT_LABEL_RANDOM_TILE_ORIENTATION}` : ""}
             {lobby.ambushVariant ? ` · ${VARIANT_LABEL_AMBUSH_FULL}` : ""}
             {lobby.pursuitVariant ? ` · ${VARIANT_PURSUIT_LABEL}` : ""}
+            {lobby.rampageVariant && lobby.rampageVariant !== RAMPAGE_VARIANT_NONE
+              ? ` · ${RAMPAGE_VARIANT_DISPLAY_NAMES[lobby.rampageVariant]}`
+              : ""}
             {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
             {lobby.startingLevel !== undefined
               ? ` · Higher-Level Start (L${lobby.startingLevel}${

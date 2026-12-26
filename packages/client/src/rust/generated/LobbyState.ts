@@ -4,8 +4,9 @@ import type { DayNightSequence } from "./DayNightSequence";
 import type { ExpansionId } from "./ExpansionId";
 import type { LobbySlot } from "./LobbySlot";
 import type { LobbyStatus } from "./LobbyStatus";
+import type { RampageVariant } from "./RampageVariant";
 import type { VolkareCampTileMode } from "./VolkareCampTileMode";
 import type { VolkareCombatLevel } from "./VolkareCombatLevel";
 import type { VolkareRaceLevel } from "./VolkareRaceLevel";
 
-export type LobbyState = { gameId: string, scenarioId: string, playerCount: number, status: LobbyStatus, slots: Array<LobbySlot>, dayNightSequence?: DayNightSequence, balancedDevelopment?: boolean, randomCities?: boolean, ambushVariant?: boolean, randomTileOrientation?: boolean, pursuitVariant?: boolean, volkareCampTile?: VolkareCampTileMode, cityLevel?: number, startingLevel?: number, higherLevelInfluencePerLevel?: number, volkareCombatLevel?: VolkareCombatLevel, volkareRaceLevel?: VolkareRaceLevel, variants?: CompetitiveVariantsConfig, enabledExpansions?: Array<ExpansionId>, };
+export type LobbyState = { gameId: string, scenarioId: string, playerCount: number, status: LobbyStatus, slots: Array<LobbySlot>, dayNightSequence?: DayNightSequence, balancedDevelopment?: boolean, randomCities?: boolean, ambushVariant?: boolean, randomTileOrientation?: boolean, pursuitVariant?: boolean, rampageVariant?: RampageVariant, volkareCampTile?: VolkareCampTileMode, cityLevel?: number, startingLevel?: number, higherLevelInfluencePerLevel?: number, volkareCombatLevel?: VolkareCombatLevel, volkareRaceLevel?: VolkareRaceLevel, variants?: CompetitiveVariantsConfig, enabledExpansions?: Array<ExpansionId>, };

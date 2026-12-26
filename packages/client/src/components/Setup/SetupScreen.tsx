@@ -21,6 +21,7 @@ import type {
   GameConfig,
   HeroId,
   MagicalSealsVariant,
+  RampageVariant,
   ScenarioId,
   TeamId,
   TimeOfDay,
@@ -35,6 +36,7 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
+  RAMPAGE_VARIANT_NONE,
   SCENARIO_BLITZ_CONQUEST_2P,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_BLITZ_CONQUEST_4P,
@@ -864,10 +866,14 @@ export function createGameConfigForSetup(
   volkareCampTile: VolkareCampVariantMode = VOLKARE_CAMP_TILE_EXCLUDED,
   magicalSeals?: MagicalSealsVariant,
   ghostlyAttacks = false,
-  envyAndPity?: EnvyAndPityVariant
+  envyAndPity?: EnvyAndPityVariant,
+  rampageVariant: RampageVariant = RAMPAGE_VARIANT_NONE
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
+    return null;
+  }
+  if (rampageVariant !== RAMPAGE_VARIANT_NONE && launchConfig.serverScenario) {
     return null;
   }
   if (higherLevelStart) {
@@ -956,6 +962,7 @@ export function createGameConfigForSetup(
     supportsVolkareCampVariant(launchConfig.scenarioId)
       ? { volkareCampTile }
       : {}),
+    ...(rampageVariant !== RAMPAGE_VARIANT_NONE ? { rampageVariant } : {}),
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
@@ -979,6 +986,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly rampageVariant?: RampageVariant;
   readonly volkareCampTile?: VolkareCampVariantMode;
   readonly randomizeTeams?: boolean;
   readonly cityLevel?: number;
@@ -1074,6 +1082,7 @@ export function SetupScreen({
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
+  const [rampageVariant, setRampageVariant] = useState<RampageVariant>(RAMPAGE_VARIANT_NONE);
   const [volkareCampTile, setVolkareCampTile] = useState<VolkareCampVariantMode>(
     VOLKARE_CAMP_TILE_EXCLUDED
   );
@@ -1128,6 +1137,8 @@ export function SetupScreen({
     supportsEnvyAndPity && !effectiveMagicalSeals && !effectiveGhostlyAttacks
       ? envyAndPity
       : undefined;
+  const supportsRampageVariant = supportsHigherLevelStart;
+  const effectiveRampageVariant = supportsRampageVariant ? rampageVariant : RAMPAGE_VARIANT_NONE;
   const effectiveHigherLevelStart = useMemo(
     () =>
       supportsHigherLevelStart && higherLevelStartEnabled && !effectiveMagicalSeals
@@ -1231,6 +1242,7 @@ export function SetupScreen({
       }
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
+        setRampageVariant(RAMPAGE_VARIANT_NONE);
       }
       if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
@@ -1431,6 +1443,9 @@ export function SetupScreen({
         ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
           ? { volkareCampTile: effectiveVolkareCampTile }
           : {}),
+        ...(effectiveRampageVariant !== RAMPAGE_VARIANT_NONE
+          ? { rampageVariant: effectiveRampageVariant }
+          : {}),
         ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
         ...(effectiveHigherLevelStart
@@ -1458,6 +1473,7 @@ export function SetupScreen({
     effectiveHigherLevelStart,
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
+    effectiveRampageVariant,
     isCurrentTeamScenario,
     isOnlineCreate,
     launchConfig,
@@ -1534,7 +1550,8 @@ export function SetupScreen({
       effectiveVolkareCampTile,
       effectiveMagicalSeals,
       effectiveGhostlyAttacks,
-      effectiveEnvyAndPity
+      effectiveEnvyAndPity,
+      effectiveRampageVariant
     );
     if (config) onComplete(config);
   }, [
@@ -1549,6 +1566,7 @@ export function SetupScreen({
     effectiveVolkareCampTile,
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
+    effectiveRampageVariant,
     enabledExpansions,
     isCurrentTeamScenario,
     launchConfig,
@@ -1621,6 +1639,8 @@ export function SetupScreen({
           onTogglePursuitVariant={handleTogglePursuitVariant}
           volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
           onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
+          rampageVariant={supportsRampageVariant ? rampageVariant : undefined}
+          onRampageVariantChange={supportsRampageVariant ? setRampageVariant : undefined}
           controlOverOffers={supportsControlOverOffers ? controlOverOffers : undefined}
           onToggleControlOverOffers={
             supportsControlOverOffers ? handleToggleControlOverOffers : undefined
@@ -1704,6 +1724,7 @@ export function SetupScreen({
           randomTileOrientation={randomTileOrientation}
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
+          rampageVariant={effectiveRampageVariant}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
           magicalSeals={effectiveMagicalSeals}

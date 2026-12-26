@@ -14,7 +14,7 @@ use mk_engine::setup::{
 };
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{try_create_training_game_with_options, TrainingScenario};
-use mk_types::enums::{DayNightSequence, Hero, VolkareCampTileMode};
+use mk_types::enums::{DayNightSequence, Hero, RampageVariant, VolkareCampTileMode};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -103,6 +103,7 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile: _,
             control_over_offers,
         } = options;
@@ -120,6 +121,11 @@ impl GameSession {
             return Err(LobbyError::InvalidScenario(
                 "Competitive catch-up variants are only available for competitive multiplayer games (2-4 players)."
                     .to_string(),
+            ));
+        }
+        if rampage_variant != RampageVariant::None {
+            return Err(LobbyError::InvalidPayload(
+                "Rampage! variant is not supported on training drills.".to_string(),
             ));
         }
         let mut result = try_create_training_game_with_options(
@@ -185,6 +191,7 @@ impl GameSession {
                 ambush_variant: false,
                 random_tile_orientation: false,
                 pursuit_variant: false,
+                rampage_variant: RampageVariant::None,
                 volkare_camp_tile: None,
                 control_over_offers: false,
             },
@@ -212,6 +219,7 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             control_over_offers,
         } = options;
@@ -234,6 +242,7 @@ impl GameSession {
         scenario_config.ambush_variant |= ambush_variant;
         scenario_config.random_tile_orientation = random_tile_orientation;
         scenario_config.pursuit_variant = pursuit_variant;
+        scenario_config.rampage_variant = rampage_variant;
         scenario_config.control_over_offers = control_over_offers;
         apply_city_level_override(&mut scenario_config, city_level)?;
         apply_volkare_camp_variant(&mut scenario_config, volkare_camp_tile)?;
@@ -294,6 +303,7 @@ impl GameSession {
                 ambush_variant: false,
                 random_tile_orientation: false,
                 pursuit_variant: false,
+                rampage_variant: RampageVariant::None,
                 volkare_camp_tile: None,
                 control_over_offers: false,
             },
@@ -321,6 +331,7 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             control_over_offers,
         } = options;
@@ -360,6 +371,7 @@ impl GameSession {
         scenario_config.ambush_variant |= ambush_variant;
         scenario_config.random_tile_orientation = random_tile_orientation;
         scenario_config.pursuit_variant = pursuit_variant;
+        scenario_config.rampage_variant = rampage_variant;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
         apply_volkare_camp_variant(&mut scenario_config, volkare_camp_tile)?;
@@ -544,6 +556,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) ambush_variant: bool,
     pub(crate) random_tile_orientation: bool,
     pub(crate) pursuit_variant: bool,
+    pub(crate) rampage_variant: RampageVariant,
     pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: bool,
     pub(crate) starting_level: Option<u32>,
@@ -570,6 +583,7 @@ pub(crate) struct NewGameParams {
     pub(crate) ambush_variant: Option<bool>,
     pub(crate) random_tile_orientation: Option<bool>,
     pub(crate) pursuit_variant: Option<bool>,
+    pub(crate) rampage_variant: Option<RampageVariant>,
     pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: Option<bool>,
     pub(crate) city_level: Option<u32>,
@@ -604,6 +618,7 @@ pub(crate) fn create_session_from_new_game(
         ambush_variant: params.ambush_variant.unwrap_or(false),
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
         pursuit_variant: params.pursuit_variant.unwrap_or(false),
+        rampage_variant: params.rampage_variant.unwrap_or_default(),
         volkare_camp_tile: params.volkare_camp_tile,
         control_over_offers: params.control_over_offers.unwrap_or(false),
     };

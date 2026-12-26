@@ -34,10 +34,14 @@ import {
   PLAY_SIDEWAYS_AS_BLOCK,
   PLAY_SIDEWAYS_AS_INFLUENCE,
   PLAY_SIDEWAYS_AS_MOVE,
+  RAMPAGE_VARIANT_MORE_RAMPAGE,
+  RAMPAGE_VARIANT_NONE,
+  RAMPAGE_VARIANT_RAMPAGE,
   ROUND_PHASE_TACTICS_SELECTION,
   SCENARIO_FIRST_RECONNAISSANCE,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_COOPERATION_2P,
+  SCENARIO_SOLO_CONQUEST,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_MINE,
@@ -3334,5 +3338,140 @@ test("sendNewGame forwards variants only on hotseat and decodeServerMessage vali
     expect(actionConn.options.onError.mock.calls.length).toBe(errBefore + 1);
   } finally {
     actionConn.connection.disconnect();
+  }
+});
+
+test("sendNewGame forwards rampageVariant, typechecks against wire types, and decodeServerMessage validates lobby & state", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // Omitted when absent or "none".
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_SOLO,
+      playerIds: ["player_0"],
+      heroIds: [HERO_ARYTHEA],
+      seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      rampageVariant: RAMPAGE_VARIANT_NONE,
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!)).not.toHaveProperty("rampageVariant");
+
+    // Forwarded for solo & hotseat when active.
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_SOLO,
+      playerIds: ["player_0"],
+      heroIds: [HERO_ARYTHEA],
+      seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      rampageVariant: RAMPAGE_VARIANT_RAMPAGE,
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).rampageVariant).toBe(
+      RAMPAGE_VARIANT_RAMPAGE
+    );
+
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      playerIds: ["player_0", "player_1"],
+      heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+      seats: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+      ],
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      rampageVariant: RAMPAGE_VARIANT_MORE_RAMPAGE,
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).rampageVariant).toBe(
+      RAMPAGE_VARIANT_MORE_RAMPAGE
+    );
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientGameState, ClientMessage, CreateGameRequest, LobbyState, RampageVariant } from "${importPath}";
+      export const v1: RampageVariant = "none";
+      export const v2: RampageVariant = "rampage";
+      export const v3: RampageVariant = "more_rampage";
+      export const msg: ClientMessage = { type: "new_game", rampageVariant: "rampage" };
+      export const msgNull: ClientMessage = { type: "new_game", rampageVariant: null };
+      export const room: ClientMessage = { type: "create_room", playerCount: 2, rampageVariant: "more_rampage" };
+      export const req: CreateGameRequest = { playerCount: 2, rampageVariant: "rampage" };
+      export const lobbyVal: LobbyState["rampageVariant"] = "more_rampage";
+      export const lobbyOmitted: LobbyState["rampageVariant"] = undefined;
+      export const stateVal: ClientGameState["rampageVariant"] = "rampage";
+      export const stateOmitted: ClientGameState["rampageVariant"] = undefined;
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const bad: ClientMessage = { type: "new_game", rampageVariant: "ultra_rampage" };
+    `);
+    expect(badDiagnostics.length).toBeGreaterThanOrEqual(1);
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const baseLobby = {
+      gameId: "RAMP01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const lobbyBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, rampageVariant: RAMPAGE_VARIANT_MORE_RAMPAGE },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls[lobbyBefore]?.[0].rampageVariant).toBe(
+      RAMPAGE_VARIANT_MORE_RAMPAGE
+    );
+
+    const errBefore = online.options.onError.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, rampageVariant: "invalid" },
+      })
+    );
+    expect(online.options.onError.mock.calls.length).toBe(errBefore + 1);
+
+    const stateBefore = online.options.onGameUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), {
+          rampageVariant: RAMPAGE_VARIANT_RAMPAGE,
+        }),
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(online.options.onGameUpdate.mock.calls[stateBefore]?.[0].rampageVariant).toBe(
+      RAMPAGE_VARIANT_RAMPAGE
+    );
+
+    const errBeforeState = online.options.onError.mock.calls.length;
+    const stateBeforeInvalid = online.options.onGameUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { rampageVariant: "bad_value" }),
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(online.options.onGameUpdate.mock.calls.length).toBe(stateBeforeInvalid);
+    expect(online.options.onError.mock.calls.length).toBe(errBeforeState + 1);
+  } finally {
+    online.connection.disconnect();
   }
 });

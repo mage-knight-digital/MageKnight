@@ -155,6 +155,32 @@ export function supportsVolkareCampVariant(scenarioId: string | undefined): bool
   );
 }
 
+// === Rampage! Side-Quest Variant ===
+export const RAMPAGE_VARIANT_NONE = "none" as const;
+export const RAMPAGE_VARIANT_RAMPAGE = "rampage" as const;
+export const RAMPAGE_VARIANT_MORE_RAMPAGE = "more_rampage" as const;
+
+export type RampageVariant =
+  | typeof RAMPAGE_VARIANT_NONE
+  | typeof RAMPAGE_VARIANT_RAMPAGE
+  | typeof RAMPAGE_VARIANT_MORE_RAMPAGE;
+
+export const ALL_RAMPAGE_VARIANTS: readonly RampageVariant[] = [
+  RAMPAGE_VARIANT_NONE,
+  RAMPAGE_VARIANT_RAMPAGE,
+  RAMPAGE_VARIANT_MORE_RAMPAGE,
+] as const;
+
+export const RAMPAGE_VARIANT_DISPLAY_NAMES: Record<RampageVariant, string> = {
+  [RAMPAGE_VARIANT_NONE]: "Off",
+  [RAMPAGE_VARIANT_RAMPAGE]: "Rampage!",
+  [RAMPAGE_VARIANT_MORE_RAMPAGE]: "More Rampage!",
+};
+
+export const RAMPAGE_VARIANT_LABEL = "Rampage!" as const;
+export const RAMPAGE_VARIANT_DESCRIPTION =
+  "Start with lower Reputation (-2 or -4); defeated rampaging hexes roll a mana die at round end to respawn (with an extra Brown enemy on Gold/Black, or on warm/cold colors in More Rampage!)." as const;
+
 export type ScenarioId =
   | typeof SCENARIO_FIRST_RECONNAISSANCE
   | typeof SCENARIO_FIRST_RECONNAISSANCE_2P

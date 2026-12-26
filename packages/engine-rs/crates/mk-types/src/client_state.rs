@@ -124,6 +124,9 @@ pub struct ClientGameState {
     /// True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub higher_level_draft: bool,
+    /// Active Rampage! / More Rampage! side-quest variant (omitted when `none`).
+    #[serde(default, skip_serializing_if = "RampageVariant::is_none")]
+    pub rampage_variant: RampageVariant,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faction_leaders: Vec<ClientFactionLeaderState>,
     /// Active Magical Seals on the Fame track, strictly ascending by `row`.
