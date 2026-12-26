@@ -80,7 +80,7 @@
   line-height: 1.15;
   white-space: nowrap;
   color: var(--text-primary);
-  background: rgb(25 31 43 / 0.92);
+  background: color-mix(in srgb, var(--table-deep) 92%, transparent);
   border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-xs);
   box-shadow: var(--elev-1);
@@ -93,7 +93,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  background: rgb(25 31 43 / 0.56);
+  background: color-mix(in srgb, var(--table-deep) 56%, transparent);
   border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-sm);
 }
@@ -204,7 +204,7 @@
   font-size: max(12px, 1.1rem);
   font-weight: 600;
   color: var(--text-primary);
-  background: rgb(25 31 43 / 0.92);
+  background: color-mix(in srgb, var(--table-deep) 92%, transparent);
   border-top: 1px solid var(--brass-subtle);
 }
 
