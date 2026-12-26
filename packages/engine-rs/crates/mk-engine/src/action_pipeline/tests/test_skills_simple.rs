@@ -6710,4 +6710,11 @@ fn circlet_basic_blocks_once_per_turn_skill_in_limited_combat() {
         .is_err(),
         "apply_borrowed_skill must reject OncePerTurn skills in limited combat"
     );
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::CircletOfProficiency(_))
+        ),
+        "failed ResolveCircletOfProficiency must restore pending.active"
+    );
 }
