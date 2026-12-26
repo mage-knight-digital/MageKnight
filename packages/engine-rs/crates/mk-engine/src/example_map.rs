@@ -15,6 +15,22 @@ use crate::legal_actions::explore::{is_coastline_slot, row_column_bounds};
 /// skip the coastline, as they do when exploring. Predefined maps match each
 /// tile to a free slot of the same `slot_tier`.
 pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
+    example_map_inner(map, shape, None)
+}
+
+/// Deal remaining tiles while honoring scenario placement bans (e.g., Life and Death Open4 Southern city ban).
+pub fn example_map_for_state(
+    map: &MapState,
+    state: &mk_types::state::GameState,
+) -> Vec<TilePlacement> {
+    example_map_inner(map, state.scenario_config.map_shape, Some(state))
+}
+
+fn example_map_inner(
+    map: &MapState,
+    shape: MapShape,
+    state: Option<&mk_types::state::GameState>,
+) -> Vec<TilePlacement> {
     let mut free_slots: Vec<&TileSlot> = map.tile_slots.values().filter(|s| !s.filled).collect();
     free_slots.sort_by_key(|slot| {
         let (first, last) = row_column_bounds(slot.row, &map.tile_slots);
@@ -26,6 +42,7 @@ pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
 
     let mut placed = map.tiles.clone();
     for (tile_id, is_core) in countryside.chain(core) {
+        let is_city = mk_data::tiles::is_city_tile(tile_id);
         let index = free_slots
             .iter()
             .position(|slot| {
@@ -37,7 +54,12 @@ pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
                     };
                     slot.slot_tier == Some(needed)
                 } else {
+                    let forbidden_city = is_city
+                        && state.is_some_and(|st| {
+                            crate::faction_scenarios::is_forbidden_city_slot(st, slot)
+                        });
                     !(is_core && is_coastline_slot(slot, shape, &map.tile_slots))
+                        && !forbidden_city
                 }
             })
             .expect("map shapes generate more slots than the scenario has tiles");
@@ -70,7 +92,7 @@ mod tests {
         let mut state =
             create_solo_game_with_scenario(1, Hero::Arythea, config.clone(), scenario_id);
         place_initial_tiles(&mut state);
-        let placed = example_map(&state.map, config.map_shape);
+        let placed = example_map_for_state(&state.map, &state);
         (config, state.map, placed)
     }
 

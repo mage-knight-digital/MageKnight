@@ -48,6 +48,7 @@ pub(crate) fn final_turns_after_scenario_objective(state: &GameState) -> u32 {
 
 struct CombatEndSummary {
     site_conquered: bool,
+    any_leader_survived: bool,
     all_non_summoned_defeated: bool,
     all_volkare_troops_defeated: bool,
     city_shield_owners: Vec<PlayerId>,
@@ -143,8 +144,10 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                 }
                 CombatEnemyOrigin::EncounterOnly { .. } => true,
                 CombatEnemyOrigin::FactionLeader { hex_coord, .. } => {
-                    combat.combat_context == CombatContext::LiberateLocation
-                        && *hex_coord == combat.combat_hex_coord
+                    matches!(
+                        combat.combat_context,
+                        CombatContext::LiberateLocation | CombatContext::Standard
+                    ) && *hex_coord == combat.combat_hex_coord
                 }
                 CombatEnemyOrigin::Pursuer { .. }
                 | CombatEnemyOrigin::Incantation { .. }
@@ -287,8 +290,17 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         })
         .unwrap_or_default();
 
+    let any_leader_survived = combat.enemies.iter().any(|e| {
+        matches!(
+            e.origin,
+            CombatEnemyOrigin::FactionLeader { hex_coord, .. }
+                if hex_coord == combat.combat_hex_coord
+        ) && !e.is_defeated
+    });
+
     CombatEndSummary {
         site_conquered,
+        any_leader_survived,
         all_non_summoned_defeated,
         all_volkare_troops_defeated,
         city_shield_owners,
@@ -633,6 +645,8 @@ fn resolve_site_conquest(
                     return outcomes;
                 }
                 crate::liberation::complete_liberation(state, player_idx, coord);
+            } else {
+                outcomes.withdraw_to = summary.assault_origin;
             }
         }
         CombatContext::BurnMonastery => {
@@ -766,7 +780,7 @@ fn resolve_site_conquest(
             }
             if !defer_coop_city_resolution
                 && !summary.site_conquered
-                && summary.is_at_fortified_site
+                && (summary.is_at_fortified_site || summary.any_leader_survived)
             {
                 outcomes.withdraw_to = summary.assault_origin;
             }
@@ -1081,6 +1095,7 @@ pub(super) fn end_combat(
     crate::modifiers::expire_modifiers_combat(&mut state.active_modifiers);
 
     settle_faction_leaders_combat_end(state);
+    crate::faction_scenarios::check_faction_leader_scenario_end(state);
 
     // Clear combat state
     state.combat = None;

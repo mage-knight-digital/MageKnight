@@ -127,7 +127,11 @@ pub fn apply_city_level_override(
     if !mk_data::city_garrison::is_valid_city_level(level) {
         return Err(LobbyError::InvalidCityLevel(level));
     }
-    if !config.cities_can_be_entered || config.cities_friendly_no_leader || config.destroyed_cities {
+    if !config.cities_can_be_entered
+        || config.cities_friendly_no_leader
+        || config.destroyed_cities
+        || config.faction_tile_rules != mk_types::enums::FactionTileRules::None
+    {
         return Err(LobbyError::InvalidScenario(
             "City level override is only available for scenarios with assaultable cities."
                 .to_string(),
@@ -3209,6 +3213,7 @@ mod tests {
             SCENARIO_CONQUER_AND_HOLD_2P,
             SCENARIO_MINE_LIBERATION_2P,
             mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+            mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
         ] {
             let err = reg
                 .create_room_with_options(CreateRoomOptions {

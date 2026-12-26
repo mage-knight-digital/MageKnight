@@ -836,17 +836,31 @@ pub(crate) struct AssaultInfo {
     city_level: u32,
     /// Whether this is an assault on a Keep or ownable Mage Tower owned by another player.
     is_other_player_fortified_site: bool,
+    /// Whether an active Faction Leader occupies the target space.
+    is_faction_leader_assault: bool,
     /// Site type being assaulted.
     site_type: SiteType,
 }
 
 /// Detect whether moving to `target` triggers a site assault.
 ///
-/// Returns `Some(AssaultInfo)` for an unconquered fortified site or destroyed city,
-/// or if it's a conquered Keep (or ownable Mage Tower) owned by a non-friendly player.
+/// Returns `Some(AssaultInfo)` for an unconquered fortified site, destroyed city,
+/// active Faction Leader space, or a conquered Keep (or ownable Mage Tower) owned by
+/// a non-friendly player.
 pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Option<AssaultInfo> {
     let hex = state.map.hexes.get(&target.key())?;
     let site = hex.site.as_ref()?;
+
+    if crate::cooperative_assault::active_faction_leader_at(state, target).is_some() {
+        return Some(AssaultInfo {
+            needs_city_draw: false,
+            city_color: None,
+            city_level: 0,
+            is_other_player_fortified_site: false,
+            is_faction_leader_assault: true,
+            site_type: site.site_type,
+        });
+    }
 
     let props = get_site_properties(site.site_type);
     if !props.fortified && !state.scenario_config.is_destroyed_city(site.site_type) {
@@ -860,6 +874,7 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
                 city_color: None,
                 city_level: 0,
                 is_other_player_fortified_site: true,
+                is_faction_leader_assault: false,
                 site_type: site.site_type,
             });
         }
@@ -873,6 +888,7 @@ pub(crate) fn detect_assault(state: &GameState, player_idx: usize, target: HexCo
         city_color: site.city_color,
         city_level: city_level_at(state, target),
         is_other_player_fortified_site: false,
+        is_faction_leader_assault: false,
         site_type: site.site_type,
     })
 }
@@ -908,11 +924,17 @@ pub(crate) fn resolve_revealed_city_color(
     tile_hexes: &[mk_data::tiles::TileHex],
 ) -> Option<BasicManaColor> {
     if state.scenario_config.destroyed_cities
+        || crate::faction_scenarios::is_faction_leader_city_tile(
+            state.scenario_config.faction_tile_rules,
+            tile_id,
+        )
         || !tile_hexes.iter().any(|h| h.site_type == Some(SiteType::City))
     {
         return None;
     }
-    if state.scenario_config.random_cities {
+    if state.scenario_config.random_cities
+        && state.scenario_config.faction_tile_rules == FactionTileRules::None
+    {
         return state
             .map
             .tile_deck
@@ -1226,20 +1248,34 @@ pub(crate) fn enter_assault_combat(
     city_color: Option<BasicManaColor>,
     is_other_player_fortified_site: bool,
 ) -> Result<(), CombatError> {
-    let destroyed = get_effective_site_type(state, combat_hex)
-        .is_some_and(|site_type| state.scenario_config.is_destroyed_city(site_type));
+    let is_leader_assault =
+        crate::cooperative_assault::active_faction_leader_at(state, combat_hex).is_some();
+    let site_type = get_effective_site_type(state, combat_hex);
+    let destroyed = site_type.is_some_and(|st| state.scenario_config.is_destroyed_city(st));
+    let is_fortified = if is_leader_assault {
+        site_type.is_some_and(mk_data::sites::is_fortified)
+    } else {
+        !destroyed
+    };
+    let night_mana_rules = site_type.is_some_and(mk_data::sites::is_dark_magic_site);
     let is_wall_fortified = !destroyed && has_wall_between(&state.map, assault_origin, combat_hex);
+    let combat_context = if is_leader_assault
+        && crate::liberation::is_location_unliberated(state, combat_hex)
+    {
+        CombatContext::LiberateLocation
+    } else if destroyed {
+        CombatContext::DestroyedCity
+    } else if is_other_player_fortified_site {
+        CombatContext::OtherPlayerFortifiedSite
+    } else {
+        CombatContext::Standard
+    };
     let options = combat::EnterCombatOptions {
         is_wall_fortified,
         assault_origin: Some(assault_origin),
         city_color,
-        combat_context: if destroyed {
-            CombatContext::DestroyedCity
-        } else if is_other_player_fortified_site {
-            CombatContext::OtherPlayerFortifiedSite
-        } else {
-            CombatContext::Standard
-        },
+        night_mana_rules,
+        combat_context,
         discard_enemies_on_failure: is_other_player_fortified_site,
         ..Default::default()
     };
@@ -1247,7 +1283,7 @@ pub(crate) fn enter_assault_combat(
         state,
         player_idx,
         entries,
-        !destroyed,
+        is_fortified,
         Some(combat_hex),
         options,
     )
@@ -1786,8 +1822,9 @@ pub fn execute_move(
             }
         }
 
-        // Destroyed cities and exempt Keeps/Mage Towers have no assault penalty.
+        // Destroyed cities, unfortified leader spaces, and exempt Keeps/Mage Towers have no assault penalty.
         let skip_rep_loss = state.scenario_config.is_destroyed_city(info.site_type)
+            || (info.is_faction_leader_assault && !mk_data::sites::is_fortified(info.site_type))
             || (state.scenario_config.no_rep_loss_for_keeps_and_towers
                 && matches!(info.site_type, SiteType::Keep | SiteType::MageTower));
         if !skip_rep_loss {
@@ -1796,7 +1833,10 @@ pub fn execute_move(
         }
 
         // Collect site defender entries (required for conquest, linked to target hex)
-        let site_entries = collect_map_token_entries(state, &[target], true);
+        let mut site_entries = collect_map_token_entries(state, &[target], true);
+        if info.is_faction_leader_assault {
+            site_entries.extend(crate::liberation::leaders_at(state, target));
+        }
 
         // Collect provoked rampaging enemy entries (linked to each provoked hex)
         let provoked_hexes = provocation
@@ -2104,9 +2144,25 @@ pub(crate) fn draw_enemies_on_tile(
                     hex.rampaging_enemies = rampagers.clone().collect();
                 }
             }
+            let life_and_death_zone = (state.scenario_config.faction_tile_rules
+                == FactionTileRules::LifeAndDeath)
+                .then(|| crate::faction_scenarios::slot_zone(state, center));
             for kind in rampagers {
                 let color = rampaging_enemy_color(kind);
-                let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) else {
+                let token_id = if let Some(zone) = life_and_death_zone {
+                    let faction =
+                        crate::faction_scenarios::resolve_zone_faction(zone, &mut state.rng);
+                    mk_data::enemy_piles::draw_faction_enemy_or_substitute(
+                        &mut state.enemy_tokens,
+                        color,
+                        faction,
+                        &mut state.rng,
+                    )
+                    .map(|draw| draw.token_id)
+                } else {
+                    state.enemy_tokens.draw_token(color, &mut state.rng)
+                };
+                let Some(token_id) = token_id else {
                     continue;
                 };
                 if let Some(target_player_id) = pursuit_target {
@@ -2391,7 +2447,23 @@ pub(crate) fn reveal_tile_at_slot(
     } else if !state.map.tile_deck.countryside.is_empty() {
         state.map.tile_deck.countryside.remove(0)
     } else if !state.map.tile_deck.core.is_empty() {
-        state.map.tile_deck.core.remove(0)
+        let forbidden_city = state
+            .map
+            .tile_slots
+            .get(&target_center.key())
+            .is_some_and(|slot| crate::faction_scenarios::is_forbidden_city_slot(state, slot));
+        if forbidden_city && mk_data::tiles::is_city_tile(state.map.tile_deck.core[0]) {
+            let idx = state
+                .map
+                .tile_deck
+                .core
+                .iter()
+                .position(|&t| !mk_data::tiles::is_city_tile(t))
+                .ok_or(ExploreError::NoTilesAvailable)?;
+            state.map.tile_deck.core.remove(idx)
+        } else {
+            state.map.tile_deck.core.remove(0)
+        }
     } else {
         return Err(ExploreError::NoTilesAvailable);
     };
@@ -2447,6 +2519,14 @@ pub(crate) fn reveal_tile_at_slot(
         tile_hexes,
         rotation,
         revealed_by,
+    );
+
+    crate::faction_scenarios::apply_faction_tile_reveal_rules(
+        state,
+        tile_id,
+        target_center,
+        tile_hexes,
+        rotation,
     );
 
     // Initialize static General Volkare and Clix army when CoreVolkare reveals

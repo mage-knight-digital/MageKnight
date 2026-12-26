@@ -1979,6 +1979,15 @@ pub struct ScenarioConfig {
     /// Volkare's Quest (#508) scenario configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare_quest: Option<VolkareQuestConfig>,
+    /// Exact number of countryside tiles containing a Magical Glade to include in the deck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countryside_glade_tile_count: Option<u32>,
+    /// City tiles guaranteed to be included in the city deck (shuffled with any remaining slots).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_city_tiles: Vec<TileId>,
+    /// Scenario-specific faction tile placement and reveal rules (Shades of Tezla).
+    #[serde(default, skip_serializing_if = "FactionTileRules::is_none")]
+    pub faction_tile_rules: FactionTileRules,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
