@@ -10,6 +10,7 @@ import {
   ALL_ACHIEVEMENT_CATEGORIES,
   BASE_SCORE_VICTORY_POINTS,
   HERO_NAMES,
+  OBJECTIVE_CITIES_CONQUERED,
   OBJECTIVE_FACTION_LEADERS_DEFEATED,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
@@ -34,8 +35,6 @@ import type {
 import { useGame } from "../../hooks/useGame";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import "./GameOverOverlay.css";
-
-const OBJECTIVE_CITIES_CONQUERED = "cities_conquered";
 
 const ACHIEVEMENT_LABELS: Record<AchievementCategory, string> = {
   [ACHIEVEMENT_GREATEST_KNOWLEDGE]: "Greatest Knowledge",

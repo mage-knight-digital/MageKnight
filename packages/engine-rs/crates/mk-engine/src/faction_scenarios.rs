@@ -135,8 +135,19 @@ pub(crate) fn place_faction_leader_stronghold(
         .expect("valid faction leader liberation setup");
 }
 
+/// Return the faction zone for a tile placed at `center` (defaults to `Intermediate`).
+pub(crate) fn slot_zone(state: &GameState, center: HexCoord) -> TileZone {
+    state
+        .map
+        .tile_slots
+        .get(&center.key())
+        .map(|slot| tile_zone(slot, state.scenario_config.map_shape))
+        .unwrap_or(TileZone::Intermediate)
+}
+
 /// Draw `count` tokens for `faction` of `color` onto `coord`, falling back to regular
 /// same-color tokens when the faction pile (draw + discard) is exhausted.
+/// Returns the number of tokens actually placed.
 pub(crate) fn draw_faction_enemies_onto_hex(
     state: &mut GameState,
     coord: HexCoord,
@@ -144,8 +155,9 @@ pub(crate) fn draw_faction_enemies_onto_hex(
     faction: Faction,
     count: u8,
     is_revealed: bool,
-) {
+) -> u8 {
     let key = coord.key();
+    let mut placed = 0u8;
     for _ in 0..count {
         let has_room = state
             .map
@@ -166,8 +178,10 @@ pub(crate) fn draw_faction_enemies_onto_hex(
                 color,
                 is_revealed,
             });
+            placed += 1;
         }
     }
+    placed
 }
 
 /// Apply scenario-specific faction reveal rules (glades, overlays, leaders, friendly cities)
@@ -194,12 +208,7 @@ fn apply_life_and_death_tile_reveal(
     tile_hexes: &[TileHex],
     rotation: u8,
 ) {
-    let zone = state
-        .map
-        .tile_slots
-        .get(&center.key())
-        .map(|slot| tile_zone(slot, state.scenario_config.map_shape))
-        .unwrap_or(TileZone::Intermediate);
+    let zone = slot_zone(state, center);
 
     for tile_hex in tile_hexes {
         let coord = movement::rotated_world_coord(center, tile_hex.local, rotation);
@@ -213,9 +222,40 @@ fn apply_life_and_death_tile_reveal(
                 } else {
                     SiteType::MagicalGlade
                 };
-                draw_faction_enemies_onto_hex(state, coord, EnemyColor::Green, faction, 1, true);
-                draw_faction_enemies_onto_hex(state, coord, EnemyColor::Brown, faction, 1, true);
-                let mut config = LiberationConfig::for_site(effective_site, Vec::new());
+                let green_drawn = draw_faction_enemies_onto_hex(
+                    state,
+                    coord,
+                    EnemyColor::Green,
+                    faction,
+                    1,
+                    true,
+                );
+                let brown_drawn = draw_faction_enemies_onto_hex(
+                    state,
+                    coord,
+                    EnemyColor::Brown,
+                    faction,
+                    1,
+                    true,
+                );
+                let mut pending_spawns = Vec::new();
+                if green_drawn < 1 {
+                    pending_spawns.push(mk_types::state::LiberationEnemySpawn {
+                        color: EnemyColor::Green,
+                        faction: None,
+                        count: 1 - green_drawn,
+                        is_revealed: true,
+                    });
+                }
+                if brown_drawn < 1 {
+                    pending_spawns.push(mk_types::state::LiberationEnemySpawn {
+                        color: EnemyColor::Brown,
+                        faction: None,
+                        count: 1 - brown_drawn,
+                        is_revealed: true,
+                    });
+                }
+                let mut config = LiberationConfig::for_site(effective_site, pending_spawns);
                 config.spawn_immediately = false;
                 liberation::mark_location_for_liberation(state, coord, config)
                     .expect("valid life and death glade/graveyard liberation");

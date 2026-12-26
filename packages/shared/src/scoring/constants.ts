@@ -177,3 +177,10 @@ export const ALL_SCORING_MODULE_TYPES = [
 
 export const OBJECTIVE_CITIES_CONQUERED = "cities_conquered" as const;
 export const OBJECTIVE_FACTION_LEADERS_DEFEATED = "faction_leaders_defeated" as const;
+
+// =============================================================================
+// FACTION SCORING ID CONSTANTS
+// =============================================================================
+
+export const FACTION_ELEMENTALIST_SCORING_ID = "elementalist" as const;
+export const FACTION_DARK_CRUSADERS_SCORING_ID = "dark_crusaders" as const;

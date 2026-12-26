@@ -291,7 +291,11 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         .unwrap_or_default();
 
     let any_leader_survived = combat.enemies.iter().any(|e| {
-        matches!(e.origin, CombatEnemyOrigin::FactionLeader { .. }) && !e.is_defeated
+        matches!(
+            e.origin,
+            CombatEnemyOrigin::FactionLeader { hex_coord, .. }
+                if hex_coord == combat.combat_hex_coord
+        ) && !e.is_defeated
     });
 
     CombatEndSummary {

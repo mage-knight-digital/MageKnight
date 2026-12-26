@@ -21,9 +21,8 @@ use mk_data::scenarios::{
 use mk_data::tiles::{get_tile_hexes, is_city_tile};
 use mk_types::hex::HexCoord;
 use mk_types::scoring::{
-    AchievementMode, BaseScoreMode, FACTION_DARK_CRUSADERS_SCORING_ID,
-    FACTION_ELEMENTALIST_SCORING_ID, OBJECTIVE_FACTION_LEADERS_DEFEATED, ScoringModuleType,
-    TITLE_DARK_CRUSADERS_GREATEST_ENEMY, TITLE_ELEMENTALIST_GREATEST_ENEMY,
+    AchievementMode, BaseScoreMode, ScoringModuleType, TITLE_DARK_CRUSADERS_GREATEST_ENEMY,
+    TITLE_ELEMENTALIST_GREATEST_ENEMY,
 };
 
 fn empty_hex(coord: HexCoord, terrain: Terrain, tile_id: TileId, site: Option<Site>) -> HexState {
@@ -146,6 +145,32 @@ fn life_and_death_setup_partitions_glades_cities_levels_and_4p_coop_dummy() {
     assert_eq!(solo.faction_leaders[&Faction::Elementalist].initial_level, 6);
     assert_eq!(solo.faction_leaders[&Faction::DarkCrusaders].initial_level, 6);
     assert!(solo.dummy_player.is_some());
+
+    // 3p competitive & 3p coop checks.
+    let comp3 = create_multiplayer_game(
+        29,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        life_and_death_competitive_3p(),
+        SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P,
+    );
+    assert_eq!(comp3.scenario_config.map_shape, MapShape::Wedge);
+    assert_eq!(comp3.map.tile_deck.countryside.len(), 9);
+    assert_eq!(count_countryside_glades(&comp3.map.tile_deck.countryside), 4);
+    assert_eq!(comp3.faction_leaders[&Faction::Elementalist].initial_level, 5);
+    assert_eq!(comp3.faction_leaders[&Faction::DarkCrusaders].initial_level, 5);
+
+    let coop3 = create_multiplayer_game(
+        37,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        mk_data::scenarios::life_and_death_coop_3p(),
+        mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_COOP_3P,
+    );
+    assert_eq!(coop3.scenario_config.map_shape, MapShape::Open5);
+    assert_eq!(coop3.map.tile_deck.countryside.len(), 9);
+    assert_eq!(count_countryside_glades(&coop3.map.tile_deck.countryside), 4);
+    assert_eq!(coop3.faction_leaders[&Faction::Elementalist].initial_level, 10);
+    assert_eq!(coop3.faction_leaders[&Faction::DarkCrusaders].initial_level, 10);
+    assert!(coop3.dummy_player.is_some());
 }
 
 #[test]
@@ -230,8 +255,42 @@ fn life_and_death_zones_strongholds_friendly_city_and_pile_exhaustion() {
         + dc_stats.accompanying.brown
         + dc_stats.accompanying.red) as usize;
     assert_eq!(state.map.hexes[&north_slot.key()].enemies.len(), expected_dc);
+    for enemy in &state.map.hexes[&north_slot.key()].enemies {
+        if matches!(enemy.color, EnemyColor::Red | EnemyColor::Brown) {
+            let def = get_enemy(&enemy_id_from_token(&enemy.token_id)).unwrap();
+            assert!(def.faction.is_none(), "exhausted faction pile must fall back to neutral token");
+        }
+    }
     assert!(crate::liberation::is_location_unliberated(&state, north_slot));
 
+    // Reveal a Northern glade tile (Countryside1) and confirm Graveyard overlay conversion.
+    let north_glade_slot = state
+        .map
+        .tile_slots
+        .values()
+        .find(|s| {
+            !s.filled
+                && s.row >= 2
+                && s.coord != north_slot
+                && tile_zone(s, MapShape::Open5) == TileZone::North
+        })
+        .unwrap()
+        .coord;
+    reveal_tile_at(&mut state, TileId::Countryside1, north_glade_slot, 0);
+    let glade_hex = get_tile_hexes(TileId::Countryside1)
+        .unwrap()
+        .iter()
+        .find(|h| h.site_type == Some(SiteType::MagicalGlade))
+        .unwrap();
+    let north_glade_coord = rotated_world_coord(north_glade_slot, glade_hex.local, 0);
+    assert_eq!(
+        get_effective_site_type(&state, north_glade_coord),
+        Some(SiteType::Graveyard)
+    );
+    assert!(crate::liberation::is_location_unliberated(&state, north_glade_coord));
+
+    // random_cities must be ignored on Green/Red stronghold tiles.
+    state.scenario_config.random_cities = true;
     // Reveal Green City (HiddenValley + Elementalist lvl 8 + NW Magical Glade) on South slot.
     reveal_tile_at(&mut state, TileId::Core5GreenCity, south_slot, 0);
     assert_eq!(get_effective_site_type(&state, south_slot), Some(SiteType::HiddenValley));
@@ -299,6 +358,20 @@ fn open4_southern_city_restriction_filters_slots_and_skips_city_on_execute() {
         .find(|s| !s.filled && s.row == 3 && s.column == 1)
         .unwrap()
         .coord;
+    // Place an adjacent Intermediate tile so south_slot (row=2, col=2) borders 2+ filled tiles.
+    let support_slot = state
+        .map
+        .tile_slots
+        .values()
+        .find(|s| {
+            !s.filled
+                && s.coord != south_slot
+                && s.coord != mid_slot
+                && s.coord.distance(south_slot) == 3
+        })
+        .unwrap()
+        .coord;
+    reveal_tile_at(&mut state, TileId::Countryside2, support_slot, 0);
 
     // Place player on a revealed hex within distance 3 of both slots.
     let start_pos = state
@@ -318,11 +391,24 @@ fn open4_southern_city_restriction_filters_slots_and_skips_city_on_execute() {
     state.players[0].position = Some(start_pos);
     state.players[0].move_points = 10;
 
-    let eligible = eligible_explore_slots(&state, start_pos, true, 3);
-    assert!(!eligible.contains(&south_slot), "Southern slot must be filtered when city is on top");
-    assert!(eligible.contains(&mid_slot));
+    let eligible_with_non_city = eligible_explore_slots(&state, start_pos, true, 3);
+    assert!(
+        eligible_with_non_city.contains(&south_slot),
+        "Southern slot stays eligible when a non-city core tile exists behind the top city tile"
+    );
+    assert!(eligible_with_non_city.contains(&mid_slot));
 
-    // Even if executed directly onto a Southern slot, Core2 is pulled instead of Core6BlueCity.
+    // With only city tiles remaining, Southern slots are filtered out while mid_slot stays eligible.
+    state.map.tile_deck.core = vec![TileId::Core6BlueCity];
+    let eligible_city_only = eligible_explore_slots(&state, start_pos, true, 3);
+    assert!(
+        !eligible_city_only.contains(&south_slot),
+        "Southern slot must be filtered when only city tiles remain"
+    );
+    assert!(eligible_city_only.contains(&mid_slot));
+
+    // Executing directly onto the Southern slot with [City, NonCity] pulls Core2 instead of Core6BlueCity.
+    state.map.tile_deck.core = vec![TileId::Core6BlueCity, TileId::Core2];
     let revealed = execute_explore_with_params(&mut state, 0, south_slot, Some(0), 3, 2).unwrap();
     assert_eq!(revealed, TileId::Core2);
     assert!(state.map.tile_deck.core.contains(&TileId::Core6BlueCity));
@@ -420,8 +506,8 @@ fn greatest_enemy_scoring_excludes_friendly_city_and_breaks_ties_by_highest_leve
     let mut state = create_multiplayer_game(
         53,
         &[Hero::Arythea, Hero::Tovak],
-        life_and_death_competitive_3p(),
-        SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P,
+        life_and_death_competitive_2p(),
+        SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
     );
     let p0 = state.players[0].id.clone();
     let p1 = state.players[1].id.clone();
@@ -461,7 +547,7 @@ fn greatest_enemy_scoring_excludes_friendly_city_and_breaks_ties_by_highest_leve
                 city_color: None,
                 mine_color: None,
                 deep_mine_colors: None,
-            is_secret: false,
+                is_secret: false,
             }),
         );
         hex.shield_tokens = vec![owner.clone()];
@@ -471,6 +557,28 @@ fn greatest_enemy_scoring_excludes_friendly_city_and_breaks_ties_by_highest_leve
     elem.marked_levels.insert(1, p0.clone());
     elem.marked_levels.insert(5, p1.clone());
     elem.marked_levels.insert(2, p1.clone());
+
+    // Dark Crusaders true tie: 1 graveyard shield each, no leader marks -> +2 each!
+    for (q, owner) in [(54, &p0), (55, &p1)] {
+        let c = HexCoord::new(q, 50);
+        let mut hex = empty_hex(
+            c,
+            Terrain::Swamp,
+            TileId::Countryside2,
+            Some(Site {
+                site_type: SiteType::Graveyard,
+                is_conquered: true,
+                owner: Some(owner.clone()),
+                is_burned: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+                is_secret: false,
+            }),
+        );
+        hex.shield_tokens = vec![owner.clone()];
+        state.map.hexes.insert(c.key(), hex);
+    }
 
     let result = calculate_final_scores(&state);
     assert_eq!(result.player_results[0].module_results[0].points, 0);
@@ -483,20 +591,17 @@ fn greatest_enemy_scoring_excludes_friendly_city_and_breaks_ties_by_highest_leve
             .name,
         TITLE_ELEMENTALIST_GREATEST_ENEMY
     );
-    assert_eq!(result.player_results[0].module_results[1].points, 0);
-    assert_eq!(result.player_results[1].module_results[1].points, 0);
-    assert!(result.player_results[0].module_results[1].title.is_none());
-    assert!(result.player_results[1].module_results[1].title.is_none());
-
-    assert_eq!(
-        TITLE_DARK_CRUSADERS_GREATEST_ENEMY,
-        "Dark Crusader's Greatest Enemy"
-    );
-    assert_eq!(FACTION_ELEMENTALIST_SCORING_ID, "elementalist");
-    assert_eq!(FACTION_DARK_CRUSADERS_SCORING_ID, "dark_crusaders");
+    assert_eq!(result.player_results[0].module_results[1].points, 2);
+    assert_eq!(result.player_results[1].module_results[1].points, 2);
+    assert!(result.player_results[0].module_results[1].title.as_ref().unwrap().is_tied);
+    assert!(result.player_results[1].module_results[1].title.as_ref().unwrap().is_tied);
     assert_eq!(
         result.player_results[0].module_results[0].module_type,
         ScoringModuleType::Faction
+    );
+    assert_eq!(
+        result.player_results[0].module_results[1].title.as_ref().unwrap().name,
+        TITLE_DARK_CRUSADERS_GREATEST_ENEMY
     );
 }
 
@@ -605,7 +710,30 @@ fn coop_and_solo_life_and_death_scoring_and_end_turn_game_end() {
             .points,
         37 // 30 + 2 + 5
     );
-    assert_eq!(OBJECTIVE_FACTION_LEADERS_DEFEATED, "faction_leaders_defeated");
+
+    // Coop full victory with every player marking BOTH leaders -> +20 +15 +10 +10 = 55.
+    let mut coop_win = create_multiplayer_game(
+        71,
+        &[Hero::Arythea, Hero::Tovak],
+        life_and_death_coop_2p(),
+        SCENARIO_LIFE_AND_DEATH_COOP_2P,
+    );
+    let wp0 = coop_win.players[0].id.clone();
+    let wp1 = coop_win.players[1].id.clone();
+    for faction in [Faction::Elementalist, Faction::DarkCrusaders] {
+        let leader = coop_win.faction_leaders.get_mut(&faction).unwrap();
+        leader.defeated = true;
+        leader.marked_levels.insert(8, wp0.clone());
+        leader.marked_levels.insert(7, wp1.clone());
+    }
+    let win_res = calculate_final_scores(&coop_win);
+    assert_eq!(win_res.objective_completed, Some(true));
+    let win_obj = win_res.player_results[0]
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::ObjectiveCompletion)
+        .unwrap();
+    assert_eq!(win_obj.points, 55);
 }
 
 #[test]
@@ -711,21 +839,42 @@ fn coop_assault_on_faction_leader_city_triggers_end_and_balanced_dev_scoring() {
     assert!(state.scenario_end_triggered);
     assert_eq!(state.final_turns_remaining, Some(3)); // 2 humans + 1
 
-    // Verify CoopLowestOnly uses the lower achievement score across players.
+    // Verify CoopLowestOnly uses the LOWER GreatestLoot score (0), while CoopBestOnly uses 1.
     state.players[0].crystals.red = 2;
     state.players[1].crystals.red = 0;
-    let scores = calculate_final_scores(&state);
-    assert_eq!(scores.config.achievements.mode, AchievementMode::CoopLowestOnly);
+    let lowest_scores = calculate_final_scores(&state);
     assert_eq!(
-        scores.player_results[0]
-            .achievements
-            .as_ref()
-            .unwrap()
-            .total_achievement_points,
-        scores.player_results[1]
-            .achievements
-            .as_ref()
-            .unwrap()
-            .total_achievement_points
+        lowest_scores.config.achievements.mode,
+        AchievementMode::CoopLowestOnly
     );
+    for pr in &lowest_scores.player_results {
+        let loot = pr
+            .achievements
+            .as_ref()
+            .unwrap()
+            .category_scores
+            .iter()
+            .find(|c| c.category == mk_types::scoring::AchievementCategory::GreatestLoot)
+            .unwrap();
+        assert_eq!(loot.total_points, 0);
+    }
+    state
+        .scenario_config
+        .scoring_config
+        .as_mut()
+        .unwrap()
+        .achievements
+        .mode = AchievementMode::CoopBestOnly;
+    let best_scores = calculate_final_scores(&state);
+    for pr in &best_scores.player_results {
+        let loot = pr
+            .achievements
+            .as_ref()
+            .unwrap()
+            .category_scores
+            .iter()
+            .find(|c| c.category == mk_types::scoring::AchievementCategory::GreatestLoot)
+            .unwrap();
+        assert_eq!(loot.total_points, 1);
+    }
 }

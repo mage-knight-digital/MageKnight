@@ -1809,7 +1809,7 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_modules_contribute_nothing() {
+    fn volkare_module_contributes_zero_when_not_defeated() {
         let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         let mut cfg = mk_data::scenarios::full_conquest_2p();
         if let Some(ref mut scoring) = cfg.scoring_config {
@@ -1821,7 +1821,11 @@ mod tests {
         }
         state.scenario_config = cfg;
         let result = calculate_final_scores(&state);
-        assert!(result.player_results.iter().all(|r| r.module_results.is_empty()));
+        assert!(result.player_results.iter().all(|r| {
+            r.module_results.len() == 1
+                && r.module_results[0].module_type == ScoringModuleType::Volkare
+                && r.module_results[0].points == 0
+        }));
         assert_eq!(result.objective_completed, Some(false));
     }
 

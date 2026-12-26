@@ -934,6 +934,8 @@ export function createGameConfigForSetup(
     ghostlyAttacks: effectiveGhostlyAttacks,
     envyAndPity: effectiveEnvyAndPity,
   });
+  const effectiveRandomCities =
+    randomCities && !isLifeAndDeathScenario(launchConfig.scenarioId);
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -946,7 +948,7 @@ export function createGameConfigForSetup(
     ...(nonStandardDayNight ? { dayNightSequence: nonStandardDayNight } : {}),
     ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
     ...(effectiveJustFame ? { justFameVariant: true } : {}),
-    ...(randomCities ? { randomCities: true } : {}),
+    ...(effectiveRandomCities ? { randomCities: true } : {}),
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),

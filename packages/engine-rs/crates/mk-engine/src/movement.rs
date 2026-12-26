@@ -1260,7 +1260,7 @@ pub(crate) fn enter_assault_combat(
     let night_mana_rules = site_type.is_some_and(mk_data::sites::is_dark_magic_site);
     let is_wall_fortified = !destroyed && has_wall_between(&state.map, assault_origin, combat_hex);
     let combat_context = if is_leader_assault
-        && crate::liberation::location_requires_liberation(state, combat_hex)
+        && crate::liberation::is_location_unliberated(state, combat_hex)
     {
         CombatContext::LiberateLocation
     } else if destroyed {
@@ -2146,19 +2146,7 @@ pub(crate) fn draw_enemies_on_tile(
             }
             let life_and_death_zone = (state.scenario_config.faction_tile_rules
                 == FactionTileRules::LifeAndDeath)
-                .then(|| {
-                    state
-                        .map
-                        .tile_slots
-                        .get(&center.key())
-                        .map(|slot| {
-                            crate::faction_scenarios::tile_zone(
-                                slot,
-                                state.scenario_config.map_shape,
-                            )
-                        })
-                        .unwrap_or(crate::faction_scenarios::TileZone::Intermediate)
-                });
+                .then(|| crate::faction_scenarios::slot_zone(state, center));
             for kind in rampagers {
                 let color = rampaging_enemy_color(kind);
                 let token_id = if let Some(zone) = life_and_death_zone {
