@@ -994,18 +994,20 @@ fn volkares_return_blitz_setup_bonuses_and_offers() {
     assert_eq!(marks_before[6], None);
     assert_eq!(marks_before[7], None);
 
-    // Round-end refresh preserves all 8 Source dice, 8 unit slots, and 6 Indecisive marks.
-    end_round(&mut state4);
-    assert_eq!(state4.round, 2);
-    assert_eq!(state4.source.dice.len(), MAX_SOURCE_DICE);
-    assert_eq!(state4.offers.units.len(), 8);
-    let marks_after = &state4.volkare.as_ref().unwrap().indecisive_unit_marks;
-    assert_eq!(marks_after.len(), 8);
-    for (i, &color) in INDECISIVE_UNIT_COLORS.iter().enumerate() {
-        assert_eq!(marks_after[i], Some(color));
+    // Round-end refreshes across Rounds 2..=4 preserve all 8 Source dice, 8 unit slots, and 6 Indecisive marks.
+    for expected_round in 2..=4 {
+        end_round(&mut state4);
+        assert_eq!(state4.round, expected_round);
+        assert_eq!(state4.source.dice.len(), MAX_SOURCE_DICE);
+        assert_eq!(state4.offers.units.len(), 8);
+        let marks_after = &state4.volkare.as_ref().unwrap().indecisive_unit_marks;
+        assert_eq!(marks_after.len(), 8);
+        for (i, &color) in INDECISIVE_UNIT_COLORS.iter().enumerate() {
+            assert_eq!(marks_after[i], Some(color));
+        }
+        assert_eq!(marks_after[6], None);
+        assert_eq!(marks_after[7], None);
     }
-    assert_eq!(marks_after[6], None);
-    assert_eq!(marks_after[7], None);
 }
 
 #[test]
@@ -1091,10 +1093,11 @@ fn volkares_return_blitz_4round_completion_victory_and_timeout() {
     assert_eq!(win_state.final_turns_remaining, Some(3));
     let result = calculate_final_scores(&win_state);
     assert_eq!(result.objective_completed, Some(true));
+    let p0_id = win_state.players[0].id.clone();
     let p0 = result
         .player_results
         .iter()
-        .find(|s| s.player_id == "player_0")
+        .find(|s| s.player_id == p0_id.as_str())
         .unwrap();
     assert_eq!(p0.base_score, 10);
     let volkare_mod = p0

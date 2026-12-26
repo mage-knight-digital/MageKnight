@@ -61,6 +61,8 @@ import {
   SCENARIO_VOLKARES_RETURN_BLITZ_2P,
   SCENARIO_VOLKARES_RETURN_BLITZ_3P,
   SCENARIO_VOLKARES_RETURN_BLITZ_4P,
+  VOLKARE_COMBAT_LEVELS,
+  VOLKARE_RACE_LEVELS,
   isVolkareReturnScenario,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
@@ -1523,6 +1525,8 @@ describe("day / night sequence setup", () => {
   });
 
   it("wires Volkare's Return (Blitz) launch variants, expansion, and difficulty selectors", () => {
+    const legendary = VOLKARE_COMBAT_LEVELS[2];
+    const thrilling = VOLKARE_RACE_LEVELS[2];
     expect(isVolkareReturnScenario(SCENARIO_VOLKARES_RETURN_BLITZ)).toBe(true);
     expect(getSetupScenarioLaunchConfig(SCENARIO_VOLKARES_RETURN_BLITZ, 1)?.scenarioId).toBe(
       SCENARIO_VOLKARES_RETURN_BLITZ_1P
@@ -1553,12 +1557,39 @@ describe("day / night sequence setup", () => {
       false,
       undefined,
       undefined,
-      "legendary",
-      "thrilling"
+      legendary,
+      thrilling
     );
     expect(cfg).not.toBeNull();
     expect(cfg?.enabledExpansions).toContain(EXPANSION_LOST_LEGION);
-    expect(cfg?.volkareCombatLevel).toBe("legendary");
-    expect(cfg?.volkareRaceLevel).toBe("thrilling");
+    expect(cfg?.volkareCombatLevel).toBe(legendary);
+    expect(cfg?.volkareRaceLevel).toBe(thrilling);
+
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(<SetupScreen onComplete={(c) => launched.push(c)} />);
+    const { button, click } = setupControls(dom);
+    try {
+      click("Volkare's Return (Blitz)");
+      expect(dom.container.textContent).toContain("4 rounds");
+      expect(button("Heroic").getAttribute("aria-pressed")).toBe("true");
+      expect(button("Fair").getAttribute("aria-pressed")).toBe("true");
+
+      click("Legendary");
+      click("Thrilling");
+      expect(button("Legendary").getAttribute("aria-pressed")).toBe("true");
+      expect(button("Thrilling").getAttribute("aria-pressed")).toBe("true");
+
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.scenarioId).toBe(SCENARIO_VOLKARES_RETURN_BLITZ_1P);
+      expect(launched[0]?.enabledExpansions).toContain(EXPANSION_LOST_LEGION);
+      expect(launched[0]?.volkareCombatLevel).toBe(legendary);
+      expect(launched[0]?.volkareRaceLevel).toBe(thrilling);
+    } finally {
+      dom.unmount();
+    }
   });
 });

@@ -423,7 +423,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     title: SCENARIO_DISPLAY_NAMES[SCENARIO_VOLKARES_RETURN_BLITZ],
     tagline: "Blitz race against Volkare in 4 rounds",
     premise:
-      "A faster, higher-tempo Volkare's Return over two Days and two Nights. Start with Blitz bonuses (1 Fame, +2 Reputation, extra Source die and Unit offer slot) and stop General Volkare before Round 4 ends.",
+      "A faster, higher-tempo Volkare's Return over two Days and two Nights. Start with Blitz bonuses (1 Fame, +2 Reputation, +1 Fame per level-up, extra Source die and Unit offer slot) and stop General Volkare before Round 4 ends.",
     launchVariants: {
       1: { scenarioId: SCENARIO_VOLKARES_RETURN_BLITZ_1P },
       2: { scenarioId: SCENARIO_VOLKARES_RETURN_BLITZ_2P },
