@@ -673,14 +673,15 @@ fn pvp_excluded_units_by_resistance(
         if eligible_ids.contains(&uid.as_str()) || result.contains(&uid) {
             continue;
         }
-        let Some(unit_idx) = opponent.units.iter().position(|u| u.instance_id == uid) else {
-            continue;
-        };
-        if opponent.units[unit_idx].wounded {
+        if opponent
+            .units
+            .iter()
+            .any(|u| u.instance_id == uid && u.wounded)
+        {
             continue;
         }
-        if crate::combat_resolution::pvp_effective_unit_resistances(state, opp_idx, unit_idx)
-            .contains(&excluded)
+        if crate::pvp::pvp_unit_has_excluded_resistance(state, opp_idx, &uid, Some(excluded))
+            == Some(true)
         {
             result.push(uid);
         }
@@ -3947,14 +3948,46 @@ mod tests {
         assert!(kyp_picker.options[1].is_opponent_attack);
 
         // 4. PvpBlockEffectTarget: BurningShieldWound & ShieldBashArmor.
-        // Seed a stale unit in blocked_units_by_player that did NOT participate in this block.
-        let stale_uid = UnitInstanceId::from("u_stale_prev_block");
+        // Add real unwounded resistant units to opponent's roster that did NOT attack in this block,
+        // and place them in blocked_units_by_player (not candidate_unit_ids).
+        let stale_fire_uid = UnitInstanceId::from("u_stale_fire_prev_block");
+        let stale_ice_uid = UnitInstanceId::from("u_stale_ice_prev_block");
+        state.players[1].units.push(PlayerUnit {
+            instance_id: stale_fire_uid.clone(),
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_FIRE_MAGES),
+            level: 3,
+            state: UnitState::Ready,
+            wounded: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+            poisoned: false,
+        });
+        state.players[1].units.push(PlayerUnit {
+            instance_id: stale_ice_uid.clone(),
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_ICE_GOLEMS),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+            poisoned: false,
+        });
         state
             .pvp_combat
             .as_deref_mut()
             .unwrap()
             .blocked_units_by_player
-            .insert(p0.clone(), vec![stale_uid.clone(), fire_uid.clone(), ice_uid.clone()]);
+            .insert(
+                p0.clone(),
+                vec![
+                    stale_fire_uid.clone(),
+                    stale_ice_uid.clone(),
+                    fire_uid.clone(),
+                    ice_uid.clone(),
+                ],
+            );
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: Some(CardId::from(mk_data::cards::CARD_BURNING_SHIELD)),
             skill_id: None,
@@ -3980,7 +4013,8 @@ mod tests {
         assert_eq!(bs_picker.kind, ClientPvpTargetPickerKind::BurningShieldWound);
         assert_eq!(bs_picker.excluded_resistance, Some(ResistanceElement::Fire));
         assert_eq!(bs_picker.excluded_unit_ids, vec![fire_uid.clone()]);
-        assert!(!bs_picker.excluded_unit_ids.contains(&stale_uid));
+        assert!(!bs_picker.excluded_unit_ids.contains(&stale_fire_uid));
+        assert!(!bs_picker.excluded_unit_ids.contains(&stale_ice_uid));
 
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: Some(CardId::from(mk_data::cards::CARD_SHIELD_BASH)),
@@ -4008,7 +4042,27 @@ mod tests {
         assert_eq!(sb_picker.excluded_resistance, Some(ResistanceElement::Ice));
         assert_eq!(sb_picker.armor_reduction, Some(3));
         assert_eq!(sb_picker.excluded_unit_ids, vec![ice_uid.clone()]);
-        assert!(!sb_picker.excluded_unit_ids.contains(&stale_uid));
+        assert!(!sb_picker.excluded_unit_ids.contains(&stale_fire_uid));
+        assert!(!sb_picker.excluded_unit_ids.contains(&stale_ice_uid));
+
+        // Verify empty effective_resistances serializes explicitly as [] (not omitted).
+        let unresisted_uid = UnitInstanceId::from("u_peasants_no_res");
+        state.players[1].units.push(PlayerUnit {
+            instance_id: unresisted_uid.clone(),
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+            poisoned: false,
+        });
+        let json_view = serde_json::to_value(to_client_state(&state, &p0)).unwrap();
+        assert_eq!(
+            json_view["pvpCombat"]["unitStats"][unresisted_uid.as_str()]["effectiveResistances"],
+            serde_json::json!([])
+        );
 
         // 5. WingsOfNightTarget with targets_so_far > 0 emits leading Done option.
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {

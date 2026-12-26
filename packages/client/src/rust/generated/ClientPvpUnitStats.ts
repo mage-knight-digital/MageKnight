@@ -4,4 +4,4 @@ import type { ResistanceElement } from "./ResistanceElement";
 /**
  * Effective PvP combat stats for a participant's unit.
  */
-export type ClientPvpUnitStats = { effectiveArmor: number, effectiveResistances?: Array<ResistanceElement>, damageCost?: number, };
+export type ClientPvpUnitStats = { effectiveArmor: number, effectiveResistances: Array<ResistanceElement>, damageCost?: number, };

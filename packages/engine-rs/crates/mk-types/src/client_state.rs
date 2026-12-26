@@ -974,7 +974,7 @@ pub struct ClientVolkareCoopState {
 #[serde(rename_all = "camelCase")]
 pub struct ClientPvpUnitStats {
     pub effective_armor: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub effective_resistances: Vec<ResistanceElement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]

@@ -1585,6 +1585,29 @@ pub(crate) fn pvp_preventable_contributing_unit_ids(
         .unwrap_or_default()
 }
 
+/// Returns `None` if `uid` is not on `owner_idx`'s roster, `Some(false)` if
+/// `excluded_resistance` is `None`, or `Some(has_resistance)` otherwise.
+pub(crate) fn pvp_unit_has_excluded_resistance(
+    state: &GameState,
+    owner_idx: usize,
+    uid: &UnitInstanceId,
+    excluded_resistance: Option<ResistanceElement>,
+) -> Option<bool> {
+    let unit_idx = state
+        .players
+        .get(owner_idx)?
+        .units
+        .iter()
+        .position(|u| u.instance_id == *uid)?;
+    let Some(excluded) = excluded_resistance else {
+        return Some(false);
+    };
+    Some(
+        combat_resolution::pvp_effective_unit_resistances(state, owner_idx, unit_idx)
+            .contains(&excluded),
+    )
+}
+
 /// Opponent units targetable by `Know Your Prey` in PvP (unwounded units with resistances,
 /// or any unwounded opponent unit during `RangedSiege + Block` when Swiftness/element can be stripped).
 pub(crate) fn pvp_know_your_prey_targets(
@@ -1661,19 +1684,9 @@ pub(crate) fn pvp_select_enemy_eligible_ids(
     let is_fortified = is_pvp_fortified_for_player(state, pvp, player_idx);
 
     let unit_not_excluded = |uid: &UnitInstanceId| {
-        if let Some(excluded) = effective_exclude {
-            let Some(unit_idx) = state.players[opp_idx]
-                .units
-                .iter()
-                .position(|u| u.instance_id == *uid)
-            else {
-                return false;
-            };
-            !combat_resolution::pvp_effective_unit_resistances(state, opp_idx, unit_idx)
-                .contains(&excluded)
-        } else {
-            true
-        }
+        effective_exclude.is_none()
+            || pvp_unit_has_excluded_resistance(state, opp_idx, uid, effective_exclude)
+                == Some(false)
     };
 
     if template.skip_attack {

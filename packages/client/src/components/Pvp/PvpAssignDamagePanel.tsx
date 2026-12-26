@@ -81,7 +81,10 @@ export function PvpAssignDamagePanel() {
   const blocker = state.players.find((p) => p.id === blockerId);
   const blockerName = formatPlayerHeroName(state.players, blockerId);
   const tauntUnitId = pending.tauntRedirectUnitId;
-  const tauntUnit = tauntUnitId
+  const isTauntMandatoryActive =
+    tauntUnitId != null &&
+    unitDamageOptions.some((opt) => opt.unitInstanceId === tauntUnitId);
+  const tauntUnit = isTauntMandatoryActive
     ? blocker?.units.find((u) => u.instanceId === tauntUnitId)
     : undefined;
   const tauntUnitName = tauntUnit
@@ -98,7 +101,7 @@ export function PvpAssignDamagePanel() {
           </span>
         </header>
 
-        {tauntUnitId && (
+        {isTauntMandatoryActive && (
           <p className="pvp-damage-panel__banner" data-testid="pvp-taunt-redirect-banner">
             Taunt active: you must assign damage to <strong>{tauntUnitName}</strong> first.
           </p>
@@ -125,8 +128,11 @@ export function PvpAssignDamagePanel() {
               const unit = blocker?.units.find((u) => u.instanceId === unitInstanceId);
               const stats = pvp.unitStats?.[unitInstanceId];
               const info = unit ? getUnitDisplayInfo(unit, stats) : undefined;
-              const isTauntTarget = tauntUnitId === unitInstanceId;
-              const cost = info?.damageCost ?? info?.effectiveArmor ?? 0;
+              const isTauntTarget = isTauntMandatoryActive && tauntUnitId === unitInstanceId;
+              const costLabel =
+                info?.damageCost != null
+                  ? `Cost ${info.damageCost} damage`
+                  : "Cost varies by resistance";
               const isResistedCost =
                 info != null &&
                 info.damageCost != null &&
@@ -147,7 +153,7 @@ export function PvpAssignDamagePanel() {
                     {isTauntTarget ? " (Taunt — Mandatory)" : ""}
                   </strong>
                   <span className="pvp-damage-panel__detail">
-                    Cost {cost} damage · Armor{" "}
+                    {costLabel} · Armor{" "}
                     {info
                       ? info.isArmorModified
                         ? `${info.effectiveArmor} (printed ${info.printedArmor})`

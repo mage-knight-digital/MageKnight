@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { Assets, Texture } from "pixi.js";
+import { Assets, Text, Texture } from "pixi.js";
 import { act, type ReactNode } from "react";
 import {
   HERO_ARYTHEA,
@@ -26,7 +26,10 @@ import {
   PvpInitiationPrompt,
   PvpTargetPicker,
 } from "../src/components/Pvp";
+import { getUnitDisplayInfo } from "../src/components/Pvp/pvpDisplayUtils";
 import { useHexInteraction } from "../src/components/GameBoard/hooks/useHexInteraction";
+import { renderHexOverlays } from "../src/components/GameBoard/pixi/rendering/overlays";
+import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers";
 import { resolvePvpCombatSealState } from "../src/components/TurnActions/TurnActions";
 import { getPvpCombatTally } from "../src/components/Combat/combatTally";
 import { WaitingOverlay } from "../src/components/WaitingOverlay";
@@ -34,6 +37,7 @@ import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcher
 import { CinematicProvider } from "../src/contexts/CinematicContext";
 import { DebugDisplayProvider } from "../src/contexts/DebugDisplayContext";
 import { GameContext } from "../src/contexts/GameContext";
+import { resolveHotseatViewerPlayerId } from "../src/contexts/GameProvider";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
@@ -324,7 +328,7 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
     );
   });
 
-  it("suppresses turn-start tactic modals in GameView while awaiting Defender Attendance", async () => {
+  it("keeps pre-attendance Sparing Power and other tactic prompts accessible in GameView", async () => {
     const initSpy = spyMockPixiApplicationInit();
     const fetchSpy = stubAtlasFetch();
     const loadSpy = spyOn(Assets, "load").mockImplementation(
@@ -345,26 +349,80 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
               pending: {
                 kind: "tactic_decision",
                 label: "Sparing Power",
-                options: ["0"],
+                options: ["1"],
               },
             }
           : p,
       ),
     };
-    const actions: LegalAction[] = [
+    const takeAction: LegalAction = { ResolveTacticDecision: { data: { type: "sparing_power_take" } } };
+    const sparingActions: LegalAction[] = [
       { ChoosePvpAttendance: { attendance: PVP_ATTENDANCE_FULL } },
       { ChoosePvpAttendance: { attendance: PVP_ATTENDANCE_PARTIAL } },
       { ResolveTacticDecision: { data: { type: "sparing_power_stash" } } },
+      takeAction,
+    ];
+
+    const withManaStealNoPvp: ClientGameState = makeBaseState({
+      currentPlayerId: TEST_PLAYER_1,
+      players: base.players.map((p) =>
+        p.id === TEST_PLAYER_1
+          ? {
+              ...p,
+              pending: {
+                kind: "tactic_decision",
+                label: "Mana Steal",
+                options: ["0"],
+              },
+            }
+          : p,
+      ),
+    });
+    const manaStealAction: LegalAction = {
+      ResolveTacticDecision: { data: { type: "mana_steal", die_index: 0 } },
+    };
+    const manaStealActions: LegalAction[] = [
+      { ChoosePvpAttendance: { attendance: PVP_ATTENDANCE_FULL } },
+      { ChoosePvpAttendance: { attendance: PVP_ATTENDANCE_PARTIAL } },
+      manaStealAction,
     ];
     try {
+      // 1. Sparing Power renders inline inside PvpAttendanceModal without double-mounting a second TableQuestion.
       await withMounted(
         withSparingPower,
         TEST_PLAYER_1,
-        actions,
+        sparingActions,
         <GameView />,
-        async ({ host }) => {
+        async ({ host, dispatched, rerender }) => {
+          expect(host.querySelectorAll('[data-testid="pvp-attendance-modal"]')).toHaveLength(1);
+          expect(host.querySelectorAll(".table-question")).toHaveLength(1);
+          expect(host.textContent).toContain("Put one more under it");
+          const takeBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-attendance-sparing-take"]');
+          expect(takeBtn?.textContent).toContain("Take them into your hand");
+          await act(async () => takeBtn!.click());
+          expect(dispatched).toEqual([takeAction]);
+
+          // 2. Control render (no PvP): real ManaStealDecision renders its heading.
+          await rerender(withManaStealNoPvp, TEST_PLAYER_1, [manaStealAction], <GameView />);
+          expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).toBeNull();
+          expect(host.textContent).toContain("Which die do you steal from the Source?");
+
+          // 3. During Defender Attendance: launcher button toggles into ManaStealDecision and back.
+          await rerender(
+            { ...withManaStealNoPvp, pvpCombat: pvp },
+            TEST_PLAYER_1,
+            manaStealActions,
+            <GameView />,
+          );
+          const openBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-attendance-open-tactic"]');
+          expect(openBtn?.textContent).toContain("Use Mana Steal before Attendance");
+          await act(async () => openBtn!.click());
+          expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).toBeNull();
+          expect(host.textContent).toContain("Which die do you steal from the Source?");
+          const backBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-back-to-attendance-btn"]');
+          expect(backBtn).not.toBeNull();
+          await act(async () => backBtn!.click());
           expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).not.toBeNull();
-          expect(host.textContent).not.toContain("Store a card under Sparing Power");
         },
       );
     } finally {
@@ -414,7 +472,7 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
     await withMounted(
       makeBaseState({ currentPlayerId: TEST_PLAYER_0, pvpCombat: pvp }),
       TEST_PLAYER_0,
-      [fearAction, "EndCombatPhase"],
+      [fearAction, ACTION_END_COMBAT_PHASE],
       <PvpCombatHud />,
       async ({ host, dispatched, rerender }) => {
         expect(host.querySelector('[data-testid="pvp-role-badge"]')?.textContent).toContain("You are Blocking");
@@ -447,7 +505,39 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
         expect(host.querySelector('[data-testid="pvp-banner-fear-u_agg_0-u_fire"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="pvp-banner-fear-u_agg_1-u_fire"]')).not.toBeNull();
 
-        // Swiftness removed + Melee pass copy.
+        // 0 consecutive passes in Ranged & Siege reports 2 consecutive passes.
+        await rerender(
+          makeBaseState({
+            currentPlayerId: TEST_PLAYER_0,
+            pvpCombat: makePvpState({
+              phase: PVP_PHASE_RANGED_SIEGE,
+              subPhase: PVP_SUB_PHASE_ATTACK,
+              consecutivePasses: 0,
+            }),
+          }),
+          TEST_PLAYER_0,
+          [ACTION_END_COMBAT_PHASE],
+          <PvpCombatHud />,
+        );
+        expect(host.querySelector('[data-testid="pvp-pass-counter"]')?.textContent).toContain("Passes: 0/2 (2 consecutive passes advance to Melee)");
+
+        // 0 consecutive passes in Melee reports 2 consecutive passes end in a Draw.
+        await rerender(
+          makeBaseState({
+            currentPlayerId: TEST_PLAYER_0,
+            pvpCombat: makePvpState({
+              phase: PVP_PHASE_MELEE,
+              subPhase: PVP_SUB_PHASE_ATTACK,
+              consecutivePasses: 0,
+            }),
+          }),
+          TEST_PLAYER_0,
+          [ACTION_END_COMBAT_PHASE],
+          <PvpCombatHud />,
+        );
+        expect(host.querySelector('[data-testid="pvp-pass-counter"]')?.textContent).toContain("Passes: 0/2 (2 consecutive passes end in a Draw)");
+
+        // Swiftness removed + Melee 1-pass copy.
         await rerender(
           makeBaseState({
             currentPlayerId: TEST_PLAYER_0,
@@ -514,9 +604,9 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
     await withMounted(
       makeBaseState({ currentPlayerId: TEST_PLAYER_0, pvpCombat: pvp }),
       TEST_PLAYER_0,
-      [heroAction, unitAction, stealDiscard, stealPlay, stealWounded, retreatAction, "EndCombatPhase", "Undo"],
+      [heroAction, unitAction, stealDiscard, stealPlay, stealWounded, retreatAction, ACTION_END_COMBAT_PHASE, "Undo"],
       <PvpAssignDamagePanel />,
-      async ({ host, dispatched }) => {
+      async ({ host, dispatched, rerender }) => {
         expect(host.querySelector('[data-testid="pvp-remaining-damage"]')?.textContent).toBe("6 left");
         expect(host.querySelector('[data-testid="pvp-taunt-redirect-banner"]')?.textContent).toContain("Ice Golems");
 
@@ -542,9 +632,44 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
           stealPlay,
           stealWounded,
           retreatAction,
-          "EndCombatPhase",
+          ACTION_END_COMBAT_PHASE,
           "Undo",
         ]);
+
+        // After Taunt unit absorbs damage, tauntRedirectUnitId remains on pendingAttack
+        // but u_ice is no longer in unitDamageOptions -> mandatory banner must disappear.
+        await rerender(
+          makeBaseState({ currentPlayerId: TEST_PLAYER_0, pvpCombat: pvp }),
+          TEST_PLAYER_0,
+          [heroAction, ACTION_END_COMBAT_PHASE],
+          <PvpAssignDamagePanel />,
+        );
+        expect(host.querySelector('[data-testid="pvp-taunt-redirect-banner"]')).toBeNull();
+
+        // When unitStats is omitted (e.g. older server), do not quote printed armor as exact damage cost.
+        const withoutStatsPvp = makePvpState({
+          phase: PVP_PHASE_MELEE,
+          subPhase: PVP_SUB_PHASE_ASSIGN_DAMAGE,
+          currentAttackerId: TEST_PLAYER_0,
+          pendingAttack: {
+            elements: { physical: 0, fire: 8, ice: 0, coldFire: 0 },
+            totalAttack: 8,
+            remainingDamage: 8,
+            blockApplied: 0,
+            isMelee: true,
+            heroContributed: true,
+            manaSpent: 0,
+          },
+        });
+        await rerender(
+          makeBaseState({ currentPlayerId: TEST_PLAYER_0, pvpCombat: withoutStatsPvp }),
+          TEST_PLAYER_0,
+          [unitAction, ACTION_END_COMBAT_PHASE],
+          <PvpAssignDamagePanel />,
+        );
+        expect(host.querySelector('[data-testid="pvp-assign-unit-u_ice"]')?.textContent).toContain(
+          "Cost varies by resistance",
+        );
       },
     );
 
@@ -836,5 +961,63 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
       message: "Tovak was knocked out by Arythea!",
       type: NOTIFICATION_PVP_ALERT,
     });
+  });
+
+  it("preserves stripped empty effectiveResistances when stats exist and falls back only when stats are absent", () => {
+    const unit = makeBaseState().players[1]!.units[0]!; // Fire Mages (printed Fire resistance)
+    const stripped = getUnitDisplayInfo(unit, {
+      effectiveArmor: 4,
+      effectiveResistances: [],
+    });
+    expect(stripped.resistances).toEqual([]);
+
+    const missing = getUnitDisplayInfo(unit, undefined);
+    expect(missing.resistances).toContain("fire");
+  });
+
+  it("resolves hotseat viewer from pvpTargetPicker when viewerPlayerId is absent", () => {
+    const base = makeBaseState({ viewerPlayerId: undefined, currentPlayerId: TEST_PLAYER_0 });
+    const withPickerOnly: ClientGameState = {
+      ...base,
+      players: base.players.map((p) =>
+        p.id === TEST_PLAYER_1
+          ? {
+              ...p,
+              hand: [],
+              pending: {
+                kind: "choice",
+                label: "Pick target",
+                options: [],
+                pvpTargetPicker: {
+                  kind: PVP_TARGET_PICKER_POSSESS_ENEMY,
+                  excludedUnitIds: [],
+                  options: [],
+                },
+              },
+            }
+          : { ...p, hand: [] },
+      ),
+    };
+    expect(resolveHotseatViewerPlayerId(withPickerOnly)).toBe(TEST_PLAYER_1);
+  });
+
+  it("renders pvp_retreat cost badge in renderHexOverlays even when not hovered", () => {
+    const { layers } = createWorldLayers();
+    const state = makeBaseState();
+    renderHexOverlays(
+      layers,
+      state.map.hexes,
+      (coord) =>
+        coord.q === RETREAT_HEX.q && coord.r === RETREAT_HEX.r
+          ? { type: "pvp_retreat", cost: 2 }
+          : { type: "none" },
+      null,
+      () => {},
+      () => {},
+    );
+    const costLabels = layers.hexOverlays.children
+      .filter((child): child is Text => child instanceof Text)
+      .map((child) => child.text);
+    expect(costLabels).toContain("2");
   });
 });

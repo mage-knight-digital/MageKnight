@@ -1,6 +1,7 @@
 import { expect, test } from "../src/fixtures";
 import type { Page } from "@playwright/test";
 import type { NetworkObserver } from "../src/networkObserver";
+import { asStateUpdate as baseAsStateUpdate } from "../src/soloHelpers";
 
 interface HexCoord {
   readonly q: number;
@@ -77,7 +78,7 @@ interface LobbyUpdateFrame {
 }
 
 function asStateUpdate(frame: Record<string, unknown>): StateUpdateFrame {
-  return frame as unknown as StateUpdateFrame;
+  return baseAsStateUpdate(frame) as unknown as StateUpdateFrame;
 }
 
 function findPlayer(frame: StateUpdateFrame, playerId: string): PlayerSnapshot {
@@ -255,6 +256,7 @@ function chooseSafeNonExemptHex(frame: StateUpdateFrame): HexCoord {
 test("two-player PvP exchange covers initiation, attendance, combat HUD, block, damage/retreat, and outcome toast", async ({
   twoPlayerSession,
 }) => {
+  test.setTimeout(180_000);
   const { pageA, pageB, observerA, observerB, entryUrl } = twoPlayerSession;
 
   // 1. Create Full Conquest 2P room (Arythea = player_0, Tovak = player_1).
@@ -551,8 +553,14 @@ test("two-player PvP exchange covers initiation, attendance, combat HUD, block, 
 
   expect(frameA.state.pvpCombat ?? null).toBeNull();
   expect(frameB.state.pvpCombat ?? null).toBeNull();
-  await expect(pageA.getByTestId("turn-notification-toast")).toContainText("PvP Victory:");
-  await expect(pageB.getByTestId("turn-notification-toast")).toContainText("PvP Victory:");
+  for (const frame of [frameA, frameB]) {
+    expect(findPlayer(frame, blockerId).position).toEqual(target);
+    expect(findPlayer(frame, attackerId).position).toEqual(meetingHex);
+  }
+  const heroNameById = { player_0: "Arythea", player_1: "Tovak" } as const;
+  const expectedToast = `PvP Victory: ${heroNameById[attackerId]} drove back ${heroNameById[blockerId]}`;
+  await expect(pageA.getByTestId("turn-notification-toast")).toContainText(expectedToast);
+  await expect(pageB.getByTestId("turn-notification-toast")).toContainText(expectedToast);
 
   for (const page of [pageA, pageB]) {
     const health = await page.evaluate(() => window.__mkE2E__?.getRendererHealth() ?? null);

@@ -19,6 +19,7 @@ import {
 } from "react";
 import { formatEntityName, parseDarknessCheckEvent } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
+import { formatPlayerHeroName } from "../components/Pvp/pvpDisplayUtils";
 import {
   PVP_OUTCOME_VICTORY_BY_RETREAT,
   PVP_PHASE_MELEE,
@@ -104,12 +105,6 @@ function readBoolField(
   return record[snakeKey] === true || record[camelKey] === true;
 }
 
-function readHeroName(state: ClientGameState, playerId: string | undefined, fallback: string): string {
-  if (!playerId) return fallback;
-  const target = state.players.find((p) => p.id === playerId);
-  return target?.hero ? formatEntityName(target.hero) : playerId;
-}
-
 function formatHexCoord(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const rec = value as Record<string, unknown>;
@@ -175,13 +170,13 @@ export function deriveTurnNotification(
     if (!rec || rec["type"] !== RUST_EVENT_PVP_COMBAT_ENDED) continue;
     const outcome = rec["outcome"];
     if (outcome === PVP_OUTCOME_VICTORY_BY_RETREAT) {
-      const victorName = readHeroName(
-        state,
+      const victorName = formatPlayerHeroName(
+        state.players,
         readStringField(rec, "victor_id", "victorId"),
         "Victor"
       );
-      const loserName = readHeroName(
-        state,
+      const loserName = formatPlayerHeroName(
+        state.players,
         readStringField(rec, "loser_id", "loserId"),
         "Opponent"
       );
@@ -210,13 +205,13 @@ export function deriveTurnNotification(
     const rec = asEventRecord(newEvents[i]);
     if (!rec) continue;
     if (rec["type"] === RUST_EVENT_PVP_ATTACK_CANCELLED) {
-      const attackerName = readHeroName(
-        state,
+      const attackerName = formatPlayerHeroName(
+        state.players,
         readStringField(rec, "attacker_id", "attackerId"),
         "Attacker"
       );
-      const blockerName = readHeroName(
-        state,
+      const blockerName = formatPlayerHeroName(
+        state.players,
         readStringField(rec, "blocker_id", "blockerId"),
         "Defender"
       );
@@ -235,13 +230,13 @@ export function deriveTurnNotification(
       rec["type"] === RUST_EVENT_PVP_DAMAGE_ASSIGNED &&
       readBoolField(rec, "knocked_out", "knockedOut")
     ) {
-      const attackerName = readHeroName(
-        state,
+      const attackerName = formatPlayerHeroName(
+        state.players,
         readStringField(rec, "attacker_id", "attackerId"),
         "Attacker"
       );
-      const blockerName = readHeroName(
-        state,
+      const blockerName = formatPlayerHeroName(
+        state.players,
         readStringField(rec, "blocker_id", "blockerId"),
         "Defender"
       );

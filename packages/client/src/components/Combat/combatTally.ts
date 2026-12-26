@@ -8,10 +8,6 @@ import {
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
-  ELEMENT_COLD_FIRE,
-  ELEMENT_FIRE,
-  ELEMENT_ICE,
-  ELEMENT_PHYSICAL,
   type Element,
 } from "@mage-knight/shared";
 import {
@@ -33,24 +29,19 @@ import {
   TABLE_GLYPH_WOUND,
   type TableGlyphName,
 } from "../TableGlyph";
+import { ELEMENT_VALUE_ENTRIES } from "../../utils/elementDisplay";
 import { resistsElement } from "../../utils/enemyAttacks";
 
 type ElementKey = keyof ElementalValues;
 
-const ELEMENT_WORDS: Record<ElementKey, string> = {
-  physical: "physical",
-  fire: "fire",
-  ice: "ice",
-  coldFire: "cold fire",
-};
-const ELEMENT_KEYS: readonly ElementKey[] = ["physical", "fire", "ice", "coldFire"];
+const ELEMENT_WORDS = Object.fromEntries(
+  ELEMENT_VALUE_ENTRIES.map(([key, , label]) => [key, label.toLowerCase()]),
+) as Record<ElementKey, string>;
+const ELEMENT_KEYS: readonly ElementKey[] = ELEMENT_VALUE_ENTRIES.map(([key]) => key);
 
-const ELEMENT_BY_KEY: Record<ElementKey, Element> = {
-  physical: ELEMENT_PHYSICAL,
-  fire: ELEMENT_FIRE,
-  ice: ELEMENT_ICE,
-  coldFire: ELEMENT_COLD_FIRE,
-};
+const ELEMENT_BY_KEY = Object.fromEntries(
+  ELEMENT_VALUE_ENTRIES.map(([key, element]) => [key, element]),
+) as Record<ElementKey, Element>;
 
 export interface CombatTallyEntry {
   readonly label: string;

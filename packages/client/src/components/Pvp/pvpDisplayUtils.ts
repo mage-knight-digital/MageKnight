@@ -17,19 +17,14 @@ import {
   type PvpCombatPhase,
   type PvpSubPhase,
 } from "../../rust/types";
-
-export const ELEMENT_LABELS: readonly (readonly [keyof ElementalValues, string])[] = [
-  ["physical", "Physical"],
-  ["fire", "Fire"],
-  ["ice", "Ice"],
-  ["coldFire", "Cold Fire"],
-];
+import { ELEMENT_VALUE_ENTRIES } from "../../utils/elementDisplay";
 
 export function formatPlayerHeroName(
   players: readonly ClientPlayer[],
   playerId: string | undefined,
+  fallback = "Unknown Hero",
 ): string {
-  if (!playerId) return "Unknown Hero";
+  if (!playerId) return fallback;
   const player = players.find((p) => p.id === playerId);
   if (!player) return formatEntityName(playerId);
   return HERO_NAMES[player.hero] ?? formatEntityName(player.hero);
@@ -71,7 +66,7 @@ export function formatElementalParts(elements: ElementalValues): readonly {
   readonly label: string;
   readonly value: number;
 }[] {
-  return ELEMENT_LABELS.flatMap(([key, label]) =>
+  return ELEMENT_VALUE_ENTRIES.flatMap(([key, , label]) =>
     elements[key] > 0 ? [{ key, label, value: elements[key] }] : [],
   );
 }
@@ -90,7 +85,8 @@ export function getUnitDisplayInfo(
   const def = getUnit(unit.unitId);
   const printedArmor = def?.armor ?? 0;
   const effectiveArmor = stats?.effectiveArmor ?? printedArmor;
-  const resistances = stats?.effectiveResistances ?? def?.resistances ?? [];
+  const resistances =
+    stats !== undefined ? (stats.effectiveResistances ?? []) : (def?.resistances ?? []);
   return {
     name: formatUnitDisplayName(unit.unitId),
     printedArmor,

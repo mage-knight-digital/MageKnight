@@ -32,6 +32,7 @@ import { useGame } from "../../hooks/useGame";
 import type { UnitActivation } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
 import { playSound } from "../../utils/audioManager";
+import { ELEMENT_DISPLAY_NAMES } from "../../utils/elementDisplay";
 import { ChoicePlates } from "../ChoicePlates";
 
 export interface UnitAbilityItem {
@@ -142,9 +143,9 @@ export function buildUnitAbilityItems(
 }
 
 const ELEMENT_WORDS: Partial<Record<Element, string>> = {
-  [ELEMENT_FIRE]: "Fire",
-  [ELEMENT_ICE]: "Ice",
-  [ELEMENT_COLD_FIRE]: "Cold Fire",
+  [ELEMENT_FIRE]: ELEMENT_DISPLAY_NAMES[ELEMENT_FIRE],
+  [ELEMENT_ICE]: ELEMENT_DISPLAY_NAMES[ELEMENT_ICE],
+  [ELEMENT_COLD_FIRE]: ELEMENT_DISPLAY_NAMES[ELEMENT_COLD_FIRE],
 };
 
 function describeAbility({ name, value, element }: UnitAbilityItem): string {

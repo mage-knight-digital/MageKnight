@@ -64,9 +64,13 @@ export function PvpCombatHud() {
           : `${attackerName} is Assigning Damage`;
 
   const passConsequence =
-    pvp.phase === PVP_PHASE_RANGED_SIEGE
-      ? "next pass advances to Melee"
-      : "next pass ends in a Draw";
+    pvp.consecutivePasses === 0
+      ? pvp.phase === PVP_PHASE_RANGED_SIEGE
+        ? "2 consecutive passes advance to Melee"
+        : "2 consecutive passes end in a Draw"
+      : pvp.phase === PVP_PHASE_RANGED_SIEGE
+        ? "next pass advances to Melee"
+        : "next pass ends in a Draw";
 
   const pending = pvp.pendingAttack;
   const elementParts = pending ? formatElementalParts(pending.elements) : [];
