@@ -294,6 +294,18 @@ pub fn apply_competitive_variants(
     Ok(())
 }
 
+/// Validates and applies the optional Megapolis (Double City) variant configuration.
+pub fn apply_megapolis_option(
+    config: &mut ScenarioConfig,
+    megapolis: Option<mk_types::state::MegapolisConfig>,
+) -> Result<(), LobbyError> {
+    if let Some(megapolis) = megapolis {
+        mk_data::scenarios::apply_megapolis_config(config, megapolis)
+            .map_err(LobbyError::InvalidScenario)?;
+    }
+    Ok(())
+}
+
 /// Validates and applies optional custom map shape / tile count overrides.
 /// Returns the normalized override containing only fields that differ from the
 /// scenario's defaults (`None` when omitted or matching defaults).
@@ -678,6 +690,7 @@ pub struct CreateRoomOptions {
     pub volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     pub variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+    pub megapolis: Option<mk_types::state::MegapolisConfig>,
     pub random_cities: bool,
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
@@ -716,6 +729,7 @@ struct GameRoom {
     volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     variants: mk_types::state::CompetitiveVariantsConfig,
+    megapolis: Option<mk_types::state::MegapolisConfig>,
     enabled_expansions: Vec<mk_types::scoring::ExpansionId>,
     auction_heroes: bool,
     friendly_variants: FriendlyGameVariants,
@@ -747,6 +761,7 @@ impl GameRoom {
             volkare_combat_level: self.volkare_combat_level,
             volkare_race_level: self.volkare_race_level,
             variants: (!self.variants.is_empty()).then_some(self.variants),
+            megapolis: self.megapolis,
             enabled_expansions: self.enabled_expansions.clone(),
             auction_heroes: self.auction_heroes,
             friendly_variants: (!self.friendly_variants.is_empty())
@@ -855,6 +870,8 @@ impl GameRoom {
             (!self.variants.is_empty()).then_some(self.variants),
         )
         .expect("validated competitive variants must apply");
+        apply_megapolis_option(&mut scenario_config, self.megapolis)
+            .expect("validated megapolis variant must apply");
         apply_custom_map_override(&mut scenario_config, self.custom_map.as_ref())
             .expect("validated custom_map must apply");
 
@@ -1054,6 +1071,7 @@ impl RoomRegistry {
             volkare_combat_level: None,
             volkare_race_level: None,
             variants: None,
+            megapolis: None,
             random_cities: false,
             ambush_variant: false,
             random_tile_orientation: false,
@@ -1084,6 +1102,7 @@ impl RoomRegistry {
             volkare_combat_level,
             volkare_race_level,
             variants,
+            megapolis,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -1120,6 +1139,7 @@ impl RoomRegistry {
             volkare_race_level,
         )?;
         apply_competitive_variants(&mut scenario_config, player_count, variants)?;
+        apply_megapolis_option(&mut scenario_config, megapolis)?;
         let normalized_custom_map =
             apply_custom_map_override(&mut scenario_config, custom_map.as_ref())?;
         if auction_heroes {
@@ -1191,6 +1211,7 @@ impl RoomRegistry {
             volkare_combat_level,
             volkare_race_level,
             variants: variants.unwrap_or_default(),
+            megapolis,
             enabled_expansions: scenario_config.enabled_expansions.clone(),
             auction_heroes,
             friendly_variants,

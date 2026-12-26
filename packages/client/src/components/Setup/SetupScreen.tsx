@@ -24,6 +24,7 @@ import type {
   GameConfig,
   HeroId,
   MagicalSealsVariant,
+  MegapolisConfig,
   RampageVariant,
   ScenarioId,
   TeamId,
@@ -158,9 +159,12 @@ import {
   isRealmOfTheDeadScenario,
   isTeamScenario,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+  DEFAULT_MEGAPOLIS_LEVEL,
+  getMegapolisCityCount,
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
+  isValidMegapolisConfig,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
 } from "@mage-knight/shared";
@@ -1037,11 +1041,23 @@ export function createGameConfigForSetup(
   rampageVariant: RampageVariant = RAMPAGE_VARIANT_NONE,
   customMap?: CustomMapConfig,
   friendlyVariants?: FriendlyGameVariants,
+  megapolis?: MegapolisConfig,
   auctionHeroes = false
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
+  }
+  if (megapolis) {
+    const cityCount = getMegapolisCityCount(launchConfig.scenarioId);
+    if (
+      cityCount === null ||
+      volkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED ||
+      !isValidMegapolisConfig(megapolis) ||
+      (megapolis.count === 2 && cityCount !== 2)
+    ) {
+      return null;
+    }
   }
   if (rampageVariant !== RAMPAGE_VARIANT_NONE && launchConfig.serverScenario) {
     return null;
@@ -1184,6 +1200,7 @@ export function createGameConfigForSetup(
       : {}),
     ...(variants ? { variants } : {}),
     ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
+    ...(megapolis ? { megapolis } : {}),
     ...(effectiveAuctionHeroes ? { auctionHeroes: true } : {}),
     ...(hasCustomMap ? { customMap } : {}),
   };
@@ -1210,6 +1227,7 @@ export interface CreateOnlineRoomParams {
   readonly volkareRaceLevel?: VolkareRaceLevel;
   readonly variants?: CompetitiveVariantsConfig;
   readonly friendlyVariants?: FriendlyGameVariants;
+  readonly megapolis?: MegapolisConfig;
   readonly customMap?: CustomMapConfig;
 }
 
@@ -1320,6 +1338,8 @@ export function SetupScreen({
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
+  const [megapolisMode, setMegapolisMode] = useState<0 | 1 | 2>(0);
+  const [megapolisLevel, setMegapolisLevel] = useState<number>(DEFAULT_MEGAPOLIS_LEVEL);
   const [customMapDraft, setCustomMapDraft] = useState<ResolvedMapSettings | null>(null);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
@@ -1446,6 +1466,15 @@ export function SetupScreen({
   }, [friendlyVariants, playerCount]);
   const cityLevelInfo = getSetupScenarioCityLevelInfo(scenario, playerCount);
   const effectiveCityLevel = cityLevelInfo ? cityLevelOverride : undefined;
+  const megapolisCityCount =
+    effectiveVolkareCampTile === VOLKARE_CAMP_TILE_EXCLUDED
+      ? getMegapolisCityCount(scenarioId)
+      : null;
+  const effectiveMegapolis = useMemo<MegapolisConfig | undefined>(() => {
+    if (megapolisCityCount === null || megapolisMode === 0) return undefined;
+    const count = megapolisMode === 2 && megapolisCityCount === 2 ? 2 : 1;
+    return { count, level: megapolisLevel };
+  }, [megapolisCityCount, megapolisMode, megapolisLevel]);
   const defaultMapTiles = getSetupScenarioMap(
     selectedScenarioKey,
     playerCount,
@@ -1520,6 +1549,12 @@ export function SetupScreen({
       if (nextCount < 2 || !supportsEnvyAndPityForScenario(nextLaunch?.scenarioId)) {
         setEnvyAndPity(undefined);
       }
+      const nextMegapolisCities = getMegapolisCityCount(nextLaunch?.scenarioId);
+      if (nextMegapolisCities === null) {
+        setMegapolisMode(0);
+      } else if (nextMegapolisCities !== 2 && megapolisMode === 2) {
+        setMegapolisMode(1);
+      }
       if (nextCount < 2) {
         setAuctionHeroes(false);
         setFriendlyVariants((prev) => ({
@@ -1530,7 +1565,7 @@ export function SetupScreen({
       setCityLevelOverride(undefined);
       setCustomMapDraft(null);
     },
-    [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
+    [playerCount, resizeSeats, isOnlineCreate, enabledExpansions, megapolisMode]
   );
 
   const handleToggleBalancedDevelopment = useCallback(() => {
@@ -1640,9 +1675,16 @@ export function SetupScreen({
         setEnvyAndPity(undefined);
       }
       resizeSeats(nextCount, nextExpansions);
+      const nextMegapolisCities = getMegapolisCityCount(nextLaunch?.scenarioId);
+      if (nextMegapolisCities === null) {
+        setMegapolisMode(0);
+      } else if (nextMegapolisCities !== 2 && megapolisMode === 2) {
+        setMegapolisMode(1);
+      }
       setCustomMapDraft(null);
     },
     [
+      megapolisMode,
       scenario,
       resizeSeats,
       isOnlineCreate,
@@ -1696,6 +1738,7 @@ export function SetupScreen({
             : {}),
           ...(competitiveVariants ? { variants: competitiveVariants } : {}),
           ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
+          ...(effectiveMegapolis ? { megapolis: effectiveMegapolis } : {}),
           ...(effectiveCustomMapOverride ? { customMap: effectiveCustomMapOverride } : {}),
         });
         return;
@@ -1728,6 +1771,7 @@ export function SetupScreen({
     effectiveGhostlyAttacks,
     effectiveHigherLevelStart,
     effectiveMagicalSeals,
+    effectiveMegapolis,
     effectiveRampageVariant,
     effectiveVolkareCampTile,
     isCreatingRoom,
@@ -1828,6 +1872,7 @@ export function SetupScreen({
           : {}),
         ...(competitiveVariants ? { variants: competitiveVariants } : {}),
         ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
+        ...(effectiveMegapolis ? { megapolis: effectiveMegapolis } : {}),
         ...(effectiveCustomMapOverride ? { customMap: effectiveCustomMapOverride } : {}),
       });
       return;
@@ -1846,6 +1891,7 @@ export function SetupScreen({
     effectiveHigherLevelStart,
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
+    effectiveMegapolis,
     effectiveRampageVariant,
     isCurrentTeamScenario,
     isLaunchable,
@@ -1928,6 +1974,7 @@ export function SetupScreen({
       effectiveRampageVariant,
       effectiveCustomMapOverride,
       effectiveFriendlyVariants,
+      effectiveMegapolis,
       effectiveAuctionHeroes
     );
     if (config) onComplete(config);
@@ -1942,6 +1989,7 @@ export function SetupScreen({
     effectiveGhostlyAttacks,
     effectiveCustomMapOverride,
     effectiveHigherLevelStart,
+    effectiveMegapolis,
     effectiveJustFame,
     effectiveVolkareCampTile,
     effectiveMagicalSeals,
@@ -2069,6 +2117,11 @@ export function SetupScreen({
           onToggleAuctionHeroes={supportsAuctionHeroes ? handleToggleAuctionHeroes : undefined}
           friendlyVariants={friendlyVariants}
           onToggleFriendlyVariant={handleToggleFriendlyVariant}
+          megapolisCityCount={megapolisCityCount ?? undefined}
+          megapolisMode={megapolisCityCount !== null ? megapolisMode : undefined}
+          megapolisLevel={megapolisCityCount !== null ? megapolisLevel : undefined}
+          onMegapolisModeChange={megapolisCityCount !== null ? setMegapolisMode : undefined}
+          onMegapolisLevelChange={megapolisCityCount !== null ? setMegapolisLevel : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -2132,6 +2185,7 @@ export function SetupScreen({
           envyAndPity={effectiveEnvyAndPity}
           auctionHeroes={effectiveAuctionHeroes}
           friendlyVariants={effectiveFriendlyVariants}
+          megapolis={effectiveMegapolis}
           cityLevel={effectiveCityLevel}
           customMap={effectiveCustomMapOverride}
           isLaunchable={isLaunchable}

@@ -4,8 +4,8 @@ use mk_types::enums::*;
 use mk_types::hex::HexCoord;
 use mk_types::scoring::*;
 use mk_types::state::{
-    PredefinedSlotSpec, ScenarioConfig, VolkareDifficultyConfig, VolkareQuestConfig,
-    VolkareReturnConfig, DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+    MegapolisConfig, PredefinedSlotSpec, ScenarioConfig, VolkareDifficultyConfig,
+    VolkareQuestConfig, VolkareReturnConfig, DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
     MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL, VOLKARE_QUEST_CAMP_COORD, VOLKARE_QUEST_DIRECTIONS,
     VOLKARE_RETURN_DIRECTIONS,
 };
@@ -189,6 +189,67 @@ pub fn apply_higher_level_variant(
     Ok(())
 }
 
+/// Configure a scenario for the Megapolis (Double City) or Two Megapolis variant.
+///
+/// Validates that the scenario has `1..=3` enterable, non-destroyed, non-friendly cities
+/// (without Volkare's Camp), that `count == 2` only applies to 2-city scenarios, that
+/// combined levels lie in `2..=24`, and that `second_level` is only provided when `count == 2`.
+pub fn apply_megapolis_config(
+    config: &mut ScenarioConfig,
+    megapolis: MegapolisConfig,
+) -> Result<(), String> {
+    if !config.cities_can_be_entered {
+        return Err("Megapolis variant requires a scenario where cities can be entered.".into());
+    }
+    if config.destroyed_cities {
+        return Err("Megapolis variant is not supported with destroyed cities.".into());
+    }
+    if config.cities_friendly_no_leader {
+        return Err("Megapolis variant is not supported with friendly safe-haven cities.".into());
+    }
+    if config.volkare_camp_tile != VolkareCampTileMode::Excluded
+        || config.volkare_return.is_some()
+        || config.volkare_quest.is_some()
+    {
+        return Err("Megapolis variant is not supported in Volkare scenarios.".into());
+    }
+    if !(1..=3).contains(&config.city_tile_count) {
+        return Err(format!(
+            "Megapolis variant requires 1 to 3 cities (got {}).",
+            config.city_tile_count
+        ));
+    }
+    if !(megapolis.count == 1 || (megapolis.count == 2 && config.city_tile_count == 2)) {
+        return Err(format!(
+            "Invalid Megapolis count {} for a {}-city scenario.",
+            megapolis.count, config.city_tile_count
+        ));
+    }
+    if megapolis.count != 2 && megapolis.second_level.is_some() {
+        return Err("Megapolis secondLevel requires count == 2.".into());
+    }
+    if !crate::city_garrison::is_valid_megapolis_level(megapolis.level) {
+        return Err(format!(
+            "Megapolis level must be between {} and {} (got {}).",
+            crate::city_garrison::MIN_MEGAPOLIS_LEVEL,
+            crate::city_garrison::MAX_MEGAPOLIS_LEVEL,
+            megapolis.level
+        ));
+    }
+    if let Some(second_level) = megapolis.second_level {
+        if !crate::city_garrison::is_valid_megapolis_level(second_level) {
+            return Err(format!(
+                "Megapolis secondLevel must be between {} and {} (got {}).",
+                crate::city_garrison::MIN_MEGAPOLIS_LEVEL,
+                crate::city_garrison::MAX_MEGAPOLIS_LEVEL,
+                second_level
+            ));
+        }
+    }
+    config.megapolis = Some(megapolis);
+    Ok(())
+}
+
 /// First Reconnaissance — solo introductory scenario.
 ///
 /// Map: Wedge shape, 8 countryside + 2 non-city core + 1 city tile.
@@ -227,6 +288,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -333,6 +395,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -431,6 +494,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -529,6 +593,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -658,6 +723,7 @@ fn build_one_to_return(
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -806,6 +872,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -904,6 +971,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -1002,6 +1070,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -1177,6 +1246,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         extra_source_dice: 1,
         extra_unit_offer_slots: 1,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -1275,6 +1345,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         extra_source_dice: 1,
         extra_unit_offer_slots: 1,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -1374,6 +1445,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         extra_source_dice: 1,
         extra_unit_offer_slots: 1,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -1747,6 +1819,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![SOLO_CONQUEST_FIRST_CITY_LEVEL, SOLO_CONQUEST_SECOND_CITY_LEVEL],
+        megapolis: None,
         remove_competitive_spells: true,
         remove_interactive_skills: true,
         friendly_mana: false,
@@ -1865,6 +1938,7 @@ fn mine_liberation_base(
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -2018,6 +2092,7 @@ fn full_cooperation_base(
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels,
+        megapolis: None,
         remove_competitive_spells: true,
         remove_interactive_skills: true,
         friendly_mana: false,
@@ -2184,6 +2259,7 @@ fn conquer_and_hold_base(
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -2346,6 +2422,7 @@ fn druid_nights_base(
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -2519,6 +2596,7 @@ fn dungeon_lords_base(
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
         city_levels: vec![],
+        megapolis: None,
         remove_competitive_spells: false,
         remove_interactive_skills: false,
         friendly_mana: false,
@@ -2755,6 +2833,7 @@ fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: params.city_level,
+        megapolis: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         fame_per_level_crossed,
         extra_source_dice: extra_slots,
@@ -3071,6 +3150,7 @@ fn volkares_quest_base(player_count: usize) -> ScenarioConfig {
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: params.city_level,
+        megapolis: None,
         fame_per_level_crossed: 0,
         extra_source_dice: 1,
         extra_unit_offer_slots: 1,
@@ -3356,6 +3436,7 @@ fn life_and_death_base(
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        megapolis: None,
         volkare_quest: None,
         countryside_glade_tile_count: Some(glade_count),
         required_city_tiles: vec![TileId::Core5GreenCity, TileId::Core8RedCity],
@@ -4709,5 +4790,124 @@ mod tests {
                 "scenario '{id}' allows_concede mismatch"
             );
         }
+    }
+
+    #[test]
+    fn apply_megapolis_config_validates_scenarios_and_bounds() {
+        let mut solo = get_scenario(SCENARIO_SOLO_CONQUEST).unwrap();
+        assert!(apply_megapolis_config(
+            &mut solo,
+            MegapolisConfig {
+                count: 1,
+                level: 2,
+                second_level: None,
+            }
+        )
+        .is_ok());
+        assert!(apply_megapolis_config(
+            &mut solo,
+            MegapolisConfig {
+                count: 2,
+                level: 24,
+                second_level: Some(15),
+            }
+        )
+        .is_ok());
+        assert_eq!(
+            solo.megapolis,
+            Some(MegapolisConfig {
+                count: 2,
+                level: 24,
+                second_level: Some(15),
+            })
+        );
+
+        // Bounds and mismatched count/second_level rejected.
+        for bad in [
+            MegapolisConfig { count: 0, level: 12, second_level: None },
+            MegapolisConfig { count: 3, level: 12, second_level: None },
+            MegapolisConfig { count: 1, level: 1, second_level: None },
+            MegapolisConfig { count: 1, level: 25, second_level: None },
+            MegapolisConfig { count: 1, level: 12, second_level: Some(10) },
+            MegapolisConfig { count: 2, level: 12, second_level: Some(1) },
+            MegapolisConfig { count: 2, level: 12, second_level: Some(25) },
+        ] {
+            let mut cfg = get_scenario(SCENARIO_SOLO_CONQUEST).unwrap();
+            assert!(apply_megapolis_config(&mut cfg, bad).is_err(), "expected error for {bad:?}");
+        }
+
+        // 3-city scenario allows count=1, rejects count=2.
+        let mut full_3p = get_scenario(SCENARIO_FULL_CONQUEST_3P).unwrap();
+        assert!(apply_megapolis_config(
+            &mut full_3p,
+            MegapolisConfig { count: 1, level: 12, second_level: None }
+        )
+        .is_ok());
+        assert!(apply_megapolis_config(
+            &mut full_3p,
+            MegapolisConfig { count: 2, level: 12, second_level: None }
+        )
+        .is_err());
+
+        // 2-city 2v2 teams scenario explicitly allows Two Megapolises (rulebook p.1491).
+        let mut teams_2 = get_scenario(SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES).unwrap();
+        assert!(apply_megapolis_config(
+            &mut teams_2,
+            MegapolisConfig { count: 2, level: 18, second_level: None }
+        )
+        .is_ok());
+
+        // 1-city enterable scenario allows count=1, rejects count=2.
+        let mut one_to_return = get_scenario(SCENARIO_ONE_TO_RETURN_2P).unwrap();
+        assert!(apply_megapolis_config(
+            &mut one_to_return,
+            MegapolisConfig { count: 1, level: 12, second_level: None }
+        )
+        .is_ok());
+        assert!(apply_megapolis_config(
+            &mut one_to_return,
+            MegapolisConfig { count: 2, level: 12, second_level: None }
+        )
+        .is_err());
+
+        // Ineligible scenarios rejected.
+        for id in [
+            SCENARIO_FIRST_RECONNAISSANCE,
+            SCENARIO_FIRST_RECONNAISSANCE_5P,
+            SCENARIO_FULL_CONQUEST_4P,
+            SCENARIO_FULL_CONQUEST_5P,
+            SCENARIO_BLITZ_CONQUEST_4P,
+            SCENARIO_BLITZ_CONQUEST_5P,
+            SCENARIO_FULL_COOPERATION_3P,
+            SCENARIO_FULL_COOPERATION_4P,
+            SCENARIO_LOST_RELIC_SOLO,
+            SCENARIO_LOST_RELIC_COOP_4P,
+            SCENARIO_MINE_LIBERATION_2P,
+            SCENARIO_DRUID_NIGHTS_2P,
+            SCENARIO_DUNGEON_LORDS_2P,
+            SCENARIO_CONQUER_AND_HOLD_2P,
+            SCENARIO_VOLKARES_RETURN_1P,
+            SCENARIO_VOLKARES_RETURN_BLITZ_2P,
+            SCENARIO_VOLKARES_QUEST_1P,
+        ] {
+            let mut cfg = get_scenario(id).unwrap();
+            assert!(
+                apply_megapolis_config(
+                    &mut cfg,
+                    MegapolisConfig { count: 1, level: 12, second_level: None }
+                )
+                .is_err(),
+                "expected scenario {id} to reject Megapolis"
+            );
+        }
+
+        // Volkare scenario rejected even with 2 enterable cities.
+        let mut volkare = get_scenario(SCENARIO_SOLO_CONQUEST).unwrap();
+        volkare.volkare_camp_tile = VolkareCampTileMode::CityReplacementGuaranteed;
+        assert!(apply_megapolis_config(
+            &mut volkare,
+            MegapolisConfig { count: 1, level: 12, second_level: None }
+        )
+        .is_err());
     }
 }

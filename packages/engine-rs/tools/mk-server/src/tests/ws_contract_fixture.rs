@@ -1740,6 +1740,7 @@ async fn websocket_contract_fixture() {
         volkare_combat_level: None,
         volkare_race_level: None,
         variants: None,
+        megapolis: None,
         enabled_expansions: Vec::new(),
         auction_heroes: false,
         friendly_variants: None,

@@ -49,6 +49,9 @@ pub mod volkare_army;
 pub mod volkare_coop;
 
 #[cfg(test)]
+mod megapolis_tests;
+
+#[cfg(test)]
 pub(crate) fn make_unit(
     instance_id: &str,
     unit_id: &str,

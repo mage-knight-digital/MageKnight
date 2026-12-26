@@ -123,6 +123,7 @@ async fn create_game_handler(
             volkare_combat_level: req.volkare_combat_level,
             volkare_race_level: req.volkare_race_level,
             variants: req.variants,
+            megapolis: req.megapolis,
             random_cities: req.random_cities.unwrap_or(false),
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
@@ -945,6 +946,7 @@ async fn handle_ws_text_frame(
             auction_heroes,
             player_count,
             friendly_variants,
+            megapolis,
             custom_map,
             abandon_session_id,
             abandon_session_token,
@@ -1001,6 +1003,7 @@ async fn handle_ws_text_frame(
                     auction_heroes,
                     player_count,
                     friendly_variants,
+                    megapolis,
                     custom_map,
                 },
                 abandon_session_id.as_deref(),
@@ -1072,6 +1075,7 @@ async fn handle_ws_text_frame(
                     auction_heroes: None,
                     player_count: None,
                     friendly_variants: None,
+                    megapolis: None,
                     custom_map: None,
                 },
                 abandon_session_id.as_deref(),
@@ -1142,6 +1146,7 @@ async fn handle_ws_text_frame(
             volkare_combat_level,
             volkare_race_level,
             variants,
+            megapolis,
             randomize_teams,
             auction_heroes,
             friendly_variants,
@@ -1161,6 +1166,7 @@ async fn handle_ws_text_frame(
                     volkare_combat_level,
                     volkare_race_level,
                     variants,
+                    megapolis,
                     random_cities: random_cities.unwrap_or(false),
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
@@ -2101,6 +2107,7 @@ mod tests {
                 volkare_combat_level,
                 volkare_race_level,
                 variants,
+                megapolis,
                 randomize_teams,
                 auction_heroes,
                 friendly_variants,
@@ -2124,6 +2131,7 @@ mod tests {
                 assert!(volkare_combat_level.is_none());
                 assert!(volkare_race_level.is_none());
                 assert!(variants.is_none());
+                assert!(megapolis.is_none());
                 assert!(randomize_teams.is_none());
                 assert!(auction_heroes.is_none());
                 assert!(friendly_variants.is_none());
@@ -2192,6 +2200,7 @@ mod tests {
             volkare_combat_level: None,
             volkare_race_level: None,
             variants: None,
+            megapolis: None,
             enabled_expansions: Vec::new(),
             auction_heroes: false,
             friendly_variants: None,
@@ -9528,6 +9537,91 @@ mod tests {
             saw_auction_started,
             "expected player 0 to receive state_update in Setup with HeroAuctionStarted"
         );
+    }
+
+    #[test]
+    fn megapolis_variant_validates_drills_scenarios_and_propagates() {
+        use mk_types::state::MegapolisConfig;
+
+        let valid_one = MegapolisConfig {
+            count: 1,
+            level: 14,
+            second_level: None,
+        };
+        let valid_two = MegapolisConfig {
+            count: 2,
+            level: 16,
+            second_level: Some(12),
+        };
+
+        // 1. Rejected on training drills.
+        let drill_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            megapolis: Some(valid_one),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(drill_err.message().contains("training drills"));
+
+        // 2. Rejected on ineligible scenarios and invalid count/bounds.
+        assert!(create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            megapolis: Some(valid_one),
+            ..Default::default()
+        })
+        .is_err());
+
+        assert!(create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            megapolis: Some(MegapolisConfig {
+                count: 1,
+                level: 25,
+                second_level: None,
+            }),
+            ..Default::default()
+        })
+        .is_err());
+
+        // 3. Valid solo scenario propagates megapolis config.
+        let session = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            megapolis: Some(valid_two),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(session.state.scenario_config.megapolis, Some(valid_two));
+
+        // 4. Lobby rejects count == 2 on 3-city scenario and propagates valid config.
+        let mut registry = RoomRegistry::default();
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 3,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_3P.to_string()),
+                megapolis: Some(valid_two),
+                ..Default::default()
+            })
+            .is_err());
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                megapolis: Some(valid_one),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(created.lobby.megapolis, Some(valid_one));
     }
 
     #[tokio::test]

@@ -28,10 +28,12 @@ import {
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
+  VARIANT_LABEL_MEGAPOLIS,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
+  type MegapolisConfig,
   formatCustomMapSummary,
   formatDayNightSequenceSummary,
   formatEnvyAndPityLabel,
@@ -71,6 +73,7 @@ interface MarchReviewProps {
   readonly envyAndPity?: EnvyAndPityVariant;
   readonly auctionHeroes?: boolean;
   readonly friendlyVariants?: FriendlyGameVariants;
+  readonly megapolis?: MegapolisConfig;
   readonly cityLevel?: number;
   readonly customMap?: CustomMapConfig;
   readonly isLaunchable: boolean;
@@ -99,6 +102,7 @@ export function MarchReview({
   envyAndPity,
   auctionHeroes = false,
   friendlyVariants,
+  megapolis,
   cityLevel,
   customMap,
   isLaunchable,
@@ -218,6 +222,18 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_LABEL_AUCTION_HEROES}</dd>
+            </div>
+          )}
+          {megapolis && (
+            <div>
+              <dt>{VARIANT_LABEL_MEGAPOLIS}</dt>
+              <dd>
+                {megapolis.count === 2 ? "Two Megapolises" : "1 Megapolis"} (Level {megapolis.level}
+                {megapolis.count === 2 && megapolis.secondLevel !== undefined
+                  ? ` / Level ${megapolis.secondLevel}`
+                  : ""}
+                )
+              </dd>
             </div>
           )}
           {friendlyLabels.length > 0 && (

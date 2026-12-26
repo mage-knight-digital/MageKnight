@@ -148,6 +148,7 @@ fn make_combat_state(
         wounds_to_hand_by_player: Default::default(),
         ranged_siege_defeats: 0,
         city_color: None,
+        secondary_city_color: None,
         defeat_order: Vec::new(),
         faction_leader_attacked_in_phase: Default::default(),
         exhausted_leader_ids: Default::default(),
@@ -663,6 +664,7 @@ fn seal_removal_blocked_during_assign_damage_resting_and_pending_choices() {
         proposer_idx: 0,
         city_coord: HexCoord::new(0, 0),
         city_color: None,
+        secondary_city_color: None,
         participants: vec![mk_types::state::CooperativeAssaultParticipant {
             player_id: PlayerId::from("player_0"),
             player_idx: 0,

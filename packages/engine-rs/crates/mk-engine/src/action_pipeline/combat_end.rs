@@ -582,6 +582,35 @@ fn reconcile_combat_tokens(
     }
 }
 
+/// Mirror `is_conquered` and `owner` from a Megapolis anchor hex onto its partner hex.
+pub(crate) fn sync_megapolis_conquest_state(state: &mut GameState, anchor_coord: HexCoord) {
+    let Some(partner_coord) = state
+        .cities
+        .get(&anchor_coord.key())
+        .and_then(|c| c.partner_coord)
+    else {
+        return;
+    };
+    let Some((is_conquered, owner)) = state
+        .map
+        .hexes
+        .get(&anchor_coord.key())
+        .and_then(|h| h.site.as_ref())
+        .map(|s| (s.is_conquered, s.owner.clone()))
+    else {
+        return;
+    };
+    if let Some(partner_site) = state
+        .map
+        .hexes
+        .get_mut(&partner_coord.key())
+        .and_then(|h| h.site.as_mut())
+    {
+        partner_site.is_conquered = is_conquered;
+        partner_site.owner = owner;
+    }
+}
+
 pub(crate) fn check_city_conquered_scenario_end(state: &mut GameState) {
     if state.scenario_end_triggered
         || state.scenario_config.end_trigger != ScenarioEndTrigger::CityConquered
@@ -822,6 +851,9 @@ fn resolve_site_conquest(
                 }
             }
             if outcomes.conquered_site_type == Some(SiteType::City) {
+                if let Some(hex_coord) = summary.combat_hex_coord {
+                    sync_megapolis_conquest_state(state, hex_coord);
+                }
                 check_city_conquered_scenario_end(state);
             }
             if matches!(

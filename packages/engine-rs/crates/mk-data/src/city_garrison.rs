@@ -9,12 +9,21 @@ use EnemyColor::*;
 
 /// Minimum valid standard city level.
 pub const MIN_CITY_LEVEL: u32 = 1;
-/// Maximum valid standard city level (Megapolis 2-24 is out of scope).
+/// Maximum valid standard city level (`get_scaled_city_garrison` splits levels above `11`).
 pub const MAX_CITY_LEVEL: u32 = 11;
+/// Minimum valid combined Megapolis level.
+pub const MIN_MEGAPOLIS_LEVEL: u32 = 2;
+/// Maximum valid combined Megapolis level.
+pub const MAX_MEGAPOLIS_LEVEL: u32 = 24;
 
 /// Returns whether `level` is a valid standard city level (`1..=11`).
 pub const fn is_valid_city_level(level: u32) -> bool {
     level >= MIN_CITY_LEVEL && level <= MAX_CITY_LEVEL
+}
+
+/// Returns whether `level` is a valid combined Megapolis level (`2..=24`).
+pub const fn is_valid_megapolis_level(level: u32) -> bool {
+    level >= MIN_MEGAPOLIS_LEVEL && level <= MAX_MEGAPOLIS_LEVEL
 }
 
 /// Get the garrison composition for a city by color and level (1-11).
@@ -90,8 +99,8 @@ fn get_city_garrison(city_color: BasicManaColor, level: u32) -> &'static [EnemyC
 /// Get the garrison composition for any city level (`>= 1`).
 ///
 /// Levels `1..=11` delegate directly to [`get_city_garrison`]. Levels above `11`
-/// (e.g., Volkare's Return levels `12, 14, 16, 18, 22`) split deterministically
-/// into `ceil(level / 2)` and `floor(level / 2)` lookups summing to `level`.
+/// (e.g., Volkare's Return levels `12, 14, 16, 18, 22` and Megapolis levels up to `24`)
+/// split deterministically into `ceil(level / 2)` and `floor(level / 2)` lookups summing to `level`.
 pub fn get_scaled_city_garrison(city_color: BasicManaColor, level: u32) -> Vec<EnemyColor> {
     if is_valid_city_level(level) {
         return get_city_garrison(city_color, level).to_vec();
@@ -162,5 +171,29 @@ mod tests {
         assert!(is_valid_city_level(MIN_CITY_LEVEL));
         assert!(is_valid_city_level(MAX_CITY_LEVEL));
         assert!(!is_valid_city_level(MAX_CITY_LEVEL + 1));
+        assert!(!is_valid_megapolis_level(1));
+        assert!(is_valid_megapolis_level(MIN_MEGAPOLIS_LEVEL));
+        assert!(is_valid_megapolis_level(MAX_MEGAPOLIS_LEVEL));
+        assert!(!is_valid_megapolis_level(MAX_MEGAPOLIS_LEVEL + 1));
+    }
+
+    #[test]
+    fn scaled_city_garrison_delegates_and_splits_above_11() {
+        for color in [
+            BasicManaColor::Blue,
+            BasicManaColor::Green,
+            BasicManaColor::Red,
+            BasicManaColor::White,
+        ] {
+            for level in MIN_CITY_LEVEL..=MAX_CITY_LEVEL {
+                assert_eq!(
+                    get_scaled_city_garrison(color, level),
+                    get_city_garrison(color, level)
+                );
+            }
+            let mut expected_12 = get_city_garrison(color, 6).to_vec();
+            expected_12.extend_from_slice(get_city_garrison(color, 6));
+            assert_eq!(get_scaled_city_garrison(color, 12), expected_12);
+        }
     }
 }

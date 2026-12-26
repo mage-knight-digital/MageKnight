@@ -82,6 +82,37 @@ describe("cityMarkers", () => {
     // Non-city or null color hexes never render a badge.
     expect(shouldRenderCityMarker(makePlainHex(0, 0))).toBe(false);
     expect(shouldRenderCityMarker(makeCityHex(0, 0, "core_5_green_city", null))).toBe(false);
+
+    // Megapolis extension hex (non-center) always renders a marker even if its color matches tile art.
+    const extHex: ClientHexState = {
+      ...makeCityHex(1, 0, "core_5_green_city", MANA_GREEN),
+      site: {
+        siteType: "city",
+        owner: null,
+        isConquered: false,
+        isBurned: false,
+        cityColor: MANA_GREEN,
+        partnerCityColor: MANA_RED,
+        partnerCoord: { q: 0, r: 0 },
+        mineColor: null,
+      },
+    };
+    expect(shouldRenderCityMarker(extHex, new Set(["0,0"]))).toBe(true);
+    // Anchor hex matching tile art still leaves baked tile art untouched.
+    const anchorHex: ClientHexState = {
+      ...makeCityHex(0, 0, "core_5_green_city", MANA_GREEN),
+      site: {
+        siteType: "city",
+        owner: null,
+        isConquered: false,
+        isBurned: false,
+        cityColor: MANA_GREEN,
+        partnerCityColor: MANA_RED,
+        partnerCoord: { q: 1, r: 0 },
+        mineColor: null,
+      },
+    };
+    expect(shouldRenderCityMarker(anchorHex, new Set(["0,0"]))).toBe(false);
   });
 
   it("leaves cityMarkers empty for standard cities and excludes revealing hex keys", async () => {
