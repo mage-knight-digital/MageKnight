@@ -1,6 +1,8 @@
 import { describe, expect, it, mock } from "bun:test";
 import { act } from "react";
 import {
+  ENEMY_CENTAUR_OUTRIDERS,
+  RECRUIT_SITE_KEEP,
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
   SITE_GRAVEYARD,
@@ -10,14 +12,24 @@ import {
   UNIT_MAGIC_FAMILIARS,
   type SiteOptions,
 } from "@mage-knight/shared";
+import { HexTooltip } from "../src/components/HexTooltip/HexTooltip";
 import { SiteTooltipContent } from "../src/components/HexTooltip/SiteTooltipContent";
+import { FreeExploreOverlay, buildFreeExploreModel } from "../src/components/Overlays/FreeExploreOverlay";
 import { SiteActionList } from "../src/components/SiteActionList/SiteActionList";
 import { SitePanel } from "../src/components/SitePanel/SitePanel";
 import { GameContext } from "../src/contexts/GameContext";
-import { OverlayProvider } from "../src/contexts/OverlayContext";
-import type { ClientHexState, ClientSite, LegalAction } from "../src/rust";
+import { OverlayProvider, useOverlay } from "../src/contexts/OverlayContext";
+import {
+  ACTION_SKIP_FREE_EXPLORE,
+  ACTION_UNDO,
+  PENDING_KIND_FREE_EXPLORE,
+  type ClientHexState,
+  type ClientPlayer,
+  type ClientSite,
+  type LegalAction,
+} from "../src/rust";
 import { extractSiteActions } from "../src/rust/selectors/sites";
-import { createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
+import { createMinimalState, createMockGameContext, createWirePlayer } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
 function makeSite(siteType: ClientSite["siteType"], overrides: Partial<ClientSite> = {}): ClientSite {
@@ -452,6 +464,126 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
       expect(onSiteAction).toHaveBeenCalledWith({ kind: "legalAction", action: actions[0] });
     } finally {
       listDom.unmount();
+    }
+  });
+
+  it("renders FreeExploreOverlay non-blockingly and dispatches SkipFreeExplore and Undo", () => {
+    function OverlayProbe() {
+      const { isOverlayActive } = useOverlay();
+      return <span data-testid="overlay-probe">{String(isOverlayActive)}</span>;
+    }
+
+    const skipAction: LegalAction = ACTION_SKIP_FREE_EXPLORE;
+    const undoAction: LegalAction = ACTION_UNDO;
+    const exploreAction: LegalAction = { Explore: { target_center: { q: 3, r: -1 } } };
+    const player: ClientPlayer = createWirePlayer({
+      pending: {
+        kind: PENDING_KIND_FREE_EXPLORE,
+        label: "Free explore (2 remaining) — place a tile anywhere or skip",
+        options: [],
+      },
+    });
+
+    const inactive = buildFreeExploreModel(createWirePlayer({ pending: null }), [skipAction]);
+    expect(inactive.isActive).toBe(false);
+
+    const active = buildFreeExploreModel(player, [exploreAction, skipAction, undoAction]);
+    expect(active.isActive).toBe(true);
+    expect(active.skipAction).toBe(skipAction);
+    expect(active.undoAction).toBe(undoAction);
+
+    const sendAction = mock(() => {});
+    const state = {
+      ...createMinimalState(),
+      players: [player],
+      currentPlayerId: player.id,
+      turnOrder: [player.id],
+    };
+    const ctx = createMockGameContext(state, [exploreAction, skipAction, undoAction], sendAction, {
+      myPlayerId: player.id,
+    });
+    const dom = mountInDom(
+      <GameContext.Provider value={ctx}>
+        <OverlayProvider>
+          <OverlayProbe />
+          <FreeExploreOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      expect(dom.query('[data-testid="free-explore-overlay"]')?.textContent).toContain(
+        "Free explore (2 remaining)",
+      );
+      expect(dom.query('[data-testid="overlay-probe"]')?.textContent).toBe("false");
+
+      const skipBtn = dom.query('[data-testid="free-explore-skip-btn"]') as HTMLButtonElement;
+      const undoBtn = dom.query('[data-testid="free-explore-undo-btn"]') as HTMLButtonElement;
+      act(() => {
+        skipBtn.click();
+      });
+      expect(sendAction).toHaveBeenCalledWith(skipAction, ctx.epoch);
+      act(() => {
+        undoBtn.click();
+      });
+      expect(sendAction).toHaveBeenCalledWith(undoAction, ctx.epoch);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("shows Ambush once in HexTooltip and SitePanel when hex.hasAmbush is true", () => {
+    const ambushHex = {
+      coord: { q: 2, r: 0 },
+      terrain: "plains",
+      tileId: "countryside_1",
+      site: makeSite(RECRUIT_SITE_KEEP),
+      rampagingEnemies: ["orc_marauder"],
+      enemies: [{ tokenId: `${ENEMY_CENTAUR_OUTRIDERS}_1`, color: "green", isRevealed: true }],
+      ruinsToken: null,
+      shieldTokens: [],
+      hasAmbush: true,
+    } satisfies ClientHexState;
+
+    const countBadge = (selector: string) =>
+      dom.queryAll(selector).filter((el) => el.textContent?.trim() === "Ambush").length;
+
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext({ ...createMinimalState(), ambushVariant: false }, [])}>
+          <SitePanel isOpen siteOptions={null} hex={ambushHex} onClose={() => {}} />
+          <HexTooltip
+            hex={ambushHex}
+            coord={ambushHex.coord}
+            position={{ x: 100, y: 100 }}
+            isVisible
+            ambushVariant={false}
+          />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      expect(countBadge(".site-panel__enemy-trait")).toBe(1);
+      expect(countBadge(".enemy-tooltip__ability-name")).toBe(1);
+
+      // Even if ambushVariant is also true, Ambush must not duplicate.
+      dom.render(
+        <OverlayProvider>
+          <GameContext.Provider value={createMockGameContext({ ...createMinimalState(), ambushVariant: true }, [])}>
+            <SitePanel isOpen siteOptions={null} hex={ambushHex} onClose={() => {}} />
+            <HexTooltip
+              hex={ambushHex}
+              coord={ambushHex.coord}
+              position={{ x: 100, y: 100 }}
+              isVisible
+              ambushVariant
+            />
+          </GameContext.Provider>
+        </OverlayProvider>,
+      );
+      expect(countBadge(".site-panel__enemy-trait")).toBe(1);
+      expect(countBadge(".enemy-tooltip__ability-name")).toBe(1);
+    } finally {
+      dom.unmount();
     }
   });
 });

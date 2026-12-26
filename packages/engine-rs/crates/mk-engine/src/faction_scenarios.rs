@@ -74,6 +74,7 @@ pub fn is_faction_leader_city_tile(rules: FactionTileRules, tile_id: TileId) -> 
             matches!(tile_id, TileId::Core5GreenCity | TileId::Core8RedCity)
         }
         FactionTileRules::RealmOfTheDead => tile_id == TileId::Core6BlueCity,
+        FactionTileRules::HiddenValley => tile_id == TileId::Core7WhiteCity,
     }
 }
 
@@ -202,7 +203,75 @@ pub(crate) fn apply_faction_tile_reveal_rules(
         FactionTileRules::RealmOfTheDead => {
             apply_realm_of_the_dead_tile_reveal(state, tile_id, center, tile_hexes, rotation);
         }
+        FactionTileRules::HiddenValley => {
+            apply_hidden_valley_tile_reveal(state, tile_id, center, tile_hexes, rotation);
+        }
     }
+}
+
+fn apply_hidden_valley_tile_reveal(
+    state: &mut GameState,
+    tile_id: TileId,
+    center: HexCoord,
+    tile_hexes: &[TileHex],
+    rotation: u8,
+) {
+    for tile_hex in tile_hexes {
+        if tile_hex.site_type != Some(SiteType::City) {
+            continue;
+        }
+        let coord = movement::rotated_world_coord(center, tile_hex.local, rotation);
+        if tile_id == TileId::Core7WhiteCity {
+            let mut config = LiberationConfig::for_site(SiteType::HiddenValley, Vec::new());
+            config.spawn_immediately = false;
+            config.reward = None;
+            config.reputation_bonus = 0;
+            config.shield_on_liberate = false;
+            config.requires_sealing = false;
+            place_faction_leader_stronghold(
+                state,
+                coord,
+                OverlayTileType::HiddenValley,
+                Faction::Elementalist,
+                config,
+            );
+        } else {
+            place_friendly_city(state, coord);
+        }
+    }
+}
+
+/// Whether the player may spend Influence points (and therefore play Influence-only
+/// cards, choices, and skills outside interaction) to pay Explore costs in Hidden Valley.
+pub(crate) fn can_use_influence_for_explore(state: &GameState, player_idx: usize) -> bool {
+    use mk_types::modifier::RuleOverride;
+    use mk_types::state::PlayerFlags;
+
+    if !state.scenario_config.allow_influence_for_explore
+        || state.combat.is_some()
+        || state.pvp_combat.is_some()
+        || state.cooperative_assault.is_some()
+        || crate::card_play::is_rule_active(state, player_idx, RuleOverride::NoExploration)
+    {
+        return false;
+    }
+    let Some(player) = state.players.get(player_idx) else {
+        return false;
+    };
+    if player.position.is_none()
+        || player.flags.intersects(
+            PlayerFlags::IS_RESTING
+                | PlayerFlags::HAS_RESTED_THIS_TURN
+                | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                | PlayerFlags::PURSUIT_RESOLVED_THIS_TURN
+                | PlayerFlags::MOVEMENT_ENDED_THIS_TURN
+                | PlayerFlags::HAS_COMBATTED_THIS_TURN,
+        )
+        || crate::legal_actions::utils::must_slow_recover(player)
+    {
+        return false;
+    }
+    !state.map.tile_deck.countryside.is_empty() || !state.map.tile_deck.core.is_empty()
 }
 
 fn apply_realm_of_the_dead_tile_reveal(

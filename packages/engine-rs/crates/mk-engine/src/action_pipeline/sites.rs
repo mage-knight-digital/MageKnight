@@ -1961,13 +1961,45 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
     }
 }
 
-/// Promote deferred site rewards until an active pending is created or none remain.
+/// Queue `count` deferred Free Explores (merging with any existing entry) and promote if idle.
+pub(super) fn queue_free_explores(state: &mut GameState, player_idx: usize, count: u32) {
+    if count == 0 {
+        return;
+    }
+    let deferred = &mut state.players[player_idx].pending.deferred;
+    if let Some(DeferredPending::FreeExplores(existing)) = deferred
+        .iter_mut()
+        .find(|entry| matches!(entry, DeferredPending::FreeExplores(_)))
+    {
+        *existing = existing.saturating_add(count);
+    } else {
+        deferred.push(DeferredPending::FreeExplores(count));
+    }
+    promote_site_reward(state, player_idx);
+}
+
+/// Promote deferred site rewards (and then Free Explores) until an active pending is created or none remain.
 pub(super) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
     while state.players[player_idx].pending.active.is_none() {
-        let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) else {
+        if let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) {
+            activate_or_resolve_site_reward(state, player_idx, reward);
+            continue;
+        }
+        let free_pos = state.players[player_idx]
+            .pending
+            .deferred
+            .iter()
+            .position(|entry| matches!(entry, DeferredPending::FreeExplores(_)));
+        let Some(pos) = free_pos else {
             break;
         };
-        activate_or_resolve_site_reward(state, player_idx, reward);
+        let DeferredPending::FreeExplores(count) = state.players[player_idx].pending.deferred.remove(pos) else {
+            unreachable!();
+        };
+        if count > 0 && !crate::legal_actions::explore::enumerate_free_explore_targets(state).is_empty() {
+            state.players[player_idx].pending.active =
+                Some(ActivePending::FreeExplore { remaining: count });
+        }
     }
 }
 

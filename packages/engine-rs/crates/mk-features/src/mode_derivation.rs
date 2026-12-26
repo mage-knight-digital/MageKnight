@@ -8,7 +8,8 @@ use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_HIGHER_LEVEL_DRAFT, MODE_PENDING_PITY_WOUND,
+    MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_FREE_EXPLORE, MODE_PENDING_HIGHER_LEVEL_DRAFT,
+    MODE_PENDING_PITY_WOUND,
     MODE_PENDING_PURSUIT_MOVE_CHOICE, MODE_PENDING_RAMPAGING_CHALLENGE,
     MODE_PENDING_GHOSTLY_ATTACK, MODE_PENDING_SELECT_SECRET_SITE_HEX, MODE_PENDING_VOLKARE_ATTACK,
     MODE_PENDING_VOLKARE_COOP, MODE_PVP_DEFENDER_ATTENDANCE, MODE_VOCAB,
@@ -62,6 +63,7 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::VolkareAttack(_) => MODE_PENDING_VOLKARE_ATTACK,
             ActivePending::GhostlyAttack(_) => MODE_PENDING_GHOSTLY_ATTACK,
             ActivePending::PlunderDecision => "pending_plunder_decision",
+            ActivePending::FreeExplore { .. } => MODE_PENDING_FREE_EXPLORE,
             ActivePending::UnitMaintenance(_) => "pending_unit_maintenance",
             ActivePending::TerrainCostReduction(ref tcr) => {
                 match tcr.mode {
@@ -93,11 +95,14 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
         };
     }
 
-    // Check deferred pending for rewards/level-ups
+    // Check deferred pending for rewards/level-ups/free explores
     for deferred in &player.pending.deferred {
         match deferred {
             mk_types::pending::DeferredPending::Rewards(_) => return "pending_reward",
             mk_types::pending::DeferredPending::LevelUpRewards(_) => return "pending_level_up",
+            mk_types::pending::DeferredPending::FreeExplores(_) => {
+                return MODE_PENDING_FREE_EXPLORE
+            }
             _ => {}
         }
     }
@@ -441,6 +446,10 @@ mod tests {
                     purchased_cards: vec![],
                 }),
                 MODE_PENDING_HIGHER_LEVEL_DRAFT,
+            ),
+            (
+                ActivePending::FreeExplore { remaining: 1 },
+                MODE_PENDING_FREE_EXPLORE,
             ),
         ];
 

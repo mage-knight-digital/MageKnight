@@ -30,9 +30,16 @@ pub(super) fn enumerate_pending(
                 choice.resolution,
                 mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect { .. }
             );
+            let allow_inf_explore =
+                crate::faction_scenarios::can_use_influence_for_explore(state, player_idx);
             for (i, option) in choice.options.iter().enumerate() {
                 if !skip_domination
-                    && is_pending_option_dominated(option, is_interacting, combat_ctx.as_ref())
+                    && is_pending_option_dominated(
+                        option,
+                        is_interacting,
+                        allow_inf_explore,
+                        combat_ctx.as_ref(),
+                    )
                 {
                     continue;
                 }
@@ -383,6 +390,12 @@ pub(super) fn enumerate_pending(
                     remove_middle_spell: true,
                 });
             }
+        }
+        ActivePending::FreeExplore { .. } => {
+            for target_center in super::explore::enumerate_free_explore_targets(state) {
+                actions.push(LegalAction::Explore { target_center });
+            }
+            actions.push(LegalAction::SkipFreeExplore);
         }
     }
 

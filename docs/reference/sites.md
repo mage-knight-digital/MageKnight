@@ -303,6 +303,10 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 
 **Movement:** The move cost of the hidden valley space is 2.
 
+**The Hidden Valley Scenario Override:**
+- **White City Hidden Valley Stronghold:** `Core7WhiteCity` receives the Hidden Valley overlay and the Elementalist High Priestess Faction Leader (unfortified assault, withdrawal on failure; no reward, Reputation bonus, sealing requirement, or liberation Shield).
+- **White City Keep:** On reveal in The Hidden Valley, the Keep (`W` hex) on `Core7WhiteCity` spawns **2 face-down Green Elementalist** tokens initially (re-assaulting an `OtherPlayerKeep` still draws 1 Gray).
+
 ---
 
 ### Walls

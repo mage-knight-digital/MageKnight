@@ -12,4 +12,8 @@ import type { TileId } from "./TileId";
 /**
  * Filtered hex state.
  */
-export type ClientHexState = { coord: HexCoord, terrain: Terrain, tileId: TileId, site: ClientSite | null, rampagingEnemies: Array<RampagingEnemyType>, enemies: Array<ClientHexEnemy>, ruinsToken: ClientRuinsToken | null, shieldTokens: Array<PlayerId>, overlayTile?: OverlayTileType, };
+export type ClientHexState = { coord: HexCoord, terrain: Terrain, tileId: TileId, site: ClientSite | null, rampagingEnemies: Array<RampagingEnemyType>, enemies: Array<ClientHexEnemy>, ruinsToken: ClientRuinsToken | null, shieldTokens: Array<PlayerId>, overlayTile?: OverlayTileType, 
+/**
+ * True when rampaging enemies on this hex have scenario-granted Ambush (Hidden Valley / Ambush Variant).
+ */
+hasAmbush?: boolean, };

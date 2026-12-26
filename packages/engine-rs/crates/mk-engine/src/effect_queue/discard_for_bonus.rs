@@ -133,12 +133,15 @@ pub(crate) fn enumerate_discard_for_bonus_choices(
     let actual_max = max_discard_count(&player.hand, dfb);
     let pre_filter_len = actions.len();
 
+    let allow_inf_explore =
+        crate::faction_scenarios::can_use_influence_for_explore(state, player_idx);
     // Enumerate: for each resolvable choice option × each discard count (0..=actual_max)
     for (ci, opt) in dfb.choice_options.iter().enumerate() {
         if !is_resolvable(state, player_idx, opt) {
             continue;
         }
-        if is_pending_option_dominated(opt, is_interacting, combat_ctx.as_ref()) {
+        if is_pending_option_dominated(opt, is_interacting, allow_inf_explore, combat_ctx.as_ref())
+        {
             continue;
         }
         for dc in 0..=actual_max {
