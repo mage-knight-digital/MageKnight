@@ -275,10 +275,10 @@ fn dispatch_action(
             turn_flow::apply_challenge_rampaging(state, player_idx, *hex)
         }
         LegalAction::AddRampagingHex { hex } => {
-            turn_flow::apply_add_rampaging_hex(state, player_idx, *hex)
+            turn_flow::apply_add_rampaging_hex(state, player_idx, *hex, undo_stack)
         }
         LegalAction::ConfirmRampagingChallenge => {
-            turn_flow::apply_confirm_rampaging_challenge(state, player_idx)
+            turn_flow::apply_confirm_rampaging_challenge(state, player_idx, undo_stack)
         }
         LegalAction::DeclareBlock {
             enemy_instance_id,

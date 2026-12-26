@@ -1134,6 +1134,12 @@ pub enum RampagingChallengeOrigin {
         #[serde(alias = "is_other_player_keep")]
         is_other_player_fortified_site: bool,
     },
+    /// Move entered General Volkare's space and additional adjacent rampaging hexes exist.
+    /// Volkare's army remains unrevealed and his mana die stays unrolled until confirmed.
+    VolkareAssault {
+        assault_origin: crate::hex::HexCoord,
+        target: crate::hex::HexCoord,
+    },
 }
 
 /// Pending state for selecting additional adjacent rampaging enemy hexes into a single combat.

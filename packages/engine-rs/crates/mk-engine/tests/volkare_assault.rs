@@ -43,6 +43,7 @@ use mk_types::{
     hex::{HexCoord, HexEdge},
     ids::{CardId, EnemyTokenId, SkillId, UnitId, UnitInstanceId},
     legal_action::LegalAction,
+    pending::{ActivePending, RampagingChallengeOrigin},
     state::{
         CombatEnemyOrigin, GameState, HexEnemy, HexState, ManaToken, ManaTokenSource, PlayerFlags,
         PlayerUnit, Site, VolkareArmyState, VolkareMovementMode,
@@ -434,8 +435,21 @@ fn volkare_assault_with_underground_attack_ignores_fortifications_and_walls() {
     assert_eq!(state.players[0].position, Some(mountain));
 
     // Step 2: cross Wall onto Volkare at Keep at cost 1 (no wall surcharge, no rampaging provoke).
+    // The unprovoked adjacent OrcMarauder at (2, -1) remains optionally challengeable.
     assert_eq!(move_cost_for(&state, &undo, target), Some(1));
     apply(&mut state, &mut undo, LegalAction::Move { target, cost: 1 });
+    assert!(state.combat.is_none());
+    assert!(matches!(
+        &state.players[0].pending.active,
+        Some(ActivePending::ChallengeRampagingSelection(p))
+            if p.selected_hexes.is_empty()
+                && p.available_hexes == vec![ramp_hex]
+                && p.origin == RampagingChallengeOrigin::VolkareAssault {
+                    assault_origin: mountain,
+                    target,
+                }
+    ));
+    apply(&mut state, &mut undo, LegalAction::ConfirmRampagingChallenge);
 
     let combat = state.combat.as_ref().expect("Volkare combat started");
     assert_eq!(combat.combat_context, CombatContext::Volkare);
@@ -2133,5 +2147,444 @@ fn ally_hex_bfs_fallback_traverses_fixed_cost_site_and_respects_walls() {
             "ally-hex BFS must reach X via open path S->Y->X without wall edge poisoning visited"
         );
         assert_eq!(count_all_wounds(&state, 0), 2);
+    }
+}
+
+// =============================================================================
+// 14. Optional Adjacent Rampaging Challenges on Volkare Assault (#1574)
+// =============================================================================
+
+#[test]
+fn volkare_assault_optional_challenge_defers_reveal_and_rng_until_confirmed_or_undone() {
+    let origin = HexCoord::new(0, 0);
+    let target = HexCoord::new(1, 0);
+    let opt_a = HexCoord::new(2, 0);
+    let opt_b = HexCoord::new(2, -1);
+
+    // Part A: Undo before reveal reverses the move cleanly; Volkare tokens & RNG untouched.
+    // Confirming without adding reveals Volkare's army, rolls his mana die, and sets a checkpoint.
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Norowas);
+        place_rampaging_orc(&mut state, opt_a, ENEMY_PROWLERS, 2);
+        place_rampaging_orc(&mut state, opt_b, ENEMY_DIGGERS, 1);
+        place_volkare(
+            &mut state,
+            target,
+            vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        );
+        state.players[0].move_points = 4;
+
+        let rng_before = state.rng;
+        let die_before = state.volkare.as_ref().unwrap().mana_die;
+
+        apply(&mut state, &mut undo, LegalAction::Move { target, cost: 2 });
+
+        assert!(state.combat.is_none());
+        assert_eq!(state.players[0].position, Some(target));
+        assert_eq!(state.players[0].move_points, 0);
+        assert!(matches!(
+            &state.players[0].pending.active,
+            Some(ActivePending::ChallengeRampagingSelection(p))
+                if p.selected_hexes.is_empty()
+                    && p.available_hexes == vec![opt_b, opt_a]
+                    && p.origin == RampagingChallengeOrigin::VolkareAssault {
+                        assault_origin: origin,
+                        target,
+                    }
+        ));
+        assert!(
+            !state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens[0].is_revealed,
+            "Volkare's army tokens must stay face-down while choosing optional challenges"
+        );
+        assert_eq!(
+            state.rng, rng_before,
+            "Volkare's mana die must not roll while choosing optional challenges"
+        );
+        assert_eq!(state.volkare.as_ref().unwrap().mana_die, die_before);
+        assert!(undo.can_undo(), "move onto Volkare with optional rampagers remains undoable");
+
+        // Adding a non-final optional hex keeps Volkare unrevealed and undoable.
+        apply(&mut state, &mut undo, LegalAction::AddRampagingHex { hex: opt_a });
+        assert!(state.combat.is_none());
+        assert!(
+            !state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens[0].is_revealed
+        );
+        assert_eq!(state.rng, rng_before);
+        assert!(undo.can_undo());
+
+        // Undo reverses AddRampagingHex, then Undo reverses the Move itself back to origin.
+        apply(&mut state, &mut undo, LegalAction::Undo);
+        assert!(matches!(
+            &state.players[0].pending.active,
+            Some(ActivePending::ChallengeRampagingSelection(p))
+                if p.selected_hexes.is_empty() && p.available_hexes == vec![opt_b, opt_a]
+        ));
+        apply(&mut state, &mut undo, LegalAction::Undo);
+        assert_eq!(state.players[0].position, Some(origin));
+        assert_eq!(state.players[0].move_points, 4);
+        assert!(state.players[0].pending.active.is_none());
+        assert!(
+            !state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens[0].is_revealed
+        );
+        assert_eq!(state.rng, rng_before);
+
+        // Re-enter and confirm without adding either optional marauder.
+        apply(&mut state, &mut undo, LegalAction::Move { target, cost: 2 });
+        apply(&mut state, &mut undo, LegalAction::ConfirmRampagingChallenge);
+
+        let combat = state.combat.as_ref().expect("combat starts on confirm");
+        assert_eq!(combat.combat_context, CombatContext::Volkare);
+        assert_eq!(combat.assault_origin, Some(origin));
+        assert_eq!(combat.combat_hex_coord, Some(target));
+        assert_eq!(combat.enemies.len(), 2, "only Volkare troop + Volkare personal");
+        assert!(state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens[0].is_revealed);
+        assert_ne!(state.rng, rng_before, "confirming must roll Volkare's mana die via RNG");
+        assert!(
+            !undo.can_undo(),
+            "confirming Volkare assault must set an irreversible undo checkpoint"
+        );
+    }
+
+    // Part B: Adding the final optional hex auto-confirms, reveals army, rolls die, checkpoints.
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Norowas);
+        place_rampaging_orc(&mut state, opt_a, ENEMY_PROWLERS, 2);
+        place_volkare(
+            &mut state,
+            target,
+            vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        );
+        state.players[0].move_points = 4;
+
+        let rng_before = state.rng;
+        apply(&mut state, &mut undo, LegalAction::Move { target, cost: 2 });
+        assert!(undo.can_undo());
+        assert_eq!(state.rng, rng_before);
+
+        apply(&mut state, &mut undo, LegalAction::AddRampagingHex { hex: opt_a });
+        let combat = state.combat.as_ref().expect("final AddRampagingHex auto-confirms combat");
+        assert_eq!(combat.combat_context, CombatContext::Volkare);
+        assert_eq!(combat.enemies.len(), 3, "Volkare troop + challenged marauder + Volkare personal");
+        assert!(state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens[0].is_revealed);
+        assert_ne!(state.rng, rng_before, "auto-confirm must roll Volkare's mana die via RNG");
+        assert!(
+            !undo.can_undo(),
+            "auto-confirming Volkare assault must set an irreversible undo checkpoint"
+        );
+    }
+}
+
+#[test]
+fn volkare_assault_walled_optional_challenge_isolates_wall_fortification() {
+    let origin = HexCoord::new(0, 0);
+    let target = HexCoord::new(1, 0);
+    let provoked_open = HexCoord::new(1, -1); // common neighbor of origin and target (unwalled)
+    let challenged_walled = HexCoord::new(2, 0); // adjacent to target only (walled from target)
+
+    // Case A: Open Plains (no wall crossed by Hero), challenge adjacent rampager across a wall.
+    // ONLY the challenged rampager is wall-fortified; Volkare's troop stays unfortified.
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Tovak);
+        state.map.walls.insert(HexEdge::new(target, challenged_walled));
+        place_rampaging_orc(&mut state, challenged_walled, ENEMY_PROWLERS, 2);
+        place_volkare(
+            &mut state,
+            target,
+            vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        );
+        state.players[0].move_points = 4;
+
+        apply(&mut state, &mut undo, LegalAction::Move { target, cost: 2 });
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::AddRampagingHex {
+                hex: challenged_walled,
+            },
+        );
+
+        let combat = state.combat.as_ref().expect("Volkare combat started");
+        let troop_id = combat
+            .enemies
+            .iter()
+            .find(|e| matches!(e.origin, CombatEnemyOrigin::VolkareTroop { .. }))
+            .unwrap()
+            .instance_id
+            .as_str()
+            .to_string();
+        let walled_ramp_id = combat
+            .enemies
+            .iter()
+            .find(|e| matches!(e.origin, CombatEnemyOrigin::MapToken { hex_coord, .. } if hex_coord == challenged_walled))
+            .unwrap()
+            .instance_id
+            .as_str()
+            .to_string();
+
+        assert!(
+            can_target_enemy_with(&state, &undo, CombatType::Ranged, &troop_id),
+            "Volkare's non-Fortified troop must remain Ranged-targetable when Hero crossed no wall"
+        );
+        assert!(
+            !can_target_enemy_with(&state, &undo, CombatType::Ranged, &walled_ramp_id),
+            "challenged rampager across wall from Volkare must block Ranged"
+        );
+        assert!(
+            can_target_enemy_with(&state, &undo, CombatType::Siege, &walled_ramp_id),
+            "challenged rampager across wall from Volkare must allow Siege"
+        );
+    }
+
+    // Case B: Hero crosses a wall onto Volkare, provokes an unwalled rampager, AND challenges a
+    // walled rampager. Volkare's troop + walled rampager are fortified; unwalled provoked rampager
+    // remains unfortified.
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Tovak);
+        state.map.walls.insert(HexEdge::new(origin, target));
+        state.map.walls.insert(HexEdge::new(target, challenged_walled));
+        place_rampaging_orc(&mut state, provoked_open, ENEMY_PROWLERS, 2);
+        place_rampaging_orc(&mut state, challenged_walled, ENEMY_PROWLERS, 3);
+        place_volkare(
+            &mut state,
+            target,
+            vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        );
+        state.players[0].move_points = 4;
+
+        apply(&mut state, &mut undo, LegalAction::Move { target, cost: 3 });
+        assert!(matches!(
+            &state.players[0].pending.active,
+            Some(ActivePending::ChallengeRampagingSelection(p))
+                if p.selected_hexes == vec![provoked_open]
+                    && p.available_hexes == vec![challenged_walled]
+                    && p.origin == RampagingChallengeOrigin::VolkareAssault {
+                        assault_origin: origin,
+                        target,
+                    }
+        ));
+        apply(
+            &mut state,
+            &mut undo,
+            LegalAction::AddRampagingHex {
+                hex: challenged_walled,
+            },
+        );
+
+        let combat = state.combat.as_ref().expect("Volkare combat started");
+        let troop_id = combat
+            .enemies
+            .iter()
+            .find(|e| matches!(e.origin, CombatEnemyOrigin::VolkareTroop { .. }))
+            .unwrap()
+            .instance_id
+            .as_str()
+            .to_string();
+        let provoked_id = combat
+            .enemies
+            .iter()
+            .find(|e| matches!(e.origin, CombatEnemyOrigin::MapToken { hex_coord, .. } if hex_coord == provoked_open))
+            .unwrap()
+            .instance_id
+            .as_str()
+            .to_string();
+        let walled_ramp_id = combat
+            .enemies
+            .iter()
+            .find(|e| matches!(e.origin, CombatEnemyOrigin::MapToken { hex_coord, .. } if hex_coord == challenged_walled))
+            .unwrap()
+            .instance_id
+            .as_str()
+            .to_string();
+
+        assert!(
+            !can_target_enemy_with(&state, &undo, CombatType::Ranged, &troop_id)
+                && can_target_enemy_with(&state, &undo, CombatType::Siege, &troop_id),
+            "Volkare's troop must be Single-fortified when Hero crossed a wall"
+        );
+        assert!(
+            can_target_enemy_with(&state, &undo, CombatType::Ranged, &provoked_id),
+            "unwalled provoked rampager must stay unfortified even when Hero crossed a wall"
+        );
+        assert!(
+            !can_target_enemy_with(&state, &undo, CombatType::Ranged, &walled_ramp_id)
+                && can_target_enemy_with(&state, &undo, CombatType::Siege, &walled_ramp_id),
+            "walled challenged rampager must be Single-fortified"
+        );
+    }
+}
+
+#[test]
+fn volkare_assault_underground_attack_suppresses_wall_fortification_on_challenged_rampager() {
+    let (mut state, mut undo) = setup_solo_flat_map(Hero::Arythea);
+    let origin = HexCoord::new(0, 0);
+    let target = HexCoord::new(1, 0);
+    let challenged_walled = HexCoord::new(2, 0);
+
+    state.map.walls.insert(HexEdge::new(origin, target));
+    state.map.walls.insert(HexEdge::new(target, challenged_walled));
+    place_rampaging_orc(&mut state, challenged_walled, ENEMY_PROWLERS, 2);
+    place_volkare(
+        &mut state,
+        target,
+        vec![
+            hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false),
+            hex_enemy(ENEMY_GUARDSMEN, 1, EnemyColor::Gray, false),
+        ],
+    );
+
+    state.players[0].hand = vec![CardId::from(CARD_UNDERGROUND_TRAVEL)];
+    give_mana(&mut state, ManaColor::Green);
+    give_mana(&mut state, ManaColor::Black);
+    state.time_of_day = mk_types::enums::TimeOfDay::Night;
+
+    apply(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_UNDERGROUND_TRAVEL),
+            mana_color: Some(BasicManaColor::Green),
+        },
+    );
+    apply(&mut state, &mut undo, LegalAction::Move { target, cost: 1 });
+    apply(
+        &mut state,
+        &mut undo,
+        LegalAction::AddRampagingHex {
+            hex: challenged_walled,
+        },
+    );
+
+    let combat = state.combat.as_ref().expect("Volkare combat started");
+    let troop_prowler_id = combat
+        .enemies
+        .iter()
+        .find(|e| matches!(e.origin, CombatEnemyOrigin::VolkareTroop { .. }) && e.enemy_id.as_str() == ENEMY_PROWLERS)
+        .unwrap()
+        .instance_id
+        .as_str()
+        .to_string();
+    let troop_guardsmen_id = combat
+        .enemies
+        .iter()
+        .find(|e| matches!(e.origin, CombatEnemyOrigin::VolkareTroop { .. }) && e.enemy_id.as_str() == ENEMY_GUARDSMEN)
+        .unwrap()
+        .instance_id
+        .as_str()
+        .to_string();
+    let walled_ramp_id = combat
+        .enemies
+        .iter()
+        .find(|e| matches!(e.origin, CombatEnemyOrigin::MapToken { hex_coord, .. } if hex_coord == challenged_walled))
+        .unwrap()
+        .instance_id
+        .as_str()
+        .to_string();
+
+    assert!(
+        can_target_enemy_with(&state, &undo, CombatType::Ranged, &troop_prowler_id),
+        "Underground Attack must suppress wall fortification on Volkare's unprinted-Fortified troop"
+    );
+    assert!(
+        can_target_enemy_with(&state, &undo, CombatType::Ranged, &walled_ramp_id),
+        "Underground Attack must suppress wall fortification on the walled challenged rampager"
+    );
+    assert!(
+        !can_target_enemy_with(&state, &undo, CombatType::Ranged, &troop_guardsmen_id)
+            && can_target_enemy_with(&state, &undo, CombatType::Siege, &troop_guardsmen_id),
+        "printed Fortified still blocks Ranged and allows Siege under Underground Attack"
+    );
+}
+
+#[test]
+fn volkare_assault_optionally_challenged_rampager_settles_separately() {
+    let origin = HexCoord::new(0, 0);
+    let target = HexCoord::new(1, 0);
+    let opt_hex = HexCoord::new(2, 0);
+
+    // Part A: Defeat all VolkareTroops while leaving optionally challenged rampager alive.
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Tovak);
+        place_rampaging_orc(&mut state, opt_hex, ENEMY_PROWLERS, 2);
+        place_volkare(
+            &mut state,
+            target,
+            vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        );
+        state.players[0].move_points = 4;
+
+        apply(&mut state, &mut undo, LegalAction::Move { target, cost: 2 });
+        apply(&mut state, &mut undo, LegalAction::AddRampagingHex { hex: opt_hex });
+
+        let combat = state.combat.as_ref().expect("Volkare + challenged combat");
+        let troop_id = combat
+            .enemies
+            .iter()
+            .find(|e| matches!(e.origin, CombatEnemyOrigin::VolkareTroop { .. }))
+            .unwrap()
+            .instance_id
+            .as_str()
+            .to_string();
+        let ramp_enemy = combat
+            .enemies
+            .iter()
+            .find(|e| matches!(e.origin, CombatEnemyOrigin::MapToken { hex_coord, .. } if hex_coord == opt_hex))
+            .expect("challenged marauder present as separate MapToken");
+        assert!(!ramp_enemy.is_required_for_conquest);
+
+        state.players[0].combat_accumulator.attack.ranged = 5;
+        state.players[0].combat_accumulator.attack.ranged_elements.physical = 5;
+        kill_enemy_in_current_phase(&mut state, &mut undo, &troop_id);
+        skip_remaining_combat_phases(&mut state, &mut undo);
+
+        let volkare = state.volkare.as_ref().unwrap();
+        assert!(volkare.is_defeated);
+        assert_eq!(volkare.position, None);
+        assert_eq!(state.players[0].position, Some(target));
+        assert!(state.completed_combat.as_ref().unwrap().victory);
+        assert_eq!(state.map.hexes[&opt_hex.key()].enemies.len(), 1);
+        assert_eq!(state.players[0].reputation, 0);
+    }
+
+    // Part B: Defeat ONLY the optionally challenged rampager while leaving Volkare's troop alive.
+    {
+        let (mut state, mut undo) = setup_solo_flat_map(Hero::Tovak);
+        place_rampaging_orc(&mut state, opt_hex, ENEMY_PROWLERS, 2);
+        place_volkare(
+            &mut state,
+            target,
+            vec![hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, false)],
+        );
+        state.players[0].move_points = 4;
+
+        apply(&mut state, &mut undo, LegalAction::Move { target, cost: 2 });
+        apply(&mut state, &mut undo, LegalAction::AddRampagingHex { hex: opt_hex });
+
+        let ramp_id = state
+            .combat
+            .as_ref()
+            .unwrap()
+            .enemies
+            .iter()
+            .find(|e| matches!(e.origin, CombatEnemyOrigin::MapToken { hex_coord, .. } if hex_coord == opt_hex))
+            .unwrap()
+            .instance_id
+            .as_str()
+            .to_string();
+
+        state.players[0].combat_accumulator.attack.ranged = 5;
+        state.players[0].combat_accumulator.attack.ranged_elements.physical = 5;
+        kill_enemy_in_current_phase(&mut state, &mut undo, &ramp_id);
+        skip_remaining_combat_phases(&mut state, &mut undo);
+
+        let volkare = state.volkare.as_ref().unwrap();
+        assert!(!volkare.is_defeated);
+        assert_eq!(volkare.position, Some(target));
+        assert_eq!(volkare.army.as_ref().unwrap().remaining_count(), 1);
+        assert_eq!(state.players[0].position, Some(origin));
+        assert!(!state.completed_combat.as_ref().unwrap().victory);
+        assert!(state.map.hexes[&opt_hex.key()].enemies.is_empty());
+        assert!(state.map.hexes[&opt_hex.key()].rampaging_enemies.is_empty());
+        assert_eq!(state.players[0].reputation, 1);
     }
 }

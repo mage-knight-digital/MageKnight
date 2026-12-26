@@ -351,6 +351,39 @@ fn build_entry_enemies(
     Ok(enemies)
 }
 
+/// Compute combat-level `is_wall_fortified` and per-enemy `wall_fortified_enemy_ids`.
+///
+/// When no entry carries its own wall flag, returns an empty set so `enemy_fortification`
+/// applies `combat.is_wall_fortified` to all eligible enemies. When any entry carries
+/// `is_wall_fortified`, tracks exact instance IDs so a walled challenged rampager does not
+/// leak wall fortification onto unwalled troops or provoked rampagers (and vice versa).
+fn compute_wall_fortified_enemy_ids<'a>(
+    enemies: &[CombatEnemy],
+    entries: impl IntoIterator<Item = &'a CombatEnemyEntry>,
+    options_is_wall_fortified: bool,
+    only_required_gets_combat_wall: bool,
+) -> (bool, BTreeSet<CombatInstanceId>) {
+    let mut wall_fortified_enemy_ids = BTreeSet::new();
+    let mut any_entry_wall = false;
+    for (enemy, entry) in enemies.iter().zip(entries) {
+        if entry.is_wall_fortified {
+            any_entry_wall = true;
+            wall_fortified_enemy_ids.insert(enemy.instance_id.clone());
+        } else if options_is_wall_fortified
+            && (!only_required_gets_combat_wall || enemy.is_required_for_conquest)
+        {
+            wall_fortified_enemy_ids.insert(enemy.instance_id.clone());
+        }
+    }
+    if !any_entry_wall {
+        wall_fortified_enemy_ids.clear();
+    }
+    (
+        options_is_wall_fortified || any_entry_wall,
+        wall_fortified_enemy_ids,
+    )
+}
+
 /// Finalize combat entry: clear unspent healing (rulebook), discard any previous
 /// `completed_combat` snapshot, and install the active `CombatState`.
 fn install_combat_state(state: &mut GameState, player_idx: usize, combat: CombatState) {
@@ -395,24 +428,18 @@ pub fn execute_enter_combat_entries(
 
     let enemies = build_entry_enemies(entries, 0, None)?;
 
-    let any_entry_wall = entries.iter().any(|entry| entry.is_wall_fortified);
-    let mut wall_fortified_enemy_ids = BTreeSet::new();
-    if any_entry_wall {
-        for (enemy, entry) in enemies.iter().zip(entries.iter()) {
-            if entry.is_wall_fortified
-                || (options.is_wall_fortified
-                    && (options.assault_origin.is_none() || entry.is_required_for_conquest))
-            {
-                wall_fortified_enemy_ids.insert(enemy.instance_id.clone());
-            }
-        }
-    }
+    let (is_wall_fortified, wall_fortified_enemy_ids) = compute_wall_fortified_enemy_ids(
+        &enemies,
+        entries,
+        options.is_wall_fortified,
+        options.assault_origin.is_some(),
+    );
 
     let combat = CombatState {
         phase: CombatPhase::RangedSiege,
         enemies,
         is_at_fortified_site: is_fortified,
-        is_wall_fortified: options.is_wall_fortified || any_entry_wall,
+        is_wall_fortified,
         wall_fortified_enemy_ids,
         units_allowed: options.units_allowed,
         allowed_unit_instance_id: options.allowed_unit_instance_id,
@@ -601,6 +628,13 @@ pub fn execute_enter_volkare_combat(
         crate::volkare_army::reveal_all_volkare_tokens(army);
     }
 
+    let (is_wall_fortified, wall_fortified_enemy_ids) = compute_wall_fortified_enemy_ids(
+        &enemies,
+        troop_entries.iter().chain(options.provoked_entries.iter()),
+        options.is_wall_fortified,
+        true,
+    );
+
     let volkare_def = get_volkare_attack_def(die_color);
     enemies.push(build_combat_enemy(
         CombatInstanceId::from(VOLKARE_COMBAT_INSTANCE_ID),
@@ -615,7 +649,8 @@ pub fn execute_enter_volkare_combat(
         phase: CombatPhase::RangedSiege,
         enemies,
         is_at_fortified_site: options.is_at_fortified_site,
-        is_wall_fortified: options.is_wall_fortified,
+        is_wall_fortified,
+        wall_fortified_enemy_ids,
         units_allowed: options.units_allowed,
         night_mana_rules: options.night_mana_rules,
         assault_origin: options.assault_origin,

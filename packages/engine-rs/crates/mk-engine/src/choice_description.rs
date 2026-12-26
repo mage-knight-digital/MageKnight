@@ -441,7 +441,8 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
             Cow::Owned(format!("Choose crystal color ({remaining} remaining)"))
         }
         ActivePending::ChallengeRampagingSelection(pending) => Cow::Borrowed(match pending.origin {
-            mk_types::pending::RampagingChallengeOrigin::Assault { .. } => {
+            mk_types::pending::RampagingChallengeOrigin::Assault { .. }
+            | mk_types::pending::RampagingChallengeOrigin::VolkareAssault { .. } => {
                 "Challenge rampaging enemies adjacent to assault"
             }
             mk_types::pending::RampagingChallengeOrigin::Voluntary
