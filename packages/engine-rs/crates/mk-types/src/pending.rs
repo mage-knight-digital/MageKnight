@@ -1082,6 +1082,10 @@ pub enum ActivePending {
     SelectSecretSiteHex(PendingSecretSiteChoice),
     /// Shades of Tezla: pre-game Higher-Level Start drafting pool and budget.
     HigherLevelDraft(PendingHigherLevelDraft),
+    /// Hidden Valley: optional non-adjacent free tile explores earned by defeating rampaging Elementalists.
+    FreeExplore {
+        remaining: u32,
+    },
 }
 
 /// Active pre-game drafting state for the Shades of Tezla "Starting at a Higher Level" variant.
@@ -1197,6 +1201,8 @@ pub enum DeferredPending {
     LevelUps(ArrayVec<u8, MAX_PENDING_LEVEL_UPS>),
     LevelUpRewards(Vec<PendingLevelUpReward>),
     AttackDefeatFame(ArrayVec<AttackDefeatFameTracker, MAX_ATTACK_DEFEAT_FAME>),
+    /// Hidden Valley: deferred free non-adjacent tile explores queued until after site rewards.
+    FreeExplores(u32),
 }
 
 // =============================================================================

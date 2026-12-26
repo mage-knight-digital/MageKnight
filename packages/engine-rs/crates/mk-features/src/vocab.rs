@@ -40,12 +40,21 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v22: Lost Legion Magical Seals `RemoveMagicalSeal` action and sources (`#503`)
 /// - v23: Lost Legion Ghostly Attacks `ResolveGhostlyAttack` action, mode, and sources (`#505`)
 /// - v24: Lost Legion Envy & Pity `ResolvePityWound` action, mode, and sources (`#504`)
-/// - v25: Interactive Combat variant `SelectInteractiveCombatColor` action, mode, and source (`#488`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 25;
+/// - v25: Shades of Tezla Realm of the Dead SealGraveyard action and source (`#538`)
+/// - v26: Shades of Tezla The Hidden Valley FreeExplore mode, SkipFreeExplore action and source (`#542`)
+/// - v27: Interactive Combat variant `SelectInteractiveCombatColor` action, mode, and source (`#488`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 27;
 
 pub(crate) const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR: &str = "SELECT_INTERACTIVE_COMBAT_COLOR";
 pub(crate) const MODE_INTERACTIVE_COMBAT_SELECTION: &str = "interactive_combat_selection";
 pub(crate) const SOURCE_COMBAT_INTERACTIVE_SELECT_COLOR: &str = "combat.interactive.select_color";
+
+pub(crate) const ACTION_SKIP_FREE_EXPLORE: &str = "SKIP_FREE_EXPLORE";
+pub(crate) const MODE_PENDING_FREE_EXPLORE: &str = "pending_free_explore";
+pub(crate) const SOURCE_FREE_EXPLORE_SKIP: &str = "free_explore.skip";
+
+pub(crate) const ACTION_SEAL_GRAVEYARD: &str = "SEAL_GRAVEYARD";
+pub(crate) const SOURCE_SEAL_GRAVEYARD: &str = "normal.site.seal_graveyard";
 
 pub(crate) const ACTION_RESOLVE_GHOSTLY_ATTACK: &str = "RESOLVE_GHOSTLY_ATTACK";
 pub(crate) const MODE_PENDING_GHOSTLY_ATTACK: &str = "pending_ghostly_attack";
@@ -373,6 +382,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "LEARN_ADVANCED_ACTION", "MOVE",
     "PAY_HEROES_ASSAULT_INFLUENCE", "PAY_THUGS_DAMAGE_INFLUENCE",
     ACTION_PERFORM_INCANTATION,
+    ACTION_SEAL_GRAVEYARD,
     "DECLINE_PLUNDER",
     "PLAY_CARD", "PLAY_CARD_SIDEWAYS", "PLUNDER_VILLAGE",
     ACTION_STEAL_PVP_ARTIFACT,
@@ -403,6 +413,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     ACTION_SELECT_INTERACTIVE_COMBAT_COLOR,
     ACTION_UNDERGROUND_TRAVEL,
     "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
+    ACTION_SKIP_FREE_EXPLORE,
     "SPEND_MOVE_ON_CUMBERSOME",
     "UNDO", "USE_BANNER_FEAR", "USE_FACTION_TOKEN", "USE_SKILL",
     "ADD_ELITE_TO_OFFER", ACTION_ADD_REGULAR_UNIT_TO_OFFER, "BUY_ARTIFACT",
@@ -421,6 +432,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_decompose",
     "pending_deep_mine",
     "pending_discard_for_bonus",
+    MODE_PENDING_FREE_EXPLORE,
     "pending_glade_wound",
     MODE_PENDING_PITY_WOUND,
     "pending_hex_cost_reduction", "pending_level_up",
@@ -470,6 +482,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "crystal_roll.color",
     "decompose.card",
     "discard_for_bonus.choice",
+    SOURCE_FREE_EXPLORE_SKIP,
     SOURCE_GHOSTLY_ATTACK_FULL_TURN,
     SOURCE_GHOSTLY_ATTACK_LIMITED,
     "glade.discard", "glade.hand", "glade.skip",
@@ -506,7 +519,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "normal.site.buy_spell", "normal.site.enter",
     "normal.site.interact",
     SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
-    SOURCE_ACTIVATE_MAGICAL_GLADE, SOURCE_PERFORM_INCANTATION,
+    SOURCE_ACTIVATE_MAGICAL_GLADE, SOURCE_PERFORM_INCANTATION, SOURCE_SEAL_GRAVEYARD,
     "normal.skills.activate", SOURCE_NORMAL_FLIP_SKILL_BACK, "normal.skills.return",
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE,
     "normal.tactic.activate",
@@ -595,15 +608,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v25() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 25);
+    fn golden_vocab_fingerprints_match_v27() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 27);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 105, 0x7998_529a_1543_b944),
-            (MODE_VOCAB_NAME, 37, 0x3fb7_ef32_c968_fbcc),
-            (SOURCE_VOCAB_NAME, 177, 0x33af_0b76_d70d_0dd9),
+            (ACTION_TYPE_VOCAB_NAME, 107, 0x2bf2_099f_75d4_adef),
+            (MODE_VOCAB_NAME, 38, 0xc59b_1635_9a4d_0cf4),
+            (SOURCE_VOCAB_NAME, 179, 0x6dc0_aac6_ffc9_310d),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -722,7 +735,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 25);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 27);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

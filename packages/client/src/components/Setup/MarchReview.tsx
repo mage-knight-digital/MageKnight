@@ -6,6 +6,7 @@
  */
 
 import type {
+  CustomMapConfig,
   DayNightSequenceConfig,
   EnvyAndPityVariant,
   ExpansionId,
@@ -30,11 +31,13 @@ import {
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_INTERACTIVE_COMBAT_LABEL,
   VARIANT_PURSUIT_LABEL,
+  formatCustomMapSummary,
   formatDayNightSequenceSummary,
   formatEnvyAndPityLabel,
   formatMagicalSealsLabel,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
+  hasCustomMapOverride,
 } from "@mage-knight/shared";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
@@ -66,6 +69,7 @@ interface MarchReviewProps {
   readonly ghostlyAttacks?: boolean;
   readonly envyAndPity?: EnvyAndPityVariant;
   readonly cityLevel?: number;
+  readonly customMap?: CustomMapConfig;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -92,6 +96,7 @@ export function MarchReview({
   ghostlyAttacks = false,
   envyAndPity,
   cityLevel,
+  customMap,
   isLaunchable,
   onBack,
   onLaunch,
@@ -214,6 +219,12 @@ export function MarchReview({
             <div>
               <dt>Cities</dt>
               <dd>Level {cityLevel}</dd>
+            </div>
+          )}
+          {hasCustomMapOverride(customMap) && (
+            <div>
+              <dt>Map</dt>
+              <dd>{formatCustomMapSummary(customMap)}</dd>
             </div>
           )}
         </dl>

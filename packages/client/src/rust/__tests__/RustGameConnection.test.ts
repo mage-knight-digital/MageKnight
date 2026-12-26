@@ -29,6 +29,8 @@ import {
   MANA_SOURCE_CRYSTAL,
   MANA_SOURCE_DIE,
   MANA_SOURCE_TOKEN,
+  MAP_SHAPE_OPEN3,
+  MAP_SHAPE_OPEN4,
   type ManaSourceType as SharedManaSourceType,
   PLAY_SIDEWAYS_AS_ATTACK,
   PLAY_SIDEWAYS_AS_BLOCK,
@@ -89,12 +91,14 @@ import { findAction, hasAction } from "../legalActionUtils";
 import {
   ERR_DEBUG_UNAVAILABLE,
   ERR_GAME_NOT_FOUND,
+  ERR_INVALID_MAP_CONFIG,
   ERR_INVALID_PAYLOAD,
   ERR_PROTOCOL_MISMATCH,
   LOBBY_STATUS_LOBBY,
   PROTOCOL_MISMATCH_MESSAGE,
   PROTOCOL_VERSION_QUERY_PARAM,
   WS_CLOSE_POLICY_VIOLATION,
+  formatOnlineError,
 } from "../onlineRoomApi";
 import {
   createCityHexState,
@@ -3341,6 +3345,106 @@ test("sendNewGame forwards variants only on hotseat and decodeServerMessage vali
   }
 });
 
+test("sendNewGame forwards customMap for solo/hotseat, omits on drills, and decodes lobby customMap", () => {
+  expect(formatOnlineError(ERR_INVALID_MAP_CONFIG, "Bad map counts.")).toBe("Bad map counts.");
+  expect(formatOnlineError(ERR_INVALID_MAP_CONFIG)).toContain("invalid");
+
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_SOLO,
+      playerIds: ["player_0"],
+      heroIds: [HERO_ARYTHEA],
+      seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      customMap: {
+        mapShape: MAP_SHAPE_OPEN3,
+        countrysideTileCount: 6,
+        coreTileCount: 2,
+        cityTileCount: 1,
+      },
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).customMap).toEqual({
+      mapShape: MAP_SHAPE_OPEN3,
+      countrysideTileCount: 6,
+      coreTileCount: 2,
+      cityTileCount: 1,
+    });
+
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      playerIds: ["player_0", "player_1"],
+      heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+      seats: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+      ],
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      customMap: { mapShape: MAP_SHAPE_OPEN4, cityTileCount: 3 },
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).customMap).toEqual({
+      mapShape: MAP_SHAPE_OPEN4,
+      cityTileCount: 3,
+    });
+
+    conn.connection.sendNewGame({
+      launchMode: GAME_LAUNCH_MODE_SOLO,
+      playerIds: ["player_0"],
+      heroIds: [HERO_ARYTHEA],
+      seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+      scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      serverScenario: "exploration_tiny",
+      customMap: { mapShape: MAP_SHAPE_OPEN3 },
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).customMap).toBeUndefined();
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const baseLobby = {
+      gameId: "CMAP01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const validBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, customMap: { mapShape: MAP_SHAPE_OPEN3, countrysideTileCount: 5 } },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls.length).toBe(validBefore + 1);
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].customMap).toEqual({
+      mapShape: MAP_SHAPE_OPEN3,
+      countrysideTileCount: 5,
+    });
+
+    const errBefore = online.options.onError.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, customMap: { mapShape: "diamond" } },
+      })
+    );
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, customMap: { countrysideTileCount: -1 } },
+      })
+    );
+    expect(online.options.onError.mock.calls.length).toBe(errBefore + 2);
+  } finally {
+    online.connection.disconnect();
+  }
+});
+
 test("sendNewGame forwards rampageVariant, typechecks against wire types, and decodeServerMessage validates lobby & state", () => {
   const conn = openConnection(SESSION_MODE_LOCAL);
   try {
@@ -3415,7 +3519,7 @@ test("sendNewGame forwards rampageVariant, typechecks against wire types, and de
       gameId: "RAMP01",
       scenarioId: SCENARIO_FULL_CONQUEST_2P,
       playerCount: 2,
-      status: "lobby",
+      status: LOBBY_STATUS_LOBBY,
       slots: [
         { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
         { playerId: null, heroId: null, ready: false },

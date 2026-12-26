@@ -197,6 +197,8 @@ pub enum LegalAction {
     },
     PlunderSite,
     DeclinePlunder,
+    /// Decline an optional post-combat Free Explore (Hidden Valley).
+    SkipFreeExplore,
     ResolveGladeWound {
         choice: GladeWoundChoice,
     },
@@ -349,6 +351,10 @@ pub enum LegalAction {
     /// Pay mana tribute at an Ancient Ruins altar for fame.
     AltarTribute {
         mana_sources: Vec<ManaSourceInfo>,
+    },
+    /// Seal a liberated Graveyard by paying 1 mana (free non-action; +1 Rep + Shield).
+    SealGraveyard {
+        mana_source: ManaSourceInfo,
     },
     /// Assign a banner artifact card to a unit (free action).
     AssignBanner {

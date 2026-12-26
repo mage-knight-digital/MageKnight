@@ -131,6 +131,7 @@ async fn create_game_handler(
             interactive_combat_enabled: req.interactive_combat_enabled.unwrap_or(false),
             volkare_camp_tile: req.volkare_camp_tile,
             randomize_teams: req.randomize_teams.unwrap_or(false),
+            custom_map: req.custom_map,
         })
         .map_err(lobby_http_error)?;
     Ok((StatusCode::CREATED, Json(resp)))
@@ -941,6 +942,7 @@ async fn handle_ws_text_frame(
             volkare_combat_level,
             volkare_race_level,
             variants,
+            custom_map,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -994,6 +996,7 @@ async fn handle_ws_text_frame(
                     volkare_combat_level,
                     volkare_race_level,
                     variants,
+                    custom_map,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1062,6 +1065,7 @@ async fn handle_ws_text_frame(
                     volkare_combat_level: None,
                     volkare_race_level: None,
                     variants: None,
+                    custom_map: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1133,6 +1137,7 @@ async fn handle_ws_text_frame(
             volkare_race_level,
             variants,
             randomize_teams,
+            custom_map,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
                 reg.create_room_with_options(CreateRoomOptions {
@@ -1156,6 +1161,7 @@ async fn handle_ws_text_frame(
                     interactive_combat_enabled: interactive_combat_enabled.unwrap_or(false),
                     volkare_camp_tile,
                     randomize_teams: randomize_teams.unwrap_or(false),
+                    custom_map,
                 })
             })
             .await;
@@ -2088,6 +2094,7 @@ mod tests {
                 volkare_race_level,
                 variants,
                 randomize_teams,
+                custom_map,
             } => {
                 assert_eq!(player_count, 3);
                 assert_eq!(scenario_id.as_deref(), Some(SCENARIO_BLITZ_CONQUEST_3P));
@@ -2109,6 +2116,7 @@ mod tests {
                 assert!(volkare_race_level.is_none());
                 assert!(variants.is_none());
                 assert!(randomize_teams.is_none());
+                assert!(custom_map.is_none());
             }
             _ => panic!("expected create_room"),
         }
@@ -2175,6 +2183,7 @@ mod tests {
             volkare_race_level: None,
             variants: None,
             enabled_expansions: Vec::new(),
+            custom_map: None,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -9407,6 +9416,199 @@ mod tests {
             }),
             Err(LobbyError::InvalidPlayerCount(1))
         ));
+    }
+
+    #[tokio::test]
+    async fn custom_map_propagates_and_rejects_invalid_and_drill_requests() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use mk_data::scenarios::SCENARIO_SOLO_CONQUEST;
+        use mk_types::enums::MapShape;
+        use mk_types::state::CustomMapConfig;
+        use tower::ServiceExt;
+
+        // 1. Solo drill rejects customMap.
+        let drill_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            launch_mode: Some(LaunchMode::Solo),
+            custom_map: Some(CustomMapConfig {
+                map_shape: Some(MapShape::Open3),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(drill_err.code(), protocol::ERR_INVALID_MAP_CONFIG);
+
+        // 2. Out-of-range counts and tight Wedge capacity are rejected.
+        for bad in [
+            CustomMapConfig {
+                countryside_tile_count: Some(12),
+                ..Default::default()
+            },
+            CustomMapConfig {
+                core_tile_count: Some(5),
+                ..Default::default()
+            },
+            CustomMapConfig {
+                city_tile_count: Some(5),
+                ..Default::default()
+            },
+            CustomMapConfig {
+                map_shape: Some(MapShape::Wedge),
+                countryside_tile_count: Some(5),
+                core_tile_count: Some(2),
+                city_tile_count: Some(2),
+            },
+            CustomMapConfig {
+                city_tile_count: Some(0),
+                ..Default::default()
+            },
+        ] {
+            let err = create_session_from_new_game(NewGameParams {
+                hero: Some(Hero::Arythea),
+                seed: Some(42),
+                launch_mode: Some(LaunchMode::Solo),
+                scenario_id: Some(SCENARIO_SOLO_CONQUEST.to_string()),
+                custom_map: Some(bad),
+                ..Default::default()
+            })
+            .unwrap_err();
+            assert_eq!(err.code(), protocol::ERR_INVALID_MAP_CONFIG, "expected rejection for {bad:?}");
+        }
+
+        // 3. Valid solo scenario (tight Wedge C=4, Core+City=4) applies cleanly.
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(SCENARIO_SOLO_CONQUEST.to_string()),
+            custom_map: Some(CustomMapConfig {
+                map_shape: Some(MapShape::Wedge),
+                countryside_tile_count: Some(4),
+                core_tile_count: Some(2),
+                city_tile_count: Some(2),
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(solo.state.scenario_config.map_shape, MapShape::Wedge);
+        assert_eq!(solo.state.scenario_config.countryside_tile_count, 4);
+        assert_eq!(solo.state.scenario_config.core_tile_count, 2);
+        assert_eq!(solo.state.scenario_config.city_tile_count, 2);
+        assert_eq!(solo.state.map.tile_deck.countryside.len() + solo.state.map.tiles.len() - 1, 4);
+        assert_eq!(solo.state.map.tile_deck.core.len(), 4);
+
+        // 4. Valid hotseat applies cleanly.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: "player_0".to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: "player_1".to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            custom_map: Some(CustomMapConfig {
+                map_shape: Some(MapShape::Open4),
+                countryside_tile_count: Some(6),
+                core_tile_count: Some(2),
+                city_tile_count: Some(1),
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(hotseat.state.scenario_config.map_shape, MapShape::Open4);
+        assert_eq!(hotseat.state.scenario_config.countryside_tile_count, 6);
+        assert_eq!(hotseat.state.scenario_config.core_tile_count, 2);
+        assert_eq!(hotseat.state.scenario_config.city_tile_count, 1);
+
+        // 5. HTTP POST /games rejects invalid customMap with ERR_INVALID_MAP_CONFIG and echoes valid override.
+        let app = build_router(
+            Arc::new(Mutex::new(RoomRegistry::default())),
+            Arc::new(Mutex::new(LocalSessionRegistry::default())),
+            None,
+            false,
+        );
+        let bad_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                            "customMap": { "countrysideTileCount": 12 }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+        let bad_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(bad_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(bad_body["error"], protocol::ERR_INVALID_MAP_CONFIG);
+
+        let ok_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                            "customMap": {
+                                "mapShape": "open3",
+                                "countrysideTileCount": 6,
+                                "coreTileCount": 2,
+                                "cityTileCount": 1
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::CREATED);
+        let ok_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ok_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            ok_body["lobby"]["customMap"],
+            serde_json::json!({
+                "mapShape": "open3",
+                "countrysideTileCount": 6,
+                "coreTileCount": 2,
+                "cityTileCount": 1
+            })
+        );
     }
 
     #[tokio::test]

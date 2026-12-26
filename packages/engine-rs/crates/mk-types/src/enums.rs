@@ -985,6 +985,7 @@ pub enum DummyTacticOrder {
 
 /// Map shape for scenario layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MapShape {
     Wedge,
@@ -1045,6 +1046,7 @@ pub enum ScenarioEndTrigger {
     /// Volkare's Return (#506) / Blitz (#507): ends when Volkare's army is destroyed.
     VolkareDefeated,
     FactionLeadersDefeated,
+    GraveyardsSealedAndLeaderDefeated,
 }
 
 /// Scenario-specific faction tile placement and reveal rules (Shades of Tezla).
@@ -1054,6 +1056,8 @@ pub enum FactionTileRules {
     #[default]
     None,
     LifeAndDeath,
+    RealmOfTheDead,
+    HiddenValley,
 }
 
 impl FactionTileRules {

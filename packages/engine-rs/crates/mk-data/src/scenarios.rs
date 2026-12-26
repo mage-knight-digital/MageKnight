@@ -104,6 +104,20 @@ define_scenarios!(
     SCENARIO_LIFE_AND_DEATH_COOP_3P => ("life_and_death_coop_3p", life_and_death_coop_3p),
     SCENARIO_LIFE_AND_DEATH_COOP_4P => ("life_and_death_coop_4p", life_and_death_coop_4p),
     SCENARIO_LIFE_AND_DEATH_SOLO => ("life_and_death_solo", life_and_death_solo),
+    SCENARIO_REALM_OF_THE_DEAD_COMP_2P => ("realm_of_the_dead_comp_2p", realm_of_the_dead_comp_2p),
+    SCENARIO_REALM_OF_THE_DEAD_COMP_3P => ("realm_of_the_dead_comp_3p", realm_of_the_dead_comp_3p),
+    SCENARIO_REALM_OF_THE_DEAD_COMP_4P => ("realm_of_the_dead_comp_4p", realm_of_the_dead_comp_4p),
+    SCENARIO_REALM_OF_THE_DEAD_COOP_2P => ("realm_of_the_dead_coop_2p", realm_of_the_dead_coop_2p),
+    SCENARIO_REALM_OF_THE_DEAD_COOP_3P => ("realm_of_the_dead_coop_3p", realm_of_the_dead_coop_3p),
+    SCENARIO_REALM_OF_THE_DEAD_COOP_4P => ("realm_of_the_dead_coop_4p", realm_of_the_dead_coop_4p),
+    SCENARIO_REALM_OF_THE_DEAD_SOLO => ("realm_of_the_dead_solo", realm_of_the_dead_solo),
+    SCENARIO_HIDDEN_VALLEY_COMP_2P => ("hidden_valley_comp_2p", hidden_valley_comp_2p),
+    SCENARIO_HIDDEN_VALLEY_COMP_3P => ("hidden_valley_comp_3p", hidden_valley_comp_3p),
+    SCENARIO_HIDDEN_VALLEY_COMP_4P => ("hidden_valley_comp_4p", hidden_valley_comp_4p),
+    SCENARIO_HIDDEN_VALLEY_COOP_2P => ("hidden_valley_coop_2p", hidden_valley_coop_2p),
+    SCENARIO_HIDDEN_VALLEY_COOP_3P => ("hidden_valley_coop_3p", hidden_valley_coop_3p),
+    SCENARIO_HIDDEN_VALLEY_COOP_4P => ("hidden_valley_coop_4p", hidden_valley_coop_4p),
+    SCENARIO_HIDDEN_VALLEY_SOLO => ("hidden_valley_solo", hidden_valley_solo),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -262,6 +276,10 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -363,6 +381,10 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -456,6 +478,10 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -549,6 +575,10 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -673,6 +703,10 @@ fn build_one_to_return(
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::PortalReturn,
@@ -816,6 +850,10 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -909,6 +947,10 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1002,6 +1044,10 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1172,6 +1218,10 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1265,6 +1315,10 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1359,6 +1413,10 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1498,6 +1556,10 @@ fn lost_relic_coop(
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::VoteOne,
         allows_concede: false,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1592,6 +1654,10 @@ pub fn lost_relic_solo() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         end_trigger: ScenarioEndTrigger::CityConquered,
         scoring_config: Some(lost_relic_solo_scoring()),
@@ -1618,6 +1684,7 @@ fn solo_conquest_scoring() -> ScenarioScoringConfig {
                     every_player_participated_bonus: None,
                     every_player_completed_all_bonus: None,
                 }],
+                all_objectives_completed_bonus: None,
             }),
             ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
                 points_per_early_round: 30,
@@ -1718,6 +1785,10 @@ pub fn solo_conquest() -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1831,6 +1902,10 @@ fn mine_liberation_base(
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::TilesRevealedAndMinesLiberated,
@@ -1880,6 +1955,7 @@ fn full_cooperation_scoring() -> ScenarioScoringConfig {
                     every_player_participated_bonus: Some(10),
                     every_player_completed_all_bonus: None,
                 }],
+                all_objectives_completed_bonus: None,
             }),
             ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
                 points_per_early_round: 30,
@@ -1978,6 +2054,10 @@ fn full_cooperation_base(
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::VoteOne,
         dummy_tactic_order: DummyTacticOrder::BeforeHumans,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -2145,6 +2225,10 @@ fn conquer_and_hold_base(
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::RoundLimit,
@@ -2296,6 +2380,10 @@ fn druid_nights_base(
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::DruidNights,
@@ -2464,6 +2552,10 @@ fn dungeon_lords_base(
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::AllDungeonsConqueredAndMapRevealed,
@@ -2708,6 +2800,10 @@ fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::VolkareDefeated,
@@ -2728,6 +2824,7 @@ fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
                         every_player_participated_bonus: None,
                         every_player_completed_all_bonus: None,
                     }],
+                    all_objectives_completed_bonus: None,
                 }),
                 ScoringModuleConfig::Volkare(params.scoring),
             ],
@@ -3008,6 +3105,10 @@ fn volkares_quest_base(player_count: usize) -> ScenarioConfig {
         countryside_glade_tile_count: None,
         required_city_tiles: Vec::new(),
         faction_tile_rules: FactionTileRules::None,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -3029,6 +3130,7 @@ fn volkares_quest_base(player_count: usize) -> ScenarioConfig {
                         every_player_participated_bonus: None,
                         every_player_completed_all_bonus: None,
                     }],
+                    all_objectives_completed_bonus: None,
                 }),
                 ScoringModuleConfig::Volkare(params.scoring),
             ],
@@ -3106,6 +3208,7 @@ fn life_and_death_coop_scoring() -> ScenarioScoringConfig {
                     every_player_participated_bonus: Some(10),
                     every_player_completed_all_bonus: Some(10),
                 }],
+                all_objectives_completed_bonus: None,
             }),
             ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
                 points_per_early_round: 30,
@@ -3134,6 +3237,7 @@ fn life_and_death_solo_scoring() -> ScenarioScoringConfig {
                     every_player_participated_bonus: None,
                     every_player_completed_all_bonus: None,
                 }],
+                all_objectives_completed_bonus: None,
             }),
             ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
                 points_per_early_round: 30,
@@ -3236,6 +3340,10 @@ fn life_and_death_base(
         countryside_glade_tile_count: Some(glade_count),
         required_city_tiles: vec![TileId::Core5GreenCity, TileId::Core8RedCity],
         faction_tile_rules: FactionTileRules::LifeAndDeath,
+        explore_cost_multiplier: 1,
+        allow_influence_for_explore: false,
+        ambush_non_setup_rampaging: false,
+        free_explore_on_elementalist_defeat: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::FactionLeadersDefeated,
@@ -3324,6 +3432,364 @@ pub fn life_and_death_solo() -> ScenarioConfig {
     cfg.tactic_removal_mode = TacticRemovalMode::AllUsed;
     cfg.remove_competitive_spells = true;
     cfg.scoring_config = Some(life_and_death_solo_scoring());
+    cfg
+}
+
+// =============================================================================
+// Shades of Tezla — Realm of the Dead (Competitive, Cooperative, Solo)
+// =============================================================================
+
+fn realm_of_the_dead_comp_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Competitive,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![ScoringModuleConfig::Faction(FactionModuleConfig {
+            faction_name: FACTION_DARK_CRUSADERS_SCORING_ID.to_string(),
+            title_name: TITLE_GREATEST_ENEMY.to_string(),
+            title_bonus: 5,
+            title_tied_bonus: 2,
+        })],
+    }
+}
+
+fn realm_of_the_dead_objective_scoring(
+    base_score_mode: BaseScoreMode,
+    achievement_mode: AchievementMode,
+    every_player_participated_bonus: Option<i32>,
+) -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: achievement_mode,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::ObjectiveCompletion(ObjectiveCompletionModuleConfig {
+                objectives: vec![
+                    ObjectiveConfig {
+                        id: OBJECTIVE_GRAVEYARDS_SEALED.to_string(),
+                        description: "Graveyards sealed".to_string(),
+                        points_each: 5,
+                        all_completed_bonus: None,
+                        every_player_participated_bonus: None,
+                        every_player_completed_all_bonus: None,
+                    },
+                    ObjectiveConfig {
+                        id: OBJECTIVE_FACTION_LEADERS_DEFEATED.to_string(),
+                        description: "Necromancer defeated".to_string(),
+                        points_each: 10,
+                        all_completed_bonus: None,
+                        every_player_participated_bonus,
+                        every_player_completed_all_bonus: None,
+                    },
+                ],
+                all_objectives_completed_bonus: Some(10),
+            }),
+            ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
+                points_per_early_round: 30,
+                points_per_dummy_card: 1,
+                bonus_if_round_not_announced: 5,
+            }),
+        ],
+    }
+}
+
+fn realm_of_the_dead_base(
+    player_count: u32,
+    countryside_tile_count: u32,
+    glade_count: u32,
+    core_tile_count: u32,
+    map_shape: MapShape,
+    leader_level: u8,
+) -> ScenarioConfig {
+    let mut cfg = life_and_death_base(
+        player_count,
+        countryside_tile_count,
+        glade_count,
+        core_tile_count,
+        map_shape,
+        leader_level,
+    );
+    cfg.initial_faction_leader_levels.clear();
+    cfg.initial_faction_leader_levels
+        .insert(Faction::DarkCrusaders, leader_level);
+    cfg.city_tile_count = 2;
+    cfg.required_city_tiles = vec![TileId::Core6BlueCity, TileId::Core5GreenCity];
+    cfg.faction_tile_rules = FactionTileRules::RealmOfTheDead;
+    cfg.day_rounds = 2;
+    cfg.night_rounds = 2;
+    cfg.total_rounds = 4;
+    cfg.starting_fame = 1;
+    cfg.fame_per_level_crossed = 1;
+    cfg.starting_reputation = 2;
+    cfg.extra_source_dice = 1;
+    cfg.extra_unit_offer_slots = 1;
+    cfg.pursuit_variant = true;
+    cfg.end_trigger = ScenarioEndTrigger::GraveyardsSealedAndLeaderDefeated;
+    cfg
+}
+
+fn realm_of_the_dead_comp(
+    player_count: u32,
+    countryside: u32,
+    glades: u32,
+    core: u32,
+    map_shape: MapShape,
+    tactic_removal_mode: TacticRemovalMode,
+) -> ScenarioConfig {
+    let mut cfg = realm_of_the_dead_base(
+        player_count,
+        countryside,
+        glades,
+        core,
+        map_shape,
+        (player_count + 3) as u8,
+    );
+    cfg.pvp_enabled = true;
+    cfg.allows_concede = player_count == 2;
+    cfg.tactic_removal_mode = tactic_removal_mode;
+    cfg.scoring_config = Some(realm_of_the_dead_comp_scoring());
+    cfg
+}
+
+/// Realm of the Dead — 2-player competitive scenario.
+pub fn realm_of_the_dead_comp_2p() -> ScenarioConfig {
+    realm_of_the_dead_comp(2, 5, 2, 2, MapShape::Wedge, TacticRemovalMode::RemoveTwo)
+}
+
+/// Realm of the Dead — 3-player competitive scenario.
+pub fn realm_of_the_dead_comp_3p() -> ScenarioConfig {
+    realm_of_the_dead_comp(3, 7, 3, 3, MapShape::Wedge, TacticRemovalMode::RemoveOne)
+}
+
+/// Realm of the Dead — 4-player competitive scenario.
+pub fn realm_of_the_dead_comp_4p() -> ScenarioConfig {
+    realm_of_the_dead_comp(4, 9, 4, 4, MapShape::Open4, TacticRemovalMode::None)
+}
+
+fn realm_of_the_dead_coop(
+    player_count: u32,
+    countryside: u32,
+    glades: u32,
+    core: u32,
+) -> ScenarioConfig {
+    let mut cfg = realm_of_the_dead_base(
+        player_count,
+        countryside,
+        glades,
+        core,
+        MapShape::Open5,
+        (2 * player_count + 4) as u8,
+    );
+    cfg.dummy_tactic_order = DummyTacticOrder::BeforeHumans;
+    cfg.tactic_removal_mode = TacticRemovalMode::VoteOne;
+    cfg.remove_competitive_spells = true;
+    cfg.scoring_config = Some(realm_of_the_dead_objective_scoring(
+        BaseScoreMode::LowestFame,
+        AchievementMode::CoopBestOnly,
+        Some(20),
+    ));
+    cfg
+}
+
+/// Realm of the Dead — 2-player cooperative scenario.
+pub fn realm_of_the_dead_coop_2p() -> ScenarioConfig {
+    realm_of_the_dead_coop(2, 6, 3, 2)
+}
+
+/// Realm of the Dead — 3-player cooperative scenario.
+pub fn realm_of_the_dead_coop_3p() -> ScenarioConfig {
+    realm_of_the_dead_coop(3, 8, 4, 3)
+}
+
+/// Realm of the Dead — 4-player cooperative scenario.
+pub fn realm_of_the_dead_coop_4p() -> ScenarioConfig {
+    realm_of_the_dead_coop(4, 10, 5, 4)
+}
+
+/// Realm of the Dead — solo scenario.
+pub fn realm_of_the_dead_solo() -> ScenarioConfig {
+    let mut cfg = realm_of_the_dead_base(1, 5, 2, 1, MapShape::Wedge, 4);
+    cfg.dummy_tactic_order = DummyTacticOrder::AfterHumans;
+    cfg.tactic_removal_mode = TacticRemovalMode::AllUsed;
+    cfg.remove_competitive_spells = true;
+    cfg.scoring_config = Some(realm_of_the_dead_objective_scoring(
+        BaseScoreMode::IndividualFame,
+        AchievementMode::Solo,
+        None,
+    ));
+    cfg
+}
+
+// =============================================================================
+// Shades of Tezla — The Hidden Valley (Competitive, Cooperative, Solo)
+// =============================================================================
+
+fn hidden_valley_comp_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Competitive,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![ScoringModuleConfig::Faction(FactionModuleConfig {
+            faction_name: FACTION_ELEMENTALIST_SCORING_ID.to_string(),
+            title_name: TITLE_GREATEST_ENEMY.to_string(),
+            title_bonus: 5,
+            title_tied_bonus: 2,
+        })],
+    }
+}
+
+fn hidden_valley_objective_scoring(
+    base_score_mode: BaseScoreMode,
+    achievement_mode: AchievementMode,
+    every_player_participated_bonus: Option<i32>,
+) -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: achievement_mode,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::ObjectiveCompletion(ObjectiveCompletionModuleConfig {
+                objectives: vec![ObjectiveConfig {
+                    id: OBJECTIVE_FACTION_LEADERS_DEFEATED.to_string(),
+                    description: "High Priestess defeated".to_string(),
+                    points_each: 20,
+                    all_completed_bonus: None,
+                    every_player_participated_bonus,
+                    every_player_completed_all_bonus: None,
+                }],
+                all_objectives_completed_bonus: None,
+            }),
+            ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
+                points_per_early_round: 30,
+                points_per_dummy_card: 1,
+                bonus_if_round_not_announced: 5,
+            }),
+        ],
+    }
+}
+
+fn hidden_valley_base(
+    player_count: u32,
+    countryside: u32,
+    core: u32,
+    map_shape: MapShape,
+    leader_level: u8,
+) -> ScenarioConfig {
+    let mut cfg = life_and_death_base(player_count, countryside, 0, core, map_shape, leader_level);
+    cfg.city_tile_count = 2;
+    cfg.countryside_glade_tile_count = None;
+    cfg.required_city_tiles = vec![TileId::Core7WhiteCity, TileId::Core5GreenCity];
+    cfg.faction_tile_rules = FactionTileRules::HiddenValley;
+    cfg.initial_faction_leader_levels = BTreeMap::from([(Faction::Elementalist, leader_level)]);
+    cfg.day_rounds = 2;
+    cfg.night_rounds = 2;
+    cfg.total_rounds = 4;
+    cfg.starting_fame = 1;
+    cfg.fame_per_level_crossed = 1;
+    cfg.starting_reputation = 2;
+    cfg.extra_source_dice = 1;
+    cfg.extra_unit_offer_slots = 1;
+    cfg.explore_cost_multiplier = 3;
+    cfg.allow_influence_for_explore = true;
+    cfg.ambush_non_setup_rampaging = true;
+    cfg.free_explore_on_elementalist_defeat = true;
+    cfg.end_trigger = ScenarioEndTrigger::FactionLeadersDefeated;
+    cfg
+}
+
+fn hidden_valley_comp(
+    player_count: u32,
+    countryside: u32,
+    core: u32,
+    map_shape: MapShape,
+    tactic_removal_mode: TacticRemovalMode,
+) -> ScenarioConfig {
+    let mut cfg = hidden_valley_base(
+        player_count,
+        countryside,
+        core,
+        map_shape,
+        (player_count + 3) as u8,
+    );
+    cfg.pvp_enabled = true;
+    cfg.allows_concede = player_count == 2;
+    cfg.tactic_removal_mode = tactic_removal_mode;
+    cfg.scoring_config = Some(hidden_valley_comp_scoring());
+    cfg
+}
+
+/// The Hidden Valley — 2-player competitive scenario.
+pub fn hidden_valley_comp_2p() -> ScenarioConfig {
+    hidden_valley_comp(2, 5, 2, MapShape::Wedge, TacticRemovalMode::RemoveTwo)
+}
+
+/// The Hidden Valley — 3-player competitive scenario.
+pub fn hidden_valley_comp_3p() -> ScenarioConfig {
+    hidden_valley_comp(3, 7, 3, MapShape::Wedge, TacticRemovalMode::RemoveOne)
+}
+
+/// The Hidden Valley — 4-player competitive scenario.
+pub fn hidden_valley_comp_4p() -> ScenarioConfig {
+    hidden_valley_comp(4, 9, 4, MapShape::Open4, TacticRemovalMode::None)
+}
+
+fn hidden_valley_coop(player_count: u32, countryside: u32, core: u32) -> ScenarioConfig {
+    let mut cfg = hidden_valley_base(
+        player_count,
+        countryside,
+        core,
+        MapShape::Open5,
+        (2 * player_count + 4) as u8,
+    );
+    cfg.dummy_tactic_order = DummyTacticOrder::BeforeHumans;
+    cfg.tactic_removal_mode = TacticRemovalMode::VoteOne;
+    cfg.remove_competitive_spells = true;
+    cfg.scoring_config = Some(hidden_valley_objective_scoring(
+        BaseScoreMode::LowestFame,
+        AchievementMode::CoopBestOnly,
+        Some(20),
+    ));
+    cfg
+}
+
+/// The Hidden Valley — 2-player cooperative scenario.
+pub fn hidden_valley_coop_2p() -> ScenarioConfig {
+    hidden_valley_coop(2, 6, 2)
+}
+
+/// The Hidden Valley — 3-player cooperative scenario.
+pub fn hidden_valley_coop_3p() -> ScenarioConfig {
+    hidden_valley_coop(3, 8, 3)
+}
+
+/// The Hidden Valley — 4-player cooperative scenario.
+pub fn hidden_valley_coop_4p() -> ScenarioConfig {
+    hidden_valley_coop(4, 10, 4)
+}
+
+/// The Hidden Valley — solo scenario.
+pub fn hidden_valley_solo() -> ScenarioConfig {
+    let mut cfg = hidden_valley_base(1, 5, 1, MapShape::Wedge, 4);
+    cfg.dummy_tactic_order = DummyTacticOrder::AfterHumans;
+    cfg.tactic_removal_mode = TacticRemovalMode::AllUsed;
+    cfg.remove_competitive_spells = true;
+    cfg.scoring_config = Some(hidden_valley_objective_scoring(
+        BaseScoreMode::IndividualFame,
+        AchievementMode::Solo,
+        None,
+    ));
     cfg
 }
 
@@ -3498,11 +3964,27 @@ mod tests {
                 !config.random_tile_orientation,
                 "{id}: random_tile_orientation should default false"
             );
-            assert!(!config.pursuit_variant, "{id}: pursuit_variant should default false");
+            let expected_pursuit = config.faction_tile_rules == FactionTileRules::RealmOfTheDead;
+            assert_eq!(
+                config.pursuit_variant, expected_pursuit,
+                "{id}: pursuit_variant mismatch (expected {expected_pursuit})"
+            );
             assert_eq!(
                 config.rampage_variant,
                 RampageVariant::None,
                 "{id}: rampage_variant should default to None"
+            );
+            let is_hv = config.faction_tile_rules == FactionTileRules::HiddenValley;
+            assert_eq!(
+                config.explore_cost_multiplier,
+                if is_hv { 3 } else { 1 },
+                "{id}: explore_cost_multiplier mismatch"
+            );
+            assert_eq!(config.allow_influence_for_explore, is_hv, "{id}: allow_influence_for_explore");
+            assert_eq!(config.ambush_non_setup_rampaging, is_hv, "{id}: ambush_non_setup_rampaging");
+            assert_eq!(
+                config.free_explore_on_elementalist_defeat, is_hv,
+                "{id}: free_explore_on_elementalist_defeat"
             );
             assert!(
                 !config.control_over_offers,
@@ -3604,6 +4086,20 @@ mod tests {
             (SCENARIO_LIFE_AND_DEATH_COOP_3P, "life_and_death_coop_3p", life_and_death_coop_3p),
             (SCENARIO_LIFE_AND_DEATH_COOP_4P, "life_and_death_coop_4p", life_and_death_coop_4p),
             (SCENARIO_LIFE_AND_DEATH_SOLO, "life_and_death_solo", life_and_death_solo),
+            (SCENARIO_REALM_OF_THE_DEAD_COMP_2P, "realm_of_the_dead_comp_2p", realm_of_the_dead_comp_2p),
+            (SCENARIO_REALM_OF_THE_DEAD_COMP_3P, "realm_of_the_dead_comp_3p", realm_of_the_dead_comp_3p),
+            (SCENARIO_REALM_OF_THE_DEAD_COMP_4P, "realm_of_the_dead_comp_4p", realm_of_the_dead_comp_4p),
+            (SCENARIO_REALM_OF_THE_DEAD_COOP_2P, "realm_of_the_dead_coop_2p", realm_of_the_dead_coop_2p),
+            (SCENARIO_REALM_OF_THE_DEAD_COOP_3P, "realm_of_the_dead_coop_3p", realm_of_the_dead_coop_3p),
+            (SCENARIO_REALM_OF_THE_DEAD_COOP_4P, "realm_of_the_dead_coop_4p", realm_of_the_dead_coop_4p),
+            (SCENARIO_REALM_OF_THE_DEAD_SOLO, "realm_of_the_dead_solo", realm_of_the_dead_solo),
+            (SCENARIO_HIDDEN_VALLEY_COMP_2P, "hidden_valley_comp_2p", hidden_valley_comp_2p),
+            (SCENARIO_HIDDEN_VALLEY_COMP_3P, "hidden_valley_comp_3p", hidden_valley_comp_3p),
+            (SCENARIO_HIDDEN_VALLEY_COMP_4P, "hidden_valley_comp_4p", hidden_valley_comp_4p),
+            (SCENARIO_HIDDEN_VALLEY_COOP_2P, "hidden_valley_coop_2p", hidden_valley_coop_2p),
+            (SCENARIO_HIDDEN_VALLEY_COOP_3P, "hidden_valley_coop_3p", hidden_valley_coop_3p),
+            (SCENARIO_HIDDEN_VALLEY_COOP_4P, "hidden_valley_coop_4p", hidden_valley_coop_4p),
+            (SCENARIO_HIDDEN_VALLEY_SOLO, "hidden_valley_solo", hidden_valley_solo),
         ];
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
@@ -3832,6 +4328,12 @@ mod tests {
                     | SCENARIO_LIFE_AND_DEATH_COOP_2P
                     | SCENARIO_LIFE_AND_DEATH_COOP_3P
                     | SCENARIO_LIFE_AND_DEATH_COOP_4P
+                    | SCENARIO_REALM_OF_THE_DEAD_COOP_2P
+                    | SCENARIO_REALM_OF_THE_DEAD_COOP_3P
+                    | SCENARIO_REALM_OF_THE_DEAD_COOP_4P
+                    | SCENARIO_HIDDEN_VALLEY_COOP_2P
+                    | SCENARIO_HIDDEN_VALLEY_COOP_3P
+                    | SCENARIO_HIDDEN_VALLEY_COOP_4P
             );
             assert_eq!(
                 is_cooperative_scenario(&cfg),
@@ -4173,6 +4675,8 @@ mod tests {
                     | SCENARIO_BLITZ_CONQUEST_2P
                     | SCENARIO_LOST_RELIC_COMPETITIVE_2P
                     | SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P
+                    | SCENARIO_REALM_OF_THE_DEAD_COMP_2P
+                    | SCENARIO_HIDDEN_VALLEY_COMP_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
                     | SCENARIO_DRUID_NIGHTS_2P

@@ -255,6 +255,10 @@ function describeAction(actionType: string): string | null {
       return "selected artifact";
     case "AltarTribute":
       return "paid altar tribute";
+    case "SealGraveyard":
+      return "sealed a graveyard";
+    case "SkipFreeExplore":
+      return "skipped a free explore";
     case "PayThugsDamageInfluence":
       return "paid Thugs damage influence";
     case "AssignBanner":

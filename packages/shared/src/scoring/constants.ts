@@ -177,6 +177,7 @@ export const ALL_SCORING_MODULE_TYPES = [
 
 export const OBJECTIVE_CITIES_CONQUERED = "cities_conquered" as const;
 export const OBJECTIVE_FACTION_LEADERS_DEFEATED = "faction_leaders_defeated" as const;
+export const OBJECTIVE_GRAVEYARDS_SEALED = "graveyards_sealed" as const;
 
 // =============================================================================
 // FACTION SCORING ID CONSTANTS

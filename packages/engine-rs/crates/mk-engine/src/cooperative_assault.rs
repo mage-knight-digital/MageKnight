@@ -6678,6 +6678,7 @@ mod tests {
             coord: pursuer_from,
             is_flipped: false,
             rampaging_type: None,
+            from_setup_tile: false,
         });
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
@@ -6880,6 +6881,7 @@ mod tests {
             coord: pursuer_from,
             is_flipped: true,
             rampaging_type: None,
+            from_setup_tile: false,
         });
 
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();

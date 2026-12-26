@@ -116,6 +116,7 @@ pub fn option_action_identity(
         | ActivePending::PursuitMoveChoice(_)
         | ActivePending::ControlOverOffers { .. }
         | ActivePending::SelectSecretSiteHex(_)
-        | ActivePending::HigherLevelDraft(_) => None,
+        | ActivePending::HigherLevelDraft(_)
+        | ActivePending::FreeExplore { .. } => None,
     }
 }

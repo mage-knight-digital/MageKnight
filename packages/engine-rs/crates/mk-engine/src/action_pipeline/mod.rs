@@ -449,6 +449,7 @@ fn dispatch_action(
             combat_actions::apply_select_interactive_combat_color(state, player_idx, *color)
         }
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
+        LegalAction::SkipFreeExplore => turn_flow::apply_skip_free_explore(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)
         }
@@ -705,6 +706,9 @@ fn dispatch_action(
         LegalAction::AltarTribute { mana_sources } => {
             sites::apply_altar_tribute(state, player_idx, mana_sources)
         }
+        LegalAction::SealGraveyard { mana_source } => {
+            sites::apply_seal_graveyard(state, player_idx, mana_source)
+        }
         LegalAction::AssignBanner {
             hand_index,
             card_id,
@@ -814,6 +818,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::PerformIncantation
         | LegalAction::PursueStragglers { .. }
         | LegalAction::AltarTribute { .. }
+        | LegalAction::SealGraveyard { .. }
         | LegalAction::BuyArtifact
         | LegalAction::BuyCityAdvancedAction { .. }
         | LegalAction::BuyCityAdvancedActionFromDeck
@@ -831,6 +836,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::SubsetConfirm
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
+        | LegalAction::SkipFreeExplore
         | LegalAction::AssignBanner { .. }
         | LegalAction::UseBannerCourage { .. }
         | LegalAction::ReturnInteractiveSkill { .. }

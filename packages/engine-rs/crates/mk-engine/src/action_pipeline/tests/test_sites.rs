@@ -4181,6 +4181,7 @@ fn city_color_populated_on_tile_placement() {
         liberation_sites: std::collections::BTreeMap::new(),
         maze_path_shields: std::collections::BTreeMap::new(),
         defeated_rampaging_hexes: std::collections::BTreeMap::new(),
+        setup_tile_ids: std::collections::BTreeSet::new(),
     };
 
     let center = HexCoord::new(0, 0);
