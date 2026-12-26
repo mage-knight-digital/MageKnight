@@ -27,6 +27,7 @@ export const PIXI_Z_INDEX = {
   ENEMY_TOKENS: 5,
   ENEMY_CARDS: 6,
   SCREEN_EFFECTS: 50,
+  PLAY_AREA_TRAY: 75,
   PLAY_AREA: 80,
 
   // Interactive layers (100-499)

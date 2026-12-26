@@ -59,6 +59,7 @@ import * as shieldRendering from "../src/components/GameBoard/pixi/rendering/shi
 import * as tilesRendering from "../src/components/GameBoard/pixi/rendering/tiles";
 import {
   CAMERA_MAX_ZOOM,
+  HEX_SIZE,
   type CameraState,
   type WorldLayers,
 } from "../src/components/GameBoard/pixi/types";
@@ -902,11 +903,18 @@ describe("board renderer lifecycle integration", () => {
       const paddedHeight = expectedBounds.height + GRID_PADDING * 2;
       const expectedMinZoom =
         Math.max(app.screen.width / paddedWidth, app.screen.height / paddedHeight) * 0.6;
+      // Wave 3: boardCameraFraming reserves top/bottom HUD clearance and hex silhouette padding
+      // so northern enemy hexes are not clipped at 1024x768, 960x640, or 1280x600.
+      const tableUnit = Math.min(Math.max(Math.min(app.screen.width * 0.01111, app.screen.height * 0.01778), 11), 20);
+      const topSafeInset = Math.round(Math.max(48, tableUnit * 4.5));
+      const bottomSafeInset = Math.round(Math.max(128, app.screen.height * 0.22));
+      const usableWidth = Math.max(200, app.screen.width - 32);
+      const usableHeight = Math.max(200, app.screen.height - topSafeInset - bottomSafeInset);
       const expectedFitZoom =
         Math.min(
-          app.screen.width / expectedBounds.width,
-          app.screen.height / expectedBounds.height
-        ) * 0.85;
+          usableWidth / (expectedBounds.width + HEX_SIZE * Math.sqrt(3)),
+          usableHeight / (expectedBounds.height + HEX_SIZE * 2)
+        ) * 0.92;
       const expectedZoom = Math.max(
         expectedMinZoom,
         Math.min(expectedFitZoom, CAMERA_MAX_ZOOM)

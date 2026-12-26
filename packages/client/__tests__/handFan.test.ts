@@ -126,4 +126,54 @@ describe("card stage", () => {
     expect(shortAside.maxHeight).toBeGreaterThanOrEqual(200);
     expect(shortAside.top + shortAside.maxHeight).toBeLessThanOrEqual(shortViewport.height);
   });
+
+  it("keeps >=24px bottom viewport margin across standard desktop and compact viewports", () => {
+    for (const viewport of [
+      { width: 1920, height: 1080 },
+      { width: 1440, height: 900 },
+      { width: 1280, height: 720 },
+      { width: 1024, height: 768 },
+      { width: 960, height: 640 },
+      { width: 1280, height: 600 },
+    ]) {
+      const stage = getCardStageRect(viewport);
+      const bottomMargin = viewport.height - (stage.top + stage.height);
+      expect(bottomMargin).toBeGreaterThanOrEqual(24);
+    }
+  });
+});
+
+describe("Wave 3 hand fan clamping and Focus clearance", () => {
+  it("clamps ready fan inside getTableMiddle across compact viewports for 5, 7, and 10 cards", () => {
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 1024, height: 768 },
+      { width: 960, height: 640 },
+      { width: 1280, height: 600 },
+    ]) {
+      const cardHeight = Math.round(viewport.height * CARD_FAN_BASE_SCALE);
+      const cardWidth = Math.round(cardHeight * CARD_ASPECT);
+      const plateWidth = Math.min(Math.max(Math.min(viewport.width * 0.01111, viewport.height * 0.01778), 11), 20) * 25;
+      const middleLeft = plateWidth;
+      const middleRight = viewport.width - plateWidth;
+      for (const count of [5, 7, 10]) {
+        const handWidth = getHandWidth(count, cardWidth, "ready", viewport, cardHeight);
+        const placement = getHandPlacement("ready", viewport, handWidth, cardHeight);
+        const halfRendered = (handWidth * placement.scale) / 2;
+        expect(placement.x - halfRendered).toBeGreaterThanOrEqual(middleLeft - 1);
+        expect(placement.x + halfRendered).toBeLessThanOrEqual(middleRight + 1);
+      }
+    }
+  });
+
+  it("raises Focus Hand baseline above corner plate + ActivityFeed clearance", () => {
+    const viewport = { width: 1280, height: 720 };
+    const cardHeight = Math.round(viewport.height * CARD_FAN_BASE_SCALE);
+    const cardWidth = Math.round(cardHeight * CARD_ASPECT);
+    const clearance = 240;
+    const handWidth = getHandWidth(7, cardWidth, "focus", viewport, cardHeight);
+    const placement = getHandPlacement("focus", viewport, handWidth, cardHeight, clearance);
+    expect(placement.y).toBeLessThanOrEqual(viewport.height - clearance);
+    expect(placement.y - cardHeight * placement.scale).toBeGreaterThanOrEqual(0);
+  });
 });

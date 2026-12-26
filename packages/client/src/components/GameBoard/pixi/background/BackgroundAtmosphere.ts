@@ -102,21 +102,23 @@ function createGradientCanvas(
   return canvas;
 }
 
-function createVignetteTexture(width: number, height: number): Texture {
+const VIGNETTE_TEXTURE_SIZE = 256;
+
+function createVignetteTexture(): Texture {
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(width));
-  canvas.height = Math.max(1, Math.round(height));
+  canvas.width = VIGNETTE_TEXTURE_SIZE;
+  canvas.height = VIGNETTE_TEXTURE_SIZE;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    const cx = canvas.width * 0.44;
-    const cy = canvas.height * 0.42;
-    const radius = Math.sqrt(canvas.width * canvas.width + canvas.height * canvas.height) * 0.72;
+    const cx = VIGNETTE_TEXTURE_SIZE * 0.44;
+    const cy = VIGNETTE_TEXTURE_SIZE * 0.42;
+    const radius = Math.SQRT2 * VIGNETTE_TEXTURE_SIZE * 0.72;
     const gradient = ctx.createRadialGradient(cx, cy, radius * 0.18, cx, cy, radius);
     gradient.addColorStop(0, "rgba(255, 240, 206, 0.05)");
     gradient.addColorStop(0.55, "rgba(10, 14, 24, 0.10)");
     gradient.addColorStop(1, "rgba(4, 6, 14, 0.56)");
     ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, VIGNETTE_TEXTURE_SIZE, VIGNETTE_TEXTURE_SIZE);
   }
   return Texture.from(canvas, true);
 }
@@ -279,13 +281,14 @@ export class BackgroundAtmosphere {
           this.surfaceContainer.children.length - 1
         );
       }
+      this.destroyFallbackGradients();
       this.syncSurfaceAlphas();
     } catch {
       // Fall back cleanly to the prebuilt Day/Night radial gradients.
     }
   }
 
-  private rebuildSurfaceFallbacks(): void {
+  private destroyFallbackGradients(): void {
     if (this.dayGradientSprite) {
       this.dayGradientSprite.destroy({ texture: true, textureSource: true });
       this.dayGradientSprite = null;
@@ -294,50 +297,65 @@ export class BackgroundAtmosphere {
       this.nightGradientSprite.destroy({ texture: true, textureSource: true });
       this.nightGradientSprite = null;
     }
-    if (this.vignetteSprite) {
-      this.vignetteSprite.destroy({ texture: true, textureSource: true });
-      this.vignetteSprite = null;
+  }
+
+  private rebuildSurfaceFallbacks(): void {
+    const hasBothTiles = Boolean(this.dayTileSprite && this.nightTileSprite);
+    if (!hasBothTiles) {
+      this.destroyFallbackGradients();
+      const dayTex = Texture.from(
+        createGradientCanvas(this.width, this.height, DAY_PALETTE.center, DAY_PALETTE.edge),
+        true
+      );
+      const nightTex = Texture.from(
+        createGradientCanvas(this.width, this.height, NIGHT_PALETTE.center, NIGHT_PALETTE.edge),
+        true
+      );
+
+      this.dayGradientSprite = new Sprite(dayTex);
+      this.dayGradientSprite.label = "gradient";
+      this.nightGradientSprite = new Sprite(nightTex);
+      this.nightGradientSprite.label = "gradient-night";
+
+      this.surfaceContainer.addChildAt(this.nightGradientSprite, 0);
+      this.surfaceContainer.addChildAt(this.dayGradientSprite, 0);
     }
 
-    const dayTex = Texture.from(
-      createGradientCanvas(this.width, this.height, DAY_PALETTE.center, DAY_PALETTE.edge),
-      true
-    );
-    const nightTex = Texture.from(
-      createGradientCanvas(this.width, this.height, NIGHT_PALETTE.center, NIGHT_PALETTE.edge),
-      true
-    );
-
-    this.dayGradientSprite = new Sprite(dayTex);
-    this.dayGradientSprite.label = "gradient";
-    this.nightGradientSprite = new Sprite(nightTex);
-    this.nightGradientSprite.label = "gradient-night";
-
-    this.surfaceContainer.addChildAt(this.nightGradientSprite, 0);
-    this.surfaceContainer.addChildAt(this.dayGradientSprite, 0);
-
-    const vignetteTex = createVignetteTexture(this.width, this.height);
-    this.vignetteSprite = new Sprite(vignetteTex);
-    this.vignetteSprite.label = "table-vignette";
-    this.surfaceContainer.addChild(this.vignetteSprite);
+    if (!this.vignetteSprite || this.vignetteSprite.destroyed) {
+      this.vignetteSprite = new Sprite(createVignetteTexture());
+      this.vignetteSprite.label = "table-vignette";
+      this.surfaceContainer.addChild(this.vignetteSprite);
+    }
+    this.vignetteSprite.width = Math.max(1, this.width);
+    this.vignetteSprite.height = Math.max(1, this.height);
   }
 
   private syncSurfaceAlphas(): void {
     const t = Math.max(0, Math.min(1, this.nightBlend));
+    const hasBothTiles = Boolean(this.dayTileSprite && this.nightTileSprite);
     if (this.dayGradientSprite && !this.dayGradientSprite.destroyed) {
-      this.dayGradientSprite.alpha = this.dayTileSprite ? 0 : 1;
+      const alpha = this.dayTileSprite ? 0 : 1 - (t === 1 && this.nightGradientSprite ? 1 : 0);
+      this.dayGradientSprite.alpha = alpha;
+      this.dayGradientSprite.visible = alpha > 0;
     }
     if (this.nightGradientSprite && !this.nightGradientSprite.destroyed) {
-      this.nightGradientSprite.alpha = this.nightTileSprite ? 0 : t;
+      const alpha = this.nightTileSprite ? 0 : t;
+      this.nightGradientSprite.alpha = alpha;
+      this.nightGradientSprite.visible = alpha > 0;
     }
     if (this.dayTileSprite && !this.dayTileSprite.destroyed) {
-      this.dayTileSprite.alpha = 1;
+      const alpha = hasBothTiles && t >= 1 ? 0 : 1;
+      this.dayTileSprite.alpha = alpha;
+      this.dayTileSprite.visible = alpha > 0;
     }
     if (this.nightTileSprite && !this.nightTileSprite.destroyed) {
       this.nightTileSprite.alpha = t;
+      this.nightTileSprite.visible = t > 0;
     }
     if (this.vignetteSprite && !this.vignetteSprite.destroyed) {
-      this.vignetteSprite.alpha = 0.72 + t * 0.28;
+      const alpha = 0.72 + t * 0.28;
+      this.vignetteSprite.alpha = alpha;
+      this.vignetteSprite.visible = alpha > 0;
     }
   }
 

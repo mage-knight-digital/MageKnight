@@ -120,6 +120,11 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
                   </Fragment>
                 ))}
               </dl>
+              {title === "Offers" && (
+                <p className="hotkey-help__note">
+                  While Offers is open, Q / W / E switch offer tabs instead of your side of the table.
+                </p>
+              )}
             </section>
           ))}
         </div>

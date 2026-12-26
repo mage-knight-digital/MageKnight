@@ -12,14 +12,14 @@ import { Easing } from "../GameBoard/pixi/animations";
 import { useViewport } from "../../hooks/useViewport";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
-import { getEnemyRow } from "./combatLayout";
+import { getEnemyRow, type EnemyRow } from "./combatLayout";
 import { getEnemyImageUrl } from "../../assets/assetPaths";
 
 const COLORS = {
-  RIM: 0x1b2438,
+  RIM: 0x1b212e,
   RIM_TARGETED: 0xefc337,
   RIM_BLOCKED: 0x8fc4ea,
-  SHADE: 0x1b2438,
+  SHADE: 0x141926,
 };
 const RIM_WIDTH = 5;
 const TARGETED_RIM_WIDTH = 8;
@@ -33,10 +33,11 @@ interface EnemyTokenData {
 
 interface PixiEnemyTokensProps {
   enemies: EnemyTokenData[];
+  row?: EnemyRow;
   onEnemyClick?: (instanceId: string) => void;
 }
 
-export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps) {
+export function PixiEnemyTokens({ enemies, row, onEnemyClick }: PixiEnemyTokensProps) {
   const uniqueId = useId();
   const {
     app,
@@ -109,7 +110,7 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
       }
     }
 
-    const { centers, tokenRadius: radius } = getEnemyRow(viewport, enemies.length);
+    const { centers, tokenRadius: radius } = row ?? getEnemyRow(viewport, enemies.length);
 
     // Create each enemy token
     enemies.forEach((data, index) => {
@@ -241,6 +242,7 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
     scheduleTimeout,
     clearScheduledTimeouts,
     enemies,
+    row,
     texturesLoaded,
     viewport,
   ]);

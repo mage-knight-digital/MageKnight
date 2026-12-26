@@ -167,14 +167,35 @@ export function PixiFloatingHand({
     isActiveRef.current = isActive;
   }, [epoch, viewMode, isActive]);
 
+  const focusBottomClearance = useMemo(() => {
+    if (viewMode !== "focus" || typeof document === "undefined") return undefined;
+    let maxHeight = 0;
+    for (const selector of [".hero-mat", ".hero-mat__tabs", ".turn-plate", ".activity-feed__toggle"]) {
+      const el = document.querySelector(selector);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.height > 0 && rect.top < viewport.height) {
+        maxHeight = Math.max(maxHeight, Math.ceil(viewport.height - rect.top + 14));
+      }
+    }
+    return maxHeight > 0 ? maxHeight : undefined;
+  }, [viewMode, viewport.height]);
+
   const restPoses = useMemo(
-    () => getRestPoses(cardCount, card.width, viewMode),
-    [cardCount, card.width, viewMode]
+    () => getRestPoses(cardCount, card.width, viewMode, viewport, card.height),
+    [cardCount, card.width, card.height, viewMode, viewport]
   );
 
   const placement = useMemo(
-    () => getHandPlacement(viewMode, viewport, getHandWidth(cardCount, card.width, viewMode), card.height),
-    [viewMode, viewport, cardCount, card]
+    () =>
+      getHandPlacement(
+        viewMode,
+        viewport,
+        getHandWidth(cardCount, card.width, viewMode, viewport, card.height),
+        card.height,
+        focusBottomClearance,
+      ),
+    [viewMode, viewport, cardCount, card, focusBottomClearance]
   );
 
   const raisedPoses = useMemo(
@@ -275,6 +296,17 @@ export function PixiFloatingHand({
         applyPose(cardContainer, hoveredIndexRef.current === index ? raised : rest);
 
         const radius = card.width * 0.045;
+        const shadow = new Graphics();
+        shadow.roundRect(
+          -CARD_EDGE_WIDTH - 3,
+          -CARD_EDGE_WIDTH + 3,
+          card.width + CARD_EDGE_WIDTH * 2,
+          card.height + CARD_EDGE_WIDTH * 2,
+          radius + CARD_EDGE_WIDTH
+        );
+        shadow.fill({ color: 0x050810, alpha: 0.36 });
+        cardContainer.addChild(shadow);
+
         const edge = new Graphics();
         edge.roundRect(
           -CARD_EDGE_WIDTH,
@@ -565,12 +597,18 @@ export function PixiFloatingHand({
   useEffect(() => {
     if (ignoresPointer || !cardFromKeyboard.current) return;
     const { cardId, index } = cardFromKeyboard.current;
+    cardFromKeyboard.current = null;
+    // Never yank focus back (which raises the hovered card) when CardStage yielded to another dialog.
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const inEnemyDetail = typeof document !== "undefined" && document.querySelector(".enemy-detail-panel") !== null;
+    if (inEnemyDetail || (active && active !== document.body && !handRef.current?.contains(active))) {
+      return;
+    }
     const exact = handRef.current?.querySelector<HTMLElement>(
       `[data-card-id="${cardId}"][data-card-index="${index}"]`
     );
     const fallback = handRef.current?.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`);
     (exact ?? fallback ?? handRef.current)?.focus();
-    cardFromKeyboard.current = null;
   }, [ignoresPointer]);
 
   if (ignoresPointer) return null;

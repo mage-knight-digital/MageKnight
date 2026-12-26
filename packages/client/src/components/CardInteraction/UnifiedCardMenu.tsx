@@ -8,8 +8,19 @@
  */
 
 import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
-import { formatEntityName, type BasicManaColor, type SidewaysAs } from "@mage-knight/shared";
-import { ACTION_UNDO, type CardId } from "../../rust/types";
+import {
+  COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_BLOCK,
+  COMBAT_PHASE_RANGED_SIEGE,
+  formatEntityName,
+  MANA_BLACK,
+  MANA_GOLD,
+  TIME_OF_DAY_DAY,
+  type BasicManaColor,
+  type SidewaysAs,
+} from "@mage-knight/shared";
+import { ACTION_UNDO, type CardId, type ClientGameState, type ClientPlayer } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -72,6 +83,44 @@ const SIDEWAYS_LABELS: Record<SidewaysAs, { readonly label: string; readonly gly
   attack: { label: "Attack", glyph: TABLE_GLYPH_ATTACK },
   block: { label: "Block", glyph: TABLE_GLYPH_BLOCK },
 };
+
+function hasUsableMana(state: ClientGameState | null, player: ClientPlayer | null): boolean {
+  if (!player) return false;
+  if (player.manaTokens.length > 0) return true;
+  if (player.stolenManaDie && !player.stolenManaDie.isUsed) return true;
+  const crystalTotal = player.crystals.red + player.crystals.blue + player.crystals.green + player.crystals.white;
+  if (crystalTotal > 0) return true;
+  if (!state || player.usedManaFromSource) return false;
+  const isDay = state.timeOfDay === TIME_OF_DAY_DAY;
+  return state.source.dice.some((die) => {
+    if (die.isDepleted) return false;
+    if (die.color === MANA_GOLD) return isDay;
+    if (die.color === MANA_BLACK) return !isDay;
+    return true;
+  });
+}
+
+function getBasicDisabledReason(state: ClientGameState | null): string {
+  const phase = state?.combat?.phase;
+  if (phase === COMBAT_PHASE_RANGED_SIEGE) return "Ranged & Siege only";
+  if (phase === COMBAT_PHASE_BLOCK) return "Block phase only";
+  if (phase === COMBAT_PHASE_ASSIGN_DAMAGE) return "Not during damage";
+  if (phase === COMBAT_PHASE_ATTACK) return "Attack phase only";
+  return NOT_PLAYABLE_NOW;
+}
+
+function getPoweredDisabledReason(
+  state: ClientGameState | null,
+  player: ClientPlayer | null,
+  basicIsLegal: boolean,
+): string {
+  if (!basicIsLegal) return getBasicDisabledReason(state);
+  if (state && state.source.dice.length > 0) {
+    if (!hasUsableMana(state, player)) return "Needs mana";
+    return "No matching mana";
+  }
+  return POWERED_NOT_PLAYABLE_NOW;
+}
 
 function panelStyle(panel: CardPanel): CSSProperties {
   return {
@@ -143,7 +192,7 @@ function WarmedCardSprite({ cardId, height, className, ariaHidden }: WarmedCardS
 }
 
 export function UnifiedCardMenu() {
-  const { sendAction, legalActions, epoch } = useGame();
+  const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { state: interactionState, dispatch } = useCardInteraction();
   const viewport = useViewport();
@@ -348,7 +397,9 @@ export function UnifiedCardMenu() {
               onClick={() => handlePlay(options.basic)}
               aria-label="Play the basic effect"
             >
-              {!options.basic.isLegal && <span className="card-stage__reason">{NOT_PLAYABLE_NOW}</span>}
+              {!options.basic.isLegal && (
+                <span className="card-stage__reason">{getBasicDisabledReason(state)}</span>
+              )}
             </button>
 
             {options.powered.length === 1 ? (
@@ -364,7 +415,7 @@ export function UnifiedCardMenu() {
                 >
                   {!option.isLegal && (
                     <span className="card-stage__reason">
-                      {options.basic.isLegal ? POWERED_NOT_PLAYABLE_NOW : NOT_PLAYABLE_NOW}
+                      {getPoweredDisabledReason(state, player, options.basic.isLegal)}
                     </span>
                   )}
                 </button>
