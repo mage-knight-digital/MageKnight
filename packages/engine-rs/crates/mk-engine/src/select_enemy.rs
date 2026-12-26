@@ -464,6 +464,15 @@ pub(crate) fn record_unit_attack_or_block(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) {
+    // Ghostly Attacks grant zero rewards, so never record units for retroactive
+    // Banner of Glory Fame or consume BannerGloryFameTracking eligibility.
+    if state
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.combat_context == mk_types::enums::CombatContext::GhostlyAttack)
+    {
+        return;
+    }
     let player = &mut state.players[player_idx];
     if !player
         .units_attacked_or_blocked_this_turn

@@ -202,7 +202,9 @@ export function App() {
           : {}),
         ...(params.variants?.magicalSeals
           ? { variants: { magicalSeals: params.variants.magicalSeals } }
-          : {}),
+          : params.variants?.ghostlyAttacks
+            ? { variants: { ghostlyAttacks: true } }
+            : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

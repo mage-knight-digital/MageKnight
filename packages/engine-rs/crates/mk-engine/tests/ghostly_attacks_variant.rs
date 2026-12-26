@@ -716,3 +716,112 @@ fn ghostly_extra_turn_triggers_and_stashes_tactic_pending() {
     ));
     assert!(state.pending_ghostly_attack.as_ref().unwrap().turn_slot_initialized);
 }
+
+#[test]
+fn ghostly_suppresses_chalice_wound_discard_and_banner_glory_tracking() {
+    let mut state = setup_2p_ghostly(41);
+    enter_player_turns(&mut state);
+    let p0_id = state.players[0].id.clone();
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_BANNER_OF_GLORY)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 4];
+    state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("u0"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: mk_types::enums::UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    let tok = state
+        .ghostly_attacks
+        .as_mut()
+        .unwrap()
+        .brown_token
+        .take()
+        .unwrap();
+    state
+        .ghostly_attacks
+        .as_mut()
+        .unwrap()
+        .queued_attacks
+        .insert(0, vec![tok]);
+    state.current_player_index = 1;
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+    let mut undo = UndoStack::new();
+    apply_action(&mut state, &mut undo, 1, LegalAction::EndTurn);
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::ResolveGhostlyAttack {
+            decision: GhostlyAttackDecision::FullTurn,
+        },
+    );
+
+    // Activate unit u0 to block in Ghostly Combat, mark enemy defeated, and attach VampiricChalicePending.
+    let mummy_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_MUMMY, 999));
+    let mut defeated = make_enemy(
+        "enemy_0",
+        ENEMY_MUMMY,
+        CombatEnemyOrigin::EncounterOnly {
+            token_id: Some(mummy_tok),
+        },
+        None,
+    );
+    defeated.is_defeated = true;
+    state.combat.as_deref_mut().unwrap().enemies = vec![defeated];
+    // Simulate a unit attack/block recorded during Ghostly Attack.
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("chalice_mod"),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_DUELING),
+            player_id: p0_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::VampiricChalicePending,
+        created_at_round: state.round,
+        created_by_player_id: p0_id,
+    });
+
+    // Advance to Block phase where Peasants can activate its Block ability during GhostlyAttack.
+    state.combat.as_deref_mut().unwrap().enemies[0].is_defeated = false;
+    apply_action(&mut state, &mut undo, 0, LegalAction::EndCombatPhase);
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from("u0"),
+            ability_index: 1,
+        },
+    );
+    assert!(
+        state.players[0]
+            .units_attacked_or_blocked_this_turn
+            .is_empty(),
+        "GhostlyAttack must not record unit for retroactive Banner of Glory Fame"
+    );
+
+    // Defeat enemy and end Ghostly Attack via Block early collapse.
+    state.combat.as_deref_mut().unwrap().enemies[0].is_defeated = true;
+    apply_action(&mut state, &mut undo, 0, LegalAction::EndCombatPhase);
+    assert!(state.combat.is_none());
+    assert_eq!(
+        state.completed_combat.as_ref().unwrap().enemies_defeated,
+        0,
+        "GhostlyAttack must report 0 enemies_defeated to Vampiric Chalice"
+    );
+    assert!(
+        state.players[0].hand.contains(&CardId::from(CARD_WOUND)),
+        "VampiricChalicePending must not discard wounds on GhostlyAttack defeats"
+    );
+}
+
