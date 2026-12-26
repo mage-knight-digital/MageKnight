@@ -13,6 +13,7 @@ import {
   TEAM_B,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
@@ -156,6 +157,7 @@ export function LobbyScreen({
             {lobby.randomTileOrientation ? ` · ${VARIANT_LABEL_RANDOM_TILE_ORIENTATION}` : ""}
             {lobby.ambushVariant ? ` · ${VARIANT_LABEL_AMBUSH_FULL}` : ""}
             {lobby.pursuitVariant ? ` · ${VARIANT_PURSUIT_LABEL}` : ""}
+            {lobby.ghostlyAttacks ? ` · ${VARIANT_LABEL_GHOSTLY_ATTACKS}` : ""}
             {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
             {lobby.startingLevel !== undefined
               ? ` · Higher-Level Start (L${lobby.startingLevel}${

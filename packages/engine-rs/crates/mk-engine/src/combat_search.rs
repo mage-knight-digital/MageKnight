@@ -2207,6 +2207,8 @@ fn build_combat_transposition_key(
         pursuing_enemies: _,
         pending_volkare_attack: _,
         last_volkare_attack_outcome: _,
+        ghostly_attacks: _,
+        pending_ghostly_attack: _,
         final_score_result: _,
         dummy_player,
         volkare: _,
@@ -2781,6 +2783,7 @@ fn build_combat_transposition_key(
             CombatContext::LiberateLocation => 8,
             CombatContext::Incantation => 9,
             CombatContext::DestroyedCity => 10,
+            CombatContext::GhostlyAttack => 11,
         });
         e.write_u32(*fame_multiplier);
 

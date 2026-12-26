@@ -388,6 +388,7 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
         ActivePending::Meditation(_) => Cow::Borrowed("Meditation"),
         ActivePending::PlunderDecision => Cow::Borrowed("Plunder decision"),
         ActivePending::VolkareAttack(_) => Cow::Borrowed("Volkare attacks"),
+        ActivePending::GhostlyAttack(_) => Cow::Borrowed("Ghostly attack"),
         ActivePending::UnitMaintenance(_) => Cow::Borrowed("Unit maintenance"),
         ActivePending::TerrainCostReduction(_) => Cow::Borrowed("Terrain cost reduction"),
         ActivePending::CardEndTurnEffect(pending) => Cow::Borrowed(match pending.effect {
@@ -478,11 +479,22 @@ pub fn volkare_attack_label(decision: VolkareAttackDecision) -> &'static str {
     }
 }
 
+pub fn ghostly_attack_label(decision: mk_types::legal_action::GhostlyAttackDecision) -> &'static str {
+    match decision {
+        mk_types::legal_action::GhostlyAttackDecision::FullTurn => "Attend Fully (Full Turn)",
+        mk_types::legal_action::GhostlyAttackDecision::LimitedCombat => "Limited Combat",
+    }
+}
+
 fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameState) -> Vec<String> {
     match active {
         ActivePending::VolkareAttack(choice) => choice
             .decisions()
             .map(|decision| volkare_attack_label(decision).to_owned())
+            .collect(),
+        ActivePending::GhostlyAttack(choice) => choice
+            .decisions()
+            .map(|decision| ghostly_attack_label(decision).to_owned())
             .collect(),
         ActivePending::Choice(choice) => (0..choice.options.len())
             .map(|index| {
@@ -894,6 +906,7 @@ pub fn describe_pending_choice_option_semantics(
         }
         // All other pending variants use dedicated LegalAction variants, not ResolveChoice.
         ActivePending::VolkareAttack(_)
+        | ActivePending::GhostlyAttack(_)
         | ActivePending::DiscardForBonus(_)
         | ActivePending::Decompose(_)
         | ActivePending::MaximalEffect(_)

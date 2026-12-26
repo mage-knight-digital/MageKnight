@@ -368,6 +368,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
                 declaredAttackTargets: null,
                 declaredAttackType: null,
                 declaredAttackArmorNeeded: null,
+                isGhostlyAttack: false,
                 isCombatWon: false,
               },
               players: [
@@ -1023,6 +1024,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       declaredAttackTargets: null,
       declaredAttackType: null,
       declaredAttackArmorNeeded: null,
+      isGhostlyAttack: false,
       isCombatWon: false,
     };
     const combatState = { ...sharedState, viewerPlayerId: TEST_PLAYER_1, combat: activeCombat };

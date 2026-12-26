@@ -20,9 +20,12 @@ import {
   ACTION_FORCE_PVP_RETREAT,
   ACTION_INITIATE_PVP,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESOLVE_GHOSTLY_ATTACK,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_STEAL_PVP_ARTIFACT,
+  GHOSTLY_ATTACK_FULL_TURN,
+  GHOSTLY_ATTACK_LIMITED,
   PVP_ARTIFACT_LOCATION_DISCARD,
   PVP_ARTIFACT_LOCATION_PLAY_AREA,
   PVP_ARTIFACT_LOCATION_WOUNDED_UNIT,
@@ -135,6 +138,7 @@ function isLobby(value: unknown): boolean {
       typeof value["randomTileOrientation"] === "boolean") &&
     (value["ambushVariant"] === undefined || typeof value["ambushVariant"] === "boolean") &&
     (value["pursuitVariant"] === undefined || typeof value["pursuitVariant"] === "boolean") &&
+    (value["ghostlyAttacks"] === undefined || typeof value["ghostlyAttacks"] === "boolean") &&
     (value["cityLevel"] === undefined ||
       (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
     (value["startingLevel"] === undefined ||
@@ -348,6 +352,10 @@ export function isActionToken(value: unknown): value is LegalAction {
   if (variant === ACTION_RESOLVE_VOLKARE_ATTACK) {
     const decision = payload["decision"];
     return decision === VOLKARE_ATTACK_LIMITED || decision === VOLKARE_ATTACK_FULL_TURN || decision === VOLKARE_ATTACK_FLEE;
+  }
+  if (variant === ACTION_RESOLVE_GHOSTLY_ATTACK) {
+    const decision = payload["decision"];
+    return decision === GHOSTLY_ATTACK_FULL_TURN || decision === GHOSTLY_ATTACK_LIMITED;
   }
   if (variant === ACTION_PROPOSE_COOPERATIVE_ASSAULT) {
     return isCooperativeProposePayload(payload);

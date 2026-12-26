@@ -99,8 +99,14 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            ghostly_attacks,
             control_over_offers,
         } = options;
+        if ghostly_attacks {
+            return Err(LobbyError::InvalidPayload(
+                "Ghostly Attacks is only available in 2+ player competitive games.".to_string(),
+            ));
+        }
         if starting_level.is_some() || higher_level_influence_per_level.is_some() {
             return Err(LobbyError::InvalidPayload(
                 "Higher-Level Start variant is not supported on training drills.".to_string(),
@@ -166,6 +172,7 @@ impl GameSession {
                 ambush_variant: false,
                 random_tile_orientation: false,
                 pursuit_variant: false,
+                ghostly_attacks: false,
                 control_over_offers: false,
             },
         )
@@ -189,8 +196,14 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            ghostly_attacks,
             control_over_offers,
         } = options;
+        if ghostly_attacks {
+            return Err(LobbyError::InvalidPayload(
+                "Ghostly Attacks is only available in 2+ player competitive games.".to_string(),
+            ));
+        }
         day_night_sequence
             .validate()
             .map_err(LobbyError::InvalidPayload)?;
@@ -259,6 +272,7 @@ impl GameSession {
                 ambush_variant: false,
                 random_tile_orientation: false,
                 pursuit_variant: false,
+                ghostly_attacks: false,
                 control_over_offers: false,
             },
         )
@@ -282,6 +296,7 @@ impl GameSession {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            ghostly_attacks,
             control_over_offers,
         } = options;
         if control_over_offers {
@@ -312,6 +327,11 @@ impl GameSession {
 
         let mut scenario_config = validate_multiplayer_scenario(player_count, scenario_id)
             .map_err(|e| LobbyError::InvalidPayload(e.message()))?;
+        if ghostly_attacks && mk_data::scenarios::is_cooperative_scenario(&scenario_config) {
+            return Err(LobbyError::InvalidPayload(
+                "Ghostly Attacks is only available in 2+ player competitive games.".to_string(),
+            ));
+        }
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         scenario_config.day_night_sequence = day_night_sequence;
@@ -320,6 +340,7 @@ impl GameSession {
         scenario_config.ambush_variant |= ambush_variant;
         scenario_config.random_tile_orientation = random_tile_orientation;
         scenario_config.pursuit_variant = pursuit_variant;
+        scenario_config.ghostly_attacks_enabled = ghostly_attacks;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
         apply_higher_level_variant_option(
@@ -489,6 +510,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) ambush_variant: bool,
     pub(crate) random_tile_orientation: bool,
     pub(crate) pursuit_variant: bool,
+    pub(crate) ghostly_attacks: bool,
     pub(crate) control_over_offers: bool,
     pub(crate) starting_level: Option<u32>,
     pub(crate) higher_level_influence_per_level: Option<u32>,
@@ -511,6 +533,7 @@ pub(crate) struct NewGameParams {
     pub(crate) ambush_variant: Option<bool>,
     pub(crate) random_tile_orientation: Option<bool>,
     pub(crate) pursuit_variant: Option<bool>,
+    pub(crate) ghostly_attacks: Option<bool>,
     pub(crate) control_over_offers: Option<bool>,
     pub(crate) city_level: Option<u32>,
     pub(crate) starting_level: Option<u32>,
@@ -538,6 +561,7 @@ pub(crate) fn create_session_from_new_game(
         ambush_variant: params.ambush_variant.unwrap_or(false),
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
         pursuit_variant: params.pursuit_variant.unwrap_or(false),
+        ghostly_attacks: params.ghostly_attacks.unwrap_or(false),
         control_over_offers: params.control_over_offers.unwrap_or(false),
     };
 

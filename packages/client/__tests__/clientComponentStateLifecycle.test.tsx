@@ -412,6 +412,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
         declaredAttackTargets: null,
         declaredAttackType: null,
         declaredAttackArmorNeeded: null,
+        isGhostlyAttack: false,
         isCombatWon: false,
       };
       await act(async () => {

@@ -93,6 +93,7 @@ import {
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
   supportsBalancedDevelopment,
+  supportsGhostlyAttacks,
   supportsDayNightSequence,
 } from "@mage-knight/shared";
 import {
@@ -679,7 +680,8 @@ export function createGameConfigForSetup(
   higherLevelStart?: {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
-  }
+  },
+  ghostlyAttacks = false
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -726,6 +728,8 @@ export function createGameConfigForSetup(
   const effectiveJustFame =
     justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
   const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
+  const effectiveGhostlyAttacks =
+    ghostlyAttacks && supportsGhostlyAttacks(launchConfig.scenarioId, playerCount);
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -742,6 +746,7 @@ export function createGameConfigForSetup(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(effectiveGhostlyAttacks ? { ghostlyAttacks: true } : {}),
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
@@ -758,6 +763,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly ghostlyAttacks?: boolean;
   readonly randomizeTeams?: boolean;
   readonly cityLevel?: number;
   readonly startingLevel?: number;
@@ -849,6 +855,7 @@ export function SetupScreen({
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
+  const [ghostlyAttacks, setGhostlyAttacks] = useState(false);
   const [controlOverOffers, setControlOverOffers] = useState(false);
   const [higherLevelStartEnabled, setHigherLevelStartEnabled] = useState(false);
   const [higherLevelStartingLevel, setHigherLevelStartingLevel] = useState(3);
@@ -920,6 +927,10 @@ export function SetupScreen({
     launchConfig && supportsBalancedDevelopment(launchConfig.scenarioId)
   );
   const effectiveBalanced = supportsBalanced && balancedDevelopment;
+  const supportsGhostly = Boolean(
+    launchConfig && supportsGhostlyAttacks(launchConfig.scenarioId, playerCount)
+  );
+  const effectiveGhostlyAttacks = supportsGhostly && ghostlyAttacks;
   const supportsControlOverOffers = !isOnlineCreate && playerCount === 1;
   const effectiveControlOverOffers = supportsControlOverOffers && controlOverOffers;
   const effectiveJustFame =
@@ -961,6 +972,9 @@ export function SetupScreen({
       if (!nextExpansions.includes(EXPANSION_SHADES_OF_TEZLA)) setJustFameVariant(false);
       if (!nextLaunch || !supportsBalancedDevelopment(nextLaunch.scenarioId)) {
         setBalancedDevelopment(false);
+      }
+      if (!nextLaunch || !supportsGhostlyAttacks(nextLaunch.scenarioId, nextCount)) {
+        setGhostlyAttacks(false);
       }
       if (!next.launchVariantsRevealed) {
         setRevealedMap(false);
@@ -1019,6 +1033,10 @@ export function SetupScreen({
     setPursuitVariant((prev) => !prev);
   }, []);
 
+  const handleToggleGhostlyAttacks = useCallback(() => {
+    setGhostlyAttacks((prev) => !prev);
+  }, []);
+
   const handleToggleControlOverOffers = useCallback(() => {
     setControlOverOffers((prev) => !prev);
   }, []);
@@ -1043,6 +1061,9 @@ export function SetupScreen({
       );
       setPlayerCount(nextCount);
       resizeSeats(nextCount, nextExpansions);
+      if (!nextLaunch || !supportsGhostlyAttacks(nextLaunch.scenarioId, nextCount)) {
+        setGhostlyAttacks(false);
+      }
     },
     [
       scenario,
@@ -1126,6 +1147,7 @@ export function SetupScreen({
         ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(effectiveGhostlyAttacks ? { ghostlyAttacks: true } : {}),
         ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
         ...(effectiveHigherLevelStart
@@ -1145,6 +1167,7 @@ export function SetupScreen({
     effectiveBalanced,
     effectiveCityLevel,
     effectiveDayNightSequence,
+    effectiveGhostlyAttacks,
     effectiveHigherLevelStart,
     isCurrentTeamScenario,
     isOnlineCreate,
@@ -1213,7 +1236,8 @@ export function SetupScreen({
       pursuitVariant,
       effectiveControlOverOffers,
       isCurrentTeamScenario ? selectedTeams : undefined,
-      effectiveHigherLevelStart
+      effectiveHigherLevelStart,
+      effectiveGhostlyAttacks
     );
     if (config) onComplete(config);
   }, [
@@ -1222,6 +1246,7 @@ export function SetupScreen({
     effectiveBalanced,
     effectiveCityLevel,
     effectiveControlOverOffers,
+    effectiveGhostlyAttacks,
     effectiveHigherLevelStart,
     effectiveJustFame,
     enabledExpansions,
@@ -1292,6 +1317,8 @@ export function SetupScreen({
           onToggleAmbushVariant={handleToggleAmbushVariant}
           pursuitVariant={pursuitVariant}
           onTogglePursuitVariant={handleTogglePursuitVariant}
+          ghostlyAttacks={supportsGhostly ? ghostlyAttacks : undefined}
+          onToggleGhostlyAttacks={supportsGhostly ? handleToggleGhostlyAttacks : undefined}
           controlOverOffers={supportsControlOverOffers ? controlOverOffers : undefined}
           onToggleControlOverOffers={
             supportsControlOverOffers ? handleToggleControlOverOffers : undefined
@@ -1357,6 +1384,7 @@ export function SetupScreen({
           randomTileOrientation={randomTileOrientation}
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
+          ghostlyAttacks={effectiveGhostlyAttacks}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
           cityLevel={effectiveCityLevel}

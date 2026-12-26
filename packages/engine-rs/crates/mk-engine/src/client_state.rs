@@ -18,6 +18,7 @@ pub const PENDING_PHASE_HEX_COST_REDUCTION: &str = "hex";
 pub const PENDING_PHASE_TERRAIN_COST_REDUCTION: &str = "terrain";
 
 const PENDING_KIND_VOLKARE_ATTACK: &str = "volkare_attack";
+const PENDING_KIND_GHOSTLY_ATTACK: &str = "ghostly_attack";
 const PENDING_KIND_CRYSTAL_CHOICE: &str = "crystal_choice";
 const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_selection";
 pub const PENDING_KIND_CONTROL_OVER_OFFERS: &str = "control_over_offers";
@@ -137,6 +138,21 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .collect(),
         pursuit_variant: state.scenario_config.pursuit_variant,
         higher_level_draft: state.scenario_config.higher_level_draft,
+        ghostly_attacks: state.ghostly_attacks.as_ref().map(|g| ClientGhostlyAttacksState {
+            has_brown_token: g.brown_token.is_some(),
+            has_red_token: g.red_token.is_some(),
+            queued_attacks: g
+                .queued_attacks
+                .iter()
+                .filter_map(|(&pidx, token_ids)| {
+                    let player = state.players.get(pidx)?;
+                    Some(ClientQueuedGhostlyAttack {
+                        player_id: player.id.clone(),
+                        token_ids: token_ids.clone(),
+                    })
+                })
+                .collect(),
+        }),
     }
 }
 
@@ -543,6 +559,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::Meditation(_) => "meditation",
         ActivePending::PlunderDecision => "plunder_decision",
         ActivePending::VolkareAttack(_) => PENDING_KIND_VOLKARE_ATTACK,
+        ActivePending::GhostlyAttack(_) => PENDING_KIND_GHOSTLY_ATTACK,
         ActivePending::UnitMaintenance(_) => "unit_maintenance",
         ActivePending::TerrainCostReduction(_) => "terrain_cost_reduction",
         ActivePending::CardEndTurnEffect(pending) => match pending.effect {
@@ -808,6 +825,7 @@ fn to_client_combat(
         declared_attack_levels_reduced,
         pending_damage_enemy_id,
         eligible_attack_targets,
+        is_ghostly_attack: combat.combat_context == CombatContext::GhostlyAttack,
         is_combat_won: combat.is_won(),
         cooperative_participants: (!combat.cooperative_participants.is_empty())
             .then(|| combat.cooperative_participants.clone()),

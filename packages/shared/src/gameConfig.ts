@@ -28,6 +28,7 @@ export const VARIANT_LABEL_RANDOM_TILE_ORIENTATION = "Random Tile Orientation" a
 export const VARIANT_LABEL_AMBUSH = "Ambush" as const;
 export const VARIANT_LABEL_AMBUSH_FULL = "Ambush Variant" as const;
 export const VARIANT_LABEL_CONTROL_OVER_OFFERS = "Control Over the Offers" as const;
+export const VARIANT_LABEL_GHOSTLY_ATTACKS = "Ghostly Attacks" as const;
 export const VARIANT_LABEL_HIGHER_LEVEL_START = "Higher-Level Start" as const;
 /** Minimum valid starting level for the Higher-Level Start variant. */
 export const MIN_HIGHER_LEVEL = 2 as const;
@@ -237,6 +238,8 @@ export interface GameConfig {
   readonly pursuitVariant?: boolean;
   /** Optional Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end. */
   readonly controlOverOffers?: boolean;
+  /** Optional Lost Legion "Slowing Down the Leader — Ghostly Attacks" catch-up variant (2+P competitive). */
+  readonly ghostlyAttacks?: boolean;
   /** Optional Shades of Tezla "Starting at a Higher Level" pre-game draft variant. */
   readonly higherLevelStart?: {
     readonly startingLevel: number;

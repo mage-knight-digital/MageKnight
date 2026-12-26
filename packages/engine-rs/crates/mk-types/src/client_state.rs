@@ -101,8 +101,32 @@ pub struct ClientGameState {
     /// True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub higher_level_draft: bool,
+    /// Public Ghostly Attacks variant state (unrevealed face-down token IDs stay hidden).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub ghostly_attacks: Option<ClientGhostlyAttacksState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faction_leaders: Vec<ClientFactionLeaderState>,
+}
+
+/// Revealed Ghostly Attack tokens queued against a player before their next turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientQueuedGhostlyAttack {
+    pub player_id: PlayerId,
+    pub token_ids: Vec<EnemyTokenId>,
+}
+
+/// Client-visible state of the Ghostly Attacks variant (hides unrevealed face-down token IDs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientGhostlyAttacksState {
+    pub has_brown_token: bool,
+    pub has_red_token: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_attacks: Vec<ClientQueuedGhostlyAttack>,
 }
 
 /// Client-visible pursuing enemy token marked with a Hero's shield.
@@ -540,6 +564,9 @@ pub struct ClientCombatState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub eligible_attack_targets: Option<Vec<CombatInstanceId>>,
+    /// True when the active combat is a Ghostly Attack (no Attack phase, zero rewards).
+    #[serde(default)]
+    pub is_ghostly_attack: bool,
     /// True once all non-Volkare enemies are defeated and (in Volkare combat)
     /// Volkare's personal attack has no remaining work in the current phase.
     #[serde(default)]

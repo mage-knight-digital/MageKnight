@@ -706,6 +706,7 @@ describe("cooperative assault legal action extractors", () => {
       declaredAttackTargets: null,
       declaredAttackType: null,
       declaredAttackArmorNeeded: null,
+      isGhostlyAttack: false,
       isCombatWon: false,
     };
     expect(

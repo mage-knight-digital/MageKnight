@@ -428,6 +428,8 @@ pub enum CombatContext {
     /// Druid Nights Incantation combat (2x Fame, tokens return to discard, crystal rolls at turn end).
     Incantation,
     DestroyedCity,
+    /// Lost Legion "Slowing Down the Leader — Ghostly Attacks" combat (no Attack phase, zero rewards).
+    GhostlyAttack,
 }
 
 // =============================================================================

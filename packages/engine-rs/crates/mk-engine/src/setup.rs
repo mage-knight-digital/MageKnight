@@ -540,6 +540,8 @@ fn build_solo_game(
         pursuing_enemies: Vec::new(),
         pending_volkare_attack: None,
         last_volkare_attack_outcome: None,
+        ghostly_attacks: None,
+        pending_ghostly_attack: None,
         final_score_result: None,
 
         interactive_skill_center: Vec::new(),
@@ -699,7 +701,7 @@ fn build_multiplayer_game(
     );
 
     // Create enemy token piles
-    let enemy_tokens =
+    let mut enemy_tokens =
         create_enemy_token_piles_with_options(&mut rng, scenario_config.sort_enemies_by_faction);
 
     // Create offers and decks
@@ -766,6 +768,12 @@ fn build_multiplayer_game(
 
     let ruins_tokens = create_ruins_token_piles(&mut rng);
     let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
+    let ghostly_attacks = crate::ghostly_attacks::init_ghostly_attacks_if_enabled(
+        &scenario_config,
+        players.len(),
+        &mut enemy_tokens,
+        &mut rng,
+    );
 
     Ok(GameState {
         faction_leaders,
@@ -831,6 +839,8 @@ fn build_multiplayer_game(
         pursuing_enemies: Vec::new(),
         pending_volkare_attack: None,
         last_volkare_attack_outcome: None,
+        ghostly_attacks,
+        pending_ghostly_attack: None,
         final_score_result: None,
 
         interactive_skill_center: Vec::new(),

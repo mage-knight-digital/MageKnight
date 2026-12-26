@@ -800,6 +800,7 @@ mod tests {
                 && create_req.contains("ambushVariant?: boolean | null")
                 && create_req.contains("randomTileOrientation?: boolean | null")
                 && create_req.contains("pursuitVariant?: boolean | null")
+                && create_req.contains("ghostlyAttacks?: boolean | null")
                 && create_req.contains("cityLevel?: number | null"),
             "CreateGameRequest optional fields must accept omission or null:\n{create_req}"
         );
@@ -819,8 +820,10 @@ mod tests {
                 && lobby_state.contains("randomTileOrientation?: boolean,")
                 && !lobby_state.contains("randomTileOrientation?: boolean | null")
                 && lobby_state.contains("pursuitVariant?: boolean,")
-                && !lobby_state.contains("pursuitVariant?: boolean | null"),
-            "LobbyState.balancedDevelopment / randomCities / ambushVariant / randomTileOrientation / pursuitVariant must be optional without null:\n{lobby_state}"
+                && !lobby_state.contains("pursuitVariant?: boolean | null")
+                && lobby_state.contains("ghostlyAttacks?: boolean,")
+                && !lobby_state.contains("ghostlyAttacks?: boolean | null"),
+            "LobbyState.balancedDevelopment / randomCities / ambushVariant / randomTileOrientation / pursuitVariant / ghostlyAttacks must be optional without null:\n{lobby_state}"
         );
         let client_game_state = &files["ClientGameState.ts"];
         assert!(
@@ -841,8 +844,9 @@ mod tests {
                 && client_msg.contains("randomCities?: boolean | null")
                 && client_msg.contains("ambushVariant?: boolean | null")
                 && client_msg.contains("randomTileOrientation?: boolean | null")
-                && client_msg.contains("pursuitVariant?: boolean | null"),
-            "ClientMessage must export justFameVariant, randomCities, ambushVariant, randomTileOrientation, and pursuitVariant as boolean | null:\n{client_msg}"
+                && client_msg.contains("pursuitVariant?: boolean | null")
+                && client_msg.contains("ghostlyAttacks?: boolean | null"),
+            "ClientMessage must export justFameVariant, randomCities, ambushVariant, randomTileOrientation, pursuitVariant, and ghostlyAttacks as boolean | null:\n{client_msg}"
         );
 
         // 6. Transparent ID newtypes export as string aliases and match JSON serialization

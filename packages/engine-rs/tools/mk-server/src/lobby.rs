@@ -519,6 +519,7 @@ pub struct CreateRoomOptions {
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
+    pub ghostly_attacks: bool,
     pub randomize_teams: bool,
 }
 
@@ -540,6 +541,7 @@ struct GameRoom {
     ambush_variant: bool,
     random_tile_orientation: bool,
     pursuit_variant: bool,
+    ghostly_attacks: bool,
     city_level: Option<u32>,
     starting_level: Option<u32>,
     higher_level_influence_per_level: Option<u32>,
@@ -562,6 +564,7 @@ impl GameRoom {
             ambush_variant: self.ambush_variant,
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
+            ghostly_attacks: self.ghostly_attacks,
             city_level: self.city_level,
             starting_level: self.starting_level,
             higher_level_influence_per_level: self.higher_level_influence_per_level,
@@ -641,6 +644,7 @@ impl GameRoom {
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         scenario_config.pursuit_variant = self.pursuit_variant;
+        scenario_config.ghostly_attacks_enabled = self.ghostly_attacks;
         apply_balanced_development(&mut scenario_config, self.balanced_development)
             .expect("validated balanced_development must apply");
         apply_city_level_override(&mut scenario_config, self.city_level)
@@ -835,6 +839,7 @@ impl RoomRegistry {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            ghostly_attacks: false,
             randomize_teams: false,
         })
     }
@@ -857,6 +862,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            ghostly_attacks,
             randomize_teams,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
@@ -868,6 +874,13 @@ impl RoomRegistry {
             .expect("validated scenario must exist");
         if !scenario_config.teams_enabled && randomize_teams {
             return Err(LobbyError::TeamsNotSupported);
+        }
+        if ghostly_attacks
+            && (player_count < 2 || mk_data::scenarios::is_cooperative_scenario(&scenario_config))
+        {
+            return Err(LobbyError::InvalidPayload(
+                "Ghostly Attacks is only available in 2+ player competitive games.".to_string(),
+            ));
         }
         apply_balanced_development(&mut scenario_config, balanced_development)?;
         apply_city_level_override(&mut scenario_config, city_level)?;
@@ -928,6 +941,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            ghostly_attacks,
             city_level,
             starting_level,
             higher_level_influence_per_level,

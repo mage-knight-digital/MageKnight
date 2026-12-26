@@ -35,6 +35,10 @@ pendingDamageEnemyId?: CombatInstanceId,
  */
 eligibleAttackTargets?: Array<CombatInstanceId>, 
 /**
+ * True when the active combat is a Ghostly Attack (no Attack phase, zero rewards).
+ */
+isGhostlyAttack: boolean, 
+/**
  * True once all non-Volkare enemies are defeated and (in Volkare combat)
  * Volkare's personal attack has no remaining work in the current phase.
  */

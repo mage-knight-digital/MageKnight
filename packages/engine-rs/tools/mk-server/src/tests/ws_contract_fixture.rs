@@ -172,6 +172,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact",
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat",
         LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft",
+        LegalAction::ResolveGhostlyAttack { .. } => "ResolveGhostlyAttack",
         LegalAction::Undo => "Undo",
     }
 }
@@ -301,6 +302,12 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::ResolveVolkareAttack {
             decision: VolkareAttackDecision::Flee,
+        },
+        LegalAction::ResolveGhostlyAttack {
+            decision: mk_types::legal_action::GhostlyAttackDecision::FullTurn,
+        },
+        LegalAction::ResolveGhostlyAttack {
+            decision: mk_types::legal_action::GhostlyAttackDecision::LimitedCombat,
         },
         LegalAction::ResolveGladeWound {
             choice: GladeWoundChoice::Hand,
@@ -502,7 +509,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 100);
+    assert_eq!(unique_tags.len(), 101);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -1540,6 +1547,7 @@ async fn websocket_contract_fixture() {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        ghostly_attacks: false,
         city_level: None,
         starting_level: None,
         higher_level_influence_per_level: None,

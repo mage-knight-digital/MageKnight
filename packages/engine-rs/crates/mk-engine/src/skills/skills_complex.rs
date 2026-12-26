@@ -1518,6 +1518,13 @@ pub(crate) fn resolve_dueling_fame_bonus(
     state: &mut GameState,
     player_idx: usize,
 ) -> u32 {
+    if state
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.combat_context == mk_types::enums::CombatContext::GhostlyAttack)
+    {
+        return 0;
+    }
     let player_id = &state.players[player_idx].id;
 
     let targets: Vec<(String, bool)> = crate::modifiers::modifiers_for(

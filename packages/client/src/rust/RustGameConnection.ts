@@ -704,6 +704,8 @@ function extractSharedLaunchFields(
   const randomTileOrientation = config.randomTileOrientation === true;
   const ambushVariant = config.ambushVariant === true;
   const pursuitVariant = config.pursuitVariant === true;
+  const ghostlyAttacks =
+    config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.ghostlyAttacks === true;
   const controlOverOffers =
     config.launchMode === GAME_LAUNCH_MODE_SOLO && config.controlOverOffers === true;
   const cityLevel = config.cityLevel;
@@ -725,6 +727,7 @@ function extractSharedLaunchFields(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    ghostlyAttacks,
     controlOverOffers,
     cityLevel,
     startingLevel,
@@ -794,6 +797,7 @@ function buildNewGameMessage(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    ghostlyAttacks,
     controlOverOffers,
     cityLevel,
     startingLevel,
@@ -820,6 +824,7 @@ function buildNewGameMessage(
       ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
       ...(ambushVariant ? { ambushVariant: true } : {}),
       ...(pursuitVariant ? { pursuitVariant: true } : {}),
+      ...(ghostlyAttacks ? { ghostlyAttacks: true } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...(startingLevel !== undefined ? { startingLevel } : {}),
       ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),

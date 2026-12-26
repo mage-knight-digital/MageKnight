@@ -67,6 +67,7 @@ struct CombatEndSummary {
     surviving_pursuer_ids: Vec<u64>,
     incantation_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)>,
     incantation_crystal_rolls: u32,
+    ghostly_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)>,
     participant_player_ids: Vec<PlayerId>,
 }
 
@@ -151,7 +152,7 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
     let site_conquered = if combat.is_volkare_combat()
         || matches!(
             combat.combat_context,
-            CombatContext::Pursuit | CombatContext::Incantation
+            CombatContext::Pursuit | CombatContext::Incantation | CombatContext::GhostlyAttack
         )
         || !has_combat_hex_defender
     {
@@ -171,6 +172,7 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
     let mut surviving_pursuer_ids: Vec<u64> = Vec::new();
     let mut incantation_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
     let mut incantation_crystal_rolls: u32 = 0;
+    let mut ghostly_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
 
     for enemy in &combat.enemies {
         match &enemy.origin {
@@ -221,6 +223,13 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                     EnemyColor::Red => 2,
                     _ => 1,
                 };
+            }
+            CombatEnemyOrigin::EncounterOnly {
+                token_id: Some(token_id),
+            } if combat.combat_context == CombatContext::GhostlyAttack => {
+                if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
+                    ghostly_tokens_to_discard.push((token_id.clone(), def.color));
+                }
             }
             CombatEnemyOrigin::VolkarePersonal { .. }
             | CombatEnemyOrigin::FactionLeader { .. }
@@ -277,6 +286,7 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         surviving_pursuer_ids,
         incantation_tokens_to_discard,
         incantation_crystal_rolls,
+        ghostly_tokens_to_discard,
         participant_player_ids,
     }
 }
@@ -419,6 +429,11 @@ fn reconcile_combat_tokens(
     // 3b. Discard all Druid Nights Incantation enemy tokens (defeated and undefeated alike).
     if !summary.incantation_tokens_to_discard.is_empty() {
         discard_unless_held(&mut state.enemy_tokens, &summary.incantation_tokens_to_discard);
+    }
+
+    // 3c. Discard all Ghostly Attack enemy tokens (defeated and undefeated alike; never kept).
+    for (token_id, color) in &summary.ghostly_tokens_to_discard {
+        state.enemy_tokens.discard_token(*color, token_id);
     }
 
     // 4. Remove defeated pursuing enemies & discard their tokens (unless kept for Puppet Master),
@@ -701,8 +716,8 @@ fn resolve_site_conquest(
                 crate::volkare::remove_volkare_from_map(state);
             }
         }
-        CombatContext::Pursuit | CombatContext::Incantation => {
-            // Standalone Pursuit / Druid Nights Incantation combat never conquers a site or withdraws the Hero.
+        CombatContext::Pursuit | CombatContext::Incantation | CombatContext::GhostlyAttack => {
+            // Standalone Pursuit / Druid Nights Incantation / Ghostly Attack combat never conquers a site or withdraws the Hero.
         }
         CombatContext::MazeOrLabyrinth => {
             if summary.all_non_summoned_defeated {
@@ -1023,6 +1038,39 @@ pub(super) fn end_combat(
         if attack.phase == VolkareAttackPhase::InLimitedCombat {
             crate::end_turn::cleanup_limited_combat_turn(state, player_idx);
             return Some(crate::end_turn::finish_volkare_turn_and_advance(state));
+        }
+    }
+    if combat_context == Some(CombatContext::GhostlyAttack) {
+        if let Some(attack) = state.pending_ghostly_attack.as_mut() {
+            match attack.phase {
+                GhostlyAttackPhase::InLimitedCombat => {
+                    let turn_slot_initialized = attack.turn_slot_initialized;
+                    crate::end_turn::cleanup_limited_combat_turn(state, player_idx);
+                    state.pending_ghostly_attack = None;
+                    state.players[player_idx]
+                        .pending
+                        .restore_stashed_turn_start_pending();
+                    return Some(crate::end_turn::finish_ghostly_limited_combat(
+                        state,
+                        player_idx,
+                        turn_slot_initialized,
+                    ));
+                }
+                GhostlyAttackPhase::InFullTurn => {
+                    let turn_slot_initialized = attack.turn_slot_initialized;
+                    attack.turn_slot_initialized = true;
+                    state.players[player_idx]
+                        .pending
+                        .restore_stashed_turn_start_pending();
+                    crate::end_turn::refresh_or_clear_turn_start_tactic_pending(state, player_idx);
+                    if !turn_slot_initialized {
+                        crate::end_turn::apply_plunder_decision(state, player_idx);
+                        crate::end_turn::maybe_offer_sparing_power(state, player_idx);
+                    }
+                    return None;
+                }
+                GhostlyAttackPhase::AwaitingResponse => {}
+            }
         }
     }
     None

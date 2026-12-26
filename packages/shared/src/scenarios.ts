@@ -259,6 +259,11 @@ export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
   );
 }
 
+/** Returns `true` for 2+ player competitive scenarios eligible for Ghostly Attacks. */
+export function supportsGhostlyAttacks(scenarioId: ScenarioId, playerCount: number): boolean {
+  return playerCount >= 2 && !supportsBalancedDevelopment(scenarioId);
+}
+
 // === Expansion IDs ===
 export const EXPANSION_LOST_LEGION = "lost_legion" as const;
 export const EXPANSION_KRANG = "krang" as const;

@@ -124,6 +124,7 @@ async fn create_game_handler(
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
             pursuit_variant: req.pursuit_variant.unwrap_or(false),
+            ghostly_attacks: req.ghostly_attacks.unwrap_or(false),
             randomize_teams: req.randomize_teams.unwrap_or(false),
         })
         .map_err(lobby_http_error)?;
@@ -925,6 +926,7 @@ async fn handle_ws_text_frame(
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            ghostly_attacks,
             control_over_offers,
             city_level,
             starting_level,
@@ -972,6 +974,7 @@ async fn handle_ws_text_frame(
                     ambush_variant,
                     random_tile_orientation,
                     pursuit_variant,
+                    ghostly_attacks,
                     control_over_offers,
                     city_level,
                     starting_level,
@@ -1034,6 +1037,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: None,
                     random_tile_orientation: None,
                     pursuit_variant: None,
+                    ghostly_attacks: None,
                     control_over_offers: None,
                     city_level: None,
                     starting_level: None,
@@ -1099,6 +1103,7 @@ async fn handle_ws_text_frame(
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            ghostly_attacks,
             city_level,
             starting_level,
             higher_level_influence_per_level,
@@ -1119,6 +1124,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
                     pursuit_variant: pursuit_variant.unwrap_or(false),
+                    ghostly_attacks: ghostly_attacks.unwrap_or(false),
                     randomize_teams: randomize_teams.unwrap_or(false),
                 })
             })
@@ -2042,6 +2048,7 @@ mod tests {
                 ambush_variant,
                 random_tile_orientation,
                 pursuit_variant,
+                ghostly_attacks,
                 city_level,
                 starting_level,
                 higher_level_influence_per_level,
@@ -2057,6 +2064,7 @@ mod tests {
                 assert!(ambush_variant.is_none());
                 assert!(random_tile_orientation.is_none());
                 assert!(pursuit_variant.is_none());
+                assert!(ghostly_attacks.is_none());
                 assert!(city_level.is_none());
                 assert!(starting_level.is_none());
                 assert!(higher_level_influence_per_level.is_none());
@@ -2117,6 +2125,7 @@ mod tests {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            ghostly_attacks: false,
             city_level: None,
             starting_level: None,
             higher_level_influence_per_level: None,
@@ -9011,5 +9020,238 @@ mod tests {
             .unwrap();
         assert_eq!(created.lobby.starting_level, Some(3));
         assert_eq!(created.lobby.higher_level_influence_per_level, Some(4));
+    }
+
+    #[tokio::test]
+    async fn ghostly_attacks_propagates_and_rejects_solo_or_coop() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        // 1. Solo drill and solo scenario reject ghostly_attacks: Some(true).
+        let drill_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            ghostly_attacks: Some(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(drill_err.message().contains("Ghostly Attacks"));
+
+        let solo_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            ghostly_attacks: Some(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(solo_err.message().contains("Ghostly Attacks"));
+
+        // 2. Cooperative hotseat rejects ghostly_attacks: Some(true).
+        let coop_hotseat_err = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            ghostly_attacks: Some(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(coop_hotseat_err.message().contains("Ghostly Attacks"));
+
+        // 3. Competitive 2P hotseat propagates ghostly_attacks_enabled and hides face-down token IDs.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            ghostly_attacks: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.ghostly_attacks_enabled);
+        let client_view = mk_engine::client_state::to_client_state(
+            &hotseat.state,
+            &PlayerId::from(DEFAULT_PLAYER_ID),
+        );
+        let client_ghostly = client_view.ghostly_attacks.expect("ghostlyAttacks projected");
+        assert!(client_ghostly.has_brown_token);
+        assert!(client_ghostly.has_red_token);
+        assert!(client_ghostly.queued_attacks.is_empty());
+
+        // 4. Cooperative create_room rejected; HTTP POST /games rejects coop and propagates competitive.
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None, false);
+
+        let coop_http = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P,
+                            "ghostlyAttacks": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(coop_http.status(), StatusCode::BAD_REQUEST);
+
+        let ok_http = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                            "ghostlyAttacks": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_http.status(), StatusCode::CREATED);
+        let ok_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ok_http.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ok_body["lobby"]["ghostlyAttacks"], serde_json::json!(true));
+
+        let omitted_http = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                            "ghostlyAttacks": null
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(omitted_http.status(), StatusCode::CREATED);
+        let omitted_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(omitted_http.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(omitted_body["lobby"].get("ghostlyAttacks").is_none());
+
+        // 5. WS create_room propagates ghostlyAttacks: true into LobbyState and started GameState.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws");
+        assert_eq!(ws_recv_json(&mut ws).await["type"], "hello");
+
+        ws_send_json(
+            &mut ws,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                "heroId": "arythea",
+                "ghostlyAttacks": true
+            }),
+        )
+        .await;
+        let joined = ws_recv_json(&mut ws).await;
+        assert_eq!(joined["type"], "session_joined");
+        assert_eq!(joined["lobby"]["ghostlyAttacks"], serde_json::json!(true));
+        let room_id = joined["gameId"].as_str().unwrap().to_string();
+
+        let (mut ws2, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws 2");
+        assert_eq!(ws_recv_json(&mut ws2).await["type"], "hello");
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({ "type": "join_game", "gameId": room_id }),
+        )
+        .await;
+        let _ = ws_recv_json(&mut ws2).await;
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({ "type": "select_hero", "heroId": "tovak" }),
+        )
+        .await;
+        let mut saw_ghostly = false;
+        for _ in 0..5 {
+            let msg = ws_recv_json(&mut ws2).await;
+            if msg["type"] == "state_update" {
+                assert_eq!(msg["state"]["ghostlyAttacks"]["hasBrownToken"], true);
+                assert_eq!(msg["state"]["ghostlyAttacks"]["hasRedToken"], true);
+                assert!(msg["state"]["ghostlyAttacks"].get("queuedAttacks").is_none());
+                saw_ghostly = true;
+                break;
+            }
+        }
+        assert!(saw_ghostly, "expected started state_update with ghostlyAttacks");
+
+        server_task.abort();
     }
 }

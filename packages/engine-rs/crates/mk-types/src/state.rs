@@ -1769,6 +1769,9 @@ pub struct ScenarioConfig {
     /// Enable 4-player 2v2 Team Game rules (rulebook p. 14).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub teams_enabled: bool,
+    /// Lost Legion "Slowing Down the Leader — Ghostly Attacks" catch-up variant (2+P competitive).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ghostly_attacks_enabled: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
@@ -1879,6 +1882,10 @@ pub struct GameState {
     pub pending_volkare_attack: Option<PendingVolkareAttack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_volkare_attack_outcome: Option<VolkareAttackOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ghostly_attacks: Option<GhostlyAttacksState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_ghostly_attack: Option<PendingGhostlyAttack>,
 
     // Cooperative
     pub pending_cooperative_assault: Option<CooperativeAssaultProposal>,
@@ -2059,6 +2066,46 @@ pub struct VolkareAttackOutcome {
     pub fled: bool,
     pub took_full_turn: bool,
     pub combat_outcome: Option<VolkareCombatOutcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GhostlyAttackTrigger {
+    Brown,
+    Red,
+    Both,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GhostlyAttacksState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brown_token: Option<EnemyTokenId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_token: Option<EnemyTokenId>,
+    /// Highest trigger earned during the turn per `player_idx`, revealed at End of Turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_turn_triggers: BTreeMap<usize, GhostlyAttackTrigger>,
+    /// Revealed enemy tokens waiting to attack each `player_idx` before their next turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub queued_attacks: BTreeMap<usize, Vec<EnemyTokenId>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GhostlyAttackPhase {
+    AwaitingResponse,
+    InLimitedCombat,
+    InFullTurn,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingGhostlyAttack {
+    pub target_player_idx: usize,
+    pub token_ids: Vec<EnemyTokenId>,
+    pub phase: GhostlyAttackPhase,
+    /// True when triggered directly from `TacticsSelection -> PlayerTurns` or an extra turn
+    /// where the turn slot was already initialized.
+    pub turn_slot_initialized: bool,
 }
 
 /// Volkare-specific outcome recorded on `CompletedCombat` for downstream

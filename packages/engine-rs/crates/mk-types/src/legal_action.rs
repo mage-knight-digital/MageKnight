@@ -66,6 +66,14 @@ pub enum VolkareAttackDecision {
     FaceVolkareLimited,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum GhostlyAttackDecision {
+    FullTurn,
+    LimitedCombat,
+}
+
 /// Sub-action for the Shades of Tezla "Starting at a Higher Level" pre-game draft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -438,6 +446,10 @@ pub enum LegalAction {
     },
     ResolveVolkareAttack {
         decision: VolkareAttackDecision,
+    },
+    /// Respond to a queued Ghostly Attack before the player's turn.
+    ResolveGhostlyAttack {
+        decision: GhostlyAttackDecision,
     },
     /// Resolve the Control Over the Offers round-end choice (solo variant).
     ResolveControlOverOffers {

@@ -167,6 +167,14 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
             VolkareAttackDecision::FaceVolkareFullTurn => SOURCE_VOLKARE_FULL_TURN,
             VolkareAttackDecision::FaceVolkareLimited => SOURCE_VOLKARE_LIMITED,
         },
+        LegalAction::ResolveGhostlyAttack { decision } => match decision {
+            mk_types::legal_action::GhostlyAttackDecision::FullTurn => {
+                crate::vocab::SOURCE_GHOSTLY_FULL_TURN
+            }
+            mk_types::legal_action::GhostlyAttackDecision::LimitedCombat => {
+                crate::vocab::SOURCE_GHOSTLY_LIMITED
+            }
+        },
         LegalAction::ResolveChoice { choice_index } => {
             derive_resolve_choice_source(state, player_idx, *choice_index)
         }
@@ -488,6 +496,12 @@ mod tests {
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::FaceVolkareFullTurn },
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::FaceVolkareLimited },
+            LegalAction::ResolveGhostlyAttack {
+                decision: mk_types::legal_action::GhostlyAttackDecision::FullTurn,
+            },
+            LegalAction::ResolveGhostlyAttack {
+                decision: mk_types::legal_action::GhostlyAttackDecision::LimitedCombat,
+            },
             LegalAction::ResolveGladeWound {
                 choice: GladeWoundChoice::Hand,
             },

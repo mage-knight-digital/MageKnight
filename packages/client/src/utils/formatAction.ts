@@ -4,8 +4,11 @@ import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_CONFIRM_RAMPAGING_CHALLENGE,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESOLVE_GHOSTLY_ATTACK,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  GHOSTLY_ATTACK_FULL_TURN,
+  GHOSTLY_ATTACK_LIMITED,
   VOLKARE_ATTACK_FLEE,
   VOLKARE_ATTACK_FULL_TURN,
   VOLKARE_ATTACK_LIMITED,
@@ -46,6 +49,14 @@ export function formatAction(action: LegalAction): string {
         return "Face Volkare (Full Turn)";
       case VOLKARE_ATTACK_FLEE:
         return "Flee";
+    }
+  }
+  if (ACTION_RESOLVE_GHOSTLY_ATTACK in action) {
+    switch (action.ResolveGhostlyAttack.decision) {
+      case GHOSTLY_ATTACK_FULL_TURN:
+        return "Attend Fully (Full Turn)";
+      case GHOSTLY_ATTACK_LIMITED:
+        return "Limited Combat";
     }
   }
   if (ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {

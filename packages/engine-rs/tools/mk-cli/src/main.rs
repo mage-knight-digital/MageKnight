@@ -988,6 +988,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ResolveVolkareAttack { decision } => {
             mk_engine::choice_description::volkare_attack_label(*decision).into()
         }
+        LegalAction::ResolveGhostlyAttack { decision } => {
+            mk_engine::choice_description::ghostly_attack_label(*decision).into()
+        }
         LegalAction::DeclinePlunder => "Decline plunder".into(),
         LegalAction::ResolveGladeWound { choice } => {
             format!("Remove wound from {:?}", choice)

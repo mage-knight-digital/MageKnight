@@ -5,6 +5,7 @@ import type { ClientCooperativeAssaultState } from "./ClientCooperativeAssaultSt
 import type { ClientDeckCounts } from "./ClientDeckCounts";
 import type { ClientDummyPlayer } from "./ClientDummyPlayer";
 import type { ClientFactionLeaderState } from "./ClientFactionLeaderState";
+import type { ClientGhostlyAttacksState } from "./ClientGhostlyAttacksState";
 import type { ClientManaSource } from "./ClientManaSource";
 import type { ClientMapState } from "./ClientMapState";
 import type { ClientOffers } from "./ClientOffers";
@@ -67,4 +68,8 @@ pursuitVariant?: boolean,
 /**
  * True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
  */
-higherLevelDraft?: boolean, factionLeaders?: Array<ClientFactionLeaderState>, };
+higherLevelDraft?: boolean, 
+/**
+ * Public Ghostly Attacks variant state (unrevealed face-down token IDs stay hidden).
+ */
+ghostlyAttacks?: ClientGhostlyAttacksState, factionLeaders?: Array<ClientFactionLeaderState>, };

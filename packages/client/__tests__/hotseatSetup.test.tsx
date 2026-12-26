@@ -61,6 +61,7 @@ import {
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   getAvailableHeroes,
@@ -1513,6 +1514,140 @@ describe("day / night sequence setup", () => {
       expect(launched[1]?.controlOverOffers).toBe(true);
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("gates Ghostly Attacks to 2+p competitive setup, resets on solo/coop switch, and forwards in local and online flows", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig("solo_conquest", 1)!;
+    const coopLaunch = getSetupScenarioLaunchConfig("full_cooperation", 2)!;
+    const compLaunch = getSetupScenarioLaunchConfig("full_conquest", 2)!;
+
+    expect(
+      createGameConfigForSetup(
+        1,
+        [HERO_ARYTHEA],
+        soloLaunch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        undefined,
+        true
+      )?.ghostlyAttacks
+    ).toBeUndefined();
+
+    expect(
+      createGameConfigForSetup(
+        2,
+        [HERO_ARYTHEA, HERO_TOVAK],
+        coopLaunch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        undefined,
+        true
+      )?.ghostlyAttacks
+    ).toBeUndefined();
+
+    expect(
+      createGameConfigForSetup(
+        2,
+        [HERO_ARYTHEA, HERO_TOVAK],
+        compLaunch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        undefined,
+        true
+      )?.ghostlyAttacks
+    ).toBe(true);
+
+    // Local flow: visible & toggleable on Full Conquest (2P), resets when switching to Solo or Coop.
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(<SetupScreen onComplete={(config) => launched.push(config)} />);
+    const { button, click } = setupControls(dom);
+    try {
+      click("Full Conquest");
+      expect(button(VARIANT_LABEL_GHOSTLY_ATTACKS).getAttribute("aria-pressed")).toBe("false");
+      click(VARIANT_LABEL_GHOSTLY_ATTACKS);
+      expect(button(VARIANT_LABEL_GHOSTLY_ATTACKS).getAttribute("aria-pressed")).toBe("true");
+
+      // Switch to Solo Conquest -> hidden and reset.
+      click("Solo Conquest");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_GHOSTLY_ATTACKS);
+
+      // Switch back to Full Conquest -> off again.
+      click("Full Conquest");
+      expect(button(VARIANT_LABEL_GHOSTLY_ATTACKS).getAttribute("aria-pressed")).toBe("false");
+      click(VARIANT_LABEL_GHOSTLY_ATTACKS);
+      expect(button(VARIANT_LABEL_GHOSTLY_ATTACKS).getAttribute("aria-pressed")).toBe("true");
+
+      // Switch to Full Cooperation -> hidden and reset.
+      click("Full Cooperation");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_GHOSTLY_ATTACKS);
+
+      // Switch back to Full Conquest -> off again; enable and launch.
+      click("Full Conquest");
+      expect(button(VARIANT_LABEL_GHOSTLY_ATTACKS).getAttribute("aria-pressed")).toBe("false");
+      click(VARIANT_LABEL_GHOSTLY_ATTACKS);
+      click("Take your seats");
+      click("Arythea");
+      click("Tovak");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain(
+        `<dt>Variant</dt><dd>${VARIANT_LABEL_GHOSTLY_ATTACKS}</dd>`
+      );
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.ghostlyAttacks).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+
+    // Online create flow: toggle on, verify onCreateOnlineRoom receives ghostlyAttacks: true.
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click("Full Conquest");
+      onlineControls.click(VARIANT_LABEL_GHOSTLY_ATTACKS);
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Arythea");
+      onlineControls.click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.ghostlyAttacks).toBe(true);
+    } finally {
+      onlineDom.unmount();
     }
   });
 });

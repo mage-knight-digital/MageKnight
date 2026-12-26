@@ -113,6 +113,8 @@ pub struct LobbyState {
     pub random_tile_orientation: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pursuit_variant: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ghostly_attacks: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub city_level: Option<u32>,
@@ -174,6 +176,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub pursuit_variant: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub ghostly_attacks: Option<bool>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub city_level: Option<u32>,
@@ -277,6 +282,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "pursuitVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pursuit_variant: Option<bool>,
+        #[serde(default, rename = "ghostlyAttacks")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        ghostly_attacks: Option<bool>,
         #[serde(default, rename = "controlOverOffers")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         control_over_offers: Option<bool>,
@@ -370,6 +378,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "pursuitVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pursuit_variant: Option<bool>,
+        #[serde(default, rename = "ghostlyAttacks")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        ghostly_attacks: Option<bool>,
         #[serde(default, rename = "cityLevel")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         city_level: Option<u32>,

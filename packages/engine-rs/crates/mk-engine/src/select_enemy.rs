@@ -442,11 +442,17 @@ pub(crate) fn compute_unit_combat_bonuses(
 }
 
 fn award_banner_glory_fame(state: &mut GameState, player_idx: usize, amount: u32) {
-    if amount > 0 {
-        state.players[player_idx].fame += amount;
-        if let Some(ref mut combat) = state.combat {
-            combat.fame_gained += amount;
-        }
+    if amount == 0
+        || state
+            .combat
+            .as_ref()
+            .is_some_and(|c| c.combat_context == mk_types::enums::CombatContext::GhostlyAttack)
+    {
+        return;
+    }
+    state.players[player_idx].fame += amount;
+    if let Some(ref mut combat) = state.combat {
+        combat.fame_gained += amount;
     }
 }
 

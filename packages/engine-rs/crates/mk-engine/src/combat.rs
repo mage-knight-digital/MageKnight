@@ -747,6 +747,7 @@ pub(crate) fn settle_defeated_enemies(
         )));
     }
 
+    let is_ghostly_attack = combat.combat_context == CombatContext::GhostlyAttack;
     let mut base_fame = 0u32;
     let mut rep_delta = 0i32;
     let mut non_summoned_count = 0u32;
@@ -768,38 +769,42 @@ pub(crate) fn settle_defeated_enemies(
             if let Some(token_id) = enemy.token_id() {
                 defeated_token_ids.push(token_id.clone());
             }
-            if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
-                base_fame += combat_enemy_defeat_fame(
-                    enemy,
-                    def,
-                    scenario_config,
-                    combat.fame_multiplier,
-                );
-                rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
-                rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
-                if let Some(faction) = def.faction.filter(|_| !enemy.is_faction_leader()) {
-                    defeated_factions.push(faction);
-                }
-                if record_keepable && !enemy.is_faction_leader() {
-                    let pile_token_id = match &enemy.origin {
-                        CombatEnemyOrigin::MapToken { token_id, .. }
-                        | CombatEnemyOrigin::VolkareTroop { token_id }
-                        | CombatEnemyOrigin::Pursuer { token_id, .. }
-                        | CombatEnemyOrigin::Incantation { token_id, .. } => Some(token_id.clone()),
-                        CombatEnemyOrigin::EncounterOnly { .. }
-                        | CombatEnemyOrigin::Summoned { .. }
-                        | CombatEnemyOrigin::SummonedReturned
-                        | CombatEnemyOrigin::FactionLeader { .. }
-                        | CombatEnemyOrigin::VolkarePersonal { .. } => None,
-                    };
-                    keepable_tokens.push(KeptEnemyToken {
-                        enemy_id: enemy.enemy_id.clone(),
-                        token_id: pile_token_id,
-                        name: def.name.to_string(),
-                        attack: def.attack,
-                        attack_element: def.attack_element,
-                        armor: def.armor,
-                    });
+            if !is_ghostly_attack {
+                if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
+                    base_fame += combat_enemy_defeat_fame(
+                        enemy,
+                        def,
+                        scenario_config,
+                        combat.fame_multiplier,
+                    );
+                    rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
+                    rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
+                    if let Some(faction) = def.faction.filter(|_| !enemy.is_faction_leader()) {
+                        defeated_factions.push(faction);
+                    }
+                    if record_keepable && !enemy.is_faction_leader() {
+                        let pile_token_id = match &enemy.origin {
+                            CombatEnemyOrigin::MapToken { token_id, .. }
+                            | CombatEnemyOrigin::VolkareTroop { token_id }
+                            | CombatEnemyOrigin::Pursuer { token_id, .. }
+                            | CombatEnemyOrigin::Incantation { token_id, .. } => {
+                                Some(token_id.clone())
+                            }
+                            CombatEnemyOrigin::EncounterOnly { .. }
+                            | CombatEnemyOrigin::Summoned { .. }
+                            | CombatEnemyOrigin::SummonedReturned
+                            | CombatEnemyOrigin::FactionLeader { .. }
+                            | CombatEnemyOrigin::VolkarePersonal { .. } => None,
+                        };
+                        keepable_tokens.push(KeptEnemyToken {
+                            enemy_id: enemy.enemy_id.clone(),
+                            token_id: pile_token_id,
+                            name: def.name.to_string(),
+                            attack: def.attack,
+                            attack_element: def.attack_element,
+                            armor: def.armor,
+                        });
+                    }
                 }
             }
         }
@@ -814,17 +819,21 @@ pub(crate) fn settle_defeated_enemies(
     }
 
     let player = &mut state.players[player_idx];
-    let bonus_fame = count_fame_per_enemy_bonus(
-        &state.active_modifiers,
-        &player.id,
-        &defeated_summoned_flags,
-    );
-    let scout_bonus = consume_scout_fame_bonus(
-        &mut state.active_modifiers,
-        &player.id,
-        &defeated_token_ids,
-    );
-    let total_fame_gained = base_fame + bonus_fame + scout_bonus;
+    let total_fame_gained = if is_ghostly_attack {
+        0
+    } else {
+        let bonus_fame = count_fame_per_enemy_bonus(
+            &state.active_modifiers,
+            &player.id,
+            &defeated_summoned_flags,
+        );
+        let scout_bonus = consume_scout_fame_bonus(
+            &mut state.active_modifiers,
+            &player.id,
+            &defeated_token_ids,
+        );
+        base_fame + bonus_fame + scout_bonus
+    };
 
     if total_fame_gained > 0 {
         player.fame += total_fame_gained;
@@ -841,7 +850,7 @@ pub(crate) fn settle_defeated_enemies(
     }
 
     let mut faction_tokens_drawn = 0u32;
-    if crate::setup::are_faction_tokens_enabled(&state.scenario_config) {
+    if !is_ghostly_attack && crate::setup::are_faction_tokens_enabled(&state.scenario_config) {
         let player_id = state.players[player_idx].id.clone();
         for faction in defeated_factions {
             if let Some(token_id) =

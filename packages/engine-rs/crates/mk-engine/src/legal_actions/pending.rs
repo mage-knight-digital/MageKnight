@@ -89,6 +89,13 @@ pub(super) fn enumerate_pending(
                 choice.decisions().map(|decision| LegalAction::ResolveVolkareAttack { decision }),
             );
         }
+        ActivePending::GhostlyAttack(choice) => {
+            actions.extend(
+                choice
+                    .decisions()
+                    .map(|decision| LegalAction::ResolveGhostlyAttack { decision }),
+            );
+        }
         ActivePending::PlunderDecision => {
             actions.push(LegalAction::PlunderSite);
             actions.push(LegalAction::DeclinePlunder);

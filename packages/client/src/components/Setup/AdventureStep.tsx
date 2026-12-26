@@ -33,6 +33,7 @@ import {
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
@@ -92,6 +93,9 @@ interface AdventureStepProps {
   readonly onToggleAmbushVariant?: () => void;
   readonly pursuitVariant?: boolean;
   readonly onTogglePursuitVariant?: () => void;
+  /** Competitive 2+P Lost Legion catch-up variant toggle. */
+  readonly ghostlyAttacks?: boolean;
+  readonly onToggleGhostlyAttacks?: () => void;
   /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
   readonly controlOverOffers?: boolean;
   readonly onToggleControlOverOffers?: () => void;
@@ -142,6 +146,8 @@ export function AdventureStep({
   onToggleAmbushVariant,
   pursuitVariant,
   onTogglePursuitVariant,
+  ghostlyAttacks,
+  onToggleGhostlyAttacks,
   controlOverOffers,
   onToggleControlOverOffers,
   higherLevelStartEnabled,
@@ -404,6 +410,7 @@ export function AdventureStep({
           (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
           (ambushVariant !== undefined && onToggleAmbushVariant) ||
           (pursuitVariant !== undefined && onTogglePursuitVariant) ||
+          (ghostlyAttacks !== undefined && onToggleGhostlyAttacks) ||
           (controlOverOffers !== undefined && onToggleControlOverOffers) ||
           (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
@@ -447,6 +454,16 @@ export function AdventureStep({
                 title={VARIANT_PURSUIT_DESCRIPTION}
               >
                 {VARIANT_PURSUIT_LABEL}
+              </button>
+            )}
+            {ghostlyAttacks !== undefined && onToggleGhostlyAttacks && (
+              <button
+                type="button"
+                className={`setup-toggle ${ghostlyAttacks ? "is-on" : ""}`}
+                onClick={onToggleGhostlyAttacks}
+                aria-pressed={ghostlyAttacks}
+              >
+                {VARIANT_LABEL_GHOSTLY_ATTACKS}
               </button>
             )}
             {controlOverOffers !== undefined && onToggleControlOverOffers && (

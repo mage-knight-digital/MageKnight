@@ -212,6 +212,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
             crate::vocab::ACTION_RESOLVE_HIGHER_LEVEL_DRAFT
         }
         LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
+        LegalAction::ResolveGhostlyAttack { .. } => crate::vocab::ACTION_RESOLVE_GHOSTLY_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
         LegalAction::RecruitUnit { .. } => "RECRUIT_UNIT",
@@ -835,6 +836,7 @@ fn populate_action_features(
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
         | LegalAction::ResolveVolkareAttack { .. }
+        | LegalAction::ResolveGhostlyAttack { .. }
         | LegalAction::ResolveGladeWound { .. }
         | LegalAction::DeclareRest
         | LegalAction::CompleteRest {
@@ -1668,6 +1670,9 @@ mod tests {
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
+            LegalAction::ResolveGhostlyAttack {
+                decision: mk_types::legal_action::GhostlyAttackDecision::FullTurn,
+            },
             LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Skip },
             LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3 },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },

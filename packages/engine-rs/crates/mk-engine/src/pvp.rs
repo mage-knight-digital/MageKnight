@@ -106,6 +106,7 @@ pub fn validate_pvp_conditions_at_hex(
         || state.cooperative_assault.is_some()
         || state.pending_cooperative_assault_end_turn.is_some()
         || state.pending_volkare_attack.is_some()
+        || state.pending_ghostly_attack.is_some()
     {
         return Err(PvpBlockReason::CombatAlreadyActive);
     }

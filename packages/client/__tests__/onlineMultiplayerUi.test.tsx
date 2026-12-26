@@ -15,6 +15,7 @@ import {
   SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_GHOSTLY_ATTACKS,
 } from "@mage-knight/shared";
 import {
   installHappyDomGlobals,
@@ -51,6 +52,7 @@ import {
   type LobbySlot,
   type LobbyState,
 } from "../src/rust";
+import { decodeServerMessage } from "../src/rust/decodeServerMessage";
 import { SERVER_MSG_LOBBY_UPDATE } from "../src/rust/types";
 import { createWireState } from "./helpers/clientStateFixtures";
 import {
@@ -1567,6 +1569,150 @@ describe("online setup & lobby UI rendering", () => {
         ambushVariant: true,
       });
       expect(container.textContent).toContain("Ambush Variant");
+    } finally {
+      try {
+        act(() => {
+          root?.unmount();
+        });
+      } finally {
+        globalThis.fetch = origFetch;
+        wsHarness.restore();
+        happyDom.restore();
+      }
+    }
+  });
+
+  it("displays ghostlyAttacks in LobbyScreen, forwards in POST /games, and validates in decodeServerMessage", async () => {
+    const baseLobby: LobbyState = {
+      gameId: "GHO123",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const lobbyOff = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={baseLobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(lobbyOff).not.toContain(VARIANT_LABEL_GHOSTLY_ATTACKS);
+
+    const lobbyOn = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={{ ...baseLobby, ghostlyAttacks: true }}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(lobbyOn).toContain(VARIANT_LABEL_GHOSTLY_ATTACKS);
+
+    expect(
+      decodeServerMessage(
+        JSON.stringify({ type: SERVER_MSG_LOBBY_UPDATE, lobby: baseLobby })
+      )
+    ).not.toBeNull();
+    expect(
+      decodeServerMessage(
+        JSON.stringify({
+          type: SERVER_MSG_LOBBY_UPDATE,
+          lobby: { ...baseLobby, ghostlyAttacks: true },
+        })
+      )
+    ).not.toBeNull();
+    expect(
+      decodeServerMessage(
+        JSON.stringify({
+          type: SERVER_MSG_LOBBY_UPDATE,
+          lobby: { ...baseLobby, ghostlyAttacks: "yes" },
+        })
+      )
+    ).toBeNull();
+
+    const happyDom = installHappyDomGlobals({ url: "http://localhost:3000/" });
+    const wsHarness = installFakeWebSocket({ autoHello: true });
+    const origFetch = globalThis.fetch;
+    const postBodies: Array<Record<string, unknown>> = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/games") && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        postBodies.push(parsed);
+        const lobby: LobbyState = {
+          ...baseLobby,
+          ...(parsed["ghostlyAttacks"] === true ? { ghostlyAttacks: true } : {}),
+        };
+        return new Response(
+          JSON.stringify({
+            protocolVersion: PROTOCOL_VERSION,
+            gameId: "GHO123",
+            playerId: "player_0",
+            sessionToken: "tok_gho",
+            lobby,
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const { App } = await import("../src/App");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let root: ReturnType<typeof createRoot> | null = null;
+    const clickButton = (text: string) => {
+      const btn = Array.from(container.querySelectorAll("button")).find((el) =>
+        el.textContent?.trim().includes(text)
+      );
+      if (!btn) throw new Error(`Button not found: ${text}`);
+      btn.click();
+    };
+
+    try {
+      await act(async () => {
+        root = createRoot(container);
+        root.render(<App />);
+      });
+      await act(async () => {
+        clickButton("Create Game");
+      });
+      await act(async () => {
+        clickButton("Full Conquest");
+      });
+      await act(async () => {
+        clickButton(VARIANT_LABEL_GHOSTLY_ATTACKS);
+      });
+      await act(async () => {
+        clickButton("Choose your hero");
+      });
+      await act(async () => {
+        clickButton("Arythea");
+      });
+      await act(async () => {
+        clickButton("Create room");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(postBodies).toHaveLength(1);
+      expect(postBodies[0]).toMatchObject({
+        playerCount: 2,
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        heroId: HERO_ARYTHEA,
+        ghostlyAttacks: true,
+      });
+      expect(container.textContent).toContain(VARIANT_LABEL_GHOSTLY_ATTACKS);
     } finally {
       try {
         act(() => {

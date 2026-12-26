@@ -92,13 +92,17 @@ export function resolveCombatSealState(
   phase: CombatPhase,
   legalActions: LegalAction[],
   isMyTurn: boolean,
-  isWon = false
+  isWon = false,
+  isGhostlyAttack = false
 ): CombatSealState {
   const endPhase = extractTurnOptions(legalActions).endCombatPhaseAction;
   const strike = findAction(legalActions, ACTION_RESOLVE_ATTACK);
   const confirm = findAction(legalActions, ACTION_SUBSET_CONFIRM);
   const attack = strike ?? confirm;
-  const phaseSeal = isWon ? PHASE_SEALS[COMBAT_PHASE_ATTACK] : PHASE_SEALS[phase];
+  const phaseSeal =
+    isWon || (isGhostlyAttack && phase === COMBAT_PHASE_ASSIGN_DAMAGE)
+      ? PHASE_SEALS[COMBAT_PHASE_ATTACK]
+      : PHASE_SEALS[phase];
   if (!attack) return { ...phaseSeal, action: endPhase, disabled: !isMyTurn || endPhase == null };
   return {
     ...(strike ? RESOLVE_ATTACK_SEAL : CONFIRM_TARGETS_SEAL),
@@ -210,7 +214,13 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
   const canEndMovement = turnOptions.canEndMovement;
   const canAnnounceEndOfRound = turnOptions.canAnnounceEndOfRound;
   const combatSeal = state?.combat
-    ? resolveCombatSealState(state.combat.phase, legalActions, isMyTurn, state.combat.isCombatWon)
+    ? resolveCombatSealState(
+        state.combat.phase,
+        legalActions,
+        isMyTurn,
+        state.combat.isCombatWon,
+        state.combat.isGhostlyAttack
+      )
     : null;
   const sealState = combatSeal ?? resolveTurnSealState(turnOptions, isMyTurn, hasTactic);
 
