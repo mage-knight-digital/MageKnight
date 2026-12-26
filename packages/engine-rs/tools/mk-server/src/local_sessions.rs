@@ -114,6 +114,8 @@ impl GameSession {
         if volkare_combat_level.is_some() || volkare_race_level.is_some() {
             return Err(LobbyError::InvalidPayload(
                 "Volkare difficulty options are not supported on training drills.".to_string(),
+            ));
+        }
         if variants.as_ref().is_some_and(|v| v.magical_seals.is_some()) {
             return Err(LobbyError::InvalidScenario(
                 "Magical Seals variant is only available for competitive multiplayer games (2-4 players)."

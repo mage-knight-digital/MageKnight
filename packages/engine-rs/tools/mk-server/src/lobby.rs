@@ -762,9 +762,6 @@ impl GameRoom {
             self.volkare_race_level,
         )
         .expect("validated volkare difficulty must apply");
-    Ok(())
-}
-
         apply_competitive_variants(
             &mut scenario_config,
             self.player_count,
@@ -1011,9 +1008,6 @@ impl RoomRegistry {
             volkare_combat_level,
             volkare_race_level,
         )?;
-    Ok(())
-}
-
         apply_competitive_variants(&mut scenario_config, player_count, variants)?;
         if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)

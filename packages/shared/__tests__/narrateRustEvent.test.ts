@@ -967,4 +967,22 @@ describe("narrateRustEvent", () => {
       playerId: "player_1",
     });
   });
+
+  it("narrates magicalSealRemoved events", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "magicalSealRemoved",
+          player_id: "player_0",
+          row: 3,
+          mana_color: "blue",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang broke the Magical Seal on row 3 (Blue mana)",
+      category: "lifecycle",
+      playerId: "player_0",
+    });
+  });
 });

@@ -234,12 +234,22 @@ export function LobbyScreen({
               )}
             </div>
           )}
-          {nonStandardDayNight && (
+          {(nonStandardDayNight || lobby.variants?.magicalSeals) && (
             <dl className="setup-feature__facts">
-              <div>
-                <dt>Cycle</dt>
-                <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
-              </div>
+              {lobby.variants?.magicalSeals && (
+                <div>
+                  <dt>Variant</dt>
+                  <dd>
+                    {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(lobby.variants.magicalSeals)})
+                  </dd>
+                </div>
+              )}
+              {nonStandardDayNight && (
+                <div>
+                  <dt>Cycle</dt>
+                  <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
+                </div>
+              )}
             </dl>
           )}
           {openSeats > 0 && (

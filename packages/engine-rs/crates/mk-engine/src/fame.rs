@@ -120,6 +120,23 @@ pub fn award_fame(state: &mut GameState, player_idx: usize, amount: u32) -> u32 
     award_fame_to_player(&mut state.players[player_idx], amount, cap)
 }
 
+/// Split capped combat Fame between non-garrison and garrison enemies.
+///
+/// Allocates post-cap Fame to non-garrison/provoked enemies first so Keep
+/// half-Fame reduction never steals Fame earned from provoked rampagers.
+/// Shared by defeat settlement and `EnemyDefeated` event synthesis so both
+/// paths stay aligned regardless of `combat.enemies` order.
+pub(crate) fn split_capped_fame_non_garrison_first(
+    total_base_fame: u32,
+    garrison_base_fame: u32,
+    actual_fame_gained: u32,
+) -> (u32, u32) {
+    let non_garrison_base = total_base_fame.saturating_sub(garrison_base_fame);
+    let non_garrison_actual = actual_fame_gained.min(non_garrison_base);
+    let garrison_actual = actual_fame_gained.saturating_sub(non_garrison_actual);
+    (non_garrison_actual, garrison_actual)
+}
+
 fn can_attempt_seal_removal(state: &GameState, player_idx: usize) -> bool {
     if state.phase != GamePhase::Round
         || state.game_ended

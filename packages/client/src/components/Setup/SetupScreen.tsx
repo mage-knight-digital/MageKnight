@@ -19,6 +19,7 @@ import type {
   GameConfig,
   HeroId,
   MagicalSealsVariant,
+  ScenarioId,
   TeamId,
   TimeOfDay,
   VolkareCampVariantMode,
@@ -720,6 +721,14 @@ function isBalanced2v2(teams: readonly TeamId[]): boolean {
   return teamA === 2 && teamB === 2;
 }
 
+function supportsMagicalSealsForScenario(scenarioId: ScenarioId | undefined): boolean {
+  return Boolean(
+    scenarioId &&
+      !supportsBalancedDevelopment(scenarioId) &&
+      !isLostRelicScenario(scenarioId)
+  );
+}
+
 export function createGameConfigForSetup(
   playerCount: number,
   selectedHeroes: readonly (HeroId | null)[],
@@ -791,7 +800,7 @@ export function createGameConfigForSetup(
   const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
   const effectiveMagicalSeals =
     playerCount >= 2 &&
-    !supportsBalancedDevelopment(launchConfig.scenarioId) &&
+    supportsMagicalSealsForScenario(launchConfig.scenarioId) &&
     !higherLevelStart
       ? magicalSeals
       : undefined;
@@ -844,7 +853,7 @@ export interface CreateOnlineRoomParams {
   readonly startingLevel?: number;
   readonly higherLevelInfluencePerLevel?: number;
   readonly volkareCombatLevel?: VolkareCombatLevel;
-  readonly volkareRaceLevel?: VolkareRaceLevel;,
+  readonly volkareRaceLevel?: VolkareRaceLevel;
   readonly variants?: {
     readonly magicalSeals?: MagicalSealsVariant;
   };
@@ -975,7 +984,7 @@ export function SetupScreen({
     ? volkareCampTile
     : VOLKARE_CAMP_TILE_EXCLUDED;
   const supportsMagicalSeals =
-    playerCount >= 2 && Boolean(launchConfig && !supportsBalancedDevelopment(launchConfig.scenarioId));
+    playerCount >= 2 && supportsMagicalSealsForScenario(launchConfig?.scenarioId);
   const supportsHigherLevelStart = Boolean(launchConfig && !launchConfig.serverScenario);
   const effectiveMagicalSeals = supportsMagicalSeals ? magicalSeals : undefined;
   const effectiveHigherLevelStart = useMemo(
@@ -1078,7 +1087,7 @@ export function SetupScreen({
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
       }
-      if (nextCount < 2 || (nextLaunch && supportsBalancedDevelopment(nextLaunch.scenarioId))) {
+      if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
       }
       setCityLevelOverride(undefined);
@@ -1154,7 +1163,7 @@ export function SetupScreen({
         isOnlineCreate ? [] : enabledExpansions
       );
       setPlayerCount(nextCount);
-      if (nextCount < 2 || (nextLaunch && supportsBalancedDevelopment(nextLaunch.scenarioId))) {
+      if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
       }
       resizeSeats(nextCount, nextExpansions);

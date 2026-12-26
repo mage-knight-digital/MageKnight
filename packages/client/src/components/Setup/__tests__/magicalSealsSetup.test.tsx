@@ -39,6 +39,9 @@ describe("Magical Seals setup UI", () => {
       false,
       undefined,
       undefined,
+      undefined,
+      undefined,
+      undefined,
       MAGICAL_SEALS_HEAVY
     );
     expect(mpConfig?.variants).toEqual({ magicalSeals: MAGICAL_SEALS_HEAVY });
@@ -60,8 +63,12 @@ describe("Magical Seals setup UI", () => {
       false,
       undefined,
       undefined,
+      undefined,
+      undefined,
+      undefined,
       MAGICAL_SEALS_MILD
     );
+    expect(soloConfig).not.toBeNull();
     expect(soloConfig?.variants).toBeUndefined();
 
     const coopLaunch = getSetupScenarioLaunchConfig("full_cooperation", 2)!;
@@ -81,9 +88,38 @@ describe("Magical Seals setup UI", () => {
       false,
       undefined,
       undefined,
+      undefined,
+      undefined,
+      undefined,
       MAGICAL_SEALS_HEAVY
     );
+    expect(coopConfig).not.toBeNull();
     expect(coopConfig?.variants).toBeUndefined();
+
+    const lostRelicLaunch = getSetupScenarioLaunchConfig("lost_relic_competitive", 2)!;
+    const lostRelicConfig = createGameConfigForSetup(
+      2,
+      [HERO_ARYTHEA, HERO_TOVAK],
+      lostRelicLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      MAGICAL_SEALS_MILD
+    );
+    expect(lostRelicConfig).not.toBeNull();
+    expect(lostRelicConfig?.variants).toBeUndefined();
 
     const higherLevelCombo = createGameConfigForSetup(
       2,
@@ -101,8 +137,16 @@ describe("Magical Seals setup UI", () => {
       false,
       undefined,
       { startingLevel: 3, influencePerLevel: 6 },
+      undefined,
+      undefined,
+      undefined,
       MAGICAL_SEALS_HEAVY
     );
+    expect(higherLevelCombo).not.toBeNull();
+    expect(higherLevelCombo?.higherLevelStart).toEqual({
+      startingLevel: 3,
+      influencePerLevel: 6,
+    });
     expect(higherLevelCombo?.variants).toBeUndefined();
   });
 
@@ -173,5 +217,6 @@ describe("Magical Seals setup UI", () => {
       />
     );
     expect(lobbyHtml).toContain("Magical Seals (Heavy)");
+    expect(lobbyHtml).toContain("<dt>Variant</dt><dd>Magical Seals (Heavy)</dd>");
   });
 });

@@ -873,10 +873,12 @@ pub(crate) fn settle_defeated_enemies(
     );
     if actual_fame_gained > 0 {
         combat.fame_gained += actual_fame_gained;
-        // Allocate post-cap Fame to non-garrison/provoked enemies first so Keep
-        // half-fame reduction never steals Fame earned from provoked rampagers.
-        let non_garrison_fame = total_fame_gained.saturating_sub(garrison_base_fame);
-        let garrison_actual = actual_fame_gained.saturating_sub(non_garrison_fame);
+        let (_non_garrison_actual, garrison_actual) =
+            crate::fame::split_capped_fame_non_garrison_first(
+                total_fame_gained,
+                garrison_base_fame,
+                actual_fame_gained,
+            );
         state.combat_garrison_fame_gained += garrison_actual;
     }
     if non_summoned_count > 0 {

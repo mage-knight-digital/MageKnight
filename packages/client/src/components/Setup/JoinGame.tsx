@@ -419,6 +419,16 @@ export function JoinGame({
         />
 
         <div className="setup-party__next">
+          {lobby.variants?.magicalSeals && (
+            <dl className="setup-feature__facts">
+              <div>
+                <dt>Variant</dt>
+                <dd>
+                  {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(lobby.variants.magicalSeals)})
+                </dd>
+              </div>
+            </dl>
+          )}
           {error && (
             <div className="setup-alert" role="alert">
               {error}

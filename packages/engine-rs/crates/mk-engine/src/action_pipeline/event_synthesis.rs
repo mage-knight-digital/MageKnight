@@ -291,13 +291,14 @@ impl EventContext {
 
         // Detect enemy defeats
         if let Some(combat) = &state.combat {
-            let mut remaining_fame = crate::fame::fame_cap(state)
-                .filter(|&cap| post_fame == cap)
-                .map(|_| post_fame.saturating_sub(self.pre_fame));
-            for enemy in &combat.enemies {
-                if enemy.is_defeated && !self.pre_defeated.contains(&enemy.instance_id) {
-                    let fame = crate::combat_resolution::enemy_definition(enemy).map(|def| {
-                        let nominal = if enemy.is_summoned() {
+            let defeated: Vec<_> = combat
+                .enemies
+                .iter()
+                .filter(|enemy| enemy.is_defeated && !self.pre_defeated.contains(&enemy.instance_id))
+                .map(|enemy| {
+                    let is_garrison = enemy.is_required_for_conquest && !enemy.is_volkare();
+                    let nominal = crate::combat_resolution::enemy_definition(enemy).map(|def| {
+                        if enemy.is_summoned() {
                             0
                         } else {
                             crate::combat::combat_enemy_defeat_fame(
@@ -306,22 +307,45 @@ impl EventContext {
                                 &state.scenario_config,
                                 combat.fame_multiplier,
                             )
-                        };
-                        match remaining_fame.as_mut() {
-                            Some(rem) => {
-                                let capped = nominal.min(*rem);
-                                *rem -= capped;
-                                capped
-                            }
-                            None => nominal,
                         }
                     });
-                    delta_events.push(GameEvent::EnemyDefeated {
-                        player_id: self.player_id.clone(),
-                        enemy_id: enemy.enemy_id.clone(),
-                        fame_gained: fame,
-                    });
-                }
+                    (enemy.enemy_id.clone(), is_garrison, nominal)
+                })
+                .collect();
+            let total_base: u32 = defeated.iter().filter_map(|(_, _, n)| *n).sum();
+            let garrison_base: u32 = defeated
+                .iter()
+                .filter(|(_, is_garrison, _)| *is_garrison)
+                .filter_map(|(_, _, n)| *n)
+                .sum();
+            let mut capped_budgets = crate::fame::fame_cap(state)
+                .filter(|&cap| post_fame == cap)
+                .map(|_| {
+                    crate::fame::split_capped_fame_non_garrison_first(
+                        total_base,
+                        garrison_base,
+                        post_fame.saturating_sub(self.pre_fame),
+                    )
+                });
+            for (enemy_id, is_garrison, nominal) in defeated {
+                let fame = nominal.map(|nom| match capped_budgets.as_mut() {
+                    Some((non_garrison_rem, garrison_rem)) => {
+                        let rem = if is_garrison {
+                            garrison_rem
+                        } else {
+                            non_garrison_rem
+                        };
+                        let capped = nom.min(*rem);
+                        *rem -= capped;
+                        capped
+                    }
+                    None => nom,
+                });
+                delta_events.push(GameEvent::EnemyDefeated {
+                    player_id: self.player_id.clone(),
+                    enemy_id,
+                    fame_gained: fame,
+                });
             }
         }
 

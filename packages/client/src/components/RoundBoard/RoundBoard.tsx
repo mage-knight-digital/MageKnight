@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+  MANA_GOLD,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   formatDayNightSequenceSummary,
@@ -239,7 +240,11 @@ export function RoundBoard() {
                     key={seal.row}
                     className={`round-board__seal is-${seal.color}${index === 0 ? " is-lowest" : ""}`}
                     aria-label={`Row ${seal.row} ${formatEntityName(seal.color)} seal${index === 0 ? " (active cap)" : ""}`}
-                    title={`Row ${seal.row} (Fame ${seal.threshold}): ${formatEntityName(seal.color)} mana`}
+                    title={`Row ${seal.row} (Fame ${seal.threshold}): ${
+                      seal.color === MANA_GOLD
+                        ? "any legally usable mana color"
+                        : `${formatEntityName(seal.color)} mana`
+                    }`}
                   >
                     R{seal.row}
                   </li>

@@ -458,10 +458,7 @@ fn basic_seal_payment_lowest_only_free_action_source_die_and_undo() {
         },
     ];
     state.players[0].pure_mana.push(make_token(ManaColor::Red));
-    state.source.dice = vec![
-        make_die("d_gold", ManaColor::Gold, false),
-        make_die("d_blue", ManaColor::Blue, false),
-    ];
+    state.source.dice = vec![make_die("d_gold", ManaColor::Gold, false)];
 
     let mut undo = UndoStack::new();
     // Higher seal (row 5) cannot be removed while row 3 remains.
@@ -489,6 +486,11 @@ fn basic_seal_payment_lowest_only_free_action_source_die_and_undo() {
     )
     .unwrap();
     assert_eq!(lowest_blocking_seal(&state).map(|s| s.row), Some(5));
+    assert!(state
+        .source
+        .dice
+        .iter()
+        .any(|d| d.id.as_str() == "d_gold" && d.taken_by_player_id.is_some()));
     assert!(state.players[0]
         .flags
         .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
@@ -508,6 +510,11 @@ fn basic_seal_payment_lowest_only_free_action_source_die_and_undo() {
     assert!(undo.can_undo());
     apply_action(&mut state, &mut undo, 0, &LegalAction::Undo).unwrap();
     assert_eq!(lowest_blocking_seal(&state).map(|s| s.row), Some(3));
+    assert!(state
+        .source
+        .dice
+        .iter()
+        .any(|d| d.id.as_str() == "d_gold" && d.taken_by_player_id.is_none()));
     assert!(!state.players[0]
         .flags
         .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
@@ -587,7 +594,9 @@ fn seal_removal_blocked_during_assign_damage_resting_and_pending_choices() {
         .any(|a| matches!(a, LegalAction::RemoveMagicalSeal { .. })));
 
     // Out-of-turn player cannot act (enumeration AND direct execution).
+    // Fund player 1 with a Red crystal so the active-player guard (not mana shortage) rejects them.
     state.round_phase = RoundPhase::PlayerTurns;
+    state.players[1].crystals.red = 1;
     assert!(!enumerate_legal_actions(&state, 1)
         .actions
         .iter()
@@ -598,6 +607,10 @@ fn seal_removal_blocked_during_assign_damage_resting_and_pending_choices() {
         mana_color: ManaColor::Red,
     };
     assert!(apply_action(&mut state, &mut reject_undo, 1, &seal_action).is_err());
+    assert_eq!(lowest_blocking_seal(&state).map(|s| s.row), Some(2));
+    assert_eq!(state.players[1].crystals.red, 1);
+    assert!(!reject_undo.can_undo());
+    state.players[1].crystals.red = 0;
 
     // Ended game blocks direct execution.
     state.game_ended = true;
@@ -820,4 +833,65 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     // +4 Blitz bonus (5 + 4 = 9) must clamp at 7 (never leak onto sealed Row 3).
     assert_eq!(blitz.players[0].fame, 7);
     assert_eq!(blitz.players[0].level, 2);
+}
+
+#[test]
+fn enemy_defeated_events_allocate_non_garrison_first_under_seal_cap() {
+    let mut state = setup_mp_with_seals(77, MagicalSealsVariant::Mild);
+    state.magical_seals = vec![MagicalSeal {
+        row: 3,
+        threshold: LEVEL_THRESHOLDS[2], // 8 -> cap 7
+        color: ManaColor::Red,
+    }];
+
+    // Place required garrison enemy (Ironclads, fame 4) BEFORE provoked rampager (Prowlers, fame 2).
+    // Starting at fame 5 with cap 7 -> total actual gain is 2.
+    // Settlement allocates non-garrison first (Prowlers = 2, Ironclads = 0), so emitted events must agree.
+    let keep_coord = HexCoord::new(1, 0);
+    let garrison_id = mk_data::enemies::ENEMY_IRONCLADS;
+    let rampager_id = mk_data::enemies::ENEMY_PROWLERS;
+    assert_eq!(mk_data::enemies::get_enemy(garrison_id).unwrap().fame, 4);
+    assert_eq!(mk_data::enemies::get_enemy(rampager_id).unwrap().fame, 2);
+
+    state.players[0].fame = 5;
+    state.combat_garrison_fame_gained = 0;
+    let mut combat = make_combat_state(
+        CombatPhase::Attack,
+        make_basic_enemy("g_first", garrison_id, true),
+        CombatContext::OtherPlayerFortifiedSite,
+        false,
+        keep_coord,
+        Some(("g_first", CombatType::Melee)),
+    );
+    combat
+        .enemies
+        .push(make_basic_enemy("r_second", rampager_id, false));
+    combat.declared_attack_targets = Some(vec![
+        CombatInstanceId::from("g_first"),
+        CombatInstanceId::from("r_second"),
+    ]);
+    state.combat = Some(combat);
+    state.players[0].combat_accumulator.attack.normal = 30;
+    state.players[0].combat_accumulator.attack.normal_elements.fire = 30;
+
+    let mut undo = UndoStack::new();
+    let result = apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 7);
+    assert_eq!(state.combat_garrison_fame_gained, 0);
+    assert!(result.events.iter().any(|ev| matches!(
+        ev,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained: Some(0),
+            ..
+        } if enemy_id.as_str() == garrison_id
+    )));
+    assert!(result.events.iter().any(|ev| matches!(
+        ev,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained: Some(2),
+            ..
+        } if enemy_id.as_str() == rampager_id
+    )));
 }

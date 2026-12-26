@@ -2454,6 +2454,7 @@ fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: params.city_level,
+        variants: mk_types::state::CompetitiveVariantsConfig::default(),
         fame_per_level_crossed,
         extra_source_dice: extra_slots,
         extra_unit_offer_slots: extra_slots,

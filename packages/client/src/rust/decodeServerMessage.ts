@@ -1,4 +1,5 @@
 import {
+  ALL_MANA_COLORS,
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
@@ -13,6 +14,7 @@ import {
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
   isMagicalSealsVariant,
+  type ManaColor,
 } from "@mage-knight/shared";
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
@@ -22,6 +24,7 @@ import {
   ACTION_INITIATE_PVP,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_PROPOSE_VOLKARE_COOP,
+  ACTION_REMOVE_MAGICAL_SEAL,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_RESPOND_TO_VOLKARE_COOP,
@@ -126,12 +129,17 @@ function isCompetitiveVariantsConfig(value: unknown): boolean {
   return seals === undefined || seals === null || isMagicalSealsVariant(seals);
 }
 
+function isManaColorValue(value: unknown): value is ManaColor {
+  return typeof value === "string" && (ALL_MANA_COLORS as readonly string[]).includes(value);
+}
+
 function isMagicalSeal(value: unknown): boolean {
   return (
     isRecord(value) &&
     isCounter(value["row"]) &&
+    value["row"] >= 1 &&
     isCounter(value["threshold"]) &&
-    typeof value["color"] === "string"
+    isManaColorValue(value["color"])
   );
 }
 
@@ -444,6 +452,9 @@ export function isActionToken(value: unknown): value is LegalAction {
   }
   if (variant === ACTION_FORCE_PVP_RETREAT) {
     return isHexCoord(payload["destination"]) && isCounter(payload["cost"]);
+  }
+  if (variant === ACTION_REMOVE_MAGICAL_SEAL) {
+    return isCounter(payload["row"]) && payload["row"] >= 1 && isManaColorValue(payload["mana_color"]);
   }
   return true;
 }

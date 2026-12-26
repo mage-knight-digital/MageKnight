@@ -578,9 +578,9 @@ mod tests {
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 102, 0x0),
+            (ACTION_TYPE_VOCAB_NAME, 102, 0xc359_f385_587e_14d5),
             (MODE_VOCAB_NAME, 34, 0x6dca_c9e6_70f6_dce1),
-            (SOURCE_VOCAB_NAME, 172, 0x0),
+            (SOURCE_VOCAB_NAME, 172, 0xf0cd_4f6d_0fc7_7629),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -698,7 +698,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 21);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 22);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

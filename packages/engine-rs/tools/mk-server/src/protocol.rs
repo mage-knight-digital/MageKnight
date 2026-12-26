@@ -134,6 +134,8 @@ pub struct LobbyState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub volkare_race_level: Option<VolkareRaceLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub variants: Option<CompetitiveVariantsConfig>,
 }
 
@@ -205,6 +207,8 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub volkare_race_level: Option<VolkareRaceLevel>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub variants: Option<CompetitiveVariantsConfig>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]

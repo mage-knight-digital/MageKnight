@@ -2239,7 +2239,7 @@ fn build_combat_transposition_key(
         pending_source_opening_returns,
         night_incantation_players: _,
         magical_seals,
-        combat_garrison_fame_gained: _,
+        combat_garrison_fame_gained,
     } = state;
 
     let player = &players[0];
@@ -2350,13 +2350,17 @@ fn build_combat_transposition_key(
         });
     });
     enc.write_if_changed(
-        root.is_some_and(|r| magical_seals == &r.magical_seals),
+        root.is_some_and(|r| {
+            magical_seals == &r.magical_seals
+                && *combat_garrison_fame_gained == r.combat_garrison_fame_gained
+        }),
         |e| {
             e.write_slice(magical_seals, |e, seal| {
                 e.write_u32(seal.row);
                 e.write_u32(seal.threshold);
                 e.write_mana_color(seal.color);
             });
+            e.write_u32(*combat_garrison_fame_gained);
         },
     );
 
@@ -7125,5 +7129,23 @@ mod tests {
     fn extract_max_block_handles_conditional_cold_toughness() {
         let ct = mk_data::cards::get_card(mk_data::cards::CARD_TOVAK_COLD_TOUGHNESS).unwrap();
         assert_eq!(extract_max_block(&ct.powered_effect), Some(8));
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_combat_garrison_fame_gained() {
+        let mut s1 = setup_combat_state(&["prowlers_1"], vec![CARD_RAGE]);
+        let mut s2 = s1.clone();
+        s1.combat_garrison_fame_gained = 4;
+        s2.combat_garrison_fame_gained = 2;
+        assert_ne!(
+            build_combat_transposition_key(&s1, None),
+            build_combat_transposition_key(&s2, None),
+        );
+        // Delta encoding against a root with a different value must also differ.
+        let root = s1.clone();
+        assert_ne!(
+            build_combat_transposition_key(&s1, Some(&root)),
+            build_combat_transposition_key(&s2, Some(&root)),
+        );
     }
 }

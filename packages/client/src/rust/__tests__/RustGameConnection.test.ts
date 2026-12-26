@@ -3262,4 +3262,33 @@ test("sendNewGame forwards variants only on hotseat and decodeServerMessage vali
   } finally {
     online.connection.disconnect();
   }
+
+  const actionConn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    const validBefore = actionConn.options.onGameUpdate.mock.calls.length;
+    actionConn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        events: [],
+        legal_actions: [{ RemoveMagicalSeal: { row: 3, mana_color: "blue" } }],
+        epoch: 3,
+      })
+    );
+    expect(actionConn.options.onGameUpdate.mock.calls.length).toBe(validBefore + 1);
+
+    const errBefore = actionConn.options.onError.mock.calls.length;
+    actionConn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        events: [],
+        legal_actions: [{ RemoveMagicalSeal: {} }],
+        epoch: 4,
+      })
+    );
+    expect(actionConn.options.onError.mock.calls.length).toBe(errBefore + 1);
+  } finally {
+    actionConn.connection.disconnect();
+  }
 });
