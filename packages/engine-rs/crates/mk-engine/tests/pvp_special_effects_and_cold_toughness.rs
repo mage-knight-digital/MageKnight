@@ -755,6 +755,7 @@ fn partial_block_suppresses_block_specials_and_full_block_chains_burning_shield_
             ChoiceResolution::PvpBlockEffectTarget {
                 kind,
                 eligible_unit_ids,
+                candidate_unit_ids: _,
                 remaining_burning_destroys: 0,
                 follow_up_shield_bash,
             } => {
@@ -1330,6 +1331,7 @@ fn multiple_burning_shield_destroys_prompt_sequentially_before_shield_bash() {
             ChoiceResolution::PvpBlockEffectTarget {
                 kind,
                 eligible_unit_ids,
+                candidate_unit_ids: _,
                 remaining_burning_destroys,
                 follow_up_shield_bash,
             } => {
@@ -1351,6 +1353,7 @@ fn multiple_burning_shield_destroys_prompt_sequentially_before_shield_bash() {
             ChoiceResolution::PvpBlockEffectTarget {
                 kind,
                 eligible_unit_ids,
+                candidate_unit_ids: _,
                 remaining_burning_destroys,
                 follow_up_shield_bash,
             } => {

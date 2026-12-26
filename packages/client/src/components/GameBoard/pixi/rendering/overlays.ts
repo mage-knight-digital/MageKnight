@@ -28,7 +28,8 @@ export type MoveHighlightType =
   | "cost_reduction"
   | "pursuit_move"
   | "underground_travel"
-  | "secret_site";
+  | "secret_site"
+  | "pvp_retreat";
 
 /**
  * Movement highlight data for a hex
@@ -50,6 +51,7 @@ const HIGHLIGHT_COLORS: Record<MoveHighlightType | "hover", number> = {
   pursuit_move: 0xff8833, // Amber - pursuing enemy tie-break move
   underground_travel: 0x33cccc, // Cyan - underground passage travel
   secret_site: 0xcc66ff, // Magenta - secret dungeon/tomb placement
+  pvp_retreat: 0xff3366, // Crimson - PvP forced retreat destination
   hover: 0xffffff,       // White - hover highlight
   none: 0x000000,        // Black - no highlight
 };
@@ -170,7 +172,8 @@ export function renderHexOverlays(
       highlight.type === "cost_reduction" ||
       highlight.type === "pursuit_move" ||
       highlight.type === "underground_travel" ||
-      highlight.type === "secret_site"
+      highlight.type === "secret_site" ||
+      highlight.type === "pvp_retreat"
     ) {
       // Per-hex fill and border so individually selectable targets stand out
       // without merging around excluded interior hexes (e.g. player hex, lakes).
@@ -250,8 +253,8 @@ export function renderHexOverlays(
       }
     }
 
-    // Add cost badge only for hovered hex
-    if (isHovered && highlight.cost !== undefined && highlight.cost > 0) {
+    // Add cost badge for hovered hex (and always for PvP forced retreat targets)
+    if ((isHovered || highlight.type === "pvp_retreat") && highlight.cost !== undefined && highlight.cost > 0) {
       const badgeX = x;
       const badgeY = y + HEX_SIZE * 0.5;
 

@@ -764,8 +764,12 @@ export function narrateRustEvent(
         const victorName = victorId ? heroName(players, victorId) : "Victor";
         const loserName = loserId ? heroName(players, loserId) : "Opponent";
         const fameSuffix = fameGained > 0 ? ` (+${fameGained} Fame)` : "";
+        const keepSuffix =
+          field(event, "keep_transferred", "keepTransferred") === true
+            ? " and captured the Keep"
+            : "";
         return msg(
-          `PvP ended: ${victorName} drove back ${loserName}${fameSuffix}`,
+          `PvP ended: ${victorName} drove back ${loserName}${keepSuffix}${fameSuffix}`,
           EVENT_CATEGORY.COMBAT,
           victorId,
         );

@@ -1010,6 +1010,7 @@ fn fame_matrix_keep_capture_and_partial_vs_full_defender_victor() {
         GameEvent::PvpCombatEnded {
             outcome: PvpCombatOutcome::VictoryByRetreat,
             fame_gained: 5,
+            keep_transferred: true,
             ..
         }
     )));
@@ -1039,7 +1040,7 @@ fn fame_matrix_keep_capture_and_partial_vs_full_defender_victor() {
         },
     );
     let epoch = state_p.action_epoch;
-    apply_checked_action(
+    let def_res = apply_checked_action(
         &mut state_p,
         &mut undo_p,
         1,
@@ -1050,6 +1051,15 @@ fn fame_matrix_keep_capture_and_partial_vs_full_defender_victor() {
         epoch,
     )
     .unwrap();
+    assert!(def_res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::PvpCombatEnded {
+            outcome: PvpCombatOutcome::VictoryByRetreat,
+            fame_gained: 1,
+            keep_transferred: false,
+            ..
+        }
+    )));
     assert_eq!(state_p.players[1].fame, 14);
     assert_eq!(state_p.players[1].level, 3, "level-up must wait until regular EndTurn");
     assert!(!state_p.players[1].flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));

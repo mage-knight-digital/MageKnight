@@ -1038,6 +1038,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             loser_id: Some(PlayerId::from(SAMPLE_PLAYER_1_ID)),
             fame_gained: 3,
             aggressor_withdrew_to: None,
+            keep_transferred: true,
         },
         GameEvent::PvpCombatEnded {
             aggressor_id: player_id.clone(),
@@ -1047,6 +1048,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             loser_id: None,
             fame_gained: 0,
             aggressor_withdrew_to: Some(from),
+            keep_transferred: false,
         },
         GameEvent::GameEnded {
             reason: SAMPLE_REASON.to_string(),

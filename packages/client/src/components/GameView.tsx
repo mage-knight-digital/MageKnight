@@ -52,6 +52,15 @@ import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
 import { CooperativeAssaultOverlay } from "./Overlays/CooperativeAssaultOverlay";
 import { GameOverOverlay } from "./Overlays/GameOverOverlay";
 import { CombatOverlay, PixiCombatOverlay } from "./Combat";
+import {
+  PvpAssignDamagePanel,
+  PvpAttendanceModal,
+  PvpCombatHud,
+  PvpInitiationPrompt,
+  PvpTargetPicker,
+} from "./Pvp";
+import { extractPvpAttendanceActions } from "../rust/legalActionUtils";
+import { PENDING_KIND_PLUNDER, PVP_PHASE_DEFENDER_ATTENDANCE } from "../rust/types";
 import { isUnitRewardActive, OFFER_PANE_UNITS, OfferView, type OfferPane } from "./OfferView";
 import { ReplayControls, PolicyInfoPanel } from "./Replay";
 import { ActivityFeed } from "./ActivityFeed/ActivityFeed";
@@ -75,6 +84,12 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
 
   const isUnitRewardPending = isUnitRewardActive(myPlayer, legalActions);
   const effectiveOfferViewVisible = isOfferViewVisible || isUnitRewardPending;
+
+  const isAwaitingPvpAttendance =
+    state?.pvpCombat?.phase === PVP_PHASE_DEFENDER_ATTENDANCE &&
+    state.pvpCombat.defenderAttendance == null &&
+    myPlayer?.pending?.kind !== PENDING_KIND_PLUNDER &&
+    extractPvpAttendanceActions(legalActions).length > 0;
 
   // Clear manual offer-view visibility whenever mandatory unit-reward mode takes over
   // so OfferView closes cleanly once the reward resolves (or transitions to a Spell/AA reward).
@@ -152,11 +167,15 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <LevelUpRewardSelection />
       <HigherLevelDraftOverlay />
       <DraftAtStartOverlay />
-      <ManaStealDecision />
-      <RethinkDecision />
+      {!isAwaitingPvpAttendance && (
+        <>
+          <ManaStealDecision />
+          <RethinkDecision />
+          <PreparationDecision />
+          <SparingPowerDecision />
+        </>
+      )}
       <MidnightMeditationDecision />
-      <PreparationDecision />
-      <SparingPowerDecision />
       <LongNightDecision />
       <ManaSearchReroll />
       <BannerProtectionDecision />
@@ -191,6 +210,11 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         onClose={handleCloseHealing}
       />
       <CooperativeAssaultOverlay launcherHost={assaultLauncherHost} />
+      <PvpInitiationPrompt />
+      <PvpAttendanceModal />
+      <PvpCombatHud />
+      <PvpAssignDamagePanel />
+      <PvpTargetPicker />
       <GameOverOverlay onReturnToMenu={onReturnToMenu} />
       {activeCombat && (
         <>

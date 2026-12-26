@@ -724,6 +724,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::PvpBlockEffectTarget {
             kind,
             eligible_unit_ids,
+            candidate_unit_ids,
             remaining_burning_destroys,
             follow_up_shield_bash,
         } => {
@@ -733,15 +734,19 @@ pub(crate) fn resolve_pending_choice_with_undo(
             }
             let kind = *kind;
             let eligible = eligible_unit_ids.clone();
+            let candidates = candidate_unit_ids.clone();
             let remaining_burning_destroys = *remaining_burning_destroys;
             let follow_up = follow_up_shield_bash.clone();
             crate::pvp::resolve_pvp_block_effect_target(
                 state,
                 player_idx,
-                kind,
-                &eligible,
-                remaining_burning_destroys,
-                follow_up,
+                crate::pvp::PvpBlockEffectTargetArgs {
+                    kind,
+                    eligible_unit_ids: &eligible,
+                    candidate_unit_ids: &candidates,
+                    remaining_burning_destroys,
+                    follow_up_shield_bash: follow_up,
+                },
                 choice_index,
             )
             .map_err(ResolveChoiceError::InternalError)?;

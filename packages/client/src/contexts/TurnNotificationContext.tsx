@@ -20,8 +20,14 @@ import {
 import { formatEntityName, parseDarknessCheckEvent } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
 import {
+  PVP_OUTCOME_VICTORY_BY_RETREAT,
+  PVP_PHASE_MELEE,
+  PVP_PHASE_RANGED_SIEGE,
   RUST_EVENT_DARKNESS_CHECK,
   RUST_EVENT_GAME_STARTED,
+  RUST_EVENT_PVP_ATTACK_CANCELLED,
+  RUST_EVENT_PVP_COMBAT_ENDED,
+  RUST_EVENT_PVP_DAMAGE_ASSIGNED,
   RUST_EVENT_ROUND_ENDED,
   RUST_EVENT_TURN_ENDED,
   RUST_EVENT_TURN_STARTED,
@@ -38,11 +44,17 @@ export const NOTIFICATION_TURN_CHANGE = "turn-change" as const;
 export const NOTIFICATION_ROUND_END = "round-end" as const;
 /** Notification type for permanent nightfall in Darkness is Coming */
 export const NOTIFICATION_DARKNESS_FALLEN = "darkness-fallen" as const;
+/** Notification type for PvP combat outcome (retreat victory or draw) */
+export const NOTIFICATION_PVP_OUTCOME = "pvp-outcome" as const;
+/** Notification type for PvP combat alerts (knockout or cancelled attack) */
+export const NOTIFICATION_PVP_ALERT = "pvp-alert" as const;
 
 export type NotificationType =
   | typeof NOTIFICATION_TURN_CHANGE
   | typeof NOTIFICATION_ROUND_END
-  | typeof NOTIFICATION_DARKNESS_FALLEN;
+  | typeof NOTIFICATION_DARKNESS_FALLEN
+  | typeof NOTIFICATION_PVP_OUTCOME
+  | typeof NOTIFICATION_PVP_ALERT;
 
 export interface DerivedTurnNotification {
   readonly message: string;
@@ -82,6 +94,29 @@ function readStringField(
 ): string | undefined {
   const value = record[snakeKey] ?? record[camelKey];
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function readBoolField(
+  record: Record<string, unknown>,
+  snakeKey: string,
+  camelKey: string
+): boolean {
+  return record[snakeKey] === true || record[camelKey] === true;
+}
+
+function readHeroName(state: ClientGameState, playerId: string | undefined, fallback: string): string {
+  if (!playerId) return fallback;
+  const target = state.players.find((p) => p.id === playerId);
+  return target?.hero ? formatEntityName(target.hero) : playerId;
+}
+
+function formatHexCoord(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const rec = value as Record<string, unknown>;
+  if (typeof rec["q"] === "number" && typeof rec["r"] === "number") {
+    return `(${rec["q"]}, ${rec["r"]})`;
+  }
+  return undefined;
 }
 
 function formatTurnChangeMessage(
@@ -132,6 +167,89 @@ export function deriveTurnNotification(
       message: `Darkness Check${diceLabel} — Day continues`,
       type: NOTIFICATION_ROUND_END,
     };
+  }
+
+  // PvP combat outcome takes priority over subsequent turn transitions.
+  for (let i = newEvents.length - 1; i >= 0; i--) {
+    const rec = asEventRecord(newEvents[i]);
+    if (!rec || rec["type"] !== RUST_EVENT_PVP_COMBAT_ENDED) continue;
+    const outcome = rec["outcome"];
+    if (outcome === PVP_OUTCOME_VICTORY_BY_RETREAT) {
+      const victorName = readHeroName(
+        state,
+        readStringField(rec, "victor_id", "victorId"),
+        "Victor"
+      );
+      const loserName = readHeroName(
+        state,
+        readStringField(rec, "loser_id", "loserId"),
+        "Opponent"
+      );
+      const rawFame = rec["fame_gained"] ?? rec["fameGained"];
+      const fameGained = typeof rawFame === "number" && Number.isFinite(rawFame) ? rawFame : 0;
+      const keepSuffix = readBoolField(rec, "keep_transferred", "keepTransferred")
+        ? " and captured the Keep"
+        : "";
+      const fameSuffix = fameGained > 0 ? ` (+${fameGained} Fame)` : "";
+      return {
+        message: `PvP Victory: ${victorName} drove back ${loserName}${keepSuffix}${fameSuffix}`,
+        type: NOTIFICATION_PVP_OUTCOME,
+      };
+    }
+    const withdrew = formatHexCoord(rec["aggressor_withdrew_to"] ?? rec["aggressorWithdrewTo"]);
+    return {
+      message: withdrew
+        ? `PvP Draw — aggressor withdrew to ${withdrew}`
+        : "PvP combat ended in a draw",
+      type: NOTIFICATION_PVP_OUTCOME,
+    };
+  }
+
+  // PvP alerts: cancelled attack or hero knockout.
+  for (let i = newEvents.length - 1; i >= 0; i--) {
+    const rec = asEventRecord(newEvents[i]);
+    if (!rec) continue;
+    if (rec["type"] === RUST_EVENT_PVP_ATTACK_CANCELLED) {
+      const attackerName = readHeroName(
+        state,
+        readStringField(rec, "attacker_id", "attackerId"),
+        "Attacker"
+      );
+      const blockerName = readHeroName(
+        state,
+        readStringField(rec, "blocker_id", "blockerId"),
+        "Defender"
+      );
+      const phase =
+        rec["phase"] === PVP_PHASE_RANGED_SIEGE
+          ? "Ranged/Siege"
+          : rec["phase"] === PVP_PHASE_MELEE
+            ? "Melee"
+            : "PvP";
+      return {
+        message: `${blockerName} cancelled ${attackerName}'s ${phase} attack`,
+        type: NOTIFICATION_PVP_ALERT,
+      };
+    }
+    if (
+      rec["type"] === RUST_EVENT_PVP_DAMAGE_ASSIGNED &&
+      readBoolField(rec, "knocked_out", "knockedOut")
+    ) {
+      const attackerName = readHeroName(
+        state,
+        readStringField(rec, "attacker_id", "attackerId"),
+        "Attacker"
+      );
+      const blockerName = readHeroName(
+        state,
+        readStringField(rec, "blocker_id", "blockerId"),
+        "Defender"
+      );
+      return {
+        message: `${blockerName} was knocked out by ${attackerName}!`,
+        type: NOTIFICATION_PVP_ALERT,
+      };
+    }
   }
 
   // Prefer explicit Rust "turnStarted" (latest in batch wins, e.g. after dummy player turn)

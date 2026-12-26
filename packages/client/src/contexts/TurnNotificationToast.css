@@ -26,6 +26,18 @@
   background: #101628;
   border-top-color: #9bb8e8;
 }
+.turn-notification-toast--pvp-outcome,
+.turn-notification-toast--pvp-alert {
+  max-width: min(92vw, 44rem);
+  white-space: normal;
+  font-size: 1.3rem;
+}
+.turn-notification-toast--pvp-outcome {
+  border-top-color: var(--accent);
+}
+.turn-notification-toast--pvp-alert {
+  border-top-color: #ff5a78;
+}
 .turn-notification-toast:hover { background: var(--table-ground); }
 
 @keyframes toast-slide-in {
