@@ -556,6 +556,35 @@ impl PostPaymentResourceCheck {
     }
 }
 
+/// Whether a zero-mana card effect (`CardManaCost::Free`) directly consumes
+/// an active `ManaTokenSource::Immediate` token (including `ConvertManaToCrystal`
+/// inside a `Compound` such as Goldyx's Crystal Joy).
+pub(crate) fn free_effect_consumes_immediate_mana(
+    state: &GameState,
+    player_idx: usize,
+    effect: &CardEffect,
+    source_hand_index: Option<usize>,
+) -> bool {
+    match effect {
+        CardEffect::ConvertManaToCrystal => super::multi_step::can_crystallize(state, player_idx),
+        CardEffect::PureMagic { .. } => super::multi_step::pure_magic_payable_colors(state, |color| {
+            crate::mana::can_pay_color_using_immediate_mana(state, player_idx, color)
+        })
+        .next()
+        .is_some(),
+        CardEffect::BloodOfAncientsBasic => {
+            super::blood_of_ancients::is_basic_resolvable(state, player_idx)
+        }
+        CardEffect::MagicTalentBasic => {
+            super::magic_talent::is_basic_resolvable(state, player_idx, source_hand_index)
+        }
+        CardEffect::Compound { effects } => effects.iter().any(|sub| {
+            free_effect_consumes_immediate_mana(state, player_idx, sub, source_hand_index)
+        }),
+        _ => false,
+    }
+}
+
 /// Whether spending `payment` leaves `effect`'s required mana/crystal/die resources intact.
 pub(crate) fn payment_preserves_effect_resources(
     state: &GameState,

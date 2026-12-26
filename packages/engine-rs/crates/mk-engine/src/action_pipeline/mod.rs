@@ -190,6 +190,19 @@ fn dispatch_action(
     player_idx: usize,
     action: &LegalAction,
 ) -> Result<ApplyResult, ApplyError> {
+    if state.players[player_idx].pending.active.is_none()
+        && state.players[player_idx].has_immediate_spend_mana()
+        && !crate::legal_actions::is_action_allowed_during_immediate_spend(
+            state,
+            player_idx,
+            action,
+        )
+    {
+        return Err(ApplyError::InternalError(format!(
+            "{action:?}: must spend Invocation mana immediately"
+        )));
+    }
+
     if matches!(
         action,
         LegalAction::EnterSite

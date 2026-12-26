@@ -116,11 +116,11 @@ fn is_custom_skill_precondition_met(
                 })
             }
         }
-        SKILL_ARYTHEA_INVOCATION => player
-            .hand
-            .iter()
-            .enumerate()
-            .any(|(idx, _)| excluded_hand_index != Some(idx)),
+        SKILL_ARYTHEA_INVOCATION => skills_complex::has_invocation_options(
+            state,
+            player_idx,
+            excluded_hand_index,
+        ),
         SKILL_ARYTHEA_POLARIZATION => skills_complex::has_polarization_options(state, player_idx),
         SKILL_KRANG_CURSE => {
             if let Some(pvp) = state.pvp_combat.as_deref() {
@@ -402,6 +402,13 @@ pub(crate) fn apply_use_skill(
     })?;
 
     // Reject unavailable custom skills before consuming the cooldown.
+    if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION
+        && !skills_complex::has_invocation_options(state, player_idx, None)
+    {
+        return Err(ApplyError::InternalError(
+            "Invocation: no immediately spendable mana options".into(),
+        ));
+    }
     if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION
         && !skills_complex::has_polarization_options(state, player_idx)
     {
@@ -1187,6 +1194,10 @@ fn universal_power_colors(state: &GameState, player_idx: usize) -> impl Iterator
     UNIVERSAL_POWER_COLORS
         .into_iter()
         .filter(move |&color| crate::mana::can_afford_for_current_mode(state, player_idx, color))
+}
+
+pub(crate) fn has_universal_power_mana(state: &GameState, player_idx: usize) -> bool {
+    universal_power_colors(state, player_idx).next().is_some()
 }
 
 pub(crate) fn apply_universal_power(

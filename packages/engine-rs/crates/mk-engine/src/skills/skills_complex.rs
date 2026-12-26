@@ -1031,6 +1031,29 @@ pub(crate) fn execute_flight_destination(
     Ok(())
 }
 
+fn has_lake_safe_modifier(state: &GameState, player_idx: usize) -> bool {
+    use mk_types::modifier::{ModifierEffect, TerrainOrAll};
+    let player_id = &state.players[player_idx].id;
+    state.active_modifiers.iter().any(|m| {
+        crate::modifiers::modifier_applies_to_player(m, player_id)
+            && matches!(
+                m.effect,
+                ModifierEffect::TerrainSafe {
+                    terrain: TerrainOrAll::Specific(mk_types::enums::Terrain::Lake)
+                }
+            )
+    })
+}
+
+/// Whether Braevalar's Secret Ways can immediately consume an active `Immediate` Blue token.
+pub(crate) fn can_secret_ways_spend_immediate_blue(
+    state: &GameState,
+    player_idx: usize,
+) -> bool {
+    !has_lake_safe_modifier(state, player_idx)
+        && crate::mana::can_pay_color_using_immediate_mana(state, player_idx, ManaColor::Blue)
+}
+
 pub(crate) fn apply_secret_ways(
     state: &mut GameState,
     player_idx: usize,
@@ -1045,16 +1068,7 @@ pub(crate) fn apply_secret_ways(
 
     // Avoid re-prompting for Lake access if this player already has Lake safe access this turn
     // (e.g. second execution of Secret Ways via Circlet of Proficiency).
-    let player_id = &state.players[player_idx].id;
-    let lake_already_enabled = state.active_modifiers.iter().any(|m| {
-        crate::modifiers::modifier_applies_to_player(m, player_id)
-            && matches!(
-                m.effect,
-                ModifierEffect::TerrainSafe {
-                    terrain: TerrainOrAll::Specific(mk_types::enums::Terrain::Lake)
-                }
-            )
-    });
+    let lake_already_enabled = has_lake_safe_modifier(state, player_idx);
 
     // Check if player can afford Blue mana (token > die > crystal, including wild Gold when allowed).
     // When holding an Immediate Blue token, auto-pay Lake access with no decline escape hatch.
@@ -1643,64 +1657,164 @@ pub(crate) fn mark_dueling_unit_involvement(
 // Invocation skill handler
 // =============================================================================
 
+/// Fast check for whether the player could potentially activate Polarization right now
+/// (used only as an O(1) pre-filter before simulating disallowed colors like Day Black).
+fn can_activate_polarization_now(state: &GameState, player_idx: usize) -> bool {
+    let player = &state.players[player_idx];
+    !player
+        .flags
+        .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+        && player
+            .skills
+            .iter()
+            .any(|s| s.as_str() == mk_data::skills::SKILL_ARYTHEA_POLARIZATION)
+        && !player
+            .skill_flip_state
+            .flipped_skills
+            .iter()
+            .any(|s| s.as_str() == mk_data::skills::SKILL_ARYTHEA_POLARIZATION)
+        && !player
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == mk_data::skills::SKILL_ARYTHEA_POLARIZATION)
+}
+
+/// Compute immediately spendable `(card_id, mana_color)` options for Arythea's Invocation.
+///
+/// WHY: Reuses the real `enumerate_legal_actions` immediate-spend window via a single
+/// cloned `GameState` mutated & restored in place across candidates, guaranteeing 100%
+/// parity across Normal, PvE/PvP combat, Coop/Volkare pre-move, and Maze contexts
+/// without duplicating playability/domination rules or risking empty-`UndoStack` deadlocks.
+fn invocation_options_internal(
+    state: &GameState,
+    player_idx: usize,
+    excluded_hand_index: Option<usize>,
+    short_circuit: bool,
+) -> Vec<mk_types::pending::InvocationOption> {
+    use mk_types::pending::InvocationOption;
+
+    let player = &state.players[player_idx];
+    if player.has_immediate_spend_mana() {
+        return Vec::new();
+    }
+
+    let polarization_ready = can_activate_polarization_now(state, player_idx);
+
+    // Build deduplicated raw candidates (skipping excluded_hand_index and O(1)-unusable colors).
+    let mut seen_card_ids: Vec<&CardId> = Vec::new();
+    let mut candidates: Vec<InvocationOption> = Vec::new();
+
+    for (idx, card_id) in player.hand.iter().enumerate() {
+        if excluded_hand_index == Some(idx) || seen_card_ids.contains(&card_id) {
+            continue;
+        }
+        seen_card_ids.push(card_id);
+        let is_wound = card_id.as_str() == CARD_WOUND;
+        let colors = if is_wound {
+            [ManaColor::Red, ManaColor::Black]
+        } else {
+            [ManaColor::White, ManaColor::Green]
+        };
+        for mana_color in colors {
+            if !crate::mana::is_mana_color_allowed(state, player_idx, mana_color)
+                && !polarization_ready
+            {
+                continue;
+            }
+            candidates.push(InvocationOption {
+                card_id: card_id.clone(),
+                is_wound,
+                mana_color,
+            });
+        }
+    }
+
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
+    let mut sim = state.clone();
+    sim.players[player_idx].pending.active = None;
+    if let Some(excluded) = excluded_hand_index {
+        if excluded < sim.players[player_idx].hand.len() {
+            sim.players[player_idx].hand.remove(excluded);
+        }
+    }
+    let orig_flags = sim.players[player_idx].flags;
+
+    let mut valid = Vec::new();
+    for opt in candidates {
+        let Some(pos) = sim.players[player_idx]
+            .hand
+            .iter()
+            .position(|c| *c == opt.card_id)
+        else {
+            continue;
+        };
+        let removed = sim.players[player_idx].hand.remove(pos);
+        sim.players[player_idx]
+            .flags
+            .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+        sim.players[player_idx].pure_mana.push(ManaToken {
+            color: opt.mana_color,
+            source: ManaTokenSource::Immediate,
+            cannot_power_spells: false,
+        });
+
+        let has_spend = !crate::legal_actions::enumerate_legal_actions(&sim, player_idx)
+            .actions
+            .is_empty();
+
+        sim.players[player_idx].pure_mana.pop();
+        sim.players[player_idx].flags = orig_flags;
+        sim.players[player_idx].hand.insert(pos, removed);
+
+        if has_spend {
+            valid.push(opt);
+            if short_circuit {
+                break;
+            }
+        }
+    }
+
+    valid
+}
+
+/// Whether Arythea's Invocation has at least one immediately spendable discard option.
+pub(crate) fn has_invocation_options(
+    state: &GameState,
+    player_idx: usize,
+    excluded_hand_index: Option<usize>,
+) -> bool {
+    !invocation_options_internal(state, player_idx, excluded_hand_index, true).is_empty()
+}
+
 pub(crate) fn apply_invocation(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::pending::{ChoiceResolution, InvocationOption};
+    use mk_types::pending::ChoiceResolution;
 
-    let player = &state.players[player_idx];
-    if player.hand.is_empty() {
+    let options = invocation_options_internal(state, player_idx, None, false);
+    if options.is_empty() {
         return Err(ApplyError::InternalError(
-            "Invocation: hand is empty".into(),
+            "Invocation: no immediately spendable mana options".into(),
         ));
     }
 
-    // Build deduplicated options: per unique card_id, 2 color choices
-    let mut seen_card_ids = Vec::new();
-    let mut options = Vec::new();
-
-    for card_id in &player.hand {
-        if seen_card_ids.contains(card_id) {
-            continue;
-        }
-        seen_card_ids.push(card_id.clone());
-        let is_wound = card_id.as_str() == CARD_WOUND;
-        if is_wound {
-            // Wounds → Red or Black
-            options.push(InvocationOption {
-                card_id: card_id.clone(),
-                is_wound: true,
-                mana_color: ManaColor::Red,
-            });
-            options.push(InvocationOption {
-                card_id: card_id.clone(),
-                is_wound: true,
-                mana_color: ManaColor::Black,
-            });
-        } else {
-            // Non-wounds → White or Green
-            options.push(InvocationOption {
-                card_id: card_id.clone(),
-                is_wound: false,
-                mana_color: ManaColor::White,
-            });
-            options.push(InvocationOption {
-                card_id: card_id.clone(),
-                is_wound: false,
-                mana_color: ManaColor::Green,
-            });
-        }
+    if options.len() == 1 {
+        execute_invocation(state, player_idx, &options[0]);
+    } else {
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            options.len(),
+            ChoiceResolution::InvocationDiscard { options },
+        );
     }
-
-    super::set_skill_placeholder_choice(
-        state,
-        player_idx,
-        skill_id,
-        options.len(),
-        ChoiceResolution::InvocationDiscard { options },
-    );
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1710,7 +1824,7 @@ pub(crate) fn apply_invocation(
 }
 
 
-/// Execute invocation: discard card, gain mana token.
+/// Execute invocation: discard card, gain an immediate-spend mana token.
 pub(crate) fn execute_invocation(
     state: &mut GameState,
     player_idx: usize,
@@ -1728,10 +1842,10 @@ pub(crate) fn execute_invocation(
         .flags
         .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
 
-    // Gain mana token
+    // Gain immediate-spend mana token
     player.pure_mana.push(ManaToken {
         color: opt.mana_color,
-        source: ManaTokenSource::Effect,
+        source: ManaTokenSource::Immediate,
         cannot_power_spells: false,
     });
 }
@@ -1740,6 +1854,130 @@ pub(crate) fn execute_invocation(
 // =============================================================================
 // Polarization skill handler
 // =============================================================================
+
+fn opposite_basic_mana(c: ManaColor) -> Option<ManaColor> {
+    match c {
+        ManaColor::Red => Some(ManaColor::Blue),
+        ManaColor::Blue => Some(ManaColor::Red),
+        ManaColor::Green => Some(ManaColor::White),
+        ManaColor::White => Some(ManaColor::Green),
+        _ => None,
+    }
+}
+
+/// Polarization conversions when the player holds an `Immediate` mana token:
+/// only the `Immediate` token may be converted, `Immediate` is preserved on the
+/// output token, and the converted color must have a non-Polarization immediate spend
+/// (1-ply check with Polarization marked used to bound recursion to depth 1).
+fn polarization_options_for_immediate(
+    state: &GameState,
+    player_idx: usize,
+    short_circuit: bool,
+) -> Vec<mk_types::pending::PolarizationOption> {
+    use mk_types::pending::{PolarizationOption, PolarizationSourceType};
+
+    let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
+    let player = &state.players[player_idx];
+    let mut raw: Vec<PolarizationOption> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+
+    for (idx, token) in player.pure_mana.iter().enumerate() {
+        if !token.is_immediate_spend() {
+            continue;
+        }
+        if let Some(target) = opposite_basic_mana(token.color) {
+            let key = (token.color, target, token.cannot_power_spells);
+            if seen.insert(key) {
+                raw.push(PolarizationOption {
+                    source_type: PolarizationSourceType::Token,
+                    source_color: token.color,
+                    target_color: target,
+                    cannot_power_spells: token.cannot_power_spells,
+                    is_immediate_spend: true,
+                    token_index: Some(idx),
+                    die_id: None,
+                });
+            }
+        }
+        if token.color == ManaColor::Black && is_day {
+            for target in [ManaColor::Red, ManaColor::Blue, ManaColor::Green, ManaColor::White] {
+                let key = (ManaColor::Black, target, true);
+                if seen.insert(key) {
+                    raw.push(PolarizationOption {
+                        source_type: PolarizationSourceType::Token,
+                        source_color: ManaColor::Black,
+                        target_color: target,
+                        cannot_power_spells: true,
+                        is_immediate_spend: true,
+                        token_index: Some(idx),
+                        die_id: None,
+                    });
+                }
+            }
+        }
+        if token.color == ManaColor::Gold && !is_day {
+            let key = (ManaColor::Gold, ManaColor::Black, token.cannot_power_spells);
+            if seen.insert(key) {
+                raw.push(PolarizationOption {
+                    source_type: PolarizationSourceType::Token,
+                    source_color: ManaColor::Gold,
+                    target_color: ManaColor::Black,
+                    cannot_power_spells: token.cannot_power_spells,
+                    is_immediate_spend: true,
+                    token_index: Some(idx),
+                    die_id: None,
+                });
+            }
+        }
+    }
+
+    if raw.is_empty() {
+        return Vec::new();
+    }
+
+    let mut pol_sim = state.clone();
+    pol_sim.players[player_idx].pending.active = None;
+    let pol_id = SkillId::from(mk_data::skills::SKILL_ARYTHEA_POLARIZATION);
+    if !pol_sim.players[player_idx]
+        .skill_cooldowns
+        .used_this_turn
+        .contains(&pol_id)
+    {
+        pol_sim.players[player_idx]
+            .skill_cooldowns
+            .used_this_turn
+            .push(pol_id);
+    }
+
+    let mut valid = Vec::new();
+    for opt in raw {
+        let Some(idx) = opt.token_index else {
+            continue;
+        };
+        if idx >= pol_sim.players[player_idx].pure_mana.len() {
+            continue;
+        }
+        let original = pol_sim.players[player_idx].pure_mana[idx].clone();
+        pol_sim.players[player_idx].pure_mana[idx] = ManaToken {
+            color: opt.target_color,
+            source: ManaTokenSource::Immediate,
+            cannot_power_spells: opt.cannot_power_spells,
+        };
+        let has_spend = !crate::legal_actions::enumerate_legal_actions(&pol_sim, player_idx)
+            .actions
+            .is_empty();
+        pol_sim.players[player_idx].pure_mana[idx] = original;
+
+        if has_spend {
+            valid.push(opt);
+            if short_circuit {
+                break;
+            }
+        }
+    }
+
+    valid
+}
 
 fn polarization_source_dice(
     state: &GameState,
@@ -1765,17 +2003,36 @@ pub(crate) fn apply_polarization(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::{ChoiceResolution, PolarizationOption, PolarizationSourceType};
 
-    let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
-
-    fn opposite_basic(c: ManaColor) -> Option<ManaColor> {
-        match c {
-            ManaColor::Red => Some(ManaColor::Blue),
-            ManaColor::Blue => Some(ManaColor::Red),
-            ManaColor::Green => Some(ManaColor::White),
-            ManaColor::White => Some(ManaColor::Green),
-            _ => None,
+    if state.players[player_idx].has_immediate_spend_mana() {
+        let options = polarization_options_for_immediate(state, player_idx, false);
+        if options.is_empty() {
+            return Err(ApplyError::InternalError(
+                "Polarization: no conversion options available".into(),
+            ));
         }
+        if options.len() == 1 {
+            if !execute_polarization(state, player_idx, &options[0]) {
+                return Err(ApplyError::InternalError(
+                    "Polarization token is unavailable".into(),
+                ));
+            }
+        } else {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                options.len(),
+                ChoiceResolution::PolarizationConvert { options },
+            );
+        }
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
     }
+
+    let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
 
     let mut options: Vec<PolarizationOption> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -1785,7 +2042,7 @@ pub(crate) fn apply_polarization(
     for (idx, token) in player.pure_mana.iter().enumerate() {
         let is_immediate_spend = token.is_immediate_spend();
         // Basic color → opposite
-        if let Some(target) = opposite_basic(token.color) {
+        if let Some(target) = opposite_basic_mana(token.color) {
             let key = (
                 PolarizationSourceType::Token,
                 token.color,
@@ -1860,7 +2117,7 @@ pub(crate) fn apply_polarization(
     ] {
         if count > 0 {
             let src = ManaColor::from(basic);
-            if let Some(target) = opposite_basic(src) {
+            if let Some(target) = opposite_basic_mana(src) {
                 let key = (PolarizationSourceType::Crystal, src, target, false, false);
                 if seen.insert(key) {
                     options.push(PolarizationOption {
@@ -1880,7 +2137,7 @@ pub(crate) fn apply_polarization(
     // 3. Source dice
     for die in polarization_source_dice(state, player_idx, is_day) {
         // Basic → opposite
-        if let Some(target) = opposite_basic(die.color) {
+        if let Some(target) = opposite_basic_mana(die.color) {
             let key = (PolarizationSourceType::Die, die.color, target, false, false);
             if seen.insert(key) {
                 options.push(PolarizationOption {
@@ -2807,6 +3064,9 @@ pub(crate) fn know_your_prey_targets<'a>(
 /// Short-circuit check for polarization options (used by enumeration gate).
 pub(crate) fn has_polarization_options(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
+    if player.has_immediate_spend_mana() {
+        return !polarization_options_for_immediate(state, player_idx, true).is_empty();
+    }
     let is_day = !crate::mana::is_night_mana_rules(state, player_idx);
 
     fn is_basic(c: ManaColor) -> bool {

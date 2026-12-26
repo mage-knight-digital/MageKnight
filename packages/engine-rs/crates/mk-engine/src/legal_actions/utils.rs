@@ -20,6 +20,7 @@ pub(super) fn hand_is_all_wounds(player: &PlayerState) -> bool {
 pub(crate) fn must_forfeit_or_announce(state: &GameState, player: &PlayerState) -> bool {
     player.hand.is_empty()
         && player.deck.is_empty()
+        && !player.has_immediate_spend_mana()
         && !player.flags.contains(PlayerFlags::IS_RESTING)
         && state.combat.is_none()
         && state.pvp_combat.is_none()
@@ -32,6 +33,7 @@ pub(crate) fn must_forfeit_or_announce(state: &GameState, player: &PlayerState) 
 /// card-drawing skills (Rulebook: no non-wound playable card before acting/resting).
 pub(crate) fn all_wounds_blocks_turn(state: &GameState, player: &PlayerState) -> bool {
     hand_is_all_wounds(player)
+        && !player.has_immediate_spend_mana()
         && !player.flags.intersects(
             PlayerFlags::IS_RESTING
                 | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
