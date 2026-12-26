@@ -73,7 +73,7 @@ function countSiteLines(site: ClientSite, hex: ClientHexState): number {
   } else if (type === SITE_HIDDEN_VALLEY || type === SITE_NECROPOLIS) {
     count += 2; // move cost + overlay note
   } else if (type === SITE_GRAVEYARD) {
-    count += 3; // interaction + 2 special
+    count += site.isConquered && site.isSealed === false ? 4 : 3; // interaction + 2 special (+ sealing line)
   } else {
     count += 1; // fallback
   }

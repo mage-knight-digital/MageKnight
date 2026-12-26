@@ -98,6 +98,7 @@ import {
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   getAvailableHeroes,
   isHeroAvailable,
+  supportsBalancedDevelopment,
   type GameConfig,
 } from "@mage-knight/shared";
 import {
@@ -1904,6 +1905,7 @@ describe("Realm of the Dead", () => {
         scenarioId
       );
       expect(getSetupScenarioMap(SCENARIO_REALM_OF_THE_DEAD_COMP, count)).toHaveLength(tileCount);
+      expect(supportsBalancedDevelopment(scenarioId)).toBe(false);
     }
     expect(getSetupScenarioLaunchConfig(SCENARIO_REALM_OF_THE_DEAD_COOP, 1)).toBeUndefined();
     for (const [count, scenarioId, tileCount] of [
@@ -1915,11 +1917,13 @@ describe("Realm of the Dead", () => {
         scenarioId
       );
       expect(getSetupScenarioMap(SCENARIO_REALM_OF_THE_DEAD_COOP, count)).toHaveLength(tileCount);
+      expect(supportsBalancedDevelopment(scenarioId)).toBe(true);
     }
     expect(getSetupScenarioLaunchConfig(SCENARIO_REALM_OF_THE_DEAD_SOLO, 1)?.scenarioId).toBe(
       SCENARIO_REALM_OF_THE_DEAD_SOLO
     );
     expect(getSetupScenarioMap(SCENARIO_REALM_OF_THE_DEAD_SOLO, 1)).toHaveLength(9);
+    expect(supportsBalancedDevelopment(SCENARIO_REALM_OF_THE_DEAD_SOLO)).toBe(false);
 
     const compLaunch = getSetupScenarioLaunchConfig(SCENARIO_REALM_OF_THE_DEAD_COMP, 2)!;
     const maskedConfig = createGameConfigForSetup(
@@ -1940,6 +1944,10 @@ describe("Realm of the Dead", () => {
     );
     const { click, button } = setupControls(hotseat);
     try {
+      click("Realm of the Dead (Competitive)");
+      expect(hotseat.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
       click("Realm of the Dead (Cooperative)");
       click("4");
       expect(hotseat.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);

@@ -3256,6 +3256,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn realm_of_the_dead_preserves_pursuit_variant_when_option_false() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(
+                    mk_data::scenarios::SCENARIO_REALM_OF_THE_DEAD_COMP_2P.to_string(),
+                ),
+                seed: Some(42),
+                hero_id: Some(Hero::Arythea),
+                pursuit_variant: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+        let game = reg
+            .rooms
+            .get(&p0.game_id)
+            .unwrap()
+            .room
+            .started_game
+            .as_ref()
+            .expect("2p room auto-starts");
+        assert!(game.state.scenario_config.pursuit_variant);
+    }
+
     // Silence unused-import warning when TacticId is only used in match arms or future tests.
     fn _tactic_id_type_check(_: TacticId) {}
 

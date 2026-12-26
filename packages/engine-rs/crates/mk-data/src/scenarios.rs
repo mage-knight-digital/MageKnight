@@ -3195,6 +3195,7 @@ fn life_and_death_base(
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,

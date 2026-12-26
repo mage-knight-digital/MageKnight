@@ -119,7 +119,7 @@ function formatObjectiveBanner(result: FinalScoreResult): {
         : isCoopOrSoloRelic
           ? "Defeat — Not All Relic Pieces Found"
           : hasGraveyardsObjective
-            ? "Game Over — Mission Incomplete"
+            ? "Defeat — Objective Not Completed"
             : hasFactionLeadersObjective
               ? "Defeat — Faction Leaders Survived"
               : "Game Over — Mission Incomplete",

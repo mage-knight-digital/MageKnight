@@ -1091,20 +1091,12 @@ fn objective_progress(state: &GameState, objective_id: &str) -> Option<Objective
         OBJECTIVE_GRAVEYARDS_SEALED => {
             let completed = crate::faction_scenarios::sealed_graveyard_count(state);
             let total = crate::faction_scenarios::expected_graveyard_count(state);
-            let has_actors = !state.players.is_empty();
-            let every_player_participated = has_actors
-                && state.players.iter().all(|player| {
-                    state.map.liberation_sites.values().any(|lib| {
-                        lib.site_type == SiteType::Graveyard
-                            && lib.sealed_by.as_ref() == Some(&player.id)
-                    })
-                });
             Some(ObjectiveProgress {
                 completed,
                 total,
-                every_player_participated,
+                every_player_participated: false,
                 every_player_completed_all: false,
-                participation_label: "every player sealed a Graveyard",
+                participation_label: "",
                 completed_all_label: "every player completed all",
             })
         }

@@ -118,18 +118,24 @@ export function getSiteStatus(
   return site.isConquered ? "Conquered" : null;
 }
 
-function getLockedLocationInfo({ siteType, requiresLiberation, isConquered }: SiteInfoContext) {
+function getLockedLocationInfo({ siteType, requiresLiberation, isConquered, isSealed }: SiteInfoContext) {
   if (!requiresLiberation || isConquered) return null;
   const darkMagic = siteType === SITE_GRAVEYARD || siteType === SITE_NECROPOLIS;
   if (!darkMagic && siteType !== SITE_MAGICAL_GLADE && siteType !== SITE_HIDDEN_VALLEY) return null;
 
+  const isSealableGraveyard = siteType === SITE_GRAVEYARD && isSealed !== undefined;
   const special = ["Location effects locked until liberated"];
   if (darkMagic) special.push("Night rules apply");
   if (siteType === SITE_HIDDEN_VALLEY || siteType === SITE_NECROPOLIS) special.push("Move cost: 2");
   if (siteType === SITE_GRAVEYARD) special.push("Move cost: Underlying terrain");
+  if (isSealableGraveyard) special.push("Seal after liberating: pay 1 mana (non-action)");
   return {
     fight: "Guarding faction enemies",
-    reward: darkMagic ? "Spell + 1 Reputation" : "Artifact + 1 Reputation",
+    reward: isSealableGraveyard
+      ? "Progressive scenario reward (0 Rep, no immediate Shield)"
+      : darkMagic
+        ? "Spell + 1 Reputation"
+        : "Artifact + 1 Reputation",
     special,
   };
 }

@@ -247,13 +247,8 @@ fn realm_of_the_dead_all_seven_variants_setup_and_blitz_persistence() {
             assert!(!state.decks.spell_deck.iter().any(|c| c.as_str() == spell_id));
             assert!(!state.offers.spells.iter().any(|c| c.as_str() == spell_id));
         }
-        assert_eq!(
-            mk_data::unit_offers::unit_offer_size(
-                state.players.len(),
-                state.scenario_config.extra_unit_offer_slots,
-            ),
-            (count + 2 + 1) as usize,
-        );
+        assert_eq!(state.source.dice.len() as u32, count + 2 + 1);
+        assert_eq!(state.offers.units.len() as u32, count + 2 + 1);
     }
 
     let solo = create_solo_game_with_scenario(
@@ -271,6 +266,8 @@ fn realm_of_the_dead_all_seven_variants_setup_and_blitz_persistence() {
     assert_eq!(solo.scenario_config.dummy_tactic_order, DummyTacticOrder::AfterHumans);
     assert_eq!(solo.scenario_config.tactic_removal_mode, TacticRemovalMode::AllUsed);
     assert!(solo.scenario_config.pursuit_variant);
+    assert_eq!(solo.source.dice.len(), 1 + 2 + 1);
+    assert_eq!(solo.offers.units.len(), 1 + 2 + 1);
     assert!(solo.scenario_config.remove_competitive_spells);
     assert!(!solo.scenario_config.remove_interactive_skills);
 }
@@ -405,6 +402,14 @@ fn realm_of_the_dead_explorer_only_dark_crusaders_pursuit() {
         SCENARIO_REALM_OF_THE_DEAD_COMP_2P,
     );
     place_initial_tiles(&mut state);
+    assert!(
+        state
+            .map
+            .hexes
+            .values()
+            .any(|h| !h.rampaging_enemies.is_empty()),
+        "initial setup tiles must include rampaging enemies to avoid a vacuous check"
+    );
     assert!(
         state.pursuing_enemies.is_empty(),
         "setup tiles must keep rampagers stationary (revealed_by = None)"
@@ -771,4 +776,180 @@ fn end_trigger_guards_unrevealed_glades_and_handles_both_orders_and_scoring() {
             }),
         Some(OBJECTIVE_GRAVEYARDS_SEALED)
     );
+}
+
+#[test]
+fn seal_graveyard_rejections_die_crystal_rep_clamp_and_final_seal_trigger() {
+    let mut state = create_multiplayer_game(
+        101,
+        &[Hero::Arythea, Hero::Tovak],
+        realm_of_the_dead_comp_2p(),
+        SCENARIO_REALM_OF_THE_DEAD_COMP_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    let glade_tile = COUNTRYSIDE_TILES
+        .iter()
+        .copied()
+        .find(|&id| {
+            get_tile_hexes(id)
+                .is_some_and(|hexes| hexes.iter().any(|h| h.site_type == Some(SiteType::MagicalGlade)))
+        })
+        .unwrap();
+    let gy_center = HexCoord::new(5, 0);
+    reveal_tile_at(&mut state, glade_tile, gy_center, 0, None);
+    let gy_coord = glade_world_coord(glade_tile, gy_center, 0);
+    let gy_key = gy_coord.key();
+
+    state.players[0].position = Some(gy_coord);
+    state.players[1].position = Some(HexCoord::new(0, 0));
+    state.players[0].reputation = 7;
+    state.players[0].crystals.green = 1;
+    state.players[0].pure_mana = vec![ManaToken {
+        color: ManaColor::Gold,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    }];
+    state.source.dice.clear();
+    add_dummy_source_die(&mut state, "die_black_day", ManaColor::Black, true);
+
+    let mut undo = UndoStack::new();
+    let token_gold = LegalAction::SealGraveyard {
+        mana_source: ManaSourceInfo {
+            source_type: ManaSourceType::Token,
+            color: ManaColor::Gold,
+            die_id: None,
+        },
+    };
+    let crystal_green = LegalAction::SealGraveyard {
+        mana_source: ManaSourceInfo {
+            source_type: ManaSourceType::Crystal,
+            color: ManaColor::Green,
+            die_id: None,
+        },
+    };
+    let die_black = LegalAction::SealGraveyard {
+        mana_source: ManaSourceInfo {
+            source_type: ManaSourceType::Die,
+            color: ManaColor::Black,
+            die_id: Some("die_black_day".to_string()),
+        },
+    };
+
+    // Unliberated Graveyard rejects sealing directly.
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &crystal_green, epoch).is_err());
+
+    // Complete liberation via real helper: !shield_on_liberate keeps owner None & no shield.
+    state.map.hexes.get_mut(&gy_key).unwrap().enemies.clear();
+    crate::liberation::complete_liberation(&mut state, 0, gy_coord);
+    state.players[0].pending.active = None;
+    state.players[0].pending.deferred.clear();
+    assert!(state.map.liberation_sites[&gy_key].is_liberated);
+    assert!(state.map.hexes[&gy_key].site.as_ref().unwrap().owner.is_none());
+    assert!(state.map.hexes[&gy_key].shield_tokens.is_empty());
+
+    // Rejections on liberated Graveyard: Gold token (Night rules), combat, resting, KO, shared hex.
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &token_gold, epoch).is_err());
+    state.combat = Some(Box::new(mk_types::state::CombatState::default()));
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &crystal_green, epoch).is_err());
+    state.combat = None;
+    state.players[0].flags.insert(PlayerFlags::IS_RESTING);
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &crystal_green, epoch).is_err());
+    state.players[0].flags.remove(PlayerFlags::IS_RESTING);
+    state.players[0].flags.insert(PlayerFlags::KNOCKED_OUT);
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &crystal_green, epoch).is_err());
+    state.players[0].flags.remove(PlayerFlags::KNOCKED_OUT);
+    state.players[1].position = Some(gy_coord);
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &crystal_green, epoch).is_err());
+    state.players[1].position = Some(HexCoord::new(0, 0));
+
+    // Depleted Black die during Day seals cleanly even after HAS_TAKEN_ACTION_THIS_TURN, clamping rep at +7.
+    state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    apply_legal_action(&mut state, &mut undo, 0, &die_black, epoch).unwrap();
+    assert_eq!(state.map.liberation_sites[&gy_key].sealed_by, Some(state.players[0].id.clone()));
+    assert_eq!(state.players[0].reputation, 7);
+    assert!(state.source.dice.iter().any(|d| {
+        d.id.as_str() == "die_black_day" && d.taken_by_player_id == Some(state.players[0].id.clone())
+    }));
+
+    // Already-sealed Graveyard rejects sealing directly.
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &crystal_green, epoch).is_err());
+
+    // Second Graveyard sealed with Crystal after leader defeated triggers scenario end via apply_legal_action.
+    let gy2_center = HexCoord::new(10, 0);
+    reveal_tile_at(&mut state, glade_tile, gy2_center, 0, None);
+    let gy2_coord = glade_world_coord(glade_tile, gy2_center, 0);
+    state.map.hexes.get_mut(&gy2_coord.key()).unwrap().enemies.clear();
+    crate::liberation::complete_liberation(&mut state, 0, gy2_coord);
+    state.players[0].pending.active = None;
+    state.players[0].pending.deferred.clear();
+    state.faction_leaders.get_mut(&Faction::DarkCrusaders).unwrap().defeated = true;
+    state.players[0].position = Some(gy2_coord);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &crystal_green, epoch).unwrap();
+    assert_eq!(state.players[0].crystals.green, 0);
+    assert!(state.scenario_end_triggered);
+    assert_eq!(state.final_turns_remaining, Some(3));
+}
+
+#[test]
+fn partial_graveyard_deficit_and_coop_defeat() {
+    // Partial draw on 1st Graveyard (1 of 2 Green tokens available) leaves 1 neutral pending spawn.
+    let mut state = create_multiplayer_game(
+        111,
+        &[Hero::Arythea, Hero::Tovak],
+        realm_of_the_dead_coop_2p(),
+        SCENARIO_REALM_OF_THE_DEAD_COOP_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    let glade_tile = COUNTRYSIDE_TILES
+        .iter()
+        .copied()
+        .find(|&id| {
+            get_tile_hexes(id)
+                .is_some_and(|hexes| hexes.iter().any(|h| h.site_type == Some(SiteType::MagicalGlade)))
+        })
+        .unwrap();
+    let orc_count = get_tile_hexes(glade_tile)
+        .unwrap()
+        .iter()
+        .flat_map(|h| h.rampaging.iter())
+        .filter(|&&r| r == RampagingEnemyType::OrcMarauder)
+        .count();
+    let keep: Vec<_> = state
+        .enemy_tokens
+        .green_draw
+        .drain(..orc_count + 1)
+        .collect();
+    state.enemy_tokens.green_draw.clear();
+    state.enemy_tokens.green_discard.clear();
+    if let Some(f) = state.enemy_tokens.faction_piles.get_mut(&Faction::DarkCrusaders) {
+        f.green_draw.clear();
+        f.green_discard.clear();
+    }
+    state.enemy_tokens.green_draw = keep;
+    let gy_center = HexCoord::new(5, 0);
+    reveal_tile_at(&mut state, glade_tile, gy_center, 0, None);
+    let gy_coord = glade_world_coord(glade_tile, gy_center, 0);
+    assert_eq!(state.map.hexes[&gy_coord.key()].enemies.len(), 1);
+    assert_eq!(state.map.liberation_sites[&gy_coord.key()].pending_spawns.len(), 1);
+    assert_eq!(state.map.liberation_sites[&gy_coord.key()].pending_spawns[0].count, 1);
+
+    // Cooperative defeat at end of Round 4 sets winning_player_id = None.
+    let mut coop_end = state;
+    coop_end.round = 4;
+    coop_end.turn_order = vec![coop_end.players[0].id.clone(), coop_end.players[1].id.clone()];
+    coop_end.current_player_index = 0;
+    coop_end.end_of_round_announced_by = Some(coop_end.players[0].id.clone());
+    coop_end.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    coop_end.players[1].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let res = crate::end_turn::end_turn(&mut coop_end, 0).unwrap();
+    if matches!(res, crate::end_turn::EndTurnResult::NextPlayer { .. }) {
+        let res2 = crate::end_turn::end_turn(&mut coop_end, 1).unwrap();
+        assert!(matches!(res2, crate::end_turn::EndTurnResult::GameEnded));
+    } else {
+        assert!(matches!(res, crate::end_turn::EndTurnResult::GameEnded));
+    }
+    assert!(coop_end.winning_player_id.is_none());
 }
