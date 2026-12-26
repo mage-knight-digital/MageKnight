@@ -13,6 +13,7 @@ import { ABILITY_DESCRIPTIONS, RESISTANCE_DESCRIPTIONS, ENEMIES } from "@mage-kn
 import type { ResistanceType } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../../rust";
 import { GameIcon, type GameIconType } from "../Icons";
+import { TABLE_GLYPH_FORTIFIED, TABLE_GLYPH_UNFORTIFIED } from "../TableGlyph";
 import { getElementInfo, getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
 import { assetUrl, getEnemyImageUrl } from "../../assets/assetPaths";
 import "./EnemyDetailPanel.css";
@@ -29,7 +30,7 @@ const ABILITY_ICONS: Record<string, string> = {
   cumbersome: icon("cumbersome.png"),
 };
 
-const GLYPH_ABILITIES = new Set<string>(["fortified", "unfortified"]);
+const GLYPH_ABILITIES = new Set<string>([TABLE_GLYPH_FORTIFIED, TABLE_GLYPH_UNFORTIFIED]);
 
 // Icon paths for resistances
 const RESISTANCE_ICONS: Record<string, GameIconType> = {

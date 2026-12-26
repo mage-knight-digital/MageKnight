@@ -7,7 +7,7 @@
   z-index: 160;
   box-sizing: border-box;
   width: 25em;
-  padding: 0.7em 0.9em 0.8em 1em;
+  padding: 0.7em 0.7em 0.8em 0.8em;
   font-size: var(--table-unit);
   color: var(--text-primary);
   background: var(--plate-surface);
@@ -21,7 +21,7 @@
 .turn-plate__body {
   display: flex;
   align-items: flex-end;
-  gap: 0.8em;
+  gap: 0.55em;
 }
 
 /* --- What the cards add up to --- */
@@ -91,6 +91,7 @@
 .turn-plate__actions {
   display: flex;
   flex: 1;
+  min-width: 0;
   flex-direction: column;
   gap: 0.35em;
 }
@@ -107,9 +108,9 @@
 .turn-plate__announce {
   display: flex;
   align-items: center;
-  gap: 0.5em;
+  gap: 0.35em;
   min-height: 32px;
-  padding: 0.35em 0.65em 0.4em;
+  padding: 0.35em 0.45em 0.4em;
   font-family: var(--font-ui);
   font-size: max(12px, 1em);
   font-weight: 500;
@@ -154,9 +155,10 @@
   justify-content: center;
   gap: 0.1em;
   box-sizing: border-box;
-  width: 7.2em;
-  height: 8em;
+  width: 6.5em;
+  height: 7.25em;
   padding: 0;
+  font-size: 1em;
   color: var(--accent-ink);
   background: linear-gradient(155deg, #f8d45a 0%, var(--accent) 52%, #c9981f 100%);
   border: 0;
@@ -179,12 +181,12 @@
   from { transform: scale(1.6); opacity: 0; }
 }
 
-.end-turn-seal__icon { width: 3.4em; height: 3.4em; margin: -0.5em 0 -0.4em; }
+.end-turn-seal__icon { width: 3em; height: 3em; margin: -0.45em 0 -0.35em; }
 
 .end-turn-seal__text {
   max-width: 5em;
   font-family: var(--font-title);
-  font-size: max(12px, 1.25em);
+  font-size: max(11px, 1.15em);
   line-height: 1;
   text-align: center;
 }
