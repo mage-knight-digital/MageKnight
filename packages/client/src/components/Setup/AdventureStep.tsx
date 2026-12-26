@@ -44,8 +44,10 @@ import {
   MAX_CITY_LEVEL,
   MAX_HIGHER_LEVEL,
   MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+  MAX_MEGAPOLIS_LEVEL,
   MIN_CITY_LEVEL,
   MIN_HIGHER_LEVEL,
+  MIN_MEGAPOLIS_LEVEL,
   RAMPAGE_VARIANT_DESCRIPTION,
   RAMPAGE_VARIANT_DISPLAY_NAMES,
   RAMPAGE_VARIANT_LABEL,
@@ -58,6 +60,7 @@ import {
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
+  VARIANT_LABEL_MEGAPOLIS,
   VARIANT_LABEL_NO_INTERACTIVE_SKILLS,
   VARIANT_LABEL_NO_INTERACTIVE_SPELLS,
   VARIANT_LABEL_NO_PVP_COMBAT,
@@ -155,6 +158,11 @@ interface AdventureStepProps {
   readonly onEnvyAndPityChange?: (variant: EnvyAndPityVariant | undefined) => void;
   readonly friendlyVariants?: FriendlyGameVariants;
   readonly onToggleFriendlyVariant?: (key: FriendlyGameVariantKey) => void;
+  readonly megapolisCityCount?: 1 | 2 | 3;
+  readonly megapolisMode?: 0 | 1 | 2;
+  readonly megapolisLevel?: number;
+  readonly onMegapolisModeChange?: (mode: 0 | 1 | 2) => void;
+  readonly onMegapolisLevelChange?: (level: number) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -228,6 +236,11 @@ export function AdventureStep({
   onEnvyAndPityChange,
   friendlyVariants,
   onToggleFriendlyVariant,
+  megapolisCityCount,
+  megapolisMode,
+  megapolisLevel,
+  onMegapolisModeChange,
+  onMegapolisLevelChange,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -819,6 +832,71 @@ export function AdventureStep({
             })}
           </div>
         )}
+
+        {megapolisCityCount !== undefined &&
+          megapolisMode !== undefined &&
+          megapolisLevel !== undefined &&
+          onMegapolisModeChange &&
+          onMegapolisLevelChange && (
+            <div className="setup-feature__option" role="group" aria-label={VARIANT_LABEL_MEGAPOLIS}>
+              <span className="setup-feature__option-label">{VARIANT_LABEL_MEGAPOLIS}</span>
+              <button
+                type="button"
+                className={`setup-toggle ${megapolisMode === 0 ? "is-on" : ""}`}
+                onClick={() => onMegapolisModeChange(0)}
+                aria-pressed={megapolisMode === 0}
+              >
+                Off
+              </button>
+              <button
+                type="button"
+                className={`setup-toggle ${megapolisMode === 1 ? "is-on" : ""}`}
+                onClick={() => onMegapolisModeChange(1)}
+                aria-pressed={megapolisMode === 1}
+              >
+                1 Megapolis
+              </button>
+              {megapolisCityCount === 2 && (
+                <button
+                  type="button"
+                  className={`setup-toggle ${megapolisMode === 2 ? "is-on" : ""}`}
+                  onClick={() => onMegapolisModeChange(2)}
+                  aria-pressed={megapolisMode === 2}
+                >
+                  2 Megapolises
+                </button>
+              )}
+              {megapolisMode > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className="setup-toggle setup-day-night__step"
+                    onClick={() =>
+                      onMegapolisLevelChange(Math.max(MIN_MEGAPOLIS_LEVEL, megapolisLevel - 1))
+                    }
+                    disabled={megapolisLevel <= MIN_MEGAPOLIS_LEVEL}
+                    aria-label="Decrease Megapolis level"
+                  >
+                    −
+                  </button>
+                  <span className="setup-city-level__value is-custom" aria-live="polite">
+                    Level {megapolisLevel} ({Math.ceil(megapolisLevel / 2)}+{Math.floor(megapolisLevel / 2)})
+                  </span>
+                  <button
+                    type="button"
+                    className="setup-toggle setup-day-night__step"
+                    onClick={() =>
+                      onMegapolisLevelChange(Math.min(MAX_MEGAPOLIS_LEVEL, megapolisLevel + 1))
+                    }
+                    disabled={megapolisLevel >= MAX_MEGAPOLIS_LEVEL}
+                    aria-label="Increase Megapolis level"
+                  >
+                    +
+                  </button>
+                </>
+              )}
+            </div>
+          )}
 
         {cityLevelInfo && onCityLevelChange && (() => {
           const effectiveLevel = cityLevel ?? cityLevelInfo.defaultLevel;

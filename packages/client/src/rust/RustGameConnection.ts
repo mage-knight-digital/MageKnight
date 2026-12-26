@@ -733,6 +733,7 @@ function extractSharedLaunchFields(
   const friendlyVariants = hasAnyFriendlyVariant(config.friendlyVariants)
     ? config.friendlyVariants
     : undefined;
+  const megapolis = config.megapolis;
   const customMap =
     !config.serverScenario && hasCustomMapOverride(config.customMap)
       ? config.customMap
@@ -763,6 +764,7 @@ function extractSharedLaunchFields(
     volkareRaceLevel,
     variants,
     friendlyVariants,
+    megapolis,
     customMap,
     abandonFields,
   };
@@ -840,6 +842,7 @@ function buildNewGameMessage(
     volkareRaceLevel,
     variants,
     friendlyVariants,
+    megapolis,
     customMap,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
@@ -873,6 +876,7 @@ function buildNewGameMessage(
       ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
       ...(variants ? { variants } : {}),
       ...(friendlyVariants ? { friendlyVariants } : {}),
+      ...(megapolis ? { megapolis } : {}),
       ...(customMap ? { customMap } : {}),
       ...abandonFields,
     };
@@ -900,6 +904,7 @@ function buildNewGameMessage(
     ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
     ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
     ...(friendlyVariants ? { friendlyVariants } : {}),
+    ...(megapolis ? { megapolis } : {}),
     ...(customMap ? { customMap } : {}),
     ...abandonFields,
   };

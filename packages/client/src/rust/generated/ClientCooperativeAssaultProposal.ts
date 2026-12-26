@@ -7,4 +7,4 @@ import type { PlayerId } from "./PlayerId";
 /**
  * Filtered cooperative city assault proposal visible to all players.
  */
-export type ClientCooperativeAssaultProposal = { initiatorId: PlayerId, initiatorIdx: number, hexCoord: HexCoord, cityColor?: BasicManaColor, invitedPlayerIds: Array<PlayerId>, invitedPlayerIdxs: Array<number>, distribution: Array<ClientCooperativeDistributionEntry>, acceptedPlayerIds: Array<PlayerId>, acceptedPlayerIdxs: Array<number>, };
+export type ClientCooperativeAssaultProposal = { initiatorId: PlayerId, initiatorIdx: number, hexCoord: HexCoord, cityColor?: BasicManaColor, secondaryCityColor?: BasicManaColor, invitedPlayerIds: Array<PlayerId>, invitedPlayerIdxs: Array<number>, distribution: Array<ClientCooperativeDistributionEntry>, acceptedPlayerIds: Array<PlayerId>, acceptedPlayerIdxs: Array<number>, };

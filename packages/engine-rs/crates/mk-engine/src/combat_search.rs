@@ -2769,6 +2769,7 @@ fn build_combat_transposition_key(
             wounds_to_hand_by_player,
             ranged_siege_defeats,
             city_color,
+            secondary_city_color,
             defeat_order: _,
             faction_leader_attacked_in_phase,
             exhausted_leader_ids,
@@ -2901,7 +2902,14 @@ fn build_combat_transposition_key(
         for instance_id in exhausted_leader_ids {
             e.write_str(instance_id.as_str());
         }
-        e.write_option(city_color, |e, c| e.write_basic_mana_color(*c));
+        let encode_opt_color = |color: Option<mk_types::enums::BasicManaColor>| match color {
+            None => 0u8,
+            Some(mk_types::enums::BasicManaColor::Red) => 1,
+            Some(mk_types::enums::BasicManaColor::Blue) => 2,
+            Some(mk_types::enums::BasicManaColor::Green) => 3,
+            Some(mk_types::enums::BasicManaColor::White) => 4,
+        };
+        e.write_u8(encode_opt_color(*city_color) + 5 * encode_opt_color(*secondary_city_color));
         // Encode only the chronological player sequence for city-shield-eligible defeats via the
         // canonical `combat::collect_city_shield_owners` helper so transposition keys and city
         // shield attribution share one single source of truth.

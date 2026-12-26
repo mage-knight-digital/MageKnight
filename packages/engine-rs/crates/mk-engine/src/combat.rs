@@ -47,6 +47,7 @@ pub struct EnterCombatOptions {
     pub cooperative_participants: Vec<PlayerId>,
     pub active_cooperative_participant_idx: Option<usize>,
     pub city_color: Option<BasicManaColor>,
+    pub secondary_city_color: Option<BasicManaColor>,
     /// Per-enemy defeat Fame multiplier (`1` default, `2` for Druid Nights Incantation).
     pub fame_multiplier: u32,
 }
@@ -66,6 +67,7 @@ impl Default for EnterCombatOptions {
             cooperative_participants: Vec::new(),
             active_cooperative_participant_idx: None,
             city_color: None,
+            secondary_city_color: None,
             fame_multiplier: 1,
         }
     }
@@ -473,6 +475,7 @@ pub fn execute_enter_combat_entries(
         active_cooperative_participant_idx: options.active_cooperative_participant_idx,
         city_color: options.city_color,
         interactive_combat,
+        secondary_city_color: options.secondary_city_color,
         ..CombatState::default()
     };
 

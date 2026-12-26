@@ -124,11 +124,18 @@ fn pending_interaction_bonus_with_rep_sign(
         .as_ref()
         .filter(|s| s.site_type == SiteType::City && s.is_conquered)
         .map_or(0, |_| {
-            hex_state
-                .shield_tokens
-                .iter()
-                .filter(|id| **id == player.id)
-                .count() as i32
+            let anchor = crate::movement::city_anchor_coord(state, pos);
+            state
+                .map
+                .hexes
+                .get(&anchor.key())
+                .map_or(0, |anchor_hex| {
+                    anchor_hex
+                        .shield_tokens
+                        .iter()
+                        .filter(|id| **id == player.id)
+                        .count() as i32
+                })
         });
     let camp_shield_bonus = camp.map_or(0, |c| {
         state
@@ -369,19 +376,33 @@ pub(crate) fn can_learn_aa_at_monastery(site: &Site) -> bool {
     site.site_type == SiteType::Monastery && !site.is_burned
 }
 
-/// Whether `site` is a conquered, unburned City of `expected_color` and the player has not combatted this turn.
-pub(crate) fn can_use_city_commerce(
+/// Whether `site` at `pos` is a conquered, unburned City granting `expected_color` services
+/// (checking both city colors for a Megapolis) and the player has not combatted this turn.
+pub(crate) fn can_use_city_commerce_at(
+    state: &GameState,
+    pos: HexCoord,
     site: &Site,
     player: &PlayerState,
     expected_color: BasicManaColor,
 ) -> bool {
-    site.site_type == SiteType::City
-        && site.is_conquered
-        && !site.is_burned
-        && site.city_color == Some(expected_color)
-        && !player
+    if site.site_type != SiteType::City
+        || !site.is_conquered
+        || site.is_burned
+        || player
             .flags
             .contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
+    {
+        return false;
+    }
+    let (c0, c1) = crate::movement::city_colors_at(state, pos);
+    c0 == Some(expected_color) || c1 == Some(expected_color)
+}
+
+/// Whether the city at `pos` grants White City unit recruitment access (checks both
+/// colors for a Megapolis).
+pub(crate) fn has_white_city_access(state: &GameState, pos: HexCoord) -> bool {
+    let (c0, c1) = crate::movement::city_colors_at(state, pos);
+    c0 == Some(BasicManaColor::White) || c1 == Some(BasicManaColor::White)
 }
 
 // =============================================================================
@@ -557,7 +578,7 @@ pub(crate) fn validate_buy_spell(
     let player = &state.players[player_idx];
 
     if !can_buy_spell_at_mage_tower(state, site, player)
-        && !can_use_city_commerce(site, player, BasicManaColor::Blue)
+        && !can_use_city_commerce_at(state, ctx.coord, site, player, BasicManaColor::Blue)
     {
         return Err("BuySpell: site does not allow buying spells".into());
     }
@@ -636,7 +657,7 @@ pub(crate) fn validate_buy_city_advanced_action(
     let (site, ctx) = validate_site_commerce_context(state, player_idx, "BuyCityAA")?;
     let player = &state.players[player_idx];
 
-    if !can_use_city_commerce(site, player, BasicManaColor::Green) {
+    if !can_use_city_commerce_at(state, ctx.coord, site, player, BasicManaColor::Green) {
         return Err("BuyCityAA: site does not allow green city AA purchases".into());
     }
 
@@ -666,7 +687,7 @@ pub(crate) fn validate_buy_city_aa_from_deck(
     let (site, ctx) = validate_site_commerce_context(state, player_idx, "BuyCityAAFromDeck")?;
     let player = &state.players[player_idx];
 
-    if !can_use_city_commerce(site, player, BasicManaColor::Green) {
+    if !can_use_city_commerce_at(state, ctx.coord, site, player, BasicManaColor::Green) {
         return Err("BuyCityAAFromDeck: site does not allow green city AA purchases".into());
     }
 
@@ -686,7 +707,7 @@ pub(crate) fn validate_buy_artifact(state: &GameState, player_idx: usize) -> Res
     let (site, ctx) = validate_site_commerce_context(state, player_idx, "BuyArtifact")?;
     let player = &state.players[player_idx];
 
-    if !can_use_city_commerce(site, player, BasicManaColor::Red) {
+    if !can_use_city_commerce_at(state, ctx.coord, site, player, BasicManaColor::Red) {
         return Err("BuyArtifact: site does not allow red city artifact purchases".into());
     }
 
@@ -709,7 +730,7 @@ pub(crate) fn validate_add_elite_to_offer(
     let (site, ctx) = validate_site_commerce_context(state, player_idx, "AddEliteToOffer")?;
     let player = &state.players[player_idx];
 
-    if !can_use_city_commerce(site, player, BasicManaColor::White) {
+    if !can_use_city_commerce_at(state, ctx.coord, site, player, BasicManaColor::White) {
         return Err("AddEliteToOffer: site does not allow white city elite addition".into());
     }
 
@@ -1057,11 +1078,15 @@ pub(crate) fn validate_recruit_unit(
     let unit_def = get_unit(unit_id.as_str())
         .ok_or_else(|| format!("RecruitUnit: unknown unit '{}'", unit_id.as_str()))?;
 
-    let city_color = ctx.site.and_then(|s| s.city_color);
+    let effective_city_color = if has_white_city_access(state, ctx.coord) {
+        Some(BasicManaColor::White)
+    } else {
+        ctx.site.and_then(|s| s.city_color)
+    };
     if !unit_available_at_camp_or_site(
         unit_def,
         recruit_site,
-        city_color,
+        effective_city_color,
         state
             .scenario_config
             .cross_recruit_keep_village_and_tower_monastery,

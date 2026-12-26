@@ -163,7 +163,7 @@ mod tests {
         let mut rng = RngState::new(7);
         let mut piles = create_enemy_token_piles(&mut rng);
 
-        // Level 50 requires (8 White, 0 Gray, 8 Red, 26 Green) = 42 tokens (> MAX_HEX_ENEMIES = 8).
+        // Level 50 requires (8 White, 0 Gray, 8 Red, 26 Green) = 42 tokens (> MAX_HEX_ENEMIES = 16).
         let army = create_volkare_army(50, true, &mut piles, &mut rng);
         assert_eq!(army.level, 50);
         assert_eq!(army.remaining_count(), 42);

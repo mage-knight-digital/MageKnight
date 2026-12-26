@@ -70,8 +70,16 @@ type CooperativeAssaultViewModel =
 
 const HIDDEN_MODEL: CooperativeAssaultViewModel = { mode: "hidden" };
 
-/** There is one city of each color, so the color is enough to tell them apart. */
-function formatCityLabel(coord: HexCoord, cityColor: string | null | undefined): string {
+/** There is one city of each color, so the color(s) identify a city or Megapolis. */
+function formatCityLabel(
+  coord: HexCoord,
+  cityColor: string | null | undefined,
+  secondaryCityColor?: string | null | undefined,
+): string {
+  if (cityColor && secondaryCityColor) {
+    const cap = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+    return `Megapolis (${cap(cityColor)} / ${cap(secondaryCityColor)})`;
+  }
   return cityColor ? formatCityName(cityColor) : `City (${coord.q}, ${coord.r})`;
 }
 
@@ -138,7 +146,11 @@ export function buildCooperativeAssaultModel(
   const proposal = state.pendingCooperativeAssault;
 
   if (proposal) {
-    const cityName = formatCityLabel(proposal.hexCoord, proposal.cityColor);
+    const cityName = formatCityLabel(
+      proposal.hexCoord,
+      proposal.cityColor,
+      proposal.secondaryCityColor,
+    );
     const initiator = state.players[proposal.initiatorIdx];
     const participants = buildParticipants(
       state.players,
@@ -209,7 +221,11 @@ export function buildCooperativeAssaultModel(
     let group = groupMap.get(key);
     if (!group) {
       group = {
-        cityName: formatCityLabel(opt.hexCoord, state.map.hexes[key]?.site?.cityColor),
+        cityName: formatCityLabel(
+          opt.hexCoord,
+          state.map.hexes[key]?.site?.cityColor,
+          state.map.hexes[key]?.site?.partnerCityColor,
+        ),
         garrisonCount: participants.reduce((sum, p) => sum + p.enemyCount, 0),
         invitedHeroes: participants.filter((p) => !p.isSelf).map((p) => p.heroName),
         distributions: [],
