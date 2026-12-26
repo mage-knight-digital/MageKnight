@@ -715,6 +715,58 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
             self.assertEqual(exit_code, 2)
             self.assertFalse(ckpt_dir.exists())
 
+    def test_cli_rejects_non_positive_batch_episodes_before_creating_run_dir(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import main
+
+        for mode_args in (["--curriculum", "exploration"], ["--ppo"]):
+            for batch_episodes in ("-1", "0"):
+                with (
+                    self.subTest(mode=mode_args[0], batch_episodes=batch_episodes),
+                    tempfile.TemporaryDirectory() as tmp,
+                ):
+                    ckpt_dir = Path(tmp) / "should_not_exist"
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr):
+                        exit_code = main([
+                            *mode_args,
+                            "--episodes",
+                            "1",
+                            "--batch-episodes",
+                            batch_episodes,
+                            "--checkpoint-dir",
+                            str(ckpt_dir),
+                        ])
+                    self.assertEqual(exit_code, 2)
+                    self.assertIn("--batch-episodes must be >= 1", stderr.getvalue())
+                    self.assertFalse(ckpt_dir.exists())
+
+    def test_cli_accepts_batch_episodes_one(self) -> None:
+        from mage_knight_sdk.cli.train_rl import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run_batch_one"
+            exit_code = main([
+                "--ppo",
+                "--episodes", "1",
+                "--batch-episodes", "1",
+                "--ppo-epochs", "1",
+                "--seed", "5",
+                "--max-steps", "3",
+                "--device", "cpu",
+                "--hero", "arythea",
+                "--hidden-size", "32",
+                "--embedding-dim", "8",
+                "--d-model", "32",
+                "--checkpoint-dir", str(run_dir),
+                "--no-final-checkpoint",
+            ])
+            self.assertEqual(exit_code, 0)
+            lines = (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(json.loads(lines[0])["seed"], 5)
+
     def test_cli_explicit_zero_overrides_curriculum_defaults_and_manifest(self) -> None:
         from unittest.mock import patch
         from mage_knight_sdk.cli.train_rl import main
@@ -943,3 +995,260 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
         self.assertEqual(record["tiles_explored"], 0)
         self.assertNotIn("reward_breakdown", record)
         self.assertEqual(tb.logged, [(1, 0.0, None)])
+
+
+class TrainRlCheckpointSeedTest(unittest.TestCase):
+    def _base_cli_args(
+        self,
+        extra_args: list[str],
+        *,
+        seed: int,
+        episodes: int = 2,
+        checkpoint_every: int = 2,
+        fixed_seed: bool = False,
+        run_dir: Path | None = None,
+        resume: Path | None = None,
+    ) -> list[str]:
+        argv = [
+            *extra_args,
+            "--episodes", str(episodes),
+            "--seed", str(seed),
+            "--checkpoint-every", str(checkpoint_every),
+            "--max-steps", "3",
+            "--device", "cpu",
+            "--hero", "arythea",
+            "--hidden-size", "32",
+            "--embedding-dim", "8",
+            "--d-model", "32",
+        ]
+        if fixed_seed:
+            argv.append("--fixed-seed")
+        if run_dir is not None:
+            argv.extend(["--checkpoint-dir", str(run_dir)])
+        if resume is not None:
+            argv.extend(["--resume", str(resume)])
+        return argv
+
+    def _read_episode_seeds(self, run_dir: Path) -> list[tuple[int, int]]:
+        lines = (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+        return [(r["episode"], r["seed"]) for r in (json.loads(line) for line in lines)]
+
+    def test_fixed_seed_recorded_consistently_in_checkpoints_and_log(self) -> None:
+        from mage_knight_sdk.cli.train_rl import main
+
+        for mode, extra_args in (
+            ("reinforce", []),
+            ("ppo", ["--ppo", "--batch-episodes", "2", "--ppo-epochs", "1"]),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / mode
+                exit_code = main(self._base_cli_args(
+                    extra_args, seed=77, fixed_seed=True, run_dir=run_dir,
+                ))
+                self.assertEqual(exit_code, 0)
+                self.assertEqual(self._read_episode_seeds(run_dir), [(1, 77), (2, 77)])
+
+                _, periodic_meta = ReinforcePolicy.load_checkpoint(
+                    run_dir / "checkpoints" / "policy_ep_000002.pt",
+                    device_override="cpu",
+                )
+                final_ckpt = run_dir / "checkpoints" / "policy_final.pt"
+                _, final_meta = ReinforcePolicy.load_checkpoint(
+                    final_ckpt,
+                    device_override="cpu",
+                )
+                self.assertEqual((periodic_meta["episode"], periodic_meta["seed"]), (2, 77))
+                self.assertEqual((final_meta["episode"], final_meta["seed"]), (2, 77))
+
+                resumed_code = main(self._base_cli_args(
+                    extra_args, seed=77, fixed_seed=True, resume=final_ckpt,
+                ))
+                self.assertEqual(resumed_code, 0)
+                self.assertEqual(
+                    self._read_episode_seeds(run_dir),
+                    [(1, 77), (2, 77), (3, 77), (4, 77)],
+                )
+
+                _, resumed_periodic = ReinforcePolicy.load_checkpoint(
+                    run_dir / "checkpoints" / "policy_ep_000004.pt",
+                    device_override="cpu",
+                )
+                _, resumed_final = ReinforcePolicy.load_checkpoint(
+                    final_ckpt,
+                    device_override="cpu",
+                )
+                self.assertEqual((resumed_periodic["episode"], resumed_periodic["seed"]), (4, 77))
+                self.assertEqual((resumed_final["episode"], resumed_final["seed"]), (4, 77))
+
+    def test_advancing_and_resumed_seeds_recorded_consistently(self) -> None:
+        from mage_knight_sdk.cli.train_rl import main
+
+        for mode, extra_args in (
+            ("reinforce", []),
+            ("ppo", ["--ppo", "--batch-episodes", "2", "--ppo-epochs", "1"]),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / mode
+                exit_code = main(self._base_cli_args(
+                    extra_args, seed=10, fixed_seed=False, run_dir=run_dir,
+                ))
+                self.assertEqual(exit_code, 0)
+                self.assertEqual(self._read_episode_seeds(run_dir), [(1, 10), (2, 11)])
+
+                _, periodic_meta = ReinforcePolicy.load_checkpoint(
+                    run_dir / "checkpoints" / "policy_ep_000002.pt",
+                    device_override="cpu",
+                )
+                final_ckpt = run_dir / "checkpoints" / "policy_final.pt"
+                _, final_meta = ReinforcePolicy.load_checkpoint(
+                    final_ckpt,
+                    device_override="cpu",
+                )
+                self.assertEqual((periodic_meta["episode"], periodic_meta["seed"]), (2, 11))
+                self.assertEqual((final_meta["episode"], final_meta["seed"]), (2, 11))
+
+                resumed_code = main(self._base_cli_args(
+                    extra_args, seed=10, fixed_seed=False, resume=final_ckpt,
+                ))
+                self.assertEqual(resumed_code, 0)
+                self.assertEqual(
+                    self._read_episode_seeds(run_dir),
+                    [(1, 10), (2, 11), (3, 12), (4, 13)],
+                )
+
+                _, resumed_periodic = ReinforcePolicy.load_checkpoint(
+                    run_dir / "checkpoints" / "policy_ep_000004.pt",
+                    device_override="cpu",
+                )
+                _, resumed_final = ReinforcePolicy.load_checkpoint(
+                    final_ckpt,
+                    device_override="cpu",
+                )
+                self.assertEqual((resumed_periodic["episode"], resumed_periodic["seed"]), (4, 13))
+                self.assertEqual((resumed_final["episode"], resumed_final["seed"]), (4, 13))
+
+
+class GenerateReplaysScriptTest(unittest.TestCase):
+    script: Any
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+        import sys
+
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "generate_replays.py"
+        spec = importlib.util.spec_from_file_location("generate_replays_script", script_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        saved_sys_path = list(sys.path)
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.path[:] = saved_sys_path
+        cls.script = module
+
+    def test_step_through_instruction_points_to_actual_written_replay(self) -> None:
+        import contextlib
+        import io
+        import shlex
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32,
+            embedding_dim=8,
+            d_model=32,
+            device="cpu",
+        ))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ckpt_path = tmp_path / "policy.pt"
+            policy.save_checkpoint(ckpt_path, metadata={"episode": 1, "seed": 1})
+
+            cases = (
+                (
+                    "absolute_with_spaces",
+                    "7",
+                    str(tmp_path / "custom dir with spaces" / "replays"),
+                    tmp_path / "custom dir with spaces" / "replays",
+                    [7],
+                ),
+                (
+                    "relative_multiple_seeds",
+                    "7,9",
+                    "rel replays/out",
+                    tmp_path / "rel replays" / "out",
+                    [7, 9],
+                ),
+            )
+            for label, seeds_arg, output_dir_arg, expected_dir, expected_seeds in cases:
+                with self.subTest(case=label):
+                    stdout = io.StringIO()
+                    with contextlib.chdir(tmp_path), contextlib.redirect_stdout(stdout):
+                        exit_code = self.script.main([
+                            str(ckpt_path),
+                            "--seeds", seeds_arg,
+                            "--hero", "arythea",
+                            "--max-steps", "5",
+                            "--output-dir", output_dir_arg,
+                        ])
+                    output = stdout.getvalue()
+                    self.assertEqual(exit_code, 0)
+
+                    for seed in expected_seeds:
+                        matches = list(expected_dir.glob(f"seed_{seed}_arythea_*score.json"))
+                        self.assertEqual(
+                            len(matches), 1,
+                            msg=f"Expected 1 replay file for seed {seed}, got {matches}",
+                        )
+
+                    first_written = next(
+                        expected_dir.glob(f"seed_{expected_seeds[0]}_arythea_*score.json"),
+                    )
+                    replay_lines = [line for line in output.splitlines() if "--replay" in line]
+                    self.assertEqual(len(replay_lines), 1, msg=output)
+                    tokens = shlex.split(replay_lines[0])
+                    replay_idx = tokens.index("--replay")
+                    replay_arg = tokens[replay_idx + 1]
+                    self.assertEqual(tokens[replay_idx + 2], "--step")
+                    replay_path = Path(replay_arg)
+
+                    self.assertTrue(replay_path.is_absolute(), msg=replay_arg)
+                    self.assertTrue(
+                        replay_path.is_file(),
+                        msg=f"Printed --replay path does not exist: {replay_arg!r}\nstdout:\n{output}",
+                    )
+                    self.assertEqual(replay_path.resolve(), first_written.resolve())
+                    self.assertEqual(
+                        json.loads(replay_path.read_text(encoding="utf-8"))["seed"],
+                        expected_seeds[0],
+                    )
+
+    def test_empty_seed_range_omits_step_through_command(self) -> None:
+        import contextlib
+        import io
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32,
+            embedding_dim=8,
+            d_model=32,
+            device="cpu",
+        ))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ckpt_path = tmp_path / "policy.pt"
+            policy.save_checkpoint(ckpt_path, metadata={"episode": 1, "seed": 1})
+            out_dir = tmp_path / "empty_out"
+
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                exit_code = self.script.main([
+                    str(ckpt_path),
+                    "--seeds", "5-3",
+                    "--hero", "arythea",
+                    "--max-steps", "5",
+                    "--output-dir", str(out_dir),
+                ])
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(list(out_dir.glob("*.json")), [])
+            self.assertNotIn("--replay", stdout.getvalue())
