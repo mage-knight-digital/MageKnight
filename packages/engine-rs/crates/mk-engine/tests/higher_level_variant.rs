@@ -166,7 +166,11 @@ fn level_3_rulebook_example_and_leftover_influence_gives_plus_1_fame_total() {
     let client = to_client_state(&state, &state.players[0].id);
     let pending = client.players[0].pending.as_ref().unwrap();
     assert_eq!(pending.kind, PENDING_KIND_HIGHER_LEVEL_DRAFT);
-    assert!(pending.higher_level_draft_data.is_some());
+    let draft_data = pending.higher_level_draft_data.as_ref().unwrap();
+    assert_eq!(draft_data.drawn_unit_costs.len(), draft_data.drawn_units.len());
+    for (uid, &cost) in draft_data.drawn_units.iter().zip(&draft_data.drawn_unit_costs) {
+        assert_eq!(cost, mk_data::units::get_unit(uid.as_str()).unwrap().influence_cost);
+    }
     assert!(client.higher_level_draft);
 
     // Finish is blocked while free AA remains.

@@ -60,6 +60,7 @@ const sampleDraft: ClientHigherLevelDraftData = {
   freeAasRemaining: 1,
   drawnAas: ["agility"],
   drawnUnits: ["peasants"],
+  drawnUnitCosts: [4],
   drawnSpells: ["fireball"],
   drawnArtifacts: ["horn_of_wrath"],
 };
@@ -73,6 +74,7 @@ describe("HigherLevelDraftPanel", () => {
       { ResolveHigherLevelDraft: { action: { type: "buy_spell", index: 0, use_crystal: true } } },
       { ResolveHigherLevelDraft: { action: { type: "buy_artifact", index: 0 } } },
       { ResolveHigherLevelDraft: { action: { type: "buy_crystal", color: "red" } } },
+      "Undo",
     ];
     const html = renderToStaticMarkup(
       <OverlayProvider>
@@ -92,14 +94,20 @@ describe("HigherLevelDraftPanel", () => {
     expect(html).toContain("Units:");
     expect(html).toContain("0 / 2");
     expect(html).toContain("Claim Free");
+    expect(html).toContain("Recruit (4)");
     expect(html).toContain("Buy (9)");
     expect(html).toContain("Buy (7 + crystal)");
     expect(html).toContain("Buy (12)");
+    expect(html).toContain("Agility");
+    expect(html).toContain("Peasants");
+    expect(html).toContain("Fireball");
+    expect(html).toContain("Horn of Wrath");
+    expect(html).toContain('data-testid="draft-undo-btn"');
     expect(html).toContain("Finishing with unspent Influence grants +1 Fame.");
     expect(html).toContain('data-testid="draft-finish-btn" disabled=""');
   });
 
-  it("enables Finish and hides leftover Fame hint when free AA and influence are 0", () => {
+  it("enables Finish, hides Undo when unavailable, and hides leftover Fame hint when free AA and influence are 0", () => {
     const html = renderToStaticMarkup(
       <OverlayProvider>
         <HigherLevelDraftPanel
@@ -111,6 +119,7 @@ describe("HigherLevelDraftPanel", () => {
       </OverlayProvider>
     );
 
+    expect(html).not.toContain("draft-undo-btn");
     expect(html).not.toContain("draft-leftover-fame-hint");
     expect(html).not.toContain('data-testid="draft-finish-btn" disabled=""');
   });

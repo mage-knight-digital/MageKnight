@@ -401,6 +401,15 @@ fn to_client_pending(
                 influence_remaining: draft.influence_remaining,
                 free_aas_remaining: draft.free_aas_remaining,
                 drawn_aas: draft.drawn_aas.clone(),
+                drawn_unit_costs: draft
+                    .drawn_units
+                    .iter()
+                    .map(|uid| {
+                        mk_data::units::get_unit(uid.as_str())
+                            .map(|def| def.influence_cost)
+                            .unwrap_or(0)
+                    })
+                    .collect(),
                 drawn_units: draft.drawn_units.clone(),
                 drawn_spells: draft.drawn_spells.clone(),
                 drawn_artifacts: draft.drawn_artifacts.clone(),

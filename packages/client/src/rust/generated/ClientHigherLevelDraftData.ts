@@ -5,4 +5,8 @@ import type { UnitId } from "./UnitId";
 /**
  * Owner-only drafting pool and budget for the Higher-Level Start variant.
  */
-export type ClientHigherLevelDraftData = { startingLevel: number, influenceRemaining: number, freeAasRemaining: number, drawnAas: Array<CardId>, drawnUnits: Array<UnitId>, drawnSpells: Array<CardId>, drawnArtifacts: Array<CardId>, };
+export type ClientHigherLevelDraftData = { startingLevel: number, influenceRemaining: number, freeAasRemaining: number, drawnAas: Array<CardId>, drawnUnits: Array<UnitId>, 
+/**
+ * Influence cost for each unit in `drawn_units` (same index order).
+ */
+drawnUnitCosts?: Array<number>, drawnSpells: Array<CardId>, drawnArtifacts: Array<CardId>, };

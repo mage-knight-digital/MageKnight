@@ -364,6 +364,9 @@ pub struct ClientHigherLevelDraftData {
     pub free_aas_remaining: u32,
     pub drawn_aas: Vec<CardId>,
     pub drawn_units: Vec<UnitId>,
+    /// Influence cost for each unit in `drawn_units` (same index order).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawn_unit_costs: Vec<u32>,
     pub drawn_spells: Vec<CardId>,
     pub drawn_artifacts: Vec<CardId>,
 }
