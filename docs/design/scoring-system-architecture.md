@@ -77,6 +77,8 @@ Used by conquest scenarios for city-specific scoring.
 | City with your shield (not leader) | +4 Fame | Participating but not leading |
 | Greatest City Conqueror title | +5 (+2 tied) | Multiplayer only |
 
+> **Megapolis variant (`#497`):** A conquered Megapolis spans two hexes (`left` anchor + `right` partner), but `conquered_city_count`, `OBJECTIVE_CITIES_CONQUERED`, and `score_city_conquest` filter strictly to city anchor hexes (`city_anchor_coord(state, hex.coord) == hex.coord`), so each Megapolis counts as **one** city regardless of combined level.
+
 ### Pattern 4: Time/Efficiency Bonuses
 
 Used primarily by solo/co-op scenarios.

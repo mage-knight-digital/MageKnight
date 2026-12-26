@@ -23,7 +23,9 @@ export interface SiteInfoContext {
   mineColor?: "white" | "green" | "red" | "blue";
   /** For cities: the color of this city */
   cityColor?: "white" | "green" | "red" | "blue";
-  /** For cities: the effective level (1-11) of this city */
+  /** For Megapolis cities: the partner city's color */
+  partnerCityColor?: "white" | "green" | "red" | "blue";
+  /** For cities: the effective level (1-24 combined for Megapolis) of this city */
   cityLevel?: number;
   /** True in Conquer and Hold scenarios (ownable Mage Towers, cross-recruit, 0 rep loss, VP) */
   isConquerAndHold?: boolean;
@@ -66,9 +68,36 @@ function getEnemyRevealNote(context: SiteInfoContext): string {
     : "";
 }
 
+const CITY_COMBAT_BONUS: Record<"white" | "green" | "red" | "blue", string> = {
+  blue: "Blue: +2 Fire/Ice, +1 ColdFire Attack",
+  green: "Green: Physical attacks gain Poison",
+  red: "Red: Physical attacks gain Brutal",
+  white: "White: +1 Armor",
+};
+
+const CITY_SERVICE_LABEL: Record<"white" | "green" | "red" | "blue", string> = {
+  blue: "Blue: Buy Spells (7 Inf + mana)",
+  green: "Green: Buy Advanced Actions (6 Inf)",
+  red: "Red: Buy Artifacts (12 Inf)",
+  white: "White: Recruit any unit / Add Elite (2 Inf)",
+};
+
 function getCityGarrisonFightLabel(context: SiteInfoContext): string {
   const prefix = context.cityLevel != null ? `Level ${context.cityLevel} ` : "";
-  return `${prefix}City garrison${getEnemyRevealNote(context)}`;
+  const label = context.partnerCityColor ? "Megapolis garrison" : "City garrison";
+  return `${prefix}${label}${getEnemyRevealNote(context)}`;
+}
+
+function getCityDualBonuses(context: SiteInfoContext): string[] {
+  if (!context.partnerCityColor) return [];
+  const primary = context.cityColor ?? "blue";
+  return [CITY_COMBAT_BONUS[primary], CITY_COMBAT_BONUS[context.partnerCityColor]];
+}
+
+function getCityDualServices(context: SiteInfoContext): string[] {
+  if (!context.partnerCityColor) return [];
+  const primary = context.cityColor ?? "blue";
+  return [CITY_SERVICE_LABEL[primary], CITY_SERVICE_LABEL[context.partnerCityColor]];
 }
 
 function getDestroyedCityInfo({ isConquered, hasUnrevealedEnemies }: SiteInfoContext) {
@@ -770,30 +799,49 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
     }),
   },
   city: {
-    name: (context) => context.isDestroyed ? "Destroyed City" : `${capitalize(context.cityColor || "blue")} City`,
+    name: (context) => {
+      if (context.isDestroyed) return "Destroyed City";
+      const primary = capitalize(context.cityColor || "blue");
+      if (context.partnerCityColor) {
+        return `Megapolis (${primary} / ${capitalize(context.partnerCityColor)})`;
+      }
+      return `${primary} City`;
+    },
     tooltip: (context) => {
       if (context.isDestroyed) return getDestroyedCityInfo(context);
       if (context.isConquered) {
+        if (context.partnerCityColor) {
+          return {
+            interaction: "Both city services from either space",
+            special: getCityDualServices(context),
+          };
+        }
         return {
           interaction: "Full city services",
         };
       }
       return {
         fight: getCityGarrisonFightLabel(context),
-        special: ["Fortified (Siege required)", "Assault: −1 Reputation"],
+        special: [
+          "Fortified (Siege required)",
+          "Assault: −1 Reputation",
+          ...getCityDualBonuses(context),
+        ],
       };
     },
     panel: (context) => {
       if (context.isDestroyed) return { ...getDestroyedCityInfo(context), isFortified: false };
       if (context.isConquered) {
         return {
-          services: ["Full city services available"],
+          services: context.partnerCityColor
+            ? getCityDualServices(context)
+            : ["Full city services available"],
         };
       }
       return {
         fight: getCityGarrisonFightLabel(context),
         isFortified: true,
-        special: ["Assault: −1 Reputation"],
+        special: ["Assault: −1 Reputation", ...getCityDualBonuses(context)],
       };
     },
   },

@@ -214,6 +214,7 @@ export function App() {
         ...(hasAnyFriendlyVariant(params.friendlyVariants)
           ? { friendlyVariants: params.friendlyVariants }
           : {}),
+        ...(params.megapolis ? { megapolis: params.megapolis } : {}),
         ...(params.customMap ? { customMap: params.customMap } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;

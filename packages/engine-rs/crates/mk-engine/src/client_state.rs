@@ -284,12 +284,8 @@ fn to_client_cooperative_assault(
     state: &GameState,
 ) -> Option<ClientCooperativeAssaultProposal> {
     let initiator_id = state.players.get(proposal.proposer_idx)?.id.clone();
-    let city_color = state
-        .map
-        .hexes
-        .get(&proposal.hex_coord.key())
-        .and_then(|hex| hex.site.as_ref())
-        .and_then(|site| site.city_color);
+    let (city_color, secondary_city_color) =
+        crate::movement::city_colors_at(state, proposal.hex_coord);
 
     let (invited_player_idxs, invited_player_ids): (Vec<usize>, Vec<PlayerId>) = proposal
         .invited_player_idxs
@@ -322,6 +318,7 @@ fn to_client_cooperative_assault(
         initiator_idx: proposal.proposer_idx,
         hex_coord: proposal.hex_coord,
         city_color,
+        secondary_city_color,
         invited_player_ids,
         invited_player_idxs,
         distribution,
@@ -712,6 +709,21 @@ fn to_client_map(state: &GameState) -> ClientMapState {
                             .map(mk_data::sites::overlay_site_type)
                             .unwrap_or(s.site_type);
                         let destroyed = state.scenario_config.is_destroyed_city(site_type);
+                        let (partner_city_color, partner_coord) = if site_type == SiteType::City && !destroyed {
+                            match crate::movement::megapolis_hexes(state, hex.coord) {
+                                Some((left, right)) => {
+                                    let (c0, c1) = crate::movement::city_colors_at(state, left);
+                                    if hex.coord == left {
+                                        (c1, Some(right))
+                                    } else {
+                                        (c0, Some(left))
+                                    }
+                                }
+                                None => (None, None),
+                            }
+                        } else {
+                            (None, None)
+                        };
                         ClientSite {
                             is_destroyed: destroyed.then_some(true),
                             requires_liberation: map.liberation_sites.contains_key(&key).then_some(true),
@@ -725,6 +737,8 @@ fn to_client_map(state: &GameState) -> ClientMapState {
                             is_burned: s.is_burned,
                             is_secret: s.is_secret,
                             city_color: s.city_color,
+                            partner_city_color,
+                            partner_coord,
                             city_level: (site_type == SiteType::City && !destroyed)
                                 .then(|| crate::movement::city_level_at(state, hex.coord)),
                             mine_color: s.mine_color,

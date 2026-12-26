@@ -559,6 +559,33 @@ export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
   );
 }
 
+/**
+ * Returns the city tile count (`1`, `2`, or `3`) for scenarios eligible for the
+ * Megapolis variant, or `null` when Megapolis is disallowed (non-enterable, destroyed,
+ * friendly safe-haven, 4+ cities, or Volkare scenarios).
+ */
+export function getMegapolisCityCount(scenarioId: string | undefined): 1 | 2 | 3 | null {
+  switch (scenarioId) {
+    case SCENARIO_ONE_TO_RETURN_2P:
+      return 1;
+    case SCENARIO_SOLO_CONQUEST:
+    case SCENARIO_FULL_CONQUEST_2P:
+    case SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES:
+    case SCENARIO_BLITZ_CONQUEST_2P:
+    case SCENARIO_ONE_TO_RETURN_3P:
+    case SCENARIO_ONE_TO_RETURN_EPIC_2P:
+      return 2;
+    case SCENARIO_FULL_CONQUEST_3P:
+    case SCENARIO_BLITZ_CONQUEST_3P:
+    case SCENARIO_FULL_COOPERATION_2P:
+    case SCENARIO_ONE_TO_RETURN_4P:
+    case SCENARIO_ONE_TO_RETURN_EPIC_3P:
+      return 3;
+    default:
+      return null;
+  }
+}
+
 // === Expansion IDs ===
 export const EXPANSION_LOST_LEGION = "lost_legion" as const;
 export const EXPANSION_KRANG = "krang" as const;

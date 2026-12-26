@@ -40,8 +40,7 @@ pub const MAX_MANA_TOKENS: usize = 16;
 pub const MAX_SOURCE_DICE: usize = 8;
 /// Max tiles placed on map.
 pub const MAX_TILES: usize = 24;
-/// Max enemies on a hex.
-/// Maximum enemies on a single map hex (scaled city levels up to 22 produce 10 defenders).
+/// Maximum enemies on a single map hex (supports scaled city levels up to 22 and level 24 Megapolis with 16 tokens).
 pub const MAX_HEX_ENEMIES: usize = 16;
 /// Max rampaging enemies on a hex.
 pub const MAX_RAMPAGING_PER_HEX: usize = 4;
@@ -851,8 +850,10 @@ pub struct CombatState {
     // Phase tracking for BowPhaseFameTracking
     pub ranged_siege_defeats: u32,
 
-    // City defender bonuses (based on city color)
+    // City defender bonuses (based on city color; secondary set for Megapolis)
     pub city_color: Option<BasicManaColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_city_color: Option<BasicManaColor>,
 
     /// Chronological enemy defeat log (`(enemy_instance_id, defeating_player_id)`),
     /// used to attribute city shields and tie-break City Leadership accurately.
@@ -911,6 +912,7 @@ impl Default for CombatState {
             wounds_to_hand_by_player: BTreeMap::new(),
             ranged_siege_defeats: 0,
             city_color: None,
+            secondary_city_color: None,
             defeat_order: Vec::new(),
             faction_leader_attacked_in_phase: BTreeSet::new(),
             exhausted_leader_ids: BTreeSet::new(),
@@ -1377,6 +1379,12 @@ pub struct CityState {
     /// Garrison level, fixed when the city tile is revealed.
     #[serde(default)]
     pub level: u32,
+    /// Second city color when this anchor hex is a Megapolis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_color: Option<BasicManaColor>,
+    /// Partner (`E` extension) hex coordinate when this anchor hex is a Megapolis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partner_coord: Option<HexCoord>,
 }
 
 /// Cooperative assault proposal.
@@ -1437,6 +1445,8 @@ pub struct CooperativeAssaultState {
     pub proposer_idx: usize,
     pub city_coord: HexCoord,
     pub city_color: Option<BasicManaColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_city_color: Option<BasicManaColor>,
     pub participants: Vec<CooperativeAssaultParticipant>,
     pub active_participant_idx: usize,
 }
@@ -1528,7 +1538,7 @@ pub enum VolkareMovementMode {
 /// General Volkare's army tokens and configured Clix Base level.
 ///
 /// Uses `Vec<HexEnemy>` instead of `ArrayVec<HexEnemy, MAX_HEX_ENEMIES>` because
-/// scaled Volkare levels (`> 15`) routinely exceed `MAX_HEX_ENEMIES` (`8`).
+/// scaled Volkare levels (`> 15`) can exceed `MAX_HEX_ENEMIES` (`16`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VolkareArmyState {
     pub level: u32,
@@ -1800,6 +1810,21 @@ pub struct MagicalSeal {
     pub color: ManaColor,
 }
 
+/// Megapolis (Double City) variant configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MegapolisConfig {
+    /// Number of Megapolis cities: 1 (last city revealed) or 2 (Two Megapolis; requires 2 cities).
+    pub count: u8,
+    /// Combined Megapolis level (`2..=24`). Left gets `level.div_ceil(2)`, right gets `level / 2`.
+    pub level: u32,
+    /// Optional combined level (`2..=24`) for the second Megapolis when `count == 2` (defaults to `level`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub second_level: Option<u32>,
+}
+
 /// Optional overrides for a scenario's map shape and per-type tile counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -1878,6 +1903,9 @@ pub struct ScenarioConfig {
     /// Empty means every city uses `default_city_level`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub city_levels: Vec<u32>,
+    /// Optional Megapolis (Double City) variant configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub megapolis: Option<MegapolisConfig>,
     /// Remove the competitive (player-interactive) spells from the Spell deck (solo scenarios).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remove_competitive_spells: bool,
@@ -2565,6 +2593,8 @@ mod tests {
             color: BasicManaColor::Red,
             garrison: Vec::new(),
             level: 3,
+            secondary_color: None,
+            partner_coord: None,
         })
         .unwrap();
         let mut old_combat = combat.as_object().unwrap().clone();

@@ -1151,6 +1151,8 @@ pub enum RampagingChallengeOrigin {
         assault_origin: crate::hex::HexCoord,
         target: crate::hex::HexCoord,
         city_color: Option<BasicManaColor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secondary_city_color: Option<BasicManaColor>,
         #[serde(alias = "is_other_player_keep")]
         is_other_player_fortified_site: bool,
     },

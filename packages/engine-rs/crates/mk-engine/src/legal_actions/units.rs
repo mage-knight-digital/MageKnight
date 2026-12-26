@@ -97,7 +97,11 @@ pub(super) fn enumerate_unit_actions(
         return;
     }
 
-    let city_color = site.and_then(|s| s.city_color);
+    let city_color = if commerce::has_white_city_access(state, pos) {
+        Some(mk_types::enums::BasicManaColor::White)
+    } else {
+        site.and_then(|s| s.city_color)
+    };
 
     // Command limit check (bonds_of_loyalty adds +1 slot)
     if player.units.len() >= commerce::player_command_slots(player) {

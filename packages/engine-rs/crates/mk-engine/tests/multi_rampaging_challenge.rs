@@ -488,6 +488,8 @@ fn city_assault_reveal_checkpoint_blocks_undo_past_reveal_but_allows_undo_of_opt
             color: BasicManaColor::Blue,
             garrison: Vec::new(),
             level: 5,
+            secondary_color: None,
+            partner_coord: None,
         },
     );
     place_rampaging(&mut state, opt_a, RampagingEnemyType::OrcMarauder, ENEMY_PROWLERS, 1, EnemyColor::Green);

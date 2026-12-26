@@ -557,11 +557,13 @@ export function useGameBoardRenderer({
                 particleManager &&
                 hexKeysToReveal.size > 0
               ) {
+                const tileCenters = new Set(currentMap.tiles.map((t) => hexKey(t.centerCoord)));
                 const revealCityMarkersResult = await renderCityMarkers(
                   layers,
                   currentMap.hexes,
                   undefined,
-                  isCancelledOrReset
+                  isCancelledOrReset,
+                  tileCenters
                 );
                 if (isCancelledOrReset()) return;
 
@@ -659,11 +661,13 @@ export function useGameBoardRenderer({
         let ruinsRenderIncomplete = false;
 
         if (layerPlan.renderCityMarkers) {
+          const tileCenters = new Set(currentMap.tiles.map((t) => hexKey(t.centerCoord)));
           const cityMarkersResult = await renderCityMarkers(
             layers,
             currentMap.hexes,
             revealingHexKeysRef.current,
-            isCancelledOrReset
+            isCancelledOrReset,
+            tileCenters
           );
           if (isCancelledOrReset()) return;
           cityMarkersRenderIncomplete = !cityMarkersResult.complete;
