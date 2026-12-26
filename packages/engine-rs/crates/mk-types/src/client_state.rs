@@ -472,6 +472,10 @@ pub struct ClientHexState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub overlay_tile: Option<OverlayTileType>,
+    /// True when rampaging enemies on this hex have scenario-granted Ambush (Hidden Valley / Ambush Variant).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub has_ambush: Option<bool>,
 }
 
 /// Filtered ruins token — token_id hidden when unrevealed.

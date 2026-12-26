@@ -121,10 +121,11 @@ export function SitePanel({
   const siteIconType = site?.isDestroyed ? "ancient_ruins" : getSiteIconType(siteType, site?.cityColor);
   const isConquerAndHold = isConquerAndHoldScenario(state?.scenarioId);
   const hasVariantAmbush = Boolean(
-    state?.ambushVariant &&
-      hex &&
-      hex.rampagingEnemies.length > 0 &&
-      !isStartingTile(hex.tileId)
+    hex?.hasAmbush ||
+      (state?.ambushVariant &&
+        hex &&
+        hex.rampagingEnemies.length > 0 &&
+        !isStartingTile(hex.tileId))
   );
 
   const sharedPanelInfo = site

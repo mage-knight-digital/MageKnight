@@ -565,6 +565,7 @@ fn seal_graveyard_night_mana_rep_minus_7_sole_hero_non_action_and_undo() {
         coord: HexCoord::new(5, 1),
         is_flipped: false,
         rampaging_type: Some(RampagingEnemyType::OrcMarauder),
+        from_setup_tile: false,
     });
 
     apply_legal_action(&mut state, &mut undo, 0, &black_action, legal.epoch).unwrap();

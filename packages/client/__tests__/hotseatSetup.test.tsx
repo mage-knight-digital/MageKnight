@@ -83,6 +83,15 @@ import {
   SCENARIO_REALM_OF_THE_DEAD_COOP_3P,
   SCENARIO_REALM_OF_THE_DEAD_COOP_4P,
   SCENARIO_REALM_OF_THE_DEAD_SOLO,
+  SCENARIO_HIDDEN_VALLEY_COMP,
+  SCENARIO_HIDDEN_VALLEY_COMP_2P,
+  SCENARIO_HIDDEN_VALLEY_COMP_3P,
+  SCENARIO_HIDDEN_VALLEY_COMP_4P,
+  SCENARIO_HIDDEN_VALLEY_COOP,
+  SCENARIO_HIDDEN_VALLEY_COOP_2P,
+  SCENARIO_HIDDEN_VALLEY_COOP_3P,
+  SCENARIO_HIDDEN_VALLEY_COOP_4P,
+  SCENARIO_HIDDEN_VALLEY_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   TILE_HEX_OFFSETS,
   VARIANT_PURSUIT_LABEL,
@@ -2271,6 +2280,85 @@ describe("Realm of the Dead", () => {
     const soloControls = setupControls(solo);
     try {
       soloControls.click("Realm of the Dead (Solo)");
+      expect(solo.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(soloControls.button("Shades of Tezla").disabled).toBe(true);
+      expect(soloControls.button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      solo.unmount();
+    }
+  });
+});
+
+describe("The Hidden Valley", () => {
+  it("configures Competitive, Cooperative, and Solo launch mappings and masks Random Cities", () => {
+    expect(getSetupScenarioLaunchConfig(SCENARIO_HIDDEN_VALLEY_COMP, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_HIDDEN_VALLEY_COMP_2P, 10],
+      [3, SCENARIO_HIDDEN_VALLEY_COMP_3P, 13],
+      [4, SCENARIO_HIDDEN_VALLEY_COMP_4P, 16],
+    ] as const) {
+      expect(getSetupScenarioLaunchConfig(SCENARIO_HIDDEN_VALLEY_COMP, count)?.scenarioId).toBe(
+        scenarioId
+      );
+      expect(getSetupScenarioMap(SCENARIO_HIDDEN_VALLEY_COMP, count)).toHaveLength(tileCount);
+      expect(supportsBalancedDevelopment(scenarioId)).toBe(false);
+    }
+    expect(getSetupScenarioLaunchConfig(SCENARIO_HIDDEN_VALLEY_COOP, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_HIDDEN_VALLEY_COOP_2P, 11],
+      [3, SCENARIO_HIDDEN_VALLEY_COOP_3P, 14],
+      [4, SCENARIO_HIDDEN_VALLEY_COOP_4P, 17],
+    ] as const) {
+      expect(getSetupScenarioLaunchConfig(SCENARIO_HIDDEN_VALLEY_COOP, count)?.scenarioId).toBe(
+        scenarioId
+      );
+      expect(getSetupScenarioMap(SCENARIO_HIDDEN_VALLEY_COOP, count)).toHaveLength(tileCount);
+      expect(supportsBalancedDevelopment(scenarioId)).toBe(true);
+    }
+    expect(getSetupScenarioLaunchConfig(SCENARIO_HIDDEN_VALLEY_SOLO, 1)?.scenarioId).toBe(
+      SCENARIO_HIDDEN_VALLEY_SOLO
+    );
+    expect(getSetupScenarioMap(SCENARIO_HIDDEN_VALLEY_SOLO, 1)).toHaveLength(9);
+    expect(supportsBalancedDevelopment(SCENARIO_HIDDEN_VALLEY_SOLO)).toBe(false);
+
+    const compLaunch = getSetupScenarioLaunchConfig(SCENARIO_HIDDEN_VALLEY_COMP, 2)!;
+    const maskedConfig = createGameConfigForSetup(
+      2,
+      [HERO_ARYTHEA, HERO_BRAEVALAR],
+      compLaunch,
+      [EXPANSION_SHADES_OF_TEZLA],
+      undefined,
+      false,
+      false,
+      undefined,
+      true
+    );
+    expect(maskedConfig?.randomCities).toBeUndefined();
+
+    const hotseat = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} onComplete={() => {}} />
+    );
+    const { click, button } = setupControls(hotseat);
+    try {
+      click("The Hidden Valley (Competitive)");
+      expect(hotseat.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+      click("The Hidden Valley (Cooperative)");
+      click("4");
+      expect(hotseat.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      hotseat.unmount();
+    }
+
+    const solo = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_SOLO} onComplete={() => {}} />
+    );
+    const soloControls = setupControls(solo);
+    try {
+      soloControls.click("The Hidden Valley (Solo)");
       expect(solo.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
       expect(soloControls.button("Shades of Tezla").disabled).toBe(true);
       expect(soloControls.button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");

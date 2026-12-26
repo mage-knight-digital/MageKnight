@@ -15,8 +15,7 @@ pub(super) fn enumerate_explores(
 ) {
     let player = &state.players[player_idx];
 
-    let explore_cost =
-        crate::movement::get_effective_explore_cost(&state.active_modifiers, &player.id);
+    let explore_cost = crate::movement::get_effective_explore_cost_for_state(state, player_idx);
 
     // NoExploration modifier blocks all exploration.
     if is_rule_active(state, player_idx, RuleOverride::NoExploration) {
@@ -35,7 +34,7 @@ pub(super) fn enumerate_explores(
         || player
             .flags
             .contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN)
-        || player.move_points < explore_cost
+        || crate::movement::available_explore_points(state, player_idx) < explore_cost
         || must_slow_recover(player)
     {
         return;
@@ -57,6 +56,15 @@ pub(super) fn enumerate_explores(
     }
 }
 
+/// Slot-based eligible free-explore targets anywhere on the map (no hero proximity check).
+pub(crate) fn enumerate_free_explore_targets(state: &GameState) -> Vec<HexCoord> {
+    if state.map.tile_deck.countryside.is_empty() && state.map.tile_deck.core.is_empty() {
+        return Vec::new();
+    }
+    let next_tile_is_core = state.map.tile_deck.countryside.is_empty();
+    eligible_explore_slots_inner(state, None, next_tile_is_core)
+}
+
 /// Slot-based eligible explore targets for a given distance (shared by normal explore
 /// and *Mystical Map*). Enforces overlap, adjacency, and Wedge coastline rules.
 pub(crate) fn eligible_explore_slots(
@@ -64,6 +72,14 @@ pub(crate) fn eligible_explore_slots(
     pos: HexCoord,
     next_tile_is_core: bool,
     explore_distance: u32,
+) -> Vec<HexCoord> {
+    eligible_explore_slots_inner(state, Some((pos, explore_distance)), next_tile_is_core)
+}
+
+fn eligible_explore_slots_inner(
+    state: &GameState,
+    proximity: Option<(HexCoord, u32)>,
+    next_tile_is_core: bool,
 ) -> Vec<HexCoord> {
     let is_predefined = state.scenario_config.map_shape == MapShape::Predefined;
     let mut candidates: Vec<(HexCoord, std::collections::BTreeSet<TileId>)> = Vec::new();
@@ -120,9 +136,11 @@ pub(crate) fn eligible_explore_slots(
             continue;
         }
 
-        // Check: player is close enough to explore.
-        if !is_player_near_target_tile(pos, target_center, explore_distance) {
-            continue;
+        // Check: player is close enough to explore (skipped for Free Explore).
+        if let Some((pos, explore_distance)) = proximity {
+            if !is_player_near_target_tile(pos, target_center, explore_distance) {
+                continue;
+            }
         }
 
         candidates.push((target_center, adj));

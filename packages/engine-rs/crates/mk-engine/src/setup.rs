@@ -276,6 +276,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         liberation_sites: BTreeMap::new(),
         maze_path_shields: BTreeMap::new(),
         defeated_rampaging_hexes: BTreeMap::new(),
+        setup_tile_ids: BTreeSet::new(),
     }
 }
 
@@ -439,6 +440,9 @@ fn build_solo_game(
     // Place starting tile (explicit override, else StartingA for Wedge, StartingB for Open*/Predefined)
     let starting_tile_id = starting_tile_for_config(&scenario_config);
     let mut map = place_starting_tile(starting_tile_id);
+    if scenario_config.ambush_non_setup_rampaging {
+        map.setup_tile_ids.insert(starting_tile_id);
+    }
 
     // Create tile deck from scenario config
     map.tile_deck = mk_data::tiles::create_tile_deck(&scenario_config, &mut rng);
@@ -789,6 +793,9 @@ fn build_multiplayer_game(
     // Place starting tile (explicit override, else StartingA for Wedge, StartingB for Open*/Predefined)
     let starting_tile_id = starting_tile_for_config(&scenario_config);
     let mut map = place_starting_tile(starting_tile_id);
+    if scenario_config.ambush_non_setup_rampaging {
+        map.setup_tile_ids.insert(starting_tile_id);
+    }
 
     // Create tile deck from scenario config
     map.tile_deck = mk_data::tiles::create_tile_deck(&scenario_config, &mut rng);
@@ -1165,6 +1172,9 @@ pub fn place_initial_tiles(state: &mut GameState) {
     // (and collect any secret-site triggers for Dungeon Lords).
     let mut secret_site_triggers = Vec::new();
     for (tile_id, center, rotation) in placements {
+        if state.scenario_config.ambush_non_setup_rampaging {
+            state.map.setup_tile_ids.insert(tile_id);
+        }
         if let Some(tile_hexes) = get_tile_hexes(tile_id) {
             crate::movement::draw_enemies_on_tile(
                 state,

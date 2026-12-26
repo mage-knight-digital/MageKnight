@@ -814,6 +814,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite".to_string(),
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit".to_string(),
         LegalAction::PlunderSite => "PlunderSite".to_string(),
+        LegalAction::SkipFreeExplore => "SkipFreeExplore".to_string(),
         LegalAction::ResolveVolkareAttack { .. } => "ResolveVolkareAttack".to_string(),
         LegalAction::ResolveGhostlyAttack { .. } => "ResolveGhostlyAttack".to_string(),
         LegalAction::DeclinePlunder => "DeclinePlunder".to_string(),
