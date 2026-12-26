@@ -166,6 +166,12 @@ pub fn apply_volkare_camp_variant(
                 .to_string(),
         ));
     }
+    if config.volkare_camp_tile.is_city_replacement() && mode != config.volkare_camp_tile {
+        return Err(LobbyError::InvalidScenario(
+            "This scenario already requires Volkare's Camp as a city slot and cannot override its mode."
+                .to_string(),
+        ));
+    }
     config.volkare_camp_tile = mode;
     if !config
         .enabled_expansions
@@ -3693,6 +3699,24 @@ mod tests {
             Some(VolkareCampTileMode::CityReplacementRandom),
         )
         .is_err());
+
+        // Scenarios that mandate Volkare's Camp (5-city scenarios) reject conflicting overrides.
+        let mut cfg_5p = mk_data::scenarios::full_conquest_5p();
+        assert!(apply_volkare_camp_variant(
+            &mut cfg_5p,
+            Some(VolkareCampTileMode::CityReplacementFinalChallenge),
+        )
+        .is_err());
+        assert!(apply_volkare_camp_variant(
+            &mut cfg_5p,
+            Some(VolkareCampTileMode::CityReplacementRandom),
+        )
+        .is_err());
+        apply_volkare_camp_variant(
+            &mut cfg_5p,
+            Some(VolkareCampTileMode::CityReplacementGuaranteed),
+        )
+        .unwrap();
 
         // Excluded / None are no-ops.
         let mut cfg = mk_data::scenarios::first_reconnaissance();

@@ -1392,7 +1392,7 @@ fn consume_final_turn(state: &mut GameState) -> bool {
 
 /// Finalize the current round, entering `RoundPhase::TacticRemoval` first under
 /// `TacticRemovalMode::VoteOne` on rounds `1..=(total_rounds - 2)`.
-fn finish_round(state: &mut GameState) -> EndTurnResult {
+pub(crate) fn finish_round(state: &mut GameState) -> EndTurnResult {
     let reached_round_limit = state.round >= state.scenario_config.total_rounds;
     let should_end_from_final_turns =
         state.scenario_end_triggered && state.final_turns_remaining.is_some_and(|r| r > 0);

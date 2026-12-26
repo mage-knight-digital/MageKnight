@@ -661,7 +661,7 @@ fn init_volkare_entity(
     crate::volkare::refresh_indecisive_unit_marks(state);
 }
 
-/// Create a multiplayer game (2-4 players), validating heroes and optional 2v2 teams.
+/// Create a multiplayer game (2-5 players), validating heroes and optional 2v2 teams.
 pub fn try_create_multiplayer_game_with_teams(
     seed: u32,
     heroes: &[Hero],
@@ -673,7 +673,7 @@ pub fn try_create_multiplayer_game_with_teams(
     build_multiplayer_game(seed, heroes, teams, scenario_config, scenario_id)
 }
 
-/// Create a multiplayer game (2-4 players), validating that all chosen heroes
+/// Create a multiplayer game (2-5 players), validating that all chosen heroes
 /// are unlocked by `scenario_config.enabled_expansions`.
 pub fn try_create_multiplayer_game(
     seed: u32,
@@ -684,7 +684,7 @@ pub fn try_create_multiplayer_game(
     try_create_multiplayer_game_with_teams(seed, heroes, None, scenario_config, scenario_id)
 }
 
-/// Create a multiplayer game (2-4 players) with the given seed, heroes, and scenario.
+/// Create a multiplayer game (2-5 players) with the given seed, heroes, and scenario.
 ///
 /// Key differences from solo:
 /// - `player_count = heroes.len()` (2-5)
@@ -2179,8 +2179,11 @@ mod tests {
             assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
 
             if expected_round < 6 {
-                let res = crate::end_turn::finish_round_after_tactic_removal(&mut state);
-                assert!(matches!(res, crate::end_turn::EndTurnResult::RoundEnded { .. }));
+                let res = crate::end_turn::finish_round(&mut state);
+                assert!(
+                    matches!(res, crate::end_turn::EndTurnResult::RoundEnded { .. }),
+                    "round {expected_round} must transition directly to next round without TacticRemoval, got {res:?}"
+                );
             }
         }
     }
