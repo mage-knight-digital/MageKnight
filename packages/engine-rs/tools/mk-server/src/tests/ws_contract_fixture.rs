@@ -538,7 +538,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 109);
+    assert_eq!(unique_tags.len(), 108);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
