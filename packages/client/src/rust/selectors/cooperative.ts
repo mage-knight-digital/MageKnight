@@ -2,6 +2,7 @@ import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  ACTION_RESPOND_TO_VOLKARE_COOP,
   type ClientGameState,
   type LegalAction,
 } from "../types";
@@ -106,4 +107,33 @@ export function isCooperativeAssaultResponder(
     playerId,
     extractCooperativeAssaultActions(actions),
   );
+}
+
+/**
+ * Return true when `playerId` is an active responder or coordinator for a pending
+ * Volkare cooperative assault/defense proposal and has matching server actions.
+ */
+export function isVolkareCoopActiveParticipant(
+  state: ClientGameState | null,
+  playerId: string | null | undefined,
+  actions: readonly LegalAction[],
+): boolean {
+  const coop = state?.pendingVolkareCoop;
+  if (!coop || !playerId || !isCooperativeAssaultViewerReady(state, playerId)) {
+    return false;
+  }
+  if (coop.phase === "proposing" && coop.proposerId === playerId) {
+    return actions.length > 0;
+  }
+  if (coop.phase === "awaiting_responses") {
+    const isUnacceptedInvitee =
+      coop.invitedPlayerIds.includes(playerId) &&
+      !coop.acceptedPlayerIds.includes(playerId);
+    if (!isUnacceptedInvitee) return false;
+    return actions.some(
+      (action) =>
+        typeof action !== "string" && ACTION_RESPOND_TO_VOLKARE_COOP in action,
+    );
+  }
+  return false;
 }

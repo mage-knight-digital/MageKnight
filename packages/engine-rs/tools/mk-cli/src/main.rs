@@ -1314,6 +1314,23 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
                 "Draft: finish higher-level draft".into()
             }
         },
+        LegalAction::ProposeVolkareCoop { distribution, .. } => {
+            let summary = distribution
+                .iter()
+                .map(|e| format!("P{}:{}E/{}C", e.player_idx, e.elite_count, e.common_count))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Propose Volkare coop ({summary})")
+        }
+        LegalAction::RespondToVolkareCoop { accept } => {
+            if *accept {
+                "Accept Volkare cooperative combat".into()
+            } else {
+                "Decline Volkare cooperative combat".into()
+            }
+        }
+        LegalAction::CancelVolkareCoop => "Cancel Volkare cooperative proposal".into(),
+        LegalAction::DeclineVolkareCoopDefense => "Decline Volkare cooperative defense".into(),
     }
 }
 

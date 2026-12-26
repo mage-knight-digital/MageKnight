@@ -11,7 +11,7 @@ use crate::vocab::{
     MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_HIGHER_LEVEL_DRAFT,
     MODE_PENDING_PURSUIT_MOVE_CHOICE, MODE_PENDING_RAMPAGING_CHALLENGE,
     MODE_PENDING_SELECT_SECRET_SITE_HEX, MODE_PENDING_VOLKARE_ATTACK,
-    MODE_PVP_DEFENDER_ATTENDANCE, MODE_VOCAB,
+    MODE_PENDING_VOLKARE_COOP, MODE_PVP_DEFENDER_ATTENDANCE, MODE_VOCAB,
 };
 
 /// Derive the mode string from game state and return its MODE_VOCAB index.
@@ -96,6 +96,17 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             mk_types::pending::DeferredPending::LevelUpRewards(_) => return "pending_level_up",
             _ => {}
         }
+    }
+
+    // Volkare cooperative combat proposal / response gate.
+    if state.pending_volkare_coop.as_ref().is_some_and(|c| {
+        matches!(
+            c.phase,
+            mk_types::state::VolkareCoopPhase::Proposing
+                | mk_types::state::VolkareCoopPhase::AwaitingResponses
+        )
+    }) {
+        return MODE_PENDING_VOLKARE_COOP;
     }
 
     // PvP defender attendance window
@@ -487,6 +498,22 @@ mod tests {
                 phase: LevelUpRewardPhase::SelectSkill,
             }]));
         cases.push((deferred_lvl, "pending_level_up"));
+        let mut volkare_coop = base_turn_state();
+        volkare_coop.pending_volkare_coop = Some(mk_types::state::PendingVolkareCoopState {
+            mode: mk_types::state::VolkareCoopMode::Defense,
+            phase: mk_types::state::VolkareCoopPhase::Proposing,
+            volkare_coord: mk_types::hex::HexCoord::new(0, 0),
+            proposer_idx: 0,
+            eligible_defender_idxs: vec![0, 1],
+            invited_player_idxs: Vec::new(),
+            distribution: Vec::new(),
+            accepted_player_idxs: Vec::new(),
+            shared_die_color: None,
+            participants: Vec::new(),
+            active_participant_idx: 0,
+            claimed_provoked_hexes: Vec::new(),
+        });
+        cases.push((volkare_coop, MODE_PENDING_VOLKARE_COOP));
 
         let mut derived = BTreeSet::new();
         for (s, expected) in &cases {

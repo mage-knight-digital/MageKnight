@@ -417,12 +417,19 @@ impl GameSession {
     }
 
     fn resolve_action_player_idx(&self, action: &LegalAction) -> usize {
-        if matches!(self.view, SessionView::Hotseat)
-            && matches!(action, LegalAction::CancelCooperativeProposal)
-        {
-            if let Some(proposal) = self.state.pending_cooperative_assault.as_ref() {
-                if proposal.proposer_idx < self.state.players.len() {
-                    return proposal.proposer_idx;
+        if matches!(self.view, SessionView::Hotseat) {
+            if matches!(action, LegalAction::CancelCooperativeProposal) {
+                if let Some(proposal) = self.state.pending_cooperative_assault.as_ref() {
+                    if proposal.proposer_idx < self.state.players.len() {
+                        return proposal.proposer_idx;
+                    }
+                }
+            }
+            if matches!(action, LegalAction::CancelVolkareCoop) {
+                if let Some(coop) = self.state.pending_volkare_coop.as_ref() {
+                    if coop.proposer_idx < self.state.players.len() {
+                        return coop.proposer_idx;
+                    }
                 }
             }
         }

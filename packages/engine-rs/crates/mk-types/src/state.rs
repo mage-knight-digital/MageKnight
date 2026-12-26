@@ -1442,6 +1442,10 @@ pub struct CooperativeAssaultEndTurn {
     /// Whether the proposer finished Step 8 with Time Bending (`Space Bending` powered) active.
     #[serde(default)]
     pub proposer_time_bending: bool,
+    /// When `Some`, this Step 8 sequence finishes a Volkare Cooperative Defense turn and
+    /// delivers the outcome via `volkare_coop::on_volkare_coop_finished` on completion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volkare_defense_outcome: Option<VolkareCoopOutcome>,
 }
 
 /// Skill-specific payload for an unreturned interactive skill placed in the center.
@@ -1879,6 +1883,10 @@ pub struct GameState {
     pub pending_volkare_attack: Option<PendingVolkareAttack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_volkare_attack_outcome: Option<VolkareAttackOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_volkare_coop: Option<PendingVolkareCoopState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_volkare_coop_outcome: Option<VolkareCoopOutcome>,
 
     // Cooperative
     pub pending_cooperative_assault: Option<CooperativeAssaultProposal>,
@@ -2068,6 +2076,108 @@ pub struct VolkareCombatOutcome {
     pub troops_defeated: Vec<(EnemyTokenId, EnemyColor)>,
     pub all_troops_in_combat_defeated: bool,
     pub volkare_army_defeated: bool,
+}
+
+// =============================================================================
+// Volkare Cooperative Combat (Assault & Defense, #491)
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareCoopMode {
+    Assault,
+    Defense,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareCoopPhase {
+    /// Defense only: coordinator (earliest defender after Volkare) selects split or declines.
+    Proposing,
+    /// Invited/assigned participants accept or decline the proposed split.
+    AwaitingResponses,
+    /// Defense only: current active participant chooses Full Turn vs Limited Combat.
+    AwaitingAttention,
+    /// Assault only: current active participant prepares and moves onto Volkare's hex.
+    PreMove,
+    /// Active participant is resolving their sequential Volkare combat leg.
+    InCombat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct VolkareCoopDistributionEntry {
+    pub player_idx: usize,
+    pub elite_count: u32,
+    pub common_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VolkareCoopParticipant {
+    pub player_id: PlayerId,
+    pub player_idx: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assault_origin: Option<HexCoord>,
+    pub elite_count: u32,
+    pub common_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assigned_troop_ids: Vec<EnemyTokenId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took_full_turn: Option<bool>,
+    #[serde(default)]
+    pub entered: bool,
+    #[serde(default)]
+    pub completed: bool,
+    #[serde(default)]
+    pub succeeded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combat_outcome: Option<VolkareCombatOutcome>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingVolkareCoopState {
+    pub mode: VolkareCoopMode,
+    pub phase: VolkareCoopPhase,
+    pub volkare_coord: HexCoord,
+    pub proposer_idx: usize,
+    /// Defense only: ordered candidate defenders in cyclic Round Order after Volkare.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eligible_defender_idxs: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invited_player_idxs: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distribution: Vec<VolkareCoopDistributionEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepted_player_idxs: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_die_color: Option<ManaColor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub participants: Vec<VolkareCoopParticipant>,
+    #[serde(default)]
+    pub active_participant_idx: usize,
+    /// Assault only: rampaging hexes already provoked by an earlier participant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claimed_provoked_hexes: Vec<HexCoord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareCoopParticipantOutcome {
+    pub player_idx: usize,
+    pub took_full_turn: bool,
+    pub combat_outcome: Option<VolkareCombatOutcome>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolkareCoopOutcome {
+    pub mode: VolkareCoopMode,
+    pub agreement_reached: bool,
+    pub all_succeeded: bool,
+    pub volkare_army_defeated: bool,
+    pub troops_defeated: Vec<(EnemyTokenId, EnemyColor)>,
+    pub participants: Vec<VolkareCoopParticipantOutcome>,
 }
 
 /// Outcome of a combat as it actually finished (recorded at combat end).

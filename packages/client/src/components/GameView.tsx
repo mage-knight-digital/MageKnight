@@ -36,6 +36,7 @@ import { MazePathOverlay } from "./Overlays/MazePathOverlay";
 import { TerrainCostReductionOverlay } from "./Overlays/TerrainCostReductionOverlay";
 import { PlunderDecisionOverlay } from "./Overlays/PlunderDecisionOverlay";
 import { VolkareAttackOverlay } from "./Overlays/VolkareAttackOverlay";
+import { VolkareCoopOverlay } from "./Overlays/VolkareCoopOverlay";
 import { HandCardQuestion } from "./Overlays/HandCardQuestion";
 import { SpokenQuestionOverlay } from "./Overlays/SpokenQuestionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
@@ -166,6 +167,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />
       <VolkareAttackOverlay />
+      <VolkareCoopOverlay />
       <HandCardQuestion />
       <SpokenQuestionOverlay />
       <HealingAllocationOverlay

@@ -520,6 +520,7 @@ fn resolve_site_conquest(
     player_idx: usize,
     summary: &CombatEndSummary,
     defer_coop_city_resolution: bool,
+    defer_volkare_coop_resolution: bool,
 ) -> CombatEndOutcomes {
     let mut outcomes = CombatEndOutcomes::default();
     let player_id = state.players[player_idx].id.clone();
@@ -689,16 +690,20 @@ fn resolve_site_conquest(
         }
         CombatContext::Volkare => {
             // Fighting Volkare never conquers any site or places shields on combat_hex_coord.
-            if !summary.all_volkare_troops_defeated && summary.assault_origin.is_some() {
-                outcomes.withdraw_to = summary.assault_origin;
-            }
-            if state
-                .volkare
-                .as_ref()
-                .and_then(|v| v.army.as_ref())
-                .is_some_and(VolkareArmyState::is_defeated)
-            {
-                crate::volkare::remove_volkare_from_map(state);
+            // During Volkare Cooperative Combat, withdrawal and defeat removal are deferred
+            // until all legs finish in `volkare_coop::on_leg_combat_ended`.
+            if !defer_volkare_coop_resolution {
+                if !summary.all_volkare_troops_defeated && summary.assault_origin.is_some() {
+                    outcomes.withdraw_to = summary.assault_origin;
+                }
+                if state
+                    .volkare
+                    .as_ref()
+                    .and_then(|v| v.army.as_ref())
+                    .is_some_and(VolkareArmyState::is_defeated)
+                {
+                    crate::volkare::remove_volkare_from_map(state);
+                }
             }
         }
         CombatContext::Pursuit | CombatContext::Incantation => {
@@ -866,12 +871,21 @@ pub(super) fn end_combat(
     let defer_coop_city_resolution = summary.as_ref().is_some_and(|s| {
         s.combat_context == CombatContext::CooperativeAssault
     }) && state.cooperative_assault.is_some();
+    let defer_volkare_coop_resolution = summary
+        .as_ref()
+        .is_some_and(|s| s.combat_context == CombatContext::Volkare)
+        && state.pending_volkare_coop.is_some();
 
     let (outcomes, combat_context, participant_player_ids, eliminated_volkare_tokens) =
         if let Some(ref summary) = summary {
             let eliminated_volkare_tokens = reconcile_combat_tokens(state, player_idx, summary);
-            let outcomes =
-                resolve_site_conquest(state, player_idx, summary, defer_coop_city_resolution);
+            let outcomes = resolve_site_conquest(
+                state,
+                player_idx,
+                summary,
+                defer_coop_city_resolution,
+                defer_volkare_coop_resolution,
+            );
             check_mines_liberation_scenario_end(state);
             (
                 outcomes,
@@ -1018,6 +1032,13 @@ pub(super) fn end_combat(
     }
 
     if combat_context == Some(CombatContext::Volkare) {
+        if state.pending_volkare_coop.is_some() {
+            let volkare_outcome = state
+                .completed_combat
+                .as_ref()
+                .and_then(|cc| cc.volkare_outcome.clone());
+            return crate::volkare_coop::on_leg_combat_ended(state, player_idx, volkare_outcome);
+        }
         let attack = state.pending_volkare_attack.as_mut()?;
         attack.combat_outcome = state.completed_combat.as_ref()?.volkare_outcome.clone();
         if attack.phase == VolkareAttackPhase::InLimitedCombat {

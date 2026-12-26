@@ -121,6 +121,10 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .cooperative_assault
             .as_ref()
             .map(to_client_cooperative_assault_state),
+        pending_volkare_coop: state
+            .pending_volkare_coop
+            .as_ref()
+            .and_then(|coop| to_client_volkare_coop_state(coop, state)),
         pursuing_enemies: state
             .pursuing_enemies
             .iter()
@@ -154,6 +158,58 @@ fn to_client_pvp_combat(pvp: &PvpCombatState) -> ClientPvpCombatState {
         swiftness_removed: pvp.swiftness_removed,
         consecutive_passes: pvp.consecutive_passes,
     }
+}
+
+fn to_client_volkare_coop_state(
+    coop: &PendingVolkareCoopState,
+    state: &GameState,
+) -> Option<ClientVolkareCoopState> {
+    let proposer_id = state.players.get(coop.proposer_idx)?.id.clone();
+    let player_id = |idx: usize| state.players.get(idx).map(|p| p.id.clone());
+    let active_participant_id = coop
+        .participants
+        .get(coop.active_participant_idx)
+        .filter(|p| !p.completed)
+        .map(|p| p.player_id.clone());
+    Some(ClientVolkareCoopState {
+        mode: coop.mode,
+        phase: coop.phase,
+        volkare_coord: coop.volkare_coord,
+        proposer_id,
+        proposer_idx: coop.proposer_idx,
+        eligible_defender_ids: coop
+            .eligible_defender_idxs
+            .iter()
+            .filter_map(|&idx| player_id(idx))
+            .collect(),
+        invited_player_ids: coop
+            .invited_player_idxs
+            .iter()
+            .filter_map(|&idx| player_id(idx))
+            .collect(),
+        distribution: coop.distribution.clone(),
+        accepted_player_ids: coop
+            .accepted_player_idxs
+            .iter()
+            .filter_map(|&idx| player_id(idx))
+            .collect(),
+        shared_die_color: coop.shared_die_color,
+        participants: coop
+            .participants
+            .iter()
+            .map(|p| ClientVolkareCoopParticipant {
+                player_id: p.player_id.clone(),
+                player_idx: p.player_idx,
+                elite_count: p.elite_count,
+                common_count: p.common_count,
+                assigned_troop_token_ids: p.assigned_troop_ids.clone(),
+                took_full_turn: p.took_full_turn,
+                completed: p.completed,
+                succeeded: p.succeeded,
+            })
+            .collect(),
+        active_participant_id,
+    })
 }
 
 fn to_client_cooperative_assault_state(

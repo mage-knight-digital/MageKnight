@@ -1,8 +1,10 @@
 use mk_data::cards::CARD_WOUND;
 use mk_types::enums::GladeWoundChoice;
-use mk_types::legal_action::{CardEndTurnDecision, LegalAction, TacticDecisionData};
+use mk_types::legal_action::{
+    CardEndTurnDecision, LegalAction, TacticDecisionData, VolkareAttackDecision,
+};
 use mk_types::pending::{ActivePending, PendingLevelUpReward, PendingTacticDecision, SiteReward};
-use mk_types::state::PlayerFlags;
+use mk_types::state::{PlayerFlags, VolkareCoopPhase};
 
 use crate::undo::UndoStack;
 
@@ -85,9 +87,18 @@ pub(super) fn enumerate_pending(
             }
         }
         ActivePending::VolkareAttack(choice) => {
-            actions.extend(
-                choice.decisions().map(|decision| LegalAction::ResolveVolkareAttack { decision }),
-            );
+            let in_volkare_coop = state.pending_volkare_coop.as_ref().is_some_and(|c| {
+                c.phase == VolkareCoopPhase::AwaitingAttention
+            });
+            let can_full_turn =
+                !in_volkare_coop || crate::volkare_coop::has_non_wound_cards(state, player_idx);
+            actions.extend(choice.decisions().filter_map(|decision| {
+                if decision == VolkareAttackDecision::FaceVolkareFullTurn && !can_full_turn {
+                    None
+                } else {
+                    Some(LegalAction::ResolveVolkareAttack { decision })
+                }
+            }));
         }
         ActivePending::PlunderDecision => {
             actions.push(LegalAction::PlunderSite);

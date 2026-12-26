@@ -161,6 +161,7 @@ pub fn apply_legal_action(
     if !pre_in_combat
         && !pre_in_pvp
         && state.cooperative_assault.is_none()
+        && state.pending_volkare_coop.is_none()
         && state.pending_cooperative_assault_end_turn.is_none()
         && action_leaves_turn_start(action)
     {
@@ -612,6 +613,44 @@ fn dispatch_action(
                 events: Vec::new(),
             })
         }
+        LegalAction::ProposeVolkareCoop {
+            invited_player_idxs,
+            distribution,
+        } => {
+            crate::volkare_coop::apply_propose_volkare_coop(
+                state,
+                player_idx,
+                invited_player_idxs,
+                distribution,
+                undo_stack,
+            )?;
+            Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events: Vec::new(),
+            })
+        }
+        LegalAction::RespondToVolkareCoop { accept } => {
+            crate::volkare_coop::apply_respond_volkare_coop(state, player_idx, *accept)?;
+            Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events: Vec::new(),
+            })
+        }
+        LegalAction::CancelVolkareCoop => {
+            crate::volkare_coop::apply_cancel_volkare_coop(state, player_idx)?;
+            Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events: Vec::new(),
+            })
+        }
+        LegalAction::DeclineVolkareCoopDefense => {
+            let res =
+                crate::volkare_coop::apply_decline_volkare_coop_defense(state, player_idx)?;
+            end_turn_result_to_apply(Ok(res), state)
+        }
         LegalAction::BuyArtifact => sites::apply_buy_artifact(state, player_idx),
         LegalAction::BuyCityAdvancedAction {
             card_id,
@@ -745,6 +784,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::RotateMasterOfChaosFree
         | LegalAction::AnnounceEndOfRound
         | LegalAction::ProposeCooperativeAssault { .. }
+        | LegalAction::ProposeVolkareCoop { .. }
         | LegalAction::BuySpell { .. }
         | LegalAction::LearnAdvancedAction { .. }
         | LegalAction::BurnMonastery
@@ -772,6 +812,9 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::ReturnInteractiveSkill { .. }
         | LegalAction::RespondToCooperativeProposal { .. }
         | LegalAction::CancelCooperativeProposal
+        | LegalAction::RespondToVolkareCoop { .. }
+        | LegalAction::CancelVolkareCoop
+        | LegalAction::DeclineVolkareCoopDefense
         | LegalAction::EndMovement
         | LegalAction::ResolvePursuitMove { .. }
         | LegalAction::UndergroundTravel { .. }

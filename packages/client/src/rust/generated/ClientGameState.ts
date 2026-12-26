@@ -11,6 +11,7 @@ import type { ClientOffers } from "./ClientOffers";
 import type { ClientPlayer } from "./ClientPlayer";
 import type { ClientPursuingEnemy } from "./ClientPursuingEnemy";
 import type { ClientPvpCombatState } from "./ClientPvpCombatState";
+import type { ClientVolkareCoopState } from "./ClientVolkareCoopState";
 import type { ClientVolkareState } from "./ClientVolkareState";
 import type { DayNightSequence } from "./DayNightSequence";
 import type { FinalScoreResult } from "./FinalScoreResult";
@@ -56,6 +57,10 @@ pendingCooperativeAssault?: ClientCooperativeAssaultProposal,
  * Active sequential cooperative city assault state (Pre-Move and Combat).
  */
 cooperativeAssault?: ClientCooperativeAssaultState, 
+/**
+ * Active Volkare cooperative assault or defense state (#491).
+ */
+pendingVolkareCoop?: ClientVolkareCoopState, 
 /**
  * Active pursuing enemies on the map (Shades of Tezla).
  */

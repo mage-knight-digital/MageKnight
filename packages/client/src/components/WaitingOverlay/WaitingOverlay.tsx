@@ -1,7 +1,10 @@
 import { useGame } from "../../hooks/useGame";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { isCooperativeAssaultResponder } from "../../rust/legalActionUtils";
+import {
+  isCooperativeAssaultResponder,
+  isVolkareCoopActiveParticipant,
+} from "../../rust/legalActionUtils";
 import "./WaitingOverlay.css";
 
 /**
@@ -17,11 +20,9 @@ export function WaitingOverlay() {
 
   // Don't show overlay if it's my turn, if I own an active pending choice
   // or cooperative assault response, if no state is loaded, or if the game ended
-  const isCoopResponder = isCooperativeAssaultResponder(
-    state,
-    myPlayer?.id,
-    legalActions,
-  );
+  const isCoopResponder =
+    isCooperativeAssaultResponder(state, myPlayer?.id, legalActions) ||
+    isVolkareCoopActiveParticipant(state, myPlayer?.id, legalActions);
   const hasOwnPending =
     (myPlayer?.pending != null && legalActions.length > 0) || isCoopResponder;
   if (isMyTurn || hasOwnPending || !state || state.gameEnded) return null;
@@ -37,9 +38,15 @@ export function WaitingOverlay() {
       <div className="waiting-overlay__message">
         {state.pendingCooperativeAssault
           ? "Waiting for cooperative assault responses..."
-          : state.cooperativeAssault
-            ? `Waiting for ${playerName}'s cooperative city assault...`
-            : `Waiting for ${playerName}'s turn...`}
+          : state.pendingVolkareCoop
+            ? state.pendingVolkareCoop.phase === "proposing"
+              ? "Waiting for Volkare defense split proposal..."
+              : state.pendingVolkareCoop.phase === "awaiting_responses"
+                ? "Waiting for Volkare cooperative responses..."
+                : `Waiting for ${playerName}'s Volkare cooperative battle...`
+            : state.cooperativeAssault
+              ? `Waiting for ${playerName}'s cooperative city assault...`
+              : `Waiting for ${playerName}'s turn...`}
       </div>
     </div>
   );

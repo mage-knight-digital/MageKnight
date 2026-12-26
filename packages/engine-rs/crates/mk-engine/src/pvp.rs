@@ -3512,6 +3512,7 @@ pub fn finish_pvp_combat(state: &mut GameState) {
                 participant_order: vec![pvp.aggressor_id, pvp.defender_id],
                 completed_participants: Vec::new(),
                 proposer_time_bending: false,
+                volkare_defense_outcome: None,
             });
         }
         Some(PvpDefenderAttendance::Partial) | None => {

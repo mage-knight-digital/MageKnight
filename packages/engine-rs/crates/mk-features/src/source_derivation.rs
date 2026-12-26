@@ -15,8 +15,9 @@ use crate::vocab::{
     SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK, SOURCE_PERFORM_INCANTATION,
     SOURCE_PURSUIT_MOVE_CHOICE, SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_NORMAL_PVP_INITIATE, SOURCE_PVP_ATTENDANCE_FULL,
-    SOURCE_PVP_ATTENDANCE_PARTIAL, SOURCE_VOCAB, SOURCE_VOLKARE_FLEE,
-    SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
+    SOURCE_PVP_ATTENDANCE_PARTIAL, SOURCE_VOCAB, SOURCE_VOLKARE_COOP_CANCEL,
+    SOURCE_VOLKARE_COOP_DECLINE_DEFENSE, SOURCE_VOLKARE_COOP_PROPOSE, SOURCE_VOLKARE_COOP_RESPOND,
+    SOURCE_VOLKARE_FLEE, SOURCE_VOLKARE_FULL_TURN, SOURCE_VOLKARE_LIMITED,
 };
 
 /// Derive the source string for a legal action and return its SOURCE_VOCAB index.
@@ -206,6 +207,10 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::ProposeCooperativeAssault { .. } => "cooperative.propose",
         LegalAction::RespondToCooperativeProposal { .. } => "cooperative.respond",
         LegalAction::CancelCooperativeProposal => "cooperative.cancel",
+        LegalAction::ProposeVolkareCoop { .. } => SOURCE_VOLKARE_COOP_PROPOSE,
+        LegalAction::RespondToVolkareCoop { .. } => SOURCE_VOLKARE_COOP_RESPOND,
+        LegalAction::CancelVolkareCoop => SOURCE_VOLKARE_COOP_CANCEL,
+        LegalAction::DeclineVolkareCoopDefense => SOURCE_VOLKARE_COOP_DECLINE_DEFENSE,
 
         // === Site commerce ===
         LegalAction::BuySpell { .. } => "normal.site.buy_spell",
@@ -559,6 +564,13 @@ mod tests {
             },
             LegalAction::RespondToCooperativeProposal { accept: true },
             LegalAction::CancelCooperativeProposal,
+            LegalAction::ProposeVolkareCoop {
+                invited_player_idxs: vec![],
+                distribution: vec![],
+            },
+            LegalAction::RespondToVolkareCoop { accept: true },
+            LegalAction::CancelVolkareCoop,
+            LegalAction::DeclineVolkareCoopDefense,
             LegalAction::InitiatePvp {
                 target_player_id: mk_types::ids::PlayerId::from("player_1"),
             },

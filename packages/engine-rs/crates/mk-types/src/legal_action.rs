@@ -439,6 +439,19 @@ pub enum LegalAction {
     ResolveVolkareAttack {
         decision: VolkareAttackDecision,
     },
+    /// Propose a Cooperative Assault or Cooperative Defense split against Volkare (#491).
+    ProposeVolkareCoop {
+        invited_player_idxs: Vec<usize>,
+        distribution: Vec<crate::state::VolkareCoopDistributionEntry>,
+    },
+    /// Accept or decline a pending Volkare Cooperative Combat proposal (#491).
+    RespondToVolkareCoop {
+        accept: bool,
+    },
+    /// Cancel a pending Volkare Cooperative Assault proposal (proposer only, #491).
+    CancelVolkareCoop,
+    /// Decline Cooperative Defense during the coordinator's proposing phase (#491).
+    DeclineVolkareCoopDefense,
     /// Resolve the Control Over the Offers round-end choice (solo variant).
     ResolveControlOverOffers {
         remove_middle_aa: bool,

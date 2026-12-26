@@ -480,6 +480,16 @@ pub(crate) fn apply_resolve_volkare_attack(
     player_idx: usize,
     decision: VolkareAttackDecision,
 ) -> Result<ApplyResult, ApplyError> {
+    if state.pending_volkare_coop.as_ref().is_some_and(|c| {
+        c.phase == mk_types::state::VolkareCoopPhase::AwaitingAttention
+    }) {
+        crate::volkare_coop::apply_attention_decision(state, player_idx, decision)?;
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
     let attack = state
         .pending_volkare_attack
         .as_ref()
@@ -575,7 +585,7 @@ pub(crate) fn on_volkare_attack_finished(
 /// restores the token face up and ends without flipping a Deed card; otherwise runs the Deed Deck
 /// prelude (scenario movement and combat AI live in `#506` and `#508`).
 pub fn execute_volkare_turn(state: &mut GameState) -> VolkareTurnOutcome {
-    if state.pending_volkare_attack.is_some() {
+    if state.pending_volkare_attack.is_some() || state.pending_volkare_coop.is_some() {
         return VolkareTurnOutcome::PausedForInteraction;
     }
     let Some(ref mut volkare) = state.volkare else {

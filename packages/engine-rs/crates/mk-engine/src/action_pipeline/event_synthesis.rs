@@ -827,6 +827,10 @@ fn action_type_label(action: &LegalAction) -> String {
             "RespondToCooperativeProposal".to_string()
         }
         LegalAction::CancelCooperativeProposal => "CancelCooperativeProposal".to_string(),
+        LegalAction::ProposeVolkareCoop { .. } => "ProposeVolkareCoop".to_string(),
+        LegalAction::RespondToVolkareCoop { .. } => "RespondToVolkareCoop".to_string(),
+        LegalAction::CancelVolkareCoop => "CancelVolkareCoop".to_string(),
+        LegalAction::DeclineVolkareCoopDefense => "DeclineVolkareCoopDefense".to_string(),
         LegalAction::InitiatePvp { .. } => "InitiatePvp".to_string(),
         LegalAction::ChoosePvpAttendance { .. } => "ChoosePvpAttendance".to_string(),
         LegalAction::AssignPvpDamageToHero => "AssignPvpDamageToHero".to_string(),
