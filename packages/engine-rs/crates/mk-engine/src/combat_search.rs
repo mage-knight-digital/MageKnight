@@ -2241,6 +2241,7 @@ fn build_combat_transposition_key(
         magical_seals,
         ghostly_attacks: _,
         pending_ghostly_attack,
+        pending_action_upgrades: _,
         combat_garrison_fame_gained,
         hero_auction: _,
         volkare_quest: _,

@@ -35,7 +35,7 @@ mod blood_of_ancients;
 mod book_of_wisdom;
 mod choice_resolution;
 pub(crate) mod call_to_arms;
-mod card_queries;
+pub(crate) mod card_queries;
 mod conditions;
 #[cfg(test)]
 pub(crate) use conditions::{

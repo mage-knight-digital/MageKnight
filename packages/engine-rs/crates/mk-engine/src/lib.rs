@@ -5,6 +5,7 @@
 //! which use the game data and types. The effect queue never imports the action pipeline.
 
 pub mod action_pipeline;
+pub mod action_upgrades;
 mod action_result;
 mod card_payment;
 pub mod card_play;

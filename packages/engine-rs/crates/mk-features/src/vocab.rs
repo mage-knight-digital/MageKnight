@@ -45,7 +45,14 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v27: Interactive Combat variant `SelectInteractiveCombatColor` action, mode, and source (`#488`)
 /// - v28: Auctioning the Heroes `PickAuctionHero`, `BidHeroAuction`, `PassHeroAuction`, mode, and sources (`#475`)
 /// - v29: Drafting at the Start variant InitialAaDraft & DraftedAaDeckInsert actions, modes, and sources (`#493`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 29;
+/// - v30: Action Upgrades deck-building variant action, mode, and sources (`#492`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 30;
+
+pub(crate) const ACTION_RESOLVE_ACTION_UPGRADES: &str = "RESOLVE_ACTION_UPGRADES";
+pub(crate) const MODE_PENDING_ACTION_UPGRADES: &str = "pending_action_upgrades";
+pub(crate) const SOURCE_ACTION_UPGRADES_PICK_AA: &str = "action_upgrades.pick_aa";
+pub(crate) const SOURCE_ACTION_UPGRADES_THROW_AWAY: &str = "action_upgrades.throw_away";
+pub(crate) const SOURCE_ACTION_UPGRADES_SKIP: &str = "action_upgrades.skip";
 
 pub(crate) const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR: &str = "SELECT_INTERACTIVE_COMBAT_COLOR";
 pub(crate) const MODE_INTERACTIVE_COMBAT_SELECTION: &str = "interactive_combat_selection";
@@ -423,7 +430,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RESOLVE_MEDITATION", "RESOLVE_SOURCE_OPENING_REROLL",
     "RESOLVE_CARD_END_TURN_EFFECT", "RESOLVE_TACTIC_DECISION",
     "RESOLVE_TERRAIN_COST_REDUCTION", "RESOLVE_TRAINING",
-    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_DRAFTED_AA_INSERT, ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_HIGHER_LEVEL_DRAFT, ACTION_RESOLVE_INITIAL_AA_DRAFT, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
+    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_ACTION_UPGRADES, ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_DRAFTED_AA_INSERT, ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_HIGHER_LEVEL_DRAFT, ACTION_RESOLVE_INITIAL_AA_DRAFT, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
     "RESPOND_TO_COOPERATIVE_PROPOSAL",
     "RETURN_INTERACTIVE_SKILL",
     ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
@@ -457,6 +464,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_hex_cost_reduction", "pending_level_up",
     "pending_maximal_effect", "pending_meditation",
     "pending_plunder_decision",
+    MODE_PENDING_ACTION_UPGRADES,
     MODE_PENDING_CONTROL_OVER_OFFERS,
     MODE_PENDING_DRAFTED_AA_INSERT,
     MODE_PENDING_HIGHER_LEVEL_DRAFT,
@@ -474,6 +482,9 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
 ]);
 
 define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
+    SOURCE_ACTION_UPGRADES_PICK_AA,
+    SOURCE_ACTION_UPGRADES_SKIP,
+    SOURCE_ACTION_UPGRADES_THROW_AWAY,
     "banner_protection.remove", "banner_protection.skip",
     "book_of_wisdom.card",
     "card_end_turn.accept", "card_end_turn.select_discard", "card_end_turn.skip",
@@ -632,15 +643,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v29() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 29);
+    fn golden_vocab_fingerprints_match_v30() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 30);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 112, 0x1612_e54e_0e09_6165),
-            (MODE_VOCAB_NAME, 41, 0x4e70_b259_192a_a492),
-            (SOURCE_VOCAB_NAME, 184, 0xe239_f19d_b261_fa3c),
+            (ACTION_TYPE_VOCAB_NAME, 113, 0x00d3_06a2_f24c_61f0),
+            (MODE_VOCAB_NAME, 42, 0xa61e_5ce8_d0f6_c348),
+            (SOURCE_VOCAB_NAME, 187, 0x8e68_dded_b736_7d3e),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -759,7 +770,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 29);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 30);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

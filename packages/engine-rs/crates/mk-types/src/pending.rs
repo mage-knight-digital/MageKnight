@@ -1082,6 +1082,8 @@ pub enum ActivePending {
     SelectSecretSiteHex(PendingSecretSiteChoice),
     /// Shades of Tezla: pre-game Higher-Level Start drafting pool and budget.
     HigherLevelDraft(PendingHigherLevelDraft),
+    /// Variant: end-of-Night Action Upgrades deck-building prompt (#492).
+    ActionUpgrades(PendingActionUpgrades),
     /// Hidden Valley: optional non-adjacent free tile explores earned by defeating rampaging Elementalists.
     FreeExplore {
         remaining: u32,
@@ -1090,6 +1092,25 @@ pub enum ActivePending {
     InitialAaDraft,
     /// Drafting at the Start: end-of-Day-round choice of which drafted AA to shuffle into deck.
     DraftedAaDeckInsert,
+}
+
+/// Sub-phase for the Action Upgrades end-of-Night choice (#492).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ActionUpgradesPhase {
+    SelectNewAa,
+    SelectThrowAwayCard,
+}
+
+/// Active player prompt state for Action Upgrades (#492).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingActionUpgrades {
+    pub phase: ActionUpgradesPhase,
+    /// Sorted lexicographically by CardId so deck draw order is never leaked.
+    pub throwable_cards: Vec<CardId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_aa_index: Option<usize>,
 }
 
 /// Active pre-game drafting state for the Shades of Tezla "Starting at a Higher Level" variant.

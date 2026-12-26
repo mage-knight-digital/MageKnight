@@ -364,6 +364,9 @@ pub(super) fn enumerate_pending(
                 state, player_idx, draft, actions,
             );
         }
+        ActivePending::ActionUpgrades(ref pending) => {
+            crate::action_upgrades::enumerate_action_upgrades(pending, state, actions);
+        }
         ActivePending::InitialAaDraft => {
             if let Some(ref draft) = state.initial_aa_draft {
                 if let Some(hand) = draft.hands.get(player_idx) {

@@ -257,6 +257,26 @@ function isRampageVariant(value: unknown): boolean {
   );
 }
 
+function isClientActionUpgradesState(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    Array.isArray(value["displayedAas"]) &&
+    value["displayedAas"].every(isId) &&
+    Array.isArray(value["remainingPickOrder"]) &&
+    value["remainingPickOrder"].every(isId) &&
+    Array.isArray(value["scores"]) &&
+    value["scores"].every(
+      (row) =>
+        isRecord(row) &&
+        isId(row["playerId"]) &&
+        typeof row["score"] === "number" &&
+        typeof row["fame"] === "number" &&
+        typeof row["level"] === "number" &&
+        typeof row["levelBonus"] === "number"
+    )
+  );
+}
+
 function isLobby(value: unknown): boolean {
   return isRecord(value) &&
     isId(value["gameId"]) &&
@@ -271,6 +291,7 @@ function isLobby(value: unknown): boolean {
       typeof value["randomTileOrientation"] === "boolean") &&
     (value["ambushVariant"] === undefined || typeof value["ambushVariant"] === "boolean") &&
     (value["pursuitVariant"] === undefined || typeof value["pursuitVariant"] === "boolean") &&
+    (value["actionUpgrades"] === undefined || typeof value["actionUpgrades"] === "boolean") &&
     (value["rampageVariant"] === undefined || isRampageVariant(value["rampageVariant"])) &&
     (value["draftAtStart"] === undefined || typeof value["draftAtStart"] === "boolean") &&
     (value["interactiveCombatEnabled"] === undefined ||
@@ -464,7 +485,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft, draftAtStart, magicalSeals, ghostlyAttacks, envyAndPity, heroAuction, rampageVariant,
+    higherLevelDraft, draftAtStart, magicalSeals, ghostlyAttacks, envyAndPity, heroAuction, rampageVariant, actionUpgrades,
     pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
@@ -505,6 +526,7 @@ function isSnapshot(value: unknown): boolean {
     (envyAndPity === undefined || isEnvyAndPityVariant(envyAndPity)) &&
     (heroAuction === undefined || isHeroAuctionState(heroAuction)) &&
     (rampageVariant === undefined || isRampageVariant(rampageVariant)) &&
+    (actionUpgrades === undefined || isClientActionUpgradesState(actionUpgrades)) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault)) &&
     (pendingVolkareCoop === undefined || isVolkareCoopState(pendingVolkareCoop));

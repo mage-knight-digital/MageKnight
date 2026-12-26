@@ -273,6 +273,9 @@ fn dispatch_action(
         LegalAction::ResolveHigherLevelDraft { action } => {
             crate::higher_level_draft::apply_higher_level_draft(state, player_idx, *action)
         }
+        LegalAction::ResolveActionUpgrades { action } => {
+            crate::action_upgrades::apply_action_upgrades(state, player_idx, *action)
+        }
         LegalAction::ResolveInitialAaDraft { selection_index } => {
             crate::draft_at_start::apply_resolve_initial_aa_draft(
                 state,
@@ -873,6 +876,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::UndergroundTravel { .. }
         | LegalAction::SelectSecretSiteHex { .. }
         | LegalAction::ResolveHigherLevelDraft { .. }
+        | LegalAction::ResolveActionUpgrades { .. }
         | LegalAction::ResolveInitialAaDraft { .. }
         | LegalAction::ResolveDraftedAaInsert { .. }
         | LegalAction::ResolveVolkareAttack { .. }

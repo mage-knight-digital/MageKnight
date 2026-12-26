@@ -128,6 +128,7 @@ async fn create_game_handler(
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
             pursuit_variant: req.pursuit_variant.unwrap_or(false),
+            action_upgrades: req.action_upgrades.unwrap_or(false),
             rampage_variant: req.rampage_variant.unwrap_or_default(),
             draft_at_start: req.draft_at_start.unwrap_or(false),
             interactive_combat_enabled: req.interactive_combat_enabled.unwrap_or(false),
@@ -936,6 +937,7 @@ async fn handle_ws_text_frame(
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            action_upgrades,
             rampage_variant,
             draft_at_start,
             interactive_combat_enabled,
@@ -995,6 +997,7 @@ async fn handle_ws_text_frame(
                     ambush_variant,
                     random_tile_orientation,
                     pursuit_variant,
+                    action_upgrades,
                     rampage_variant,
                     draft_at_start,
                     interactive_combat_enabled,
@@ -1069,6 +1072,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: None,
                     random_tile_orientation: None,
                     pursuit_variant: None,
+                    action_upgrades: None,
                     rampage_variant: None,
                     draft_at_start: None,
                     interactive_combat_enabled: None,
@@ -1146,6 +1150,7 @@ async fn handle_ws_text_frame(
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            action_upgrades,
             rampage_variant,
             draft_at_start,
             interactive_combat_enabled,
@@ -1181,6 +1186,7 @@ async fn handle_ws_text_frame(
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
                     pursuit_variant: pursuit_variant.unwrap_or(false),
+                    action_upgrades: action_upgrades.unwrap_or(false),
                     rampage_variant: rampage_variant.unwrap_or_default(),
                     draft_at_start: draft_at_start.unwrap_or(false),
                     interactive_combat_enabled: interactive_combat_enabled.unwrap_or(false),
@@ -2111,6 +2117,7 @@ mod tests {
                 ambush_variant,
                 random_tile_orientation,
                 pursuit_variant,
+                action_upgrades,
                 rampage_variant,
                 draft_at_start,
                 interactive_combat_enabled,
@@ -2137,6 +2144,7 @@ mod tests {
                 assert!(ambush_variant.is_none());
                 assert!(random_tile_orientation.is_none());
                 assert!(pursuit_variant.is_none());
+                assert!(action_upgrades.is_none());
                 assert!(rampage_variant.is_none());
                 assert!(draft_at_start.is_none());
                 assert!(interactive_combat_enabled.is_none());
@@ -2208,6 +2216,7 @@ mod tests {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            action_upgrades: false,
             rampage_variant: mk_types::enums::RampageVariant::None,
             draft_at_start: false,
             interactive_combat_enabled: false,
@@ -9026,6 +9035,84 @@ mod tests {
             online_err.message(),
             "Control Over the Offers is only available in solo games."
         );
+    }
+
+    #[test]
+    fn action_upgrades_propagates_for_solo_hotseat_lobby_and_rejects_drills() {
+        let solo = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            action_upgrades: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(solo.state.scenario_config.action_upgrades_enabled);
+
+        let drill_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            action_upgrades: Some(true),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(drill_err.message().contains("training drills"));
+
+        let direct_drill_err = GameSession::new_solo_with_options(
+            42,
+            Hero::Arythea,
+            &mk_env::training_scenario::TrainingScenario::preset(
+                mk_env::training_scenario::PRESET_EXPLORATION_TINY,
+            )
+            .unwrap(),
+            &[],
+            crate::local_sessions::LocalSessionOptions {
+                action_upgrades: true,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(direct_drill_err.message().contains("training drills"));
+
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: "player_0".to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: "player_1".to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            action_upgrades: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(hotseat.state.scenario_config.action_upgrades_enabled);
+
+        let mut registry = RoomRegistry::new();
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(42),
+                hero_id: Some(Hero::Arythea),
+                action_upgrades: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(created.lobby.action_upgrades);
+        let lobby_json = serde_json::to_value(&created.lobby).unwrap();
+        assert_eq!(lobby_json["actionUpgrades"], serde_json::json!(true));
     }
 
     #[test]

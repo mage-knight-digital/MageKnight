@@ -21,6 +21,7 @@ import {
   RAMPAGE_VARIANT_DISPLAY_NAMES,
   RAMPAGE_VARIANT_NONE,
   TEAM_LABELS,
+  VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
@@ -64,6 +65,7 @@ interface MarchReviewProps {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly actionUpgrades?: boolean;
   readonly interactiveCombatEnabled?: boolean;
   readonly rampageVariant?: RampageVariant;
   readonly controlOverOffers?: boolean;
@@ -98,6 +100,7 @@ export function MarchReview({
   randomTileOrientation = false,
   ambushVariant = false,
   pursuitVariant = false,
+  actionUpgrades = false,
   interactiveCombatEnabled = false,
   rampageVariant = RAMPAGE_VARIANT_NONE,
   controlOverOffers = false,
@@ -178,6 +181,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_PURSUIT_LABEL}</dd>
+            </div>
+          )}
+          {actionUpgrades && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_ACTION_UPGRADES}</dd>
             </div>
           )}
           {interactiveCombatEnabled && (

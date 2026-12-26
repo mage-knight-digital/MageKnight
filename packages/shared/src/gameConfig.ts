@@ -29,6 +29,9 @@ export const VARIANT_LABEL_AMBUSH = "Ambush" as const;
 export const VARIANT_LABEL_AMBUSH_FULL = "Ambush Variant" as const;
 export const VARIANT_LABEL_CONTROL_OVER_OFFERS = "Control Over the Offers" as const;
 export const VARIANT_LABEL_HIGHER_LEVEL_START = "Higher-Level Start" as const;
+export const VARIANT_LABEL_ACTION_UPGRADES = "Action Upgrades" as const;
+export const VARIANT_ACTION_UPGRADES_HINT =
+  "Heroes strengthen faster with Action Upgrades — consider raising city levels for a tougher challenge." as const;
 export const VARIANT_LABEL_DRAFT_AT_START = "Drafting at the Start" as const;
 export const VARIANT_LABEL_MAGICAL_SEALS = "Magical Seals" as const;
 export const VARIANT_LABEL_GHOSTLY_ATTACKS = "Ghostly Attacks" as const;
@@ -418,6 +421,8 @@ export interface GameConfig {
   readonly ambushVariant?: boolean;
   /** Optional Shades of Tezla Pursuit Variant (rampaging enemies on newly revealed tiles pursue the revealing player). */
   readonly pursuitVariant?: boolean;
+  /** Optional More Deckbuilding variant: end-of-Night Action Upgrades (#492). */
+  readonly actionUpgrades?: boolean;
   /** Optional Interactive Combat multiplayer variant (#488). */
   readonly interactiveCombatEnabled?: boolean;
   /** Optional Lost Legion variant: replace a city tile with Volkare's Camp. */

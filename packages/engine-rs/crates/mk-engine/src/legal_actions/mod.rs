@@ -521,8 +521,17 @@ fn has_immediate_blocking_pending(player: &PlayerState) -> bool {
         .is_some_and(|active| !is_turn_start_tactic_pending(active))
 }
 
-/// A setup reward, secret site placement, draft step, or pre-draw Pity choice blocks
-/// tactics selection, while ordinary tactic decisions still wait until their owner's turn.
+fn action_upgrades_pending_player_idx(state: &GameState) -> Option<usize> {
+    state.players.iter().position(|p| {
+        matches!(
+            p.pending.active,
+            Some(mk_types::pending::ActivePending::ActionUpgrades(_))
+        )
+    })
+}
+
+/// A setup reward, secret site placement, draft step, Action Upgrades prompt, or pre-draw Pity choice
+/// blocks tactics selection, while ordinary tactic decisions still wait until their owner's turn.
 pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize> {
     if state.phase != GamePhase::Round {
         return None;
@@ -553,6 +562,7 @@ pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize>
                     None
                 }
             })
+            .or_else(|| action_upgrades_pending_player_idx(state))
             .or_else(|| {
                 state.players.iter().position(|p| {
                     matches!(

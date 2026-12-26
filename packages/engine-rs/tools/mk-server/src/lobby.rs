@@ -695,6 +695,7 @@ pub struct CreateRoomOptions {
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
+    pub action_upgrades: bool,
     pub rampage_variant: RampageVariant,
     pub draft_at_start: bool,
     pub interactive_combat_enabled: bool,
@@ -723,6 +724,7 @@ struct GameRoom {
     ambush_variant: bool,
     random_tile_orientation: bool,
     pursuit_variant: bool,
+    action_upgrades: bool,
     rampage_variant: RampageVariant,
     draft_at_start: bool,
     interactive_combat_enabled: bool,
@@ -757,6 +759,7 @@ impl GameRoom {
             ambush_variant: self.ambush_variant,
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
+            action_upgrades: self.action_upgrades,
             rampage_variant: self.rampage_variant,
             draft_at_start: self.draft_at_start,
             interactive_combat_enabled: self.interactive_combat_enabled,
@@ -849,6 +852,9 @@ impl GameRoom {
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         scenario_config.pursuit_variant |= self.pursuit_variant;
+        if self.action_upgrades {
+            mk_data::scenarios::apply_action_upgrades_variant(&mut scenario_config);
+        }
         scenario_config.rampage_variant = self.rampage_variant;
         if self.draft_at_start {
             mk_data::scenarios::apply_draft_at_start_variant(&mut scenario_config);
@@ -1087,6 +1093,7 @@ impl RoomRegistry {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            action_upgrades: false,
             rampage_variant: RampageVariant::None,
             draft_at_start: false,
             interactive_combat_enabled: false,
@@ -1120,6 +1127,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            action_upgrades,
             rampage_variant,
             draft_at_start,
             interactive_combat_enabled,
@@ -1218,6 +1226,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            action_upgrades,
             rampage_variant,
             draft_at_start,
             interactive_combat_enabled,

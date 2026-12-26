@@ -1919,6 +1919,9 @@ pub struct ScenarioConfig {
         skip_serializing_if = "is_default_higher_level_influence_per_level"
     )]
     pub higher_level_influence_per_level: u32,
+    /// Variant: Action Upgrades (end-of-Night deck building, #492).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub action_upgrades_enabled: bool,
     pub starting_reputation: i8,
 
     // Special rules
@@ -2219,6 +2222,26 @@ pub struct VolkareCampState {
     pub pursued_hexes: BTreeMap<String, PlayerId>,
 }
 
+/// Strength score breakdown for one player during Action Upgrades (#492).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ActionUpgradePlayerScore {
+    pub player_id: PlayerId,
+    pub score: i32,
+    pub fame: i32,
+    pub level: u32,
+    pub level_bonus: i32,
+}
+
+/// Shared state while players resolve the end-of-Night Action Upgrades variant (#492).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionUpgradesState {
+    pub displayed_aas: Vec<CardId>,
+    pub remaining_pick_order: Vec<PlayerId>,
+    pub scores: Vec<ActionUpgradePlayerScore>,
+}
+
 /// Pre-game pick-and-pass state for the Drafting at the Start variant (#493).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InitialAaDraftState {
@@ -2402,6 +2425,10 @@ pub struct GameState {
     /// Active Ghostly Attack awaiting response or currently resolving (`#505`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_ghostly_attack: Option<PendingGhostlyAttack>,
+
+    /// Active end-of-Night Action Upgrades deck-building state (`#492`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_action_upgrades: Option<ActionUpgradesState>,
 
     /// Actual post-cap Fame awarded from defeating required garrison enemies in the
     /// active combat (used by `OtherPlayerFortifiedSite` Keep half-fame settlement).

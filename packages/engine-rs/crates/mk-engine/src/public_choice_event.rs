@@ -403,6 +403,7 @@ pub(crate) fn public_choice_description(
         | ActivePending::ControlOverOffers { .. }
         | ActivePending::SelectSecretSiteHex(_)
         | ActivePending::HigherLevelDraft(_)
+        | ActivePending::ActionUpgrades(_)
         | ActivePending::FreeExplore { .. }
         | ActivePending::InitialAaDraft
         | ActivePending::DraftedAaDeckInsert => None,

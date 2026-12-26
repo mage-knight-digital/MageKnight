@@ -708,6 +708,7 @@ function extractSharedLaunchFields(
   const randomTileOrientation = config.randomTileOrientation === true;
   const ambushVariant = config.ambushVariant === true;
   const pursuitVariant = config.pursuitVariant === true;
+  const actionUpgrades = !config.serverScenario && config.actionUpgrades === true;
   const interactiveCombatEnabled =
     config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.interactiveCombatEnabled === true;
   const volkareCampTile =
@@ -756,6 +757,7 @@ function extractSharedLaunchFields(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    actionUpgrades,
     interactiveCombatEnabled,
     rampageVariant,
     draftAtStart,
@@ -836,6 +838,7 @@ function buildNewGameMessage(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    actionUpgrades,
     interactiveCombatEnabled,
     rampageVariant,
     draftAtStart,
@@ -890,6 +893,7 @@ function buildNewGameMessage(
       ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
       ...(ambushVariant ? { ambushVariant: true } : {}),
       ...(pursuitVariant ? { pursuitVariant: true } : {}),
+      ...(actionUpgrades ? { actionUpgrades: true } : {}),
       ...(interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
       ...(rampageVariant ? { rampageVariant } : {}),
       ...(draftAtStart ? { draftAtStart: true } : {}),
@@ -920,6 +924,7 @@ function buildNewGameMessage(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(actionUpgrades ? { actionUpgrades: true } : {}),
     ...(rampageVariant ? { rampageVariant } : {}),
     ...(draftAtStart ? { draftAtStart: true } : {}),
     ...(volkareCampTile ? { volkareCampTile } : {}),

@@ -47,6 +47,7 @@ import { SpokenQuestionOverlay } from "./Overlays/SpokenQuestionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
 import { DraftAtStartOverlay } from "./Overlays/DraftAtStartOverlay";
 import { HigherLevelDraftOverlay } from "./Overlays/HigherLevelDraftOverlay";
+import { ActionUpgradesOverlay } from "./Overlays/ActionUpgradesOverlay";
 import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
 import { CooperativeAssaultOverlay } from "./Overlays/CooperativeAssaultOverlay";
 import { GameOverOverlay } from "./Overlays/GameOverOverlay";
@@ -181,6 +182,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <PlunderDecisionOverlay />
       <VolkareAttackOverlay />
       <GhostlyAttackOverlay />
+      <ActionUpgradesOverlay />
       <VolkareCoopOverlay />
       <HandCardQuestion />
       <SpokenQuestionOverlay />

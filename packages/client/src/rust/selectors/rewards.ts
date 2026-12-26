@@ -1,4 +1,4 @@
-import type { HigherLevelDraftAction, LegalAction } from "../types";
+import type { ActionUpgradesAction, HigherLevelDraftAction, LegalAction } from "../types";
 
 export interface LevelUpSkillOption {
   skillIndex: number;
@@ -134,6 +134,26 @@ export function extractHigherLevelDraftActions(
     if (typeof action !== "string" && "ResolveHigherLevelDraft" in action) {
       result.push({
         draftAction: action.ResolveHigherLevelDraft.action,
+        action,
+      });
+    }
+  }
+  return result;
+}
+
+export interface ActionUpgradesOption {
+  upgradeAction: ActionUpgradesAction;
+  action: LegalAction;
+}
+
+export function extractActionUpgradesActions(
+  actions: LegalAction[]
+): ActionUpgradesOption[] {
+  const result: ActionUpgradesOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && "ResolveActionUpgrades" in action) {
+      result.push({
+        upgradeAction: action.ResolveActionUpgrades.action,
         action,
       });
     }

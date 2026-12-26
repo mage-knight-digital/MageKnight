@@ -181,6 +181,9 @@ impl UndoPolicy {
                     | mk_types::legal_action::HigherLevelDraftAction::BuySpell { .. }
                     | mk_types::legal_action::HigherLevelDraftAction::BuyArtifact { .. }
                     | mk_types::legal_action::HigherLevelDraftAction::BuyCrystal { .. },
+            }
+            | LegalAction::ResolveActionUpgrades {
+                action: mk_types::legal_action::ActionUpgradesAction::PickAdvancedAction { .. },
             } => Self::Save,
 
             // Unconditionally irreversible actions (RNG, hidden draws, offer/pool changes,
@@ -227,6 +230,11 @@ impl UndoPolicy {
             | LegalAction::ResolveControlOverOffers { .. }
             | LegalAction::ResolveHigherLevelDraft {
                 action: mk_types::legal_action::HigherLevelDraftAction::Finish,
+            }
+            | LegalAction::ResolveActionUpgrades {
+                action:
+                    mk_types::legal_action::ActionUpgradesAction::ThrowAwayCard { .. }
+                    | mk_types::legal_action::ActionUpgradesAction::Skip,
             }
             | LegalAction::InitiatePvp { .. }
             | LegalAction::ChoosePvpAttendance { .. }

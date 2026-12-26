@@ -53,6 +53,8 @@ import {
   RAMPAGE_VARIANT_LABEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_ACTION_UPGRADES_HINT,
+  VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
@@ -133,6 +135,8 @@ interface AdventureStepProps {
   readonly onToggleAmbushVariant?: () => void;
   readonly pursuitVariant?: boolean;
   readonly onTogglePursuitVariant?: () => void;
+  readonly actionUpgrades?: boolean;
+  readonly onToggleActionUpgrades?: () => void;
   readonly interactiveCombatEnabled?: boolean;
   readonly onToggleInteractiveCombat?: () => void;
   readonly rampageVariant?: RampageVariant;
@@ -218,6 +222,8 @@ export function AdventureStep({
   onToggleAmbushVariant,
   pursuitVariant,
   onTogglePursuitVariant,
+  actionUpgrades,
+  onToggleActionUpgrades,
   interactiveCombatEnabled,
   onToggleInteractiveCombat,
   rampageVariant,
@@ -515,6 +521,7 @@ export function AdventureStep({
           (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
           (ambushVariant !== undefined && onToggleAmbushVariant) ||
           (pursuitVariant !== undefined && onTogglePursuitVariant) ||
+          (actionUpgrades !== undefined && onToggleActionUpgrades) ||
           (interactiveCombatEnabled !== undefined && onToggleInteractiveCombat) ||
           (volkareCampTile !== undefined && onVolkareCampTileChange) ||
           (controlOverOffers !== undefined && onToggleControlOverOffers) ||
@@ -562,6 +569,17 @@ export function AdventureStep({
                 title={VARIANT_PURSUIT_DESCRIPTION}
               >
                 {VARIANT_PURSUIT_LABEL}
+              </button>
+            )}
+            {actionUpgrades !== undefined && onToggleActionUpgrades && (
+              <button
+                type="button"
+                className={`setup-toggle ${actionUpgrades ? "is-on" : ""}`}
+                onClick={onToggleActionUpgrades}
+                aria-pressed={actionUpgrades}
+                title={VARIANT_ACTION_UPGRADES_HINT}
+              >
+                {VARIANT_LABEL_ACTION_UPGRADES}
               </button>
             )}
             {interactiveCombatEnabled !== undefined && onToggleInteractiveCombat && (
@@ -634,6 +652,11 @@ export function AdventureStep({
               </button>
             )}
           </div>
+        )}
+        {actionUpgrades && (
+          <p className="setup-feature__premise" role="note" data-testid="action-upgrades-hint">
+            {VARIANT_ACTION_UPGRADES_HINT}
+          </p>
         )}
 
         {draftAtStart && (

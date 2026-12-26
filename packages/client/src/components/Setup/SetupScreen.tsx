@@ -1044,10 +1044,14 @@ export function createGameConfigForSetup(
   megapolis?: MegapolisConfig,
   interactiveCombatEnabled = false,
   auctionHeroes = false,
-  draftAtStart = false
+  draftAtStart = false,
+  actionUpgrades = false
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
+    return null;
+  }
+  if (actionUpgrades && launchConfig.serverScenario) {
     return null;
   }
   if (megapolis) {
@@ -1189,6 +1193,7 @@ export function createGameConfigForSetup(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(actionUpgrades ? { actionUpgrades: true } : {}),
     ...(playerCount >= 2 && interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
     ...(volkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED &&
     supportsVolkareCampVariant(launchConfig.scenarioId)
@@ -1224,6 +1229,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly actionUpgrades?: boolean;
   readonly interactiveCombatEnabled?: boolean;
   readonly rampageVariant?: RampageVariant;
   readonly volkareCampTile?: VolkareCampVariantMode;
@@ -1325,6 +1331,7 @@ export function SetupScreen({
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
+  const [actionUpgrades, setActionUpgrades] = useState(false);
   const [interactiveCombatEnabled, setInteractiveCombatEnabled] = useState(false);
   const [rampageVariant, setRampageVariant] = useState<RampageVariant>(RAMPAGE_VARIANT_NONE);
   const [volkareCampTile, setVolkareCampTile] = useState<VolkareCampVariantMode>(
@@ -1393,6 +1400,7 @@ export function SetupScreen({
       ? envyAndPity
       : undefined;
   const supportsRampageVariant = supportsHigherLevelStart;
+  const effectiveActionUpgrades = supportsHigherLevelStart && actionUpgrades;
   const effectiveRampageVariant = supportsRampageVariant ? rampageVariant : RAMPAGE_VARIANT_NONE;
   const supportsDraftAtStart = supportsHigherLevelStart;
   const effectiveDraftAtStart = supportsDraftAtStart && draftAtStart;
@@ -1618,6 +1626,10 @@ export function SetupScreen({
 
   const handleTogglePursuitVariant = useCallback(() => {
     setPursuitVariant((prev) => !prev);
+  }, []);
+
+  const handleToggleActionUpgrades = useCallback(() => {
+    setActionUpgrades((prev) => !prev);
   }, []);
 
   const handleToggleInteractiveCombat = useCallback(() => {
@@ -1872,6 +1884,7 @@ export function SetupScreen({
         ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(effectiveActionUpgrades ? { actionUpgrades: true } : {}),
         ...(playerCount >= 2 && interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
         ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
           ? { volkareCampTile: effectiveVolkareCampTile }
@@ -1926,6 +1939,7 @@ export function SetupScreen({
     randomizeTeams,
     ambushVariant,
     pursuitVariant,
+    effectiveActionUpgrades,
     interactiveCombatEnabled,
     effectiveVolkareCampTile,
     selectedHeroes,
@@ -2000,7 +2014,8 @@ export function SetupScreen({
       effectiveMegapolis,
       playerCount >= 2 && interactiveCombatEnabled,
       effectiveAuctionHeroes,
-      effectiveDraftAtStart
+      effectiveDraftAtStart,
+      effectiveActionUpgrades
     );
     if (config) onComplete(config);
   }, [
@@ -2029,6 +2044,7 @@ export function SetupScreen({
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    effectiveActionUpgrades,
     interactiveCombatEnabled,
     selectedHeroes,
     selectedTeams,
@@ -2100,6 +2116,10 @@ export function SetupScreen({
           onToggleAmbushVariant={handleToggleAmbushVariant}
           pursuitVariant={pursuitVariant}
           onTogglePursuitVariant={handleTogglePursuitVariant}
+          actionUpgrades={supportsHigherLevelStart ? actionUpgrades : undefined}
+          onToggleActionUpgrades={
+            supportsHigherLevelStart ? handleToggleActionUpgrades : undefined
+          }
           interactiveCombatEnabled={playerCount >= 2 ? interactiveCombatEnabled : undefined}
           onToggleInteractiveCombat={
             playerCount >= 2 ? handleToggleInteractiveCombat : undefined
@@ -2212,6 +2232,7 @@ export function SetupScreen({
           randomTileOrientation={randomTileOrientation}
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
+          actionUpgrades={effectiveActionUpgrades}
           interactiveCombatEnabled={playerCount >= 2 && interactiveCombatEnabled}
           rampageVariant={effectiveRampageVariant}
           draftAtStart={effectiveDraftAtStart}

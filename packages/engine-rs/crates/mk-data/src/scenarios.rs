@@ -189,6 +189,11 @@ pub fn apply_higher_level_variant(
     Ok(())
 }
 
+/// Enable the Action Upgrades end-of-Night deck-building variant (#492).
+pub fn apply_action_upgrades_variant(config: &mut ScenarioConfig) {
+    config.action_upgrades_enabled = true;
+}
+
 /// Enable the "Drafting at the Start" (Deck Building) variant on a scenario.
 pub fn apply_draft_at_start_variant(config: &mut ScenarioConfig) {
     config.draft_at_start = true;
@@ -274,6 +279,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         max_players: 1,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -383,6 +389,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         max_players: 2,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -484,6 +491,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         max_players: 3,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -585,6 +593,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         max_players: 4,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -717,6 +726,7 @@ fn build_one_to_return(
         max_players: players,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         destroyed_cities: false,
         fame_per_city_tile_explored: 0,
@@ -868,6 +878,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         max_players: 2,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -969,6 +980,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         max_players: 3,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -1070,6 +1082,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         max_players: 4,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -1248,6 +1261,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         max_players: 2,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 1,
         starting_reputation: 2,
@@ -1349,6 +1363,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         max_players: 3,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 1,
         starting_reputation: 2,
@@ -1451,6 +1466,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         max_players: 4,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 1,
         starting_reputation: 2,
@@ -1831,6 +1847,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         max_players: 1,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -1952,6 +1969,7 @@ fn mine_liberation_base(
         max_players: player_count,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -2108,6 +2126,7 @@ fn full_cooperation_base(
         max_players: player_count,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -2277,6 +2296,7 @@ fn conquer_and_hold_base(
         max_players: player_count,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -2442,6 +2462,7 @@ fn druid_nights_base(
         max_players: player_count,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         destroyed_cities: false,
         fame_per_city_tile_explored: 0,
@@ -2618,6 +2639,7 @@ fn dungeon_lords_base(
         max_players: player_count,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         destroyed_cities: false,
         fame_per_city_tile_explored: 0,
@@ -2861,6 +2883,7 @@ fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
         max_players: player_count as u32,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame,
         starting_reputation,
@@ -3180,6 +3203,7 @@ fn volkares_quest_base(player_count: usize) -> ScenarioConfig {
         max_players: player_count as u32,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -3418,6 +3442,7 @@ fn life_and_death_base(
         max_players: player_count,
         starting_level: 1,
         higher_level_draft: false,
+        action_upgrades_enabled: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
         starting_fame: 0,
         starting_reputation: 0,
@@ -4143,6 +4168,10 @@ mod tests {
             assert!(
                 !config.higher_level_draft,
                 "{id}: higher_level_draft should default false"
+            );
+            assert!(
+                !config.action_upgrades_enabled,
+                "{id}: action_upgrades_enabled should default false"
             );
             assert_eq!(
                 config.higher_level_influence_per_level,
