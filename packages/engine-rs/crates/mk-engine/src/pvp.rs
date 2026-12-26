@@ -1267,8 +1267,8 @@ pub(crate) fn end_pvp_by_forced_retreat(
     };
     let victor_id = state.players[victor_idx].id.clone();
     let loser_id = state.players[loser_idx].id.clone();
-    let fame_gained = calculate_pvp_fame(&state.players[victor_idx], &state.players[loser_idx]);
-    state.players[victor_idx].fame += fame_gained;
+    let raw_fame_gained = calculate_pvp_fame(&state.players[victor_idx], &state.players[loser_idx]);
+    let fame_gained = crate::fame::award_fame(state, victor_idx, raw_fame_gained);
 
     transfer_pvp_keep_if_captured(state, combat_hex_coord, &victor_id, &loser_id);
     finish_pvp_combat(state);

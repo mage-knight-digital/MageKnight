@@ -250,6 +250,7 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
             FactionTokenDiscardBonus::Fame => "normal.faction_tokens.discard_fame",
             FactionTokenDiscardBonus::Influence => "normal.faction_tokens.discard_influence",
         },
+        LegalAction::RemoveMagicalSeal { .. } => crate::vocab::SOURCE_NORMAL_MAGICAL_SEAL_REMOVE,
 
         // === PvP ===
         LegalAction::InitiatePvp { .. } => SOURCE_NORMAL_PVP_INITIATE,
@@ -799,6 +800,13 @@ mod tests {
                     mk_data::faction_tokens::FIRE_GEM,
                 ),
                 bonus: FactionTokenDiscardBonus::Influence,
+            },
+        );
+        add(
+            base_state(false),
+            LegalAction::RemoveMagicalSeal {
+                row: 3,
+                mana_color: mk_types::enums::ManaColor::Red,
             },
         );
 

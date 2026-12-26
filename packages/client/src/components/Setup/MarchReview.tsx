@@ -12,13 +12,16 @@ import {
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
+  VARIANT_LABEL_MAGICAL_SEALS,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
+  formatMagicalSealsVariant,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
+  type MagicalSealsVariant,
 } from "@mage-knight/shared";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
@@ -44,6 +47,7 @@ interface MarchReviewProps {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
   };
+  readonly magicalSeals?: MagicalSealsVariant;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -65,6 +69,7 @@ export function MarchReview({
   pursuitVariant = false,
   controlOverOffers = false,
   higherLevelStart,
+  magicalSeals,
   cityLevel,
   isLaunchable,
   onBack,
@@ -147,6 +152,14 @@ export function MarchReview({
                 {VARIANT_LABEL_HIGHER_LEVEL_START} (Level {higherLevelStart.startingLevel},{" "}
                 {higherLevelStart.influencePerLevel ?? DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL}{" "}
                 Inf/lvl)
+              </dd>
+            </div>
+          )}
+          {magicalSeals && (
+            <div>
+              <dt>Variant</dt>
+              <dd>
+                {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsVariant(magicalSeals)})
               </dd>
             </div>
           )}

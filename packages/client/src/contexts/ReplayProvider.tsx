@@ -335,6 +335,11 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
     ["victor_id", "victorId"],
     ["loser_id", "loserId"],
   ],
+  magicalSealRemoved: [
+    ["player_id", "playerId"],
+    ["row"],
+    ["mana_color", "manaColor"],
+  ],
   combatPhaseChanged: [["phase"], ["summary"]],
   combatPhaseEnded: [["player_id", "playerId"], ["phase"], ["summary"]],
   blockDeclared: [["player_id", "playerId"], ["enemy_id", "enemyId"]],

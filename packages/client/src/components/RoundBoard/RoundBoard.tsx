@@ -220,6 +220,39 @@ export function RoundBoard() {
               })}
             </ol>
           ) : null}
+          {state.magicalSeals && state.magicalSeals.length > 0 && (() => {
+            const lowestSeal = state.magicalSeals[0]!;
+            const cap = Math.max(0, lowestSeal.threshold - 1);
+            const lowestSealCostLabel =
+              lowestSeal.color === "gold" ? "any legal mana color" : `${lowestSeal.color} mana`;
+            return (
+              <div
+                className="round-board__seals"
+                data-testid="magical-seals-strip"
+                aria-label={`Magical Seals — Fame capped at ${cap} until Row ${lowestSeal.row} ${lowestSeal.color} seal is broken`}
+                title={`Fame capped at ${cap} until Row ${lowestSeal.row} (${lowestSealCostLabel}) seal is removed`}
+              >
+                <span className="round-board__seals-label">Seals · cap {cap}</span>
+                <ol className="round-board__seals-list" aria-label="Remaining Magical Seals">
+                  {state.magicalSeals.map((seal, index) => (
+                    <li
+                      key={seal.row}
+                      className={`round-board__seal round-board__seal--${seal.color}${index === 0 ? " is-blocking" : ""}`}
+                      data-testid={`magical-seal-${seal.row}`}
+                      title={
+                        index === 0
+                          ? `Row ${seal.row} (Fame ${seal.threshold}+): blocked — pay 1 ${lowestSealCostLabel} to remove`
+                          : `Row ${seal.row} (Fame ${seal.threshold}+): ${seal.color} seal`
+                      }
+                    >
+                      <span className="round-board__seal-dot" aria-hidden="true" />
+                      {seal.row}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            );
+          })()}
         </div>
         <button className="round-board__help" type="button" onClick={() => setIsHelpOpen(true)}>
           Keys

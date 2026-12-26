@@ -475,6 +475,11 @@ pub enum LegalAction {
         destination: HexCoord,
         cost: u32,
     },
+    /// Lost Legion Magical Seals: pay 1 mana to permanently remove the lowest remaining seal.
+    RemoveMagicalSeal {
+        row: u32,
+        mana_color: ManaColor,
+    },
     Undo,
 }
 

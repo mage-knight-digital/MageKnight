@@ -14,7 +14,7 @@ use mk_engine::setup::{
 };
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{try_create_training_game_with_options, TrainingScenario};
-use mk_types::enums::{DayNightSequence, Hero};
+use mk_types::enums::{DayNightSequence, Hero, MagicalSealsVariant};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -23,6 +23,7 @@ use mk_types::state::GameState;
 
 use crate::lobby::{
     apply_balanced_development, apply_city_level_override, apply_higher_level_variant_option,
+    apply_magical_seals_variant_option,
     build_multiplayer_initial_events,
     constant_time_eq, generate_opaque_token, make_player_state_update, resolve_seed,
     validate_multiplayer_scenario, LobbyError,
@@ -95,12 +96,19 @@ impl GameSession {
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            magical_seals,
             random_cities,
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
             control_over_offers,
         } = options;
+        if magical_seals.is_some() {
+            return Err(LobbyError::InvalidScenario(
+                "Magical Seals is only available for competitive multiplayer games (2-4 players)."
+                    .to_string(),
+            ));
+        }
         if starting_level.is_some() || higher_level_influence_per_level.is_some() {
             return Err(LobbyError::InvalidPayload(
                 "Higher-Level Start variant is not supported on training drills.".to_string(),
@@ -162,6 +170,7 @@ impl GameSession {
                 city_level: None,
                 starting_level: None,
                 higher_level_influence_per_level: None,
+                magical_seals: None,
                 random_cities: false,
                 ambush_variant: false,
                 random_tile_orientation: false,
@@ -185,12 +194,19 @@ impl GameSession {
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            magical_seals,
             random_cities,
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
             control_over_offers,
         } = options;
+        if magical_seals.is_some() {
+            return Err(LobbyError::InvalidScenario(
+                "Magical Seals is only available for competitive multiplayer games (2-4 players)."
+                    .to_string(),
+            ));
+        }
         day_night_sequence
             .validate()
             .map_err(LobbyError::InvalidPayload)?;
@@ -255,6 +271,7 @@ impl GameSession {
                 city_level: None,
                 starting_level: None,
                 higher_level_influence_per_level: None,
+                magical_seals: None,
                 random_cities: false,
                 ambush_variant: false,
                 random_tile_orientation: false,
@@ -278,6 +295,7 @@ impl GameSession {
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            magical_seals,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -327,6 +345,7 @@ impl GameSession {
             starting_level,
             higher_level_influence_per_level,
         )?;
+        apply_magical_seals_variant_option(&mut scenario_config, player_count, magical_seals)?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let any_team = players.iter().any(|player| player.team.is_some());
         let all_teams = players.iter().all(|player| player.team.is_some());
@@ -492,6 +511,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) control_over_offers: bool,
     pub(crate) starting_level: Option<u32>,
     pub(crate) higher_level_influence_per_level: Option<u32>,
+    pub(crate) magical_seals: Option<MagicalSealsVariant>,
 }
 
 #[derive(Debug, Default)]
@@ -515,6 +535,7 @@ pub(crate) struct NewGameParams {
     pub(crate) city_level: Option<u32>,
     pub(crate) starting_level: Option<u32>,
     pub(crate) higher_level_influence_per_level: Option<u32>,
+    pub(crate) magical_seals: Option<MagicalSealsVariant>,
 }
 
 pub(crate) fn create_session_from_new_game(
@@ -534,6 +555,7 @@ pub(crate) fn create_session_from_new_game(
         city_level: params.city_level,
         starting_level: params.starting_level,
         higher_level_influence_per_level: params.higher_level_influence_per_level,
+        magical_seals: params.magical_seals,
         random_cities: params.random_cities.unwrap_or(false),
         ambush_variant: params.ambush_variant.unwrap_or(false),
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),

@@ -2234,6 +2234,7 @@ fn build_combat_transposition_key(
         game_ended,
         interactive_skill_center,
         pending_source_opening_returns,
+        magical_seals,
         night_incantation_players: _,
     } = state;
 
@@ -2349,6 +2350,11 @@ fn build_combat_transposition_key(
         e.write_str(id.as_str());
     });
     enc.write_u32(*fame);
+    enc.write_slice(magical_seals, |e, seal| {
+        e.write_u32(seal.row);
+        e.write_u32(seal.threshold);
+        e.write_mana_color(seal.color);
+    });
     enc.write_u32(*relic_pieces);
     enc.write_u32(*level);
     enc.write_i8(*reputation);

@@ -91,3 +91,24 @@ export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
 
   return result;
 }
+
+export interface MagicalSealAction {
+  readonly row: number;
+  readonly manaColor: string;
+  readonly action: LegalAction;
+}
+
+/** Extract all legal `RemoveMagicalSeal` actions for the current lowest seal. */
+export function extractMagicalSealActions(actions: readonly LegalAction[]): MagicalSealAction[] {
+  const result: MagicalSealAction[] = [];
+  for (const action of actions) {
+    if (typeof action === "string" || !("RemoveMagicalSeal" in action)) continue;
+    result.push({
+      row: action.RemoveMagicalSeal.row,
+      manaColor: action.RemoveMagicalSeal.mana_color,
+      action,
+    });
+  }
+  return result;
+}
+

@@ -1769,6 +1769,9 @@ pub struct ScenarioConfig {
     /// Enable 4-player 2v2 Team Game rules (rulebook p. 14).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub teams_enabled: bool,
+    /// Lost Legion "Slowing Down the Leader: Magical Seals" competitive variant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub magical_seals: Option<MagicalSealsVariant>,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
@@ -1778,6 +1781,16 @@ pub struct ScenarioConfig {
 
     // Scoring
     pub scoring_config: Option<crate::scoring::ScenarioScoringConfig>,
+}
+
+/// A mana token seal blocking entry to a Fame track row (1-indexed `2..=10`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MagicalSeal {
+    pub row: u32,
+    pub threshold: u32,
+    pub color: ManaColor,
 }
 
 fn default_starting_level() -> u32 {
@@ -1874,6 +1887,9 @@ pub struct GameState {
     pub final_turns_remaining: Option<u32>,
     pub game_ended: bool,
     pub winning_player_id: Option<PlayerId>,
+    /// Active Magical Seals on the Fame track (invariant: strictly ascending by `row`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub magical_seals: Vec<MagicalSeal>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_volkare_attack: Option<PendingVolkareAttack>,

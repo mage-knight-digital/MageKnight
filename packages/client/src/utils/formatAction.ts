@@ -139,6 +139,11 @@ export function formatAction(action: LegalAction): string {
     }
   }
 
+  if ("RemoveMagicalSeal" in action) {
+    const { row, mana_color } = action.RemoveMagicalSeal;
+    return `Break seal on row ${row} (${formatEntityName(mana_color)} mana)`;
+  }
+
   // Fallback: humanize variant name + first string field value
   const type = actionType(action);
   const data = actionData(action);

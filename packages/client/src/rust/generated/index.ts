@@ -83,6 +83,8 @@ export type { LegalAction } from "./LegalAction";
 export type { LobbySlot } from "./LobbySlot";
 export type { LobbyState } from "./LobbyState";
 export type { LobbyStatus } from "./LobbyStatus";
+export type { MagicalSeal } from "./MagicalSeal";
+export type { MagicalSealsVariant } from "./MagicalSealsVariant";
 export type { ManaColor } from "./ManaColor";
 export type { ManaSourceInfo } from "./ManaSourceInfo";
 export type { ManaSourceType } from "./ManaSourceType";

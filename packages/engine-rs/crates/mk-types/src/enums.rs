@@ -1431,3 +1431,13 @@ impl std::fmt::Display for PvpBlockReason {
         }
     }
 }
+
+/// Lost Legion "Slowing Down the Leader: Magical Seals" competitive variant mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MagicalSealsVariant {
+    Mild,
+    Heavy,
+}
+

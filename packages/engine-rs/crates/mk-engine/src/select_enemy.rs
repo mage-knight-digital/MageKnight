@@ -442,10 +442,10 @@ pub(crate) fn compute_unit_combat_bonuses(
 }
 
 fn award_banner_glory_fame(state: &mut GameState, player_idx: usize, amount: u32) {
-    if amount > 0 {
-        state.players[player_idx].fame += amount;
+    let actual_fame = crate::fame::award_fame(state, player_idx, amount);
+    if actual_fame > 0 {
         if let Some(ref mut combat) = state.combat {
-            combat.fame_gained += amount;
+            combat.fame_gained += actual_fame;
         }
     }
 }

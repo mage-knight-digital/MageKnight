@@ -9,6 +9,8 @@
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
+  isCooperativeScenario,
+  isMagicalSealsVariant,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
   type GameConfig,
@@ -710,6 +712,12 @@ function extractSharedLaunchFields(
   const startingLevel = config.higherLevelStart?.startingLevel;
   const higherLevelInfluencePerLevel =
     startingLevel !== undefined ? config.higherLevelStart?.influencePerLevel : undefined;
+  const magicalSeals =
+    config.launchMode === GAME_LAUNCH_MODE_HOTSEAT &&
+    !isCooperativeScenario(config.scenarioId) &&
+    isMagicalSealsVariant(config.magicalSeals)
+      ? config.magicalSeals
+      : undefined;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -729,6 +737,7 @@ function extractSharedLaunchFields(
     cityLevel,
     startingLevel,
     higherLevelInfluencePerLevel,
+    magicalSeals,
     abandonFields,
   };
 }
@@ -798,6 +807,7 @@ function buildNewGameMessage(
     cityLevel,
     startingLevel,
     higherLevelInfluencePerLevel,
+    magicalSeals,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -823,6 +833,7 @@ function buildNewGameMessage(
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...(startingLevel !== undefined ? { startingLevel } : {}),
       ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
+      ...(magicalSeals !== undefined ? { magicalSeals } : {}),
       ...abandonFields,
     };
   }

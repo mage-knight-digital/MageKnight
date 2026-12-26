@@ -137,6 +137,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             .collect(),
         pursuit_variant: state.scenario_config.pursuit_variant,
         higher_level_draft: state.scenario_config.higher_level_draft,
+        magical_seals: state.magical_seals.clone(),
     }
 }
 

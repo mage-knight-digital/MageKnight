@@ -279,6 +279,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         }
         LegalAction::StealPvpArtifact { .. } => crate::vocab::ACTION_STEAL_PVP_ARTIFACT,
         LegalAction::ForcePvpRetreat { .. } => crate::vocab::ACTION_FORCE_PVP_RETREAT,
+        LegalAction::RemoveMagicalSeal { .. } => crate::vocab::ACTION_REMOVE_MAGICAL_SEAL,
         LegalAction::Undo => "UNDO",
     };
     ACTION_TYPE_VOCAB.encode(type_str)
@@ -869,6 +870,10 @@ fn populate_action_features(
         | LegalAction::ForfeitTurn
         | LegalAction::UseFactionToken { .. }
         | LegalAction::Undo => {}
+        LegalAction::RemoveMagicalSeal { row, mana_color } => {
+            scalars[SLOT_AMOUNT] = scale(*row as f32, 10.0);
+            set_mana_color_one_hot(scalars, *mana_color);
+        }
         LegalAction::ActivateMagicalGlade { replace_player } => {
             if let Some(target_id) = replace_player {
                 scalars[SLOT_AMOUNT] = 1.0;
@@ -1730,6 +1735,10 @@ mod tests {
             LegalAction::DiscardFactionTokenForBonus {
                 token_id: FactionTokenId::from(FIRE_GEM),
                 bonus: FactionTokenDiscardBonus::Fame,
+            },
+            LegalAction::RemoveMagicalSeal {
+                row: 3,
+                mana_color: ManaColor::Red,
             },
             LegalAction::InitiatePvp {
                 target_player_id: mk_types::ids::PlayerId::from("player_1"),

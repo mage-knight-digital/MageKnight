@@ -434,10 +434,10 @@ pub(crate) fn apply_higher_level_draft(
                 );
             }
 
-            let player = &mut state.players[player_idx];
             if draft.influence_remaining > 0 {
-                player.fame += LEFTOVER_INFLUENCE_FAME_BONUS;
+                crate::fame::award_fame(state, player_idx, LEFTOVER_INFLUENCE_FAME_BONUS);
             }
+            let player = &mut state.players[player_idx];
             player.deck.append(&mut player.hand);
             player.deck.append(&mut draft.purchased_cards);
             state.rng.shuffle(&mut player.deck);

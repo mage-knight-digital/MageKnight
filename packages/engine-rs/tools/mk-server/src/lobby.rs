@@ -9,7 +9,7 @@ use mk_engine::setup::{
     create_multiplayer_game, place_initial_tiles, try_create_multiplayer_game_with_teams,
 };
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{DayNightSequence, Hero, Team};
+use mk_types::enums::{DayNightSequence, Hero, MagicalSealsVariant, Team};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -157,6 +157,33 @@ pub fn apply_higher_level_variant_option(
                 .map_err(LobbyError::InvalidScenario)
         }
     }
+}
+
+/// Validates and applies the optional Lost Legion "Magical Seals" competitive variant.
+///
+/// Rejects solo (`player_count < 2`) and cooperative scenarios.
+pub fn apply_magical_seals_variant_option(
+    config: &mut ScenarioConfig,
+    player_count: usize,
+    magical_seals: Option<MagicalSealsVariant>,
+) -> Result<(), LobbyError> {
+    let Some(variant) = magical_seals else {
+        return Ok(());
+    };
+    if player_count < MIN_ONLINE_PLAYERS {
+        return Err(LobbyError::InvalidScenario(
+            "Magical Seals is only available for competitive multiplayer games (2-4 players)."
+                .to_string(),
+        ));
+    }
+    if mk_data::scenarios::is_cooperative_scenario(config) {
+        return Err(LobbyError::InvalidScenario(
+            "Magical Seals is only available for competitive (non-cooperative) scenarios."
+                .to_string(),
+        ));
+    }
+    config.magical_seals = Some(variant);
+    Ok(())
 }
 
 pub fn build_multiplayer_initial_events(
@@ -515,6 +542,7 @@ pub struct CreateRoomOptions {
     pub city_level: Option<u32>,
     pub starting_level: Option<u32>,
     pub higher_level_influence_per_level: Option<u32>,
+    pub magical_seals: Option<MagicalSealsVariant>,
     pub random_cities: bool,
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
@@ -543,6 +571,7 @@ struct GameRoom {
     city_level: Option<u32>,
     starting_level: Option<u32>,
     higher_level_influence_per_level: Option<u32>,
+    magical_seals: Option<MagicalSealsVariant>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -565,6 +594,7 @@ impl GameRoom {
             city_level: self.city_level,
             starting_level: self.starting_level,
             higher_level_influence_per_level: self.higher_level_influence_per_level,
+            magical_seals: self.magical_seals,
         }
     }
 
@@ -651,6 +681,8 @@ impl GameRoom {
             self.higher_level_influence_per_level,
         )
         .expect("validated higher_level variant must apply");
+        apply_magical_seals_variant_option(&mut scenario_config, self.player_count, self.magical_seals)
+            .expect("validated magical_seals variant must apply");
 
         let mut state = match teams.as_deref() {
             Some(assigned) => try_create_multiplayer_game_with_teams(
@@ -831,6 +863,7 @@ impl RoomRegistry {
             city_level: None,
             starting_level: None,
             higher_level_influence_per_level: None,
+            magical_seals: None,
             random_cities: false,
             ambush_variant: false,
             random_tile_orientation: false,
@@ -853,6 +886,7 @@ impl RoomRegistry {
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            magical_seals,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -876,6 +910,7 @@ impl RoomRegistry {
             starting_level,
             higher_level_influence_per_level,
         )?;
+        apply_magical_seals_variant_option(&mut scenario_config, player_count, magical_seals)?;
         if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
                 .map_err(LobbyError::HeroNotAvailable)?;
@@ -931,6 +966,7 @@ impl RoomRegistry {
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            magical_seals,
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,

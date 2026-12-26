@@ -172,6 +172,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact",
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat",
         LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft",
+        LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal",
         LegalAction::Undo => "Undo",
     }
 }
@@ -283,6 +284,10 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::ResolveHigherLevelDraft {
             action: mk_types::legal_action::HigherLevelDraftAction::Finish,
+        },
+        LegalAction::RemoveMagicalSeal {
+            row: 3,
+            mana_color: ManaColor::Red,
         },
         LegalAction::InteractSite { healing: 1 },
         LegalAction::HealUnitAtSite {
@@ -502,7 +507,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 100);
+    assert_eq!(unique_tags.len(), 101);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -571,6 +576,7 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::PvpForcedRetreat { .. } => "pvpForcedRetreat",
         GameEvent::PvpAttackCancelled { .. } => "pvpAttackCancelled",
         GameEvent::PvpCombatEnded { .. } => "pvpCombatEnded",
+        GameEvent::MagicalSealRemoved { .. } => "magicalSealRemoved",
         GameEvent::GameEnded { .. } => "gameEnded",
     }
 }
@@ -973,6 +979,11 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             fame_gained: 0,
             aggressor_withdrew_to: Some(from),
         },
+        GameEvent::MagicalSealRemoved {
+            player_id: player_id.clone(),
+            row: 3,
+            mana_color: ManaColor::Red,
+        },
         GameEvent::GameEnded {
             reason: SAMPLE_REASON.to_string(),
             winning_player_id: Some(player_id),
@@ -980,7 +991,7 @@ fn all_game_event_samples() -> Vec<GameEvent> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 56);
+    assert_eq!(unique_tags.len(), 57);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();
@@ -1543,6 +1554,7 @@ async fn websocket_contract_fixture() {
         city_level: None,
         starting_level: None,
         higher_level_influence_per_level: None,
+        magical_seals: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

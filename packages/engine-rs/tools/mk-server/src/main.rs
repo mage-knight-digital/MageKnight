@@ -120,6 +120,7 @@ async fn create_game_handler(
             city_level: req.city_level,
             starting_level: req.starting_level,
             higher_level_influence_per_level: req.higher_level_influence_per_level,
+            magical_seals: req.magical_seals,
             random_cities: req.random_cities.unwrap_or(false),
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
@@ -929,6 +930,7 @@ async fn handle_ws_text_frame(
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            magical_seals,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -976,6 +978,7 @@ async fn handle_ws_text_frame(
                     city_level,
                     starting_level,
                     higher_level_influence_per_level,
+                    magical_seals,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1038,6 +1041,7 @@ async fn handle_ws_text_frame(
                     city_level: None,
                     starting_level: None,
                     higher_level_influence_per_level: None,
+                    magical_seals: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1102,6 +1106,7 @@ async fn handle_ws_text_frame(
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            magical_seals,
             randomize_teams,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
@@ -1115,6 +1120,7 @@ async fn handle_ws_text_frame(
                     city_level,
                     starting_level,
                     higher_level_influence_per_level,
+                    magical_seals,
                     random_cities: random_cities.unwrap_or(false),
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
@@ -2045,6 +2051,7 @@ mod tests {
                 city_level,
                 starting_level,
                 higher_level_influence_per_level,
+                magical_seals,
                 randomize_teams,
             } => {
                 assert_eq!(player_count, 3);
@@ -2060,6 +2067,7 @@ mod tests {
                 assert!(city_level.is_none());
                 assert!(starting_level.is_none());
                 assert!(higher_level_influence_per_level.is_none());
+                assert!(magical_seals.is_none());
                 assert!(randomize_teams.is_none());
             }
             _ => panic!("expected create_room"),
@@ -2120,6 +2128,7 @@ mod tests {
             city_level: None,
             starting_level: None,
             higher_level_influence_per_level: None,
+            magical_seals: None,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -9011,5 +9020,101 @@ mod tests {
             .unwrap();
         assert_eq!(created.lobby.starting_level, Some(3));
         assert_eq!(created.lobby.higher_level_influence_per_level, Some(4));
+    }
+
+    #[test]
+    fn magical_seals_variant_validates_competitive_only_and_propagates_to_lobby_and_game() {
+        use mk_types::enums::MagicalSealsVariant;
+
+        // 1. Solo scenario rejects magical_seals.
+        assert!(create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            magical_seals: Some(MagicalSealsVariant::Mild),
+            ..Default::default()
+        })
+        .is_err());
+
+        // 2. Solo training drill rejects magical_seals.
+        assert!(create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(42),
+            scenario: Some("combat_orc".to_string()),
+            magical_seals: Some(MagicalSealsVariant::Heavy),
+            ..Default::default()
+        })
+        .is_err());
+
+        // 3. Cooperative multiplayer rejects magical_seals in both hotseat and lobby.
+        let make_players = || {
+            vec![
+                NewGamePlayer {
+                    player_id: "player_0".to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: "player_1".to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]
+        };
+        assert!(create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P.to_string()),
+            players: Some(make_players()),
+            magical_seals: Some(MagicalSealsVariant::Mild),
+            ..Default::default()
+        })
+        .is_err());
+        let mut registry = RoomRegistry::default();
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P.to_string()),
+                magical_seals: Some(MagicalSealsVariant::Heavy),
+                ..Default::default()
+            })
+            .is_err());
+
+        // 4. Competitive hotseat initializes Mild seals.
+        let session = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(make_players()),
+            magical_seals: Some(MagicalSealsVariant::Mild),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            session.state.scenario_config.magical_seals,
+            Some(MagicalSealsVariant::Mild)
+        );
+        assert_eq!(session.state.magical_seals.len(), 4);
+
+        // 5. Lobby rejects solo count and propagates Heavy seals to LobbyState.
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 1,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+                magical_seals: Some(MagicalSealsVariant::Mild),
+                ..Default::default()
+            })
+            .is_err());
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                hero_id: Some(Hero::Arythea),
+                magical_seals: Some(MagicalSealsVariant::Heavy),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(created.lobby.magical_seals, Some(MagicalSealsVariant::Heavy));
     }
 }

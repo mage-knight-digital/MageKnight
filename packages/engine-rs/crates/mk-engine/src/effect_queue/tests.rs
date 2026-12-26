@@ -81,6 +81,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             final_turns_remaining: None,
             game_ended: false,
             winning_player_id: None,
+            magical_seals: Vec::new(),
             pending_cooperative_assault: None,
             cooperative_assault: None,
             pending_cooperative_assault_end_turn: None,

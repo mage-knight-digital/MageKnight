@@ -191,6 +191,7 @@ export function App() {
         ...(params.startingLevel !== undefined && params.higherLevelInfluencePerLevel !== undefined
           ? { higherLevelInfluencePerLevel: params.higherLevelInfluencePerLevel }
           : {}),
+        ...(params.magicalSeals !== undefined ? { magicalSeals: params.magicalSeals } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

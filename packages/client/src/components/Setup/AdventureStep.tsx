@@ -24,6 +24,8 @@ import {
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   EXPANSION_DISPLAY_NAMES,
   EXPANSION_SHADES_OF_TEZLA,
+  MAGICAL_SEALS_HEAVY,
+  MAGICAL_SEALS_MILD,
   MAX_CITY_LEVEL,
   MAX_HIGHER_LEVEL,
   MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
@@ -34,6 +36,7 @@ import {
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
+  VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_DESCRIPTION,
@@ -42,6 +45,7 @@ import {
   formatScenarioRounds,
   formatTimeOfDay,
   formatTimeOfDayGlyph,
+  type MagicalSealsVariant,
 } from "@mage-knight/shared";
 import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
@@ -49,6 +53,15 @@ import { ScenarioMapPreview } from "./ScenarioMapPreview";
 import type { SetupCityLevelInfo, SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
 const DEFAULT_PREVIEW_ROUNDS = 6;
+
+const MAGICAL_SEALS_OPTIONS: readonly {
+  readonly value: MagicalSealsVariant | undefined;
+  readonly label: string;
+}[] = [
+  { value: undefined, label: "Off" },
+  { value: MAGICAL_SEALS_MILD, label: "Mild" },
+  { value: MAGICAL_SEALS_HEAVY, label: "Heavy" },
+];
 
 const DAY_NIGHT_MODE_OPTIONS: readonly { readonly mode: DayNightMode; readonly label: string }[] = [
   { mode: DAY_NIGHT_MODE_STANDARD, label: "Standard" },
@@ -101,6 +114,10 @@ interface AdventureStepProps {
   readonly onToggleHigherLevelStart?: () => void;
   readonly onHigherLevelStartingLevelChange?: (level: number) => void;
   readonly onHigherLevelInfluencePerLevelChange?: (value: number) => void;
+  /** Competitive multiplayer-only Magical Seals selector (omitted for solo/coop). */
+  readonly magicalSeals?: MagicalSealsVariant;
+  readonly supportsMagicalSeals?: boolean;
+  readonly onMagicalSealsChange?: (variant: MagicalSealsVariant | undefined) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -150,6 +167,9 @@ export function AdventureStep({
   onToggleHigherLevelStart,
   onHigherLevelStartingLevelChange,
   onHigherLevelInfluencePerLevelChange,
+  magicalSeals,
+  supportsMagicalSeals = false,
+  onMagicalSealsChange,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -539,6 +559,26 @@ export function AdventureStep({
               />
             </div>
           )}
+
+        {supportsMagicalSeals && onMagicalSealsChange && (
+          <div className="setup-feature__option" role="group" aria-label={VARIANT_LABEL_MAGICAL_SEALS}>
+            <span className="setup-feature__option-label">{VARIANT_LABEL_MAGICAL_SEALS}</span>
+            {MAGICAL_SEALS_OPTIONS.map((option) => {
+              const isSelected = magicalSeals === option.value;
+              return (
+                <button
+                  key={option.label}
+                  type="button"
+                  className={`setup-toggle ${isSelected ? "is-on" : ""}`}
+                  onClick={() => onMagicalSealsChange(option.value)}
+                  aria-pressed={isSelected}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {cityLevelInfo && onCityLevelChange && (() => {
           const effectiveLevel = cityLevel ?? cityLevelInfo.defaultLevel;

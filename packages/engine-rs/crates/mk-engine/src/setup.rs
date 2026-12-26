@@ -108,7 +108,11 @@ fn create_player(
     use mk_data::levels::{get_level_from_fame, get_level_stats, LEVEL_THRESHOLDS, MAX_LEVEL};
 
     let starting_level = config.starting_level.clamp(1, MAX_LEVEL);
-    let fame = config.starting_fame.max(LEVEL_THRESHOLDS[(starting_level - 1) as usize]);
+    let raw_fame = config.starting_fame.max(LEVEL_THRESHOLDS[(starting_level - 1) as usize]);
+    let fame = match crate::fame::initial_fame_cap(config.magical_seals) {
+        Some(cap) => raw_fame.min(cap),
+        None => raw_fame,
+    };
     let level = get_level_from_fame(fame);
     let stats = get_level_stats(level);
     let mut deck = build_starting_deck_for_expansions(hero, &config.enabled_expansions);
@@ -475,6 +479,7 @@ fn build_solo_game(
 
     let ruins_tokens = create_ruins_token_piles(&mut rng);
     let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
+    let magical_seals = crate::fame::init_magical_seals(scenario_config.magical_seals, &mut rng);
 
     Ok(GameState {
         faction_leaders,
@@ -533,6 +538,7 @@ fn build_solo_game(
         final_turns_remaining: None,
         game_ended: false,
         winning_player_id: None,
+        magical_seals,
 
         pending_cooperative_assault: None,
         cooperative_assault: None,
@@ -766,6 +772,7 @@ fn build_multiplayer_game(
 
     let ruins_tokens = create_ruins_token_piles(&mut rng);
     let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
+    let magical_seals = crate::fame::init_magical_seals(scenario_config.magical_seals, &mut rng);
 
     Ok(GameState {
         faction_leaders,
@@ -824,6 +831,7 @@ fn build_multiplayer_game(
         final_turns_remaining: None,
         game_ended: false,
         winning_player_id: None,
+        magical_seals,
 
         pending_cooperative_assault: None,
         cooperative_assault: None,

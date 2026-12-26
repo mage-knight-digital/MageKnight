@@ -717,6 +717,9 @@ fn dispatch_action(
             unit_instance_id,
             reward_unit_id,
         ),
+        LegalAction::RemoveMagicalSeal { row, mana_color } => {
+            crate::fame::apply_remove_magical_seal(state, player_idx, *row, *mana_color)
+        }
     }
 }
 
@@ -824,7 +827,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::AssignPvpDamageToHero
         | LegalAction::AssignPvpDamageToUnit { .. }
         | LegalAction::StealPvpArtifact { .. }
-        | LegalAction::ForcePvpRetreat { .. } => false,
+        | LegalAction::ForcePvpRetreat { .. }
+        | LegalAction::RemoveMagicalSeal { .. } => false,
         LegalAction::InitiatePvp { .. } => true,
     }
 }

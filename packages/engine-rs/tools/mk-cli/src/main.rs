@@ -1266,6 +1266,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
             format!("Discard faction token {} for {:?}", token_id.as_str(), bonus)
         }
+        LegalAction::RemoveMagicalSeal { row, mana_color } => {
+            format!("Remove Magical Seal on row {row} (pay 1 {mana_color:?} mana)")
+        }
         LegalAction::InitiatePvp { target_player_id } => {
             format!("Initiate PvP against {}", target_player_id.as_str())
         }

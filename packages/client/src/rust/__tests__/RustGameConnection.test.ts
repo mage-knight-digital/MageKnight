@@ -3162,3 +3162,82 @@ test("sendNewGame forwards higherLevelStart and decodeServerMessage validates lo
     online.connection.disconnect();
   }
 });
+
+test("sendNewGame forwards magicalSeals for competitive hotseat only and decodeServerMessage validates lobby magicalSeals", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame({
+      launchMode: "hotseat",
+      playerIds: ["player_0", "player_1"],
+      heroIds: ["arythea", "tovak"],
+      seats: [
+        { playerId: "player_0", heroId: "arythea", controller: "local" },
+        { playerId: "player_1", heroId: "tovak", controller: "local" },
+      ],
+      scenarioId: "full_conquest_2p",
+      magicalSeals: "heavy",
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).magicalSeals).toBe("heavy");
+
+    conn.connection.sendNewGame({
+      launchMode: "hotseat",
+      playerIds: ["player_0", "player_1"],
+      heroIds: ["arythea", "tovak"],
+      seats: [
+        { playerId: "player_0", heroId: "arythea", controller: "local" },
+        { playerId: "player_1", heroId: "tovak", controller: "local" },
+      ],
+      scenarioId: "full_cooperation_2p",
+      magicalSeals: "mild",
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).magicalSeals).toBeUndefined();
+
+    conn.connection.sendNewGame({
+      launchMode: "solo",
+      playerIds: ["player_0"],
+      heroIds: ["arythea"],
+      seats: [{ playerId: "player_0", heroId: "arythea", controller: "local" }],
+      scenarioId: "solo_conquest",
+      magicalSeals: "mild",
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).magicalSeals).toBeUndefined();
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const baseLobby = {
+      gameId: "SEAL01",
+      scenarioId: "full_conquest_2p",
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: "arythea", ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const validBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, magicalSeals: "mild" },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls.length).toBe(validBefore + 1);
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].magicalSeals).toBe("mild");
+
+    const errBefore = online.options.onError.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, magicalSeals: "extreme" },
+      })
+    );
+    expect(online.options.onError.mock.calls.length).toBe(errBefore + 1);
+  } finally {
+    online.connection.disconnect();
+  }
+});
+

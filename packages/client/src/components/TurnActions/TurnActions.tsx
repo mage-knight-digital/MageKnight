@@ -26,6 +26,7 @@ import type { OfferPane } from "../OfferView";
 import { TableGlyph, TABLE_GLYPH_HEAL, TABLE_GLYPH_REST, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import { CombatMoves } from "./CombatMoves";
 import { FreeMoves } from "./FreeMoves";
+import { MagicalSealControls } from "./MagicalSealControls";
 import { TurnTally } from "./TurnTally";
 import "./TurnActions.css";
 
@@ -275,6 +276,7 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
       {chronicle}
       {showSeal && <TurnTally player={player} combat={state.combat} />}
       {showSeal && (combatSeal ? <CombatMoves phaseMove={combatSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} />)}
+      {showSeal && isMyTurn && !areOffersOpen && <MagicalSealControls />}
       <div className="turn-plate__moves" ref={assaultLauncherRef} />
 
       {showSeal && canAnnounceEndOfRound && (

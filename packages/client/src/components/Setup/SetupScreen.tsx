@@ -18,6 +18,7 @@ import type {
   ExpansionId,
   GameConfig,
   HeroId,
+  MagicalSealsVariant,
   TeamId,
   TimeOfDay,
 } from "@mage-knight/shared";
@@ -87,6 +88,7 @@ import {
   getScenarioExpansions,
   isHeroAvailable,
   isLostRelicScenario,
+  isCooperativeScenario,
   isTeamScenario,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   isValidCityLevel,
@@ -679,7 +681,8 @@ export function createGameConfigForSetup(
   higherLevelStart?: {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
-  }
+  },
+  magicalSeals?: MagicalSealsVariant
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -726,6 +729,10 @@ export function createGameConfigForSetup(
   const effectiveJustFame =
     justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
   const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
+  const effectiveMagicalSeals =
+    playerCount >= 2 && !isCooperativeScenario(launchConfig.scenarioId)
+      ? magicalSeals
+      : undefined;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -745,6 +752,7 @@ export function createGameConfigForSetup(
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
+    ...(effectiveMagicalSeals !== undefined ? { magicalSeals: effectiveMagicalSeals } : {}),
   };
 }
 
@@ -762,6 +770,7 @@ export interface CreateOnlineRoomParams {
   readonly cityLevel?: number;
   readonly startingLevel?: number;
   readonly higherLevelInfluencePerLevel?: number;
+  readonly magicalSeals?: MagicalSealsVariant;
 }
 
 interface SetupScreenProps {
@@ -851,6 +860,7 @@ export function SetupScreen({
   const [pursuitVariant, setPursuitVariant] = useState(false);
   const [controlOverOffers, setControlOverOffers] = useState(false);
   const [higherLevelStartEnabled, setHigherLevelStartEnabled] = useState(false);
+  const [magicalSeals, setMagicalSeals] = useState<MagicalSealsVariant | undefined>(undefined);
   const [higherLevelStartingLevel, setHigherLevelStartingLevel] = useState(3);
   const [higherLevelInfluencePerLevel, setHigherLevelInfluencePerLevel] = useState<number>(
     DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL
@@ -879,6 +889,10 @@ export function SetupScreen({
   const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
   const supportsRandomCities = !isLostRelicScenario(selectedScenarioKey);
   const supportsHigherLevelStart = Boolean(launchConfig && !launchConfig.serverScenario);
+  const supportsMagicalSeals = Boolean(
+    launchConfig && playerCount >= 2 && !isCooperativeScenario(launchConfig.scenarioId)
+  );
+  const effectiveMagicalSeals = supportsMagicalSeals ? magicalSeals : undefined;
   const effectiveHigherLevelStart = useMemo(
     () =>
       supportsHigherLevelStart && higherLevelStartEnabled
@@ -978,6 +992,9 @@ export function SetupScreen({
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
       }
+      if (!nextLaunch || nextCount < 2 || isCooperativeScenario(nextLaunch.scenarioId)) {
+        setMagicalSeals(undefined);
+      }
       setCityLevelOverride(undefined);
     },
     [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
@@ -1041,6 +1058,9 @@ export function SetupScreen({
         nextLaunch?.scenarioId,
         isOnlineCreate ? [] : enabledExpansions
       );
+      if (!nextLaunch || nextCount < 2 || isCooperativeScenario(nextLaunch.scenarioId)) {
+        setMagicalSeals(undefined);
+      }
       setPlayerCount(nextCount);
       resizeSeats(nextCount, nextExpansions);
     },
@@ -1134,6 +1154,7 @@ export function SetupScreen({
               higherLevelInfluencePerLevel: effectiveHigherLevelStart.influencePerLevel,
             }
           : {}),
+        ...(effectiveMagicalSeals !== undefined ? { magicalSeals: effectiveMagicalSeals } : {}),
       });
       return;
     }
@@ -1146,6 +1167,7 @@ export function SetupScreen({
     effectiveCityLevel,
     effectiveDayNightSequence,
     effectiveHigherLevelStart,
+    effectiveMagicalSeals,
     isCurrentTeamScenario,
     isOnlineCreate,
     launchConfig,
@@ -1213,7 +1235,8 @@ export function SetupScreen({
       pursuitVariant,
       effectiveControlOverOffers,
       isCurrentTeamScenario ? selectedTeams : undefined,
-      effectiveHigherLevelStart
+      effectiveHigherLevelStart,
+      effectiveMagicalSeals
     );
     if (config) onComplete(config);
   }, [
@@ -1223,6 +1246,7 @@ export function SetupScreen({
     effectiveCityLevel,
     effectiveControlOverOffers,
     effectiveHigherLevelStart,
+    effectiveMagicalSeals,
     effectiveJustFame,
     enabledExpansions,
     isCurrentTeamScenario,
@@ -1310,6 +1334,9 @@ export function SetupScreen({
           onHigherLevelInfluencePerLevelChange={
             supportsHigherLevelStart ? setHigherLevelInfluencePerLevel : undefined
           }
+          magicalSeals={effectiveMagicalSeals}
+          supportsMagicalSeals={supportsMagicalSeals}
+          onMagicalSealsChange={supportsMagicalSeals ? setMagicalSeals : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -1359,6 +1386,7 @@ export function SetupScreen({
           pursuitVariant={pursuitVariant}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
+          magicalSeals={effectiveMagicalSeals}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

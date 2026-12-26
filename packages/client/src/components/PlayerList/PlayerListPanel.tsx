@@ -60,6 +60,8 @@ export function PlayerListPanel() {
   const currentPlayerId = state.currentPlayerId;
   const currentPlayer = playerList.find((entry) => entry.id === currentPlayerId);
   const currentName = currentPlayer ? HERO_NAMES[currentPlayer.hero] ?? currentPlayer.hero : "the next player";
+  const lowestSeal = state.magicalSeals?.[0];
+  const fameCap = lowestSeal ? Math.max(0, lowestSeal.threshold - 1) : undefined;
 
   const className = [
     "player-list-panel",
@@ -78,6 +80,7 @@ export function PlayerListPanel() {
             player={entry}
             isActive={entry.id === currentPlayerId}
             isLocalPlayer={entry.id === myPlayerId}
+            fameCap={fameCap}
           />
         ))}
       </div>

@@ -13,10 +13,12 @@ import {
   TEAM_B,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
+  formatMagicalSealsVariant,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   getScenarioExpansions,
@@ -163,6 +165,9 @@ export function LobbyScreen({
                     ? `, ${lobby.higherLevelInfluencePerLevel} Inf/lvl`
                     : ""
                 })`
+              : ""}
+            {lobby.magicalSeals
+              ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsVariant(lobby.magicalSeals)})`
               : ""}
           </span>
           <span

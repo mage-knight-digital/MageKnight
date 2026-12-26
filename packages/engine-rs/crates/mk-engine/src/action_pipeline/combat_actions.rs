@@ -536,13 +536,13 @@ fn mark_faction_leader_levels(
         for &marked in &outcome.marked_levels {
             leader.marked_levels.insert(marked, player_id.clone());
         }
-        state.players[player_idx].fame += outcome.fame_gained;
+        let actual_fame = crate::fame::award_fame(state, player_idx, outcome.fame_gained);
         let combat = combat_mut(state, "ResolveAttack")?;
-        combat.fame_gained += outcome.fame_gained;
+        combat.fame_gained += actual_fame;
         combat
             .faction_leader_attacked_in_phase
             .insert((instance_id, player_id.clone()));
-        fame += outcome.fame_gained;
+        fame += actual_fame;
     }
     Ok(fame)
 }
@@ -911,8 +911,8 @@ pub(super) fn apply_end_combat_phase(
                 })
                 .sum();
                 if bonus_fame > 0 {
-                    state.players[player_idx].fame += bonus_fame;
-                    combat_mut(state, "EndCombatPhase")?.fame_gained += bonus_fame;
+                    let actual_bonus = crate::fame::award_fame(state, player_idx, bonus_fame);
+                    combat_mut(state, "EndCombatPhase")?.fame_gained += actual_bonus;
                 }
             }
 

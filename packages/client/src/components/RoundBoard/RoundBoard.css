@@ -96,6 +96,62 @@
   background: var(--table-deep);
 }
 
+.round-board__seals {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  padding: 0.25em 0.65em 0.35em;
+  border-top: 1px solid var(--table-line);
+  background: var(--table-deep);
+}
+
+.round-board__seals-label {
+  font-size: 0.72em;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.round-board__seals-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.round-board__seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22em;
+  padding: 0.1em 0.35em;
+  border-radius: 2px;
+  font-size: 0.72em;
+  font-variant-numeric: tabular-nums;
+  background: var(--table-ground);
+  color: var(--text-secondary);
+}
+
+.round-board__seal.is-blocking {
+  background: var(--table-lit);
+  outline: 1px solid var(--accent);
+  color: var(--text-primary);
+}
+
+.round-board__seal-dot {
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.round-board__seal--red .round-board__seal-dot { background: #e05a47; }
+.round-board__seal--blue .round-board__seal-dot { background: #5a9be0; }
+.round-board__seal--green .round-board__seal-dot { background: #4cb87a; }
+.round-board__seal--white .round-board__seal-dot { background: #e8ecf2; }
+.round-board__seal--gold .round-board__seal-dot { background: #efc337; }
+.round-board__seal--black .round-board__seal-dot { background: #3b404c; box-shadow: 0 0 0 1px #8c96ab; }
+
 .round-board__help {
   padding: 0.3em 0.8em 0.4em;
   font-family: var(--font-ui);

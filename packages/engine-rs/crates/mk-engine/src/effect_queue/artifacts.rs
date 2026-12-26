@@ -55,9 +55,9 @@ pub(super) fn apply_fame_per_enemy_defeated(
     let retroactive_bonus =
         amount.saturating_mul(state.players[player_idx].enemies_defeated_this_turn);
     if retroactive_bonus > 0 {
-        state.players[player_idx].fame += retroactive_bonus;
+        let actual_fame = crate::fame::award_fame(state, player_idx, retroactive_bonus);
         if let Some(combat) = state.combat.as_deref_mut() {
-            combat.fame_gained += retroactive_bonus;
+            combat.fame_gained += actual_fame;
         }
     }
 

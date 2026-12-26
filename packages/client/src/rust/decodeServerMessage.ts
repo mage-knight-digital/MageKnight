@@ -9,6 +9,7 @@ import {
   TEAM_B,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  isMagicalSealsVariant,
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
@@ -143,6 +144,7 @@ function isLobby(value: unknown): boolean {
       (typeof value["higherLevelInfluencePerLevel"] === "number" &&
         isValidHigherLevelInfluencePerLevel(value["higherLevelInfluencePerLevel"]))) &&
     (value["higherLevelInfluencePerLevel"] === undefined || value["startingLevel"] !== undefined) &&
+    (value["magicalSeals"] === undefined || isMagicalSealsVariant(value["magicalSeals"])) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&
@@ -283,7 +285,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft,
+    higherLevelDraft, magicalSeals,
     pendingCooperativeAssault, cooperativeAssault,
   } = value;
   return isId(phase) &&
@@ -313,6 +315,15 @@ function isSnapshot(value: unknown): boolean {
     (concedeAllowed === undefined || typeof concedeAllowed === "boolean") &&
     (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
     (higherLevelDraft === undefined || typeof higherLevelDraft === "boolean") &&
+    (magicalSeals === undefined ||
+      (Array.isArray(magicalSeals) &&
+        magicalSeals.every(
+          (seal: unknown) =>
+            isRecord(seal) &&
+            isCounter(seal["row"]) &&
+            isCounter(seal["threshold"]) &&
+            isId(seal["color"])
+        ))) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault));
 }

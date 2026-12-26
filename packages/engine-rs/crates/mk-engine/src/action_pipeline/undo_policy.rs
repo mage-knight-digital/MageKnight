@@ -158,6 +158,7 @@ impl UndoPolicy {
             | LegalAction::ResolveTerrainCostReduction { .. }
             | LegalAction::UseFactionToken { .. }
             | LegalAction::DiscardFactionTokenForBonus { .. }
+            | LegalAction::RemoveMagicalSeal { .. }
             | LegalAction::EndMovement
             | LegalAction::ActivateMagicalGlade { .. }
             | LegalAction::ResolvePursuitMove { .. }

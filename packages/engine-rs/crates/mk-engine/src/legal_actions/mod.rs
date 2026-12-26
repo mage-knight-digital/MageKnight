@@ -288,6 +288,7 @@ pub fn enumerate_legal_actions_with_undo(
             enumerate_returnable_skills(state, player_idx, &mut actions);
             enumerate_skill_flip_backs(state, player_idx, &mut actions);
             faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
+            crate::fame::enumerate_magical_seal_actions(state, player_idx, &mut actions);
             // Block/Attack declarations (categories 5-6).
             enumerate_block_declarations(state, player_idx, &mut actions);
             enumerate_block_boost(state, player_idx, &mut actions);
@@ -419,6 +420,7 @@ pub fn enumerate_legal_actions_with_undo(
     enumerate_returnable_skills(state, player_idx, &mut actions);
     enumerate_skill_flip_backs(state, player_idx, &mut actions);
     faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
+    crate::fame::enumerate_magical_seal_actions(state, player_idx, &mut actions);
     enumerate_moves(state, player_idx, &mut actions);
     enumerate_explores(state, player_idx, &mut actions);
     enumerate_challenges(state, player_idx, &mut actions);

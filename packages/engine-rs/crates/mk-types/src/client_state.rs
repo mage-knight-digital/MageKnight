@@ -15,7 +15,7 @@ use crate::enums::*;
 use crate::hex::{HexCoord, HexEdge};
 use crate::ids::*;
 use crate::state::{
-    AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, KeptEnemyToken,
+    AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, KeptEnemyToken, MagicalSeal,
     MazeEntryState, PvpPendingAttack, VolkareMovementMode,
 };
 
@@ -103,6 +103,9 @@ pub struct ClientGameState {
     pub higher_level_draft: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faction_leaders: Vec<ClientFactionLeaderState>,
+    /// Active Magical Seals blocking entry to Fame track rows (strictly ascending by `row`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub magical_seals: Vec<MagicalSeal>,
 }
 
 /// Client-visible pursuing enemy token marked with a Hero's shield.

@@ -668,6 +668,19 @@ export function narrateRustEvent(
       return msg(`PvP ended in a draw${withdrawSuffix}`, EVENT_CATEGORY.COMBAT);
     }
 
+    case "magicalSealRemoved": {
+      const name = pid ? heroName(players, pid) : "Hero";
+      const row = event["row"] as number | undefined;
+      const color = field(event, "mana_color", "manaColor") as string | undefined;
+      const colorLabel = color ? ` (${color} mana)` : "";
+      const rowLabel = row != null ? ` on row ${row}` : "";
+      return msg(
+        `${name} broke the Magical Seal${rowLabel}${colorLabel}`,
+        EVENT_CATEGORY.PROGRESSION,
+        pid,
+      );
+    }
+
     case "combatEnded": {
       const totalFame = field(event, "total_fame_gained", "totalFameGained") as number | undefined;
       const defeated = field(event, "enemies_defeated", "enemiesDefeated") as number | undefined;

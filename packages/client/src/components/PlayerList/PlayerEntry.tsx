@@ -6,13 +6,15 @@ interface PlayerEntryProps {
   player: ClientPlayer;
   isActive: boolean;
   isLocalPlayer: boolean;
+  fameCap?: number;
 }
 
 const SKIP_NOTE = "Skips the next turn";
 const ELIMINATED_NOTE = "Eliminated";
 
-function describeStanding({ level, fame, armor }: ClientPlayer): string {
-  return `Level ${level}, ${fame} Fame, ${armor} Armor`;
+function describeStanding({ level, fame, armor }: ClientPlayer, fameCap?: number): string {
+  const capSuffix = fameCap !== undefined && fame >= fameCap ? ` (capped at ${fameCap})` : "";
+  return `Level ${level}, ${fame} Fame${capSuffix}, ${armor} Armor`;
 }
 
 /** What the player at the table has gathered so far this turn. */
@@ -22,7 +24,7 @@ function describeTurn({ movePoints, influencePoints }: ClientPlayer): string {
     .join(", ");
 }
 
-export function PlayerEntry({ player, isActive, isLocalPlayer }: PlayerEntryProps) {
+export function PlayerEntry({ player, isActive, isLocalPlayer, fameCap }: PlayerEntryProps) {
   const isEliminated = Boolean(player.eliminated);
   const isTokenFlipped = player.roundOrderTokenFlipped && !isEliminated;
   const className = [
@@ -44,7 +46,7 @@ export function PlayerEntry({ player, isActive, isLocalPlayer }: PlayerEntryProp
         )}
         {isLocalPlayer && <small className="player-entry__you">you</small>}
       </span>
-      <span className="player-entry__standing">{describeStanding(player)}</span>
+      <span className="player-entry__standing">{describeStanding(player, fameCap)}</span>
       {player.relicPieces !== undefined && (
         <span className="player-entry__standing">
           {player.relicPieces} relic {player.relicPieces === 1 ? "piece" : "pieces"}

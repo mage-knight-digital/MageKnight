@@ -259,6 +259,11 @@ export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
   );
 }
 
+/** Returns `true` for cooperative multiplayer scenarios (matching `mk_data::scenarios::is_cooperative_scenario`). */
+export function isCooperativeScenario(scenarioId: ScenarioId): boolean {
+  return scenarioId === SCENARIO_LOST_RELIC_COOP || supportsBalancedDevelopment(scenarioId);
+}
+
 // === Expansion IDs ===
 export const EXPANSION_LOST_LEGION = "lost_legion" as const;
 export const EXPANSION_KRANG = "krang" as const;

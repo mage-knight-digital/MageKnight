@@ -508,7 +508,12 @@ pub(crate) fn apply_resolve_volkare_attack(
                 *count = count.saturating_sub(wounds_to_hand);
             }
             crate::effect_queue::change_reputation(player, i32::from(reputation_delta));
-            player.fame = player.fame.saturating_add_signed(fame_delta);
+            if fame_delta > 0 {
+                crate::fame::award_fame(state, player_idx, fame_delta.unsigned_abs());
+            } else {
+                state.players[player_idx].fame =
+                    state.players[player_idx].fame.saturating_add_signed(fame_delta);
+            }
         }
         return crate::action_pipeline::end_turn_result_to_apply(
             Ok(crate::end_turn::finish_volkare_turn_and_advance(state)),

@@ -813,23 +813,28 @@ pub(crate) fn settle_defeated_enemies(
         return Ok(DefeatSettlement::default());
     }
 
-    let player = &mut state.players[player_idx];
-    let bonus_fame = count_fame_per_enemy_bonus(
-        &state.active_modifiers,
-        &player.id,
-        &defeated_summoned_flags,
-    );
-    let scout_bonus = consume_scout_fame_bonus(
-        &mut state.active_modifiers,
-        &player.id,
-        &defeated_token_ids,
-    );
-    let total_fame_gained = base_fame + bonus_fame + scout_bonus;
-
-    if total_fame_gained > 0 {
-        player.fame += total_fame_gained;
-        combat.fame_gained += total_fame_gained;
+    let total_fame_gained = {
+        let player = &state.players[player_idx];
+        let bonus_fame = count_fame_per_enemy_bonus(
+            &state.active_modifiers,
+            &player.id,
+            &defeated_summoned_flags,
+        );
+        let scout_bonus = consume_scout_fame_bonus(
+            &mut state.active_modifiers,
+            &player.id,
+            &defeated_token_ids,
+        );
+        base_fame + bonus_fame + scout_bonus
+    };
+    let actual_fame_gained = crate::fame::award_fame(state, player_idx, total_fame_gained);
+    if actual_fame_gained > 0 {
+        if let Some(combat) = state.combat.as_deref_mut() {
+            combat.fame_gained += actual_fame_gained;
+        }
     }
+
+    let player = &mut state.players[player_idx];
     if non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;
     }
@@ -864,7 +869,7 @@ pub(crate) fn settle_defeated_enemies(
     }
 
     Ok(DefeatSettlement {
-        total_fame_gained,
+        total_fame_gained: actual_fame_gained,
         non_summoned_count,
         defeated_summoned_flags,
         faction_tokens_drawn,

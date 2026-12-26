@@ -779,6 +779,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::DiscardFactionTokenForBonus { .. } => {
             "DiscardFactionTokenForBonus".to_string()
         }
+        LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal".to_string(),
         LegalAction::Undo => "Undo".to_string(),
         LegalAction::BuyArtifact => "BuyArtifact".to_string(),
         LegalAction::BuyCityAdvancedAction { .. } => "BuyCityAdvancedAction".to_string(),
@@ -961,6 +962,9 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         LegalAction::UseFactionToken { token_id } => Some(token_id.to_string()),
         LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
             Some(format!("{token_id} ({bonus:?})"))
+        }
+        LegalAction::RemoveMagicalSeal { row, mana_color } => {
+            Some(format!("row {row} ({mana_color:?})"))
         }
         _ => None,
     }
