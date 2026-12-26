@@ -5,6 +5,8 @@
  * locked.
  */
 
+import { UI_ART } from "../../assets/ui";
+
 export const SETUP_STEP_ADVENTURE = "adventure" as const;
 export const SETUP_STEP_PARTY = "party" as const;
 export const SETUP_STEP_MARCH = "march" as const;
@@ -51,6 +53,7 @@ export function SetupSpine({
   return (
     <header className="setup-spine">
       <div className="setup-spine__brand">
+        <img className="setup-spine__crest" src={UI_ART.crestSunDay} alt="" aria-hidden="true" />
         <b>Mage Knight</b>
         <span>{subtitle}</span>
       </div>

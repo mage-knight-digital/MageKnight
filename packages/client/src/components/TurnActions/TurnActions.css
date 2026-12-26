@@ -18,6 +18,18 @@
   isolation: isolate;
 }
 
+.turn-plate::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 1.75em;
+  height: 1.75em;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
 .turn-plate__body {
   display: flex;
   align-items: flex-end;
@@ -148,6 +160,7 @@
 /* --- End turn: the one gold piece on the table --- */
 
 .end-turn-seal {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -159,21 +172,31 @@
   height: 7.25em;
   padding: 0;
   font-size: 1em;
-  color: var(--accent-ink);
-  background: linear-gradient(155deg, #f8d45a 0%, var(--accent) 52%, #c9981f 100%);
+  color: #161820;
+  background:
+    radial-gradient(circle at 50% 48%, rgb(252 218 102 / 0.62) 0%, rgb(239 195 55 / 0.28) 56%, transparent 80%),
+    var(--ui-end-turn-seal) center / 100% 100% no-repeat;
   border: 0;
   clip-path: var(--hex-clip);
+  filter: drop-shadow(0 3px 8px rgb(0 0 0 / 0.62));
   cursor: pointer;
   transition: filter 0.12s, transform 0.12s, background 0.12s;
 }
 
-.end-turn-seal:hover:enabled { filter: brightness(1.09); }
+.end-turn-seal:hover:enabled { filter: brightness(1.1) drop-shadow(0 4px 10px rgb(0 0 0 / 0.68)); }
 .end-turn-seal:active:enabled { transform: scale(0.96); }
-.end-turn-seal:disabled { color: var(--text-faint); background: var(--table-ground); cursor: default; }
-.end-turn-seal:disabled .end-turn-seal__icon { opacity: 0.45; }
+.end-turn-seal:disabled {
+  color: var(--text-faint);
+  background:
+    linear-gradient(160deg, rgb(28 34 48 / 0.72), rgb(18 22 32 / 0.8)),
+    var(--ui-end-turn-seal) center / 100% 100% no-repeat;
+  filter: grayscale(0.75) drop-shadow(0 2px 5px rgb(0 0 0 / 0.45));
+  cursor: default;
+}
+.end-turn-seal:disabled .end-turn-seal__icon { opacity: 0.4; }
 
 /* The outline would be cut off by the hexagon, so focus is drawn inside it. */
-.end-turn-seal:focus-visible { outline: none; background: #fffdf0; }
+.end-turn-seal:focus-visible { outline: none; filter: brightness(1.22); }
 
 .end-turn-seal--intro-reveal { animation: end-turn-land 0.45s var(--ease-out-expo); }
 
@@ -181,7 +204,7 @@
   from { transform: scale(1.6); opacity: 0; }
 }
 
-.end-turn-seal__icon { width: 3em; height: 3em; margin: -0.45em 0 -0.35em; }
+.end-turn-seal__icon { width: 2.85em; height: 2.85em; margin: -0.4em 0 -0.3em; }
 
 .end-turn-seal__text {
   max-width: 5em;
@@ -189,7 +212,9 @@
   font-size: max(11px, 1.15em);
   line-height: 1;
   text-align: center;
+  text-shadow: 0 1px 0 rgb(255 244 202 / 0.35);
 }
+.end-turn-seal:disabled .end-turn-seal__text { text-shadow: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .turn-tally__points--changed,

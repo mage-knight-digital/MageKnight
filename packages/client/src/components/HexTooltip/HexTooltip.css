@@ -35,7 +35,7 @@
 }
 
 .hex-tooltip__content {
-  background: var(--parchment-tint);
+  background: var(--parchment-surface);
   border: 1px solid var(--brass-rim);
   border-radius: var(--radius-sm);
   padding: 0.85em;

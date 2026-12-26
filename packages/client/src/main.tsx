@@ -1,11 +1,14 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { installUiArtCssVars } from "./assets/ui";
 import { loadAtlas } from "./utils/cardAtlas";
 import { armBackgroundSpriteWarming } from "./utils/pixiTextureLoader";
 import "./styles/fonts.css";
 import "./styles/index.css";
 import "./styles/animations/tile-reveal.css";
+
+installUiArtCssVars();
 
 if (import.meta.env.DEV) {
   const originalRAF = window.requestAnimationFrame;

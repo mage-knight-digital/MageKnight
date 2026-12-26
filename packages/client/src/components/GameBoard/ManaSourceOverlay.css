@@ -5,8 +5,8 @@
   z-index: 160;
   display: flex;
   align-items: center;
-  gap: 0.9em;
-  padding: 0.7em 0.9em 0.8em 1em;
+  gap: 0.75em;
+  padding: 0.52em 0.72em 0.6em 0.9em;
   font-size: var(--table-unit);
   color: var(--text-primary);
   background: var(--plate-surface);
@@ -15,6 +15,19 @@
   border-bottom-left-radius: var(--radius-md);
   box-shadow: var(--elev-plate);
   isolation: isolate;
+}
+
+.mana-source-overlay::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  width: 1.5em;
+  height: 1.5em;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  transform: scaleY(-1);
+  opacity: 0.7;
+  pointer-events: none;
 }
 
 .mana-source-overlay--intro-hidden { visibility: hidden; }
@@ -28,14 +41,22 @@
   font-family: var(--font-title);
   font-size: 1.4em;
   line-height: 1;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.7);
 }
 
-.mana-source-overlay__dice { display: flex; gap: 0.5em; }
+.mana-source-overlay__dice {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.45em 0.72em;
+  background: var(--ui-mana-altar) center / 100% 100% no-repeat;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.58));
+}
 
 .mana-source-overlay__die { display: block; }
 
 /* A die is a mana piece with corners. */
-.mana-source-overlay__die .mana-piece { width: 2.9em; height: 2.9em; border-radius: 0.45em; }
+.mana-source-overlay__die .mana-piece { width: 2.75em; height: 2.75em; border-radius: 0.45em; }
 
 /* Black by day and gold by night: still there, but of no use. */
 .mana-source-overlay__die--depleted { opacity: 0.45; }

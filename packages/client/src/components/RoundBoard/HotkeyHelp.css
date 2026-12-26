@@ -10,6 +10,7 @@
 @keyframes hotkey-fade-in { from { opacity: 0; } }
 
 .hotkey-help__modal {
+  position: relative;
   box-sizing: border-box;
   width: min(94vw, 56rem);
   max-height: 88vh;
@@ -20,15 +21,40 @@
   border-radius: var(--radius-md);
   box-shadow: var(--elev-3);
 }
+.hotkey-help__modal::before,
+.hotkey-help__modal::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  width: 28px;
+  height: 28px;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
+}
+.hotkey-help__modal::before { left: 3px; }
+.hotkey-help__modal::after { right: 3px; transform: scaleX(-1); }
 .hotkey-help__modal:focus { outline: none; }
 
 .hotkey-help__header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 1.2rem;
-  padding-bottom: 0.7rem;
-  border-bottom: 1px solid var(--brass-subtle);
+  margin-bottom: 1.35rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 0;
+}
+.hotkey-help__header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -0.25rem;
+  height: 1.05rem;
+  background: var(--ui-card-divider) center / 100% auto no-repeat;
+  pointer-events: none;
+  opacity: 0.88;
 }
 .hotkey-help__title {
   margin: 0;

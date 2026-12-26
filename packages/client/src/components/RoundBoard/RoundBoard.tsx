@@ -10,6 +10,7 @@ import {
   formatTimeOfDayGlyph,
 } from "@mage-knight/shared";
 import { getBoardImageUrl } from "../../assets/assetPaths";
+import { UI_ART } from "../../assets/ui";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
@@ -175,6 +176,7 @@ export function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
 
   const magicalSeals = state.magicalSeals ?? [];
   const lowestSeal = magicalSeals[0];
+  const isNight = state.timeOfDay === TIME_OF_DAY_NIGHT;
 
   return (
     <>
@@ -184,18 +186,33 @@ export function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
             className="round-board__sky"
             style={{ backgroundImage: `url("${getBoardImageUrl(state.timeOfDay)}")` }}
           >
-            <span className="round-board__time">{formatTimeOfDay(state.timeOfDay)}</span>
-            <span className="round-board__round">
-              Round {state.round}
-              {state.totalRounds ? ` of ${state.totalRounds}` : ""}
-            </span>
+            <div className="round-board__heading">
+              <img
+                className="round-board__crest"
+                src={isNight ? UI_ART.crestMoonNight : UI_ART.crestSunDay}
+                alt=""
+                aria-hidden="true"
+              />
+              <div className="round-board__meta">
+                <span className="round-board__time">{formatTimeOfDay(state.timeOfDay)}</span>
+                <span className="round-board__round">
+                  Round {state.round}
+                  {state.totalRounds ? ` of ${state.totalRounds}` : ""}
+                </span>
+              </div>
+            </div>
           </div>
           {isEternalNight ? (
             <div
               className="round-board__darkness-badge"
               title="Darkness has fallen — Night until the end of the game"
             >
-              <span aria-hidden="true">{formatTimeOfDayGlyph(TIME_OF_DAY_NIGHT)}</span>{" "}
+              <img
+                className="round-board__darkness-crest"
+                src={UI_ART.crestMoonNight}
+                alt=""
+                aria-hidden="true"
+              />
               Eternal Night
             </div>
           ) : pips.length > 0 ? (

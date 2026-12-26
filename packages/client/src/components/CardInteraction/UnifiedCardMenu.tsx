@@ -266,7 +266,19 @@ export function UnifiedCardMenu() {
   const { cardId } = interactionState;
   const cardName = formatEntityName(cardId);
   const stage = getCardStageRect(viewport);
-  const aside = getCardStageAsideLayout(viewport, stage);
+  let bottomClearance = 12;
+  if (typeof document !== "undefined") {
+    const toggle = document.querySelector(".activity-feed__toggle");
+    const plate = document.querySelector(".turn-plate");
+    const topEl = toggle ?? plate;
+    if (topEl) {
+      const rect = topEl.getBoundingClientRect();
+      if (rect.height > 0 && rect.top < viewport.height) {
+        bottomClearance = Math.max(bottomClearance, Math.ceil(viewport.height - rect.top + 12));
+      }
+    }
+  }
+  const aside = getCardStageAsideLayout(viewport, stage, bottomClearance);
   const asideClassName = [
     "card-stage__beside",
     aside.placement === "above" && "card-stage__beside--above",

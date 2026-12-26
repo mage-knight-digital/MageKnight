@@ -9,6 +9,7 @@
 }
 
 .enemy-detail-panel {
+  position: relative;
   width: min(34rem, 92vw);
   max-height: 86vh;
   overflow-y: auto;
@@ -21,15 +22,41 @@
   scrollbar-width: thin;
   scrollbar-color: var(--brass-trim) transparent;
 }
+.enemy-detail-panel::before,
+.enemy-detail-panel::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  width: 26px;
+  height: 26px;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
+  z-index: 1;
+}
+.enemy-detail-panel::before { left: 3px; }
+.enemy-detail-panel::after { right: 3px; transform: scaleX(-1); }
 
 .enemy-detail-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 1.1rem 1.2rem 1rem;
+  padding: 1.1rem 1.2rem 1.2rem;
   background: var(--plate-surface);
-  border-bottom: 1px solid var(--brass-subtle);
+  border-bottom: 0;
+}
+.enemy-detail-header::after {
+  content: "";
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: -0.45rem;
+  height: 0.95rem;
+  background: var(--ui-card-divider) center / 100% auto no-repeat;
+  pointer-events: none;
+  opacity: 0.88;
 }
 
 .enemy-detail-header-content { display: flex; align-items: center; gap: 1rem; }

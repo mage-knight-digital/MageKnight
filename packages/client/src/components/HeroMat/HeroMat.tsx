@@ -9,6 +9,7 @@ import {
   type HeroId,
 } from "@mage-knight/shared";
 import { assetUrl, getHeroTokenUrl } from "../../assets/assetPaths";
+import { UI_ART } from "../../assets/ui";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
 import { useGame } from "../../hooks/useGame";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
@@ -166,6 +167,7 @@ export function HeroMat({ tabs }: HeroMatProps) {
       <div className="hero-mat__body">
         <div className="hero-mat__portrait">
           <img src={getHeroTokenUrl(player.hero as HeroId)} alt="" />
+          <img className="hero-mat__bezel" src={UI_ART.heroHexBezel} alt="" aria-hidden="true" />
         </div>
 
         <div className="hero-mat__facts">
