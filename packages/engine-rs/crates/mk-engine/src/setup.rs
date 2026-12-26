@@ -199,7 +199,7 @@ fn create_player(
         pending: mk_types::pending::PendingQueue::new(),
     };
     apply_scenario_skill_removals(&mut player, config);
-    if starting_level > 1 {
+    if level > 1 {
         for color in hero_higher_level_crystals(hero) {
             crate::mana::gain_crystal(&mut player, color);
         }

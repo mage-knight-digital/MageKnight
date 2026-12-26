@@ -47,9 +47,8 @@ fn ensure_artifact_deck_initialized(state: &mut GameState) {
 /// Deal the personal Higher-Level Start drafting pool and install
 /// `ActivePending::HigherLevelDraft` for `player_idx`.
 pub fn begin_higher_level_draft(state: &mut GameState, player_idx: usize) {
-    let level = state
-        .scenario_config
-        .starting_level
+    let level = state.players[player_idx]
+        .level
         .clamp(1, mk_data::levels::MAX_LEVEL);
     ensure_artifact_deck_initialized(state);
 

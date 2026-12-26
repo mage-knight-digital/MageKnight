@@ -55,6 +55,7 @@ struct CombatEndSummary {
     maze_path: Option<MazePath>,
     combat_context: CombatContext,
     fame_gained: u32,
+    garrison_fame_gained: u32,
     defeated_garrison_fame: u32,
     has_any_required: bool,
     is_at_fortified_site: bool,
@@ -264,6 +265,7 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         maze_path: combat.maze_path,
         combat_context: combat.combat_context,
         fame_gained: combat.fame_gained,
+        garrison_fame_gained: combat.garrison_fame_gained,
         defeated_garrison_fame,
         has_any_required,
         is_at_fortified_site: combat.is_at_fortified_site
@@ -606,15 +608,12 @@ fn resolve_site_conquest(
             };
             // Half fame (rounded up) for the Keep/Mage Tower garrison only: fame was added
             // incrementally during attacks, so subtract the excess above half of the
-            // defeated garrison's value (capped to actual fame gained so clamped gains are
-            // never over-subtracted), leaving any provoked rampaging enemy fame intact.
+            // defeated garrison's value using tracked post-cap garrison fame (leaving
+            // provoked non-garrison fame intact even when total fame was clamped by a seal).
             // Applies on BOTH full victory AND partial-defeat retreat (Conquer & Hold).
             let reduction = if summary.has_any_required {
                 let half_fame = summary.defeated_garrison_fame.div_ceil(2);
-                summary
-                    .fame_gained
-                    .min(summary.defeated_garrison_fame)
-                    .saturating_sub(half_fame)
+                summary.garrison_fame_gained.saturating_sub(half_fame)
             } else {
                 let half_fame = summary.fame_gained.div_ceil(2);
                 summary.fame_gained.saturating_sub(half_fame)

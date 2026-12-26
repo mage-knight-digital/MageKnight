@@ -475,7 +475,7 @@ fn has_immediate_blocking_pending(player: &PlayerState) -> bool {
 pub fn immediate_blocking_pending_player_idx(state: &GameState) -> Option<usize> {
     match state.round_phase {
         RoundPhase::PlayerTurns => state.players.iter().position(has_immediate_blocking_pending),
-        RoundPhase::TacticsSelection if state.round == 1 && state.scenario_config.starting_level > 1 => {
+        RoundPhase::TacticsSelection if state.round == 1 => {
             state
                 .players
                 .iter()

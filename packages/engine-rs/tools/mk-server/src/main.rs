@@ -9116,5 +9116,70 @@ mod tests {
             })
             .unwrap();
         assert_eq!(created.lobby.magical_seals, Some(MagicalSealsVariant::Heavy));
+
+        // 6. Incompatible (starting_level, magical_seals) combinations are rejected; compatible ones pass.
+        assert!(create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(make_players()),
+            starting_level: Some(3),
+            magical_seals: Some(MagicalSealsVariant::Mild),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                starting_level: Some(3),
+                magical_seals: Some(MagicalSealsVariant::Mild),
+                ..Default::default()
+            })
+            .is_err());
+        assert!(create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(make_players()),
+            starting_level: Some(2),
+            magical_seals: Some(MagicalSealsVariant::Heavy),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                starting_level: Some(2),
+                magical_seals: Some(MagicalSealsVariant::Heavy),
+                ..Default::default()
+            })
+            .is_err());
+        let compatible = create_session_from_new_game(NewGameParams {
+            seed: Some(42),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(make_players()),
+            starting_level: Some(2),
+            magical_seals: Some(MagicalSealsVariant::Mild),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(compatible.state.players[0].level, 2);
+        assert_eq!(
+            compatible.state.scenario_config.magical_seals,
+            Some(MagicalSealsVariant::Mild)
+        );
+        assert!(registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(
+                    mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P.to_string()
+                ),
+                magical_seals: Some(MagicalSealsVariant::Mild),
+                ..Default::default()
+            })
+            .is_err());
     }
 }

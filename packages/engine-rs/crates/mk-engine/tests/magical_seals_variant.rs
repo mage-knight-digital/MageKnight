@@ -8,22 +8,29 @@ use mk_engine::action_pipeline::{apply_checked_action, apply_legal_action};
 use mk_engine::client_state::to_client_state;
 use mk_engine::end_turn::process_level_ups_pub;
 use mk_engine::fame::{award_fame, fame_cap, init_magical_seals, lowest_blocking_seal};
-use mk_engine::legal_actions::{enumerate_legal_actions, enumerate_legal_actions_with_undo};
+use mk_engine::higher_level_draft::begin_higher_level_draft;
+use mk_engine::legal_actions::{
+    enumerate_legal_actions, enumerate_legal_actions_with_undo,
+    immediate_blocking_pending_player_idx,
+};
 use mk_engine::setup::{create_multiplayer_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{
-    CombatContext, CombatPhase, Hero, MagicalSealsVariant, ManaColor, RoundPhase, TimeOfDay,
+    CombatContext, CombatPhase, CombatType, Hero, MagicalSealsVariant, ManaColor, RoundPhase,
+    TimeOfDay,
 };
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, EnemyId, EnemyTokenId, PlayerId, SourceDieId, TacticId};
+use mk_types::ids::{
+    CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId, SourceDieId, TacticId,
+};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride};
 use mk_types::pending::{ActivePending, PendingChoice, ChoiceResolution};
 use mk_types::rng::RngState;
 use mk_types::state::{
-    CombatEnemy, CombatEnemyOrigin, CombatState, GameState, MagicalSeal, ManaToken,
-    ManaTokenSource, PlayerFlags, SourceDie,
+    CombatEnemy, CombatEnemyOrigin, CombatState, Crystals, GameState, MagicalSeal, ManaToken,
+    ManaTokenSource, PlayerFlags, SourceDie, StoredManaDie,
 };
 
 fn setup_competitive_game(
@@ -128,14 +135,26 @@ fn heavy_seals_places_gold_on_row_2_and_paired_basics_on_rows_3_to_10() {
 fn starting_fame_is_clamped_by_active_seals() {
     let mut mild_cfg = full_conquest_2p();
     mild_cfg.starting_level = 3;
+    mild_cfg.higher_level_draft = true;
+    mild_cfg.higher_level_influence_per_level = 6;
     mild_cfg.magical_seals = Some(MagicalSealsVariant::Mild);
-    let mild_state =
+    let mut mild_state =
         create_multiplayer_game(7, &[Hero::Arythea, Hero::Tovak], mild_cfg, SCENARIO_FULL_CONQUEST_2P);
     assert_eq!(mild_state.players[0].fame, LEVEL_THRESHOLDS[2] - 1);
     assert_eq!(mild_state.players[0].level, 2);
+    // Clamped to level 2 -> draft uses effective level 2, NOT unclamped starting_level 3.
+    begin_higher_level_draft(&mut mild_state, 0);
+    match mild_state.players[0].pending.active.as_ref() {
+        Some(ActivePending::HigherLevelDraft(draft)) => {
+            assert_eq!(draft.starting_level, 2);
+            assert_eq!(draft.influence_remaining, 12);
+        }
+        other => panic!("expected HigherLevelDraft, got {other:?}"),
+    }
 
     let mut heavy_cfg = full_conquest_2p();
     heavy_cfg.starting_level = 4;
+    heavy_cfg.higher_level_draft = true;
     heavy_cfg.magical_seals = Some(MagicalSealsVariant::Heavy);
     let heavy_state = create_multiplayer_game(
         7,
@@ -145,6 +164,11 @@ fn starting_fame_is_clamped_by_active_seals() {
     );
     assert_eq!(heavy_state.players[0].fame, LEVEL_THRESHOLDS[1] - 1);
     assert_eq!(heavy_state.players[0].level, 1);
+    // Clamped to level 1 -> no free higher-level crystals and no queued level-up rewards.
+    assert_eq!(heavy_state.players[0].crystals, Crystals::default());
+    assert!(heavy_state.players[0].pending.active.is_none());
+    assert!(heavy_state.players[0].pending.deferred.is_empty());
+    assert_eq!(immediate_blocking_pending_player_idx(&heavy_state), None);
 }
 
 #[test]
@@ -612,6 +636,92 @@ fn seal_removal_respects_lowest_only_and_ineligible_windows() {
 }
 
 #[test]
+fn gold_seal_follows_canonical_payment_priority() {
+    // 1. Restricted token (cannot_power_spells: true) preferred over unrestricted token.
+    let mut state = setup_competitive_game(21, None);
+    enter_player_turns(&mut state);
+    state.time_of_day = TimeOfDay::Day;
+    state.magical_seals = vec![MagicalSeal {
+        row: 2,
+        threshold: LEVEL_THRESHOLDS[1],
+        color: ManaColor::Gold,
+    }];
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            source: ManaTokenSource::Effect,
+            color: ManaColor::Red,
+            cannot_power_spells: false,
+        },
+        ManaToken {
+            source: ManaTokenSource::Effect,
+            color: ManaColor::Red,
+            cannot_power_spells: true,
+        },
+    ];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RemoveMagicalSeal {
+            row: 2,
+            mana_color: ManaColor::Red,
+        },
+        epoch,
+    )
+    .expect("restricted red token removes gold seal");
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert!(!state.players[0].pure_mana[0].cannot_power_spells);
+
+    // 2. Shared Source die preferred over reserved Mana Steal die of the same color.
+    state.magical_seals = vec![MagicalSeal {
+        row: 2,
+        threshold: LEVEL_THRESHOLDS[1],
+        color: ManaColor::Gold,
+    }];
+    state.players[0].pure_mana.clear();
+    let stolen_id = SourceDieId::from("d_stolen");
+    let shared_id = SourceDieId::from("d_shared");
+    state.source.dice = vec![
+        SourceDie {
+            id: stolen_id.clone(),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: Some(PlayerId::from("player_0")),
+        },
+        SourceDie {
+            id: shared_id.clone(),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+    state.players[0].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: stolen_id.clone(),
+        color: ManaColor::Red,
+    });
+    state.players[0].tactic_state.mana_steal_used_this_turn = false;
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RemoveMagicalSeal {
+            row: 2,
+            mana_color: ManaColor::Red,
+        },
+        epoch,
+    )
+    .expect("shared red die removes gold seal before reserved Mana Steal die");
+    assert!(
+        state.players[0].used_die_ids.contains(&shared_id),
+        "expected shared Source die to be spent first"
+    );
+    assert!(!state.players[0].tactic_state.mana_steal_used_this_turn);
+}
+
+#[test]
 fn other_player_keep_half_fame_does_not_over_subtract_when_clamped() {
     let mut state = setup_competitive_game(33, None);
     enter_player_turns(&mut state);
@@ -627,27 +737,28 @@ fn other_player_keep_half_fame_does_not_over_subtract_when_clamped() {
     let enemy_def = mk_data::enemies::get_enemy(enemy_id).unwrap();
     let enemy_fame = enemy_def.fame;
     assert_eq!(enemy_fame, 5);
+    let make_keep_enemy = |id: &str, eid: &str, defeated: bool, required: bool| CombatEnemy {
+        instance_id: CombatInstanceId::from(id),
+        enemy_id: EnemyId::from(eid),
+        is_blocked: false,
+        is_defeated: defeated,
+        damage_assigned: false,
+        attacks_blocked: vec![false],
+        attacks_damage_assigned: vec![false],
+        attacks_cancelled: vec![false],
+        origin: CombatEnemyOrigin::MapToken {
+            token_id: EnemyTokenId::from("tok_0"),
+            hex_coord: HexCoord::new(0, 0),
+        },
+        is_required_for_conquest: required,
+        summoned_by_instance_id: None,
+        is_summoner_hidden: false,
+    };
     let make_keep_combat = || CombatState {
         phase: CombatPhase::Attack,
         combat_context: CombatContext::OtherPlayerFortifiedSite,
         combat_hex_coord: Some(HexCoord::new(0, 0)),
-        enemies: vec![CombatEnemy {
-            instance_id: mk_types::ids::CombatInstanceId::from("garrison_0"),
-            enemy_id: EnemyId::from(enemy_id),
-            is_blocked: false,
-            is_defeated: true,
-            damage_assigned: false,
-            attacks_blocked: vec![false],
-            attacks_damage_assigned: vec![false],
-            attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::MapToken {
-                token_id: EnemyTokenId::from("tok_0"),
-                hex_coord: HexCoord::new(0, 0),
-            },
-            is_required_for_conquest: true,
-            summoned_by_instance_id: None,
-            is_summoner_hidden: false,
-        }],
+        enemies: vec![make_keep_enemy("garrison_0", enemy_id, true, true)],
         ..CombatState::default()
     };
 
@@ -655,7 +766,11 @@ fn other_player_keep_half_fame_does_not_over_subtract_when_clamped() {
     state.combat = Some(Box::new(make_keep_combat()));
     let actual = award_fame(&mut state, 0, enemy_fame);
     assert_eq!(actual, 2);
-    state.combat.as_mut().unwrap().fame_gained = actual;
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.fame_gained = actual;
+        combat.garrison_fame_gained = actual;
+    }
     assert_eq!(state.players[0].fame, 7);
 
     let mut undo = UndoStack::new();
@@ -670,11 +785,87 @@ fn other_player_keep_half_fame_does_not_over_subtract_when_clamped() {
     state.combat = Some(Box::new(make_keep_combat()));
     let actual_partial = award_fame(&mut state, 0, enemy_fame);
     assert_eq!(actual_partial, 4);
-    state.combat.as_mut().unwrap().fame_gained = actual_partial;
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.fame_gained = actual_partial;
+        combat.garrison_fame_gained = actual_partial;
+    }
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
         .expect("end combat phase");
     assert_eq!(state.players[0].fame, 6);
+
+    // Mixed garrison (Medusa, 5 Fame) + provoked rampaging enemy (Prowlers, 2 Fame)
+    // settled in the SAME attack under Row-3 cap 7 starting from Fame 3:
+    // non-garrison gets 2, garrison gets remaining 2 (clamped from 5), ceil(5/2) = 3,
+    // so reduction is 2.saturating_sub(3) = 0 -> stays at 7 (never drops to 6).
+    let rampaging_id = mk_data::enemies::ENEMY_PROWLERS;
+    assert_eq!(mk_data::enemies::get_enemy(rampaging_id).unwrap().fame, 2);
+    state.players[0].fame = 3;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 30;
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        combat_context: CombatContext::OtherPlayerFortifiedSite,
+        combat_hex_coord: Some(HexCoord::new(0, 0)),
+        enemies: vec![
+            make_keep_enemy("rampaging_0", rampaging_id, false, false),
+            make_keep_enemy("garrison_0", enemy_id, false, true),
+        ],
+        declared_attack_targets: Some(vec![
+            CombatInstanceId::from("rampaging_0"),
+            CombatInstanceId::from("garrison_0"),
+        ]),
+        declared_attack_type: Some(CombatType::Melee),
+        ..CombatState::default()
+    }));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+        .expect("resolve mixed attack");
+    assert_eq!(state.players[0].fame, 7);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 4);
+    assert_eq!(state.combat.as_ref().unwrap().garrison_fame_gained, 2);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .expect("end mixed combat");
+    assert_eq!(state.players[0].fame, 7);
+
+    // Mixed sequential: defeat rampaging (2 Fame: 3 -> 5) first, then garrison (5 Fame: 5 -> 7).
+    state.players[0].fame = 3;
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        combat_context: CombatContext::OtherPlayerFortifiedSite,
+        combat_hex_coord: Some(HexCoord::new(0, 0)),
+        enemies: vec![
+            make_keep_enemy("rampaging_0", rampaging_id, false, false),
+            make_keep_enemy("garrison_0", enemy_id, false, true),
+        ],
+        declared_attack_targets: Some(vec![CombatInstanceId::from("rampaging_0")]),
+        declared_attack_type: Some(CombatType::Melee),
+        ..CombatState::default()
+    }));
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+        .expect("defeat rampaging first");
+    assert_eq!(state.players[0].fame, 5);
+    assert_eq!(state.combat.as_ref().unwrap().garrison_fame_gained, 0);
+
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.declared_attack_targets = Some(vec![CombatInstanceId::from("garrison_0")]);
+        combat.declared_attack_type = Some(CombatType::Melee);
+    }
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+        .expect("defeat garrison second");
+    assert_eq!(state.players[0].fame, 7);
+    assert_eq!(state.combat.as_ref().unwrap().garrison_fame_gained, 2);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .expect("end sequential mixed combat");
+    assert_eq!(state.players[0].fame, 7);
 }
 
 #[test]
@@ -685,13 +876,22 @@ fn blitz_cascading_bonus_respects_sealed_row_cap() {
     place_initial_tiles(&mut state);
     enter_player_turns(&mut state);
 
-    // Blitz gives +fame_per_level_crossed bonus when crossing Row 2 (threshold 3).
-    // Row 3 is sealed (threshold 8, cap 7), so bonus must stop cleanly at 7.
-    assert!(state.scenario_config.fame_per_level_crossed > 0);
-    state.players[0].fame = 5;
+    // Blitz gives +1 Fame per level crossed when crossing Row 2 (threshold 3).
+    // Row 3 is sealed (threshold 8, cap 7).
+    assert_eq!(state.scenario_config.fame_per_level_crossed, 1);
+
+    // Case 1: fame = 6, level = 1 -> +1 bonus lands exactly on cap 7.
+    state.players[0].fame = 6;
     state.players[0].level = 1;
     process_level_ups_pub(&mut state, 0);
-    assert!(state.players[0].fame <= 7);
+    assert_eq!(state.players[0].fame, 7);
+    assert_eq!(state.players[0].level, 2);
+
+    // Case 2: fame = 7, level = 1 -> bonus is clamped to 0 and stops cleanly at 7.
+    state.players[0].fame = 7;
+    state.players[0].level = 1;
+    process_level_ups_pub(&mut state, 0);
+    assert_eq!(state.players[0].fame, 7);
     assert_eq!(state.players[0].level, 2);
 }
 

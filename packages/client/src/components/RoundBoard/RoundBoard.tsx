@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+  MANA_GOLD,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   formatDayNightSequenceSummary,
@@ -221,10 +222,11 @@ export function RoundBoard() {
             </ol>
           ) : null}
           {state.magicalSeals && state.magicalSeals.length > 0 && (() => {
-            const lowestSeal = state.magicalSeals[0]!;
+            const lowestSeal = state.magicalSeals[0];
+            if (!lowestSeal) return null;
             const cap = Math.max(0, lowestSeal.threshold - 1);
             const lowestSealCostLabel =
-              lowestSeal.color === "gold" ? "any legal mana color" : `${lowestSeal.color} mana`;
+              lowestSeal.color === MANA_GOLD ? "any legal mana color" : `${lowestSeal.color} mana`;
             return (
               <div
                 className="round-board__seals"

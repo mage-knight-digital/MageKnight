@@ -129,6 +129,110 @@ describe("Magical Seals setup & client helpers (#503)", () => {
       />
     );
     expect(hiddenHtml).not.toContain("Magical Seals");
+
+    const errorHtml = renderToStaticMarkup(
+      <AdventureStep
+        scenarios={[FULL_CONQUEST_SCENARIO]}
+        categoryLabels={SETUP_CATEGORY_LABELS}
+        selectedScenarioKey="full_conquest"
+        scenario={FULL_CONQUEST_SCENARIO}
+        playerCount={2}
+        isLaunchable={false}
+        magicalSeals={MAGICAL_SEALS_MILD}
+        supportsMagicalSeals
+        magicalSealsError="Magical Seals (Mild) caps starting Fame at 7, which is incompatible with starting level 3."
+        onMagicalSealsChange={() => {}}
+        onSelectScenario={() => {}}
+        onPlayerCountChange={() => {}}
+        onNext={() => {}}
+      />
+    );
+    expect(errorHtml).toContain('role="alert"');
+    expect(errorHtml).toContain("incompatible with starting level 3");
+
+    // Incompatible (startingLevel, magicalSeals) returns null; compatible returns config; Lost Relic omits seals.
+    const mpLaunch = getSetupScenarioLaunchConfig("full_conquest", 2)!;
+    expect(
+      createGameConfigForSetup(
+        2,
+        ["arythea", "tovak"],
+        mpLaunch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        { startingLevel: 3 },
+        MAGICAL_SEALS_MILD
+      )
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(
+        2,
+        ["arythea", "tovak"],
+        mpLaunch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        { startingLevel: 2 },
+        MAGICAL_SEALS_HEAVY
+      )
+    ).toBeNull();
+    const compatCfg = createGameConfigForSetup(
+      2,
+      ["arythea", "tovak"],
+      mpLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      { startingLevel: 2 },
+      MAGICAL_SEALS_MILD
+    );
+    expect(compatCfg?.magicalSeals).toBe(MAGICAL_SEALS_MILD);
+    expect(compatCfg?.higherLevelStart?.startingLevel).toBe(2);
+
+    const lostRelicLaunch = getSetupScenarioLaunchConfig("lost_relic_competitive", 2)!;
+    const lostRelicCfg = createGameConfigForSetup(
+      2,
+      ["arythea", "tovak"],
+      lostRelicLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      MAGICAL_SEALS_MILD
+    );
+    expect(lostRelicCfg?.magicalSeals).toBeUndefined();
   });
 
   it("displays active Magical Seals variant in MarchReview and LobbyScreen", () => {

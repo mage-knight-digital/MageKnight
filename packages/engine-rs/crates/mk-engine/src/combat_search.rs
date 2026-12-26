@@ -2707,6 +2707,7 @@ fn build_combat_transposition_key(
             wounds_this_combat,
             wounds_added_to_hand_this_combat,
             fame_gained,
+            garrison_fame_gained,
             is_at_fortified_site,
             is_wall_fortified,
             wall_fortified_enemy_ids,
@@ -2788,6 +2789,9 @@ fn build_combat_transposition_key(
             CombatContext::Incantation => 9,
             CombatContext::DestroyedCity => 10,
         });
+        if *combat_context == CombatContext::OtherPlayerFortifiedSite {
+            e.write_u32(*garrison_fame_gained);
+        }
         e.write_u32(*fame_multiplier);
 
         e.write_usize(per_enemy_attack.len());

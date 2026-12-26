@@ -762,6 +762,40 @@ pub(crate) fn is_mana_color_allowed(state: &GameState, player_idx: usize, color:
     )
 }
 
+/// Select a direct (non-Gold-wild) mana source matching `color` following the
+/// canonical [`PAYMENT_PRIORITY`] ordering: restricted matching token, unrestricted
+/// matching token, shared Source die, reserved Mana Steal die, then matching crystal.
+pub(crate) fn select_direct_mana_payment(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> Option<ManaPaymentSource> {
+    if !is_mana_color_allowed(state, player_idx, color) {
+        return None;
+    }
+    let player = &state.players[player_idx];
+    if let Some(index) = find_unused_token(&player.pure_mana, color, &[]) {
+        return Some(ManaPaymentSource::Token { index, color });
+    }
+    let shared_budget = source_dice_budget(state, player_idx);
+    for in_source_only in [true, false] {
+        if in_source_only && !shared_budget.can_spend(color) {
+            continue;
+        }
+        if let Some(die) =
+            find_unused_die(state, player_idx, color, shared_budget, in_source_only, &[])
+        {
+            return Some(ManaPaymentSource::Die {
+                die_id: die.id.clone(),
+                color: die.color,
+            });
+        }
+    }
+    to_basic_mana_color(color)
+        .filter(|&basic| crystal_count(&player.crystals, basic) > 0)
+        .map(ManaPaymentSource::Crystal)
+}
+
 /// Source dice the player may spend right now: within the shared Source budget
 /// (or a reserved Mana Steal die) and usable under depletion and night rules.
 pub(crate) fn usable_source_dice(

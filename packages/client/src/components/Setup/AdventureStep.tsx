@@ -117,6 +117,7 @@ interface AdventureStepProps {
   /** Competitive multiplayer-only Magical Seals selector (omitted for solo/coop). */
   readonly magicalSeals?: MagicalSealsVariant;
   readonly supportsMagicalSeals?: boolean;
+  readonly magicalSealsError?: string;
   readonly onMagicalSealsChange?: (variant: MagicalSealsVariant | undefined) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
@@ -169,6 +170,7 @@ export function AdventureStep({
   onHigherLevelInfluencePerLevelChange,
   magicalSeals,
   supportsMagicalSeals = false,
+  magicalSealsError,
   onMagicalSealsChange,
   cityLevelInfo,
   cityLevel,
@@ -577,6 +579,11 @@ export function AdventureStep({
                 </button>
               );
             })}
+            {magicalSealsError && (
+              <p className="setup-city-level__note" role="alert">
+                {magicalSealsError}
+              </p>
+            )}
           </div>
         )}
 

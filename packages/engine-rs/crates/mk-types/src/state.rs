@@ -774,6 +774,11 @@ pub struct CombatState {
     pub wounds_this_combat: u32,
     pub wounds_added_to_hand_this_combat: bool,
     pub fame_gained: u32,
+    /// Actual (post-seal-cap) Fame gained from defeating required garrison enemies,
+    /// used by `OtherPlayerFortifiedSite` so half-fame reduction never subtracts
+    /// non-garrison Fame when total Fame was clamped by a Magical Seal.
+    #[serde(default)]
+    pub garrison_fame_gained: u32,
     pub is_at_fortified_site: bool,
     #[serde(default)]
     pub is_wall_fortified: bool,
@@ -877,6 +882,7 @@ impl Default for CombatState {
             wounds_this_combat: 0,
             wounds_added_to_hand_this_combat: false,
             fame_gained: 0,
+            garrison_fame_gained: 0,
             is_at_fortified_site: false,
             is_wall_fortified: false,
             wall_fortified_enemy_ids: BTreeSet::new(),

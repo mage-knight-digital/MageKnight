@@ -91,9 +91,12 @@ import {
   isCooperativeScenario,
   isTeamScenario,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+  formatMagicalSealsVariant,
+  isStartingLevelCompatibleWithMagicalSeals,
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
+  magicalSealsInitialFameCap,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
 } from "@mage-knight/shared";
@@ -730,9 +733,21 @@ export function createGameConfigForSetup(
     justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
   const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
   const effectiveMagicalSeals =
-    playerCount >= 2 && !isCooperativeScenario(launchConfig.scenarioId)
+    playerCount >= 2 &&
+    !isCooperativeScenario(launchConfig.scenarioId) &&
+    !isLostRelicScenario(launchConfig.scenarioId)
       ? magicalSeals
       : undefined;
+  if (
+    effectiveMagicalSeals !== undefined &&
+    higherLevelStart &&
+    !isStartingLevelCompatibleWithMagicalSeals(
+      higherLevelStart.startingLevel,
+      effectiveMagicalSeals
+    )
+  ) {
+    return null;
+  }
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -890,7 +905,10 @@ export function SetupScreen({
   const supportsRandomCities = !isLostRelicScenario(selectedScenarioKey);
   const supportsHigherLevelStart = Boolean(launchConfig && !launchConfig.serverScenario);
   const supportsMagicalSeals = Boolean(
-    launchConfig && playerCount >= 2 && !isCooperativeScenario(launchConfig.scenarioId)
+    launchConfig &&
+      playerCount >= 2 &&
+      !isCooperativeScenario(launchConfig.scenarioId) &&
+      !isLostRelicScenario(launchConfig.scenarioId)
   );
   const effectiveMagicalSeals = supportsMagicalSeals ? magicalSeals : undefined;
   const effectiveHigherLevelStart = useMemo(
@@ -908,6 +926,15 @@ export function SetupScreen({
       higherLevelInfluencePerLevel,
     ]
   );
+  const magicalSealsError =
+    effectiveMagicalSeals !== undefined &&
+    effectiveHigherLevelStart !== undefined &&
+    !isStartingLevelCompatibleWithMagicalSeals(
+      effectiveHigherLevelStart.startingLevel,
+      effectiveMagicalSeals
+    )
+      ? `Magical Seals (${formatMagicalSealsVariant(effectiveMagicalSeals)}) caps starting Fame at ${magicalSealsInitialFameCap(effectiveMagicalSeals)}, which is incompatible with starting level ${effectiveHigherLevelStart.startingLevel}.`
+      : undefined;
   const randomCities = supportsRandomCities && randomCitiesRequested;
   const effectiveExpansions = getScenarioExpansions(scenarioId, isOnlineCreate ? [] : enabledExpansions);
   const availableHeroes = getAvailableHeroes(effectiveExpansions);
@@ -925,7 +952,7 @@ export function SetupScreen({
   /** A party that has since gained an empty seat or imbalanced teams cannot jump ahead to March. */
   const reachableStep =
     allSelected && (isOnlineCreate || teamsBalanced) ? maxStep : Math.min(maxStep, 1);
-  const isLaunchable = Boolean(launchConfig);
+  const isLaunchable = Boolean(launchConfig && !magicalSealsError);
   const allowsDayNightSequence = Boolean(launchConfig && supportsDayNightSequence(launchConfig));
   const effectiveDayNightSequence = allowsDayNightSequence
     ? getNonStandardDayNightSequence(dayNightSequence)
@@ -992,7 +1019,12 @@ export function SetupScreen({
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
       }
-      if (!nextLaunch || nextCount < 2 || isCooperativeScenario(nextLaunch.scenarioId)) {
+      if (
+        !nextLaunch ||
+        nextCount < 2 ||
+        isCooperativeScenario(nextLaunch.scenarioId) ||
+        isLostRelicScenario(nextLaunch.scenarioId)
+      ) {
         setMagicalSeals(undefined);
       }
       setCityLevelOverride(undefined);
@@ -1058,7 +1090,12 @@ export function SetupScreen({
         nextLaunch?.scenarioId,
         isOnlineCreate ? [] : enabledExpansions
       );
-      if (!nextLaunch || nextCount < 2 || isCooperativeScenario(nextLaunch.scenarioId)) {
+      if (
+        !nextLaunch ||
+        nextCount < 2 ||
+        isCooperativeScenario(nextLaunch.scenarioId) ||
+        isLostRelicScenario(nextLaunch.scenarioId)
+      ) {
         setMagicalSeals(undefined);
       }
       setPlayerCount(nextCount);
@@ -1336,6 +1373,7 @@ export function SetupScreen({
           }
           magicalSeals={effectiveMagicalSeals}
           supportsMagicalSeals={supportsMagicalSeals}
+          magicalSealsError={magicalSealsError}
           onMagicalSealsChange={supportsMagicalSeals ? setMagicalSeals : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}

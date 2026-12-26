@@ -1062,6 +1062,7 @@ fn assault_other_player_keep_half_fame_on_victory() {
             enemy.is_defeated = true;
         }
         combat.fame_gained = full_fame;
+        combat.garrison_fame_gained = full_fame;
     }
     state.players[0].fame += full_fame;
 

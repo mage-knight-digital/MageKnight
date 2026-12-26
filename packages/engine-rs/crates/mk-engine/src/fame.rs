@@ -10,7 +10,7 @@ use mk_types::rng::RngState;
 use mk_types::state::{GameState, MagicalSeal, PlayerFlags};
 
 use crate::action_result::{ApplyError, ApplyResult};
-use crate::mana::{self, ManaPaymentSource};
+use crate::mana;
 
 /// 1-indexed Fame track rows sealed in Mild mode (4 basic tokens).
 const MILD_SEAL_ROWS: [u32; 4] = [3, 5, 7, 9];
@@ -126,38 +126,13 @@ pub fn award_fame(state: &mut GameState, player_idx: usize, amount: u32) -> u32 
     new_fame - old_fame
 }
 
-/// Select a direct (non-Gold-wild) mana source matching `color`: token, usable die, or crystal.
-fn select_direct_mana_payment(
-    state: &GameState,
-    player_idx: usize,
-    color: ManaColor,
-) -> Option<ManaPaymentSource> {
-    if !mana::is_mana_color_allowed(state, player_idx, color) {
-        return None;
-    }
-    let player = &state.players[player_idx];
-    if let Some(index) = player.pure_mana.iter().position(|t| t.color == color) {
-        return Some(ManaPaymentSource::Token { index, color });
-    }
-    if let Some(die) = mana::usable_source_dice(state, player_idx).find(|die| die.color == color) {
-        return Some(ManaPaymentSource::Die {
-            die_id: die.id.clone(),
-            color,
-        });
-    }
-    color
-        .to_basic()
-        .filter(|&basic| mana::crystal_count(&player.crystals, basic) > 0)
-        .map(ManaPaymentSource::Crystal)
-}
-
 /// Whether `player_idx` has a direct legal source (token, usable die, or crystal) of `color`.
 pub(crate) fn has_direct_mana_source(
     state: &GameState,
     player_idx: usize,
     color: ManaColor,
 ) -> bool {
-    select_direct_mana_payment(state, player_idx, color).is_some()
+    mana::select_direct_mana_payment(state, player_idx, color).is_some()
 }
 
 /// Whether `player_idx` is in an eligible window to remove the lowest Magical Seal.
@@ -204,9 +179,7 @@ pub(crate) fn enumerate_magical_seal_actions(
 
     if seal.color == ManaColor::Gold {
         for color in ALL_MANA_COLORS {
-            if mana::is_mana_color_allowed(state, player_idx, color)
-                && has_direct_mana_source(state, player_idx, color)
-            {
+            if has_direct_mana_source(state, player_idx, color) {
                 actions.push(LegalAction::RemoveMagicalSeal {
                     row: seal.row,
                     mana_color: color,
@@ -256,7 +229,7 @@ pub(crate) fn apply_remove_magical_seal(
     }
 
     let payment = if seal.color == ManaColor::Gold {
-        select_direct_mana_payment(state, player_idx, mana_color)
+        mana::select_direct_mana_payment(state, player_idx, mana_color)
     } else {
         mana::select_mana_payment(state, player_idx, seal.color)
     }

@@ -182,6 +182,21 @@ pub fn apply_magical_seals_variant_option(
                 .to_string(),
         ));
     }
+    if config.starting_level > 1 {
+        let level = config.starting_level.clamp(1, mk_data::levels::MAX_LEVEL);
+        let threshold = mk_data::levels::LEVEL_THRESHOLDS[(level - 1) as usize];
+        if let Some(cap) = mk_engine::fame::initial_fame_cap(Some(variant)) {
+            if threshold > cap {
+                let variant_label = match variant {
+                    MagicalSealsVariant::Mild => "Mild",
+                    MagicalSealsVariant::Heavy => "Heavy",
+                };
+                return Err(LobbyError::InvalidScenario(format!(
+                    "Magical Seals ({variant_label}) caps starting Fame at {cap}, which is incompatible with starting level {level} (requires {threshold} Fame)."
+                )));
+            }
+        }
+    }
     config.magical_seals = Some(variant);
     Ok(())
 }

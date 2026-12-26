@@ -747,7 +747,8 @@ pub(crate) fn settle_defeated_enemies(
         )));
     }
 
-    let mut base_fame = 0u32;
+    let mut garrison_base_fame = 0u32;
+    let mut non_garrison_base_fame = 0u32;
     let mut rep_delta = 0i32;
     let mut non_summoned_count = 0u32;
     let mut defeated_summoned_flags = Vec::with_capacity(enemy_indices.len());
@@ -769,12 +770,17 @@ pub(crate) fn settle_defeated_enemies(
                 defeated_token_ids.push(token_id.clone());
             }
             if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
-                base_fame += combat_enemy_defeat_fame(
+                let enemy_fame = combat_enemy_defeat_fame(
                     enemy,
                     def,
                     scenario_config,
                     combat.fame_multiplier,
                 );
+                if enemy.is_required_for_conquest {
+                    garrison_base_fame += enemy_fame;
+                } else {
+                    non_garrison_base_fame += enemy_fame;
+                }
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
                 if let Some(faction) = def.faction.filter(|_| !enemy.is_faction_leader()) {
@@ -813,7 +819,7 @@ pub(crate) fn settle_defeated_enemies(
         return Ok(DefeatSettlement::default());
     }
 
-    let total_fame_gained = {
+    let (non_garrison_fame, total_fame_gained) = {
         let player = &state.players[player_idx];
         let bonus_fame = count_fame_per_enemy_bonus(
             &state.active_modifiers,
@@ -825,12 +831,19 @@ pub(crate) fn settle_defeated_enemies(
             &player.id,
             &defeated_token_ids,
         );
-        base_fame + bonus_fame + scout_bonus
+        let non_garrison_fame = non_garrison_base_fame + bonus_fame + scout_bonus;
+        (non_garrison_fame, non_garrison_fame + garrison_base_fame)
     };
     let actual_fame_gained = crate::fame::award_fame(state, player_idx, total_fame_gained);
+    // When capped during a mixed attack, attribute Fame to non-garrison enemies first
+    // so OtherPlayerFortifiedSite half-fame reduction never subtracts non-garrison Fame.
+    let actual_garrison_fame = actual_fame_gained
+        .saturating_sub(non_garrison_fame)
+        .min(garrison_base_fame);
     if actual_fame_gained > 0 {
         if let Some(combat) = state.combat.as_deref_mut() {
             combat.fame_gained += actual_fame_gained;
+            combat.garrison_fame_gained += actual_garrison_fame;
         }
     }
 

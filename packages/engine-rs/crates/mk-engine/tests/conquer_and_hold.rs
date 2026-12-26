@@ -607,6 +607,7 @@ fn conquer_and_hold_no_rep_loss_no_spell_cross_recruit_and_scaled_assault_fame()
             let full_fame = get_enemy(eid.as_str()).unwrap().fame;
             s.combat.as_mut().unwrap().enemies[0].is_defeated = true;
             s.combat.as_mut().unwrap().fame_gained = full_fame;
+            s.combat.as_mut().unwrap().garrison_fame_gained = full_fame;
             s.combat.as_mut().unwrap().phase = CombatPhase::Attack;
             s.players[0].fame = full_fame;
             let mut u = UndoStack::new();
@@ -623,6 +624,7 @@ fn conquer_and_hold_no_rep_loss_no_spell_cross_recruit_and_scaled_assault_fame()
             let defeated_fame = get_enemy(defeated_eid.as_str()).unwrap().fame;
             s.combat.as_mut().unwrap().enemies[0].is_defeated = true;
             s.combat.as_mut().unwrap().fame_gained = defeated_fame;
+            s.combat.as_mut().unwrap().garrison_fame_gained = defeated_fame;
             s.combat.as_mut().unwrap().phase = CombatPhase::Attack;
             s.players[0].fame = defeated_fame;
             let mut u = UndoStack::new();

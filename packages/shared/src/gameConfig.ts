@@ -7,6 +7,7 @@
 
 import { formatTimeOfDay } from "./events/narrateRustEvent.js";
 import type { HeroId } from "./hero.js";
+import { LEVEL_THRESHOLDS } from "./levels.js";
 import type { ExpansionId, ScenarioId, TeamId } from "./scenarios.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "./stateConstants.js";
 
@@ -41,6 +42,22 @@ export function isMagicalSealsVariant(value: unknown): value is MagicalSealsVari
 
 export function formatMagicalSealsVariant(variant: MagicalSealsVariant): string {
   return variant === MAGICAL_SEALS_MILD ? "Mild" : "Heavy";
+}
+
+/** Initial Fame cap implied by a Magical Seals variant (Row 3 for Mild, Row 2 for Heavy). */
+export function magicalSealsInitialFameCap(variant: MagicalSealsVariant): number {
+  return variant === MAGICAL_SEALS_MILD ? LEVEL_THRESHOLDS[2] - 1 : LEVEL_THRESHOLDS[1] - 1;
+}
+
+/** Whether `startingLevel` is compatible with the initial Fame cap of `variant`. */
+export function isStartingLevelCompatibleWithMagicalSeals(
+  startingLevel: number,
+  variant: MagicalSealsVariant
+): boolean {
+  if (startingLevel <= 1) return true;
+  const clamped = Math.min(startingLevel, LEVEL_THRESHOLDS.length);
+  const threshold = LEVEL_THRESHOLDS[clamped - 1] ?? 0;
+  return threshold <= magicalSealsInitialFameCap(variant);
 }
 /** Minimum valid starting level for the Higher-Level Start variant. */
 export const MIN_HIGHER_LEVEL = 2 as const;

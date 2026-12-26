@@ -418,7 +418,7 @@ fn finish_level_up(
                 events,
             });
         }
-        if state.scenario_config.higher_level_draft {
+        if state.scenario_config.higher_level_draft && state.players[player_idx].level > 1 {
             crate::higher_level_draft::begin_higher_level_draft(state, player_idx);
             return Ok(ApplyResult {
                 needs_reenumeration: true,
