@@ -424,7 +424,6 @@ export function getScenarioExpansions(
       ? [...selected, EXPANSION_SHADES_OF_TEZLA]
       : selected;
   const needsLostLegion =
-  const needsLostLegion =
     scenarioId === SCENARIO_FIRST_RECONNAISSANCE_5P ||
     scenarioId === SCENARIO_FULL_CONQUEST_5P ||
     scenarioId === SCENARIO_BLITZ_CONQUEST_5P ||
