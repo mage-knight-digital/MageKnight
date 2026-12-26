@@ -546,27 +546,6 @@ pub(crate) fn check_druid_nights_scenario_end(state: &mut GameState) {
     }
 }
 
-/// Volkare's Return (#506) / Blitz (#507): trigger final turns when Volkare's army is destroyed.
-pub(crate) fn check_volkare_defeated_scenario_end(
-    state: &mut GameState,
-    from_limited_or_defense: bool,
-) {
-    if state.scenario_end_triggered
-        || state.scenario_config.end_trigger != ScenarioEndTrigger::VolkareDefeated
-    {
-        return;
-    }
-    if state.volkare.as_ref().is_some_and(|v| v.is_defeated) {
-        state.scenario_end_triggered = true;
-        let turns = if from_limited_or_defense {
-            state.players.len() as u32
-        } else {
-            final_turns_after_scenario_objective(state)
-        };
-        state.final_turns_remaining = Some(turns);
-    }
-}
-
 /// Camp shield formula (#499): 1 Shield per Red or White troop defeated,
 /// plus 1 Shield per 2 Gray or Green troops defeated (rounded down).
 pub(crate) fn compute_camp_shields(troops_defeated: &[(EnemyTokenId, EnemyColor)]) -> usize {
@@ -1165,6 +1144,11 @@ pub(super) fn end_combat(
                 .and_then(|cc| cc.volkare_outcome.clone());
             return crate::volkare_coop::on_leg_combat_ended(state, player_idx, volkare_outcome);
         }
+        let (troops_defeated_count, army_defeated) = state
+            .completed_combat
+            .as_ref()
+            .and_then(|cc| cc.volkare_outcome.as_ref())
+            .map_or((0, false), |o| (o.troops_defeated.len(), o.volkare_army_defeated));
         if let Some(attack) = state.pending_volkare_attack.as_mut() {
             let phase = attack.phase;
             let is_defense = matches!(
@@ -1172,14 +1156,31 @@ pub(super) fn end_combat(
                 VolkareAttackPhase::InLimitedCombat | VolkareAttackPhase::InFullTurn
             );
             attack.combat_outcome = state.completed_combat.as_ref()?.volkare_outcome.clone();
-            check_volkare_defeated_scenario_end(state, is_defense);
+            let full_turn_idxs: &[usize] = if phase == VolkareAttackPhase::InFullTurn {
+                &[player_idx]
+            } else {
+                &[]
+            };
+            crate::volkare::record_volkare_combat_result(
+                state,
+                troops_defeated_count,
+                army_defeated,
+                is_defense,
+                full_turn_idxs,
+            );
             if phase == VolkareAttackPhase::InLimitedCombat {
                 crate::end_turn::cleanup_limited_combat_turn(state, player_idx);
                 return Some(crate::end_turn::finish_volkare_turn_and_advance(state));
             }
             return None;
         }
-        check_volkare_defeated_scenario_end(state, false);
+        crate::volkare::record_volkare_combat_result(
+            state,
+            troops_defeated_count,
+            army_defeated,
+            false,
+            &[],
+        );
     }
     None
 }

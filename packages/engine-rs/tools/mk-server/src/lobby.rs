@@ -199,7 +199,7 @@ pub fn apply_higher_level_variant_option(
     }
 }
 
-/// Validates and applies optional Volkare's Return / Blitz difficulty selectors.
+/// Validates and applies optional Volkare's Return / Blitz / Quest difficulty selectors.
 pub fn apply_volkare_difficulty_option(
     config: &mut ScenarioConfig,
     player_count: usize,
@@ -207,6 +207,14 @@ pub fn apply_volkare_difficulty_option(
     race_level: Option<mk_types::enums::VolkareRaceLevel>,
 ) -> Result<(), LobbyError> {
     if combat_level.is_none() && race_level.is_none() {
+        return Ok(());
+    }
+    if config.volkare_quest.is_some() {
+        let difficulty = mk_types::state::VolkareDifficultyConfig {
+            combat_level: combat_level.unwrap_or(mk_types::enums::VolkareCombatLevel::Heroic),
+            race_level: race_level.unwrap_or(mk_types::enums::VolkareRaceLevel::Tight),
+        };
+        mk_data::scenarios::apply_volkare_quest_difficulty(config, player_count, difficulty);
         return Ok(());
     }
     if config.volkare_return.is_none() {

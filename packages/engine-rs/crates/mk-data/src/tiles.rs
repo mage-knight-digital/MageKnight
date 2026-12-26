@@ -547,10 +547,13 @@ pub fn create_tile_deck(
         rng.shuffle(&mut preserved);
         preserved
     } else if has_lost_legion {
-        // Lost Legion shuffles all 14, takes N, then sorts the selected tiles by number.
+        // Lost Legion shuffles all 14 and takes N; Quest keeps them shuffled for face-down dealing,
+        // while standard/open scenarios sort selected tiles by number.
         rng.shuffle(&mut countryside_pool);
         let mut selected = countryside_pool[..config.countryside_tile_count as usize].to_vec();
-        selected.sort_by_key(|&tile_id| countryside_tile_number(tile_id));
+        if config.volkare_quest.is_none() {
+            selected.sort_by_key(|&tile_id| countryside_tile_number(tile_id));
+        }
         selected
     } else {
         // Base game takes 1..=N deterministically.
@@ -624,9 +627,13 @@ pub fn create_tile_deck(
         }
     }
 
-    // Core deck: non-city tiles on top, city tiles at bottom (drawn last)
+    // Core deck: non-city tiles on top, city tiles at bottom (drawn last),
+    // except Volkare's Quest where all brown-backed Core/City tiles are shuffled together.
     let mut core = non_city;
     core.extend(cities);
+    if config.volkare_quest.is_some() {
+        rng.shuffle(&mut core);
+    }
     let city_colors = build_city_colors_pool(config, rng);
 
     mk_types::state::TileDeck {

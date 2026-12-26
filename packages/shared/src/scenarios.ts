@@ -73,6 +73,11 @@ export const SCENARIO_VOLKARES_RETURN_BLITZ_1P = "volkares_return_blitz_1p" as c
 export const SCENARIO_VOLKARES_RETURN_BLITZ_2P = "volkares_return_blitz_2p" as const;
 export const SCENARIO_VOLKARES_RETURN_BLITZ_3P = "volkares_return_blitz_3p" as const;
 export const SCENARIO_VOLKARES_RETURN_BLITZ_4P = "volkares_return_blitz_4p" as const;
+export const SCENARIO_VOLKARES_QUEST = "volkares_quest" as const;
+export const SCENARIO_VOLKARES_QUEST_1P = "volkares_quest_1p" as const;
+export const SCENARIO_VOLKARES_QUEST_2P = "volkares_quest_2p" as const;
+export const SCENARIO_VOLKARES_QUEST_3P = "volkares_quest_3p" as const;
+export const SCENARIO_VOLKARES_QUEST_4P = "volkares_quest_4p" as const;
 
 export const VOLKARE_COMBAT_LEVELS = ["daring", "heroic", "legendary"] as const;
 export type VolkareCombatLevel = (typeof VOLKARE_COMBAT_LEVELS)[number];
@@ -205,7 +210,12 @@ export type ScenarioId =
   | typeof SCENARIO_VOLKARES_RETURN_BLITZ_1P
   | typeof SCENARIO_VOLKARES_RETURN_BLITZ_2P
   | typeof SCENARIO_VOLKARES_RETURN_BLITZ_3P
-  | typeof SCENARIO_VOLKARES_RETURN_BLITZ_4P;
+  | typeof SCENARIO_VOLKARES_RETURN_BLITZ_4P
+  | typeof SCENARIO_VOLKARES_QUEST
+  | typeof SCENARIO_VOLKARES_QUEST_1P
+  | typeof SCENARIO_VOLKARES_QUEST_2P
+  | typeof SCENARIO_VOLKARES_QUEST_3P
+  | typeof SCENARIO_VOLKARES_QUEST_4P;
 
 /** Human-readable scenario titles for UI copy */
 export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
@@ -277,6 +287,11 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_VOLKARES_RETURN_BLITZ_2P]: "Volkare's Return (Blitz)",
   [SCENARIO_VOLKARES_RETURN_BLITZ_3P]: "Volkare's Return (Blitz)",
   [SCENARIO_VOLKARES_RETURN_BLITZ_4P]: "Volkare's Return (Blitz)",
+  [SCENARIO_VOLKARES_QUEST]: "Volkare's Quest",
+  [SCENARIO_VOLKARES_QUEST_1P]: "Volkare's Quest",
+  [SCENARIO_VOLKARES_QUEST_2P]: "Volkare's Quest",
+  [SCENARIO_VOLKARES_QUEST_3P]: "Volkare's Quest",
+  [SCENARIO_VOLKARES_QUEST_4P]: "Volkare's Quest",
 };
 
 /** Returns `true` for Volkare's Return scenario IDs (Epic and Blitz, 1p-4p). */
@@ -293,6 +308,22 @@ export function isVolkareReturnScenario(scenarioId: string | undefined): boolean
     scenarioId === SCENARIO_VOLKARES_RETURN_BLITZ_3P ||
     scenarioId === SCENARIO_VOLKARES_RETURN_BLITZ_4P
   );
+}
+
+/** Returns `true` for Volkare's Quest scenario IDs (1p-4p). */
+export function isVolkareQuestScenario(scenarioId: string | undefined): boolean {
+  return (
+    scenarioId === SCENARIO_VOLKARES_QUEST ||
+    scenarioId === SCENARIO_VOLKARES_QUEST_1P ||
+    scenarioId === SCENARIO_VOLKARES_QUEST_2P ||
+    scenarioId === SCENARIO_VOLKARES_QUEST_3P ||
+    scenarioId === SCENARIO_VOLKARES_QUEST_4P
+  );
+}
+
+/** Returns `true` for any Volkare scenario supporting Combat/Race difficulty selectors. */
+export function isVolkareScenario(scenarioId: string | undefined): boolean {
+  return isVolkareReturnScenario(scenarioId) || isVolkareQuestScenario(scenarioId);
 }
 
 /** Returns `true` for One to Return scenario IDs (Standard and Epic). */
@@ -380,7 +411,7 @@ export function getScenarioExpansions(
       ? [...selected, EXPANSION_SHADES_OF_TEZLA]
       : selected;
   const needsLostLegion =
-    scenarioId === SCENARIO_LOST_RELIC_COOP_4P || isVolkareReturnScenario(scenarioId);
+    scenarioId === SCENARIO_LOST_RELIC_COOP_4P || isVolkareScenario(scenarioId);
   return needsLostLegion && !withTezla.includes(EXPANSION_LOST_LEGION)
     ? [...withTezla, EXPANSION_LOST_LEGION]
     : withTezla;

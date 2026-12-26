@@ -899,6 +899,7 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
         deed_discard: Vec::new(),
         indecisive_unit_marks: Vec::new(),
         extra_hero_skills: Vec::new(),
+        slowdown_kills: 0,
         pending_turn: None,
     });
     assert_eq!(validate_retreat_destination(&state, 1, combat_hex, origin), None);

@@ -344,7 +344,8 @@ pub fn initiate_volkare_cooperative_defense(
         }
     }
 
-    let start_turn_idx = (state.current_player_index as usize + 1) % state.turn_order.len().max(1);
+    let start_turn_idx =
+        (crate::volkare::volkare_turn_order_idx(state) + 1) % state.turn_order.len().max(1);
     let defender_ids: BTreeSet<PlayerId> = options
         .defender_player_idxs
         .iter()
@@ -752,19 +753,28 @@ pub fn apply_decline_volkare_coop_defense(
             "VolkareCoop: only Defense coordinator can decline".into(),
         ));
     }
+    let eligible_defender_idxs = coop.eligible_defender_idxs.clone();
     state.pending_volkare_coop = None;
     let volkare_army_defeated = state
         .volkare
         .as_ref()
         .and_then(|v| v.army.as_ref())
         .is_some_and(VolkareArmyState::is_defeated);
+    let participants = eligible_defender_idxs
+        .into_iter()
+        .map(|player_idx| VolkareCoopParticipantOutcome {
+            player_idx,
+            took_full_turn: false,
+            combat_outcome: None,
+        })
+        .collect();
     let outcome = VolkareCoopOutcome {
         mode: VolkareCoopMode::Defense,
         agreement_reached: false,
         all_succeeded: false,
         volkare_army_defeated,
         troops_defeated: Vec::new(),
-        participants: Vec::new(),
+        participants,
     };
     Ok(crate::end_turn::finish_volkare_coop_turn_and_advance(
         state, outcome,
@@ -1239,12 +1249,25 @@ fn finalize_volkare_coop(
     let all_succeeded =
         volkare_army_defeated && coop.participants.iter().all(|p| p.succeeded);
 
+    let mut troops_defeated = Vec::new();
+    let mut full_turn_defender_idxs = Vec::new();
+    let mut participant_outcomes = Vec::with_capacity(coop.participants.len());
+    for participant in &coop.participants {
+        if let Some(ref co) = participant.combat_outcome {
+            troops_defeated.extend(co.troops_defeated.iter().cloned());
+        }
+        if participant.took_full_turn == Some(true) {
+            full_turn_defender_idxs.push(participant.player_idx);
+        }
+        participant_outcomes.push(VolkareCoopParticipantOutcome {
+            player_idx: participant.player_idx,
+            took_full_turn: participant.took_full_turn.unwrap_or(false),
+            combat_outcome: participant.combat_outcome.clone(),
+        });
+    }
+
     if volkare_army_defeated {
         crate::volkare::remove_volkare_from_map(state);
-        crate::action_pipeline::check_volkare_defeated_scenario_end(
-            state,
-            coop.mode == VolkareCoopMode::Defense,
-        );
         if state
             .volkare_camp
             .as_ref()
@@ -1256,19 +1279,13 @@ fn finalize_volkare_coop(
             );
         }
     }
-
-    let mut troops_defeated = Vec::new();
-    let mut participant_outcomes = Vec::with_capacity(coop.participants.len());
-    for participant in &coop.participants {
-        if let Some(ref co) = participant.combat_outcome {
-            troops_defeated.extend(co.troops_defeated.iter().cloned());
-        }
-        participant_outcomes.push(VolkareCoopParticipantOutcome {
-            player_idx: participant.player_idx,
-            took_full_turn: participant.took_full_turn.unwrap_or(false),
-            combat_outcome: participant.combat_outcome.clone(),
-        });
-    }
+    crate::volkare::record_volkare_combat_result(
+        state,
+        troops_defeated.len(),
+        volkare_army_defeated,
+        coop.mode == VolkareCoopMode::Defense,
+        &full_turn_defender_idxs,
+    );
 
     let outcome = VolkareCoopOutcome {
         mode: coop.mode,

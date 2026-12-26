@@ -2240,6 +2240,7 @@ fn build_combat_transposition_key(
         night_incantation_players: _,
         magical_seals,
         combat_garrison_fame_gained,
+        volkare_quest: _,
     } = state;
 
     let player = &players[0];

@@ -85,7 +85,13 @@ import {
   SCENARIO_VOLKARES_RETURN_BLITZ_2P,
   SCENARIO_VOLKARES_RETURN_BLITZ_3P,
   SCENARIO_VOLKARES_RETURN_BLITZ_4P,
-  isVolkareReturnScenario,
+  SCENARIO_VOLKARES_QUEST,
+  SCENARIO_VOLKARES_QUEST_1P,
+  SCENARIO_VOLKARES_QUEST_2P,
+  SCENARIO_VOLKARES_QUEST_3P,
+  SCENARIO_VOLKARES_QUEST_4P,
+  isVolkareQuestScenario,
+  isVolkareScenario,
   type VolkareCombatLevel,
   type VolkareRaceLevel,
   SCENARIO_MINE_LIBERATION_2P,
@@ -140,6 +146,7 @@ const SETUP_SCENARIO_LOST_RELIC_COOP = SCENARIO_LOST_RELIC_COOP;
 const SETUP_SCENARIO_LOST_RELIC_SOLO = SCENARIO_LOST_RELIC_SOLO;
 const SETUP_SCENARIO_VOLKARES_RETURN = SCENARIO_VOLKARES_RETURN;
 const SETUP_SCENARIO_VOLKARES_RETURN_BLITZ = SCENARIO_VOLKARES_RETURN_BLITZ;
+const SETUP_SCENARIO_VOLKARES_QUEST = SCENARIO_VOLKARES_QUEST;
 const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 const SETUP_SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
 const SETUP_SCENARIO_DRUID_NIGHTS = "druid_nights" as const;
@@ -178,6 +185,7 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_LOST_RELIC_SOLO
   | typeof SETUP_SCENARIO_VOLKARES_RETURN
   | typeof SETUP_SCENARIO_VOLKARES_RETURN_BLITZ
+  | typeof SETUP_SCENARIO_VOLKARES_QUEST
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -436,6 +444,25 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     maxPlayers: 4,
     rounds: 4,
     tableLength: "Blitz game",
+    objective: "Defeat General Volkare's army",
+  },
+  {
+    key: SETUP_SCENARIO_VOLKARES_QUEST,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_VOLKARES_QUEST],
+    tagline: "Intercept Volkare before he reaches the Portal",
+    premise:
+      "General Volkare marches from his Camp across a predefined face-down realm toward the Portal. Slow him down, survive the Council closing the Portal, and destroy his army before he steps through.",
+    launchVariants: {
+      1: { scenarioId: SCENARIO_VOLKARES_QUEST_1P },
+      2: { scenarioId: SCENARIO_VOLKARES_QUEST_2P },
+      3: { scenarioId: SCENARIO_VOLKARES_QUEST_3P },
+      4: { scenarioId: SCENARIO_VOLKARES_QUEST_4P },
+    },
+    minPlayers: 1,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "Epic game",
     objective: "Defeat General Volkare's army",
   },
   {
@@ -827,10 +854,10 @@ export function createGameConfigForSetup(
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
-    ...(isVolkareReturnScenario(launchConfig.scenarioId) && volkareCombatLevel
+    ...(isVolkareScenario(launchConfig.scenarioId) && volkareCombatLevel
       ? { volkareCombatLevel }
       : {}),
-    ...(isVolkareReturnScenario(launchConfig.scenarioId) && volkareRaceLevel
+    ...(isVolkareScenario(launchConfig.scenarioId) && volkareRaceLevel
       ? { volkareRaceLevel }
       : {}),
     ...(effectiveMagicalSeals ? { variants: { magicalSeals: effectiveMagicalSeals } } : {}),
@@ -1074,6 +1101,10 @@ export function SetupScreen({
       if (!next.launchVariantsRevealed) {
         setRevealedMap(false);
       }
+      if (isVolkareScenario(key)) {
+        setVolkareCombatLevel("heroic");
+        setVolkareRaceLevel(isVolkareQuestScenario(key) ? "tight" : "fair");
+      }
       if (!next.launchVariantsCompetitive) {
         setCompetitiveGlades(false);
       }
@@ -1261,7 +1292,7 @@ export function SetupScreen({
               higherLevelInfluencePerLevel: effectiveHigherLevelStart.influencePerLevel,
             }
           : {}),
-        ...(isVolkareReturnScenario(launchConfig.scenarioId)
+        ...(isVolkareScenario(launchConfig.scenarioId)
           ? { volkareCombatLevel, volkareRaceLevel }
           : {}),
         ...(effectiveMagicalSeals ? { variants: { magicalSeals: effectiveMagicalSeals } } : {}),
@@ -1456,16 +1487,16 @@ export function SetupScreen({
             supportsHigherLevelStart ? setHigherLevelInfluencePerLevel : undefined
           }
           volkareCombatLevel={
-            isVolkareReturnScenario(selectedScenarioKey) ? volkareCombatLevel : undefined
+            isVolkareScenario(selectedScenarioKey) ? volkareCombatLevel : undefined
           }
           volkareRaceLevel={
-            isVolkareReturnScenario(selectedScenarioKey) ? volkareRaceLevel : undefined
+            isVolkareScenario(selectedScenarioKey) ? volkareRaceLevel : undefined
           }
           onVolkareCombatLevelChange={
-            isVolkareReturnScenario(selectedScenarioKey) ? setVolkareCombatLevel : undefined
+            isVolkareScenario(selectedScenarioKey) ? setVolkareCombatLevel : undefined
           }
           onVolkareRaceLevelChange={
-            isVolkareReturnScenario(selectedScenarioKey) ? setVolkareRaceLevel : undefined
+            isVolkareScenario(selectedScenarioKey) ? setVolkareRaceLevel : undefined
           }
           magicalSeals={effectiveMagicalSeals}
           onMagicalSealsChange={supportsMagicalSeals ? handleMagicalSealsChange : undefined}

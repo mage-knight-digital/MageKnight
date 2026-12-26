@@ -210,3 +210,4 @@ mod test_pursuit;
 mod test_control_over_offers;
 mod test_druid_nights;
 mod test_volkares_return;
+mod test_volkares_quest;

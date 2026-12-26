@@ -289,8 +289,8 @@ function OfferTable({
               caption={
                 card.indecisiveColor
                   ? card.acquireLabel
-                    ? `${card.acquireLabel} · Indecisive (${formatEntityName(card.indecisiveColor)})`
-                    : `Indecisive (${formatEntityName(card.indecisiveColor)})`
+                    ? `${card.acquireLabel} · ${state?.volkareQuest ? "Fearful" : "Indecisive"} (${formatEntityName(card.indecisiveColor)})`
+                    : `${state?.volkareQuest ? "Fearful" : "Indecisive"} (${formatEntityName(card.indecisiveColor)})`
                   : card.acquireLabel || undefined
               }
               hasGoldCaption={card.canAcquire}

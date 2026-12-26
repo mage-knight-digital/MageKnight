@@ -665,12 +665,12 @@ fn volkare_frenzy_and_scoring_full_simulation() {
         CardId::from(CARD_RAGE),
     ];
     remove_volkare_from_map(&mut state);
-    check_volkare_defeated_scenario_end(&mut state, false);
+    crate::volkare::record_volkare_combat_result(&mut state, 0, true, false, &[]);
     assert_eq!(state.final_turns_remaining, Some(3));
 
     state.scenario_end_triggered = false;
     state.final_turns_remaining = None;
-    check_volkare_defeated_scenario_end(&mut state, true);
+    crate::volkare::record_volkare_combat_result(&mut state, 0, true, true, &[]);
     assert_eq!(state.final_turns_remaining, Some(2));
 
     let result = calculate_final_scores(&state);
@@ -1089,7 +1089,7 @@ fn volkares_return_blitz_4round_completion_victory_and_timeout() {
         CardId::from(CARD_FIREBALL),
     ];
     remove_volkare_from_map(&mut win_state);
-    check_volkare_defeated_scenario_end(&mut win_state, false);
+    crate::volkare::record_volkare_combat_result(&mut win_state, 0, true, false, &[]);
     assert_eq!(win_state.final_turns_remaining, Some(3));
     let result = calculate_final_scores(&win_state);
     assert_eq!(result.objective_completed, Some(true));

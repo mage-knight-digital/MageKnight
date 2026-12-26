@@ -144,3 +144,31 @@ Registered as `SCENARIO_VOLKARES_RETURN_BLITZ_1P..4P` (`"volkares_return_blitz_1
   - **Recruiting & Influence**: `BeginInteraction` works on the Camp, the `SE` Village (preserving Village healing), and empty adjacent hexes; each Camp shield adds `+1` Influence (blocked at X-space rep `-7`). Units recruitable at `Keep` or `Village` are recruitable (not `City`-only / `Monastery`-only). `AddRegularUnitToOffer` (`UndoPolicy::Checkpoint`) spends `VOLKARE_CAMP_REGULAR_UNIT_COST = 1` Influence during interaction to append the top unit from `unit_deck` without consuming the turn action.
   - **Hunting Stragglers (`PursueStragglers`)**: Turn action (unblocked at rep `-7`) entering unfortified `CombatContext::VolkarePursuit` against `Green`, `Red`, or `Both` freshly drawn tokens (0 Reputation gain, `Heroes` free). All pursuit tokens are discarded at combat end (respecting kept tokens). Defeating `>= 1` token records `VolkareCampState::pursued_hexes[coord.key()] = player_id` — separate from `camp_hex.shield_tokens` so pursuing on `camp_coord` never grants Camp Leadership, Influence, Hand Limit, or `CityConquest` points.
 - **Scoring**: Conquered Camp counts toward `conquered_city_count`, `score_city_conquest` (`+7` leader / `+4` participant), and `objective_progress` (`OBJECTIVE_CITIES_CONQUERED`). Each entry in `pursued_hexes` adds `+1` (not `+2`) to `GreatestConqueror`.
+## Volkare's Quest Scenario (`#508`)
+
+Registered as `SCENARIO_VOLKARES_QUEST_1P..4P` (`"volkares_quest_1p"..="volkares_quest_4p"`). Runs 6 rounds (3 Day + 3 Night) on `MapShape::Predefined` (Chiral-A lattice) with `StartingB` at `(0, 0)`, 3 revealed Countryside tiles at `(1, -3)`, `(3, -2)`, `(2, 1)`, `CoreVolkare` at `VOLKARE_QUEST_CAMP_COORD` `(15, -10)` (excluded from `has_core_tile_revealed`), and remaining Countryside / shuffled Core+City slots starting face down. Uses `extra_source_dice = 1`, `extra_unit_offer_slots = 1`, `remove_competitive_spells = true`, `remove_interactive_skills = true`, `TacticRemovalMode::AllUsed` in 1p (Volkare's tactic is never removed), and `TacticRemovalMode::None` in 2p–4p.
+
+### Difficulty Matrix (`volkare_quest_difficulty_params` / `apply_volkare_quest_difficulty`)
+
+| Combat Level | City Level (1p / 2p / 3p / 4p) | Volkare Army Level (1p / 2p / 3p / 4p) | Base Defeat Bonus |
+|---|---|---|---|
+| `Daring` | `3 / 4 / 4 / 5` | `8 / 14 / 20 / 26` | `+30` |
+| `Heroic` (default) | `4 / 4 / 5 / 5` | `10 / 18 / 26 / 34` | `+40` |
+| `Legendary` | `4 / 5 / 5 / 6` | `14 / 26 / 38 / 50` | `+50` |
+
+| Race Level | Wounds in Deed Deck | Fearful Unit Slots (1p / 2p / 3p / 4p) | Race Multiplier |
+|---|---|---|---|
+| `Fair` | `20` | `1 / 2 / 3 / 4` | `×1.0` |
+| `Tight` (default) | `16` | `2 / 3 / 4 / 5` | `×1.5` |
+| `Thrilling` | `12` | `3 / 4 / 5 / 6` | `×2.0` |
+
+- `VOLKARE_QUEST_DIRECTIONS` = `{ green: W, blue: SW, white: SW }` (`5 * W + 10 * SW` maps `(15, -10)` to `(0, 0)`).
+- **Predefined Layouts** (in addition to `StartingB` at `(0, 0)`, 3 revealed Countryside at `(1,-3)/(3,-2)/(2,1)`, and `CoreVolkare` at `(15,-10)`):
+  - **1p** (16 tiles, cols `-1..=1`): 5 face-down Countryside + 6 CoreAny (`(9,-6)` is CoreAny; 4 non-city + 2 city shuffled together).
+  - **2p** (16 tiles, cols `-1..=1`): 6 face-down Countryside + 5 CoreAny (`(9,-6)` is Countryside; 3 non-city + 2 city).
+  - **3p** (20 tiles, cols `-1..=2`): 8 face-down Countryside + 7 CoreAny (adds `(4,2)/(7,0)` Countryside and `(10,-2)/(13,-4)` CoreAny; 4 non-city + 3 city).
+  - **4p** (20 tiles, cols `-1..=2`): 9 face-down Countryside + 6 CoreAny (`(10,-2)` is Countryside; 3 non-city + 3 city).
+- **Fearful Units**: Reuses `volkare.indecisive_unit_marks` (`[Red, Blue, Green, White, Gold, Black]` at setup and round-end refresh). On a `Wound` flip, if Volkare's rolled mana die matches a marked slot in `offers.units`, that unit is permanently removed via `remove_unit_offer_at` without adding any gray tokens to Volkare's army.
+- **Portal Closing & Win**: Reaching distance `<= 3` from `(0, 0)` invokes `end_turn::close_portal_and_eliminate_occupants` (setting `state.portal_closed = true`, eliminating Heroes on `(0, 0)` via `PlayerFlags::ELIMINATED`, re-syncing `current_player_index` to the active actor, and enforcing the 1-player limit on the closed Portal). Eliminating all players loses immediately. Attempting a move step while already on `(0, 0)` sets `volkare_quest.volkare_won = true` and loses immediately (including in a single turn on a 2-step Spell or `Frenzy` starting adjacent to the Portal).
+- **Slowdown & Defeat**: Non-defeat kills accumulate in `volkare.slowdown_kills` across player attacks (`volkare::record_volkare_combat_result`); reaching `2 * state.players.len()` flips `volkare.round_order_token_flipped = true` and resets `slowdown_kills = 0` (no surplus carryover). Unspent kills expire at the start of Volkare's next unflipped turn. Defeating Volkare's army triggers `ScenarioEndTrigger::VolkareDefeated` with `surviving + 1` final turns on Assault or `surviving` final turns on Defense (clearing `ROUND_ORDER_TOKEN_FLIPPED | TOOK_TURN_IN_ADVANCE` on surviving Full-Turn defenders so they still take their post-victory turn).
+- **Scoring**: `LowestFame` + `CoopBestOnly` (0 Titles) + `5` per conquered City + `round((base_bonus + 2 * deed_deck.len()) * race_multiplier)` when `objective_completed == Some(true)`.

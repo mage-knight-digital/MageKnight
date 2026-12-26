@@ -416,11 +416,11 @@ fn build_solo_game(
     // Create tile deck from scenario config
     map.tile_deck = mk_data::tiles::create_tile_deck(&scenario_config, &mut rng);
 
-    // Generate tile slots for map shape constraints (+1 for starting CoreVolkare in Volkare's Return)
+    // Generate tile slots for map shape constraints (+1 for starting CoreVolkare in Volkare's Return/Quest)
     let total_tiles = 1
         + map.tile_deck.countryside.len() as u32
         + map.tile_deck.core.len() as u32
-        + u32::from(scenario_config.volkare_return.is_some());
+        + u32::from(scenario_config.volkare_return.is_some() || scenario_config.volkare_quest.is_some());
     map.tile_slots = generate_tile_slots_for_config(&scenario_config, total_tiles);
 
     // Find portal hex for player start position
@@ -473,8 +473,11 @@ fn build_solo_game(
             (&scenario_config).into(),
         );
 
-    // Create dummy player for solo mode (skipped in Volkare's Return, where Volkare replaces DummyPlayer)
-    let dummy_player = if scenario_config.volkare_return.is_some() {
+    // Create dummy player for solo mode (skipped when dummy_tactic_order is None, e.g. Volkare's Return/Quest)
+    let dummy_player = if scenario_config.dummy_tactic_order == DummyTacticOrder::None
+        || scenario_config.volkare_return.is_some()
+        || scenario_config.volkare_quest.is_some()
+    {
         None
     } else {
         let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
@@ -578,6 +581,7 @@ fn build_solo_game(
         dummy_player,
         volkare: None,
         volkare_camp: None,
+        volkare_quest: None,
 
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
@@ -590,6 +594,7 @@ fn build_solo_game(
         pvp_combat: None,
     };
     init_volkare_return_setup(&mut state);
+    init_volkare_quest_setup(&mut state);
     Ok(state)
 }
 
@@ -598,20 +603,43 @@ fn init_volkare_return_setup(state: &mut GameState) {
     let Some(vr) = state.scenario_config.volkare_return.clone() else {
         return;
     };
+    init_volkare_entity(state, HexCoord::new(1, -3), vr.volkare_level, vr.volkare_deck_wounds);
+}
+
+/// Shared Volkare's Quest (#508) setup for both solo and multiplayer games.
+fn init_volkare_quest_setup(state: &mut GameState) {
+    let Some(vq) = state.scenario_config.volkare_quest.clone() else {
+        return;
+    };
+    state.volkare_quest = Some(VolkareQuestState {
+        portal_coord: HexCoord::new(0, 0),
+        volkare_won: false,
+    });
+    init_volkare_entity(
+        state,
+        VOLKARE_QUEST_CAMP_COORD,
+        vq.volkare_level,
+        vq.volkare_deck_wounds,
+    );
+}
+
+/// Shared Volkare entity/army/deed-deck initialization used by Return (#506), Blitz (#507), and Quest (#508).
+fn init_volkare_entity(
+    state: &mut GameState,
+    camp_coord: HexCoord,
+    volkare_level: u32,
+    wound_count: u32,
+) {
     let used_heroes: Vec<Hero> = state.players.iter().map(|p| p.hero).collect();
     let expansions = state.scenario_config.enabled_expansions.clone();
     let volkare_hero =
         mk_data::heroes::select_unused_hero(&used_heroes, &expansions, &mut state.rng);
-    let camp_coord = HexCoord::new(1, -3);
     crate::volkare::spawn_volkare(state, Some(camp_coord), VolkareMovementMode::Moving);
-    let deck_cfg = crate::volkare::VolkareDeckConfig::standard(
-        volkare_hero,
-        vr.volkare_deck_wounds,
-        expansions,
-    );
+    let deck_cfg =
+        crate::volkare::VolkareDeckConfig::standard(volkare_hero, wound_count, expansions);
     crate::volkare::init_volkare_deed_deck(state, &deck_cfg);
     let army = crate::volkare_army::create_volkare_army(
-        vr.volkare_level,
+        volkare_level,
         false,
         &mut state.enemy_tokens,
         &mut state.rng,
@@ -736,11 +764,11 @@ fn build_multiplayer_game(
     // Create tile deck from scenario config
     map.tile_deck = mk_data::tiles::create_tile_deck(&scenario_config, &mut rng);
 
-    // Generate tile slots for map shape constraints (+1 for starting CoreVolkare in Volkare's Return)
+    // Generate tile slots for map shape constraints (+1 for starting CoreVolkare in Volkare's Return/Quest)
     let total_tiles = 1
         + map.tile_deck.countryside.len() as u32
         + map.tile_deck.core.len() as u32
-        + u32::from(scenario_config.volkare_return.is_some());
+        + u32::from(scenario_config.volkare_return.is_some() || scenario_config.volkare_quest.is_some());
     map.tile_slots = generate_tile_slots_for_config(&scenario_config, total_tiles);
 
     // Find portal hex for player start position
@@ -930,6 +958,7 @@ fn build_multiplayer_game(
         dummy_player,
         volkare: None,
         volkare_camp: None,
+        volkare_quest: None,
 
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
@@ -942,6 +971,7 @@ fn build_multiplayer_game(
         pvp_combat: None,
     };
     init_volkare_return_setup(&mut state);
+    init_volkare_quest_setup(&mut state);
     Ok(state)
 }
 
@@ -968,19 +998,25 @@ pub fn place_initial_tiles(state: &mut GameState) {
     let mut placements: Vec<(TileId, HexCoord, u8)> = Vec::new();
     if state.scenario_config.map_shape == MapShape::Predefined {
         let reveal_all = state.scenario_config.reveal_all_tiles_at_setup;
+        let is_volkare_quest = state.scenario_config.volkare_quest.is_some();
         let layout = state.scenario_config.predefined_layout.clone();
         for spec in layout {
             if !spec.revealed_at_setup && !reveal_all {
                 continue;
             }
-            let deck = match spec.tier {
-                PredefinedTileTier::Countryside => &mut state.map.tile_deck.countryside,
-                PredefinedTileTier::Core => &mut state.map.tile_deck.core,
+            let tile_id = if is_volkare_quest && spec.coord == VOLKARE_QUEST_CAMP_COORD {
+                // Volkare's Quest places CoreVolkare at (15, -10) without consuming a Core tile.
+                TileId::CoreVolkare
+            } else {
+                let deck = match spec.tier {
+                    PredefinedTileTier::Countryside => &mut state.map.tile_deck.countryside,
+                    PredefinedTileTier::Core => &mut state.map.tile_deck.core,
+                };
+                if deck.is_empty() {
+                    continue;
+                }
+                deck.remove(0)
             };
-            if deck.is_empty() {
-                continue;
-            }
-            let tile_id = deck.remove(0);
             let rotation = if random_orientation {
                 crate::movement::roll_tile_rotation(&mut state.rng)
             } else {

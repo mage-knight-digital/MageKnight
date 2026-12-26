@@ -578,9 +578,10 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
         ScenarioEndTrigger::AllDungeonsConqueredAndMapRevealed => {
             Some(crate::dungeon_lords::are_all_dungeons_conquered_and_map_revealed(state))
         }
-        ScenarioEndTrigger::VolkareDefeated => {
-            Some(state.volkare.as_ref().is_some_and(|v| v.is_defeated))
-        }
+        ScenarioEndTrigger::VolkareDefeated => Some(
+            !state.volkare_quest.as_ref().is_some_and(|vq| vq.volkare_won)
+                && state.volkare.as_ref().is_some_and(|v| v.is_defeated),
+        ),
     }
 }
 
