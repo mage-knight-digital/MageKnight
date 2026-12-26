@@ -257,14 +257,14 @@ pub(crate) fn can_begin_interaction_at(
     }
     let camp_adjacent = crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos).is_some();
     if let Some(site) = site {
-        if site.is_burned {
-            return false;
-        }
         let site_supports_interaction = is_inhabited(site.site_type)
             || (acts_as_magical_glade(site.site_type)
                 && site_accessible_for_recruitment_at(state, pos, site, &player.id)
                 && has_glade_recruitable_unit_in_offer(state));
-        if site_supports_interaction && site_accessible_for_interaction(state, &player.id, site) {
+        if !site.is_burned
+            && site_supports_interaction
+            && site_accessible_for_interaction(state, &player.id, site)
+        {
             return true;
         }
     }

@@ -1530,10 +1530,8 @@ pub(super) fn apply_add_regular_unit_to_offer(
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     state.players[player_idx].influence_points -= cost;
-    if !state.decks.unit_deck.is_empty() {
-        let unit_id = state.decks.unit_deck.remove(0);
-        state.offers.units.push(unit_id);
-    }
+    let unit_id = state.decks.unit_deck.remove(0);
+    state.offers.units.push(unit_id);
 
     // Free action — does NOT set HAS_TAKEN_ACTION_THIS_TURN
     Ok(ApplyResult {

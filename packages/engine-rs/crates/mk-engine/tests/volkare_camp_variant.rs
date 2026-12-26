@@ -571,7 +571,23 @@ fn camp_recruiting_on_camp_adjacent_village_and_empty_hex() {
         LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_UTEM_SWORDSMEN
     )));
 
-    // 3. X-space rep (-7) blocks interaction, recruiting, and AddRegularUnitToOffer.
+    // 3. Empty unit_deck hides and rejects AddRegularUnitToOffer.
+    state.players[0].influence_points = 5;
+    state.decks.unit_deck.clear();
+    assert!(
+        !enumerate_legal_actions(&state, 0)
+            .actions
+            .contains(&LegalAction::AddRegularUnitToOffer),
+        "AddRegularUnitToOffer must be hidden when unit_deck is empty"
+    );
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AddRegularUnitToOffer, epoch)
+            .is_err(),
+        "AddRegularUnitToOffer must be rejected when unit_deck is empty"
+    );
+
+    // 4. X-space rep (-7) blocks interaction, recruiting, and AddRegularUnitToOffer.
     state.players[0].reputation = -7;
     state.players[0]
         .flags
@@ -630,12 +646,18 @@ fn camp_pursuing_stragglers_collision_and_scoring() {
     assert!(!combat_legal.contains(&LegalAction::PayHeroesAssaultInfluence));
 
     // Defeat 0 tokens -> discarded, hex NOT marked.
+    let green_discard_before = state.enemy_tokens.green_discard.len();
     if let Some(combat) = state.combat.as_mut() {
         combat.phase = CombatPhase::Attack;
     }
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch)
         .expect("end failed pursuit");
+    assert_eq!(
+        state.enemy_tokens.green_discard.len(),
+        green_discard_before + 1,
+        "0-defeated Green pursuit token must return to green_discard"
+    );
     assert!(!state
         .volkare_camp
         .as_ref()
@@ -643,6 +665,38 @@ fn camp_pursuing_stragglers_collision_and_scoring() {
         .pursued_hexes
         .contains_key(&camp_coord.key()));
     assert_eq!(state.players[1].reputation, -7);
+
+    // Both target with 0 defeated -> both Green and Red tokens returned without marking hex.
+    let red_discard_before = state.enemy_tokens.red_discard.len();
+    let green_discard_before = state.enemy_tokens.green_discard.len();
+    state.players[1]
+        .flags
+        .remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PursueStragglers {
+            target: PursuitTarget::Both,
+        },
+        epoch,
+    )
+    .expect("p1 pursues both stragglers");
+    if let Some(combat) = state.combat.as_mut() {
+        combat.phase = CombatPhase::Attack;
+    }
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch)
+        .expect("end failed both pursuit");
+    assert_eq!(state.enemy_tokens.green_discard.len(), green_discard_before + 1);
+    assert_eq!(state.enemy_tokens.red_discard.len(), red_discard_before + 1);
+    assert!(!state
+        .volkare_camp
+        .as_ref()
+        .unwrap()
+        .pursued_hexes
+        .contains_key(&camp_coord.key()));
 
     // Retry and defeat >= 1 token -> marks pursued_hexes WITHOUT touching camp_hex.shield_tokens.
     state.players[1]
@@ -699,7 +753,29 @@ fn camp_pursuing_stragglers_collision_and_scoring() {
         Some(&p1)
     );
 
-    // p1 still gets 0 Hand Limit bonus and 0 Camp Influence bonus on camp_coord.
+    // p1 still gets 0 Hand Limit bonus (even owning 2 Keeps!) and 0 Camp Influence bonus on camp_coord.
+    for coord in [HexCoord::new(11, 10), HexCoord::new(12, 10)] {
+        let mut h = make_hex(
+            coord,
+            Terrain::Hills,
+            Some(make_site(SiteType::Keep, true, Some(p1.clone()))),
+            TileId::Countryside1,
+        );
+        h.shield_tokens.push(p1.clone());
+        state.map.hexes.insert(coord.key(), h);
+    }
+    state.players[1].hand.clear();
+    state.players[1].deck = (0..10).map(|_| CardId::from(CARD_MARCH)).collect();
+    state.players[1].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch)
+        .expect("p1 end turn after pursuit on camp_coord");
+    assert_eq!(
+        state.players[1].hand.len(),
+        5,
+        "pursuit shield on camp_coord must NOT grant Camp Hand Limit bonus"
+    );
+
     state.players[1].reputation = 0;
     state.players[1].influence_points = 0;
     state.players[1].flags.insert(PlayerFlags::IS_INTERACTING);
@@ -734,8 +810,8 @@ fn camp_pursuing_stragglers_collision_and_scoring() {
         .find(|a| a.category == AchievementCategory::GreatestConqueror)
         .unwrap();
     assert_eq!(
-        p1_conq.base_points, 1,
-        "pursuit shield adds +1, not +2, to GreatestConqueror"
+        p1_conq.base_points, 5,
+        "2 Keeps (+4) + 1 pursuit shield (+1, not +2) = 5 in GreatestConqueror"
     );
     let p0_city = p0_res
         .module_results

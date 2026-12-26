@@ -120,6 +120,11 @@ export function supportsVolkareCampVariant(scenarioId: string | undefined): bool
     scenarioId === SCENARIO_FULL_CONQUEST_2P ||
     scenarioId === SCENARIO_FULL_CONQUEST_3P ||
     scenarioId === SCENARIO_FULL_CONQUEST_4P ||
+    scenarioId === SCENARIO_FULL_CONQUEST_4P_TEAMS ||
+    scenarioId === SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES ||
+    scenarioId === SCENARIO_FULL_COOPERATION ||
+    scenarioId === SCENARIO_FULL_COOPERATION_2P ||
+    scenarioId === SCENARIO_FULL_COOPERATION_3P ||
     scenarioId === SCENARIO_BLITZ_CONQUEST ||
     scenarioId === SCENARIO_BLITZ_CONQUEST_2P ||
     scenarioId === SCENARIO_BLITZ_CONQUEST_3P ||

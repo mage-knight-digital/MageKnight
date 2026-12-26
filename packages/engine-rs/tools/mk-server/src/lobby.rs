@@ -3645,5 +3645,40 @@ mod tests {
         let mut cfg = mk_data::scenarios::first_reconnaissance();
         apply_volkare_camp_variant(&mut cfg, Some(VolkareCampTileMode::Excluded)).unwrap();
         apply_volkare_camp_variant(&mut cfg, None).unwrap();
+
+        // End-to-end room creation propagates CityReplacementFinalChallenge and CityReplacementRandom.
+        for mode in [
+            VolkareCampTileMode::CityReplacementFinalChallenge,
+            VolkareCampTileMode::CityReplacementRandom,
+        ] {
+            let mut reg = RoomRegistry::new();
+            let p0 = reg
+                .create_room_with_options(CreateRoomOptions {
+                    player_count: 2,
+                    scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P.to_string()),
+                    seed: Some(7),
+                    hero_id: Some(Hero::Arythea),
+                    volkare_camp_tile: Some(mode),
+                    ..Default::default()
+                })
+                .expect("create room with volkare_camp_tile");
+            assert_eq!(p0.lobby.volkare_camp_tile, Some(mode));
+
+            let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+            assert_eq!(p1.lobby.volkare_camp_tile, Some(mode));
+            let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+            let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+            reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+                .unwrap();
+
+            let entry = reg.rooms.get(&p0.game_id).unwrap();
+            let started = entry.room.started_game.as_ref().unwrap();
+            assert_eq!(started.state.scenario_config.volkare_camp_tile, mode);
+            assert!(started
+                .state
+                .scenario_config
+                .enabled_expansions
+                .contains(&mk_types::scoring::ExpansionId::LostLegion));
+        }
     }
 }
