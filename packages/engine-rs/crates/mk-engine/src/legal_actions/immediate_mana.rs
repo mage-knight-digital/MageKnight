@@ -126,7 +126,12 @@ pub(crate) fn is_action_allowed_during_immediate_spend(
                 crate::skills::activation::has_universal_power_mana(state, player_idx)
             }
             SKILL_KRANG_REGENERATE | SKILL_BRAEVALAR_REGENERATE => {
-                !crate::skills::skills_complex::regenerate_sources(state, player_idx).is_empty()
+                player
+                    .hand
+                    .iter()
+                    .any(|c| c.as_str() == mk_data::cards::CARD_WOUND)
+                    && !crate::skills::skills_complex::regenerate_sources(state, player_idx)
+                        .is_empty()
             }
             SKILL_BRAEVALAR_SECRET_WAYS => {
                 crate::skills::skills_complex::can_secret_ways_spend_immediate_blue(

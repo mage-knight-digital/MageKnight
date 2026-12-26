@@ -40,7 +40,14 @@ fn basic_mana_options(
                 .into_iter()
                 .filter(move |source| {
                     !immediate_only
-                        || matches!(source, crate::mana::ManaPaymentSource::Token { .. })
+                        || matches!(
+                            source,
+                            crate::mana::ManaPaymentSource::Token { index, .. }
+                                if state.players[player_idx]
+                                    .pure_mana
+                                    .get(*index)
+                                    .is_some_and(mk_types::state::ManaToken::is_immediate_spend)
+                        )
                 })
                 .map(move |source| (source.to_source_info(), color))
         })

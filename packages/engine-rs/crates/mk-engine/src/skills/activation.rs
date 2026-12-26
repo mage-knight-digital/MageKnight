@@ -431,11 +431,24 @@ pub(crate) fn apply_use_skill(
     })?;
 
     // Reject unavailable custom skills before consuming the cooldown.
-    if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION
-        && !skills_complex::has_invocation_options(state, player_idx, None)
+    let precomputed_invocation_options = if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION {
+        let options = skills_complex::invocation_options(state, player_idx);
+        if options.is_empty() {
+            return Err(ApplyError::InternalError(
+                "Invocation: no immediately spendable mana options".into(),
+            ));
+        }
+        Some(options)
+    } else {
+        None
+    };
+    if matches!(
+        skill_id.as_str(),
+        SKILL_KRANG_REGENERATE | SKILL_BRAEVALAR_REGENERATE
+    ) && !is_custom_skill_precondition_met(state, player_idx, skill_id, None)
     {
         return Err(ApplyError::InternalError(
-            "Invocation: no immediately spendable mana options".into(),
+            "Regenerate: requires a wound in hand and spendable mana".into(),
         ));
     }
     if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION
@@ -508,6 +521,10 @@ pub(crate) fn apply_use_skill(
         // The skill itself is already marked above. The cross-player check happens
         // in enumeration by scanning all players' used_this_round for motivation skills.
         // No extra action needed here.
+    }
+
+    if let Some(options) = precomputed_invocation_options {
+        return skills_complex::apply_invocation_with_options(state, player_idx, skill_id, options);
     }
 
     // Non-interactive custom skill handlers
@@ -726,11 +743,7 @@ pub(crate) fn apply_borrowed_skill(
         // 1st token's consumer). Run the 1st use now and grant the 2nd as a Turn-scoped
         // BorrowedInvocationCharge so at most one Immediate token exists at any time.
         SKILL_ARYTHEA_INVOCATION => {
-            if !skills_complex::has_invocation_options(state, player_idx, None) {
-                return Err(ApplyError::InternalError(
-                    "Invocation: no immediately spendable mana options".into(),
-                ));
-            }
+            let result = skills_complex::apply_invocation(state, player_idx, skill_id)?;
             push_skill_modifier(
                 state,
                 player_idx,
@@ -739,7 +752,7 @@ pub(crate) fn apply_borrowed_skill(
                 ModifierScope::SelfScope,
                 ModifierEffect::BorrowedInvocationCharge,
             );
-            return skills_complex::apply_invocation(state, player_idx, skill_id);
+            return Ok(result);
         }
         // Compendium (Master of Chaos + Circlet): roll a spare mana die, then take
         // the next two clockwise effects in order without mutating owned wheel state.

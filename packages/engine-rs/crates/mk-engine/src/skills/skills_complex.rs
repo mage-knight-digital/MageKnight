@@ -1167,6 +1167,16 @@ pub(crate) fn apply_regenerate(
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
+    if !state.players[player_idx]
+        .hand
+        .iter()
+        .any(|c| c.as_str() == mk_data::cards::CARD_WOUND)
+    {
+        return Err(ApplyError::InternalError(
+            "Regenerate: no wound in hand".into(),
+        ));
+    }
+
     let sources = regenerate_sources(state, player_idx);
 
     if sources.is_empty() {
@@ -1790,14 +1800,31 @@ pub(crate) fn has_invocation_options(
     !invocation_options_internal(state, player_idx, excluded_hand_index, true).is_empty()
 }
 
+/// Immediately spendable discard options for Arythea's Invocation.
+pub(crate) fn invocation_options(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<mk_types::pending::InvocationOption> {
+    invocation_options_internal(state, player_idx, None, false)
+}
+
 pub(crate) fn apply_invocation(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
+    let options = invocation_options(state, player_idx);
+    apply_invocation_with_options(state, player_idx, skill_id, options)
+}
+
+pub(crate) fn apply_invocation_with_options(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    options: Vec<mk_types::pending::InvocationOption>,
+) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
-    let options = invocation_options_internal(state, player_idx, None, false);
     if options.is_empty() {
         return Err(ApplyError::InternalError(
             "Invocation: no immediately spendable mana options".into(),

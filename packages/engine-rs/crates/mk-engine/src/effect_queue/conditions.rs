@@ -395,6 +395,7 @@ pub(crate) enum PostPaymentResourceCheck {
     ManaDrawPowered,
     MindRead,
     CallToArms,
+    SongOfWindPowered,
 }
 
 /// Classify whether `effect` requires a post-payment mana/crystal/die check.
@@ -411,6 +412,7 @@ pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentRes
         CardEffect::ManaDrawPowered { .. } => PostPaymentResourceCheck::ManaDrawPowered,
         CardEffect::MindRead { .. } => PostPaymentResourceCheck::MindRead,
         CardEffect::CallToArms => PostPaymentResourceCheck::CallToArms,
+        CardEffect::SongOfWindPowered => PostPaymentResourceCheck::SongOfWindPowered,
         _ => PostPaymentResourceCheck::None,
     }
 }
@@ -478,7 +480,7 @@ impl PostPaymentResourceCheck {
     ) -> bool {
         let player = &state.players[player_idx];
         match self {
-            Self::None => true,
+            Self::None | Self::SongOfWindPowered => true,
             Self::MagicTalentPowered => {
                 super::magic_talent::is_powered_resolvable_after_payment(state, player_idx, payment)
             }
@@ -545,6 +547,11 @@ impl PostPaymentResourceCheck {
             }
             Self::CallToArms => super::call_to_arms::can_consume_immediate_mana_after_payment(
                 state, player_idx, payment,
+            ),
+            Self::SongOfWindPowered => crate::mana::can_pay_color_using_immediate_mana(
+                state,
+                player_idx,
+                ManaColor::Blue,
             ),
             Self::None
             | Self::Sacrifice

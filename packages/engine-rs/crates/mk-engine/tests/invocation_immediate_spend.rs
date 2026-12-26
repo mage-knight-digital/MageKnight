@@ -3,8 +3,8 @@
 use mk_data::cards::{
     CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_CIRCLET_OF_PROFICIENCY, CARD_CRYSTALLIZE,
     CARD_EXPOSE, CARD_FIREBALL, CARD_GOLDYX_CRYSTAL_JOY, CARD_MANA_BOLT, CARD_MARCH,
-    CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC, CARD_RAGE, CARD_RESTORATION, CARD_STAMINA,
-    CARD_SWIFTNESS, CARD_WOUND,
+    CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC, CARD_RAGE, CARD_RESTORATION, CARD_SONG_OF_WIND,
+    CARD_STAMINA, CARD_SWIFTNESS, CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::scenarios::{first_reconnaissance_2p, SCENARIO_FIRST_RECONNAISSANCE_2P};
@@ -619,6 +619,10 @@ fn diverse_mana_consumers_post_payment_compound_units_skills_sites_and_seals() {
     let choice_actions = enumerate_legal_actions(&state, 0).actions;
     apply(&mut state, &mut undo, 0, &choice_actions[0]);
     assert!(!state.players[0].has_immediate_spend_mana());
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.normal_elements.cold_fire, 7,
+        "Altem Mages ColdFire with Red Immediate mana must grant ColdFire Attack 7"
+    );
 
     // 5. FlipSkillBack(Arcane Disguise) spends Immediate Green.
     let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
@@ -735,10 +739,12 @@ fn diverse_mana_consumers_post_payment_compound_units_skills_sites_and_seals() {
             skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
         },
     );
-    // Wound -> Red or Black (both can polarize to Blue for Secret Ways). Pick Red (index 0).
-    if state.players[0].pending.has_active() {
-        apply(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 });
-    }
+    // Both Wound -> Red and Wound -> Black polarize to Blue for Secret Ways; pick Red (index 0).
+    assert!(
+        state.players[0].pending.has_active(),
+        "both Red and Black should be offered when both polarize to Blue for Secret Ways"
+    );
+    apply(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 });
     apply(
         &mut state,
         &mut undo,
@@ -835,8 +841,10 @@ fn empty_undo_stack_randomized_parity_never_deadlocks_after_invocation() {
         CARD_FIREBALL,
         CARD_MANA_BOLT,
         CARD_BLOOD_OF_ANCIENTS,
+        CARD_SONG_OF_WIND,
     ];
     let mut rng = RngState::new(1481);
+    let mut exercised_seeds = 0usize;
 
     for seed in 0..80u32 {
         let time = if seed % 2 == 0 {
@@ -876,6 +884,14 @@ fn empty_undo_stack_randomized_parity_never_deadlocks_after_invocation() {
         state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
         state.players[0].crystals.blue = u8::from(seed % 2 == 0);
         state.players[0].crystals.red = u8::from(seed % 3 == 1);
+        state.players[0].crystals.white = u8::from(seed % 4 == 1);
+        if seed % 6 == 0 {
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Gold,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+        }
 
         let hand_len = 1 + (rng.next_int(0, 4) as usize);
         for _ in 0..hand_len {
@@ -889,6 +905,7 @@ fn empty_undo_stack_randomized_parity_never_deadlocks_after_invocation() {
         if !enumerate_legal_actions(&state, 0).actions.contains(&inv_action) {
             continue;
         }
+        exercised_seeds += 1;
 
         // Activate Invocation and explore EVERY enumerated InvocationOption without UndoStack.
         let mut after_use = state.clone();
@@ -962,6 +979,10 @@ fn empty_undo_stack_randomized_parity_never_deadlocks_after_invocation() {
             }
         }
     }
+    assert!(
+        exercised_seeds >= 30,
+        "expected >= 30 randomized Invocation seeds exercised, got {exercised_seeds}"
+    );
 }
 
 #[test]
@@ -1210,7 +1231,7 @@ fn circlet_borrowed_invocation_runs_two_sequential_uses_undo_expiry_and_mysterio
         "unused BorrowedInvocationCharge must expire at turn end"
     );
 
-    // 3. Mysterious Box -> Circlet of Proficiency (basic) -> Invocation resumes +2 Fame continuation.
+    // 3. Mysterious Box -> Circlet of Proficiency (basic) -> Invocation resumes +1 Fame continuation.
     let mut state = create_solo_game(42, Hero::Tovak);
     place_initial_tiles(&mut state);
     state.round_phase = RoundPhase::PlayerTurns;
@@ -1249,7 +1270,12 @@ fn circlet_borrowed_invocation_runs_two_sequential_uses_undo_expiry_and_mysterio
         &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
     );
     assert!(state.players[0].has_immediate_spend_mana());
-    // Spend Immediate Green on remaining March, then end turn to collect Mysterious Box +2 Fame.
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 1,
+        "Mysterious Box (basic) + Circlet + Invocation must resume and award +1 Fame continuation"
+    );
+    // Spend Immediate Green on remaining March.
     apply(
         &mut state,
         &mut undo,
@@ -1261,10 +1287,178 @@ fn circlet_borrowed_invocation_runs_two_sequential_uses_undo_expiry_and_mysterio
         },
     );
     assert!(!state.players[0].has_immediate_spend_mana());
-    assert_eq!(
-        state.players[0].fame,
-        fame_before + 1,
-        "Mysterious Box (basic) + Circlet + Invocation must resume and award +1 Fame continuation"
+    assert_eq!(state.players[0].fame, fame_before + 1);
+}
+
+#[test]
+fn blood_of_ancients_basic_cannot_spend_gold_effect_token_instead_of_immediate_red() {
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Gold,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_BLOOD_OF_ANCIENTS)];
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    assert!(state.players[0].has_immediate_spend_mana());
+    assert_eq!(state.players[0].pure_mana.len(), 2);
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BLOOD_OF_ANCIENTS),
+        },
+    );
+    assert!(
+        !state.players[0].pending.has_active(),
+        "Blood of Ancients must not offer non-immediate Gold token as a BloodBasicManaSelect bypass"
+    );
+    assert!(
+        !state.players[0].has_immediate_spend_mana(),
+        "Immediate Red token must be consumed by Blood of Ancients"
+    );
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Gold);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Effect);
+}
+
+#[test]
+fn direct_regenerate_without_wound_in_hand_is_rejected_during_immediate_spend() {
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_KRANG_REGENERATE));
+    // Single Wound + Pure Magic (with Red crystal? No, March isn't Red; use Rage so Wound -> Red has a real spend).
+    enter_simple_combat(&mut state, CombatPhase::Attack, false);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_RAGE)];
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    // Wound -> Red auto-executes (only spendable option: Rage powered), leaving 0 Wounds in hand.
+    assert!(state.players[0].has_immediate_spend_mana());
+    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+
+    let regen = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_KRANG_REGENERATE),
+    };
+    assert!(
+        !enumerate_legal_actions(&state, 0).actions.contains(&regen),
+        "Regenerate must not be enumerated with 0 Wounds in hand"
+    );
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &regen, epoch);
+    assert!(
+        err.is_err(),
+        "direct UseSkill(Regenerate) must fail when player has 0 Wounds in hand"
+    );
+    assert!(
+        state.players[0].has_immediate_spend_mana(),
+        "rejected Regenerate must not consume Immediate mana"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_REGENERATE),
+        "rejected Regenerate must not consume turn cooldown"
+    );
+}
+
+#[test]
+fn song_of_wind_powered_auto_pays_immediate_blue_for_lake_without_decline() {
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_ARYTHEA_POLARIZATION));
+    state.players[0].crystals.white = 1;
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_SONG_OF_WIND)];
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    // Wound -> Red or Black (both polarize to Blue for Song of Wind Lake; also Black polarizes to White for Song of Wind primary).
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected InvocationDiscard choice for Wound -> Red/Black");
+    };
+    let ChoiceResolution::InvocationDiscard { ref options } = choice.resolution else {
+        panic!("expected InvocationDiscard resolution");
+    };
+    let red_idx = options
+        .iter()
+        .position(|o| o.is_wound && o.mana_color == ManaColor::Red)
+        .expect("Wound -> Red must be valid via Polarization -> Blue -> Song of Wind Lake");
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: red_idx,
+        },
+    );
+    // Polarize Red -> Blue(Immediate).
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_POLARIZATION),
+        },
+    );
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Blue);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Immediate);
+
+    // Power Song of Wind using White crystal; Immediate Blue must auto-pay Lake cost 0 with no decline prompt.
+    let sow = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_SONG_OF_WIND),
+        mana_color: Some(BasicManaColor::White),
+    };
+    assert!(
+        enumerate_legal_actions(&state, 0).actions.contains(&sow),
+        "Song of Wind powered must be offered to consume Immediate Blue for Lake"
+    );
+    apply(&mut state, &mut undo, 0, &sow);
+    assert!(
+        !state.players[0].pending.has_active(),
+        "Song of Wind powered must auto-pay Immediate Blue with no SongOfWindLake decline choice"
+    );
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert_eq!(state.players[0].crystals.white, 0);
+    assert_eq!(state.players[0].move_points, 2);
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::Specific(mk_types::enums::Terrain::Lake),
+                replace_cost: Some(0),
+                ..
+            }
+        )),
+        "Song of Wind powered must grant Lake cost 0 modifier when auto-paying Immediate Blue"
     );
 }
 
