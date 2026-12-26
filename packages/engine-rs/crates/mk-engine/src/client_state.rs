@@ -178,29 +178,25 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
                 .queued_attacks
                 .iter()
                 .filter_map(|(&pidx, token_ids)| {
-                    if token_ids.is_empty() {
-                        return None;
-                    }
-                    let player_id = state.players.get(pidx)?.id.clone();
-                    let enemy_ids = token_ids
-                        .iter()
-                        .map(|tid| {
-                            mk_types::ids::EnemyId::from(
-                                mk_data::enemy_piles::enemy_id_from_token(tid),
-                            )
-                        })
-                        .collect();
-                    Some(ClientQueuedGhostlyAttack {
-                        player_id,
-                        enemy_ids,
-                        token_ids: token_ids.clone(),
-                    })
+                    to_client_queued_ghostly_attack(state, pidx, token_ids)
                 })
                 .collect();
+            let pending_attack = state
+                .pending_ghostly_attack
+                .as_ref()
+                .filter(|pending| pending.phase == GhostlyAttackPhase::AwaitingResponse)
+                .and_then(|pending| {
+                    to_client_queued_ghostly_attack(
+                        state,
+                        pending.target_player_idx,
+                        &pending.token_ids,
+                    )
+                });
             ClientGhostlyAttacksState {
                 has_brown_token: ga.brown_token.is_some(),
                 has_red_token: ga.red_token.is_some(),
                 queued_attacks,
+                pending_attack,
             }
         }),
         envy_and_pity: state.scenario_config.variants.envy_and_pity,
@@ -217,6 +213,26 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             }
         }),
     }
+}
+
+fn to_client_queued_ghostly_attack(
+    state: &GameState,
+    player_idx: usize,
+    token_ids: &[mk_types::ids::EnemyTokenId],
+) -> Option<ClientQueuedGhostlyAttack> {
+    if token_ids.is_empty() {
+        return None;
+    }
+    let player_id = state.players.get(player_idx)?.id.clone();
+    let enemy_ids = token_ids
+        .iter()
+        .map(|tid| mk_types::ids::EnemyId::from(mk_data::enemy_piles::enemy_id_from_token(tid)))
+        .collect();
+    Some(ClientQueuedGhostlyAttack {
+        player_id,
+        enemy_ids,
+        token_ids: token_ids.to_vec(),
+    })
 }
 
 fn to_client_pvp_combat(pvp: &PvpCombatState, state: &GameState) -> ClientPvpCombatState {

@@ -21,6 +21,7 @@ import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
+  ENEMY_MUMMY,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -4023,3 +4024,57 @@ test("sendNewGame forwards draftAtStart, typechecks against wire types, and deco
     online.connection.disconnect();
   }
 });
+
+test("decodeServerMessage validates ghostlyAttacks.pendingAttack", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    const updateBefore = conn.options.onGameUpdate.mock.calls.length;
+    const errBefore = conn.options.onError.mock.calls.length;
+    const pendingAttack = {
+      playerId: "player_0",
+      enemyIds: [ENEMY_MUMMY],
+      tokenIds: [`${ENEMY_MUMMY}_1`],
+    };
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), {
+          ghostlyAttacks: {
+            hasBrownToken: true,
+            hasRedToken: true,
+            queuedAttacks: [],
+            pendingAttack,
+          },
+        }),
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls.length).toBe(updateBefore + 1);
+    expect(conn.options.onError.mock.calls.length).toBe(errBefore);
+
+    const updateBeforeInvalid = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), {
+          ghostlyAttacks: {
+            hasBrownToken: true,
+            hasRedToken: true,
+            queuedAttacks: [],
+            pendingAttack: { playerId: 123, enemyIds: [ENEMY_MUMMY], tokenIds: [`${ENEMY_MUMMY}_1`] },
+          },
+        }),
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls.length).toBe(updateBeforeInvalid);
+    expect(conn.options.onError.mock.calls.length).toBe(errBefore + 1);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
+

@@ -4,4 +4,8 @@ import type { ClientQueuedGhostlyAttack } from "./ClientQueuedGhostlyAttack";
 /**
  * Client-visible state for the Ghostly Attacks catch-up variant (`#505`).
  */
-export type ClientGhostlyAttacksState = { hasBrownToken: boolean, hasRedToken: boolean, queuedAttacks: Array<ClientQueuedGhostlyAttack>, };
+export type ClientGhostlyAttacksState = { hasBrownToken: boolean, hasRedToken: boolean, queuedAttacks: Array<ClientQueuedGhostlyAttack>, 
+/**
+ * Revealed ghostly enemy tokens currently awaiting a `FullTurn` vs `LimitedCombat` response.
+ */
+pendingAttack?: ClientQueuedGhostlyAttack, };

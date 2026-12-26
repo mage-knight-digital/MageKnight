@@ -6,6 +6,8 @@ import {
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
+  ENEMY_MUMMY,
+  ENEMY_SWAMP_DRAGON,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_PHASE_END,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -22,7 +24,15 @@ import { GameContext } from "../src/contexts/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
-import { createMinimalState, createMockGameContext, createWirePlayer, createWireState } from "./helpers/clientStateFixtures";
+import {
+  TEST_PLAYER_0,
+  TEST_PLAYER_1,
+  createMinimalState,
+  createMockGameContext,
+  createMinimalPlayer,
+  createWirePlayer,
+  createWireState,
+} from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 
@@ -519,3 +529,72 @@ describe("RoundBoard Concede control", () => {
     }
   });
 });
+
+describe("RoundBoard Ghostly Attacks strip", () => {
+  it("omits the strip when ghostlyAttacks is not active", () => {
+    const dom = mountRoundBoard({});
+    try {
+      expect(dom.query('[data-testid="ghostly-attacks-strip"]')).toBeNull();
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders Fame track token status, pending attack, and queued attacks", () => {
+    const dom = mountRoundBoard({
+      players: [
+        createMinimalPlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA }),
+        createMinimalPlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK }),
+      ],
+      turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+      ghostlyAttacks: {
+        hasBrownToken: true,
+        hasRedToken: false,
+        pendingAttack: {
+          playerId: TEST_PLAYER_0,
+          enemyIds: [ENEMY_MUMMY],
+          tokenIds: [`${ENEMY_MUMMY}_1`],
+        },
+        queuedAttacks: [
+          {
+            playerId: TEST_PLAYER_1,
+            enemyIds: [ENEMY_SWAMP_DRAGON],
+            tokenIds: [`${ENEMY_SWAMP_DRAGON}_1`],
+          },
+        ],
+      },
+    });
+    try {
+      const strip = dom.query('[data-testid="ghostly-attacks-strip"]');
+      expect(strip).not.toBeNull();
+      const brownToken = dom.query(".round-board__ghostly-token.is-brown");
+      const redToken = dom.query(".round-board__ghostly-token.is-red");
+      expect(brownToken?.classList.contains("is-empty")).toBe(false);
+      expect(redToken?.classList.contains("is-empty")).toBe(true);
+
+      const pending = dom.query('[data-testid="ghostly-pending-attack"]');
+      expect(pending?.textContent).toContain("Arythea (now): Mummy");
+      const queued = dom.query(`[data-testid="ghostly-queued-${TEST_PLAYER_1}"]`);
+      expect(queued?.textContent).toContain("Tovak: Swamp Dragon");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("omits revealed attacks list when no pending or queued attacks exist", () => {
+    const dom = mountRoundBoard({
+      ghostlyAttacks: {
+        hasBrownToken: true,
+        hasRedToken: true,
+        queuedAttacks: [],
+      },
+    });
+    try {
+      expect(dom.query('[data-testid="ghostly-attacks-strip"]')).not.toBeNull();
+      expect(dom.query(".round-board__ghostly-list")).toBeNull();
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+

@@ -195,6 +195,64 @@
 .round-board__seal.is-gold { background: #e5b832; color: #1a1d24; }
 .round-board__seal.is-black { background: #262930; color: #e8e6df; }
 
+.round-board__ghostly {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+  padding: 0.3em 0.65em 0.4em;
+  font-size: 0.78em;
+  line-height: 1.25;
+  background: var(--table-deep);
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.round-board__ghostly-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4em;
+}
+
+.round-board__ghostly-label {
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.round-board__ghostly-tokens {
+  display: flex;
+  gap: 0.25em;
+}
+
+.round-board__ghostly-token {
+  padding: 0.05em 0.35em;
+  border-radius: 2px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.round-board__ghostly-token.is-brown { background: #8a5a30; }
+.round-board__ghostly-token.is-red { background: #c0463c; }
+.round-board__ghostly-token.is-empty { opacity: 0.35; text-decoration: line-through; }
+
+.round-board__ghostly-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.round-board__ghostly-item {
+  color: var(--text-secondary);
+}
+
+.round-board__ghostly-item.is-pending {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
 .round-board__utils {
   display: flex;
   align-items: flex-start;

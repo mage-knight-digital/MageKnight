@@ -200,6 +200,10 @@ pub struct ClientGhostlyAttacksState {
     pub has_brown_token: bool,
     pub has_red_token: bool,
     pub queued_attacks: Vec<ClientQueuedGhostlyAttack>,
+    /// Revealed ghostly enemy tokens currently awaiting a `FullTurn` vs `LimitedCombat` response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pending_attack: Option<ClientQueuedGhostlyAttack>,
 }
 
 /// Revealed ghostly enemy tokens waiting to attack a specific player before their next turn.
