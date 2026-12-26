@@ -7,7 +7,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import {
+  ENVY_AND_PITY_DISPLAY_NAMES,
+  ENVY_AND_PITY_NONE,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
@@ -373,6 +376,11 @@ export function JoinGame({
           {lobby.pursuitVariant && (
             <span className="setup-spine__context-value">
               {VARIANT_PURSUIT_LABEL}
+            </span>
+          )}
+          {lobby.envyAndPity && lobby.envyAndPity !== ENVY_AND_PITY_NONE && (
+            <span className="setup-spine__context-value">
+              {VARIANT_LABEL_ENVY_AND_PITY} ({ENVY_AND_PITY_DISPLAY_NAMES[lobby.envyAndPity]})
             </span>
           )}
           {dayNightSummary && (

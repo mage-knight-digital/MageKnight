@@ -285,7 +285,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft,
+    higherLevelDraft, envyAndPity,
     pendingCooperativeAssault, cooperativeAssault,
   } = value;
   return isId(phase) &&
@@ -315,6 +315,7 @@ function isSnapshot(value: unknown): boolean {
     (concedeAllowed === undefined || typeof concedeAllowed === "boolean") &&
     (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
     (higherLevelDraft === undefined || typeof higherLevelDraft === "boolean") &&
+    (envyAndPity === undefined || isEnvyAndPityVariant(envyAndPity)) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault));
 }

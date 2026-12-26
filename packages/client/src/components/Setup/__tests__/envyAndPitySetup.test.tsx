@@ -9,6 +9,7 @@ import {
   supportsEnvyAndPity,
 } from "@mage-knight/shared";
 import { AdventureStep } from "../AdventureStep";
+import { JoinGame } from "../JoinGame";
 import { LobbyScreen } from "../LobbyScreen";
 import { MarchReview } from "../MarchReview";
 import {
@@ -166,5 +167,26 @@ describe("Envy and Pity setup & lobby UI", () => {
       />
     );
     expect(lobbyHtml).toContain("Envy &amp; Pity (Normal)");
+
+    const joinHtml = renderToStaticMarkup(
+      <JoinGame
+        serverUrl="http://localhost:3001"
+        initialGameId="ABC234"
+        initialLobby={{
+          gameId: "ABC234",
+          scenarioId: SCENARIO_FULL_CONQUEST_2P,
+          playerCount: 2,
+          status: "lobby",
+          slots: [
+            { playerId: "player_0", heroId: "arythea", ready: true },
+            { playerId: null, heroId: null, ready: false },
+          ],
+          envyAndPity: ENVY_AND_PITY_INTENSE,
+        }}
+        onJoined={() => {}}
+        onBackToMenu={() => {}}
+      />
+    );
+    expect(joinHtml).toContain("Envy &amp; Pity (Intense)");
   });
 });

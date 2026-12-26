@@ -664,6 +664,11 @@ pub(super) fn apply_resolve_pity_wound(
             "ResolvePityWound: no active PityWoundChoice pending".to_string(),
         ));
     }
+    if crate::legal_actions::pity_pending_player_idx(state) != Some(player_idx) {
+        return Err(ApplyError::InternalError(
+            "ResolvePityWound: another player must resolve PityWoundChoice first".to_string(),
+        ));
+    }
     let wound_pos = if remove_wound {
         let Some(pos) = state.players[player_idx]
             .deck

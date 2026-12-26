@@ -28,6 +28,7 @@ use mk_types::state::{
 
 const PLAYER_0: &str = "player_0";
 const PLAYER_1: &str = "player_1";
+const MAGIC_FAMILIARS_INSTANCE_ID: &str = "mf_1";
 
 fn count_player_wounds(player: &PlayerState) -> usize {
     player
@@ -232,7 +233,7 @@ fn normal_night_applies_pity_only_and_gates_tactics_selection_pre_draw() {
 
     // Resolving remove_wound: true removes 1 wound, increments pile, draws hand, sets Checkpoint.
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let resolve_result = apply_legal_action(
         &mut state,
         &mut undo,
         1,
@@ -241,6 +242,14 @@ fn normal_night_applies_pity_only_and_gates_tactics_selection_pre_draw() {
     )
     .expect("ResolvePityWound should succeed");
 
+    assert!(
+        resolve_result
+            .events
+            .iter()
+            .all(|e| !matches!(e, GameEvent::WoundTaken { .. })),
+        "removing a wound via Pity must not emit WoundTaken: {:?}",
+        resolve_result.events
+    );
     assert!(state.players[1].pending.active.is_none());
     assert_eq!(count_player_wounds(&state.players[1]), 0);
     assert_eq!(state.wound_pile_count, Some(11));
@@ -435,7 +444,7 @@ fn pity_defers_magic_familiars_unit_maintenance_without_collision() {
     seed_cards(&mut state, 0, 6, 0);
     seed_cards(&mut state, 1, 6, 1);
     state.players[1].units.push(PlayerUnit {
-        instance_id: UnitInstanceId::from("mf_1"),
+        instance_id: UnitInstanceId::from(MAGIC_FAMILIARS_INSTANCE_ID),
         unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
         level: 2,
         state: UnitState::Ready,
@@ -618,4 +627,90 @@ fn final_turns_round_end_skips_envy_and_pity_directly_to_game_end() {
     assert_eq!(count_player_wounds(&state.players[0]), 0);
     assert_eq!(count_player_wounds(&state.players[1]), 2);
     assert!(state.players[1].pending.active.is_none());
+}
+
+#[test]
+fn pity_detects_sole_wound_in_non_deck_zones() {
+    for zone in ["hand", "discard", "play_area", "time_bending_set_aside_cards"] {
+        let mut state = make_2p_state(EnvyAndPityVariant::Normal, TimeOfDay::Night);
+        state.wound_pile_count = Some(10);
+        state.players[0].fame = 12;
+        state.players[1].fame = 2;
+        seed_cards(&mut state, 0, 6, 0);
+        seed_cards(&mut state, 1, 6, 0);
+
+        let wound = CardId::from(CARD_WOUND);
+        match zone {
+            "hand" => state.players[1].hand.push(wound),
+            "discard" => state.players[1].discard.push(wound),
+            "play_area" => state.players[1].play_area.push(wound),
+            "time_bending_set_aside_cards" => {
+                state.players[1].time_bending_set_aside_cards.push(wound);
+            }
+            _ => unreachable!(),
+        }
+
+        let mut undo = UndoStack::new();
+        trigger_round_end_by_player(&mut state, &mut undo, 0);
+
+        assert!(
+            matches!(
+                state.players[1].pending.active,
+                Some(ActivePending::PityWoundChoice)
+            ),
+            "expected PityWoundChoice when sole wound is in {zone}"
+        );
+        assert!(state.players[1].hand.is_empty(), "zone={zone}");
+        assert!(state.players[1].discard.is_empty(), "zone={zone}");
+        assert!(state.players[1].play_area.is_empty(), "zone={zone}");
+        assert!(
+            state.players[1].time_bending_set_aside_cards.is_empty(),
+            "zone={zone}"
+        );
+        assert_eq!(state.players[1].deck.len(), 7, "zone={zone}");
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolvePityWound { remove_wound: true },
+            epoch,
+        )
+        .expect("ResolvePityWound should remove wound moved from non-deck zone");
+        assert_eq!(count_player_wounds(&state.players[1]), 0, "zone={zone}");
+        assert_eq!(state.wound_pile_count, Some(11), "zone={zone}");
+    }
+}
+
+#[test]
+fn out_of_order_resolve_pity_wound_rejects_without_mutating_pending() {
+    let mut state = make_2p_state(EnvyAndPityVariant::Intense, TimeOfDay::Night);
+    state.players[0].fame = 5;
+    state.players[1].fame = 5;
+    seed_cards(&mut state, 0, 6, 1);
+    seed_cards(&mut state, 1, 6, 1);
+
+    let mut undo = UndoStack::new();
+    trigger_round_end_by_player(&mut state, &mut undo, 0);
+
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolvePityWound { remove_wound: true },
+        epoch,
+    );
+    assert!(err.is_err());
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::PityWoundChoice)
+    ));
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(ActivePending::PityWoundChoice)
+    ));
+    assert_eq!(count_player_wounds(&state.players[1]), 1);
+    assert_eq!(state.action_epoch, epoch);
 }

@@ -21,6 +21,8 @@ import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
+  ENVY_AND_PITY_INTENSE,
+  ENVY_AND_PITY_NORMAL,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -38,6 +40,7 @@ import {
   SCENARIO_FIRST_RECONNAISSANCE,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_COOPERATION_2P,
+  SCENARIO_SOLO_CONQUEST,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_MINE,
@@ -3175,10 +3178,10 @@ test("forwards envyAndPity in competitive hotseat new_game, omits in solo/coop, 
         { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
       ],
       scenarioId: SCENARIO_FULL_CONQUEST_2P,
-      envyAndPity: "intense",
+      envyAndPity: ENVY_AND_PITY_INTENSE,
     });
     const hotseatSent = JSON.parse(conn.sent[conn.sent.length - 1]!);
-    expect(hotseatSent.envyAndPity).toBe("intense");
+    expect(hotseatSent.envyAndPity).toBe(ENVY_AND_PITY_INTENSE);
 
     conn.connection.sendNewGame({
       launchMode: GAME_LAUNCH_MODE_HOTSEAT,
@@ -3189,7 +3192,7 @@ test("forwards envyAndPity in competitive hotseat new_game, omits in solo/coop, 
         { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
       ],
       scenarioId: SCENARIO_FULL_COOPERATION_2P,
-      envyAndPity: "normal",
+      envyAndPity: ENVY_AND_PITY_NORMAL,
     });
     const coopSent = JSON.parse(conn.sent[conn.sent.length - 1]!);
     expect(coopSent.envyAndPity).toBeUndefined();
@@ -3199,8 +3202,8 @@ test("forwards envyAndPity in competitive hotseat new_game, omits in solo/coop, 
       playerIds: ["player_0"],
       heroIds: [HERO_ARYTHEA],
       seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
-      scenarioId: "solo_conquest",
-      envyAndPity: "normal",
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      envyAndPity: ENVY_AND_PITY_NORMAL,
     });
     const soloSent = JSON.parse(conn.sent[conn.sent.length - 1]!);
     expect(soloSent.envyAndPity).toBeUndefined();
@@ -3225,11 +3228,13 @@ test("forwards envyAndPity in competitive hotseat new_game, omits in solo/coop, 
     online.deliver(
       JSON.stringify({
         type: SERVER_MSG_LOBBY_UPDATE,
-        lobby: { ...baseLobby, envyAndPity: "normal" },
+        lobby: { ...baseLobby, envyAndPity: ENVY_AND_PITY_NORMAL },
       })
     );
     expect(online.options.onLobbyUpdate.mock.calls.length).toBe(validBefore + 1);
-    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].envyAndPity).toBe("normal");
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].envyAndPity).toBe(
+      ENVY_AND_PITY_NORMAL
+    );
 
     const errBefore = online.options.onError.mock.calls.length;
     online.deliver(
@@ -3239,6 +3244,48 @@ test("forwards envyAndPity in competitive hotseat new_game, omits in solo/coop, 
       })
     );
     expect(online.options.onError.mock.calls.length).toBe(errBefore + 1);
+
+    const stateOmittedBefore = online.options.onGameUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        events: [],
+        legal_actions: [],
+        epoch: 0,
+      })
+    );
+    expect(
+      online.options.onGameUpdate.mock.calls[stateOmittedBefore]?.[0].envyAndPity
+    ).toBeUndefined();
+
+    const stateValidBefore = online.options.onGameUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { envyAndPity: ENVY_AND_PITY_NORMAL }),
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(online.options.onGameUpdate.mock.calls[stateValidBefore]?.[0].envyAndPity).toBe(
+      ENVY_AND_PITY_NORMAL
+    );
+
+    const stateErrBefore = online.options.onError.mock.calls.length;
+    const stateUpdatesBeforeInvalid = online.options.onGameUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { envyAndPity: "extreme" }),
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(online.options.onGameUpdate.mock.calls.length).toBe(stateUpdatesBeforeInvalid);
+    expect(online.options.onError.mock.calls.length).toBe(stateErrBefore + 1);
   } finally {
     online.connection.disconnect();
   }
