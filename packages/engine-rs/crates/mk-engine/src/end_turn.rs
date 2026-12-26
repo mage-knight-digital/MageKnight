@@ -311,9 +311,10 @@ fn apply_banner_protection_choice(state: &mut GameState, player_idx: usize) -> b
 }
 
 /// Source Opening: settle any returned Source Opening for the ending player.
-/// If the returning player spent an extra die, grant a crystal of that die's basic color
-/// to the skill owner and prompt for reroll. Never clears unreturned center placements or
-/// another player's pending Source Opening settlement.
+/// When the returner spent an extra die, auto-settles directly into `SourceOpeningReroll`
+/// (granting the owner a crystal) if only 1 distinct basic color was spent, or pauses on
+/// `SourceOpeningDieChoice` when 2+ distinct basic colors are eligible. Never clears
+/// unreturned center placements or another player's pending Source Opening settlement.
 pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: usize) -> bool {
     let player_id = state.players[player_idx].id.clone();
     let base_allowance = crate::mana::normal_source_dice_allowance(state, player_idx) as u32;
