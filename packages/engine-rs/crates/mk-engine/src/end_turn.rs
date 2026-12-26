@@ -1880,7 +1880,8 @@ fn finalize_game_end(state: &mut GameState) {
     // Determine winning player from rankings.
     // In solo or cooperative conquest/Volkare/faction-leader scenarios, failing the scenario
     // objective is a defeat even though the team score is still calculated and multiple players share it.
-    let objective_failed = (!state.scenario_config.pvp_enabled || state.players.len() == 1)
+    let objective_failed = (mk_data::scenarios::is_cooperative_scenario(&state.scenario_config)
+        || state.players.len() == 1)
         && matches!(
             state.scenario_config.end_trigger,
             ScenarioEndTrigger::CityConquered
@@ -2628,6 +2629,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize, eligible_for_pit
     player.flags.remove(PlayerFlags::IS_TIME_BENT_TURN);
     player.flags.remove(PlayerFlags::SPARING_POWER_USED_THIS_TURN);
     player.last_move_from = None;
+    player.turn_move_history.clear();
     player.tactic_state = TacticState::default();
     if player
         .pending

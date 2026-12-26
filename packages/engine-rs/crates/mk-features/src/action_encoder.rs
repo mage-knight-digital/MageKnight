@@ -31,6 +31,7 @@ use crate::vocab::{
     ACTION_FLIP_SKILL_BACK, ACTION_PERFORM_INCANTATION, ACTION_PROPOSE_VOLKARE_COOP,
     ACTION_PURSUE_STRAGGLERS, ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_VOLKARE_ATTACK,
     ACTION_RESPOND_TO_VOLKARE_COOP, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_SEAL_GRAVEYARD,
+    ACTION_SKIP_FREE_EXPLORE,
     ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
 };
 
@@ -266,6 +267,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::PerformIncantation => ACTION_PERFORM_INCANTATION,
         LegalAction::AltarTribute { .. } => "ALTAR_TRIBUTE",
         LegalAction::SealGraveyard { .. } => ACTION_SEAL_GRAVEYARD,
+        LegalAction::SkipFreeExplore => ACTION_SKIP_FREE_EXPLORE,
         LegalAction::SelectReward { .. } => "SELECT_REWARD",
         LegalAction::ResolveBookOfWisdom { .. } => "RESOLVE_BOOK_OF_WISDOM",
         LegalAction::ResolveTomeOfAllSpells { .. } => "RESOLVE_TOME_OF_ALL_SPELLS",
@@ -931,6 +933,7 @@ fn populate_action_features(
         | LegalAction::EndMovement
         | LegalAction::ForfeitTurn
         | LegalAction::UseFactionToken { .. }
+        | LegalAction::SkipFreeExplore
         | LegalAction::Undo => {}
         LegalAction::SealGraveyard { mana_source } => {
             scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
@@ -1806,6 +1809,7 @@ mod tests {
                     die_id: None,
                 },
             },
+            LegalAction::SkipFreeExplore,
             LegalAction::SelectReward { card_id: card.clone(), reward_index: 0, unit_id: None },
             LegalAction::ResolveBookOfWisdom { selection_index: 0 },
             LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },

@@ -50,6 +50,15 @@ export const SCENARIO_REALM_OF_THE_DEAD_COOP_2P = "realm_of_the_dead_coop_2p" as
 export const SCENARIO_REALM_OF_THE_DEAD_COOP_3P = "realm_of_the_dead_coop_3p" as const;
 export const SCENARIO_REALM_OF_THE_DEAD_COOP_4P = "realm_of_the_dead_coop_4p" as const;
 export const SCENARIO_REALM_OF_THE_DEAD_SOLO = "realm_of_the_dead_solo" as const;
+export const SCENARIO_HIDDEN_VALLEY_COMP = "hidden_valley_comp" as const;
+export const SCENARIO_HIDDEN_VALLEY_COMP_2P = "hidden_valley_comp_2p" as const;
+export const SCENARIO_HIDDEN_VALLEY_COMP_3P = "hidden_valley_comp_3p" as const;
+export const SCENARIO_HIDDEN_VALLEY_COMP_4P = "hidden_valley_comp_4p" as const;
+export const SCENARIO_HIDDEN_VALLEY_COOP = "hidden_valley_coop" as const;
+export const SCENARIO_HIDDEN_VALLEY_COOP_2P = "hidden_valley_coop_2p" as const;
+export const SCENARIO_HIDDEN_VALLEY_COOP_3P = "hidden_valley_coop_3p" as const;
+export const SCENARIO_HIDDEN_VALLEY_COOP_4P = "hidden_valley_coop_4p" as const;
+export const SCENARIO_HIDDEN_VALLEY_SOLO = "hidden_valley_solo" as const;
 export const SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 export const SCENARIO_MINE_LIBERATION_2P = "mine_liberation_2p" as const;
 export const SCENARIO_MINE_LIBERATION_3P = "mine_liberation_3p" as const;
@@ -236,6 +245,15 @@ export type ScenarioId =
   | typeof SCENARIO_REALM_OF_THE_DEAD_COOP_3P
   | typeof SCENARIO_REALM_OF_THE_DEAD_COOP_4P
   | typeof SCENARIO_REALM_OF_THE_DEAD_SOLO
+  | typeof SCENARIO_HIDDEN_VALLEY_COMP
+  | typeof SCENARIO_HIDDEN_VALLEY_COMP_2P
+  | typeof SCENARIO_HIDDEN_VALLEY_COMP_3P
+  | typeof SCENARIO_HIDDEN_VALLEY_COMP_4P
+  | typeof SCENARIO_HIDDEN_VALLEY_COOP
+  | typeof SCENARIO_HIDDEN_VALLEY_COOP_2P
+  | typeof SCENARIO_HIDDEN_VALLEY_COOP_3P
+  | typeof SCENARIO_HIDDEN_VALLEY_COOP_4P
+  | typeof SCENARIO_HIDDEN_VALLEY_SOLO
   | typeof SCENARIO_MINE_LIBERATION
   | typeof SCENARIO_MINE_LIBERATION_2P
   | typeof SCENARIO_MINE_LIBERATION_3P
@@ -334,6 +352,15 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_REALM_OF_THE_DEAD_COOP_3P]: "Realm of the Dead (Cooperative)",
   [SCENARIO_REALM_OF_THE_DEAD_COOP_4P]: "Realm of the Dead (Cooperative)",
   [SCENARIO_REALM_OF_THE_DEAD_SOLO]: "Realm of the Dead (Solo)",
+  [SCENARIO_HIDDEN_VALLEY_COMP]: "The Hidden Valley (Competitive)",
+  [SCENARIO_HIDDEN_VALLEY_COMP_2P]: "The Hidden Valley (Competitive)",
+  [SCENARIO_HIDDEN_VALLEY_COMP_3P]: "The Hidden Valley (Competitive)",
+  [SCENARIO_HIDDEN_VALLEY_COMP_4P]: "The Hidden Valley (Competitive)",
+  [SCENARIO_HIDDEN_VALLEY_COOP]: "The Hidden Valley (Cooperative)",
+  [SCENARIO_HIDDEN_VALLEY_COOP_2P]: "The Hidden Valley (Cooperative)",
+  [SCENARIO_HIDDEN_VALLEY_COOP_3P]: "The Hidden Valley (Cooperative)",
+  [SCENARIO_HIDDEN_VALLEY_COOP_4P]: "The Hidden Valley (Cooperative)",
+  [SCENARIO_HIDDEN_VALLEY_SOLO]: "The Hidden Valley (Solo)",
   [SCENARIO_MINE_LIBERATION]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_2P]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_3P]: "Mine Liberation",
@@ -496,6 +523,21 @@ export function isRealmOfTheDeadScenario(scenarioId: string | undefined): boolea
   );
 }
 
+/** Returns `true` for any Hidden Valley scenario ID (Competitive, Cooperative, or Solo). */
+export function isHiddenValleyScenario(scenarioId: string | undefined): boolean {
+  return (
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COMP ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COMP_2P ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COMP_3P ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COMP_4P ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COOP ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COOP_2P ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COOP_3P ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COOP_4P ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_SOLO
+  );
+}
+
 /** Returns `true` for scenarios that support the Balanced Development scoring variant. */
 export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
   return (
@@ -510,7 +552,10 @@ export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
     scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_4P ||
     scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_2P ||
     scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_3P ||
-    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_4P
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_4P ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COOP_2P ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COOP_3P ||
+    scenarioId === SCENARIO_HIDDEN_VALLEY_COOP_4P
   );
 }
 
@@ -538,7 +583,8 @@ export function getScenarioExpansions(
   const withTezla =
     (isLostRelicScenario(scenarioId) ||
       isLifeAndDeathScenario(scenarioId) ||
-      isRealmOfTheDeadScenario(scenarioId)) &&
+      isRealmOfTheDeadScenario(scenarioId) ||
+      isHiddenValleyScenario(scenarioId)) &&
     !selected.includes(EXPANSION_SHADES_OF_TEZLA)
       ? [...selected, EXPANSION_SHADES_OF_TEZLA]
       : selected;

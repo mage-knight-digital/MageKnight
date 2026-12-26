@@ -207,6 +207,8 @@ pub enum LegalAction {
     },
     PlunderSite,
     DeclinePlunder,
+    /// Decline an optional post-combat Free Explore (Hidden Valley).
+    SkipFreeExplore,
     ResolveGladeWound {
         choice: GladeWoundChoice,
     },

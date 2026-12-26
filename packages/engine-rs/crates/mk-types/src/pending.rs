@@ -1084,6 +1084,10 @@ pub enum ActivePending {
     HigherLevelDraft(PendingHigherLevelDraft),
     /// Variant: end-of-Night Action Upgrades deck-building prompt (#492).
     ActionUpgrades(PendingActionUpgrades),
+    /// Hidden Valley: optional non-adjacent free tile explores earned by defeating rampaging Elementalists.
+    FreeExplore {
+        remaining: u32,
+    },
 }
 
 /// Sub-phase for the Action Upgrades end-of-Night choice (#492).
@@ -1218,6 +1222,8 @@ pub enum DeferredPending {
     LevelUps(ArrayVec<u8, MAX_PENDING_LEVEL_UPS>),
     LevelUpRewards(Vec<PendingLevelUpReward>),
     AttackDefeatFame(ArrayVec<AttackDefeatFameTracker, MAX_ATTACK_DEFEAT_FAME>),
+    /// Hidden Valley: deferred free non-adjacent tile explores queued until after site rewards.
+    FreeExplores(u32),
 }
 
 // =============================================================================

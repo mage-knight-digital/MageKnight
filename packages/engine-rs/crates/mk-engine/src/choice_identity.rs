@@ -117,6 +117,7 @@ pub fn option_action_identity(
         | ActivePending::ControlOverOffers { .. }
         | ActivePending::SelectSecretSiteHex(_)
         | ActivePending::HigherLevelDraft(_)
-        | ActivePending::ActionUpgrades(_) => None,
+        | ActivePending::ActionUpgrades(_)
+        | ActivePending::FreeExplore { .. } => None,
     }
 }

@@ -12,6 +12,8 @@ import type {
   DayNightSequenceConfig,
   EnvyAndPityVariant,
   ExpansionId,
+  FriendlyGameVariantKey,
+  FriendlyGameVariants,
   MagicalSealsVariant,
   RampageVariant,
   TimeOfDay,
@@ -53,10 +55,14 @@ import {
   VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_FRIENDLY_MANA,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
+  VARIANT_LABEL_NO_INTERACTIVE_SKILLS,
+  VARIANT_LABEL_NO_INTERACTIVE_SPELLS,
+  VARIANT_LABEL_NO_PVP_COMBAT,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_DESCRIPTION,
@@ -147,6 +153,8 @@ interface AdventureStepProps {
   readonly onGhostlyAttacksChange?: (enabled: boolean) => void;
   readonly envyAndPity?: EnvyAndPityVariant;
   readonly onEnvyAndPityChange?: (variant: EnvyAndPityVariant | undefined) => void;
+  readonly friendlyVariants?: FriendlyGameVariants;
+  readonly onToggleFriendlyVariant?: (key: FriendlyGameVariantKey) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -218,6 +226,8 @@ export function AdventureStep({
   onGhostlyAttacksChange,
   envyAndPity,
   onEnvyAndPityChange,
+  friendlyVariants,
+  onToggleFriendlyVariant,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -613,6 +623,48 @@ export function AdventureStep({
               ))}
             </div>
           )}
+
+        {friendlyVariants !== undefined && onToggleFriendlyVariant && (
+          <div className="setup-feature__option" role="group" aria-label="Friendly Rules">
+            <span className="setup-feature__option-label">Friendly Rules</span>
+            {playerCount > 1 && (
+              <>
+                <button
+                  type="button"
+                  className={`setup-toggle ${friendlyVariants.noInteractiveSpells ? "is-on" : ""}`}
+                  onClick={() => onToggleFriendlyVariant("noInteractiveSpells")}
+                  aria-pressed={friendlyVariants.noInteractiveSpells}
+                >
+                  {VARIANT_LABEL_NO_INTERACTIVE_SPELLS}
+                </button>
+                <button
+                  type="button"
+                  className={`setup-toggle ${friendlyVariants.noInteractiveSkills ? "is-on" : ""}`}
+                  onClick={() => onToggleFriendlyVariant("noInteractiveSkills")}
+                  aria-pressed={friendlyVariants.noInteractiveSkills}
+                >
+                  {VARIANT_LABEL_NO_INTERACTIVE_SKILLS}
+                </button>
+                <button
+                  type="button"
+                  className={`setup-toggle ${friendlyVariants.noPvpCombat ? "is-on" : ""}`}
+                  onClick={() => onToggleFriendlyVariant("noPvpCombat")}
+                  aria-pressed={friendlyVariants.noPvpCombat}
+                >
+                  {VARIANT_LABEL_NO_PVP_COMBAT}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className={`setup-toggle ${friendlyVariants.friendlyMana ? "is-on" : ""}`}
+              onClick={() => onToggleFriendlyVariant("friendlyMana")}
+              aria-pressed={friendlyVariants.friendlyMana}
+            >
+              {VARIANT_LABEL_FRIENDLY_MANA}
+            </button>
+          </div>
+        )}
 
         {rampageVariant !== undefined && onRampageVariantChange && (
           <div

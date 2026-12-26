@@ -388,6 +388,15 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
         ActivePending::SourceOpeningReroll { .. } => Cow::Borrowed("Source opening reroll"),
         ActivePending::Meditation(_) => Cow::Borrowed("Meditation"),
         ActivePending::PlunderDecision => Cow::Borrowed("Plunder decision"),
+        ActivePending::FreeExplore { remaining } => {
+            if *remaining == 1 {
+                Cow::Borrowed("Free explore — place a tile anywhere or skip")
+            } else {
+                Cow::Owned(format!(
+                    "Free explore ({remaining} remaining) — place a tile anywhere or skip"
+                ))
+            }
+        }
         ActivePending::VolkareAttack(_) => Cow::Borrowed("Volkare attacks"),
         ActivePending::GhostlyAttack(_) => Cow::Borrowed("Ghostly Attack"),
         ActivePending::UnitMaintenance(_) => Cow::Borrowed("Unit maintenance"),
@@ -706,7 +715,8 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         | ActivePending::ChallengeRampagingSelection(_)
         | ActivePending::PursuitMoveChoice(_)
         | ActivePending::HigherLevelDraft(_)
-        | ActivePending::ActionUpgrades(_) => Vec::new(),
+        | ActivePending::ActionUpgrades(_)
+        | ActivePending::FreeExplore { .. } => Vec::new(),
     }
 }
 
@@ -947,7 +957,8 @@ pub fn describe_pending_choice_option_semantics(
         | ActivePending::ControlOverOffers { .. }
         | ActivePending::SelectSecretSiteHex(_)
         | ActivePending::HigherLevelDraft(_)
-        | ActivePending::ActionUpgrades(_) => None,
+        | ActivePending::ActionUpgrades(_)
+        | ActivePending::FreeExplore { .. } => None,
     }
 }
 

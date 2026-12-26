@@ -7,14 +7,21 @@ import {
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
+  DEFAULT_FRIENDLY_VARIANTS,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_LABEL_FRIENDLY_MANA,
+  VARIANT_LABEL_NO_INTERACTIVE_SKILLS,
+  VARIANT_LABEL_NO_INTERACTIVE_SPELLS,
+  VARIANT_LABEL_NO_PVP_COMBAT,
   expandDayNightSequencePreview,
   formatDayNightSequenceSummary,
+  formatFriendlyVariantLabels,
   formatScenarioRounds,
   formatTimeOfDay,
   formatTimeOfDayGlyph,
   getNonStandardDayNightSequence,
+  hasAnyFriendlyVariant,
   supportsDayNightSequence,
 } from "../src/index.js";
 
@@ -159,5 +166,42 @@ describe("day/night sequence helpers", () => {
     expect(
       expandDayNightSequencePreview({ mode: DAY_NIGHT_MODE_DARKNESS_IS_COMING }, 6)
     ).toEqual([]);
+  });
+});
+
+describe("friendly game variant helpers", () => {
+  it("detects active toggles and formats display labels in canonical order", () => {
+    expect(hasAnyFriendlyVariant(undefined)).toBe(false);
+    expect(hasAnyFriendlyVariant(DEFAULT_FRIENDLY_VARIANTS)).toBe(false);
+    expect(formatFriendlyVariantLabels(undefined)).toEqual([]);
+    expect(formatFriendlyVariantLabels(DEFAULT_FRIENDLY_VARIANTS)).toEqual([]);
+
+    expect(
+      hasAnyFriendlyVariant({
+        ...DEFAULT_FRIENDLY_VARIANTS,
+        friendlyMana: true,
+      })
+    ).toBe(true);
+    expect(
+      formatFriendlyVariantLabels({
+        noInteractiveSpells: true,
+        noInteractiveSkills: true,
+        noPvpCombat: true,
+        friendlyMana: true,
+      })
+    ).toEqual([
+      VARIANT_LABEL_NO_INTERACTIVE_SPELLS,
+      VARIANT_LABEL_NO_INTERACTIVE_SKILLS,
+      VARIANT_LABEL_NO_PVP_COMBAT,
+      VARIANT_LABEL_FRIENDLY_MANA,
+    ]);
+    expect(
+      formatFriendlyVariantLabels({
+        noInteractiveSpells: false,
+        noInteractiveSkills: true,
+        noPvpCombat: false,
+        friendlyMana: true,
+      })
+    ).toEqual([VARIANT_LABEL_NO_INTERACTIVE_SKILLS, VARIANT_LABEL_FRIENDLY_MANA]);
   });
 });

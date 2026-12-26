@@ -128,6 +128,7 @@ impl UndoPolicy {
             | LegalAction::HealUnitAtSite { .. }
             | LegalAction::SpendHealingOnUnit { .. }
             | LegalAction::DeclinePlunder
+            | LegalAction::SkipFreeExplore
             | LegalAction::ResolveGladeWound { .. }
             | LegalAction::RecruitUnit { .. }
             | LegalAction::ActivateUnit { .. }

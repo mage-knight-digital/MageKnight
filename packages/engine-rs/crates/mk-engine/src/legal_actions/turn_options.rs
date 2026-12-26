@@ -210,11 +210,10 @@ pub(super) fn can_initiate_mana_search(state: &GameState, player_idx: usize) -> 
     }
 
     // At least one rerollable die must exist
-    state
-        .source
-        .dice
-        .iter()
-        .any(|die| crate::mana::is_in_source(state, die))
+    state.source.dice.iter().any(|die| {
+        crate::mana::is_in_source(state, die)
+            && !crate::mana::is_gold_die_reroll_or_reset_blocked(state, die)
+    })
 }
 
 /// Enumerate AssignBanner actions for banner cards in hand × eligible units.
