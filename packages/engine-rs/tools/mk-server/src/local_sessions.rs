@@ -19,14 +19,14 @@ use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
-use mk_types::state::GameState;
+use mk_types::state::{CustomMapConfig, GameState};
 
 use crate::lobby::{
     apply_balanced_development, apply_city_level_override, apply_competitive_variants,
-    apply_higher_level_variant_option, apply_volkare_camp_variant, apply_volkare_difficulty_option,
-    build_multiplayer_initial_events,
-    constant_time_eq, generate_opaque_token, make_player_state_update, resolve_seed,
-    validate_multiplayer_scenario, LobbyError,
+    apply_custom_map_override, apply_higher_level_variant_option, apply_volkare_camp_variant,
+    apply_volkare_difficulty_option, build_multiplayer_initial_events, constant_time_eq,
+    generate_opaque_token, make_player_state_update, resolve_seed, validate_multiplayer_scenario,
+    LobbyError,
 };
 use crate::protocol::{
     LaunchMode, NewGamePlayer, ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL,
@@ -106,6 +106,7 @@ impl GameSession {
             rampage_variant,
             volkare_camp_tile: _,
             control_over_offers,
+            custom_map,
         } = options;
         if starting_level.is_some() || higher_level_influence_per_level.is_some() {
             return Err(LobbyError::InvalidPayload(
@@ -121,6 +122,11 @@ impl GameSession {
             return Err(LobbyError::InvalidScenario(
                 "Competitive catch-up variants are only available for competitive multiplayer games (2-4 players)."
                     .to_string(),
+            ));
+        }
+        if custom_map.is_some() {
+            return Err(LobbyError::InvalidMapConfig(
+                "Custom map configuration is not supported on training drills.".to_string(),
             ));
         }
         if rampage_variant != RampageVariant::None {
@@ -194,6 +200,7 @@ impl GameSession {
                 rampage_variant: RampageVariant::None,
                 volkare_camp_tile: None,
                 control_over_offers: false,
+                custom_map: None,
             },
         )
         .map_err(|e| e.message())
@@ -222,6 +229,7 @@ impl GameSession {
             rampage_variant,
             volkare_camp_tile,
             control_over_offers,
+            custom_map,
         } = options;
         day_night_sequence
             .validate()
@@ -258,6 +266,7 @@ impl GameSession {
             volkare_race_level,
         )?;
         apply_competitive_variants(&mut scenario_config, 1, variants)?;
+        apply_custom_map_override(&mut scenario_config, custom_map.as_ref())?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
                 .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
@@ -306,6 +315,7 @@ impl GameSession {
                 rampage_variant: RampageVariant::None,
                 volkare_camp_tile: None,
                 control_over_offers: false,
+                custom_map: None,
             },
         )
     }
@@ -334,6 +344,7 @@ impl GameSession {
             rampage_variant,
             volkare_camp_tile,
             control_over_offers,
+            custom_map,
         } = options;
         if control_over_offers {
             return Err(LobbyError::InvalidPayload(
@@ -387,6 +398,7 @@ impl GameSession {
             volkare_race_level,
         )?;
         apply_competitive_variants(&mut scenario_config, player_count, variants)?;
+        apply_custom_map_override(&mut scenario_config, custom_map.as_ref())?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let any_team = players.iter().any(|player| player.team.is_some());
         let all_teams = players.iter().all(|player| player.team.is_some());
@@ -564,6 +576,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub(crate) volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     pub(crate) variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+    pub(crate) custom_map: Option<CustomMapConfig>,
 }
 
 #[derive(Debug, Default)]
@@ -592,6 +605,7 @@ pub(crate) struct NewGameParams {
     pub(crate) volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub(crate) volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     pub(crate) variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+    pub(crate) custom_map: Option<CustomMapConfig>,
 }
 
 pub(crate) fn create_session_from_new_game(
@@ -621,6 +635,7 @@ pub(crate) fn create_session_from_new_game(
         rampage_variant: params.rampage_variant.unwrap_or_default(),
         volkare_camp_tile: params.volkare_camp_tile,
         control_over_offers: params.control_over_offers.unwrap_or(false),
+        custom_map: params.custom_map,
     };
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {

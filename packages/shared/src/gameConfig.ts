@@ -77,6 +77,72 @@ export function normalizeCompetitiveVariants(
   if (variants.envyAndPity) out.envyAndPity = variants.envyAndPity;
   return Object.keys(out).length > 0 ? out : undefined;
 }
+
+export const MAP_SHAPE_WEDGE = "wedge" as const;
+export const MAP_SHAPE_OPEN3 = "open3" as const;
+export const MAP_SHAPE_OPEN4 = "open4" as const;
+export const MAP_SHAPE_OPEN5 = "open5" as const;
+export const MAP_SHAPE_OPEN = "open" as const;
+export const MAP_SHAPE_PREDEFINED = "predefined" as const;
+
+export const CUSTOM_MAP_SHAPES = [
+  MAP_SHAPE_WEDGE,
+  MAP_SHAPE_OPEN3,
+  MAP_SHAPE_OPEN4,
+  MAP_SHAPE_OPEN5,
+] as const;
+
+export type MapShapeId = (typeof CUSTOM_MAP_SHAPES)[number];
+
+export const MAP_SHAPE_LABELS: Readonly<Record<MapShapeId, string>> = {
+  [MAP_SHAPE_WEDGE]: "Wedge",
+  [MAP_SHAPE_OPEN3]: "Open (3 cols)",
+  [MAP_SHAPE_OPEN4]: "Open (4 cols)",
+  [MAP_SHAPE_OPEN5]: "Open (5 cols)",
+};
+
+/** Optional overrides for a scenario's map shape and per-type tile counts. */
+export interface CustomMapConfig {
+  readonly mapShape?: MapShapeId;
+  readonly countrysideTileCount?: number;
+  readonly coreTileCount?: number;
+  readonly cityTileCount?: number;
+}
+
+export function hasCustomMapOverride(customMap?: CustomMapConfig): customMap is CustomMapConfig {
+  return Boolean(
+    customMap &&
+      (customMap.mapShape !== undefined ||
+        customMap.countrysideTileCount !== undefined ||
+        customMap.coreTileCount !== undefined ||
+        customMap.cityTileCount !== undefined)
+  );
+}
+
+/** Concise human-readable summary of a custom map override for review and lobby UIs. */
+export function formatCustomMapSummary(customMap: {
+  readonly mapShape?: string | null;
+  readonly countrysideTileCount?: number | null;
+  readonly coreTileCount?: number | null;
+  readonly cityTileCount?: number | null;
+}): string {
+  const parts: string[] = [];
+  if (customMap.mapShape) {
+    const normalized =
+      customMap.mapShape === MAP_SHAPE_OPEN ? MAP_SHAPE_OPEN5 : customMap.mapShape;
+    parts.push(MAP_SHAPE_LABELS[normalized as MapShapeId] ?? customMap.mapShape);
+  }
+  if (customMap.countrysideTileCount != null) {
+    parts.push(`${customMap.countrysideTileCount} CS`);
+  }
+  if (customMap.coreTileCount != null) {
+    parts.push(`${customMap.coreTileCount} Core`);
+  }
+  if (customMap.cityTileCount != null) {
+    parts.push(`${customMap.cityTileCount} ${customMap.cityTileCount === 1 ? "City" : "Cities"}`);
+  }
+  return parts.join(" · ");
+}
 /** Minimum valid starting level for the Higher-Level Start variant. */
 export const MIN_HIGHER_LEVEL = 2 as const;
 /** Maximum valid starting level for the Higher-Level Start variant. */
@@ -304,4 +370,6 @@ export interface GameConfig {
   readonly volkareRaceLevel?: import("./scenarios").VolkareRaceLevel;
   /** Optional competitive catch-up variant settings (e.g. Magical Seals #503). */
   readonly variants?: CompetitiveVariantsConfig;
+  /** Optional custom map shape and tile count overrides (ignored on training drills). */
+  readonly customMap?: CustomMapConfig;
 }

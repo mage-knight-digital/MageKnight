@@ -1788,6 +1788,25 @@ pub struct MagicalSeal {
     pub color: ManaColor,
 }
 
+/// Optional overrides for a scenario's map shape and per-type tile counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CustomMapConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub map_shape: Option<MapShape>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub countryside_tile_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub core_tile_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub city_tile_count: Option<u32>,
+}
+
 /// Scenario configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScenarioConfig {

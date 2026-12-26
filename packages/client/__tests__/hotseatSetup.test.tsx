@@ -21,6 +21,10 @@ import {
   HERO_KRANG,
   HERO_TOVAK,
   HERO_WOLFHAWK,
+  MAP_SHAPE_OPEN3,
+  MAP_SHAPE_OPEN4,
+  MAP_SHAPE_OPEN5,
+  MAP_SHAPE_WEDGE,
   RAMPAGE_VARIANT_DISPLAY_NAMES,
   RAMPAGE_VARIANT_MORE_RAMPAGE,
   RAMPAGE_VARIANT_NONE,
@@ -43,6 +47,9 @@ import {
   SCENARIO_DRUID_NIGHTS_EPIC_3P,
   SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_2P,
   SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P,
+  SCENARIO_FIRST_RECONNAISSANCE_2P,
+  SCENARIO_FIRST_RECONNAISSANCE_3P,
+  SCENARIO_FIRST_RECONNAISSANCE_4P,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_FULL_CONQUEST_5P,
@@ -68,6 +75,7 @@ import {
   SCENARIO_LIFE_AND_DEATH_COOP_4P,
   SCENARIO_LIFE_AND_DEATH_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
+  TILE_HEX_OFFSETS,
   VARIANT_PURSUIT_LABEL,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -92,6 +100,11 @@ import {
   type GameConfig,
 } from "@mage-knight/shared";
 import {
+  buildCustomMapPreview,
+  validateCustomMapConfig,
+} from "../src/components/Setup/customMapPreview";
+import { LobbyScreen } from "../src/components/Setup/LobbyScreen";
+import {
   SETUP_FILTER_HOTSEAT,
   SETUP_FILTER_SOLO,
   SETUP_MODE_CREATE_ONLINE,
@@ -104,6 +117,7 @@ import {
 } from "../src/components/Setup/SetupScreen";
 import { HotseatPassScreen } from "../src/components/HotseatPassScreen";
 import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../src/rust";
+import { SCENARIO_MAPS, SCENARIO_MAP_DEFAULTS } from "../src/rust/generated/scenarioMaps";
 import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
 
 describe("hotseat setup", () => {
@@ -1665,6 +1679,300 @@ describe("day / night sequence setup", () => {
       expect(launched[0]?.enabledExpansions).toContain(EXPANSION_LOST_LEGION);
       expect(launched[0]?.volkareCombatLevel).toBe(legendary);
       expect(launched[0]?.volkareRaceLevel).toBe(thrilling);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("matches Rust SCENARIO_MAPS slot coordinates and avoids hex overlaps across extreme custom maps", () => {
+    const cases = [
+      { id: SCENARIO_SOLO_CONQUEST, shape: MAP_SHAPE_WEDGE, c: 7, core: 2, city: 2 },
+      { id: SCENARIO_FIRST_RECONNAISSANCE_2P, shape: MAP_SHAPE_OPEN3, c: 8, core: 2, city: 1 },
+      { id: SCENARIO_FIRST_RECONNAISSANCE_3P, shape: MAP_SHAPE_OPEN4, c: 9, core: 2, city: 1 },
+      { id: SCENARIO_FIRST_RECONNAISSANCE_4P, shape: MAP_SHAPE_OPEN5, c: 11, core: 2, city: 1 },
+    ] as const;
+
+    for (const { id, shape, c, core, city } of cases) {
+      const preview = buildCustomMapPreview(shape, c, core, city);
+      expect(preview.map((tile) => tile.center)).toEqual(
+        SCENARIO_MAPS[id].map((tile) => tile.center)
+      );
+    }
+
+    const extremes = [
+      [MAP_SHAPE_WEDGE, 2, 0, 1],
+      [MAP_SHAPE_WEDGE, 4, 2, 2],
+      [MAP_SHAPE_WEDGE, 6, 3, 2],
+      [MAP_SHAPE_OPEN3, 3, 4, 4],
+      [MAP_SHAPE_OPEN4, 3, 4, 4],
+      [MAP_SHAPE_OPEN5, 11, 4, 4],
+    ] as const;
+
+    for (const [shape, c, core, city] of extremes) {
+      const preview = buildCustomMapPreview(shape, c, core, city);
+      expect(preview).toHaveLength(1 + c + core + city);
+      const covered = new Set<string>();
+      for (const tile of preview) {
+        for (const offset of TILE_HEX_OFFSETS) {
+          const key = `${tile.center.q + offset.q},${tile.center.r + offset.r}`;
+          expect(covered.has(key)).toBe(false);
+          covered.add(key);
+        }
+      }
+    }
+  });
+
+  it("validates custom map overrides, hides controls on drills/predefined, and forwards overrides in setup and lobby", () => {
+    const soloDefaults = SCENARIO_MAP_DEFAULTS[SCENARIO_SOLO_CONQUEST];
+    expect(
+      validateCustomMapConfig(
+        { mapShape: MAP_SHAPE_WEDGE, countrysideTileCount: 4, coreTileCount: 2, cityTileCount: 2 },
+        soloDefaults
+      )
+    ).toBeNull();
+    expect(
+      validateCustomMapConfig(
+        { mapShape: MAP_SHAPE_WEDGE, countrysideTileCount: 5, coreTileCount: 2, cityTileCount: 2 },
+        soloDefaults
+      )
+    ).not.toBeNull();
+    expect(
+      validateCustomMapConfig(
+        { mapShape: MAP_SHAPE_WEDGE, countrysideTileCount: 7, coreTileCount: 2, cityTileCount: 0 },
+        soloDefaults
+      )
+    ).not.toBeNull();
+
+    // Rejects customMap on drills and invalid overrides in createGameConfigForSetup.
+    const drillLaunch = getSetupScenarioLaunchConfig("exploration_tiny", 1)!;
+    expect(
+      createGameConfigForSetup(
+        1,
+        [HERO_ARYTHEA],
+        drillLaunch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        { mapShape: MAP_SHAPE_OPEN3 }
+      )
+    ).toBeNull();
+    expect(
+      createGameConfigForSetup(
+        2,
+        [HERO_ARYTHEA, HERO_TOVAK],
+        { scenarioId: SCENARIO_CONQUER_AND_HOLD_2P },
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        { mapShape: MAP_SHAPE_OPEN3 }
+      )
+    ).toBeNull();
+
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(<SetupScreen onComplete={(config) => launched.push(config)} />);
+    const { button, click } = setupControls(dom);
+    try {
+      // Hidden on drills and predefined scenarios.
+      click("Tiny Exploration");
+      expect(dom.container.textContent).not.toContain("Map & Tiles");
+      click("Conquer and Hold");
+      expect(dom.container.textContent).not.toContain("Map & Tiles");
+
+      // Solo Conquest: test tight Wedge C=4 -> C=5 error gating + reset.
+      click("Solo Conquest");
+      expect(dom.container.textContent).toContain("Map & Tiles");
+      const decCs = () =>
+        dom.container.querySelector(
+          'button[aria-label="Decrease countryside tiles"]'
+        ) as HTMLButtonElement;
+      const incCs = () =>
+        dom.container.querySelector(
+          'button[aria-label="Increase countryside tiles"]'
+        ) as HTMLButtonElement;
+
+      for (let i = 0; i < 3; i++) {
+        act(() => {
+          decCs().click();
+        });
+      }
+      expect(button("Take your seats").disabled).toBe(false);
+      // C=4 -> C=5 with Core+City=4 exceeds Wedge capacity table (max 3).
+      act(() => {
+        incCs().click();
+      });
+      expect(dom.container.textContent).toContain("supports at most 3 core+city tiles");
+      expect(button("Take your seats").disabled).toBe(true);
+
+      click("Reset to scenario defaults");
+      expect(button("Take your seats").disabled).toBe(false);
+
+      // Switch to Open 3 and launch with sparse override.
+      click("Open 3");
+      click("Take your seats");
+      click("Arythea");
+      click("Review the muster");
+      expect(dom.container.innerHTML).toContain("<dt>Map</dt><dd>Open (3 cols)</dd>");
+      click("March out");
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.customMap).toEqual({ mapShape: MAP_SHAPE_OPEN3 });
+    } finally {
+      dom.unmount();
+    }
+
+    const lobbyHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={{
+          gameId: "MAP476",
+          scenarioId: SCENARIO_FULL_CONQUEST_2P,
+          playerCount: 2,
+          status: "lobby",
+          slots: [
+            { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+            { playerId: null, heroId: null, ready: false },
+          ],
+          balancedDevelopment: false,
+          randomCities: false,
+          ambushVariant: false,
+          randomTileOrientation: false,
+          pursuitVariant: false,
+          customMap: { mapShape: MAP_SHAPE_OPEN4, countrysideTileCount: 6, cityTileCount: 1 },
+        }}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(lobbyHtml).toContain("Open (4 cols) · 6 CS · 1 City");
+
+    const emptySummaryHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={{
+          gameId: "MAP477",
+          scenarioId: SCENARIO_FULL_CONQUEST_2P,
+          playerCount: 2,
+          status: "lobby",
+          slots: [
+            { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+            { playerId: null, heroId: null, ready: false },
+          ],
+          balancedDevelopment: false,
+          randomCities: false,
+          ambushVariant: false,
+          randomTileOrientation: false,
+          pursuitVariant: false,
+          customMap: {},
+        }}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(emptySummaryHtml).not.toContain("<dt>Map</dt>");
+    expect(emptySummaryHtml).not.toContain(" · </span>");
+  });
+
+  it("blocks SetupSpine navigation when customMap becomes invalid and forwards valid online customMap", () => {
+    const created: CreateOnlineRoomParams[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const { button, click } = setupControls(dom);
+    try {
+      // Full Conquest 2p defaults: Wedge, 8 CS, 1 Core, 2 Cities.
+      click("Full Conquest");
+      click("Choose your hero");
+      click("Arythea");
+      // Go back to Beat I via SetupSpine and invalidate custom map.
+      click("IAdventure");
+      const decCs = () =>
+        dom.container.querySelector(
+          'button[aria-label="Decrease countryside tiles"]'
+        ) as HTMLButtonElement;
+      const incCs = () =>
+        dom.container.querySelector(
+          'button[aria-label="Increase countryside tiles"]'
+        ) as HTMLButtonElement;
+      const incCore = () =>
+        dom.container.querySelector(
+          'button[aria-label="Increase core tiles"]'
+        ) as HTMLButtonElement;
+
+      for (let i = 0; i < 4; i++) {
+        act(() => {
+          decCs().click();
+        });
+      }
+      act(() => {
+        incCore().click();
+      });
+      // C=4, Core=2, City=2 is valid.
+      expect(button("Choose your hero").disabled).toBe(false);
+      expect(button("IIYour Hero").disabled).toBe(false);
+
+      // Step to C=5 (invalid for Wedge with Core+City=4): spine and Next CTA must both lock.
+      act(() => {
+        incCs().click();
+      });
+      expect(dom.container.textContent).toContain("supports at most 3 core+city tiles");
+      expect(button("Choose your hero").disabled).toBe(true);
+      expect(button("IIYour Hero").disabled).toBe(true);
+      click("IIYour Hero");
+      expect(dom.container.textContent).toContain("Map & Tiles");
+      expect(created).toHaveLength(0);
+
+      // Restore C=4, navigate via SetupSpine, and create online room with sparse customMap override.
+      act(() => {
+        decCs().click();
+      });
+      expect(button("IIYour Hero").disabled).toBe(false);
+      click("IIYour Hero");
+      click("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.customMap).toEqual({
+        countrysideTileCount: 4,
+        coreTileCount: 2,
+      });
     } finally {
       dom.unmount();
     }
