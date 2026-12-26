@@ -1371,6 +1371,7 @@ mod tests {
             coord: pos,
             is_flipped: false,
             rampaging_type: None,
+            from_setup_tile: false,
         });
         state.pursuing_enemies.push(mk_types::state::PursuingEnemy {
             id: 101,
@@ -1381,6 +1382,7 @@ mod tests {
             coord: pos,
             is_flipped: false,
             rampaging_type: Some(mk_types::enums::RampagingEnemyType::OrcMarauder),
+            from_setup_tile: false,
         });
 
         let features = encode_state(&state, 0);

@@ -883,6 +883,7 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
         coord: origin,
         is_flipped: false,
         rampaging_type: Some(RampagingEnemyType::OrcMarauder),
+        from_setup_tile: false,
     });
     assert_eq!(validate_retreat_destination(&state, 1, combat_hex, origin), None);
     state.pursuing_enemies.clear();

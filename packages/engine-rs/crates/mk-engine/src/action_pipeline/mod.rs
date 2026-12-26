@@ -446,6 +446,7 @@ fn dispatch_action(
             turn_flow::apply_resolve_pity_wound(state, player_idx, *remove_wound)
         }
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
+        LegalAction::SkipFreeExplore => turn_flow::apply_skip_free_explore(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
             sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)
         }
@@ -832,6 +833,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::SubsetConfirm
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
+        | LegalAction::SkipFreeExplore
         | LegalAction::AssignBanner { .. }
         | LegalAction::UseBannerCourage { .. }
         | LegalAction::ReturnInteractiveSkill { .. }

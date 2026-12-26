@@ -23,6 +23,7 @@ import {
   SCORING_MODULE_VOLKARE,
   TEAM_A,
   TEAM_LABELS,
+  isHiddenValleyScenario,
   isOneToReturnScenario,
 } from "@mage-knight/shared";
 import type {
@@ -90,7 +91,10 @@ function resolvePlayerName(playerId: string, players: readonly ClientPlayer[]): 
   return HERO_NAMES[player.hero] ?? player.hero;
 }
 
-function formatObjectiveBanner(result: FinalScoreResult): {
+function formatObjectiveBanner(
+  result: FinalScoreResult,
+  isHiddenValley = false
+): {
   readonly text: string;
   readonly succeeded: boolean;
 } | null {
@@ -120,9 +124,11 @@ function formatObjectiveBanner(result: FinalScoreResult): {
           ? "Defeat — Not All Relic Pieces Found"
           : hasGraveyardsObjective
             ? "Defeat — Objective Not Completed"
-            : hasFactionLeadersObjective
-              ? "Defeat — Faction Leaders Survived"
-              : "Game Over — Mission Incomplete",
+            : isHiddenValley
+              ? "Defeat — High Priestess Survived"
+              : hasFactionLeadersObjective
+                ? "Defeat — Faction Leaders Survived"
+                : "Game Over — Mission Incomplete",
       succeeded: false,
     };
   }
@@ -134,6 +140,9 @@ function formatObjectiveBanner(result: FinalScoreResult): {
   }
   if (hasGraveyardsObjective) {
     return { text: "Victory — Graveyards Sealed & Necromancer Defeated!", succeeded: true };
+  }
+  if (isHiddenValley) {
+    return { text: "Victory — High Priestess Defeated!", succeeded: true };
   }
   if (hasFactionLeadersObjective) {
     return { text: "Victory — All Faction Leaders Defeated!", succeeded: true };
@@ -165,6 +174,7 @@ export function GameOverOverlay({ onReturnToMenu }: GameOverOverlayProps = {}) {
       winningPlayerId={state.winningPlayerId ?? null}
       finalScore={state.finalScoreResult}
       isPortalReturn={isOneToReturnScenario(state.scenarioId)}
+      isHiddenValley={isHiddenValleyScenario(state.scenarioId)}
       myPlayerId={myPlayerId}
       onReturnToMenu={onReturnToMenu}
     />
@@ -176,6 +186,7 @@ interface GameOverScoreboardProps {
   readonly winningPlayerId: string | null;
   readonly finalScore: FinalScoreResult | undefined;
   readonly isPortalReturn?: boolean;
+  readonly isHiddenValley?: boolean;
   readonly myPlayerId: string;
   readonly onReturnToMenu?: () => void;
 }
@@ -189,6 +200,7 @@ function GameOverScoreboard({
   winningPlayerId,
   finalScore,
   isPortalReturn = false,
+  isHiddenValley = false,
   myPlayerId,
   onReturnToMenu,
 }: GameOverScoreboardProps) {
@@ -311,7 +323,9 @@ function GameOverScoreboard({
   }, [finalScore, players, myPlayerId]);
 
   const isTeamMode = rankedTeamEntries.length > 0;
-  const objectiveBanner = finalScore ? formatObjectiveBanner(finalScore) : null;
+  const objectiveBanner = finalScore
+    ? formatObjectiveBanner(finalScore, isHiddenValley)
+    : null;
 
   const isVictoryPointsMode =
     finalScore?.config.baseScoreMode === BASE_SCORE_VICTORY_POINTS;
