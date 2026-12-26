@@ -10,6 +10,8 @@ import {
   ALL_ACHIEVEMENT_CATEGORIES,
   BASE_SCORE_VICTORY_POINTS,
   HERO_NAMES,
+  OBJECTIVE_CITIES_CONQUERED,
+  OBJECTIVE_FACTION_LEADERS_DEFEATED,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_MINE,
@@ -33,8 +35,6 @@ import type {
 import { useGame } from "../../hooks/useGame";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import "./GameOverOverlay.css";
-
-const OBJECTIVE_CITIES_CONQUERED = "cities_conquered";
 
 const ACHIEVEMENT_LABELS: Record<AchievementCategory, string> = {
   [ACHIEVEMENT_GREATEST_KNOWLEDGE]: "Greatest Knowledge",
@@ -101,13 +101,20 @@ function formatObjectiveBanner(result: FinalScoreResult): {
   const isCoopOrSoloRelic = result.config.modules.some(
     (m) => m.type === SCORING_MODULE_RELIC && !m.titleName
   );
+  const hasFactionLeadersObjective = result.config.modules.some(
+    (m) =>
+      m.type === SCORING_MODULE_OBJECTIVE_COMPLETION &&
+      m.objectives.some((o) => o.id === OBJECTIVE_FACTION_LEADERS_DEFEATED)
+  );
   if (!result.objectiveCompleted) {
     return {
       text: hasVolkare
         ? "Defeat — Volkare Prevails"
         : isCoopOrSoloRelic
           ? "Defeat — Not All Relic Pieces Found"
-          : "Game Over — Mission Incomplete",
+          : hasFactionLeadersObjective
+            ? "Defeat — Faction Leaders Survived"
+            : "Game Over — Mission Incomplete",
       succeeded: false,
     };
   }
@@ -116,6 +123,9 @@ function formatObjectiveBanner(result: FinalScoreResult): {
   }
   if (hasRelic) {
     return { text: "Victory — All Relic Pieces Found!", succeeded: true };
+  }
+  if (hasFactionLeadersObjective) {
+    return { text: "Victory — All Faction Leaders Defeated!", succeeded: true };
   }
   const isCityObjective = result.config.modules.some(
     (m) =>
@@ -399,28 +409,21 @@ function GameOverScoreboard({
   const hasAchievements = isTeamMode
     ? rankedTeamEntries.some((entry) => entry.teamResult.achievements != null)
     : rankedEntries.some((entry) => entry.score.achievements != null);
-  const moduleTypes: ScoringModuleType[] = [];
-  if (isTeamMode) {
-    for (const entry of rankedTeamEntries) {
-      for (const mod of entry.teamResult.moduleResults) {
-        if (!moduleTypes.includes(mod.moduleType)) {
-          moduleTypes.push(mod.moduleType);
-        }
-      }
-    }
-  } else {
-    for (const entry of rankedEntries) {
-      for (const mod of entry.score.moduleResults) {
-        if (!moduleTypes.includes(mod.moduleType)) {
-          moduleTypes.push(mod.moduleType);
-        }
-      }
-    }
-  }
-  const hasModules = moduleTypes.length > 0;
+  const firstModuleResults = isTeamMode
+    ? rankedTeamEntries[0]?.teamResult.moduleResults
+    : rankedEntries[0]?.score.moduleResults;
+  const moduleTypeCounts = new Map<ScoringModuleType, number>();
+  const moduleSlots = (firstModuleResults ?? []).map((mod, slotIdx) => {
+    const occurrenceIdx = moduleTypeCounts.get(mod.moduleType) ?? 0;
+    moduleTypeCounts.set(mod.moduleType, occurrenceIdx + 1);
+    return { slotIdx, moduleType: mod.moduleType, occurrenceIdx };
+  });
+  const hasModules = moduleSlots.length > 0;
   const showRelicPieces =
     !isTeamMode && players.some((player) => player.relicPieces !== undefined);
-  const hideBaseColumn = isVictoryPointsMode && moduleTypes.includes(SCORING_MODULE_VICTORY_POINTS);
+  const hideBaseColumn =
+    isVictoryPointsMode &&
+    moduleSlots.some((s) => s.moduleType === SCORING_MODULE_VICTORY_POINTS);
   const displayColumns = isTeamMode
     ? rankedTeamEntries.map((entry) => ({
         key: entry.teamResult.team,
@@ -689,63 +692,74 @@ function GameOverScoreboard({
               <section className="game-over-section" aria-label="Scenario Modules Breakdown">
                 <h2 className="game-over-section__title">Scenario Scoring</h2>
                 <div className="game-over-modules" data-testid="game-over-modules">
-                  {moduleTypes.map((moduleType) => (
-                    <div
-                      key={moduleType}
-                      className="game-over-module"
-                      data-testid={`game-over-module-${moduleType}`}
-                    >
-                      <h3 className="game-over-module__title">
-                        {MODULE_LABELS[moduleType] ?? moduleType}
-                      </h3>
-                      <div className="game-over-module__players">
-                        {displayColumns.map((col) => {
-                          const mod = col.moduleResults.find((m) => m.moduleType === moduleType);
-                          if (!mod) return null;
-                          return (
-                            <div
-                              key={col.key}
-                              className="game-over-module__player"
-                              data-testid={`game-over-module-${moduleType}-${col.key}`}
-                            >
-                              <div className="game-over-module__player-header">
-                                <span className="game-over-module__player-name">
-                                  {col.name}
-                                  {mod.title && (
-                                    <span className="game-over-badge game-over-badge--title">
-                                      {mod.title.name}
-                                      {mod.title.isTied ? " (Tied)" : ""}{" "}
-                                      {formatSignedPoints(mod.title.bonus)}
-                                    </span>
-                                  )}
-                                </span>
-                                <span className="game-over-module__player-points">
-                                  {formatSignedPoints(mod.points)}
-                                </span>
+                  {moduleSlots.map(({ slotIdx, moduleType, occurrenceIdx }) => {
+                    const isRepeated = (moduleTypeCounts.get(moduleType) ?? 0) > 1;
+                    const cfgMod = finalScore?.config.modules.filter((m) => m.type === moduleType)[
+                      occurrenceIdx
+                    ];
+                    const title =
+                      cfgMod?.type === SCORING_MODULE_FACTION
+                        ? cfgMod.titleName
+                        : (MODULE_LABELS[moduleType] ?? moduleType);
+                    const testId = isRepeated
+                      ? `game-over-module-${moduleType}-${slotIdx}`
+                      : `game-over-module-${moduleType}`;
+                    return (
+                      <div
+                        key={`${moduleType}-${slotIdx}`}
+                        className="game-over-module"
+                        data-testid={testId}
+                      >
+                        <h3 className="game-over-module__title">{title}</h3>
+                        <div className="game-over-module__players">
+                          {displayColumns.map((col) => {
+                            const mod = col.moduleResults[slotIdx];
+                            if (!mod || mod.moduleType !== moduleType) return null;
+                            return (
+                              <div
+                                key={col.key}
+                                className="game-over-module__player"
+                                data-testid={`${testId}-${col.key}`}
+                              >
+                                <div className="game-over-module__player-header">
+                                  <span className="game-over-module__player-name">
+                                    {col.name}
+                                    {mod.title && (
+                                      <span className="game-over-badge game-over-badge--title">
+                                        {mod.title.name}
+                                        {mod.title.isTied ? " (Tied)" : ""}{" "}
+                                        {formatSignedPoints(mod.title.bonus)}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="game-over-module__player-points">
+                                    {formatSignedPoints(mod.points)}
+                                  </span>
+                                </div>
+                                {mod.breakdown.length > 0 && (
+                                  <ul className="game-over-module__breakdown">
+                                    {mod.breakdown.map((item, idx) => (
+                                      <li key={`${item.description}-${idx}`}>
+                                        <span>
+                                          {item.description}
+                                          {item.quantity !== undefined && item.quantity > 0
+                                            ? ` (×${item.quantity})`
+                                            : ""}
+                                        </span>
+                                        <span className="game-over-table__num">
+                                          {formatSignedPoints(item.points)}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
                               </div>
-                              {mod.breakdown.length > 0 && (
-                                <ul className="game-over-module__breakdown">
-                                  {mod.breakdown.map((item, idx) => (
-                                    <li key={`${item.description}-${idx}`}>
-                                      <span>
-                                        {item.description}
-                                        {item.quantity !== undefined && item.quantity > 0
-                                          ? ` (×${item.quantity})`
-                                          : ""}
-                                      </span>
-                                      <span className="game-over-table__num">
-                                        {formatSignedPoints(item.points)}
-                                      </span>
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}

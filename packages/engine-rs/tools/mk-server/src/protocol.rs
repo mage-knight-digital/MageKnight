@@ -7,12 +7,13 @@ use mk_data::scenarios::{
 use mk_types::state::CompetitiveVariantsConfig;
 use mk_types::client_state::ClientGameState;
 use mk_types::enums::{
-    DayNightSequence, Hero, Team, VolkareCampTileMode, VolkareCombatLevel, VolkareRaceLevel,
+    DayNightSequence, Hero, RampageVariant, Team, VolkareCampTileMode, VolkareCombatLevel,
+    VolkareRaceLevel,
 };
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
-use mk_types::state::FriendlyGameVariants;
+use mk_types::state::{CustomMapConfig, FriendlyGameVariants};
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
@@ -38,6 +39,7 @@ pub const WS_CLOSE_SESSION_SUPERSEDED: u16 = 4001;
 
 pub const ERR_INVALID_PLAYER_COUNT: &str = "invalid_player_count";
 pub const ERR_INVALID_SCENARIO: &str = "invalid_scenario";
+pub const ERR_INVALID_MAP_CONFIG: &str = "invalid_map_config";
 pub const ERR_GAME_NOT_FOUND: &str = "game_not_found";
 pub const ERR_GAME_ALREADY_STARTED: &str = "game_already_started";
 pub const ERR_GAME_NOT_STARTED: &str = "game_not_started";
@@ -119,6 +121,8 @@ pub struct LobbyState {
     pub random_tile_orientation: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pursuit_variant: bool,
+    #[serde(default, skip_serializing_if = "RampageVariant::is_none")]
+    pub rampage_variant: RampageVariant,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
@@ -145,6 +149,10 @@ pub struct LobbyState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub friendly_variants: Option<FriendlyGameVariants>,
+    /// Normalized custom map overrides differing from the scenario defaults (`None` if default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub custom_map: Option<CustomMapConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +207,9 @@ pub struct CreateGameRequest {
     pub pursuit_variant: Option<bool>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub rampage_variant: Option<RampageVariant>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
@@ -224,6 +235,10 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub friendly_variants: Option<FriendlyGameVariants>,
+    /// Optional map shape and per-type tile count overrides (rejected on predefined maps).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub custom_map: Option<CustomMapConfig>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -315,6 +330,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "pursuitVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pursuit_variant: Option<bool>,
+        #[serde(default, rename = "rampageVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        rampage_variant: Option<RampageVariant>,
         #[serde(default, rename = "volkareCampTile")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         volkare_camp_tile: Option<VolkareCampTileMode>,
@@ -342,6 +360,10 @@ pub enum ClientMessage {
         #[serde(default, rename = "friendlyVariants")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         friendly_variants: Option<FriendlyGameVariants>,
+        /// Optional map shape and per-type tile count overrides (rejected on drills and predefined maps).
+        #[serde(default, rename = "customMap")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        custom_map: Option<CustomMapConfig>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -423,6 +445,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "pursuitVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pursuit_variant: Option<bool>,
+        #[serde(default, rename = "rampageVariant")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        rampage_variant: Option<RampageVariant>,
         #[serde(default, rename = "volkareCampTile")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         volkare_camp_tile: Option<VolkareCampTileMode>,
@@ -450,6 +475,10 @@ pub enum ClientMessage {
         #[serde(default, rename = "friendlyVariants")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         friendly_variants: Option<FriendlyGameVariants>,
+        /// Optional map shape and per-type tile count overrides (rejected on predefined maps).
+        #[serde(default, rename = "customMap")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        custom_map: Option<CustomMapConfig>,
     },
     JoinGame {
         #[serde(rename = "gameId")]

@@ -38,6 +38,7 @@ import { getRuntimeRustServerUrl } from "./runtime/rustServerUrl";
 import {
   hasAnyFriendlyVariant,
   normalizeCompetitiveVariants,
+  RAMPAGE_VARIANT_NONE,
   type GameConfig,
 } from "@mage-knight/shared";
 
@@ -189,6 +190,9 @@ export function App() {
         ...(params.randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(params.ambushVariant ? { ambushVariant: true } : {}),
         ...(params.pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(params.rampageVariant && params.rampageVariant !== RAMPAGE_VARIANT_NONE
+          ? { rampageVariant: params.rampageVariant }
+          : {}),
         ...(params.volkareCampTile && params.volkareCampTile !== "excluded"
           ? { volkareCampTile: params.volkareCampTile }
           : {}),
@@ -210,6 +214,7 @@ export function App() {
         ...(hasAnyFriendlyVariant(params.friendlyVariants)
           ? { friendlyVariants: params.friendlyVariants }
           : {}),
+        ...(params.customMap ? { customMap: params.customMap } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

@@ -55,6 +55,8 @@ describe("Friendly Game Rules setup UI", () => {
       undefined,
       false,
       undefined,
+      undefined,
+      undefined,
       DEFAULT_FRIENDLY_VARIANTS
     );
     expect(defaultMp?.friendlyVariants).toBeUndefined();
@@ -80,6 +82,8 @@ describe("Friendly Game Rules setup UI", () => {
       undefined,
       undefined,
       false,
+      undefined,
+      undefined,
       undefined,
       ALL_FRIENDLY
     );
@@ -107,6 +111,8 @@ describe("Friendly Game Rules setup UI", () => {
       undefined,
       "mild",
       false,
+      undefined,
+      undefined,
       undefined,
       ALL_FRIENDLY
     );
@@ -137,6 +143,8 @@ describe("Friendly Game Rules setup UI", () => {
       undefined,
       false,
       undefined,
+      undefined,
+      undefined,
       ALL_FRIENDLY
     );
     expect(fivePlayer?.friendlyVariants).toEqual(ALL_FRIENDLY);
@@ -163,6 +171,8 @@ describe("Friendly Game Rules setup UI", () => {
       undefined,
       undefined,
       false,
+      undefined,
+      undefined,
       undefined,
       ALL_FRIENDLY
     );

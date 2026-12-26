@@ -97,6 +97,13 @@ define_scenarios!(
     SCENARIO_VOLKARES_QUEST_2P => ("volkares_quest_2p", volkares_quest_2p),
     SCENARIO_VOLKARES_QUEST_3P => ("volkares_quest_3p", volkares_quest_3p),
     SCENARIO_VOLKARES_QUEST_4P => ("volkares_quest_4p", volkares_quest_4p),
+    SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P => ("life_and_death_competitive_2p", life_and_death_competitive_2p),
+    SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P => ("life_and_death_competitive_3p", life_and_death_competitive_3p),
+    SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P => ("life_and_death_competitive_4p", life_and_death_competitive_4p),
+    SCENARIO_LIFE_AND_DEATH_COOP_2P => ("life_and_death_coop_2p", life_and_death_coop_2p),
+    SCENARIO_LIFE_AND_DEATH_COOP_3P => ("life_and_death_coop_3p", life_and_death_coop_3p),
+    SCENARIO_LIFE_AND_DEATH_COOP_4P => ("life_and_death_coop_4p", life_and_death_coop_4p),
+    SCENARIO_LIFE_AND_DEATH_SOLO => ("life_and_death_solo", life_and_death_solo),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -223,6 +230,7 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -251,6 +259,9 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -320,6 +331,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -348,6 +360,9 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -409,6 +424,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -437,6 +453,9 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -498,6 +517,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -526,6 +546,9 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -618,6 +641,7 @@ fn build_one_to_return(
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -646,6 +670,9 @@ fn build_one_to_return(
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::PortalReturn,
@@ -757,6 +784,7 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: true,
         preserve_site_tiles: None,
@@ -785,6 +813,9 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -846,6 +877,7 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -874,6 +906,9 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -935,6 +970,7 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -963,6 +999,9 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1101,6 +1140,7 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: true,
         preserve_site_tiles: None,
@@ -1129,6 +1169,9 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1190,6 +1233,7 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -1218,6 +1262,9 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1280,6 +1327,7 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -1308,6 +1356,9 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1444,6 +1495,9 @@ fn lost_relic_coop(
         volkare_camp_tile,
         dummy_tactic_order: DummyTacticOrder::BeforeHumans,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::VoteOne,
         allows_concede: false,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1535,6 +1589,9 @@ pub fn lost_relic_solo() -> ScenarioConfig {
         enabled_expansions: vec![ExpansionId::ShadesOfTezla],
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         end_trigger: ScenarioEndTrigger::CityConquered,
         scoring_config: Some(lost_relic_solo_scoring()),
@@ -1559,6 +1616,7 @@ fn solo_conquest_scoring() -> ScenarioScoringConfig {
                     points_each: 10,
                     all_completed_bonus: Some(15),
                     every_player_participated_bonus: None,
+                    every_player_completed_all_bonus: None,
                 }],
             }),
             ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
@@ -1628,6 +1686,7 @@ pub fn solo_conquest() -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -1656,6 +1715,9 @@ pub fn solo_conquest() -> ScenarioConfig {
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -1737,6 +1799,7 @@ fn mine_liberation_base(
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -1765,6 +1828,9 @@ fn mine_liberation_base(
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::TilesRevealedAndMinesLiberated,
@@ -1812,6 +1878,7 @@ fn full_cooperation_scoring() -> ScenarioScoringConfig {
                     points_each: 10,
                     all_completed_bonus: Some(15),
                     every_player_participated_bonus: Some(10),
+                    every_player_completed_all_bonus: None,
                 }],
             }),
             ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
@@ -1879,6 +1946,7 @@ fn full_cooperation_base(
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -1907,6 +1975,9 @@ fn full_cooperation_base(
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::VoteOne,
         dummy_tactic_order: DummyTacticOrder::BeforeHumans,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -2036,6 +2107,7 @@ fn conquer_and_hold_base(
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: player_count == 2,
         preserve_site_tiles: None,
@@ -2070,6 +2142,9 @@ fn conquer_and_hold_base(
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::RoundLimit,
@@ -2189,6 +2264,7 @@ fn druid_nights_base(
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: player_count == 2,
         preserve_site_tiles: Some(SiteType::MagicalGlade),
@@ -2217,6 +2293,9 @@ fn druid_nights_base(
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::DruidNights,
@@ -2360,6 +2439,7 @@ fn dungeon_lords_base(
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         initial_overlays: Vec::new(),
@@ -2381,6 +2461,9 @@ fn dungeon_lords_base(
         volkare_return: None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::AllDungeonsConqueredAndMapRevealed,
@@ -2585,6 +2668,7 @@ fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -2621,6 +2705,9 @@ fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
             is_blitz,
         }),
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::VolkareDefeated,
@@ -2639,6 +2726,7 @@ fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
                         points_each: 20,
                         all_completed_bonus: None,
                         every_player_participated_bonus: None,
+                        every_player_completed_all_bonus: None,
                     }],
                 }),
                 ScoringModuleConfig::Volkare(params.scoring),
@@ -2889,6 +2977,7 @@ fn volkares_quest_base(player_count: usize) -> ScenarioConfig {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         control_over_offers: false,
         allows_concede: false,
         preserve_site_tiles: None,
@@ -2916,6 +3005,9 @@ fn volkares_quest_base(player_count: usize) -> ScenarioConfig {
         scale_owned_site_garrison_by_round: false,
         volkare_return: None,
         volkare_quest: None,
+        countryside_glade_tile_count: None,
+        required_city_tiles: Vec::new(),
+        faction_tile_rules: FactionTileRules::None,
         variants: mk_types::state::CompetitiveVariantsConfig::default(),
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
@@ -2935,6 +3027,7 @@ fn volkares_quest_base(player_count: usize) -> ScenarioConfig {
                         points_each: 5,
                         all_completed_bonus: None,
                         every_player_participated_bonus: None,
+                        every_player_completed_all_bonus: None,
                     }],
                 }),
                 ScoringModuleConfig::Volkare(params.scoring),
@@ -2963,6 +3056,275 @@ pub fn volkares_quest_3p() -> ScenarioConfig {
 /// Volkare's Quest — 4-player cooperative scenario (Lost Legion).
 pub fn volkares_quest_4p() -> ScenarioConfig {
     volkares_quest_base(4)
+}
+
+
+// =============================================================================
+// Life and Death (Shades of Tezla)
+// =============================================================================
+
+fn life_and_death_competitive_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Competitive,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::Faction(FactionModuleConfig {
+                faction_name: FACTION_ELEMENTALIST_SCORING_ID.to_string(),
+                title_name: TITLE_ELEMENTALIST_GREATEST_ENEMY.to_string(),
+                title_bonus: 5,
+                title_tied_bonus: 2,
+            }),
+            ScoringModuleConfig::Faction(FactionModuleConfig {
+                faction_name: FACTION_DARK_CRUSADERS_SCORING_ID.to_string(),
+                title_name: TITLE_DARK_CRUSADERS_GREATEST_ENEMY.to_string(),
+                title_bonus: 5,
+                title_tied_bonus: 2,
+            }),
+        ],
+    }
+}
+
+fn life_and_death_coop_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::LowestFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::CoopBestOnly,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::ObjectiveCompletion(ObjectiveCompletionModuleConfig {
+                objectives: vec![ObjectiveConfig {
+                    id: OBJECTIVE_FACTION_LEADERS_DEFEATED.to_string(),
+                    description: "Avatars of Tezla defeated".to_string(),
+                    points_each: 10,
+                    all_completed_bonus: Some(15),
+                    every_player_participated_bonus: Some(10),
+                    every_player_completed_all_bonus: Some(10),
+                }],
+            }),
+            ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
+                points_per_early_round: 30,
+                points_per_dummy_card: 1,
+                bonus_if_round_not_announced: 5,
+            }),
+        ],
+    }
+}
+
+fn life_and_death_solo_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Solo,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::ObjectiveCompletion(ObjectiveCompletionModuleConfig {
+                objectives: vec![ObjectiveConfig {
+                    id: OBJECTIVE_FACTION_LEADERS_DEFEATED.to_string(),
+                    description: "Avatars of Tezla defeated".to_string(),
+                    points_each: 10,
+                    all_completed_bonus: Some(15),
+                    every_player_participated_bonus: None,
+                    every_player_completed_all_bonus: None,
+                }],
+            }),
+            ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
+                points_per_early_round: 30,
+                points_per_dummy_card: 1,
+                bonus_if_round_not_announced: 5,
+            }),
+        ],
+    }
+}
+
+fn life_and_death_base(
+    player_count: u32,
+    countryside_tile_count: u32,
+    glade_count: u32,
+    core_tile_count: u32,
+    map_shape: MapShape,
+    leader_level: u8,
+) -> ScenarioConfig {
+    let mut initial_faction_leader_levels = BTreeMap::new();
+    initial_faction_leader_levels.insert(Faction::Elementalist, leader_level);
+    initial_faction_leader_levels.insert(Faction::DarkCrusaders, leader_level);
+    ScenarioConfig {
+        countryside_tile_count,
+        core_tile_count,
+        city_tile_count: 3,
+        map_shape,
+        day_rounds: 3,
+        night_rounds: 3,
+        total_rounds: 6,
+        day_night_sequence: DayNightSequence::Standard,
+        min_players: player_count,
+        max_players: player_count,
+        starting_level: 1,
+        higher_level_draft: false,
+        higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: false,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![ExpansionId::ShadesOfTezla],
+        destroyed_cities: false,
+        fame_per_city_tile_explored: 0,
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: true,
+        default_city_level: 1,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 0,
+        extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
+        mines_require_liberation: false,
+        cities_friendly_no_leader: false,
+        fixed_city_tiles: vec![],
+        required_core_tiles: vec![],
+        secret_dungeons_enabled: false,
+        forbid_conquered_dungeon_reentry: false,
+        underground_travel_enabled: false,
+        volkare_camp_tile: VolkareCampTileMode::Excluded,
+        sort_enemies_by_faction: true,
+        just_fame_variant: false,
+        random_cities: false,
+        ambush_variant: false,
+        random_tile_orientation: false,
+        pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
+        control_over_offers: false,
+        friendly_mana: false,
+        allows_concede: false,
+        preserve_site_tiles: None,
+        use_all_available_tiles: false,
+        glade_activation_enabled: false,
+        glade_token_limit: None,
+        incantation_enabled: false,
+        epic_third_night_pair_incantation: false,
+        teams_enabled: false,
+        initial_overlays: Vec::new(),
+        liberation_rules: Vec::new(),
+        initial_faction_leader_levels,
+        starting_tile: None,
+        predefined_layout: Vec::new(),
+        predefined_countryside_tiles: Vec::new(),
+        predefined_core_tiles: Vec::new(),
+        reveal_all_tiles_at_setup: false,
+        remove_level_4_units: false,
+        elite_unlock_round: None,
+        no_rep_loss_for_keeps_and_towers: false,
+        mage_tower_no_conquest_spell: false,
+        mage_towers_are_ownable: false,
+        mage_tower_turn_start_mana: false,
+        cross_recruit_keep_village_and_tower_monastery: false,
+        scale_owned_site_garrison_by_round: false,
+        volkare_return: None,
+        variants: mk_types::state::CompetitiveVariantsConfig::default(),
+        volkare_quest: None,
+        countryside_glade_tile_count: Some(glade_count),
+        required_city_tiles: vec![TileId::Core5GreenCity, TileId::Core8RedCity],
+        faction_tile_rules: FactionTileRules::LifeAndDeath,
+        tactic_removal_mode: TacticRemovalMode::None,
+        dummy_tactic_order: DummyTacticOrder::None,
+        end_trigger: ScenarioEndTrigger::FactionLeadersDefeated,
+        scoring_config: None,
+    }
+}
+
+fn life_and_death_competitive(
+    player_count: u32,
+    countryside: u32,
+    glades: u32,
+    core: u32,
+    map_shape: MapShape,
+    tactic_removal_mode: TacticRemovalMode,
+) -> ScenarioConfig {
+    let mut cfg = life_and_death_base(
+        player_count,
+        countryside,
+        glades,
+        core,
+        map_shape,
+        (player_count + 2) as u8,
+    );
+    cfg.pvp_enabled = true;
+    cfg.allows_concede = player_count == 2;
+    cfg.tactic_removal_mode = tactic_removal_mode;
+    cfg.scoring_config = Some(life_and_death_competitive_scoring());
+    cfg
+}
+
+/// Life and Death — 2-player competitive scenario.
+pub fn life_and_death_competitive_2p() -> ScenarioConfig {
+    life_and_death_competitive(2, 7, 3, 1, MapShape::Wedge, TacticRemovalMode::RemoveTwo)
+}
+
+/// Life and Death — 3-player competitive scenario.
+pub fn life_and_death_competitive_3p() -> ScenarioConfig {
+    life_and_death_competitive(3, 9, 4, 2, MapShape::Wedge, TacticRemovalMode::RemoveOne)
+}
+
+/// Life and Death — 4-player competitive scenario.
+pub fn life_and_death_competitive_4p() -> ScenarioConfig {
+    life_and_death_competitive(4, 11, 5, 3, MapShape::Open4, TacticRemovalMode::None)
+}
+
+fn life_and_death_coop(
+    player_count: u32,
+    countryside: u32,
+    glades: u32,
+    core: u32,
+) -> ScenarioConfig {
+    let mut cfg = life_and_death_base(
+        player_count,
+        countryside,
+        glades,
+        core,
+        MapShape::Open5,
+        (2 * player_count + 4) as u8,
+    );
+    cfg.dummy_tactic_order = DummyTacticOrder::BeforeHumans;
+    cfg.tactic_removal_mode = TacticRemovalMode::VoteOne;
+    cfg.remove_competitive_spells = true;
+    cfg.scoring_config = Some(life_and_death_coop_scoring());
+    cfg
+}
+
+/// Life and Death — 2-player cooperative scenario.
+pub fn life_and_death_coop_2p() -> ScenarioConfig {
+    life_and_death_coop(2, 7, 3, 2)
+}
+
+/// Life and Death — 3-player cooperative scenario.
+pub fn life_and_death_coop_3p() -> ScenarioConfig {
+    life_and_death_coop(3, 9, 4, 3)
+}
+
+/// Life and Death — 4-player cooperative scenario.
+pub fn life_and_death_coop_4p() -> ScenarioConfig {
+    life_and_death_coop(4, 11, 5, 4)
+}
+
+/// Life and Death — solo scenario.
+pub fn life_and_death_solo() -> ScenarioConfig {
+    let mut cfg = life_and_death_base(1, 6, 3, 2, MapShape::Wedge, 6);
+    cfg.dummy_tactic_order = DummyTacticOrder::AfterHumans;
+    cfg.tactic_removal_mode = TacticRemovalMode::AllUsed;
+    cfg.remove_competitive_spells = true;
+    cfg.scoring_config = Some(life_and_death_solo_scoring());
+    cfg
 }
 
 #[cfg(test)]
@@ -3137,6 +3499,11 @@ mod tests {
                 "{id}: random_tile_orientation should default false"
             );
             assert!(!config.pursuit_variant, "{id}: pursuit_variant should default false");
+            assert_eq!(
+                config.rampage_variant,
+                RampageVariant::None,
+                "{id}: rampage_variant should default to None"
+            );
             assert!(
                 !config.control_over_offers,
                 "{id}: control_over_offers should default false"
@@ -3230,6 +3597,13 @@ mod tests {
             (SCENARIO_VOLKARES_QUEST_2P, "volkares_quest_2p", volkares_quest_2p),
             (SCENARIO_VOLKARES_QUEST_3P, "volkares_quest_3p", volkares_quest_3p),
             (SCENARIO_VOLKARES_QUEST_4P, "volkares_quest_4p", volkares_quest_4p),
+            (SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P, "life_and_death_competitive_2p", life_and_death_competitive_2p),
+            (SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P, "life_and_death_competitive_3p", life_and_death_competitive_3p),
+            (SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P, "life_and_death_competitive_4p", life_and_death_competitive_4p),
+            (SCENARIO_LIFE_AND_DEATH_COOP_2P, "life_and_death_coop_2p", life_and_death_coop_2p),
+            (SCENARIO_LIFE_AND_DEATH_COOP_3P, "life_and_death_coop_3p", life_and_death_coop_3p),
+            (SCENARIO_LIFE_AND_DEATH_COOP_4P, "life_and_death_coop_4p", life_and_death_coop_4p),
+            (SCENARIO_LIFE_AND_DEATH_SOLO, "life_and_death_solo", life_and_death_solo),
         ];
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
@@ -3455,6 +3829,9 @@ mod tests {
                     | SCENARIO_VOLKARES_QUEST_2P
                     | SCENARIO_VOLKARES_QUEST_3P
                     | SCENARIO_VOLKARES_QUEST_4P
+                    | SCENARIO_LIFE_AND_DEATH_COOP_2P
+                    | SCENARIO_LIFE_AND_DEATH_COOP_3P
+                    | SCENARIO_LIFE_AND_DEATH_COOP_4P
             );
             assert_eq!(
                 is_cooperative_scenario(&cfg),
@@ -3795,6 +4172,7 @@ mod tests {
                     | SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES
                     | SCENARIO_BLITZ_CONQUEST_2P
                     | SCENARIO_LOST_RELIC_COMPETITIVE_2P
+                    | SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
                     | SCENARIO_DRUID_NIGHTS_2P

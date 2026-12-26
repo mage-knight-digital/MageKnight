@@ -181,7 +181,8 @@ fn enter_rampaging_challenge_combat(
             city_color,
             is_other_player_fortified_site,
         } => {
-            let site_entries = movement::collect_map_token_entries(state, &[target], true);
+            let mut site_entries = movement::collect_map_token_entries(state, &[target], true);
+            site_entries.extend(crate::liberation::leaders_at(state, target));
             let rampaging_entries: Vec<combat::CombatEnemyEntry> = pending
                 .selected_hexes
                 .iter()

@@ -582,6 +582,10 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
             !state.volkare_quest.as_ref().is_some_and(|vq| vq.volkare_won)
                 && state.volkare.as_ref().is_some_and(|v| v.is_defeated),
         ),
+        ScenarioEndTrigger::FactionLeadersDefeated => Some(
+            !state.faction_leaders.is_empty()
+                && state.faction_leaders.values().all(|l| l.defeated),
+        ),
     }
 }
 
@@ -773,8 +777,13 @@ fn calculate_module_results_for_groups(
                     results.push(result.clone());
                 }
             }
-            // Not yet implemented — contribute no points.
-            ScoringModuleConfig::Faction(_) => {}
+            ScoringModuleConfig::Faction(config) => {
+                if let Some(scores) = score_faction_module(state, groups, config) {
+                    for (results, score) in per_group.iter_mut().zip(scores) {
+                        results.push(score);
+                    }
+                }
+            }
         }
     }
 
@@ -866,9 +875,166 @@ fn score_competitive_counted_module<const N: usize>(
         .collect()
 }
 
-/// Progress `(completed, total)` and whether every player participated, for a
-/// known objective ID. Returns `None` for unknown objectives.
-fn objective_progress(state: &GameState, objective_id: &str) -> Option<(u32, u32, bool)> {
+struct ObjectiveProgress {
+    completed: u32,
+    total: u32,
+    every_player_participated: bool,
+    every_player_completed_all: bool,
+    participation_label: &'static str,
+    completed_all_label: &'static str,
+}
+
+/// Score a Shades of Tezla competitive faction module ("Greatest Enemy").
+///
+/// Counts each player's shields on faction-affiliated sites (Glade/HiddenValley for
+/// Elementalist, Graveyard/Necropolis for Dark Crusaders — never Friendly Cities) plus
+/// their shields on that faction leader's dial. Ties break by highest marked leader level;
+/// remaining non-zero ties split `title_tied_bonus`.
+fn score_faction_module(
+    state: &GameState,
+    groups: &[Vec<usize>],
+    config: &FactionModuleConfig,
+) -> Option<Vec<ModuleScoreResult>> {
+    use mk_types::enums::Faction;
+
+    let faction = match config.faction_name.as_str() {
+        FACTION_ELEMENTALIST_SCORING_ID => Faction::Elementalist,
+        FACTION_DARK_CRUSADERS_SCORING_ID => Faction::DarkCrusaders,
+        _ => return None,
+    };
+    let leader_marked = state
+        .faction_leaders
+        .get(&faction)
+        .map(|l| &l.marked_levels);
+
+    let per_player: Vec<(u32, u32, u8)> = state
+        .players
+        .iter()
+        .map(|player| {
+            let site_shields = state
+                .map
+                .hexes
+                .values()
+                .filter(|hex| {
+                    crate::movement::get_effective_site_type(state, hex.coord).is_some_and(|st| {
+                        match faction {
+                            Faction::Elementalist => {
+                                matches!(st, SiteType::MagicalGlade | SiteType::HiddenValley)
+                            }
+                            Faction::DarkCrusaders => {
+                                matches!(st, SiteType::Graveyard | SiteType::Necropolis)
+                            }
+                        }
+                    })
+                })
+                .map(|hex| {
+                    hex.shield_tokens
+                        .iter()
+                        .filter(|id| *id == &player.id)
+                        .count() as u32
+                })
+                .sum::<u32>();
+
+            let mut leader_shields = 0u32;
+            let mut highest_level = 0u8;
+            if let Some(marked) = leader_marked {
+                for (&lvl, owner) in marked {
+                    if owner == &player.id {
+                        leader_shields += 1;
+                        highest_level = highest_level.max(lvl);
+                    }
+                }
+            }
+            (site_shields, leader_shields, highest_level)
+        })
+        .collect();
+
+    let per_group: Vec<(u32, u32, u8)> = groups
+        .iter()
+        .map(|members| {
+            members
+                .iter()
+                .map(|&idx| per_player[idx])
+                .max_by_key(|&(site, leader, lvl)| (site + leader, lvl))
+                .unwrap_or((0, 0, 0))
+        })
+        .collect();
+
+    let max_total = per_group
+        .iter()
+        .map(|&(site, leader, _)| site + leader)
+        .max()
+        .unwrap_or(0);
+    let max_level_among_top = per_group
+        .iter()
+        .filter(|&&(site, leader, _)| site + leader == max_total)
+        .map(|&(_, _, lvl)| lvl)
+        .max()
+        .unwrap_or(0);
+    let winner_count = per_group
+        .iter()
+        .filter(|&&(site, leader, lvl)| {
+            max_total > 0 && site + leader == max_total && lvl == max_level_among_top
+        })
+        .count();
+
+    let results = per_group
+        .into_iter()
+        .map(|(site_shields, leader_shields, highest_level)| {
+            let total = site_shields + leader_shields;
+            let mut breakdown = Vec::new();
+            if total > 0 {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: format!("{} tokens", config.title_name),
+                    points: 0,
+                    quantity: Some(total),
+                });
+            }
+            let is_winner = max_total > 0 && total == max_total && highest_level == max_level_among_top;
+            let title = is_winner.then(|| {
+                let is_tied = winner_count > 1;
+                let bonus = if is_tied {
+                    config.title_tied_bonus
+                } else {
+                    config.title_bonus
+                };
+                let description = if is_tied {
+                    format!("{} (tied)", config.title_name)
+                } else {
+                    config.title_name.clone()
+                };
+                breakdown.push(ModuleScoreBreakdown {
+                    description,
+                    points: bonus,
+                    quantity: None,
+                });
+                ModuleTitle {
+                    name: config.title_name.clone(),
+                    bonus,
+                    is_tied,
+                }
+            });
+            if breakdown.is_empty() {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "No faction tokens".to_string(),
+                    points: 0,
+                    quantity: Some(0),
+                });
+            }
+            let points = title.as_ref().map_or(0, |t| t.bonus);
+            ModuleScoreResult {
+                module_type: ScoringModuleType::Faction,
+                points,
+                breakdown,
+                title,
+            }
+        })
+        .collect();
+    Some(results)
+}
+
+/// Progress and participation flags for a known objective ID. Returns `None` for unknown objectives.
+fn objective_progress(state: &GameState, objective_id: &str) -> Option<ObjectiveProgress> {
     match objective_id {
         OBJECTIVE_CITIES_CONQUERED => {
             let completed = conquered_city_count(state);
@@ -883,7 +1049,41 @@ fn objective_progress(state: &GameState, objective_id: &str) -> Option<(u32, u32
                             == Some(&player.id)
                 })
             });
-            Some((completed, total, every_player_participated))
+            Some(ObjectiveProgress {
+                completed,
+                total,
+                every_player_participated,
+                every_player_completed_all: false,
+                participation_label: "every player leads a city",
+                completed_all_label: "every player completed all",
+            })
+        }
+        OBJECTIVE_FACTION_LEADERS_DEFEATED => {
+            let completed = state.faction_leaders.values().filter(|l| l.defeated).count() as u32;
+            let total = state.faction_leaders.len() as u32;
+            let has_actors = !state.players.is_empty() && !state.faction_leaders.is_empty();
+            let every_player_participated = has_actors
+                && state.players.iter().all(|player| {
+                    state
+                        .faction_leaders
+                        .values()
+                        .any(|leader| leader.marked_levels.values().any(|owner| owner == &player.id))
+                });
+            let every_player_completed_all = has_actors
+                && state.players.iter().all(|player| {
+                    state
+                        .faction_leaders
+                        .values()
+                        .all(|leader| leader.marked_levels.values().any(|owner| owner == &player.id))
+                });
+            Some(ObjectiveProgress {
+                completed,
+                total,
+                every_player_participated,
+                every_player_completed_all,
+                participation_label: "every player has a Shield on a Faction Leader",
+                completed_all_label: "every player has a Shield on all Faction Leaders",
+            })
         }
         _ => None,
     }
@@ -896,18 +1096,16 @@ fn score_objective_completion(
 ) -> ModuleScoreResult {
     let mut breakdown = Vec::new();
     for objective in &config.objectives {
-        let Some((completed, total, every_player_participated)) =
-            objective_progress(state, &objective.id)
-        else {
+        let Some(progress) = objective_progress(state, &objective.id) else {
             continue;
         };
         breakdown.push(ModuleScoreBreakdown {
             description: objective.description.clone(),
-            points: completed as i32 * objective.points_each,
-            quantity: Some(completed),
+            points: progress.completed as i32 * objective.points_each,
+            quantity: Some(progress.completed),
         });
         if let Some(bonus) = objective.all_completed_bonus {
-            if total > 0 && completed >= total {
+            if progress.total > 0 && progress.completed >= progress.total {
                 breakdown.push(ModuleScoreBreakdown {
                     description: format!("{}: all completed", objective.description),
                     points: bonus,
@@ -916,9 +1114,24 @@ fn score_objective_completion(
             }
         }
         if let Some(bonus) = objective.every_player_participated_bonus {
-            if every_player_participated {
+            if progress.every_player_participated {
                 breakdown.push(ModuleScoreBreakdown {
-                    description: format!("{}: every player leads a city", objective.description),
+                    description: format!(
+                        "{}: {}",
+                        objective.description, progress.participation_label
+                    ),
+                    points: bonus,
+                    quantity: None,
+                });
+            }
+        }
+        if let Some(bonus) = objective.every_player_completed_all_bonus {
+            if progress.every_player_completed_all {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: format!(
+                        "{}: {}",
+                        objective.description, progress.completed_all_label
+                    ),
                     points: bonus,
                     quantity: None,
                 });
@@ -1596,20 +1809,23 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_modules_contribute_nothing() {
+    fn volkare_module_contributes_zero_when_not_defeated() {
         let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         let mut cfg = mk_data::scenarios::full_conquest_2p();
         if let Some(ref mut scoring) = cfg.scoring_config {
-            scoring.modules = vec![ScoringModuleConfig::Faction(FactionModuleConfig {
-                faction_name: "Order of the Sun".to_string(),
-                title_name: "Champion of the Sun".to_string(),
-                title_bonus: 5,
-                title_tied_bonus: 2,
+            scoring.modules = vec![ScoringModuleConfig::Volkare(VolkareModuleConfig {
+                base_bonus: 10,
+                points_per_card: 2,
+                race_multiplier: 1.0,
             })];
         }
         state.scenario_config = cfg;
         let result = calculate_final_scores(&state);
-        assert!(result.player_results.iter().all(|r| r.module_results.is_empty()));
+        assert!(result.player_results.iter().all(|r| {
+            r.module_results.len() == 1
+                && r.module_results[0].module_type == ScoringModuleType::Volkare
+                && r.module_results[0].points == 0
+        }));
         assert_eq!(result.objective_completed, Some(false));
     }
 

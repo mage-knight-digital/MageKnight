@@ -517,6 +517,48 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
 }
 
 #[test]
+fn call_to_arms_free_recruit_replenishes_from_front_of_unit_deck() {
+    let mut state = base_playing_state(Hero::Arythea);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    state.players[0].command_tokens = 2;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    state.decks.unit_deck = vec![
+        UnitId::from(UNIT_FORESTERS),
+        UnitId::from(UNIT_PEASANTS),
+    ];
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::White,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+        ManaToken {
+            color: ManaColor::Black,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.offers.units, vec![UnitId::from(UNIT_FORESTERS)]);
+    assert_eq!(state.decks.unit_deck, vec![UnitId::from(UNIT_PEASANTS)]);
+}
+
+#[test]
 fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
     // 1. Mana Storm basic rerolls source die
     let mut state = base_playing_state(Hero::Arythea);

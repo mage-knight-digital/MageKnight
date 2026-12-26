@@ -20,8 +20,9 @@ pub const fn is_valid_city_level(level: u32) -> bool {
 /// Get the garrison composition for a city by color and level (1-11).
 ///
 /// Returns the list of enemy colors to draw from their respective piles.
-/// Panics if level is outside 1..=11.
-pub fn get_city_garrison(city_color: BasicManaColor, level: u32) -> &'static [EnemyColor] {
+/// Panics if level is outside 1..=11. External callers must use
+/// [`get_scaled_city_garrison`], which handles levels above `11`.
+fn get_city_garrison(city_color: BasicManaColor, level: u32) -> &'static [EnemyColor] {
     assert!(
         is_valid_city_level(level),
         "Invalid city level: {level} (valid: {MIN_CITY_LEVEL}-{MAX_CITY_LEVEL})"

@@ -10,12 +10,12 @@ use mk_engine::setup::{
     try_create_multiplayer_game_with_teams,
 };
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{DayNightSequence, Hero, Team, VolkareCampTileMode};
+use mk_types::enums::{DayNightSequence, Hero, RampageVariant, Team, VolkareCampTileMode};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::AchievementMode;
-use mk_types::state::{FriendlyGameVariants, GameState, ScenarioConfig};
+use mk_types::state::{CustomMapConfig, FriendlyGameVariants, GameState, ScenarioConfig};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -24,14 +24,13 @@ use tokio::sync::{mpsc, oneshot};
 use crate::protocol::{
     default_multiplayer_scenario_id, LobbySlot, LobbyState, LobbyStatus, RoomBootstrapResponse,
     ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL, ERR_CONCEDE_NOT_ALLOWED,
-    ERR_DEBUG_UNAVAILABLE,
-    ERR_GAME_ALREADY_STARTED,
-    ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_GAME_NOT_STARTED, ERR_HERO_ALREADY_TAKEN,
-    ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL, ERR_INVALID_PAYLOAD, ERR_INVALID_PLAYER_COUNT,
-    ERR_INVALID_SCENARIO, ERR_INVALID_SESSION, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM,
-    ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, ERR_STALE_EPOCH,
-    ERR_TEAMS_NOT_SUPPORTED, ERR_TEAM_NOT_BALANCED,
-    MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX, PROTOCOL_VERSION, REDACTED_ONLINE_SEED,
+    ERR_DEBUG_UNAVAILABLE, ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL, ERR_GAME_NOT_FOUND,
+    ERR_GAME_NOT_STARTED, ERR_HERO_ALREADY_TAKEN, ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL,
+    ERR_INVALID_MAP_CONFIG, ERR_INVALID_PAYLOAD, ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO,
+    ERR_INVALID_SESSION, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM, ERR_SERVER_AT_CAPACITY,
+    ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, ERR_STALE_EPOCH, ERR_TEAMS_NOT_SUPPORTED,
+    ERR_TEAM_NOT_BALANCED, MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX,
+    PROTOCOL_VERSION, REDACTED_ONLINE_SEED,
 };
 
 const GAME_ID_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -128,7 +127,11 @@ pub fn apply_city_level_override(
     if !mk_data::city_garrison::is_valid_city_level(level) {
         return Err(LobbyError::InvalidCityLevel(level));
     }
-    if !config.cities_can_be_entered || config.cities_friendly_no_leader || config.destroyed_cities {
+    if !config.cities_can_be_entered
+        || config.cities_friendly_no_leader
+        || config.destroyed_cities
+        || config.faction_tile_rules != mk_types::enums::FactionTileRules::None
+    {
         return Err(LobbyError::InvalidScenario(
             "City level override is only available for scenarios with assaultable cities."
                 .to_string(),
@@ -290,6 +293,22 @@ pub fn apply_competitive_variants(
     Ok(())
 }
 
+/// Validates and applies optional custom map shape / tile count overrides.
+/// Returns the normalized override containing only fields that differ from the
+/// scenario's defaults (`None` when omitted or matching defaults).
+pub fn apply_custom_map_override(
+    config: &mut ScenarioConfig,
+    custom_map: Option<&CustomMapConfig>,
+) -> Result<Option<CustomMapConfig>, LobbyError> {
+    let Some(custom) = custom_map else {
+        return Ok(None);
+    };
+    let defaults = config.clone();
+    mk_engine::setup::validate_and_apply_custom_map(config, custom)
+        .map_err(|err| LobbyError::InvalidMapConfig(err.to_string()))?;
+    Ok(mk_engine::setup::normalize_custom_map(&defaults, custom))
+}
+
 pub fn build_multiplayer_initial_events(
     state: &GameState,
     seed: u32,
@@ -337,6 +356,7 @@ pub fn make_player_state_update(
 pub enum LobbyError {
     InvalidPlayerCount(usize),
     InvalidCityLevel(u32),
+    InvalidMapConfig(String),
     InvalidPayload(String),
     InvalidScenario(String),
     DebugUnavailable(String),
@@ -377,6 +397,7 @@ impl LobbyError {
         match self {
             Self::InvalidPlayerCount(_) => ERR_INVALID_PLAYER_COUNT,
             Self::InvalidCityLevel(_) | Self::InvalidPayload(_) => ERR_INVALID_PAYLOAD,
+            Self::InvalidMapConfig(_) => ERR_INVALID_MAP_CONFIG,
             Self::InvalidScenario(_) => ERR_INVALID_SCENARIO,
             Self::DebugUnavailable(_) => ERR_DEBUG_UNAVAILABLE,
             Self::GameNotFound(_) => ERR_GAME_NOT_FOUND,
@@ -414,7 +435,8 @@ impl LobbyError {
                     mk_data::city_garrison::MAX_CITY_LEVEL,
                 )
             }
-            Self::InvalidPayload(reason)
+            Self::InvalidMapConfig(reason)
+            | Self::InvalidPayload(reason)
             | Self::InvalidScenario(reason)
             | Self::DebugUnavailable(reason) => reason.clone(),
             Self::GameNotFound(game_id) => {
@@ -456,6 +478,7 @@ impl LobbyError {
         match self {
             Self::InvalidPlayerCount(_)
             | Self::InvalidCityLevel(_)
+            | Self::InvalidMapConfig(_)
             | Self::InvalidPayload(_)
             | Self::InvalidScenario(_)
             | Self::HeroAlreadyTaken(_)
@@ -653,9 +676,11 @@ pub struct CreateRoomOptions {
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
+    pub rampage_variant: RampageVariant,
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
     pub friendly_variants: FriendlyGameVariants,
     pub randomize_teams: bool,
+    pub custom_map: Option<CustomMapConfig>,
 }
 
 #[derive(Debug)]
@@ -676,6 +701,7 @@ struct GameRoom {
     ambush_variant: bool,
     random_tile_orientation: bool,
     pursuit_variant: bool,
+    rampage_variant: RampageVariant,
     volkare_camp_tile: Option<VolkareCampTileMode>,
     city_level: Option<u32>,
     starting_level: Option<u32>,
@@ -685,6 +711,7 @@ struct GameRoom {
     variants: mk_types::state::CompetitiveVariantsConfig,
     enabled_expansions: Vec<mk_types::scoring::ExpansionId>,
     friendly_variants: FriendlyGameVariants,
+    custom_map: Option<CustomMapConfig>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -704,6 +731,7 @@ impl GameRoom {
             ambush_variant: self.ambush_variant,
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
+            rampage_variant: self.rampage_variant,
             volkare_camp_tile: self.volkare_camp_tile,
             city_level: self.city_level,
             starting_level: self.starting_level,
@@ -714,6 +742,7 @@ impl GameRoom {
             enabled_expansions: self.enabled_expansions.clone(),
             friendly_variants: (!self.friendly_variants.is_empty())
                 .then_some(self.friendly_variants),
+            custom_map: self.custom_map,
         }
     }
 
@@ -790,6 +819,7 @@ impl GameRoom {
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         scenario_config.pursuit_variant = self.pursuit_variant;
+        scenario_config.rampage_variant = self.rampage_variant;
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
         apply_friendly_variants(&mut scenario_config, self.friendly_variants);
@@ -816,6 +846,8 @@ impl GameRoom {
             (!self.variants.is_empty()).then_some(self.variants),
         )
         .expect("validated competitive variants must apply");
+        apply_custom_map_override(&mut scenario_config, self.custom_map.as_ref())
+            .expect("validated custom_map must apply");
 
         let mut state = match teams.as_deref() {
             Some(assigned) => try_create_multiplayer_game_with_teams(
@@ -1003,9 +1035,11 @@ impl RoomRegistry {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            rampage_variant: RampageVariant::None,
             volkare_camp_tile: None,
             friendly_variants: FriendlyGameVariants::default(),
             randomize_teams: false,
+            custom_map: None,
         })
     }
 
@@ -1030,9 +1064,11 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             friendly_variants,
             randomize_teams,
+            custom_map,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
@@ -1059,6 +1095,8 @@ impl RoomRegistry {
             volkare_race_level,
         )?;
         apply_competitive_variants(&mut scenario_config, player_count, variants)?;
+        let normalized_custom_map =
+            apply_custom_map_override(&mut scenario_config, custom_map.as_ref())?;
         if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
                 .map_err(LobbyError::HeroNotAvailable)?;
@@ -1111,6 +1149,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             city_level,
             starting_level,
@@ -1120,6 +1159,7 @@ impl RoomRegistry {
             variants: variants.unwrap_or_default(),
             enabled_expansions: scenario_config.enabled_expansions.clone(),
             friendly_variants,
+            custom_map: normalized_custom_map,
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,
@@ -3218,6 +3258,7 @@ mod tests {
             SCENARIO_CONQUER_AND_HOLD_2P,
             SCENARIO_MINE_LIBERATION_2P,
             mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+            mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
         ] {
             let err = reg
                 .create_room_with_options(CreateRoomOptions {
@@ -3671,6 +3712,76 @@ mod tests {
         }
 
         assert!(saw_nonzero, "expected non-zero initial tile rotation in online room");
+    }
+
+    #[test]
+    fn custom_map_normalizes_and_propagates_to_started_room_game() {
+        use mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P;
+        use mk_types::enums::MapShape;
+
+        let mut reg = RoomRegistry::new();
+        let default_room = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(11),
+                hero_id: Some(Hero::Arythea),
+                custom_map: Some(CustomMapConfig {
+                    map_shape: Some(MapShape::Wedge),
+                    countryside_tile_count: Some(8),
+                    core_tile_count: Some(1),
+                    city_tile_count: Some(2),
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(default_room.lobby.custom_map, None);
+
+        let override_cfg = CustomMapConfig {
+            map_shape: Some(MapShape::Open3),
+            countryside_tile_count: Some(5),
+            core_tile_count: Some(2),
+            city_tile_count: Some(1),
+        };
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(12),
+                hero_id: Some(Hero::Arythea),
+                custom_map: Some(override_cfg),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(p0.lobby.custom_map, Some(override_cfg));
+
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        assert_eq!(p1.lobby.custom_map, Some(override_cfg));
+        let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+
+        let started = reg.rooms.get(&p0.game_id).unwrap().room.started_game.as_ref().unwrap();
+        assert_eq!(started.state.scenario_config.map_shape, MapShape::Open3);
+        assert_eq!(started.state.scenario_config.countryside_tile_count, 5);
+        assert_eq!(started.state.scenario_config.core_tile_count, 2);
+        assert_eq!(started.state.scenario_config.city_tile_count, 1);
+
+        let err = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(13),
+                hero_id: Some(Hero::Arythea),
+                custom_map: Some(CustomMapConfig {
+                    countryside_tile_count: Some(12),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(err.code(), ERR_INVALID_MAP_CONFIG);
     }
 
     #[test]

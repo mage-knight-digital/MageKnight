@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import {
+  RAMPAGE_VARIANT_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_NONE,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_ENVY_AND_PITY,
@@ -405,6 +407,11 @@ export function JoinGame({
               {label}
             </span>
           ))}
+          {lobby.rampageVariant && lobby.rampageVariant !== RAMPAGE_VARIANT_NONE && (
+            <span className="setup-spine__context-value">
+              {RAMPAGE_VARIANT_DISPLAY_NAMES[lobby.rampageVariant]}
+            </span>
+          )}
           {dayNightSummary && (
             <span className="setup-spine__context-value" title={`Cycle: ${dayNightSummary}`}>
               Cycle: {dayNightSummary}

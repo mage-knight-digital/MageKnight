@@ -320,6 +320,16 @@ button.setup-choice:hover,
   line-height: 1.35;
   color: var(--day-text-soft);
 }
+.setup-map-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.setup-map-stepper__label {
+  min-width: 5.5rem;
+  font-size: 0.95rem;
+  color: var(--day-text-soft);
+}
 
 /* ============================================================
    BEATS II AND III — THE PARTY AND THE MARCH

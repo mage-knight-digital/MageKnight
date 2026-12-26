@@ -22,6 +22,7 @@ import type { FinalScoreResult } from "./FinalScoreResult";
 import type { GamePhase } from "./GamePhase";
 import type { MagicalSeal } from "./MagicalSeal";
 import type { PlayerId } from "./PlayerId";
+import type { RampageVariant } from "./RampageVariant";
 import type { RoundPhase } from "./RoundPhase";
 import type { ScenarioId } from "./ScenarioId";
 import type { TimeOfDay } from "./TimeOfDay";
@@ -81,7 +82,11 @@ pursuitVariant?: boolean,
 /**
  * True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
  */
-higherLevelDraft?: boolean, factionLeaders?: Array<ClientFactionLeaderState>, 
+higherLevelDraft?: boolean, 
+/**
+ * Active Rampage! / More Rampage! side-quest variant (omitted when `none`).
+ */
+rampageVariant?: RampageVariant, factionLeaders?: Array<ClientFactionLeaderState>, 
 /**
  * Active Magical Seals on the Fame track, strictly ascending by `row`.
  */

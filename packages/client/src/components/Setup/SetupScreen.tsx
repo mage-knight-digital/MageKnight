@@ -15,6 +15,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type {
   CompetitiveVariantsConfig,
+  CustomMapConfig,
   DayNightSequenceConfig,
   EnvyAndPityVariant,
   ExpansionId,
@@ -23,6 +24,7 @@ import type {
   GameConfig,
   HeroId,
   MagicalSealsVariant,
+  RampageVariant,
   ScenarioId,
   TeamId,
   TimeOfDay,
@@ -38,6 +40,8 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
+  MAP_SHAPE_WEDGE,
+  RAMPAGE_VARIANT_NONE,
   SCENARIO_BLITZ_CONQUEST_2P,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_BLITZ_CONQUEST_4P,
@@ -103,6 +107,15 @@ import {
   normalizeCompetitiveVariants,
   type VolkareCombatLevel,
   type VolkareRaceLevel,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P,
+  SCENARIO_LIFE_AND_DEATH_COOP,
+  SCENARIO_LIFE_AND_DEATH_COOP_2P,
+  SCENARIO_LIFE_AND_DEATH_COOP_3P,
+  SCENARIO_LIFE_AND_DEATH_COOP_4P,
+  SCENARIO_LIFE_AND_DEATH_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -119,7 +132,9 @@ import {
   getNonStandardDayNightSequence,
   getScenarioExpansions,
   hasAnyFriendlyVariant,
+  hasCustomMapOverride,
   isHeroAvailable,
+  isLifeAndDeathScenario,
   isLostRelicScenario,
   isTeamScenario,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
@@ -140,7 +155,20 @@ import {
 import { AdventureStep } from "./AdventureStep";
 import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
-import { SCENARIO_MAPS, type ScenarioMapTile } from "../../rust/generated/scenarioMaps";
+import {
+  buildCustomMapPreview,
+  defaultSettingsFromScenario,
+  diffCustomMapConfig,
+  normalizeMapShapeId,
+  validateCustomMapConfig,
+  type ResolvedMapSettings,
+} from "./customMapPreview";
+import {
+  SCENARIO_MAPS,
+  SCENARIO_MAP_DEFAULTS,
+  type ScenarioMapDefaults,
+  type ScenarioMapTile,
+} from "../../rust/generated/scenarioMaps";
 import "./SetupScreen.css";
 
 const SETUP_MAX_PLAYERS = 5;
@@ -196,6 +224,9 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_VOLKARES_RETURN
   | typeof SETUP_SCENARIO_VOLKARES_RETURN_BLITZ
   | typeof SETUP_SCENARIO_VOLKARES_QUEST
+  | typeof SCENARIO_LIFE_AND_DEATH_COMPETITIVE
+  | typeof SCENARIO_LIFE_AND_DEATH_COOP
+  | typeof SCENARIO_LIFE_AND_DEATH_SOLO
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -496,6 +527,58 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     objective: "Recover both relic pieces",
   },
   {
+    key: SCENARIO_LIFE_AND_DEATH_COMPETITIVE,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LIFE_AND_DEATH_COMPETITIVE],
+    tagline: "Defeat both Avatars of Tezla in 6 rounds",
+    premise:
+      "The Elementalists and Dark Crusaders wage war across a divided realm. Battle into Hidden Valley and the Necropolis to defeat both Avatars of Tezla and claim the title of Greatest Enemy.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P },
+      3: { scenarioId: SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P },
+      4: { scenarioId: SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "About 2–3 hours",
+    objective: "Defeat both Faction Leaders",
+  },
+  {
+    key: SCENARIO_LIFE_AND_DEATH_COOP,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LIFE_AND_DEATH_COOP],
+    tagline: "Unite to defeat both Avatars of Tezla",
+    premise:
+      "Join forces across a fully open realm with a Dummy Player to liberate Magical Glades and Graveyards, then topple both the Elementalist and Dark Crusader Faction Leaders before Round 6 ends.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_LIFE_AND_DEATH_COOP_2P },
+      3: { scenarioId: SCENARIO_LIFE_AND_DEATH_COOP_3P },
+      4: { scenarioId: SCENARIO_LIFE_AND_DEATH_COOP_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "About 2–3 hours",
+    objective: "Defeat both Faction Leaders together",
+  },
+  {
+    key: SCENARIO_LIFE_AND_DEATH_SOLO,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LIFE_AND_DEATH_SOLO],
+    tagline: "Solo battle against both Avatars of Tezla",
+    premise:
+      "Venture alone against the warring factions of Shades of Tezla. Race the Dummy Player across six rounds to defeat both level 6 Faction Leaders in Hidden Valley and the Necropolis.",
+    launchConfig: {
+      scenarioId: SCENARIO_LIFE_AND_DEATH_SOLO,
+    },
+    minPlayers: 1,
+    maxPlayers: 1,
+    rounds: 6,
+    tableLength: "About 2 hours",
+    objective: "Defeat both Faction Leaders",
+  },
+  {
     key: SETUP_SCENARIO_MINE_LIBERATION,
     category: SETUP_CATEGORY_CONQUEST,
     title: "Mine Liberation",
@@ -745,6 +828,18 @@ export function getSetupScenarioMap(
   return launchConfig && SCENARIO_MAPS[launchConfig.serverScenario ?? launchConfig.scenarioId];
 }
 
+function getScenarioMapDefaults(
+  launchConfig: SetupScenarioLaunchConfig | undefined
+): ScenarioMapDefaults | undefined {
+  if (!launchConfig || launchConfig.serverScenario) {
+    return undefined;
+  }
+  const id = launchConfig.scenarioId;
+  return Object.hasOwn(SCENARIO_MAP_DEFAULTS, id)
+    ? SCENARIO_MAP_DEFAULTS[id as keyof typeof SCENARIO_MAP_DEFAULTS]
+    : undefined;
+}
+
 export function getSetupScenarioCityLevelInfo(
   scenario: SetupScenarioOption,
   playerCount: number
@@ -779,6 +874,11 @@ function supportsEnvyAndPityForScenario(scenarioId: ScenarioId | undefined): boo
   );
 }
 
+/**
+ * Build a local `GameConfig` from setup state, returning `null` if any option
+ * (hero availability, team balance, city level, Higher-Level Start, or
+ * `customMap` override) violates scenario rules.
+ */
 export function createGameConfigForSetup(
   playerCount: number,
   selectedHeroes: readonly (HeroId | null)[],
@@ -804,11 +904,35 @@ export function createGameConfigForSetup(
   magicalSeals?: MagicalSealsVariant,
   ghostlyAttacks = false,
   envyAndPity?: EnvyAndPityVariant,
+  rampageVariant: RampageVariant = RAMPAGE_VARIANT_NONE,
+  customMap?: CustomMapConfig,
   friendlyVariants?: FriendlyGameVariants
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
     return null;
+  }
+  if (rampageVariant !== RAMPAGE_VARIANT_NONE && launchConfig.serverScenario) {
+    return null;
+  }
+  const hasCustomMap = hasCustomMapOverride(customMap);
+  if (hasCustomMap) {
+    if (launchConfig.serverScenario) {
+      return null;
+    }
+    const defaults = getScenarioMapDefaults(launchConfig);
+    if (!defaults) {
+      return null;
+    }
+    const resolved: ResolvedMapSettings = {
+      mapShape: customMap.mapShape ?? normalizeMapShapeId(defaults.mapShape) ?? MAP_SHAPE_WEDGE,
+      countrysideTileCount: customMap.countrysideTileCount ?? defaults.countrysideTileCount,
+      coreTileCount: customMap.coreTileCount ?? defaults.coreTileCount,
+      cityTileCount: customMap.cityTileCount ?? defaults.cityTileCount,
+    };
+    if (validateCustomMapConfig(resolved, defaults) !== null) {
+      return null;
+    }
   }
   if (higherLevelStart) {
     if (
@@ -885,6 +1009,8 @@ export function createGameConfigForSetup(
   const effectiveFriendlyVariants = hasAnyFriendlyVariant(normalizedFriendlyVariants)
     ? normalizedFriendlyVariants
     : undefined;
+  const effectiveRandomCities =
+    randomCities && !isLifeAndDeathScenario(launchConfig.scenarioId);
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -897,7 +1023,7 @@ export function createGameConfigForSetup(
     ...(nonStandardDayNight ? { dayNightSequence: nonStandardDayNight } : {}),
     ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
     ...(effectiveJustFame ? { justFameVariant: true } : {}),
-    ...(randomCities ? { randomCities: true } : {}),
+    ...(effectiveRandomCities ? { randomCities: true } : {}),
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
@@ -905,6 +1031,7 @@ export function createGameConfigForSetup(
     supportsVolkareCampVariant(launchConfig.scenarioId)
       ? { volkareCampTile }
       : {}),
+    ...(rampageVariant !== RAMPAGE_VARIANT_NONE ? { rampageVariant } : {}),
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
@@ -916,6 +1043,7 @@ export function createGameConfigForSetup(
       : {}),
     ...(variants ? { variants } : {}),
     ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
+    ...(hasCustomMap ? { customMap } : {}),
   };
 }
 
@@ -929,6 +1057,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly rampageVariant?: RampageVariant;
   readonly volkareCampTile?: VolkareCampVariantMode;
   readonly randomizeTeams?: boolean;
   readonly cityLevel?: number;
@@ -938,6 +1067,7 @@ export interface CreateOnlineRoomParams {
   readonly volkareRaceLevel?: VolkareRaceLevel;
   readonly variants?: CompetitiveVariantsConfig;
   readonly friendlyVariants?: FriendlyGameVariants;
+  readonly customMap?: CustomMapConfig;
 }
 
 interface SetupScreenProps {
@@ -1025,6 +1155,7 @@ export function SetupScreen({
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
+  const [rampageVariant, setRampageVariant] = useState<RampageVariant>(RAMPAGE_VARIANT_NONE);
   const [volkareCampTile, setVolkareCampTile] = useState<VolkareCampVariantMode>(
     VOLKARE_CAMP_TILE_EXCLUDED
   );
@@ -1045,6 +1176,7 @@ export function SetupScreen({
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
+  const [customMapDraft, setCustomMapDraft] = useState<ResolvedMapSettings | null>(null);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
@@ -1064,7 +1196,8 @@ export function SetupScreen({
   const scenarioId = launchConfig?.scenarioId;
   const isCurrentTeamScenario = isTeamScenario(scenarioId);
   const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
-  const supportsRandomCities = !isLostRelicScenario(selectedScenarioKey);
+  const supportsRandomCities =
+    !isLostRelicScenario(selectedScenarioKey) && !isLifeAndDeathScenario(selectedScenarioKey);
   const supportsVolkareCamp = supportsVolkareCampVariant(scenarioId);
   const effectiveVolkareCampTile = supportsVolkareCamp
     ? volkareCampTile
@@ -1081,6 +1214,8 @@ export function SetupScreen({
     supportsEnvyAndPity && !effectiveMagicalSeals && !effectiveGhostlyAttacks
       ? envyAndPity
       : undefined;
+  const supportsRampageVariant = supportsHigherLevelStart;
+  const effectiveRampageVariant = supportsRampageVariant ? rampageVariant : RAMPAGE_VARIANT_NONE;
   const effectiveHigherLevelStart = useMemo(
     () =>
       supportsHigherLevelStart && higherLevelStartEnabled && !effectiveMagicalSeals
@@ -1111,10 +1246,30 @@ export function SetupScreen({
       selectedHeroes.every((h) => h !== null),
     [selectedHeroes, requiredSeatCount]
   );
-  /** A party that has since gained an empty seat or imbalanced teams cannot jump ahead to March. */
-  const reachableStep =
-    allSelected && (isOnlineCreate || teamsBalanced) ? maxStep : Math.min(maxStep, 1);
-  const isLaunchable = Boolean(launchConfig);
+  const scenarioMapDefaults = getScenarioMapDefaults(launchConfig);
+  const supportsCustomMap = Boolean(scenarioMapDefaults && scenarioMapDefaults.allowsCustomMap);
+  const effectiveCustomMapSettings =
+    supportsCustomMap && scenarioMapDefaults
+      ? (customMapDraft ?? defaultSettingsFromScenario(scenarioMapDefaults))
+      : undefined;
+  const customMapError =
+    supportsCustomMap && scenarioMapDefaults && effectiveCustomMapSettings
+      ? validateCustomMapConfig(effectiveCustomMapSettings, scenarioMapDefaults)
+      : null;
+  const effectiveCustomMapOverride =
+    supportsCustomMap &&
+    scenarioMapDefaults &&
+    effectiveCustomMapSettings &&
+    customMapError === null
+      ? diffCustomMapConfig(effectiveCustomMapSettings, scenarioMapDefaults)
+      : undefined;
+  const isLaunchable = Boolean(launchConfig) && customMapError === null;
+  /** An invalid custom map blocks advancing past Adventure; an incomplete or imbalanced party blocks March. */
+  const reachableStep = !isLaunchable
+    ? 0
+    : allSelected && (isOnlineCreate || teamsBalanced)
+      ? maxStep
+      : Math.min(maxStep, 1);
   const allowsDayNightSequence = Boolean(launchConfig && supportsDayNightSequence(launchConfig));
   const effectiveDayNightSequence = allowsDayNightSequence
     ? getNonStandardDayNightSequence(dayNightSequence)
@@ -1140,12 +1295,24 @@ export function SetupScreen({
   }, [friendlyVariants, playerCount]);
   const cityLevelInfo = getSetupScenarioCityLevelInfo(scenario, playerCount);
   const effectiveCityLevel = cityLevelInfo ? cityLevelOverride : undefined;
-  const mapTiles = getSetupScenarioMap(
+  const defaultMapTiles = getSetupScenarioMap(
     selectedScenarioKey,
     playerCount,
     supportsRevealedMap && revealedMap,
     supportsCompetitiveGlades && competitiveGlades,
     supportsEpicDruidNights && epicDruidNights
+  );
+  const mapTiles = useMemo(
+    () =>
+      effectiveCustomMapOverride && effectiveCustomMapSettings && customMapError === null
+        ? buildCustomMapPreview(
+            effectiveCustomMapSettings.mapShape,
+            effectiveCustomMapSettings.countrysideTileCount,
+            effectiveCustomMapSettings.coreTileCount,
+            effectiveCustomMapSettings.cityTileCount
+          )
+        : defaultMapTiles,
+    [effectiveCustomMapOverride, effectiveCustomMapSettings, customMapError, defaultMapTiles]
   );
 
   const resizeSeats = useCallback(
@@ -1193,6 +1360,7 @@ export function SetupScreen({
       }
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
+        setRampageVariant(RAMPAGE_VARIANT_NONE);
       }
       if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
@@ -1208,6 +1376,7 @@ export function SetupScreen({
         }));
       }
       setCityLevelOverride(undefined);
+      setCustomMapDraft(null);
     },
     [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
   );
@@ -1218,14 +1387,17 @@ export function SetupScreen({
 
   const handleToggleRevealedMap = useCallback(() => {
     setRevealedMap((prev) => !prev);
+    setCustomMapDraft(null);
   }, []);
 
   const handleToggleCompetitiveGlades = useCallback(() => {
     setCompetitiveGlades((prev) => !prev);
+    setCustomMapDraft(null);
   }, []);
 
   const handleToggleEpicDruidNights = useCallback(() => {
     setEpicDruidNights((prev) => !prev);
+    setCustomMapDraft(null);
   }, []);
 
   const handleToggleJustFameVariant = useCallback(() => {
@@ -1312,6 +1484,7 @@ export function SetupScreen({
         setEnvyAndPity(undefined);
       }
       resizeSeats(nextCount, nextExpansions);
+      setCustomMapDraft(null);
     },
     [
       scenario,
@@ -1329,6 +1502,7 @@ export function SetupScreen({
 
   /** Advance from Adventure → Party / Your Hero, focusing the first open seat. */
   const enterParty = useCallback(() => {
+    if (!isLaunchable) return;
     resizeSeats(playerCount);
     setActiveSeatIndex(
       Math.max(
@@ -1338,7 +1512,7 @@ export function SetupScreen({
     );
     setStep(SETUP_STEP_PARTY);
     setMaxStep((m) => Math.max(m, 1));
-  }, [playerCount, resizeSeats, selectedHeroes]);
+  }, [isLaunchable, playerCount, resizeSeats, selectedHeroes]);
 
   const assignHero = useCallback(
     (hero: HeroId) => {
@@ -1382,6 +1556,7 @@ export function SetupScreen({
   }, []);
 
   const enterMarchOrCreate = useCallback(() => {
+    if (!isLaunchable) return;
     if (isOnlineCreate) {
       const heroId = selectedHeroes[0];
       if (!heroId || !launchConfig || !onCreateOnlineRoom) return;
@@ -1403,6 +1578,9 @@ export function SetupScreen({
         ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
           ? { volkareCampTile: effectiveVolkareCampTile }
           : {}),
+        ...(effectiveRampageVariant !== RAMPAGE_VARIANT_NONE
+          ? { rampageVariant: effectiveRampageVariant }
+          : {}),
         ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
         ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
         ...(effectiveHigherLevelStart
@@ -1416,6 +1594,7 @@ export function SetupScreen({
           : {}),
         ...(competitiveVariants ? { variants: competitiveVariants } : {}),
         ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
+        ...(effectiveCustomMapOverride ? { customMap: effectiveCustomMapOverride } : {}),
       });
       return;
     }
@@ -1426,13 +1605,16 @@ export function SetupScreen({
   }, [
     effectiveBalanced,
     effectiveCityLevel,
+    effectiveCustomMapOverride,
     effectiveDayNightSequence,
     effectiveFriendlyVariants,
     effectiveGhostlyAttacks,
     effectiveHigherLevelStart,
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
+    effectiveRampageVariant,
     isCurrentTeamScenario,
+    isLaunchable,
     isOnlineCreate,
     launchConfig,
     onCreateOnlineRoom,
@@ -1509,6 +1691,8 @@ export function SetupScreen({
       effectiveMagicalSeals,
       effectiveGhostlyAttacks,
       effectiveEnvyAndPity,
+      effectiveRampageVariant,
+      effectiveCustomMapOverride,
       effectiveFriendlyVariants
     );
     if (config) onComplete(config);
@@ -1520,11 +1704,13 @@ export function SetupScreen({
     effectiveControlOverOffers,
     effectiveFriendlyVariants,
     effectiveGhostlyAttacks,
+    effectiveCustomMapOverride,
     effectiveHigherLevelStart,
     effectiveJustFame,
     effectiveVolkareCampTile,
     effectiveMagicalSeals,
     effectiveEnvyAndPity,
+    effectiveRampageVariant,
     enabledExpansions,
     isCurrentTeamScenario,
     launchConfig,
@@ -1597,6 +1783,8 @@ export function SetupScreen({
           onTogglePursuitVariant={handleTogglePursuitVariant}
           volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
           onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
+          rampageVariant={supportsRampageVariant ? rampageVariant : undefined}
+          onRampageVariantChange={supportsRampageVariant ? setRampageVariant : undefined}
           controlOverOffers={supportsControlOverOffers ? controlOverOffers : undefined}
           onToggleControlOverOffers={
             supportsControlOverOffers ? handleToggleControlOverOffers : undefined
@@ -1638,6 +1826,12 @@ export function SetupScreen({
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
+          customMapDefaults={supportsCustomMap ? scenarioMapDefaults : undefined}
+          customMapSettings={effectiveCustomMapSettings}
+          customMapModified={effectiveCustomMapOverride !== undefined}
+          customMapError={customMapError}
+          onCustomMapChange={supportsCustomMap ? setCustomMapDraft : undefined}
+          onResetCustomMap={supportsCustomMap ? () => setCustomMapDraft(null) : undefined}
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           onNext={enterParty}
@@ -1682,6 +1876,7 @@ export function SetupScreen({
           randomTileOrientation={randomTileOrientation}
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
+          rampageVariant={effectiveRampageVariant}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
           magicalSeals={effectiveMagicalSeals}
@@ -1689,6 +1884,7 @@ export function SetupScreen({
           envyAndPity={effectiveEnvyAndPity}
           friendlyVariants={effectiveFriendlyVariants}
           cityLevel={effectiveCityLevel}
+          customMap={effectiveCustomMapOverride}
           isLaunchable={isLaunchable}
           onBack={enterParty}
           onLaunch={handleLaunch}

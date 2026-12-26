@@ -6,16 +6,20 @@
  */
 
 import type {
+  CustomMapConfig,
   DayNightSequenceConfig,
   EnvyAndPityVariant,
   ExpansionId,
   FriendlyGameVariants,
   HeroId,
   MagicalSealsVariant,
+  RampageVariant,
   TeamId,
 } from "@mage-knight/shared";
 import {
   EXPANSION_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_NONE,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
@@ -27,12 +31,14 @@ import {
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
+  formatCustomMapSummary,
   formatDayNightSequenceSummary,
   formatEnvyAndPityLabel,
   formatFriendlyVariantLabels,
   formatMagicalSealsLabel,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
+  hasCustomMapOverride,
 } from "@mage-knight/shared";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
@@ -53,6 +59,7 @@ interface MarchReviewProps {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly rampageVariant?: RampageVariant;
   readonly controlOverOffers?: boolean;
   readonly higherLevelStart?: {
     readonly startingLevel: number;
@@ -63,6 +70,7 @@ interface MarchReviewProps {
   readonly envyAndPity?: EnvyAndPityVariant;
   readonly friendlyVariants?: FriendlyGameVariants;
   readonly cityLevel?: number;
+  readonly customMap?: CustomMapConfig;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -81,6 +89,7 @@ export function MarchReview({
   randomTileOrientation = false,
   ambushVariant = false,
   pursuitVariant = false,
+  rampageVariant = RAMPAGE_VARIANT_NONE,
   controlOverOffers = false,
   higherLevelStart,
   magicalSeals,
@@ -88,6 +97,7 @@ export function MarchReview({
   envyAndPity,
   friendlyVariants,
   cityLevel,
+  customMap,
   isLaunchable,
   onBack,
   onLaunch,
@@ -157,6 +167,12 @@ export function MarchReview({
               <dd>{VARIANT_PURSUIT_LABEL}</dd>
             </div>
           )}
+          {rampageVariant !== RAMPAGE_VARIANT_NONE && (
+            <div>
+              <dt>Side Quest</dt>
+              <dd>{RAMPAGE_VARIANT_DISPLAY_NAMES[rampageVariant]}</dd>
+            </div>
+          )}
           {controlOverOffers && (
             <div>
               <dt>Variant</dt>
@@ -205,6 +221,12 @@ export function MarchReview({
             <div>
               <dt>Cities</dt>
               <dd>Level {cityLevel}</dd>
+            </div>
+          )}
+          {hasCustomMapOverride(customMap) && (
+            <div>
+              <dt>Map</dt>
+              <dd>{formatCustomMapSummary(customMap)}</dd>
             </div>
           )}
         </dl>

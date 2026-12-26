@@ -9,8 +9,10 @@
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
+  hasCustomMapOverride,
   normalizeCompetitiveVariants,
   hasAnyFriendlyVariant,
+  RAMPAGE_VARIANT_NONE,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
   type GameConfig,
@@ -710,6 +712,10 @@ function extractSharedLaunchFields(
     config.volkareCampTile && config.volkareCampTile !== "excluded"
       ? config.volkareCampTile
       : undefined;
+  const rampageVariant =
+    config.rampageVariant && config.rampageVariant !== RAMPAGE_VARIANT_NONE
+      ? config.rampageVariant
+      : undefined;
   const controlOverOffers =
     config.launchMode === GAME_LAUNCH_MODE_SOLO && config.controlOverOffers === true;
   const cityLevel = config.cityLevel;
@@ -725,6 +731,10 @@ function extractSharedLaunchFields(
   const friendlyVariants = hasAnyFriendlyVariant(config.friendlyVariants)
     ? config.friendlyVariants
     : undefined;
+  const customMap =
+    !config.serverScenario && hasCustomMapOverride(config.customMap)
+      ? config.customMap
+      : undefined;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -740,6 +750,7 @@ function extractSharedLaunchFields(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    rampageVariant,
     volkareCampTile,
     controlOverOffers,
     cityLevel,
@@ -749,6 +760,7 @@ function extractSharedLaunchFields(
     volkareRaceLevel,
     variants,
     friendlyVariants,
+    customMap,
     abandonFields,
   };
 }
@@ -814,6 +826,7 @@ function buildNewGameMessage(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    rampageVariant,
     volkareCampTile,
     controlOverOffers,
     cityLevel,
@@ -823,6 +836,7 @@ function buildNewGameMessage(
     volkareRaceLevel,
     variants,
     friendlyVariants,
+    customMap,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -845,6 +859,7 @@ function buildNewGameMessage(
       ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
       ...(ambushVariant ? { ambushVariant: true } : {}),
       ...(pursuitVariant ? { pursuitVariant: true } : {}),
+      ...(rampageVariant ? { rampageVariant } : {}),
       ...(volkareCampTile ? { volkareCampTile } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...(startingLevel !== undefined ? { startingLevel } : {}),
@@ -853,6 +868,7 @@ function buildNewGameMessage(
       ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
       ...(variants ? { variants } : {}),
       ...(friendlyVariants ? { friendlyVariants } : {}),
+      ...(customMap ? { customMap } : {}),
       ...abandonFields,
     };
   }
@@ -870,6 +886,7 @@ function buildNewGameMessage(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(rampageVariant ? { rampageVariant } : {}),
     ...(volkareCampTile ? { volkareCampTile } : {}),
     ...(controlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
@@ -878,6 +895,7 @@ function buildNewGameMessage(
     ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
     ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
     ...(friendlyVariants ? { friendlyVariants } : {}),
+    ...(customMap ? { customMap } : {}),
     ...abandonFields,
   };
 }
