@@ -308,6 +308,31 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
     }
   });
 
+  it("shows the relic victory banner for competitive Lost Relic when all pieces are found", () => {
+    const state = createTwoOrThreePlayerEndedState({ gameEnded: true, objectiveCompleted: true });
+    state.finalScoreResult!.config.modules = [{
+      type: SCORING_MODULE_RELIC,
+      pointsPerPiece: 4,
+      titleName: "Greatest Relic Hunter",
+      titleBonus: 4,
+      titleTiedBonus: 2,
+    }];
+    const dom = mountInDom(
+      <GameContext.Provider value={createMockGameContext(state, [])}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      expect(dom.query('[data-testid="game-over-objective-banner"]')?.textContent).toBe(
+        "Victory — All Relic Pieces Found!"
+      );
+    } finally {
+      dom.unmount();
+    }
+  });
+
   it("shows coop/solo relic victory and defeat banners when titleName is absent", () => {
     for (const [objectiveCompleted, expectedText] of [
       [true, "Victory — All Relic Pieces Found!"],
