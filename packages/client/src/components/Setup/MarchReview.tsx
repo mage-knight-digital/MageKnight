@@ -31,6 +31,7 @@ import {
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+  VARIANT_INTERACTIVE_COMBAT_LABEL,
   VARIANT_PURSUIT_LABEL,
   type MegapolisConfig,
   formatCustomMapSummary,
@@ -61,6 +62,7 @@ interface MarchReviewProps {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly interactiveCombatEnabled?: boolean;
   readonly rampageVariant?: RampageVariant;
   readonly controlOverOffers?: boolean;
   readonly higherLevelStart?: {
@@ -92,6 +94,7 @@ export function MarchReview({
   randomTileOrientation = false,
   ambushVariant = false,
   pursuitVariant = false,
+  interactiveCombatEnabled = false,
   rampageVariant = RAMPAGE_VARIANT_NONE,
   controlOverOffers = false,
   higherLevelStart,
@@ -169,6 +172,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_PURSUIT_LABEL}</dd>
+            </div>
+          )}
+          {interactiveCombatEnabled && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_INTERACTIVE_COMBAT_LABEL}</dd>
             </div>
           )}
           {rampageVariant !== RAMPAGE_VARIANT_NONE && (

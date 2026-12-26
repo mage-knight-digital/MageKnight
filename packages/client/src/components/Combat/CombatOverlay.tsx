@@ -12,7 +12,10 @@ import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
-import type { EnemyDamageAssignment } from "../../rust/legalActionUtils";
+import {
+  extractInteractiveCombatColorActions,
+  type EnemyDamageAssignment,
+} from "../../rust/legalActionUtils";
 import { CombatPhaseTrack } from "./CombatPhaseTrack";
 import { getEnemyRow } from "./combatLayout";
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
@@ -22,6 +25,20 @@ import { PixiEnemyCard, type EnemyCardData } from "./PixiEnemyCard";
 import { PixiEnemyTokens } from "./PixiEnemyTokens";
 import { PixiScreenEffects } from "./PixiScreenEffects";
 import { useCombatEffects } from "./useCombatEffects";
+import "./InteractiveCombatBanner.css";
+
+const INTERACTIVE_DIE_EFFECTS: Readonly<Record<string, string>> = {
+  white: "+1 Ranged/Siege Armor, +1 Fame",
+  red: "+1 Attack, +1 Fame",
+  blue: "+1 Attack Armor, +1 Fame",
+  green: "No effect, +0 Fame",
+  gold: "No effect, +0 Fame",
+  black: "No effect, +0 Fame",
+};
+
+function formatInteractiveDieColor(color: string): string {
+  return color.charAt(0).toUpperCase() + color.slice(1);
+}
 
 interface CombatOverlayProps {
   combat: ClientCombatState;
@@ -69,6 +86,11 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
     ? `Cooperative assault: ${activeFighter.hero}`
     : undefined;
   const combatActions = useCombatActions();
+  const interactiveColorOptions = useMemo(
+    () => extractInteractiveCombatColorActions(legalActions),
+    [legalActions],
+  );
+  const interactiveCombat = combat.interactiveCombat;
   const viewport = useViewport();
   const { effect, count } = useCombatEffects(combat);
 
@@ -155,6 +177,62 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
         isWallFortified={combat.isWallFortified}
         isGhostlyAttack={combat.isGhostlyAttack}
       />
+      {interactiveCombat && interactiveColorOptions.length > 0 && (
+        <div
+          className="interactive-combat-banner"
+          role="region"
+          aria-label="Interactive Combat Die Selection"
+          data-testid="interactive-combat-picker"
+        >
+          <div className="interactive-combat-banner__title">
+            Choose a secret spare mana die for this combat
+          </div>
+          <div className="interactive-combat-banner__options">
+            {interactiveColorOptions.map(({ color, action }) => (
+              <button
+                key={color}
+                type="button"
+                className="interactive-combat-banner__choice"
+                data-testid={`interactive-combat-color-${color}`}
+                onClick={() => sendAction(action)}
+              >
+                <span className="interactive-combat-banner__color">
+                  {formatInteractiveDieColor(color)}
+                </span>
+                <span className="interactive-combat-banner__effect">
+                  {INTERACTIVE_DIE_EFFECTS[color] ?? "No effect, +0 Fame"}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {interactiveCombat && interactiveColorOptions.length === 0 && (
+        <div
+          className="interactive-combat-badge"
+          role="status"
+          data-testid="interactive-combat-status"
+        >
+          <span className="interactive-combat-badge__status">
+            {interactiveCombat.revealStatus === "awaiting_selection"
+              ? "Interactive Combat: Awaiting die"
+              : interactiveCombat.revealStatus === "ruled_out_white"
+                ? "Not White"
+                : interactiveCombat.revealStatus === "ruled_out_red"
+                  ? "Not Red"
+                  : interactiveCombat.selectedColor
+                    ? `${formatInteractiveDieColor(interactiveCombat.selectedColor)} (${INTERACTIVE_DIE_EFFECTS[interactiveCombat.selectedColor] ?? "No effect, +0 Fame"})`
+                    : "Revealed"}
+          </span>
+          {interactiveCombat.revealStatus !== "revealed" &&
+            state?.viewerPlayerId === interactiveCombat.overseerId &&
+            interactiveCombat.selectedColor && (
+              <span className="interactive-combat-badge__secret">
+                Hidden choice: {formatInteractiveDieColor(interactiveCombat.selectedColor)}
+              </span>
+            )}
+        </div>
+      )}
       <PixiEnemyTokens enemies={tokens} onEnemyClick={setDetailEnemyId} />
       <PixiEnemyCard enemies={cards} onEnemyClick={setDetailEnemyId} onMove={handleMove} />
 

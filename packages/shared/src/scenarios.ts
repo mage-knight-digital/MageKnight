@@ -130,6 +130,10 @@ export const VARIANT_PURSUIT_LABEL = "Pursuit Variant" as const;
 export const VARIANT_PURSUIT_DESCRIPTION =
   "Rampaging enemies on newly revealed tiles pursue the player who revealed them (while remaining rampaging for all players)." as const;
 
+export const VARIANT_INTERACTIVE_COMBAT_LABEL = "Interactive Combat" as const;
+export const VARIANT_INTERACTIVE_COMBAT_DESCRIPTION =
+  "In single-enemy non-cooperative fights, the preceding player secretly chooses a spare mana die to empower the enemy (White: +1 Ranged/Siege Armor & +1 Fame; Red: +1 Attack & +1 Fame; Blue: +1 Attack Armor & +1 Fame)." as const;
+
 export const VOLKARE_CAMP_TILE_EXCLUDED = "excluded" as const;
 export const VOLKARE_CAMP_TILE_GUARANTEED = "city_replacement_guaranteed" as const;
 export const VOLKARE_CAMP_TILE_FINAL_CHALLENGE = "city_replacement_final_challenge" as const;

@@ -523,6 +523,10 @@ pub enum LegalAction {
     ResolvePityWound {
         remove_wound: bool,
     },
+    /// Interactive Combat (`#488`): overseer secretly selects a spare mana die color.
+    SelectInteractiveCombatColor {
+        color: ManaColor,
+    },
     Undo,
 }
 

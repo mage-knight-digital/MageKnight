@@ -38,6 +38,7 @@ import {
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_RESPOND_TO_VOLKARE_COOP,
+  ACTION_SELECT_INTERACTIVE_COMBAT_COLOR,
   ACTION_STEAL_PVP_ARTIFACT,
   PVP_ARTIFACT_LOCATION_DISCARD,
   PVP_ARTIFACT_LOCATION_PLAY_AREA,
@@ -239,6 +240,8 @@ function isLobby(value: unknown): boolean {
     (value["ambushVariant"] === undefined || typeof value["ambushVariant"] === "boolean") &&
     (value["pursuitVariant"] === undefined || typeof value["pursuitVariant"] === "boolean") &&
     (value["rampageVariant"] === undefined || isRampageVariant(value["rampageVariant"])) &&
+    (value["interactiveCombatEnabled"] === undefined ||
+      typeof value["interactiveCombatEnabled"] === "boolean") &&
     (value["cityLevel"] === undefined ||
       (typeof value["cityLevel"] === "number" && isValidCityLevel(value["cityLevel"]))) &&
     (value["startingLevel"] === undefined ||
@@ -338,6 +341,27 @@ export function isCombatCooperativeFields(value: Record<string, unknown>): boole
   return true;
 }
 
+const VALID_INTERACTIVE_COMBAT_REVEAL_STATUSES = new Set([
+  "awaiting_selection",
+  "ruled_out_white",
+  "ruled_out_red",
+  "revealed",
+]);
+
+function isInteractiveCombatState(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { overseerId, targetEnemyInstanceId, revealStatus, selectedColor } = value;
+  return (
+    isId(overseerId) &&
+    isId(targetEnemyInstanceId) &&
+    typeof revealStatus === "string" &&
+    VALID_INTERACTIVE_COMBAT_REVEAL_STATUSES.has(revealStatus) &&
+    (selectedColor === undefined ||
+      (typeof selectedColor === "string" &&
+        ALL_MANA_COLORS.includes(selectedColor as ManaColor)))
+  );
+}
+
 function isElementalValues(value: unknown): boolean {
   if (!isRecord(value)) return false;
   return (
@@ -427,7 +451,11 @@ function isSnapshot(value: unknown): boolean {
     isRecord(source) && Array.isArray(source["dice"]) &&
     isClientOffers(offers) &&
     isRecord(deckCounts) &&
-    (combat === null || (isRecord(combat) && isCombatCooperativeFields(combat))) &&
+    (combat === null ||
+      (isRecord(combat) &&
+        isCombatCooperativeFields(combat) &&
+        (combat["interactiveCombat"] === undefined ||
+          isInteractiveCombatState(combat["interactiveCombat"])))) &&
     (pvpCombat === undefined || isClientPvpCombatState(pvpCombat)) &&
     (dayNightSequence === undefined || isDayNightSequence(dayNightSequence)) &&
     (roundSchedule === undefined || (Array.isArray(roundSchedule) && roundSchedule.every(isTimeOfDay))) &&
@@ -522,6 +550,10 @@ export function isActionToken(value: unknown): value is LegalAction {
   }
   if (variant === ACTION_INITIATE_PVP) {
     return isId(payload["target_player_id"]);
+  }
+  if (variant === ACTION_SELECT_INTERACTIVE_COMBAT_COLOR) {
+    const color = payload["color"];
+    return typeof color === "string" && ALL_MANA_COLORS.includes(color as ManaColor);
   }
   if (variant === ACTION_CHOOSE_PVP_ATTENDANCE) {
     const attendance = payload["attendance"];

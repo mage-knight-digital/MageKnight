@@ -690,6 +690,7 @@ pub struct CreateRoomOptions {
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
     pub rampage_variant: RampageVariant,
+    pub interactive_combat_enabled: bool,
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
     pub friendly_variants: FriendlyGameVariants,
     pub randomize_teams: bool,
@@ -715,6 +716,7 @@ struct GameRoom {
     random_tile_orientation: bool,
     pursuit_variant: bool,
     rampage_variant: RampageVariant,
+    interactive_combat_enabled: bool,
     volkare_camp_tile: Option<VolkareCampTileMode>,
     city_level: Option<u32>,
     starting_level: Option<u32>,
@@ -746,6 +748,7 @@ impl GameRoom {
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
             rampage_variant: self.rampage_variant,
+            interactive_combat_enabled: self.interactive_combat_enabled,
             volkare_camp_tile: self.volkare_camp_tile,
             city_level: self.city_level,
             starting_level: self.starting_level,
@@ -835,6 +838,8 @@ impl GameRoom {
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         scenario_config.pursuit_variant |= self.pursuit_variant;
         scenario_config.rampage_variant = self.rampage_variant;
+        scenario_config.interactive_combat_enabled =
+            self.interactive_combat_enabled && self.player_count >= 2;
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
         apply_friendly_variants(&mut scenario_config, self.friendly_variants);
@@ -1054,6 +1059,7 @@ impl RoomRegistry {
             random_tile_orientation: false,
             pursuit_variant: false,
             rampage_variant: RampageVariant::None,
+            interactive_combat_enabled: false,
             volkare_camp_tile: None,
             friendly_variants: FriendlyGameVariants::default(),
             randomize_teams: false,
@@ -1084,6 +1090,7 @@ impl RoomRegistry {
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            interactive_combat_enabled,
             volkare_camp_tile,
             friendly_variants,
             randomize_teams,
@@ -1170,6 +1177,7 @@ impl RoomRegistry {
             random_tile_orientation,
             pursuit_variant,
             rampage_variant,
+            interactive_combat_enabled,
             volkare_camp_tile,
             city_level,
             starting_level,
