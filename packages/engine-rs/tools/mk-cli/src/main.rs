@@ -1,12 +1,14 @@
 use std::env;
-use std::io::{self, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use dialoguer::{theme::ColorfulTheme, Select};
 use serde::{Deserialize, Serialize};
 
 use mk_data::cards::{get_card, CARD_WOUND};
 use mk_data::enemies::get_enemy;
+use mk_data::heroes::ALL_HEROES;
 use mk_data::units::get_unit;
 use mk_engine::action_pipeline::{apply_legal_action, initial_events};
 use mk_engine::client_state::to_client_state;
@@ -18,94 +20,170 @@ use mk_types::legal_action::{LegalAction, TacticDecisionData};
 use mk_types::pending::{ActivePending, PendingTacticDecision, SubsetSelectionKind};
 use mk_types::state::*;
 
-const HEROES: [(&str, Hero); 7] = [
-    ("Arythea", Hero::Arythea),
-    ("Tovak", Hero::Tovak),
-    ("Goldyx", Hero::Goldyx),
-    ("Norowas", Hero::Norowas),
-    ("Wolfhawk", Hero::Wolfhawk),
-    ("Krang", Hero::Krang),
-    ("Braevalar", Hero::Braevalar),
-];
+const USAGE: &str = "\
+Usage: mk-cli [OPTIONS]
+
+Interactive solo play (requires a TTY) or replay inspection/conversion.
+
+Options:
+  -h, --help                 Show this help message and exit
+      --hero <NAME>          Starting hero for interactive play (Arythea, Tovak, Goldyx,
+                             Norowas, Wolfhawk, Krang, Braevalar)
+  -s, --seed <U32>           RNG seed for interactive play (default prompt: 42)
+      --replay <PATH>        Replay a recorded action JSON file
+      --step                 Step interactively through a replay (requires --replay)
+      --from-step <N>        Start stepping at step N in a replay (requires --replay)
+      --to-artifact <PATH>   Convert --replay into a viewer artifact JSON file
+
+For headless automated solo simulations, use the Python SDK runner:
+  mage-knight-run-native --seed 42 --hero arythea";
+
+fn init_solo_game(seed: u32, hero: Hero) -> GameState {
+    let mut state = create_solo_game(seed, hero);
+    place_initial_tiles(&mut state);
+    state
+}
+
+fn hero_display_name(hero: Hero) -> &'static str {
+    match hero {
+        Hero::Arythea => "Arythea",
+        Hero::Tovak => "Tovak",
+        Hero::Goldyx => "Goldyx",
+        Hero::Norowas => "Norowas",
+        Hero::Wolfhawk => "Wolfhawk",
+        Hero::Krang => "Krang",
+        Hero::Braevalar => "Braevalar",
+    }
+}
+
+fn parse_replay_hero(name: &str) -> Result<Hero, String> {
+    ALL_HEROES
+        .iter()
+        .copied()
+        .find(|&hero| hero_display_name(hero).eq_ignore_ascii_case(name))
+        .ok_or_else(|| {
+            let valid = ALL_HEROES
+                .iter()
+                .map(|&hero| hero_display_name(hero))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Unknown hero '{}'. Valid heroes: {}", name, valid)
+        })
+}
 
 // =============================================================================
 // CLI args
 // =============================================================================
 
+#[derive(Debug, PartialEq, Eq)]
+enum CliCommand {
+    Help,
+    Run(CliArgs),
+}
+
+#[derive(Debug, PartialEq, Eq)]
 struct CliArgs {
-    hero: Hero,
-    hero_name: &'static str,
-    seed: u32,
+    hero: Option<Hero>,
+    seed: Option<u32>,
     replay: Option<PathBuf>,
     step: bool,
     from_step: Option<usize>,
     to_artifact: Option<PathBuf>,
 }
 
-fn parse_args() -> CliArgs {
-    let args: Vec<String> = env::args().collect();
-    let mut hero: Option<(Hero, &'static str)> = None;
+fn parse_args_from<I, S>(args: I) -> Result<CliCommand, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut iter = args.into_iter();
+    let mut hero: Option<Hero> = None;
     let mut seed: Option<u32> = None;
     let mut replay: Option<PathBuf> = None;
     let mut step = false;
     let mut from_step: Option<usize> = None;
     let mut to_artifact: Option<PathBuf> = None;
 
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--hero" | "-h" => {
-                i += 1;
-                if i < args.len() {
-                    let name = args[i].to_lowercase();
-                    for &(hname, h) in &HEROES {
-                        if hname.to_lowercase() == name {
-                            hero = Some((h, hname));
-                            break;
-                        }
-                    }
-                }
+    while let Some(arg) = iter.next() {
+        match arg.as_ref() {
+            "--help" | "-h" => return Ok(CliCommand::Help),
+            "--hero" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "Missing value for --hero".to_string())?;
+                hero = Some(parse_replay_hero(value.as_ref())?);
             }
             "--seed" | "-s" => {
-                i += 1;
-                if i < args.len() {
-                    seed = args[i].parse().ok();
-                }
+                let value = iter
+                    .next()
+                    .ok_or_else(|| format!("Missing value for {}", arg.as_ref()))?;
+                let parsed = value.as_ref().parse::<u32>().map_err(|_| {
+                    format!(
+                        "Invalid seed '{}': expected a non-negative integer",
+                        value.as_ref()
+                    )
+                })?;
+                seed = Some(parsed);
             }
             "--replay" => {
-                i += 1;
-                if i < args.len() {
-                    replay = Some(PathBuf::from(&args[i]));
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "Missing value for --replay".to_string())?;
+                if value.as_ref().is_empty() {
+                    return Err("Missing value for --replay".to_string());
                 }
+                replay = Some(PathBuf::from(value.as_ref()));
             }
             "--step" => {
                 step = true;
             }
             "--from-step" => {
-                i += 1;
-                if i < args.len() {
-                    from_step = args[i].parse().ok();
-                }
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "Missing value for --from-step".to_string())?;
+                let parsed = value.as_ref().parse::<usize>().map_err(|_| {
+                    format!(
+                        "Invalid step '{}': expected a non-negative integer",
+                        value.as_ref()
+                    )
+                })?;
+                from_step = Some(parsed);
             }
             "--to-artifact" => {
-                i += 1;
-                if i < args.len() {
-                    to_artifact = Some(PathBuf::from(&args[i]));
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "Missing value for --to-artifact".to_string())?;
+                if value.as_ref().is_empty() {
+                    return Err("Missing value for --to-artifact".to_string());
                 }
+                to_artifact = Some(PathBuf::from(value.as_ref()));
             }
-            _ => {}
+            unknown => {
+                return Err(format!("Unknown argument: {}", unknown));
+            }
         }
-        i += 1;
     }
-    CliArgs {
-        hero: hero.map(|(h, _)| h).unwrap_or(Hero::Arythea),
-        hero_name: hero.map(|(_, n)| n).unwrap_or("Arythea"),
-        seed: seed.unwrap_or(42),
+
+    if replay.is_none() {
+        if to_artifact.is_some() {
+            return Err("--to-artifact requires --replay <PATH>".to_string());
+        }
+        if step {
+            return Err("--step requires --replay <PATH>".to_string());
+        }
+        if from_step.is_some() {
+            return Err("--from-step requires --replay <PATH>".to_string());
+        }
+    }
+
+    Ok(CliCommand::Run(CliArgs {
+        hero,
+        seed,
         replay,
         step,
         from_step,
         to_artifact,
-    }
+    }))
 }
 
 // =============================================================================
@@ -125,51 +203,135 @@ struct ReplayFile {
     episode: Option<u64>,
 }
 
-fn parse_replay_hero(name: &str) -> Hero {
-    match name.to_lowercase().as_str() {
-        "arythea" => Hero::Arythea,
-        "tovak" => Hero::Tovak,
-        "goldyx" => Hero::Goldyx,
-        "norowas" => Hero::Norowas,
-        "wolfhawk" => Hero::Wolfhawk,
-        "krang" => Hero::Krang,
-        "braevalar" => Hero::Braevalar,
-        _ => {
-            eprintln!("  Unknown hero '{}', defaulting to Arythea", name);
-            Hero::Arythea
-        }
-    }
+fn load_replay_file(replay_path: &std::path::Path) -> Result<(ReplayFile, Hero), String> {
+    let file_content = std::fs::read_to_string(replay_path)
+        .map_err(|e| format!("Failed to read {}: {}", replay_path.display(), e))?;
+    let replay: ReplayFile = serde_json::from_str(&file_content)
+        .map_err(|e| format!("Failed to parse replay JSON: {}", e))?;
+    let hero = parse_replay_hero(&replay.hero)?;
+    Ok((replay, hero))
 }
 
-fn hero_display_name(hero: Hero) -> &'static str {
-    for &(name, h) in &HEROES {
-        if h == hero {
-            return name;
+fn run_replay_from_state(
+    mut state: GameState,
+    actions: &[usize],
+    interactive_from: usize,
+    input: &mut impl BufRead,
+) -> ReplayOutcome {
+    let mut undo = UndoStack::new();
+    let player_idx = 0;
+
+    for (step_num, &action_index) in actions.iter().enumerate() {
+        if state.game_ended {
+            println!("\n  === GAME OVER at step {} ===", step_num);
+            display_score(&state);
+            return ReplayOutcome::Ended;
+        }
+
+        let action_set = enumerate_legal_actions(&state, player_idx);
+
+        if action_set.actions.is_empty() {
+            let outcome = record_stuck(step_num);
+            display_state(&state, player_idx);
+            return outcome;
+        }
+
+        if action_index >= action_set.actions.len() {
+            eprintln!(
+                "  Step {}: action index {} out of range (0..{})",
+                step_num,
+                action_index,
+                action_set.actions.len()
+            );
+            display_state(&state, player_idx);
+            return ReplayOutcome::Error;
+        }
+
+        let action = action_set.actions[action_index].clone();
+        let epoch = action_set.epoch;
+
+        if step_num >= interactive_from {
+            println!("  ── Step {} ──", step_num);
+            display_state(&state, player_idx);
+            println!("  Candidates ({}):", action_set.actions.len());
+            for (i, a) in action_set.actions.iter().enumerate() {
+                let marker = if i == action_index { ">>" } else { "  " };
+                // lgtm[rust/cleartext-logging] — local interactive CLI; game state displayed intentionally to the operator
+                println!("  {} [{:>3}] {}", marker, i, format_action(a, &state, player_idx));
+            }
+            println!();
+            print!("  Press Enter to continue (q to quit)...");
+            if let Err(e) = io::stdout().flush() {
+                eprintln!("\n  Failed to flush stdout: {}", e);
+                return ReplayOutcome::Error;
+            }
+            let mut line = String::new();
+            match input.read_line(&mut line) {
+                Ok(0) => {
+                    println!("\n  Stopped at step {}.", step_num);
+                    return ReplayOutcome::InProgress;
+                }
+                Ok(_) if line.trim().eq_ignore_ascii_case("q") => {
+                    println!("  Stopped at step {}.", step_num);
+                    return ReplayOutcome::InProgress;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("\n  Failed to read input: {}", e);
+                    return ReplayOutcome::Error;
+                }
+            }
+        }
+
+        match apply_legal_action(&mut state, &mut undo, player_idx, &action, epoch) {
+            Ok(result) if result.game_ended => {
+                println!("\n  === GAME OVER at step {} ===", step_num + 1);
+                display_score(&state);
+                return ReplayOutcome::Ended;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("  Step {}: ERROR: {:?}", step_num, e);
+                display_state(&state, player_idx);
+                return ReplayOutcome::Error;
+            }
         }
     }
-    "Unknown"
+
+    if state.game_ended {
+        println!("\n  === GAME OVER at step {} ===", actions.len());
+        display_score(&state);
+        return ReplayOutcome::Ended;
+    }
+
+    if enumerate_legal_actions(&state, player_idx).actions.is_empty() {
+        let outcome = record_stuck(actions.len());
+        display_state(&state, player_idx);
+        return outcome;
+    }
+
+    // All actions exhausted
+    println!("\n  === REPLAY COMPLETE ({} actions) ===", actions.len());
+    println!(
+        "  Round {} | Fame {} | Game ended: {}",
+        state.round,
+        state.players[player_idx].fame,
+        state.game_ended
+    );
+    display_score(&state);
+    ReplayOutcome::InProgress
 }
 
-fn run_replay(replay_path: PathBuf, step_mode: bool, from_step: Option<usize>) {
-    let file_content = match std::fs::read_to_string(&replay_path) {
-        Ok(c) => c,
+fn run_replay(replay_path: PathBuf, step_mode: bool, from_step: Option<usize>) -> ExitCode {
+    let (replay, hero) = match load_replay_file(&replay_path) {
+        Ok(loaded) => loaded,
         Err(e) => {
-            eprintln!("  Failed to read {}: {}", replay_path.display(), e);
-            std::process::exit(1);
+            eprintln!("  {}", e);
+            return ExitCode::FAILURE;
         }
     };
 
-    let replay: ReplayFile = match serde_json::from_str(&file_content) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("  Failed to parse replay JSON: {}", e);
-            std::process::exit(1);
-        }
-    };
-
-    let hero = parse_replay_hero(&replay.hero);
     let hero_name = hero_display_name(hero);
-
     println!(
         "  Replaying: seed={} hero={} actions={}",
         replay.seed,
@@ -195,84 +357,10 @@ fn run_replay(replay_path: PathBuf, step_mode: bool, from_step: Option<usize>) {
 
     println!();
 
-    let mut state = create_solo_game(replay.seed, hero);
-    place_initial_tiles(&mut state);
-    let mut undo = UndoStack::new();
-    let player_idx = 0;
-
-    for (step_num, &action_index) in replay.actions.iter().enumerate() {
-        if state.game_ended {
-            println!("\n  === GAME OVER at step {} ===", step_num);
-            display_score(&state);
-            return;
-        }
-
-        let action_set = enumerate_legal_actions(&state, player_idx);
-
-        if action_set.actions.is_empty() {
-            println!("  Step {}: No legal actions — game stuck!", step_num);
-            display_state(&state, player_idx);
-            return;
-        }
-
-        if action_index >= action_set.actions.len() {
-            println!(
-                "  Step {}: action index {} out of range (0..{})",
-                step_num,
-                action_index,
-                action_set.actions.len()
-            );
-            display_state(&state, player_idx);
-            return;
-        }
-
-        let action = action_set.actions[action_index].clone();
-        let epoch = action_set.epoch;
-
-        if step_num >= interactive_from {
-            println!("  ── Step {} ──", step_num);
-            display_state(&state, player_idx);
-            println!("  Candidates ({}):", action_set.actions.len());
-            for (i, a) in action_set.actions.iter().enumerate() {
-                let marker = if i == action_index { ">>" } else { "  " };
-                // lgtm[rust/cleartext-logging] — local interactive CLI; game state displayed intentionally to the operator
-                println!("  {} [{:>3}] {}", marker, i, format_action(a, &state, player_idx));
-            }
-            println!();
-            print!("  Press Enter to continue (q to quit)...");
-            io::stdout().flush().unwrap();
-            let mut input = String::new();
-            io::stdin().read_line(&mut input).unwrap();
-            if input.trim().eq_ignore_ascii_case("q") {
-                println!("  Stopped at step {}.", step_num);
-                return;
-            }
-        }
-
-        match apply_legal_action(&mut state, &mut undo, player_idx, &action, epoch) {
-            Ok(result) if result.game_ended => {
-                println!("\n  === GAME OVER at step {} ===", step_num + 1);
-                display_score(&state);
-                return;
-            }
-            Ok(_) => {}
-            Err(e) => {
-                println!("  Step {}: ERROR: {:?}", step_num, e);
-                display_state(&state, player_idx);
-                return;
-            }
-        }
-    }
-
-    // All actions exhausted
-    println!("\n  === REPLAY COMPLETE ({} actions) ===", replay.actions.len());
-    println!(
-        "  Round {} | Fame {} | Game ended: {}",
-        state.round,
-        state.players[player_idx].fame,
-        state.game_ended
-    );
-    display_score(&state);
+    let state = init_solo_game(replay.seed, hero);
+    let stdin = io::stdin();
+    let mut handle = stdin.lock();
+    run_replay_from_state(state, &replay.actions, interactive_from, &mut handle).exit_code()
 }
 
 // =============================================================================
@@ -291,6 +379,14 @@ enum ReplayOutcome {
 impl ReplayOutcome {
     fn is_failure(self) -> bool {
         matches!(self, Self::Stuck | Self::Error)
+    }
+
+    fn exit_code(self) -> ExitCode {
+        if self.is_failure() {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        }
     }
 }
 
@@ -337,11 +433,9 @@ struct ArtifactPayload {
     chosen_action: Option<LegalAction>,
 }
 
-fn build_replay_artifact(replay: &ReplayFile) -> (ArtifactFile, i32) {
-    let hero = parse_replay_hero(&replay.hero);
-    let mut state = create_solo_game(replay.seed, hero);
-    place_initial_tiles(&mut state);
-    build_replay_artifact_from_state(state, replay.seed, hero, &replay.actions)
+fn build_replay_artifact(seed: u32, hero: Hero, actions: &[usize]) -> (ArtifactFile, i32) {
+    let state = init_solo_game(seed, hero);
+    build_replay_artifact_from_state(state, seed, hero, actions)
 }
 
 fn build_replay_artifact_from_state(
@@ -449,38 +543,29 @@ fn build_replay_artifact_from_state(
     (artifact, state.players[player_idx].fame)
 }
 
-fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
-    let file_content = match std::fs::read_to_string(&replay_path) {
-        Ok(c) => c,
+fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) -> ExitCode {
+    let (replay, hero) = match load_replay_file(&replay_path) {
+        Ok(loaded) => loaded,
         Err(e) => {
-            eprintln!("  Failed to read {}: {}", replay_path.display(), e);
-            std::process::exit(1);
+            eprintln!("  {}", e);
+            return ExitCode::FAILURE;
         }
     };
 
-    let replay: ReplayFile = match serde_json::from_str(&file_content) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("  Failed to parse replay JSON: {}", e);
-            std::process::exit(1);
-        }
-    };
-
-    let hero_name = hero_display_name(parse_replay_hero(&replay.hero));
-
+    let hero_name = hero_display_name(hero);
     println!(
         "  Generating artifact: seed={} hero={} actions={}",
         replay.seed, hero_name, replay.actions.len()
     );
 
-    let (artifact, final_fame) = build_replay_artifact(&replay);
+    let (artifact, final_fame) = build_replay_artifact(replay.seed, hero, &replay.actions);
     let outcome = artifact.run.outcome;
 
     let serialized = match serde_json::to_string(&artifact) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("  Failed to serialize artifact: {}", e);
-            std::process::exit(1);
+            return ExitCode::FAILURE;
         }
     };
 
@@ -489,67 +574,95 @@ fn run_replay_to_artifact(replay_path: PathBuf, artifact_path: PathBuf) {
             println!("  Wrote artifact to {}", artifact_path.display());
             println!(
                 "  Outcome: {:?}, Frames: {}, Final fame: {}",
-                outcome,
-                artifact.run.steps,
-                final_fame
+                outcome, artifact.run.steps, final_fame
             );
         }
         Err(e) => {
             eprintln!("  Failed to write artifact: {}", e);
-            std::process::exit(1);
+            return ExitCode::FAILURE;
         }
     }
 
-    if outcome.is_failure() {
-        std::process::exit(1);
-    }
+    outcome.exit_code()
 }
 
 // =============================================================================
-// Main
+// Interactive mode & Main
 // =============================================================================
 
-fn main() {
-    println!("\n  =============================");
-    println!("    M A G E   K N I G H T");
-    println!("  =============================\n");
-
-    let cli = parse_args();
-
-    // Replay mode
-    if let Some(replay_path) = cli.replay {
-        if let Some(artifact_path) = cli.to_artifact {
-            run_replay_to_artifact(replay_path, artifact_path);
-        } else {
-            run_replay(replay_path, cli.step, cli.from_step);
-        }
-        return;
+fn run_interactive(cli_hero: Option<Hero>, cli_seed: Option<u32>) -> ExitCode {
+    if !is_interactive_tty() {
+        eprintln!(
+            "Error: interactive play requires a TTY (stdin and stderr must be connected to a terminal).\n\
+             Use --replay <PATH>, --replay <PATH> --to-artifact <OUT>, or --help.\n\
+             For headless automated runs, use the native Python runner (mage-knight-run-native)."
+        );
+        return ExitCode::FAILURE;
     }
 
-    // Interactive mode
-    let is_tty = is_terminal();
+    print_banner();
 
-    let (hero, hero_name, seed) = if is_tty {
-        let hero_names: Vec<&str> = HEROES.iter().map(|(n, _)| *n).collect();
-        let hero_idx = Select::with_theme(&ColorfulTheme::default())
-            .with_prompt("Choose your hero")
-            .items(&hero_names)
-            .default(0)
-            .interact()
-            .unwrap();
-        let (hname, h) = HEROES[hero_idx];
+    let hero = match cli_hero {
+        Some(h) => h,
+        None => {
+            let hero_names: Vec<&str> = ALL_HEROES.iter().map(|&h| hero_display_name(h)).collect();
+            match Select::with_theme(&ColorfulTheme::default())
+                .with_prompt("Choose your hero")
+                .items(&hero_names)
+                .default(0)
+                .interact_opt()
+            {
+                Ok(Some(idx)) => ALL_HEROES[idx],
+                Ok(None) => {
+                    println!("\n  Goodbye!");
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => {
+                    eprintln!("  Terminal prompt failed: {}", e);
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+    };
+    let hero_name = hero_display_name(hero);
 
-        print!("Enter seed (or Enter for 42): ");
-        io::stdout().flush().unwrap();
-        let mut input = String::new();
-        io::stdin().read_line(&mut input).unwrap();
-        let s: u32 = input.trim().parse().unwrap_or(42);
-        (h, hname, s)
-    } else {
-        (cli.hero, cli.hero_name, cli.seed)
+    let seed = match cli_seed {
+        Some(s) => s,
+        None => {
+            print!("Enter seed (or Enter for 42): ");
+            if let Err(e) = io::stdout().flush() {
+                eprintln!("\n  Failed to flush stdout: {}", e);
+                return ExitCode::FAILURE;
+            }
+            let mut input = String::new();
+            match io::stdin().read_line(&mut input) {
+                Ok(0) => {
+                    println!("\n  Goodbye!");
+                    return ExitCode::SUCCESS;
+                }
+                Ok(_) => {
+                    let trimmed = input.trim();
+                    if trimmed.is_empty() {
+                        42
+                    } else {
+                        match trimmed.parse::<u32>() {
+                            Ok(s) => s,
+                            Err(_) => {
+                                eprintln!("  Invalid seed '{}', using 42", trimmed);
+                                42
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("\n  Failed to read seed: {}", e);
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
     };
 
-    let mut state = create_solo_game(seed, hero);
+    let mut state = init_solo_game(seed, hero);
     let mut undo = UndoStack::new();
     let player_idx = 0;
 
@@ -559,7 +672,7 @@ fn main() {
         if state.game_ended {
             println!("\n  === GAME OVER ===");
             display_score(&state);
-            break;
+            return ExitCode::SUCCESS;
         }
 
         display_state(&state, player_idx);
@@ -567,8 +680,8 @@ fn main() {
         let action_set = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
 
         if action_set.actions.is_empty() {
-            println!("  No legal actions available!");
-            break;
+            eprintln!("  No legal actions available — game stuck!");
+            return ExitCode::FAILURE;
         }
 
         let action_strings: Vec<String> = action_set
@@ -577,16 +690,22 @@ fn main() {
             .map(|a| format_action(a, &state, player_idx))
             .collect();
 
-        let selection = Select::with_theme(&ColorfulTheme::default())
+        let selection = match Select::with_theme(&ColorfulTheme::default())
             .with_prompt(format!("{} actions", action_strings.len()))
             .items(&action_strings)
             .default(0)
             .interact_opt()
-            .unwrap();
+        {
+            Ok(sel) => sel,
+            Err(e) => {
+                eprintln!("  Terminal prompt failed: {}", e);
+                return ExitCode::FAILURE;
+            }
+        };
 
         let Some(idx) = selection else {
             println!("\n  Goodbye!");
-            break;
+            return ExitCode::SUCCESS;
         };
 
         let action = action_set.actions[idx].clone();
@@ -596,14 +715,45 @@ fn main() {
             Ok(result) if result.game_ended => {
                 println!("\n  === GAME OVER ===");
                 display_score(&state);
-                break;
+                return ExitCode::SUCCESS;
             }
             Ok(_) => {}
             Err(e) => {
-                println!("  ERROR: {:?}", e);
+                eprintln!("  ERROR: {:?}", e);
             }
         }
     }
+}
+
+fn print_banner() {
+    println!("\n  =============================");
+    println!("    M A G E   K N I G H T");
+    println!("  =============================\n");
+}
+
+fn main() -> ExitCode {
+    let cli = match parse_args_from(env::args().skip(1)) {
+        Ok(CliCommand::Help) => {
+            println!("{}", USAGE);
+            return ExitCode::SUCCESS;
+        }
+        Ok(CliCommand::Run(cli)) => cli,
+        Err(msg) => {
+            eprintln!("Error: {}\n\n{}", msg, USAGE);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // Replay mode
+    if let Some(replay_path) = cli.replay {
+        print_banner();
+        if let Some(artifact_path) = cli.to_artifact {
+            return run_replay_to_artifact(replay_path, artifact_path);
+        }
+        return run_replay(replay_path, cli.step, cli.from_step);
+    }
+
+    run_interactive(cli.hero, cli.seed)
 }
 
 // =============================================================================
@@ -827,7 +977,7 @@ fn display_score(state: &GameState) {
     for p in &state.players {
         println!(
             "  {} - Fame: {}, Level: {}, Rep: {}",
-            p.hero_name(),
+            hero_display_name(p.hero),
             p.fame,
             p.level,
             p.reputation
@@ -1616,27 +1766,8 @@ fn unit_ability_str(ability: &mk_data::units::UnitAbility) -> String {
     }
 }
 
-fn is_terminal() -> bool {
-    dialoguer::console::Term::stderr().is_term()
-}
-
-// Helper: PlayerState doesn't have hero_name, derive from hero enum
-trait HeroName {
-    fn hero_name(&self) -> &'static str;
-}
-
-impl HeroName for PlayerState {
-    fn hero_name(&self) -> &'static str {
-        match self.hero {
-            Hero::Arythea => "Arythea",
-            Hero::Tovak => "Tovak",
-            Hero::Goldyx => "Goldyx",
-            Hero::Norowas => "Norowas",
-            Hero::Wolfhawk => "Wolfhawk",
-            Hero::Krang => "Krang",
-            Hero::Braevalar => "Braevalar",
-        }
-    }
+fn is_interactive_tty() -> bool {
+    io::stdin().is_terminal() && dialoguer::console::Term::stderr().is_term()
 }
 
 #[cfg(test)]
@@ -1784,35 +1915,18 @@ mod choice_label_tests {
 
 #[cfg(test)]
 mod replay_outcome_tests {
+    use std::io::Cursor;
+
     use super::*;
     use mk_types::pending::{ChoiceResolution, PendingChoice};
 
-    const HERO_ARYTHEA: &str = "Arythea";
+    const HERO_UNKNOWN: &str = "NotAHero";
     const TEST_SEED: u32 = 42;
     const OUTCOME_IN_PROGRESS: &str = "in_progress";
     const OUTCOME_STUCK: &str = "stuck";
 
-    #[test]
-    fn replay_outcome_classifies_empty_actions_and_stuck_state() {
-        // Empty action list does not end the game -> in_progress (non-failure).
-        let empty_replay = ReplayFile {
-            seed: TEST_SEED,
-            hero: HERO_ARYTHEA.to_string(),
-            actions: Vec::new(),
-            steps: None,
-            fame: None,
-            episode: None,
-        };
-        let (empty_artifact, _) = build_replay_artifact(&empty_replay);
-        assert_eq!(empty_artifact.run.outcome, ReplayOutcome::InProgress);
-        assert!(!empty_artifact.run.outcome.is_failure());
-        assert_eq!(empty_artifact.run.steps, 0);
-        let empty_json = serde_json::to_value(&empty_artifact).expect("serialize empty");
-        assert_eq!(empty_json["run"]["outcome"], OUTCOME_IN_PROGRESS);
-
-        // Stuck state (no legal actions while game is still active) -> stuck (failure).
-        let mut stuck_state = create_solo_game(TEST_SEED, Hero::Arythea);
-        place_initial_tiles(&mut stuck_state);
+    fn stuck_game_state(seed: u32, hero: Hero) -> GameState {
+        let mut stuck_state = init_solo_game(seed, hero);
         stuck_state.round_phase = RoundPhase::PlayerTurns;
         stuck_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
@@ -1823,6 +1937,162 @@ mod replay_outcome_tests {
             movement_bonus_applied: false,
             resolution: ChoiceResolution::Standard,
         }));
+        stuck_state
+    }
+
+    #[test]
+    fn init_solo_game_places_initial_tiles_with_setup_parity() {
+        let via_helper = init_solo_game(TEST_SEED, Hero::Arythea);
+        let mut manual = create_solo_game(TEST_SEED, Hero::Arythea);
+        place_initial_tiles(&mut manual);
+
+        assert_eq!(via_helper.map.tiles.len(), 3);
+        assert_eq!(via_helper.map.hexes.len(), 21);
+        assert_eq!(via_helper.map.tiles.len(), manual.map.tiles.len());
+        assert_eq!(via_helper.map.hexes.len(), manual.map.hexes.len());
+        assert_eq!(
+            enumerate_legal_actions(&via_helper, 0).actions,
+            enumerate_legal_actions(&manual, 0).actions
+        );
+    }
+
+    #[test]
+    fn parse_replay_hero_accepts_all_heroes_case_insensitively_and_rejects_unknown() {
+        for &hero in &ALL_HEROES {
+            let canonical = hero_display_name(hero);
+            assert_eq!(parse_replay_hero(canonical), Ok(hero));
+            assert_eq!(parse_replay_hero(&canonical.to_lowercase()), Ok(hero));
+            assert_eq!(parse_replay_hero(&canonical.to_uppercase()), Ok(hero));
+        }
+
+        let trailing_space = format!("{} ", hero_display_name(Hero::Arythea).to_lowercase());
+        for invalid in ["", "   ", HERO_UNKNOWN, trailing_space.as_str()] {
+            let err = parse_replay_hero(invalid).expect_err("invalid hero must error");
+            assert!(
+                err.contains("Unknown hero"),
+                "expected error message for {invalid:?}, got: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_args_from_handles_help_valid_flags_and_rejects_invalid_usage() {
+        assert_eq!(parse_args_from(["--help"]), Ok(CliCommand::Help));
+        assert_eq!(parse_args_from(["-h"]), Ok(CliCommand::Help));
+
+        let tovak_lower = hero_display_name(Hero::Tovak).to_lowercase();
+        let parsed =
+            parse_args_from(["--hero", tovak_lower.as_str(), "-s", "99"]).expect("valid interactive");
+        assert_eq!(
+            parsed,
+            CliCommand::Run(CliArgs {
+                hero: Some(Hero::Tovak),
+                seed: Some(99),
+                replay: None,
+                step: false,
+                from_step: None,
+                to_artifact: None,
+            })
+        );
+
+        let replay_parsed = parse_args_from([
+            "--replay",
+            "run.json",
+            "--step",
+            "--from-step",
+            "5",
+            "--to-artifact",
+            "out.json",
+        ])
+        .expect("valid replay args");
+        assert_eq!(
+            replay_parsed,
+            CliCommand::Run(CliArgs {
+                hero: None,
+                seed: None,
+                replay: Some(PathBuf::from("run.json")),
+                step: true,
+                from_step: Some(5),
+                to_artifact: Some(PathBuf::from("out.json")),
+            })
+        );
+
+        assert!(parse_args_from(["--hero", HERO_UNKNOWN]).is_err());
+        assert!(parse_args_from(["--hero"]).is_err());
+        assert!(parse_args_from(["--seed", "abc"]).is_err());
+        assert!(parse_args_from(["--seed"]).is_err());
+        assert!(parse_args_from(["--from-step", "abc"]).is_err());
+        assert!(parse_args_from(["--unknown-flag"]).is_err());
+        assert!(parse_args_from(["--to-artifact", "out.json"]).is_err());
+        assert!(parse_args_from(["--step"]).is_err());
+        assert!(parse_args_from(["--from-step", "2"]).is_err());
+    }
+
+    #[test]
+    fn run_replay_from_state_propagates_stuck_error_and_allows_step_cancellation() {
+        let stuck_state = stuck_game_state(TEST_SEED, Hero::Arythea);
+
+        // Post-loop stuck check (no recorded actions left, still active with 0 legal actions).
+        let post_loop_stuck =
+            run_replay_from_state(stuck_state.clone(), &[], usize::MAX, &mut io::empty());
+        assert_eq!(post_loop_stuck, ReplayOutcome::Stuck);
+        assert!(post_loop_stuck.is_failure());
+        assert_eq!(post_loop_stuck.exit_code(), ExitCode::FAILURE);
+
+        // Mid-loop stuck check.
+        let mid_loop_stuck =
+            run_replay_from_state(stuck_state, &[0], usize::MAX, &mut io::empty());
+        assert_eq!(mid_loop_stuck, ReplayOutcome::Stuck);
+        assert!(mid_loop_stuck.is_failure());
+        assert_eq!(mid_loop_stuck.exit_code(), ExitCode::FAILURE);
+
+        // Out-of-range action index -> Error (failure).
+        let err_outcome = run_replay_from_state(
+            init_solo_game(TEST_SEED, Hero::Arythea),
+            &[0, 999_999],
+            usize::MAX,
+            &mut io::empty(),
+        );
+        assert_eq!(err_outcome, ReplayOutcome::Error);
+        assert!(err_outcome.is_failure());
+        assert_eq!(err_outcome.exit_code(), ExitCode::FAILURE);
+
+        // Deliberate user quit ('q') in step mode stops at step 0 before reaching invalid step 1.
+        let mut quit_input = Cursor::new(b"q\n");
+        let quit_outcome = run_replay_from_state(
+            init_solo_game(TEST_SEED, Hero::Arythea),
+            &[0, 999_999],
+            0,
+            &mut quit_input,
+        );
+        assert_eq!(quit_outcome, ReplayOutcome::InProgress);
+        assert!(!quit_outcome.is_failure());
+        assert_eq!(quit_outcome.exit_code(), ExitCode::SUCCESS);
+
+        // Stdin EOF in step mode stops at step 0 cleanly without panicking or reaching step 1.
+        let eof_outcome = run_replay_from_state(
+            init_solo_game(TEST_SEED, Hero::Arythea),
+            &[0, 999_999],
+            0,
+            &mut io::empty(),
+        );
+        assert_eq!(eof_outcome, ReplayOutcome::InProgress);
+        assert!(!eof_outcome.is_failure());
+        assert_eq!(eof_outcome.exit_code(), ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn replay_outcome_classifies_empty_actions_and_stuck_state() {
+        // Empty action list does not end the game -> in_progress (non-failure).
+        let (empty_artifact, _) = build_replay_artifact(TEST_SEED, Hero::Arythea, &[]);
+        assert_eq!(empty_artifact.run.outcome, ReplayOutcome::InProgress);
+        assert!(!empty_artifact.run.outcome.is_failure());
+        assert_eq!(empty_artifact.run.steps, 0);
+        let empty_json = serde_json::to_value(&empty_artifact).expect("serialize empty");
+        assert_eq!(empty_json["run"]["outcome"], OUTCOME_IN_PROGRESS);
+
+        // Stuck state (no legal actions while game is still active) -> stuck (failure).
+        let stuck_state = stuck_game_state(TEST_SEED, Hero::Arythea);
         // Stuck state at final position even with no further recorded actions -> stuck (failure).
         let (stuck_end_artifact, _) =
             build_replay_artifact_from_state(stuck_state.clone(), TEST_SEED, Hero::Arythea, &[]);
@@ -1841,8 +2111,7 @@ mod replay_outcome_tests {
 
     #[test]
     fn replay_artifact_v2_round_trips_struct_and_unit_legal_actions() {
-        let mut sim_state = create_solo_game(TEST_SEED, Hero::Arythea);
-        place_initial_tiles(&mut sim_state);
+        let mut sim_state = init_solo_game(TEST_SEED, Hero::Arythea);
         let mut undo = UndoStack::new();
         let mut chosen_indices = Vec::new();
 
@@ -1889,15 +2158,7 @@ mod replay_outcome_tests {
             .expect("EndTurn should be legal after playing a card");
         chosen_indices.push(end_turn_idx);
 
-        let replay = ReplayFile {
-            seed: TEST_SEED,
-            hero: HERO_ARYTHEA.to_string(),
-            actions: chosen_indices,
-            steps: None,
-            fame: None,
-            episode: None,
-        };
-        let (artifact, _) = build_replay_artifact(&replay);
+        let (artifact, _) = build_replay_artifact(TEST_SEED, Hero::Arythea, &chosen_indices);
         let raw = serde_json::to_string(&artifact).expect("serialize v2 artifact");
         let parsed: serde_json::Value = serde_json::from_str(&raw).expect("parse artifact JSON");
 
