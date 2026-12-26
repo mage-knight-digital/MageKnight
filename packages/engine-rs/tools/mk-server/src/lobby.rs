@@ -152,6 +152,12 @@ pub fn apply_volkare_camp_variant(
     let Some(mode) = mode else {
         return Ok(());
     };
+    if config.volkare_camp_tile.is_city_replacement() && mode != config.volkare_camp_tile {
+        return Err(LobbyError::InvalidScenario(
+            "This scenario already requires Volkare's Camp as a city slot and cannot override its mode."
+                .to_string(),
+        ));
+    }
     if mode == VolkareCampTileMode::Excluded {
         return Ok(());
     }
@@ -163,12 +169,6 @@ pub fn apply_volkare_camp_variant(
     {
         return Err(LobbyError::InvalidScenario(
             "Volkare's Camp city-replacement variant is only available for conquest scenarios with assaultable cities."
-                .to_string(),
-        ));
-    }
-    if config.volkare_camp_tile.is_city_replacement() && mode != config.volkare_camp_tile {
-        return Err(LobbyError::InvalidScenario(
-            "This scenario already requires Volkare's Camp as a city slot and cannot override its mode."
                 .to_string(),
         ));
     }
@@ -1325,9 +1325,7 @@ impl RoomRegistry {
             return Err(LobbyError::NotInLobby);
         }
 
-        let scenario_config = mk_data::scenarios::get_scenario(&entry.room.scenario_id)
-            .expect("validated scenario must exist");
-        mk_data::heroes::validate_hero_available(hero_id, &scenario_config.enabled_expansions)
+        mk_data::heroes::validate_hero_available(hero_id, &entry.room.enabled_expansions)
             .map_err(LobbyError::HeroNotAvailable)?;
 
         let slot_idx = entry
@@ -3700,8 +3698,14 @@ mod tests {
         )
         .is_err());
 
-        // Scenarios that mandate Volkare's Camp (5-city scenarios) reject conflicting overrides.
+        // Scenarios that mandate Volkare's Camp (5-city scenarios) reject conflicting overrides,
+        // including an explicit Excluded.
         let mut cfg_5p = mk_data::scenarios::full_conquest_5p();
+        assert!(apply_volkare_camp_variant(
+            &mut cfg_5p,
+            Some(VolkareCampTileMode::Excluded),
+        )
+        .is_err());
         assert!(apply_volkare_camp_variant(
             &mut cfg_5p,
             Some(VolkareCampTileMode::CityReplacementFinalChallenge),
@@ -3753,11 +3757,12 @@ mod tests {
                 .contains(&mk_types::scoring::ExpansionId::LostLegion));
             let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
             let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
-            reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
-                .unwrap();
+            reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Wolfhawk)
+                .expect("Wolfhawk must be selectable when volkare_camp_tile enables Lost Legion");
 
             let entry = reg.rooms.get(&p0.game_id).unwrap();
             let started = entry.room.started_game.as_ref().unwrap();
+            assert_eq!(started.state.players[1].hero, Hero::Wolfhawk);
             assert_eq!(started.state.scenario_config.volkare_camp_tile, mode);
             assert!(started
                 .state
