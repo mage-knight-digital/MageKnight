@@ -1500,8 +1500,9 @@ fn advance_turn_with_round_end_candidates(
         state.turn_number += 1;
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
-        apply_turn_start_site_mana(state, current_player_idx);
-        crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true);
+        if !crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true) {
+            apply_turn_start_site_mana(state, current_player_idx);
+        }
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1520,8 +1521,9 @@ fn advance_turn_with_round_end_candidates(
         // Refresh once-per-turn skill cooldowns (but NOT once-per-round)
         player.skill_cooldowns.used_this_turn.clear();
         player.skill_cooldowns.used_this_combat.clear();
-        apply_turn_start_site_mana(state, current_player_idx);
-        crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true);
+        if !crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true) {
+            apply_turn_start_site_mana(state, current_player_idx);
+        }
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1743,6 +1745,7 @@ pub(crate) fn finish_ghostly_limited_combat(
         begin_player_turn_at_slot(state, player_idx);
     } else {
         refresh_or_clear_turn_start_tactic_pending(state, player_idx);
+        apply_turn_start_site_mana(state, player_idx);
     }
     EndTurnResult::NextPlayer {
         next_player_idx: player_idx,

@@ -206,8 +206,9 @@ pub(super) fn apply_select_tactic(
             .iter()
             .position(|p| &p.id == first_player_id)
         {
-            end_turn::apply_turn_start_site_mana(state, first_player_idx);
-            crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, first_player_idx, true);
+            if !crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, first_player_idx, true) {
+                end_turn::apply_turn_start_site_mana(state, first_player_idx);
+            }
         }
     }
 
