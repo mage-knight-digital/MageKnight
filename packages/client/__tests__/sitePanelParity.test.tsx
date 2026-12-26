@@ -3,6 +3,7 @@ import { act } from "react";
 import {
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
+  SITE_GRAVEYARD,
   SITE_HIDDEN_VALLEY,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
@@ -377,6 +378,78 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       });
       expect(onListClose).toHaveBeenCalledTimes(1);
+    } finally {
+      listDom.unmount();
+    }
+  });
+
+  it("shows Liberated (Unsealed) and Sealed status with sealing instructions and SealGraveyard action", () => {
+    const views = (isConquered: boolean, isSealed: boolean) => {
+      const site = makeSite(SITE_GRAVEYARD, {
+        requiresLiberation: true,
+        isConquered,
+        isSealed,
+      });
+      return (
+        <OverlayProvider>
+          <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+            <SitePanel isOpen siteOptions={null} hex={makeHex(site)} onClose={() => {}} />
+            <SiteTooltipContent site={site} isAnimating={false} />
+          </GameContext.Provider>
+        </OverlayProvider>
+      );
+    };
+
+    const dom = mountInDom(views(false, false));
+    try {
+      for (const selector of [".site-panel", ".site-tooltip"]) {
+        expect(dom.query(`${selector}__status`)?.textContent).toBe("Unliberated");
+        expect(dom.query(selector)?.textContent).toContain("Progressive scenario reward");
+        expect(dom.query(selector)?.textContent).not.toContain("Spell + 1 Reputation");
+      }
+      dom.render(views(true, false));
+      for (const selector of [".site-panel", ".site-tooltip"]) {
+        expect(dom.query(`${selector}__status`)?.textContent).toBe("Liberated (Unsealed)");
+        expect(dom.query(selector)?.textContent).toContain("1 mana");
+      }
+      dom.render(views(true, true));
+      for (const selector of [".site-panel", ".site-tooltip"]) {
+        expect(dom.query(`${selector}__status`)?.textContent).toBe("Sealed");
+        expect(dom.query(selector)?.textContent).not.toContain("Pay 1 mana");
+      }
+    } finally {
+      dom.unmount();
+    }
+
+    const actions: LegalAction[] = [
+      { SealGraveyard: { mana_source: { type: "token", color: "black" } } },
+      { SealGraveyard: { mana_source: { type: "die", color: "green", dieId: "die_1" } } },
+      { SealGraveyard: { mana_source: { type: "die", color: "green", dieId: "die_2" } } },
+      { SealGraveyard: { mana_source: { type: "crystal", color: "red" } } },
+    ];
+    const info = extractSiteActions(actions);
+    expect(info.sealGraveyardActions).toHaveLength(4);
+    expect(info.hasSiteActions).toBe(true);
+    const onSiteAction = mock(() => {});
+    const listDom = mountInDom(
+      <SiteActionList
+        siteInfo={info}
+        position={{ x: 100, y: 100 }}
+        onAction={onSiteAction}
+        onClose={() => {}}
+      />
+    );
+    try {
+      expect(listDom.container.textContent).toContain("Seal graveyard (Black token)");
+      expect(listDom.container.textContent).toContain("Seal graveyard (Green die #1)");
+      expect(listDom.container.textContent).toContain("Seal graveyard (Green die #2)");
+      expect(listDom.container.textContent).toContain("Seal graveyard (Red crystal)");
+      const firstButton = listDom.query("button");
+      expect(firstButton).not.toBeNull();
+      act(() => {
+        firstButton!.click();
+      });
+      expect(onSiteAction).toHaveBeenCalledWith({ kind: "legalAction", action: actions[0] });
     } finally {
       listDom.unmount();
     }

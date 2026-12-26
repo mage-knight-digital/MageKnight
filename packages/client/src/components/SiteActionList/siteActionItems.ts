@@ -83,6 +83,34 @@ export function buildSiteActionItems(info: SiteActionInfo): SiteActionItem[] {
       siteAction: { kind: "legalAction", action: glade.action },
     });
   }
+  const dieCountsByColor = new Map<string, number>();
+  for (const seal of info.sealGraveyardActions) {
+    if (seal.manaSource.type === "die") {
+      dieCountsByColor.set(
+        seal.manaSource.color,
+        (dieCountsByColor.get(seal.manaSource.color) ?? 0) + 1
+      );
+    }
+  }
+  const seenDieByColor = new Map<string, number>();
+  for (const [index, seal] of info.sealGraveyardActions.entries()) {
+    const color =
+      seal.manaSource.color.charAt(0).toUpperCase() + seal.manaSource.color.slice(1);
+    const sourceType = seal.manaSource.type;
+    let labelDetail = `${color} ${sourceType}`;
+    if (sourceType === "die" && (dieCountsByColor.get(seal.manaSource.color) ?? 0) > 1) {
+      const dieNum = (seenDieByColor.get(seal.manaSource.color) ?? 0) + 1;
+      seenDieByColor.set(seal.manaSource.color, dieNum);
+      labelDetail = `${color} die #${dieNum}`;
+    }
+    const dieSuffix = seal.manaSource.dieId ? `-${seal.manaSource.dieId}` : "";
+    items.push({
+      id: `seal-graveyard-${seal.manaSource.color}-${sourceType}${dieSuffix}`,
+      label: `Seal graveyard (${labelDetail})`,
+      shortcut: index === 0 ? "L" : index < 9 ? String(index + 1) : "",
+      siteAction: { kind: "legalAction", action: seal.action },
+    });
+  }
   addMove("incantation", "Perform incantation", "N", info.incantationAction);
   return items;
 }

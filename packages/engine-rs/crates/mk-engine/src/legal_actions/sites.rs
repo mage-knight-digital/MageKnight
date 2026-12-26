@@ -235,6 +235,27 @@ pub(super) fn enumerate_site_actions(
     }
     } // end if let Some(site) = site
 
+    // Realm of the Dead: SealGraveyard — non-action 1-mana sealing on a liberated,
+    // unsealed Graveyard when no other active hero shares the hex. Allowed even
+    // at Reputation -7 (X-space) and after taking an action this turn.
+    if !player.flags.contains(PlayerFlags::KNOCKED_OUT)
+        && state
+            .map
+            .liberation_sites
+            .get(&pos.key())
+            .is_some_and(|lib| {
+                lib.site_type == SiteType::Graveyard
+                    && lib.is_liberated
+                    && lib.requires_sealing
+                    && lib.sealed_by.is_none()
+            })
+        && crate::pvp::other_players_on_hex(state, player_idx, pos).is_empty()
+    {
+        for mana_source in crate::mana::usable_single_mana_sources(state, player_idx) {
+            actions.push(LegalAction::SealGraveyard { mana_source });
+        }
+    }
+
     if site.is_none() && conquered_camp.is_none() {
         return;
     }

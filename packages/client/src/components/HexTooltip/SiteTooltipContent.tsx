@@ -84,6 +84,7 @@ function getSiteInfo({
     isConquered: site.isConquered,
     isDestroyed: site.isDestroyed,
     requiresLiberation: site.requiresLiberation,
+    isSealed: site.isSealed,
     isBurned: site.isBurned,
     timeOfDay,
     hasUnrevealedEnemies,

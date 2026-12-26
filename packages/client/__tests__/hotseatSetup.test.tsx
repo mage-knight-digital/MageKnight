@@ -74,6 +74,15 @@ import {
   SCENARIO_LIFE_AND_DEATH_COOP_3P,
   SCENARIO_LIFE_AND_DEATH_COOP_4P,
   SCENARIO_LIFE_AND_DEATH_SOLO,
+  SCENARIO_REALM_OF_THE_DEAD_COMP,
+  SCENARIO_REALM_OF_THE_DEAD_COMP_2P,
+  SCENARIO_REALM_OF_THE_DEAD_COMP_3P,
+  SCENARIO_REALM_OF_THE_DEAD_COMP_4P,
+  SCENARIO_REALM_OF_THE_DEAD_COOP,
+  SCENARIO_REALM_OF_THE_DEAD_COOP_2P,
+  SCENARIO_REALM_OF_THE_DEAD_COOP_3P,
+  SCENARIO_REALM_OF_THE_DEAD_COOP_4P,
+  SCENARIO_REALM_OF_THE_DEAD_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   TILE_HEX_OFFSETS,
   VARIANT_PURSUIT_LABEL,
@@ -97,6 +106,7 @@ import {
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   getAvailableHeroes,
   isHeroAvailable,
+  supportsBalancedDevelopment,
   type GameConfig,
 } from "@mage-knight/shared";
 import {
@@ -2182,6 +2192,85 @@ describe("Life and Death", () => {
     const soloControls = setupControls(solo);
     try {
       soloControls.click("Life and Death (Solo)");
+      expect(solo.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(soloControls.button("Shades of Tezla").disabled).toBe(true);
+      expect(soloControls.button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      solo.unmount();
+    }
+  });
+});
+
+describe("Realm of the Dead", () => {
+  it("configures Competitive, Cooperative, and Solo launch mappings and masks Random Cities", () => {
+    expect(getSetupScenarioLaunchConfig(SCENARIO_REALM_OF_THE_DEAD_COMP, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_REALM_OF_THE_DEAD_COMP_2P, 10],
+      [3, SCENARIO_REALM_OF_THE_DEAD_COMP_3P, 13],
+      [4, SCENARIO_REALM_OF_THE_DEAD_COMP_4P, 16],
+    ] as const) {
+      expect(getSetupScenarioLaunchConfig(SCENARIO_REALM_OF_THE_DEAD_COMP, count)?.scenarioId).toBe(
+        scenarioId
+      );
+      expect(getSetupScenarioMap(SCENARIO_REALM_OF_THE_DEAD_COMP, count)).toHaveLength(tileCount);
+      expect(supportsBalancedDevelopment(scenarioId)).toBe(false);
+    }
+    expect(getSetupScenarioLaunchConfig(SCENARIO_REALM_OF_THE_DEAD_COOP, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_REALM_OF_THE_DEAD_COOP_2P, 11],
+      [3, SCENARIO_REALM_OF_THE_DEAD_COOP_3P, 14],
+      [4, SCENARIO_REALM_OF_THE_DEAD_COOP_4P, 17],
+    ] as const) {
+      expect(getSetupScenarioLaunchConfig(SCENARIO_REALM_OF_THE_DEAD_COOP, count)?.scenarioId).toBe(
+        scenarioId
+      );
+      expect(getSetupScenarioMap(SCENARIO_REALM_OF_THE_DEAD_COOP, count)).toHaveLength(tileCount);
+      expect(supportsBalancedDevelopment(scenarioId)).toBe(true);
+    }
+    expect(getSetupScenarioLaunchConfig(SCENARIO_REALM_OF_THE_DEAD_SOLO, 1)?.scenarioId).toBe(
+      SCENARIO_REALM_OF_THE_DEAD_SOLO
+    );
+    expect(getSetupScenarioMap(SCENARIO_REALM_OF_THE_DEAD_SOLO, 1)).toHaveLength(9);
+    expect(supportsBalancedDevelopment(SCENARIO_REALM_OF_THE_DEAD_SOLO)).toBe(false);
+
+    const compLaunch = getSetupScenarioLaunchConfig(SCENARIO_REALM_OF_THE_DEAD_COMP, 2)!;
+    const maskedConfig = createGameConfigForSetup(
+      2,
+      [HERO_ARYTHEA, HERO_BRAEVALAR],
+      compLaunch,
+      [EXPANSION_SHADES_OF_TEZLA],
+      undefined,
+      false,
+      false,
+      undefined,
+      true
+    );
+    expect(maskedConfig?.randomCities).toBeUndefined();
+
+    const hotseat = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} onComplete={() => {}} />
+    );
+    const { click, button } = setupControls(hotseat);
+    try {
+      click("Realm of the Dead (Competitive)");
+      expect(hotseat.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+      click("Realm of the Dead (Cooperative)");
+      click("4");
+      expect(hotseat.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      hotseat.unmount();
+    }
+
+    const solo = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_SOLO} onComplete={() => {}} />
+    );
+    const soloControls = setupControls(solo);
+    try {
+      soloControls.click("Realm of the Dead (Solo)");
       expect(solo.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
       expect(soloControls.button("Shades of Tezla").disabled).toBe(true);
       expect(soloControls.button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");

@@ -1,4 +1,4 @@
-import type { LegalAction, PursuitTarget } from "../types";
+import type { LegalAction, ManaSourceInfo, PursuitTarget } from "../types";
 
 export interface SiteActionInfo {
   canBeginInteraction: boolean;
@@ -16,6 +16,7 @@ export interface SiteActionInfo {
   canBurnMonastery: boolean;
   burnAction?: LegalAction;
   activateGladeActions: { replacePlayer: string | null; action: LegalAction }[];
+  sealGraveyardActions: { manaSource: ManaSourceInfo; action: LegalAction }[];
   canPerformIncantation: boolean;
   incantationAction?: LegalAction;
   canPlunder: boolean;
@@ -47,6 +48,7 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     buyCityAAActions: [],
     canBurnMonastery: false,
     activateGladeActions: [],
+    sealGraveyardActions: [],
     canPerformIncantation: false,
     canPlunder: false,
     canBuyArtifact: false,
@@ -149,6 +151,11 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         target: action.PursueStragglers.target,
         action,
       });
+    } else if ("SealGraveyard" in action) {
+      info.sealGraveyardActions.push({
+        manaSource: action.SealGraveyard.mana_source,
+        action,
+      });
     }
   }
 
@@ -162,6 +169,7 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     info.buyCityAAActions.length > 0 ||
     info.canBurnMonastery ||
     info.activateGladeActions.length > 0 ||
+    info.sealGraveyardActions.length > 0 ||
     info.canPerformIncantation ||
     info.canPlunder ||
     info.canBuyArtifact ||

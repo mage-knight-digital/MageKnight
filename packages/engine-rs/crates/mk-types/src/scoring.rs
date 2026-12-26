@@ -190,6 +190,8 @@ pub struct TimeEfficiencyModuleConfig {
 pub const OBJECTIVE_CITIES_CONQUERED: &str = "cities_conquered";
 /// Objective ID: number of defeated Faction Leaders (Shades of Tezla).
 pub const OBJECTIVE_FACTION_LEADERS_DEFEATED: &str = "faction_leaders_defeated";
+/// Objective ID: number of sealed Graveyards (Realm of the Dead).
+pub const OBJECTIVE_GRAVEYARDS_SEALED: &str = "graveyards_sealed";
 
 /// Faction scoring module identifier for Elementalists.
 pub const FACTION_ELEMENTALIST_SCORING_ID: &str = "elementalist";
@@ -227,6 +229,10 @@ pub struct ObjectiveConfig {
 #[serde(rename_all = "camelCase")]
 pub struct ObjectiveCompletionModuleConfig {
     pub objectives: Vec<ObjectiveConfig>,
+    /// Optional bonus awarded when every objective in `objectives` has `completed >= total`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub all_objectives_completed_bonus: Option<i32>,
 }
 
 /// Mine scoring module.
