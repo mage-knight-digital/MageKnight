@@ -37,8 +37,8 @@ use mk_data::skills::{
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_data::units::{
-    UNIT_FORESTERS, UNIT_GUARDIAN_GOLEMS, UNIT_HERBALIST, UNIT_ICE_MAGES, UNIT_MAGIC_FAMILIARS,
-    UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_THUGS,
+    UNIT_ALTEM_MAGES, UNIT_FORESTERS, UNIT_GUARDIAN_GOLEMS, UNIT_HERBALIST, UNIT_ICE_MAGES,
+    UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_THUGS,
 };
 
 // =============================================================================
@@ -2173,8 +2173,23 @@ fn bonds_magic_familiars_cannot_voluntarily_disband_with_crystal() {
 
 #[test]
 fn invocation_wound_creates_pending() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    let (mut state, mut undo) =
+        setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
+    state.time_of_day = TimeOfDay::Night;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    // Ready Altem Mages can immediately spend Red (ColdFire scaling) or Black (AttackModifier).
+    state.players[0].units.push(PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("altem_0"),
+        unit_id: UnitId::from(UNIT_ALTEM_MAGES),
+        level: 4,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
 
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -2205,9 +2220,10 @@ fn invocation_wound_creates_pending() {
 
     // Wound should be removed from hand
     assert!(state.players[0].hand.is_empty(), "Wound should be discarded");
-    // Should have gained a Red mana token
+    // Should have gained an Immediate Red mana token
     assert_eq!(state.players[0].pure_mana.len(), 1);
     assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Immediate);
     // Wound goes to player.discard (not wound_pile_count) and sets DISCARDED_CARD_THIS_TURN
     assert_eq!(state.players[0].discard, vec![CardId::from(CARD_WOUND)]);
     assert_eq!(state.wound_pile_count, None);
@@ -2217,6 +2233,25 @@ fn invocation_wound_creates_pending() {
 #[test]
 fn invocation_non_wound_creates_pending() {
     let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    // Interacting at a conquered Mage Tower with both a White and a Green spell affordable
+    // lets discarding the sole March offer both White and Green.
+    let pos = state.players[0].position.unwrap();
+    state.map.hexes.get_mut(&pos.key()).unwrap().site = Some(Site {
+        site_type: SiteType::MageTower,
+        owner: Some(state.players[0].id.clone()),
+        is_conquered: true,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+        is_secret: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 7;
+    state.offers.spells = vec![
+        CardId::from(mk_data::cards::CARD_EXPOSE),
+        CardId::from(mk_data::cards::CARD_RESTORATION),
+    ];
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
 
     let epoch = state.action_epoch;
@@ -2245,6 +2280,7 @@ fn invocation_non_wound_creates_pending() {
     assert!(state.players[0].hand.is_empty());
     assert_eq!(state.players[0].pure_mana.len(), 1);
     assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Immediate);
     // Non-wound goes to discard, not wound pile
     assert_eq!(state.players[0].discard.len(), 1);
     assert_eq!(state.players[0].discard[0].as_str(), CARD_MARCH);
@@ -2253,6 +2289,23 @@ fn invocation_non_wound_creates_pending() {
 #[test]
 fn invocation_deduplicates_same_cards() {
     let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    let pos = state.players[0].position.unwrap();
+    state.map.hexes.get_mut(&pos.key()).unwrap().site = Some(Site {
+        site_type: SiteType::MageTower,
+        owner: Some(state.players[0].id.clone()),
+        is_conquered: true,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+        is_secret: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 7;
+    state.offers.spells = vec![
+        CardId::from(mk_data::cards::CARD_EXPOSE),
+        CardId::from(mk_data::cards::CARD_RESTORATION),
+    ];
     // Two copies of the same card should produce only 2 options (not 4)
     state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
 
@@ -6239,7 +6292,7 @@ fn dueling_not_in_ranged_phase() {
 #[test]
 fn invocation_turn_cooldown() {
     let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
-    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_CRYSTALLIZE)];
     activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_INVOCATION);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_ARYTHEA_INVOCATION));
@@ -6248,7 +6301,7 @@ fn invocation_turn_cooldown() {
 #[test]
 fn invocation_available_in_combat() {
     let (mut state, _undo) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
-    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_CRYSTALLIZE)];
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(actions.actions.iter().any(|a| matches!(a,
         LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION)));
@@ -7065,7 +7118,7 @@ fn issue_1479_non_healing_skills_enumerated_in_all_combat_phases() {
 
     for (hero, skill_id) in skills_by_hero {
         let (mut state, _undo) = setup_combat_with_skill(hero, skill_id, &[ENEMY_PROWLERS]);
-        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_CRYSTALLIZE)];
         state.players[0].pure_mana = vec![ManaToken {
             color: ManaColor::Red,
             source: ManaTokenSource::Effect,
@@ -7267,16 +7320,17 @@ fn issue_1479_custom_handler_skills_execute_in_combat() {
     let phases = [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack];
 
     for phase in phases {
-        // Invocation: discards March to gain White or Green mana
+        // Invocation: discards March to gain White or Green mana (spendable via Crystallize)
         let (mut state, mut undo) =
             setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
         state.combat.as_mut().unwrap().phase = phase;
-        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_CRYSTALLIZE)];
         activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_INVOCATION);
         assert!(state.players[0].pending.has_active());
         resolve_choice(&mut state, &mut undo, 0);
-        assert!(state.players[0].hand.is_empty());
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_CRYSTALLIZE)]);
         assert_eq!(state.players[0].pure_mana.len(), 1);
+        assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Immediate);
 
         // Polarization: converts Red mana token to Blue mana token
         let (mut state, mut undo) =

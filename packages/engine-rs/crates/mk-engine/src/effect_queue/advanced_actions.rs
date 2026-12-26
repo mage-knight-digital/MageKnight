@@ -64,7 +64,11 @@ pub(super) fn apply_select_unit_for_modifier(
     )
 }
 
-pub(super) fn apply_song_of_wind_powered(state: &mut GameState, player_idx: usize) -> ResolveResult {
+pub(super) fn apply_song_of_wind_powered(
+    state: &mut GameState,
+    player_idx: usize,
+    source_card_id: Option<&CardId>,
+) -> ResolveResult {
     // Apply Move 2 and Plains/Desert/Wasteland -2 terrain cost modifiers immediately.
     super::atomic::apply_gain_move(state, player_idx, 2);
     for terrain in [Terrain::Plains, Terrain::Desert, Terrain::Wasteland] {
@@ -82,6 +86,30 @@ pub(super) fn apply_song_of_wind_powered(state: &mut GameState, player_idx: usiz
             &ModifierScope::SelfScope,
             None,
         );
+    }
+
+    // When holding an Immediate Blue token, auto-pay Lake cost 0 with no decline escape hatch
+    // (mirrors Secret Ways).
+    if state.players[player_idx].has_immediate_spend_mana()
+        && crate::mana::can_pay_color_using_immediate_mana(state, player_idx, ManaColor::Blue)
+    {
+        if let Some(consumed_color) = super::utils::consume_blue_lake_mana(state, player_idx) {
+            super::atomic::apply_modifier(
+                state,
+                player_idx,
+                &ModifierEffect::TerrainCost {
+                    terrain: TerrainOrAll::Specific(Terrain::Lake),
+                    amount: 0,
+                    minimum: 0,
+                    replace_cost: Some(0),
+                    coordinate: None,
+                },
+                &ModifierDuration::Turn,
+                &ModifierScope::SelfScope,
+                source_card_id,
+            );
+            return ResolveResult::AppliedWithManaSpent(consumed_color);
+        }
     }
 
     // Check if player can pay Blue mana (including wild Gold when allowed)

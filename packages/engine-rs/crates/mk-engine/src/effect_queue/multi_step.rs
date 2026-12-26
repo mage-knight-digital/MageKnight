@@ -130,7 +130,7 @@ pub(super) fn apply_pure_magic(
     let in_combat = crate::pvp::is_in_any_combat(state);
     let (paid_colors, options): (Vec<ManaColor>, Vec<CardEffect>) =
         pure_magic_payable_colors(state, |color| {
-            crate::mana::can_afford_mana_cost(state, player_idx, color)
+            crate::mana::can_afford_for_current_mode(state, player_idx, color)
         })
         .filter_map(|color| {
             pure_magic_effect_for_color(color, amount, in_combat)
@@ -195,6 +195,11 @@ fn crystallize_payment(
     player_idx: usize,
     color: BasicManaColor,
 ) -> Option<crate::mana::ManaPaymentSource> {
+    if state.players[player_idx].has_immediate_spend_mana()
+        && !crate::mana::can_pay_color_using_immediate_mana(state, player_idx, color.into())
+    {
+        return None;
+    }
     crate::mana::select_mana_payment(state, player_idx, color.into())
         .filter(|source| !matches!(source, crate::mana::ManaPaymentSource::Crystal(_)))
 }

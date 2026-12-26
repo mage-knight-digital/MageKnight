@@ -582,24 +582,46 @@ pub(crate) fn decrement_crystal_count(crystals: &mut Crystals, color: BasicManaC
     }
 }
 
+/// Select the highest-priority token index of `color` matching `predicate`:
+/// 1. `Immediate && cannot_power_spells`
+/// 2. `Immediate`
+/// 3. `cannot_power_spells`
+/// 4. any remaining matching token
+///
+/// Shared across automatic payment planning, explicit card payment consumption,
+/// and Regenerate so immediate-spend and restricted tokens are always spent first.
+pub(crate) fn find_preferred_token_index(
+    tokens: &[ManaToken],
+    color: ManaColor,
+    mut predicate: impl FnMut(usize, &ManaToken) -> bool,
+) -> Option<usize> {
+    let mut best: Option<(u8, usize)> = None;
+    for (idx, token) in tokens.iter().enumerate() {
+        if token.color != color || !predicate(idx, token) {
+            continue;
+        }
+        let rank = match (token.is_immediate_spend(), token.cannot_power_spells) {
+            (true, true) => 0,
+            (true, false) => 1,
+            (false, true) => 2,
+            (false, false) => 3,
+        };
+        if best.is_none_or(|(best_rank, _)| rank < best_rank) {
+            best = Some((rank, idx));
+            if rank == 0 {
+                break;
+            }
+        }
+    }
+    best.map(|(_, idx)| idx)
+}
+
 fn find_unused_token(
     tokens: &[ManaToken],
     color: ManaColor,
     used_token_indices: &[usize],
 ) -> Option<usize> {
-    tokens
-        .iter()
-        .enumerate()
-        .find(|(idx, token)| {
-            token.color == color && token.cannot_power_spells && !used_token_indices.contains(idx)
-        })
-        .or_else(|| {
-            tokens
-                .iter()
-                .enumerate()
-                .find(|(idx, token)| token.color == color && !used_token_indices.contains(idx))
-        })
-        .map(|(idx, _)| idx)
+    find_preferred_token_index(tokens, color, |idx, _| !used_token_indices.contains(&idx))
 }
 
 fn find_unused_die<'a>(
@@ -793,6 +815,38 @@ pub(crate) fn is_mana_color_allowed(state: &GameState, player_idx: usize, color:
         is_gold_mana_allowed(state, player_idx),
         is_black_mana_allowed(state, player_idx),
     )
+}
+
+/// Whether `color` can be paid right now using an active `ManaTokenSource::Immediate` token.
+pub(crate) fn can_pay_color_using_immediate_mana(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> bool {
+    let gold_allowed = is_gold_mana_allowed(state, player_idx);
+    let black_allowed = is_black_mana_allowed(state, player_idx);
+    if !is_color_spendable(color, gold_allowed, black_allowed) {
+        return false;
+    }
+    state.players[player_idx].pure_mana.iter().any(|token| {
+        token.is_immediate_spend()
+            && (token.color == color
+                || (color.is_basic() && token.color == ManaColor::Gold && gold_allowed))
+    })
+}
+
+/// Affordability check for single-mana consumers that must spend an active
+/// `Immediate` token first when one is present, and otherwise use normal mana sources.
+pub(crate) fn can_afford_for_current_mode(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> bool {
+    if state.players[player_idx].has_immediate_spend_mana() {
+        can_pay_color_using_immediate_mana(state, player_idx, color)
+    } else {
+        can_afford_mana_cost(state, player_idx, color)
+    }
 }
 
 /// Source dice the player may spend right now: within the shared Source budget

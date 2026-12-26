@@ -207,7 +207,9 @@ pub(super) fn resolve_one(
         CardEffect::SelectUnitForModifier { modifier, duration } => {
             apply_select_unit_for_modifier(state, player_idx, modifier, duration)
         }
-        CardEffect::SongOfWindPowered => apply_song_of_wind_powered(state, player_idx),
+        CardEffect::SongOfWindPowered => {
+            apply_song_of_wind_powered(state, player_idx, source_card_id)
+        }
         CardEffect::RushOfAdrenaline { mode } => {
             apply_rush_of_adrenaline(state, player_idx, *mode, undo)
         }

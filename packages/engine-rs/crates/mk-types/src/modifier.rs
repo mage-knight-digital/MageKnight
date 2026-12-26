@@ -273,6 +273,8 @@ pub enum ModifierEffect {
         fame: u32,
         reputation: i32,
     },
+    /// Extra Turn-scoped borrowed Arythea Invocation use granted by Circlet of Proficiency (basic).
+    BorrowedInvocationCharge,
     ManaClaimSustained {
         color: BasicManaColor,
         claimed_die_id: SourceDieId,

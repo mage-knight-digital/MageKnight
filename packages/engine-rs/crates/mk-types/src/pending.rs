@@ -188,6 +188,8 @@ pub struct PolarizationOption {
     pub source_color: ManaColor,
     pub target_color: ManaColor,
     pub cannot_power_spells: bool,
+    #[serde(default)]
+    pub is_immediate_spend: bool,
     pub token_index: Option<usize>,
     pub die_id: Option<SourceDieId>,
 }

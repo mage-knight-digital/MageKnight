@@ -395,6 +395,7 @@ pub(crate) enum PostPaymentResourceCheck {
     ManaDrawPowered,
     MindRead,
     CallToArms,
+    SongOfWindPowered,
 }
 
 /// Classify whether `effect` requires a post-payment mana/crystal/die check.
@@ -411,6 +412,7 @@ pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentRes
         CardEffect::ManaDrawPowered { .. } => PostPaymentResourceCheck::ManaDrawPowered,
         CardEffect::MindRead { .. } => PostPaymentResourceCheck::MindRead,
         CardEffect::CallToArms => PostPaymentResourceCheck::CallToArms,
+        CardEffect::SongOfWindPowered => PostPaymentResourceCheck::SongOfWindPowered,
         _ => PostPaymentResourceCheck::None,
     }
 }
@@ -478,7 +480,7 @@ impl PostPaymentResourceCheck {
     ) -> bool {
         let player = &state.players[player_idx];
         match self {
-            Self::None => true,
+            Self::None | Self::SongOfWindPowered => true,
             Self::MagicTalentPowered => {
                 super::magic_talent::is_powered_resolvable_after_payment(state, player_idx, payment)
             }
@@ -518,6 +520,75 @@ impl PostPaymentResourceCheck {
                 super::call_to_arms::is_resolvable_after_payment(state, player_idx, payment)
             }
         }
+    }
+
+    /// Whether a mandatory post-payment mana consumer can spend the player's
+    /// remaining `Immediate` mana token after `payment` pays the card's primary cost
+    /// (called only when `payment` did not itself consume the `Immediate` token).
+    pub(crate) fn can_consume_immediate_mana_after_payment(
+        self,
+        state: &GameState,
+        player_idx: usize,
+        payment: &CardManaPayment,
+    ) -> bool {
+        match self {
+            Self::PureMagic => super::multi_step::pure_magic_payable_colors(state, |color| {
+                crate::mana::can_pay_color_using_immediate_mana(state, player_idx, color)
+            })
+            .next()
+            .is_some(),
+            Self::ManaBolt => super::spells::mana_bolt_payable_colors(state, |color| {
+                crate::mana::can_pay_color_using_immediate_mana(state, player_idx, color)
+            })
+            .next()
+            .is_some(),
+            Self::MagicTalentPowered => {
+                super::magic_talent::can_powered_consume_immediate_mana(state, player_idx)
+            }
+            Self::CallToArms => super::call_to_arms::can_consume_immediate_mana_after_payment(
+                state, player_idx, payment,
+            ),
+            Self::SongOfWindPowered => crate::mana::can_pay_color_using_immediate_mana(
+                state,
+                player_idx,
+                ManaColor::Blue,
+            ),
+            Self::None
+            | Self::Sacrifice
+            | Self::ManaMeltdownPowered
+            | Self::ManaClaim
+            | Self::ManaDrawPowered
+            | Self::MindRead => false,
+        }
+    }
+}
+
+/// Whether a zero-mana card effect (`CardManaCost::Free`) directly consumes
+/// an active `ManaTokenSource::Immediate` token (including `ConvertManaToCrystal`
+/// inside a `Compound` such as Goldyx's Crystal Joy).
+pub(crate) fn free_effect_consumes_immediate_mana(
+    state: &GameState,
+    player_idx: usize,
+    effect: &CardEffect,
+    source_hand_index: Option<usize>,
+) -> bool {
+    match effect {
+        CardEffect::ConvertManaToCrystal => super::multi_step::can_crystallize(state, player_idx),
+        CardEffect::PureMagic { .. } => super::multi_step::pure_magic_payable_colors(state, |color| {
+            crate::mana::can_pay_color_using_immediate_mana(state, player_idx, color)
+        })
+        .next()
+        .is_some(),
+        CardEffect::BloodOfAncientsBasic => {
+            super::blood_of_ancients::is_basic_resolvable(state, player_idx)
+        }
+        CardEffect::MagicTalentBasic => {
+            super::magic_talent::is_basic_resolvable(state, player_idx, source_hand_index)
+        }
+        CardEffect::Compound { effects } => effects.iter().any(|sub| {
+            free_effect_consumes_immediate_mana(state, player_idx, sub, source_hand_index)
+        }),
+        _ => false,
     }
 }
 
