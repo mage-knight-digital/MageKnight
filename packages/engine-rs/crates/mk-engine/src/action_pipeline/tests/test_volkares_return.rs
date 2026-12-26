@@ -3,7 +3,7 @@
 use super::*;
 use arrayvec::ArrayVec;
 use crate::commerce::{can_begin_interaction_at, can_use_city_commerce};
-use crate::end_turn::{count_adjacent_site_hand_bonus, end_round, finalize_volkare_loss};
+use crate::end_turn::{count_adjacent_site_hand_bonus, end_round, finalize_volkare_loss, finish_round_after_tactic_removal, process_level_ups_pub, EndTurnResult};
 use crate::scoring::calculate_final_scores;
 use crate::setup::{
     create_multiplayer_game, create_solo_game_with_scenario, place_initial_tiles,
@@ -19,9 +19,13 @@ use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::offers::COMPETITIVE_SPELL_IDS;
 use mk_data::scenarios::{
-    apply_volkare_difficulty, get_scenario, volkare_return_difficulty_params, volkares_return_1p,
-    volkares_return_4p, SCENARIO_VOLKARES_RETURN_1P, SCENARIO_VOLKARES_RETURN_2P,
-    SCENARIO_VOLKARES_RETURN_3P, SCENARIO_VOLKARES_RETURN_4P,
+    apply_volkare_difficulty, get_scenario, volkare_return_blitz_difficulty_params,
+    volkare_return_difficulty_params, volkares_return_1p, volkares_return_4p,
+    volkares_return_blitz_1p, volkares_return_blitz_2p, volkares_return_blitz_3p,
+    volkares_return_blitz_4p, SCENARIO_VOLKARES_RETURN_1P, SCENARIO_VOLKARES_RETURN_2P,
+    SCENARIO_VOLKARES_RETURN_3P, SCENARIO_VOLKARES_RETURN_4P, SCENARIO_VOLKARES_RETURN_BLITZ_1P,
+    SCENARIO_VOLKARES_RETURN_BLITZ_2P, SCENARIO_VOLKARES_RETURN_BLITZ_3P,
+    SCENARIO_VOLKARES_RETURN_BLITZ_4P,
 };
 use mk_data::skills::is_interactive_skill;
 use mk_data::tiles::create_tile_deck;
@@ -30,7 +34,7 @@ use mk_types::hex::{HexCoord, HexDirection};
 use mk_types::pending::LevelUpRewardPhase;
 use mk_types::pending::PendingLevelUpReward;
 use mk_types::rng::RngState;
-use mk_types::scoring::ScoringModuleType;
+use mk_types::scoring::{ScoringModuleConfig, ScoringModuleType};
 
 fn insert_plain_hex(state: &mut GameState, coord: HexCoord, site: Option<Site>) {
     state.map.hexes.insert(
@@ -783,4 +787,356 @@ fn volkare_adversarial_regressions_flipped_skip_loss_and_stuck_step2_withdraw() 
         Some(safe_alt),
         "Hero must still withdraw when Step 2 does not move Volkare away"
     );
+}
+
+fn setup_solo_blitz(seed: u32, difficulty: VolkareDifficultyConfig) -> GameState {
+    let mut cfg = volkares_return_blitz_1p();
+    apply_volkare_difficulty(&mut cfg, 1, difficulty);
+    let mut state =
+        create_solo_game_with_scenario(seed, Hero::Norowas, cfg, SCENARIO_VOLKARES_RETURN_BLITZ_1P);
+    place_initial_tiles(&mut state);
+    state
+}
+
+fn setup_coop_blitz(seed: u32, heroes: &[Hero], difficulty: VolkareDifficultyConfig) -> GameState {
+    let id = match heroes.len() {
+        2 => SCENARIO_VOLKARES_RETURN_BLITZ_2P,
+        3 => SCENARIO_VOLKARES_RETURN_BLITZ_3P,
+        4 => SCENARIO_VOLKARES_RETURN_BLITZ_4P,
+        n => panic!("unexpected player count {n}"),
+    };
+    let mut cfg = get_scenario(id).expect("volkare blitz scenario must exist");
+    apply_volkare_difficulty(&mut cfg, heroes.len(), difficulty);
+    let mut state = create_multiplayer_game(seed, heroes, cfg, id);
+    place_initial_tiles(&mut state);
+    state
+}
+
+#[test]
+fn volkares_return_blitz_difficulty_tables_all_cells() {
+    let expected_city = [
+        (VolkareCombatLevel::Daring, [3, 4, 5, 6]),
+        (VolkareCombatLevel::Heroic, [4, 6, 8, 10]),
+        (VolkareCombatLevel::Legendary, [5, 8, 11, 14]),
+    ];
+    let expected_volkare = [
+        (VolkareCombatLevel::Daring, [4, 8, 12, 16]),
+        (VolkareCombatLevel::Heroic, [6, 12, 18, 26]),
+        (VolkareCombatLevel::Legendary, [8, 16, 24, 32]),
+    ];
+    let expected_bonus = [
+        (VolkareCombatLevel::Daring, 30),
+        (VolkareCombatLevel::Heroic, 40),
+        (VolkareCombatLevel::Legendary, 50),
+    ];
+    let expected_race = [
+        (VolkareRaceLevel::Fair, 16, [1, 2, 3, 4], 1.0_f32),
+        (VolkareRaceLevel::Tight, 13, [2, 3, 4, 5], 1.5_f32),
+        (VolkareRaceLevel::Thrilling, 10, [3, 4, 5, 6], 2.0_f32),
+    ];
+
+    for (ci, (combat, cities)) in expected_city.into_iter().enumerate() {
+        for (race, wounds, indecisive, mult) in expected_race {
+            for p in 1..=4 {
+                let difficulty = VolkareDifficultyConfig {
+                    combat_level: combat,
+                    race_level: race,
+                };
+                let params = volkare_return_blitz_difficulty_params(p, difficulty);
+                assert_eq!(params.city_level, cities[p - 1], "city {combat:?}/{race:?}/{p}p");
+                assert_eq!(
+                    params.volkare_level, expected_volkare[ci].1[p - 1],
+                    "volkare {combat:?}/{race:?}/{p}p"
+                );
+                assert_eq!(params.volkare_deck_wounds, wounds, "wounds {race:?}");
+                assert_eq!(
+                    params.indecisive_unit_count, indecisive[p - 1],
+                    "indecisive {race:?}/{p}p"
+                );
+                assert_eq!(params.scoring.base_bonus, expected_bonus[ci].1);
+                assert_eq!(params.scoring.points_per_card, 2);
+                assert_eq!(params.scoring.race_multiplier, mult);
+            }
+        }
+    }
+
+    // Explicit non-linear Heroic 4p Volkare level and Legendary 4p City level > 11 split.
+    let heroic_4p = volkare_return_blitz_difficulty_params(
+        4,
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Heroic,
+            race_level: VolkareRaceLevel::Fair,
+        },
+    );
+    assert_eq!(heroic_4p.volkare_level, 26);
+
+    let legendary_4p = volkare_return_blitz_difficulty_params(
+        4,
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Legendary,
+            race_level: VolkareRaceLevel::Thrilling,
+        },
+    );
+    assert_eq!(legendary_4p.city_level, 14);
+    let garrison_14 = get_scaled_city_garrison(BasicManaColor::Blue, 14);
+    assert_eq!(
+        garrison_14.len(),
+        get_city_garrison(BasicManaColor::Blue, 7).len() * 2
+    );
+    assert!(garrison_14.len() <= MAX_HEX_ENEMIES);
+
+    // apply_volkare_difficulty dispatches on vr.is_blitz (Blitz, not Epic).
+    let mut blitz_cfg = volkares_return_blitz_4p();
+    assert!(blitz_cfg.volkare_return.as_ref().unwrap().is_blitz);
+    let target_diff = VolkareDifficultyConfig {
+        combat_level: VolkareCombatLevel::Legendary,
+        race_level: VolkareRaceLevel::Thrilling,
+    };
+    apply_volkare_difficulty(&mut blitz_cfg, 4, target_diff);
+    let vr = blitz_cfg.volkare_return.as_ref().unwrap();
+    assert!(vr.is_blitz);
+    assert_eq!(blitz_cfg.default_city_level, 14);
+    assert_eq!(vr.volkare_level, 32);
+    assert_eq!(vr.volkare_deck_wounds, 10);
+    assert_eq!(vr.indecisive_unit_count, 6);
+    assert_eq!(vr.directions, VOLKARE_RETURN_DIRECTIONS);
+    assert_eq!(vr.retreat_wounds_by_round, [2, 3, 4]);
+    let volkare_mod = blitz_cfg
+        .scoring_config
+        .as_ref()
+        .unwrap()
+        .modules
+        .iter()
+        .find_map(|m| match m {
+            ScoringModuleConfig::Volkare(v) => Some(*v),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(volkare_mod, legendary_4p.scoring);
+
+    // Legacy serialized JSON without `isBlitz` defaults to false (Epic).
+    let mut json = serde_json::to_value(volkares_return_1p().volkare_return.unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("isBlitz");
+    let decoded: VolkareReturnConfig = serde_json::from_value(json).unwrap();
+    assert!(!decoded.is_blitz);
+}
+
+#[test]
+fn volkares_return_blitz_setup_bonuses_and_offers() {
+    let expected_countryside = [5u32, 6, 8, 10];
+    let expected_core = [1u32, 1, 2, 3];
+    let all_heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+
+    for p in 1..=4 {
+        let cfg = match p {
+            1 => volkares_return_blitz_1p(),
+            2 => volkares_return_blitz_2p(),
+            3 => volkares_return_blitz_3p(),
+            _ => volkares_return_blitz_4p(),
+        };
+        assert_eq!(cfg.day_rounds, 2);
+        assert_eq!(cfg.night_rounds, 2);
+        assert_eq!(cfg.total_rounds, 4);
+        assert_eq!(cfg.countryside_tile_count, expected_countryside[p - 1]);
+        assert_eq!(cfg.core_tile_count, expected_core[p - 1]);
+        assert_eq!(cfg.city_tile_count, 1);
+        assert_eq!(cfg.starting_fame, 1);
+        assert_eq!(cfg.starting_reputation, 2);
+        assert_eq!(cfg.fame_per_level_crossed, 1);
+        assert_eq!(cfg.extra_source_dice, 2);
+        assert_eq!(cfg.extra_unit_offer_slots, 2);
+        assert_eq!(
+            cfg.tactic_removal_mode,
+            if p == 1 {
+                TacticRemovalMode::AllUsed
+            } else {
+                TacticRemovalMode::None
+            }
+        );
+        assert!(cfg.volkare_return.as_ref().unwrap().is_blitz);
+
+        let deck = create_tile_deck(&cfg, &mut RngState::new(10 + p as u32));
+        assert_eq!(deck.countryside.len() as u32, expected_countryside[p - 1]);
+        assert_eq!(deck.core.len() as u32, expected_core[p - 1] + 1);
+
+        let state = if p == 1 {
+            setup_solo_blitz(20 + p as u32, VolkareDifficultyConfig::default())
+        } else {
+            setup_coop_blitz(20 + p as u32, &all_heroes[..p], VolkareDifficultyConfig::default())
+        };
+        assert_eq!(state.players[0].fame, 1);
+        assert_eq!(state.players[0].level, 1);
+        assert_eq!(state.players[0].reputation, 2);
+        assert_eq!(state.source.dice.len(), p + 4);
+        assert_eq!(state.offers.units.len(), p + 4);
+        assert_eq!(
+            state.volkare.as_ref().unwrap().deed_deck.len(),
+            16 + COMPETITIVE_SPELL_IDS.len() + 16
+        );
+    }
+
+    // 4p Blitz on Thrilling: exact MAX_SOURCE_DICE (8) ceiling, 8 unit slots, 6 Indecisive marks.
+    let mut state4 = setup_coop_blitz(
+        42,
+        &all_heroes,
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Heroic,
+            race_level: VolkareRaceLevel::Thrilling,
+        },
+    );
+    assert_eq!(state4.source.dice.len(), MAX_SOURCE_DICE);
+    assert_eq!(state4.offers.units.len(), 8);
+    let marks_before = &state4.volkare.as_ref().unwrap().indecisive_unit_marks;
+    assert_eq!(marks_before.len(), 8);
+    for (i, &color) in INDECISIVE_UNIT_COLORS.iter().enumerate() {
+        assert_eq!(marks_before[i], Some(color));
+    }
+    assert_eq!(marks_before[6], None);
+    assert_eq!(marks_before[7], None);
+
+    // Round-end refreshes across Rounds 2..=4 preserve all 8 Source dice, 8 unit slots, and 6 Indecisive marks.
+    for expected_round in 2..=4 {
+        end_round(&mut state4);
+        assert_eq!(state4.round, expected_round);
+        assert_eq!(state4.source.dice.len(), MAX_SOURCE_DICE);
+        assert_eq!(state4.offers.units.len(), 8);
+        let marks_after = &state4.volkare.as_ref().unwrap().indecisive_unit_marks;
+        assert_eq!(marks_after.len(), 8);
+        for (i, &color) in INDECISIVE_UNIT_COLORS.iter().enumerate() {
+            assert_eq!(marks_after[i], Some(color));
+        }
+        assert_eq!(marks_after[6], None);
+        assert_eq!(marks_after[7], None);
+    }
+}
+
+#[test]
+fn volkares_return_blitz_level_up_fame_and_cascading() {
+    let mut state = setup_solo_blitz(31, VolkareDifficultyConfig::default());
+    // Starting Fame 1 does not trigger a false Level 1 -> 2 bonus at setup.
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.players[0].level, 1);
+
+    // Crossing Level 2 (threshold 3) grants +1 bonus Fame: 3 -> 4.
+    state.players[0].fame = 3;
+    process_level_ups_pub(&mut state, 0);
+    assert_eq!(state.players[0].level, 2);
+    assert_eq!(state.players[0].fame, 4);
+
+    // Cascading: jumping 1 -> 13 crosses Level 2 (3) and Level 3 (8) (+2 -> 15),
+    // which lands past Level 4 (14) (+1 -> 16, Level 4).
+    let mut cascade = setup_solo_blitz(32, VolkareDifficultyConfig::default());
+    cascade.players[0].fame = 13;
+    process_level_ups_pub(&mut cascade, 0);
+    assert_eq!(cascade.players[0].level, 4);
+    assert_eq!(cascade.players[0].fame, 16);
+}
+
+#[test]
+fn volkares_return_blitz_4round_completion_victory_and_timeout() {
+    // 1. Retreat wounds: 2 in Rounds 1-2, 3 in Rounds 3-4.
+    for (round, expected_wounds) in [(1u32, 2u32), (2, 2), (3, 3), (4, 3)] {
+        let mut state = setup_solo_blitz(50 + round, VolkareDifficultyConfig::default());
+        state.round = round;
+        let origin = HexCoord::new(0, 0);
+        let hero_hex = origin.neighbor(VOLKARE_RETURN_DIRECTIONS.blue);
+        state.map.hexes.clear();
+        insert_plain_hex(&mut state, origin, None);
+        insert_plain_hex(&mut state, hero_hex, None);
+        state.players[0].position = Some(hero_hex);
+        state.volkare.as_mut().unwrap().position = Some(origin);
+        state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+        assert_eq!(
+            execute_volkare_turn(&mut state),
+            VolkareTurnOutcome::PausedForInteraction
+        );
+        let attack = state
+            .pending_volkare_attack
+            .as_ref()
+            .expect("expected pending_volkare_attack");
+        assert_eq!(
+            attack.flee_consequence,
+            VolkareFleeConsequence::Penalty {
+                wounds_to_hand: expected_wounds,
+                reputation_delta: 0,
+                fame_delta: 0,
+            },
+            "wrong retreat wounds in round {round}"
+        );
+    }
+
+    // 2. Victory scoring in Blitz (Daring/Tight = (30 + 2 * 4) * 1.5 = 57 + 20 city + LowestFame).
+    let mut win_state = setup_coop_blitz(
+        77,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Daring,
+            race_level: VolkareRaceLevel::Tight,
+        },
+    );
+    win_state.players[0].fame = 10;
+    win_state.players[1].fame = 18;
+    let city = HexCoord::new(9, 9);
+    insert_plain_hex(
+        &mut win_state,
+        city,
+        Some(city_site(BasicManaColor::Red, true, false)),
+    );
+    win_state.volkare.as_mut().unwrap().deed_deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_FIREBALL),
+    ];
+    remove_volkare_from_map(&mut win_state);
+    check_volkare_defeated_scenario_end(&mut win_state, false);
+    assert_eq!(win_state.final_turns_remaining, Some(3));
+    let result = calculate_final_scores(&win_state);
+    assert_eq!(result.objective_completed, Some(true));
+    let p0_id = win_state.players[0].id.clone();
+    let p0 = result
+        .player_results
+        .iter()
+        .find(|s| s.player_id == p0_id.as_str())
+        .unwrap();
+    assert_eq!(p0.base_score, 10);
+    let volkare_mod = p0
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::Volkare)
+        .unwrap();
+    assert_eq!(volkare_mod.points, 57);
+    assert!(p0
+        .module_results
+        .iter()
+        .any(|m| m.module_type == ScoringModuleType::ObjectiveCompletion && m.points == 20));
+    assert!(p0
+        .achievements
+        .as_ref()
+        .unwrap()
+        .category_scores
+        .iter()
+        .all(|c| !c.has_title && c.title_bonus == 0));
+
+    // 3. Round 4 timeout without defeating Volkare ends the game in defeat.
+    let mut timeout_state = setup_coop_blitz(
+        88,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    assert_eq!(timeout_state.round, 1);
+    end_round(&mut timeout_state);
+    assert_eq!(timeout_state.round, 2);
+    end_round(&mut timeout_state);
+    assert_eq!(timeout_state.round, 3);
+    end_round(&mut timeout_state);
+    assert_eq!(timeout_state.round, 4);
+    assert!(!timeout_state.game_ended);
+    let end_res = finish_round_after_tactic_removal(&mut timeout_state);
+    assert!(matches!(end_res, EndTurnResult::GameEnded));
+    assert!(timeout_state.game_ended);
+    assert_eq!(timeout_state.winning_player_id, None);
+    let score = timeout_state.final_score_result.as_ref().unwrap();
+    assert_eq!(score.objective_completed, Some(false));
+    assert!(!score.is_tied);
 }

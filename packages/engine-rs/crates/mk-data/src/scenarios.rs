@@ -84,6 +84,10 @@ define_scenarios!(
     SCENARIO_VOLKARES_RETURN_2P => ("volkares_return_2p", volkares_return_2p),
     SCENARIO_VOLKARES_RETURN_3P => ("volkares_return_3p", volkares_return_3p),
     SCENARIO_VOLKARES_RETURN_4P => ("volkares_return_4p", volkares_return_4p),
+    SCENARIO_VOLKARES_RETURN_BLITZ_1P => ("volkares_return_blitz_1p", volkares_return_blitz_1p),
+    SCENARIO_VOLKARES_RETURN_BLITZ_2P => ("volkares_return_blitz_2p", volkares_return_blitz_2p),
+    SCENARIO_VOLKARES_RETURN_BLITZ_3P => ("volkares_return_blitz_3p", volkares_return_blitz_3p),
+    SCENARIO_VOLKARES_RETURN_BLITZ_4P => ("volkares_return_blitz_4p", volkares_return_blitz_4p),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -2281,23 +2285,32 @@ pub struct VolkareReturnDifficultyParams {
     pub scoring: VolkareModuleConfig,
 }
 
-/// Canonical 3×3 × 1p..4p difficulty table for Volkare's Return (#506).
+/// Canonical 3×3 × 1p..4p difficulty table for Volkare's Return (#506 Epic and #507 Blitz).
 ///
 /// Clamps `player_count` to `1..=4` so lookup indices stay in bounds.
-pub fn volkare_return_difficulty_params(
+pub fn volkare_return_difficulty_params_for_variant(
     player_count: usize,
     difficulty: VolkareDifficultyConfig,
+    is_blitz: bool,
 ) -> VolkareReturnDifficultyParams {
     let idx = player_count.clamp(1, 4) - 1;
-    let (city_level, volkare_level, base_bonus) = match difficulty.combat_level {
-        VolkareCombatLevel::Daring => ([4, 6, 8, 10][idx], [5, 10, 15, 20][idx], 30),
-        VolkareCombatLevel::Heroic => ([6, 9, 12, 16][idx], [8, 16, 24, 32][idx], 40),
-        VolkareCombatLevel::Legendary => ([10, 14, 18, 22][idx], [12, 24, 36, 48][idx], 50),
+    let (city_level, volkare_level, base_bonus) = if is_blitz {
+        match difficulty.combat_level {
+            VolkareCombatLevel::Daring => ([3, 4, 5, 6][idx], [4, 8, 12, 16][idx], 30),
+            VolkareCombatLevel::Heroic => ([4, 6, 8, 10][idx], [6, 12, 18, 26][idx], 40),
+            VolkareCombatLevel::Legendary => ([5, 8, 11, 14][idx], [8, 16, 24, 32][idx], 50),
+        }
+    } else {
+        match difficulty.combat_level {
+            VolkareCombatLevel::Daring => ([4, 6, 8, 10][idx], [5, 10, 15, 20][idx], 30),
+            VolkareCombatLevel::Heroic => ([6, 9, 12, 16][idx], [8, 16, 24, 32][idx], 40),
+            VolkareCombatLevel::Legendary => ([10, 14, 18, 22][idx], [12, 24, 36, 48][idx], 50),
+        }
     };
     let (volkare_deck_wounds, indecisive_unit_count, race_multiplier) = match difficulty.race_level {
-        VolkareRaceLevel::Fair => (18, [1, 2, 3, 4][idx], 1.0),
-        VolkareRaceLevel::Tight => (15, [2, 3, 4, 5][idx], 1.5),
-        VolkareRaceLevel::Thrilling => (12, [3, 4, 5, 6][idx], 2.0),
+        VolkareRaceLevel::Fair => (if is_blitz { 16 } else { 18 }, [1, 2, 3, 4][idx], 1.0),
+        VolkareRaceLevel::Tight => (if is_blitz { 13 } else { 15 }, [2, 3, 4, 5][idx], 1.5),
+        VolkareRaceLevel::Thrilling => (if is_blitz { 10 } else { 12 }, [3, 4, 5, 6][idx], 2.0),
     };
     VolkareReturnDifficultyParams {
         city_level,
@@ -2312,19 +2325,33 @@ pub fn volkare_return_difficulty_params(
     }
 }
 
-/// Apply a `VolkareDifficultyConfig` to a Volkare's Return (or Blitz) `ScenarioConfig`,
+/// Canonical 3×3 × 1p..4p difficulty table for Volkare's Return Epic (#506).
+pub fn volkare_return_difficulty_params(
+    player_count: usize,
+    difficulty: VolkareDifficultyConfig,
+) -> VolkareReturnDifficultyParams {
+    volkare_return_difficulty_params_for_variant(player_count, difficulty, false)
+}
+
+/// Canonical 3×3 × 1p..4p difficulty table for Volkare's Return Blitz (#507).
+pub fn volkare_return_blitz_difficulty_params(
+    player_count: usize,
+    difficulty: VolkareDifficultyConfig,
+) -> VolkareReturnDifficultyParams {
+    volkare_return_difficulty_params_for_variant(player_count, difficulty, true)
+}
+
+/// Apply a `VolkareDifficultyConfig` to a Volkare's Return (Epic or Blitz) `ScenarioConfig`,
 /// updating `default_city_level`, `volkare_return`, and the `ScoringModuleConfig::Volkare` module.
 ///
-/// Preserves existing `directions`, `retreat_wounds_by_round`, and `allow_city_plunder_and_fend_off`
-/// when `config.volkare_return` is already populated (reused by #507 Blitz).
+/// Dispatches Epic vs. Blitz tables using `existing.is_blitz` and preserves existing
+/// `directions`, `retreat_wounds_by_round`, and `allow_city_plunder_and_fend_off`.
 pub fn apply_volkare_difficulty(
     config: &mut ScenarioConfig,
     player_count: usize,
     difficulty: VolkareDifficultyConfig,
 ) {
-    let params = volkare_return_difficulty_params(player_count, difficulty);
-    config.default_city_level = params.city_level;
-    let (directions, retreat_wounds_by_round, allow_city_plunder_and_fend_off) = config
+    let (directions, retreat_wounds_by_round, allow_city_plunder_and_fend_off, is_blitz) = config
         .volkare_return
         .as_ref()
         .map(|existing| {
@@ -2332,9 +2359,12 @@ pub fn apply_volkare_difficulty(
                 existing.directions,
                 existing.retreat_wounds_by_round,
                 existing.allow_city_plunder_and_fend_off,
+                existing.is_blitz,
             )
         })
-        .unwrap_or((VOLKARE_RETURN_DIRECTIONS, [2, 3, 4], true));
+        .unwrap_or((VOLKARE_RETURN_DIRECTIONS, [2, 3, 4], true, false));
+    let params = volkare_return_difficulty_params_for_variant(player_count, difficulty, is_blitz);
+    config.default_city_level = params.city_level;
     config.volkare_return = Some(VolkareReturnConfig {
         difficulty,
         volkare_level: params.volkare_level,
@@ -2343,6 +2373,7 @@ pub fn apply_volkare_difficulty(
         directions,
         retreat_wounds_by_round,
         allow_city_plunder_and_fend_off,
+        is_blitz,
     });
     if let Some(ref mut scoring) = config.scoring_config {
         if let Some(module) = scoring
@@ -2360,34 +2391,38 @@ pub fn apply_volkare_difficulty(
     }
 }
 
-fn volkares_return_base(player_count: usize) -> ScenarioConfig {
+fn volkares_return_base(player_count: usize, is_blitz: bool) -> ScenarioConfig {
     let idx = player_count - 1;
-    let countryside_tile_count = [7, 8, 10, 12][idx];
-    let core_tile_count = [1, 2, 3, 4][idx];
+    let (countryside_tile_count, core_tile_count, half_rounds, starting_fame, starting_reputation, fame_per_level_crossed, extra_slots) =
+        if is_blitz {
+            ([5, 6, 8, 10][idx], [1, 1, 2, 3][idx], 2, 1, 2, 1, 2)
+        } else {
+            ([7, 8, 10, 12][idx], [1, 2, 3, 4][idx], 3, 0, 0, 0, 1)
+        };
     let tactic_removal_mode = if player_count == 1 {
         TacticRemovalMode::AllUsed
     } else {
         TacticRemovalMode::None
     };
     let difficulty = VolkareDifficultyConfig::default();
-    let params = volkare_return_difficulty_params(player_count, difficulty);
+    let params = volkare_return_difficulty_params_for_variant(player_count, difficulty, is_blitz);
 
-    let mut config = ScenarioConfig {
+    ScenarioConfig {
         countryside_tile_count,
         core_tile_count,
         city_tile_count: 1,
         map_shape: MapShape::Open4,
-        day_rounds: 3,
-        night_rounds: 3,
-        total_rounds: 6,
+        day_rounds: half_rounds,
+        night_rounds: half_rounds,
+        total_rounds: half_rounds * 2,
         day_night_sequence: DayNightSequence::Standard,
         min_players: player_count as u32,
         max_players: player_count as u32,
         starting_level: 1,
         higher_level_draft: false,
         higher_level_influence_per_level: DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
-        starting_fame: 0,
-        starting_reputation: 0,
+        starting_fame,
+        starting_reputation,
         skills_enabled: true,
         elite_units_enabled: true,
         guarantee_village_unit_in_offer: false,
@@ -2400,9 +2435,9 @@ fn volkares_return_base(player_count: usize) -> ScenarioConfig {
         fame_per_tile_explored: 0,
         cities_can_be_entered: true,
         default_city_level: params.city_level,
-        fame_per_level_crossed: 0,
-        extra_source_dice: 1,
-        extra_unit_offer_slots: 1,
+        fame_per_level_crossed,
+        extra_source_dice: extra_slots,
+        extra_unit_offer_slots: extra_slots,
         city_levels: vec![],
         remove_competitive_spells: true,
         remove_interactive_skills: false,
@@ -2445,7 +2480,16 @@ fn volkares_return_base(player_count: usize) -> ScenarioConfig {
         mage_tower_turn_start_mana: false,
         cross_recruit_keep_village_and_tower_monastery: false,
         scale_owned_site_garrison_by_round: false,
-        volkare_return: None,
+        volkare_return: Some(VolkareReturnConfig {
+            difficulty,
+            volkare_level: params.volkare_level,
+            volkare_deck_wounds: params.volkare_deck_wounds,
+            indecisive_unit_count: params.indecisive_unit_count,
+            directions: VOLKARE_RETURN_DIRECTIONS,
+            retreat_wounds_by_round: [2, 3, 4],
+            allow_city_plunder_and_fend_off: true,
+            is_blitz,
+        }),
         tactic_removal_mode,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::VolkareDefeated,
@@ -2469,29 +2513,47 @@ fn volkares_return_base(player_count: usize) -> ScenarioConfig {
                 ScoringModuleConfig::Volkare(params.scoring),
             ],
         }),
-    };
-    apply_volkare_difficulty(&mut config, player_count, difficulty);
-    config
+    }
 }
 
 /// Volkare's Return — 1-player solo scenario (Lost Legion).
 pub fn volkares_return_1p() -> ScenarioConfig {
-    volkares_return_base(1)
+    volkares_return_base(1, false)
 }
 
 /// Volkare's Return — 2-player cooperative scenario (Lost Legion).
 pub fn volkares_return_2p() -> ScenarioConfig {
-    volkares_return_base(2)
+    volkares_return_base(2, false)
 }
 
 /// Volkare's Return — 3-player cooperative scenario (Lost Legion).
 pub fn volkares_return_3p() -> ScenarioConfig {
-    volkares_return_base(3)
+    volkares_return_base(3, false)
 }
 
 /// Volkare's Return — 4-player cooperative scenario (Lost Legion).
 pub fn volkares_return_4p() -> ScenarioConfig {
-    volkares_return_base(4)
+    volkares_return_base(4, false)
+}
+
+/// Volkare's Return (Blitz) — 1-player solo scenario (Lost Legion).
+pub fn volkares_return_blitz_1p() -> ScenarioConfig {
+    volkares_return_base(1, true)
+}
+
+/// Volkare's Return (Blitz) — 2-player cooperative scenario (Lost Legion).
+pub fn volkares_return_blitz_2p() -> ScenarioConfig {
+    volkares_return_base(2, true)
+}
+
+/// Volkare's Return (Blitz) — 3-player cooperative scenario (Lost Legion).
+pub fn volkares_return_blitz_3p() -> ScenarioConfig {
+    volkares_return_base(3, true)
+}
+
+/// Volkare's Return (Blitz) — 4-player cooperative scenario (Lost Legion).
+pub fn volkares_return_blitz_4p() -> ScenarioConfig {
+    volkares_return_base(4, true)
 }
 
 #[cfg(test)]
@@ -2747,6 +2809,10 @@ mod tests {
             (SCENARIO_VOLKARES_RETURN_2P, "volkares_return_2p", volkares_return_2p),
             (SCENARIO_VOLKARES_RETURN_3P, "volkares_return_3p", volkares_return_3p),
             (SCENARIO_VOLKARES_RETURN_4P, "volkares_return_4p", volkares_return_4p),
+            (SCENARIO_VOLKARES_RETURN_BLITZ_1P, "volkares_return_blitz_1p", volkares_return_blitz_1p),
+            (SCENARIO_VOLKARES_RETURN_BLITZ_2P, "volkares_return_blitz_2p", volkares_return_blitz_2p),
+            (SCENARIO_VOLKARES_RETURN_BLITZ_3P, "volkares_return_blitz_3p", volkares_return_blitz_3p),
+            (SCENARIO_VOLKARES_RETURN_BLITZ_4P, "volkares_return_blitz_4p", volkares_return_blitz_4p),
         ];
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
@@ -2963,6 +3029,10 @@ mod tests {
                     | SCENARIO_VOLKARES_RETURN_2P
                     | SCENARIO_VOLKARES_RETURN_3P
                     | SCENARIO_VOLKARES_RETURN_4P
+                    | SCENARIO_VOLKARES_RETURN_BLITZ_1P
+                    | SCENARIO_VOLKARES_RETURN_BLITZ_2P
+                    | SCENARIO_VOLKARES_RETURN_BLITZ_3P
+                    | SCENARIO_VOLKARES_RETURN_BLITZ_4P
             );
             assert_eq!(
                 is_cooperative_scenario(&cfg),

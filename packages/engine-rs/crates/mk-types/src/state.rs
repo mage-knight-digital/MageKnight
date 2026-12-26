@@ -1595,8 +1595,11 @@ pub struct VolkareReturnConfig {
     pub directions: VolkareDirectionTable,
     /// Retreat wounds for Rounds `[1-2, 3-4, 5-6]`.
     pub retreat_wounds_by_round: [u32; 3],
-    /// True in #506 (Phase 3 fend-off/plunder); configured by #507.
+    /// True in #506/#507 (Phase 3 fend-off/plunder).
     pub allow_city_plunder_and_fend_off: bool,
+    /// True for Blitz Variant (#507); false for Epic (#506).
+    #[serde(default)]
+    pub is_blitz: bool,
 }
 
 /// Action kind driving a multi-step Volkare turn across combat pauses.
