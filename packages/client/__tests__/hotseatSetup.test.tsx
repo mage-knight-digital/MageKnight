@@ -1753,6 +1753,7 @@ describe("day / night sequence setup", () => {
         undefined,
         undefined,
         undefined,
+        undefined,
         false,
         undefined,
         { mapShape: MAP_SHAPE_OPEN3 }

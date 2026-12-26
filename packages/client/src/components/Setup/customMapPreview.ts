@@ -140,7 +140,7 @@ export function validateCustomMapConfig(
   defaults: ScenarioMapDefaults
 ): string | null {
   if (!defaults.allowsCustomMap) {
-    return "Custom map overrides are not supported for predefined map layouts.";
+    return "Custom map overrides are not supported for predefined or Volkare scenarios.";
   }
   const { mapShape, countrysideTileCount, coreTileCount, cityTileCount } = settings;
   if (

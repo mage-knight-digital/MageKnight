@@ -1487,6 +1487,7 @@ fn initial_tile_directions(shape: MapShape) -> &'static [HexDirection] {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CustomMapConfigError {
     PredefinedMap,
+    VolkareScenario,
     FixedTilePool,
     CountrysideOutOfRange { got: u32, min: u32, max: u32 },
     CoreOutOfRange { got: u32, min: u32, max: u32 },
@@ -1504,6 +1505,9 @@ impl std::fmt::Display for CustomMapConfigError {
         match self {
             Self::PredefinedMap => {
                 write!(f, "Custom map overrides are not supported for predefined map layouts.")
+            }
+            Self::VolkareScenario => {
+                write!(f, "Custom map overrides are not supported for Volkare scenarios.")
             }
             Self::FixedTilePool => {
                 write!(f, "This scenario uses all available tiles; tile counts cannot be changed.")
@@ -1607,6 +1611,9 @@ pub fn validate_and_apply_custom_map(
         || !config.predefined_core_tiles.is_empty()
     {
         return Err(CustomMapConfigError::PredefinedMap);
+    }
+    if config.volkare_return.is_some() || config.volkare_quest.is_some() {
+        return Err(CustomMapConfigError::VolkareScenario);
     }
 
     let shape = normalize_map_shape(raw_shape);
@@ -3748,5 +3755,69 @@ mod tests {
         )
         .unwrap();
         assert_eq!((lr4.map_shape, lr4.city_tile_count), (MapShape::Wedge, 5));
+
+        // Volkare's Return / Blitz reject custom map overrides; Quest is Predefined.
+        use mk_data::scenarios::{
+            blitz_conquest_5p, first_reconnaissance_5p, full_conquest_5p, full_cooperation_4p,
+            volkares_quest_1p, volkares_return_1p, volkares_return_blitz_2p,
+        };
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut volkares_return_1p(),
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Wedge),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::VolkareScenario)
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut volkares_return_blitz_2p(),
+                &CustomMapConfig {
+                    countryside_tile_count: Some(5),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::VolkareScenario)
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut volkares_quest_1p(),
+                &CustomMapConfig {
+                    countryside_tile_count: Some(5),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::PredefinedMap)
+        );
+
+        // Lost Legion 5p competitive & 4p coop scenarios allow custom map overrides within expanded bounds.
+        let fr5_bounds = mk_data::tiles::tile_count_bounds_for_config(&first_reconnaissance_5p());
+        assert_eq!((fr5_bounds.max_countryside, fr5_bounds.max_core, fr5_bounds.max_city), (14, 6, 4));
+        for cfg_fn in [full_conquest_5p, blitz_conquest_5p, full_cooperation_4p] {
+            let mut cfg = cfg_fn();
+            let bounds = mk_data::tiles::tile_count_bounds_for_config(&cfg);
+            assert_eq!((bounds.max_countryside, bounds.max_core, bounds.max_city), (14, 6, 5));
+            validate_and_apply_custom_map(
+                &mut cfg,
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Open5),
+                    countryside_tile_count: Some(14),
+                    core_tile_count: Some(6),
+                    city_tile_count: Some(5),
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                (
+                    cfg.map_shape,
+                    cfg.countryside_tile_count,
+                    cfg.core_tile_count,
+                    cfg.city_tile_count
+                ),
+                (MapShape::Open5, 14, 6, 5)
+            );
+        }
     }
 }

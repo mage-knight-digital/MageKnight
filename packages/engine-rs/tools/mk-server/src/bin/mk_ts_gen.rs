@@ -239,7 +239,9 @@ fn scenario_maps_file() -> Result<String, String> {
         let requires_city = config.end_trigger != ScenarioEndTrigger::RoundLimit;
         let allows_custom_map = config.map_shape != MapShape::Predefined
             && config.predefined_countryside_tiles.is_empty()
-            && config.predefined_core_tiles.is_empty();
+            && config.predefined_core_tiles.is_empty()
+            && config.volkare_return.is_none()
+            && config.volkare_quest.is_none();
         let allows_tile_counts = !config.use_all_available_tiles;
         body.push_str(&format!(
             "  {id}: {{ mapShape: {shape}, countrysideTileCount: {}, coreTileCount: {}, cityTileCount: {}, requiresCity: {requires_city}, allowsCustomMap: {allows_custom_map}, allowsTileCounts: {allows_tile_counts}, minCoreTileCount: {}, maxCountrysideTileCount: {}, maxCoreTileCount: {}, maxCityTileCount: {} }},\n",
