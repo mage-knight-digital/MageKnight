@@ -2315,12 +2315,18 @@ pub(crate) fn end_round_with_offer_choices(
                 .collect();
             if leaders.len() == 1 {
                 let leader_idx = leaders[0];
+                let leader_id = state.players[leader_idx].id.clone();
                 state.players[leader_idx]
                     .discard
                     .push(CardId::from(CARD_WOUND));
                 if let Some(ref mut count) = state.wound_pile_count {
                     *count = count.saturating_sub(1);
                 }
+                // WHY: Record Envy wound explicitly so EndTurn + Magical Glade auto-heal
+                // (net wound change == 0) still emits WoundTaken.
+                state.event_buffer.push(GameEvent::WoundTaken {
+                    player_id: leader_id,
+                });
             }
         }
     }

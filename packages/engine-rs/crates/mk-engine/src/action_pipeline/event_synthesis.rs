@@ -272,11 +272,23 @@ impl EventContext {
             });
         }
 
-        // Detect wound gain across all players (e.g., Envy adding a Wound to a non-ending
-        // leader at round end; count across all zones so drawing a wound doesn't trigger).
+        // Detect wound gain across all players (count across all zones so drawing a wound
+        // doesn't trigger). Subtract any WoundTaken already recorded (e.g. Envy wound buffered
+        // in end_round so net-zero Glade heal + Envy still emits exactly once).
         for (player, &pre_wounds) in state.players.iter().zip(self.pre_wound_counts.iter()) {
             let post_wound_count = count_player_wounds(player);
-            for _ in pre_wounds..post_wound_count {
+            let already_emitted = state
+                .event_buffer
+                .iter()
+                .chain(result.events.iter())
+                .filter(|e| {
+                    matches!(e, GameEvent::WoundTaken { player_id } if *player_id == player.id)
+                })
+                .count();
+            let delta_count = post_wound_count
+                .saturating_sub(pre_wounds)
+                .saturating_sub(already_emitted);
+            for _ in 0..delta_count {
                 delta_events.push(GameEvent::WoundTaken {
                     player_id: player.id.clone(),
                 });

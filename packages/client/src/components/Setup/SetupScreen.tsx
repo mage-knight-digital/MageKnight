@@ -760,6 +760,14 @@ function supportsMagicalSealsForScenario(scenarioId: ScenarioId | undefined): bo
   );
 }
 
+function supportsEnvyAndPityForScenario(scenarioId: ScenarioId | undefined): boolean {
+  return Boolean(
+    scenarioId &&
+      !supportsBalancedDevelopment(scenarioId) &&
+      !isVolkareScenario(scenarioId)
+  );
+}
+
 export function createGameConfigForSetup(
   playerCount: number,
   selectedHeroes: readonly (HeroId | null)[],
@@ -844,7 +852,7 @@ export function createGameConfigForSetup(
     ghostlyAttacks;
   const effectiveEnvyAndPity =
     playerCount >= 2 &&
-    supportsMagicalSealsForScenario(launchConfig.scenarioId) &&
+    supportsEnvyAndPityForScenario(launchConfig.scenarioId) &&
     !effectiveMagicalSeals &&
     !effectiveGhostlyAttacks
       ? envyAndPity
@@ -1035,12 +1043,14 @@ export function SetupScreen({
     : VOLKARE_CAMP_TILE_EXCLUDED;
   const supportsMagicalSeals =
     playerCount >= 2 && supportsMagicalSealsForScenario(launchConfig?.scenarioId);
+  const supportsEnvyAndPity =
+    playerCount >= 2 && supportsEnvyAndPityForScenario(launchConfig?.scenarioId);
   const supportsHigherLevelStart = Boolean(launchConfig && !launchConfig.serverScenario);
   const effectiveMagicalSeals = supportsMagicalSeals ? magicalSeals : undefined;
   const effectiveGhostlyAttacks =
     supportsMagicalSeals && !effectiveMagicalSeals && ghostlyAttacks;
   const effectiveEnvyAndPity =
-    supportsMagicalSeals && !effectiveMagicalSeals && !effectiveGhostlyAttacks
+    supportsEnvyAndPity && !effectiveMagicalSeals && !effectiveGhostlyAttacks
       ? envyAndPity
       : undefined;
   const effectiveHigherLevelStart = useMemo(
@@ -1150,6 +1160,8 @@ export function SetupScreen({
       if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
         setGhostlyAttacks(false);
+      }
+      if (nextCount < 2 || !supportsEnvyAndPityForScenario(nextLaunch?.scenarioId)) {
         setEnvyAndPity(undefined);
       }
       setCityLevelOverride(undefined);
@@ -1248,6 +1260,8 @@ export function SetupScreen({
       if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
         setGhostlyAttacks(false);
+      }
+      if (nextCount < 2 || !supportsEnvyAndPityForScenario(nextLaunch?.scenarioId)) {
         setEnvyAndPity(undefined);
       }
       resizeSeats(nextCount, nextExpansions);
@@ -1567,7 +1581,7 @@ export function SetupScreen({
           ghostlyAttacks={effectiveGhostlyAttacks}
           onGhostlyAttacksChange={supportsMagicalSeals ? handleGhostlyAttacksChange : undefined}
           envyAndPity={effectiveEnvyAndPity}
-          onEnvyAndPityChange={supportsMagicalSeals ? handleEnvyAndPityChange : undefined}
+          onEnvyAndPityChange={supportsEnvyAndPity ? handleEnvyAndPityChange : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}

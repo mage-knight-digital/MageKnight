@@ -7,6 +7,7 @@ import {
   HERO_TOVAK,
   MAGICAL_SEALS_MILD,
   SCENARIO_FULL_CONQUEST_2P,
+  SCENARIO_LOST_RELIC_COMPETITIVE,
   formatEnvyAndPityLabel,
 } from "@mage-knight/shared";
 import { AdventureStep } from "../AdventureStep";
@@ -100,6 +101,7 @@ describe("Envy & Pity setup UI", () => {
       false,
       ENVY_AND_PITY_INTENSE
     );
+    expect(soloConfig).not.toBeNull();
     expect(soloConfig?.variants).toBeUndefined();
 
     // Cooperative drops envyAndPity.
@@ -127,6 +129,7 @@ describe("Envy & Pity setup UI", () => {
       false,
       ENVY_AND_PITY_NORMAL
     );
+    expect(coopConfig).not.toBeNull();
     expect(coopConfig?.variants).toBeUndefined();
 
     // Cooperative Volkare's Return drops envyAndPity (rejected by mk-server).
@@ -154,7 +157,36 @@ describe("Envy & Pity setup UI", () => {
       false,
       ENVY_AND_PITY_NORMAL
     );
+    expect(volkareConfig).not.toBeNull();
     expect(volkareConfig?.variants).toBeUndefined();
+
+    // Competitive Lost Relic allows Envy & Pity even though Magical Seals excludes it.
+    const launchLostRelic = getSetupScenarioLaunchConfig(SCENARIO_LOST_RELIC_COMPETITIVE, 2)!;
+    const lostRelicConfig = createGameConfigForSetup(
+      2,
+      [HERO_ARYTHEA, HERO_TOVAK],
+      launchLostRelic,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      ENVY_AND_PITY_INTENSE
+    );
+    expect(lostRelicConfig).not.toBeNull();
+    expect(lostRelicConfig?.variants).toEqual({ envyAndPity: ENVY_AND_PITY_INTENSE });
   });
 
   it("renders Envy & Pity controls in AdventureStep, MarchReview, and LobbyScreen", () => {

@@ -14,14 +14,16 @@ use mk_engine::setup::{
 };
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{
-    BasicManaColor, EnvyAndPityVariant, Hero, RoundPhase, TimeOfDay, UnitState,
+    BasicManaColor, EnvyAndPityVariant, Hero, RoundPhase, SiteType, TimeOfDay, UnitState,
 };
 use mk_types::events::GameEvent;
+use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::ActivePending;
 use mk_types::state::{
     CompetitiveVariantsConfig, GameState, ManaToken, ManaTokenSource, PlayerFlags, PlayerUnit,
+    Site,
 };
 
 fn setup_mp_envy_pity(seed: u32, variant: EnvyAndPityVariant, player_count: usize) -> GameState {
@@ -422,4 +424,95 @@ fn eliminated_players_are_excluded_from_envy_and_pity() {
         state.players[2].pending.active,
         Some(ActivePending::PityWoundChoice)
     ));
+}
+
+#[test]
+fn normal_day_envy_emits_wound_taken_when_magical_glade_heals_same_turn() {
+    let mut state = setup_mp_envy_pity(47, EnvyAndPityVariant::Normal, 2);
+    state.players[0].fame = 2; // sole leader (below level-up threshold)
+    state.players[1].fame = 0;
+    // Place leader on an unburned Magical Glade with 1 Wound in hand and a played card.
+    let glade_coord = HexCoord::new(0, 0);
+    state.players[0].position = Some(glade_coord);
+    state
+        .map
+        .hexes
+        .get_mut(&glade_coord.key())
+        .expect("origin hex exists")
+        .site = Some(Site {
+        site_type: SiteType::MagicalGlade,
+        owner: None,
+        is_conquered: false,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+        is_secret: false,
+    });
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    state.players[1].discard = vec![CardId::from(CARD_MARCH)];
+    state.current_player_index = 0;
+    state.players_with_final_turn = vec![state.players[0].id.clone()];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::EndTurn,
+        epoch,
+    )
+    .expect("EndTurn on Magical Glade should end round");
+
+    assert_eq!(
+        state.round, 2,
+        "round did not advance; pending={:?}, stage={:?}, wounds={}, events={:?}",
+        state.players[0].pending.active,
+        state.players[0].end_turn_step,
+        count_all_wounds(&state, 0),
+        res.events
+    );
+    // Net wound count is unchanged (1 healed by Glade, 1 added by Envy).
+    assert_eq!(count_all_wounds(&state, 0), 1);
+    let leader_wound_events = res
+        .events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::WoundTaken { player_id } if *player_id == state.players[0].id))
+        .count();
+    assert_eq!(
+        leader_wound_events, 1,
+        "Envy WoundTaken must emit exactly once even when Glade auto-heals 1 wound on the same EndTurn"
+    );
+}
+
+#[test]
+fn pity_without_wound_in_deck_only_enumerates_keep_and_rejects_remove() {
+    let mut state = setup_mp_envy_pity(53, EnvyAndPityVariant::Normal, 2);
+    state.round_phase = RoundPhase::TacticsSelection;
+    state.players[1].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[1].pending.active = Some(ActivePending::PityWoundChoice);
+
+    let actions = enumerate_legal_actions(&state, 1).actions;
+    assert_eq!(
+        actions,
+        vec![LegalAction::ResolvePityWound { remove_wound: false }]
+    );
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolvePityWound { remove_wound: true },
+            epoch,
+        )
+        .is_err(),
+        "remove_wound: true must fail when deck has no Wound"
+    );
 }

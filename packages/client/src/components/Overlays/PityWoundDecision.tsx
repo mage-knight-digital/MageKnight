@@ -4,6 +4,7 @@
 
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import type { LegalAction } from "../../rust/generated";
 import {
   ACTION_RESOLVE_PITY_WOUND,
   PENDING_KIND_PITY_WOUND,
@@ -18,29 +19,35 @@ const ANSWERS = [
   { id: "keep", removeWound: false, text: "Keep Wounds" },
 ] as const;
 
+function findPityAction(legalActions: readonly LegalAction[], removeWound: boolean) {
+  return legalActions.find(
+    (action) =>
+      isAction(action, ACTION_RESOLVE_PITY_WOUND) &&
+      actionData(action)?.["remove_wound"] === removeWound
+  );
+}
+
 export function PityWoundDecision() {
   const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
 
   if (player?.pending?.kind !== PENDING_KIND_PITY_WOUND) return null;
 
-  const findChoice = (removeWound: boolean) =>
-    legalActions.find(
-      (action) =>
-        isAction(action, ACTION_RESOLVE_PITY_WOUND) &&
-        actionData(action)?.["remove_wound"] === removeWound
-    );
+  // WHY: When multiple players tie for least Fame, all receive PityWoundChoice pending state,
+  // but only the first receives legal actions. Mounting TableQuestion without plates would trap focus.
+  const plates = ANSWERS.filter(({ removeWound }) => findPityAction(legalActions, removeWound) !== undefined);
+  if (plates.length === 0) return null;
 
   return (
     <TableQuestion>
       <ChoicePlates
         question="Pity: remove a Wound?"
         note="You have the least Fame. You may remove 1 Wound from your deck before drawing your hand."
-        plates={ANSWERS.filter(({ removeWound }) => findChoice(removeWound) !== undefined)}
+        plates={plates}
         onSelect={(id) => {
           const entry = ANSWERS.find((answer) => answer.id === id);
           if (!entry) return;
-          const action = findChoice(entry.removeWound);
+          const action = findPityAction(legalActions, entry.removeWound);
           if (action) sendAction(action);
         }}
       />

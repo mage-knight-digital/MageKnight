@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   ACHIEVEMENT_GREATEST_KNOWLEDGE,
@@ -7,22 +7,25 @@ import {
   TEAM_A,
   TEAM_B,
 } from "@mage-knight/shared";
+import { GameContext } from "../../../contexts/GameContext";
+import { OverlayProvider } from "../../../contexts/OverlayContext";
+import { createMockGameContext } from "../../../../__tests__/helpers/clientStateFixtures";
 import type { ClientGameState, FinalScoreResult } from "../../../rust";
 import { GameOverOverlay } from "../GameOverOverlay";
 
 let mockState: ClientGameState | null = null;
 const mockMyPlayerId = "player_0";
 
-mock.module("../../../hooks/useGame", () => ({
-  useGame: () => ({
-    state: mockState,
-    myPlayerId: mockMyPlayerId,
-  }),
-}));
-
-mock.module("../../../contexts/OverlayContext", () => ({
-  useRegisterOverlay: () => {},
-}));
+function renderGameOver(): string {
+  const ctx = createMockGameContext(mockState!, [], () => {}, { myPlayerId: mockMyPlayerId });
+  return renderToStaticMarkup(
+    <GameContext.Provider value={ctx}>
+      <OverlayProvider>
+        <GameOverOverlay />
+      </OverlayProvider>
+    </GameContext.Provider>
+  );
+}
 
 afterEach(() => {
   mockState = null;
@@ -169,7 +172,7 @@ function extractRow(html: string, testId: string): string {
 describe("GameOverOverlay team scoring", () => {
   test("renders team standings, winning team headline, and member names", () => {
     mockState = makeTeamState(makeFinalScore());
-    const html = renderToStaticMarkup(<GameOverOverlay />);
+    const html = renderGameOver();
 
     expect(html).toContain("Team A Wins!");
     const teamARow = extractRow(html, "game-over-team-standing-team_a");
@@ -191,7 +194,7 @@ describe("GameOverOverlay team scoring", () => {
     const score = makeFinalScore({ isTied: true, winningTeam: undefined });
     score.teamResults![1]!.totalScore = 19;
     mockState = makeTeamState(score);
-    const html = renderToStaticMarkup(<GameOverOverlay />);
+    const html = renderGameOver();
 
     expect(html).toContain("No Winner (Tie)");
     expect(html).not.toContain("Shared Victory");
@@ -208,7 +211,7 @@ describe("GameOverOverlay team scoring", () => {
       isTied: false,
     });
     mockState = makeTeamState(score);
-    const html = renderToStaticMarkup(<GameOverOverlay />);
+    const html = renderGameOver();
 
     expect(html).toContain("Team B Wins!");
     expect(html).toContain("Arythea conceded");
