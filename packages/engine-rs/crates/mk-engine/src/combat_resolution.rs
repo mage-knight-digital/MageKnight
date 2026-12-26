@@ -1902,7 +1902,11 @@ fn unit_can_absorb_damage(
 
 /// Returns true if the current combat is an assault (fortified site assault,
 /// cooperative city assault, or assaulting another player's Keep).
+/// Destroyed cities (Lost Relic ruins) are unfortified and never count as assaults.
 pub(crate) fn is_assault_combat(combat: &CombatState) -> bool {
+    if combat.combat_context == CombatContext::DestroyedCity {
+        return false;
+    }
     combat.is_at_fortified_site
         || combat.assault_origin.is_some()
         || matches!(

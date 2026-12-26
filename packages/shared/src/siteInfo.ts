@@ -174,12 +174,18 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
   },
   [SITE_VOLKARES_CAMP]: {
     name: "Volkare's Camp",
-    tooltip: (context) => context.isConquered
-      ? { interaction: "Recruit Keep/Village units (camp & adjacent)", special: ["Camp benefits apply at camp and adjacent spaces"] }
-      : { special: ["Volkare's base camp (Plains)", "Scenario rules govern camp & assault mechanics"] },
-    panel: (context) => context.isConquered
-      ? { isFortified: false, services: ["Recruit Keep/Village units (camp & adjacent)"], special: ["Camp benefits apply at camp and adjacent spaces"] }
-      : { isFortified: false, special: ["Volkare's base camp (Plains)", "Scenario rules govern camp & assault mechanics"] },
+    tooltip: (context) => {
+      if (context?.isDestroyed) return getDestroyedCityInfo(context);
+      return context.isConquered
+        ? { interaction: "Recruit Keep/Village units (camp & adjacent)", special: ["Camp benefits apply at camp and adjacent spaces"] }
+        : { special: ["Volkare's base camp (Plains)", "Scenario rules govern camp & assault mechanics"] };
+    },
+    panel: (context) => {
+      if (context?.isDestroyed) return { ...getDestroyedCityInfo(context), isFortified: false };
+      return context.isConquered
+        ? { isFortified: false, services: ["Recruit Keep/Village units (camp & adjacent)"], special: ["Camp benefits apply at camp and adjacent spaces"] }
+        : { isFortified: false, special: ["Volkare's base camp (Plains)", "Scenario rules govern camp & assault mechanics"] };
+    },
   },
   [SITE_HIDDEN_VALLEY]: {
     name: "Hidden Valley",

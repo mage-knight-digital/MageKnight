@@ -21,6 +21,13 @@ pub fn derive_mode(state: &GameState, player_idx: usize) -> u16 {
 
 /// Derive the mode string from game state.
 pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
+    let player = &state.players[player_idx];
+
+    // Check pre-tactic level-up rewards (e.g., Lost Relic quick start) before tactics_selection.
+    if matches!(player.pending.active, Some(ActivePending::LevelUpReward(_))) {
+        return "pending_level_up";
+    }
+
     // Tactics selection and cooperative tactic removal (RL trains solo only, so reuse
     // the existing tactics_selection mode to avoid shifting FEATURE_VOCABULARY_VERSION).
     if matches!(
@@ -29,8 +36,6 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
     ) {
         return "tactics_selection";
     }
-
-    let player = &state.players[player_idx];
 
     // Check for active pending state
     if let Some(ref pending) = player.pending.active {
@@ -478,5 +483,17 @@ mod tests {
 
         let vocab_entries: BTreeSet<&str> = MODE_VOCAB.values().iter().copied().collect();
         assert_eq!(derived, vocab_entries);
+    }
+
+    #[test]
+    fn level_up_reward_during_tactics_selection_derives_pending_level_up() {
+        let mut state = base_turn_state();
+        state.round_phase = RoundPhase::TacticsSelection;
+        state.players[0].pending.active = Some(ActivePending::LevelUpReward(PendingLevelUpReward {
+            level: 2,
+            drawn_skills: Default::default(),
+            phase: LevelUpRewardPhase::SelectSkill,
+        }));
+        assert_eq!(derive_mode_str(&state, 0), "pending_level_up");
     }
 }

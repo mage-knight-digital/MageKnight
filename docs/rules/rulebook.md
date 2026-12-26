@@ -1532,6 +1532,28 @@ Add a Source die and a Unit offer slot each round. Remove city-only elites. Earn
 
 After the last piece is claimed, every player gets one final turn, including the collector. A round ending during those turns ends the game immediately. Score regular achievements and 4 per piece. The largest positive collection earns 4 more, or 2 each for tied leaders. Highest score wins even if the mission remains incomplete.
 
+### The Lost Relic (Cooperative)
+
+Two to four players cooperate over one Day and one Night to recover every relic piece. Use Starting B and three initial countryside tiles:
+
+- **2 players:** Open 4 map, 7 countryside tiles, 2 non-city core tiles, 3 city tiles (Shades of Tezla).
+- **3 players:** Open 5 map, 8 countryside tiles, 3 non-city core tiles, 4 city tiles (Shades of Tezla).
+- **4 players:** Open 5 map, 9 countryside tiles, 4 non-city core tiles, 5 city tiles — all four city tiles plus Volkare's Camp shuffled at the bottom of the core deck as a fifth ruined city (Shades of Tezla and The Lost Legion).
+
+Share the Lost Relic quick start (Level 3, 9 Fame, 0 Reputation, extra Source die, extra Unit offer slot, no city-only elites, +1 Fame per Fame line crossed, 1 Fame per tile explored / 2 for a city or ruined camp tile, core Draconum replaced with green rampagers, and unfortified destroyed city ruins that cost 2 Move, ignore interior walls when entering — exiting across a wall still pays the normal +1 Move cost — and ignore the Heroes assault fee). Remove competitive Spells but keep interactive Skills.
+
+A Dummy Player is included at all player counts (including 4 players) and picks its Tactic before humans. After Round 1, Cooperative tactic removal (`VoteOne`) applies only on rounds up to `total_rounds - 2` (skipped in this 2-round scenario; 4-player co-op keeps all Tactics).
+
+After the last piece is claimed, every human player gets one final turn, including the collector (the Dummy player does not). If the round ends during those final turns, the game ends immediately. If the round limit ends before all pieces are found, the team is defeated. Score uses `LowestFame` as the base, `CoopBestOnly` achievements, **Relic** scoring (5 per total piece, +5 if every player found at least one piece, +10 if all pieces were found), and **Time Efficiency** on victory (+1 per remaining card in the Dummy's Deed deck, +5 if End of Round was not announced; no early-round bonus row because early-round points are 0).
+
+### The Lost Relic (Solo)
+
+One player has one Day and one Night to recover both relic pieces. Use Starting B and an Open 3 map with 6 countryside tiles, 1 non-city core tile, and 2 city tiles (Shades of Tezla).
+
+Share the Lost Relic quick start, destroyed city rules, exploration Fame, and green core rampager replacement. Remove competitive Spells while keeping interactive Skills. The Dummy Player chooses a Tactic after the player, and all used Tactics are removed at the end of Round 1 (`AllUsed`).
+
+After both relic pieces are claimed, the player gets one final turn (the Dummy player does not). If the round ends during that final turn, the game ends immediately. Failing to recover both pieces by the end of Round 2 is a defeat. Score uses individual Fame, Solo achievements (no titles), **Relic** scoring (5 per piece, +10 if all pieces were found), and **Time Efficiency** on victory (+30 per round finished early, +1 per remaining Dummy Deed card, +5 if End of Round was not announced).
+
 ### Solo Conquest
 
 - **Players:** 1

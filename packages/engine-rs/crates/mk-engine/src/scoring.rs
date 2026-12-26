@@ -674,28 +674,35 @@ fn calculate_module_results_for_groups(
                 }
             }
             ScoringModuleConfig::Relic(config) => {
-                let counts: Vec<u32> = groups
-                    .iter()
-                    .map(|members| {
-                        members
-                            .iter()
-                            .map(|&i| state.players[i].relic_pieces)
-                            .max()
-                            .unwrap_or(0)
-                    })
-                    .collect();
-                let scores = score_competitive_counted_module(
-                    ScoringModuleType::Relic,
-                    [("Relic pieces", &counts, config.points_per_piece)],
-                    "No relic pieces found",
-                    CompetitiveTitleSpec {
-                        name: config.title_name.as_deref(),
-                        bonus: config.title_bonus.unwrap_or_default(),
-                        tied_bonus: config.title_tied_bonus.unwrap_or_default(),
-                    },
-                );
-                for (results, score) in per_group.iter_mut().zip(scores) {
-                    results.push(score);
+                if config.title_name.is_none() {
+                    let shared = score_relic_shared(state, config);
+                    for results in &mut per_group {
+                        results.push(shared.clone());
+                    }
+                } else {
+                    let counts: Vec<u32> = groups
+                        .iter()
+                        .map(|members| {
+                            members
+                                .iter()
+                                .map(|&i| state.players[i].relic_pieces)
+                                .max()
+                                .unwrap_or(0)
+                        })
+                        .collect();
+                    let scores = score_competitive_counted_module(
+                        ScoringModuleType::Relic,
+                        [("Relic pieces", &counts, config.points_per_piece)],
+                        "No relic pieces found",
+                        CompetitiveTitleSpec {
+                            name: config.title_name.as_deref(),
+                            bonus: config.title_bonus.unwrap_or_default(),
+                            tied_bonus: config.title_tied_bonus.unwrap_or_default(),
+                        },
+                    );
+                    for (results, score) in per_group.iter_mut().zip(scores) {
+                        results.push(score);
+                    }
                 }
             }
             // Not yet implemented — contribute no points.
@@ -859,6 +866,41 @@ fn score_objective_completion(
     }
 }
 
+/// Shared Relic scoring for solo and cooperative scenarios.
+fn score_relic_shared(state: &GameState, config: &RelicModuleConfig) -> ModuleScoreResult {
+    let total_pieces: u32 = state.players.iter().map(|p| p.relic_pieces).sum();
+    let mut breakdown = vec![ModuleScoreBreakdown {
+        description: "Relic pieces".to_string(),
+        points: total_pieces as i32 * config.points_per_piece,
+        quantity: Some(total_pieces),
+    }];
+    if let Some(bonus) = config.every_player_found_bonus {
+        if !state.players.is_empty() && state.players.iter().all(|p| p.relic_pieces >= 1) {
+            breakdown.push(ModuleScoreBreakdown {
+                description: "Relic pieces: every player found at least one".to_string(),
+                points: bonus,
+                quantity: None,
+            });
+        }
+    }
+    if let Some(bonus) = config.all_pieces_found_bonus {
+        if city_objective_completed(state) {
+            breakdown.push(ModuleScoreBreakdown {
+                description: "Relic pieces: all found".to_string(),
+                points: bonus,
+                quantity: None,
+            });
+        }
+    }
+    let points = breakdown.iter().map(|b| b.points).sum();
+    ModuleScoreResult {
+        module_type: ScoringModuleType::Relic,
+        points,
+        breakdown,
+        title: None,
+    }
+}
+
 /// Time efficiency: bonuses for finishing early. Only awarded when the scenario
 /// objective was achieved.
 fn score_time_efficiency(
@@ -868,12 +910,14 @@ fn score_time_efficiency(
 ) -> ModuleScoreResult {
     let mut breakdown = Vec::new();
     if objective_completed {
-        let early_rounds = state.scenario_config.total_rounds.saturating_sub(state.round);
-        breakdown.push(ModuleScoreBreakdown {
-            description: "Rounds finished early".to_string(),
-            points: early_rounds as i32 * config.points_per_early_round,
-            quantity: Some(early_rounds),
-        });
+        if config.points_per_early_round != 0 {
+            let early_rounds = state.scenario_config.total_rounds.saturating_sub(state.round);
+            breakdown.push(ModuleScoreBreakdown {
+                description: "Rounds finished early".to_string(),
+                points: early_rounds as i32 * config.points_per_early_round,
+                quantity: Some(early_rounds),
+            });
+        }
 
         let dummy_cards = state
             .dummy_player

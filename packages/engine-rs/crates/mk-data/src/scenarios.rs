@@ -72,6 +72,10 @@ define_scenarios!(
     SCENARIO_LOST_RELIC_COMPETITIVE_2P => ("lost_relic_competitive_2p", lost_relic_competitive_2p),
     SCENARIO_LOST_RELIC_COMPETITIVE_3P => ("lost_relic_competitive_3p", lost_relic_competitive_3p),
     SCENARIO_LOST_RELIC_COMPETITIVE_4P => ("lost_relic_competitive_4p", lost_relic_competitive_4p),
+    SCENARIO_LOST_RELIC_COOP_2P => ("lost_relic_coop_2p", lost_relic_coop_2p),
+    SCENARIO_LOST_RELIC_COOP_3P => ("lost_relic_coop_3p", lost_relic_coop_3p),
+    SCENARIO_LOST_RELIC_COOP_4P => ("lost_relic_coop_4p", lost_relic_coop_4p),
+    SCENARIO_LOST_RELIC_SOLO => ("lost_relic_solo", lost_relic_solo),
 );
 
 /// Solo Conquest garrison level for the first revealed city.
@@ -1210,6 +1214,160 @@ pub fn lost_relic_competitive_4p() -> ScenarioConfig {
     lost_relic_competitive(blitz_conquest_4p(), MapShape::Open5)
 }
 
+fn lost_relic_coop_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::LowestFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::CoopBestOnly,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::Relic(RelicModuleConfig {
+                points_per_piece: 5,
+                every_player_found_bonus: Some(5),
+                all_pieces_found_bonus: Some(10),
+                title_name: None,
+                title_bonus: None,
+                title_tied_bonus: None,
+            }),
+            ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
+                points_per_early_round: 0,
+                points_per_dummy_card: 1,
+                bonus_if_round_not_announced: 5,
+            }),
+        ],
+    }
+}
+
+fn lost_relic_coop(
+    players: u32,
+    map_shape: MapShape,
+    enabled_expansions: Vec<ExpansionId>,
+    volkare_camp_tile: VolkareCampTileMode,
+) -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count: players + 5,
+        core_tile_count: players,
+        city_tile_count: players + 1,
+        map_shape,
+        day_rounds: 1,
+        night_rounds: 1,
+        total_rounds: 2,
+        min_players: players,
+        max_players: players,
+        starting_level: 3,
+        starting_fame: 9,
+        starting_reputation: 0,
+        fame_per_level_crossed: 1,
+        extra_source_dice: 1,
+        extra_unit_offer_slots: 1,
+        city_levels: Vec::new(),
+        destroyed_cities: true,
+        fame_per_tile_explored: 1,
+        fame_per_city_tile_explored: 1,
+        remove_competitive_spells: true,
+        remove_interactive_skills: false,
+        pvp_enabled: false,
+        enabled_expansions,
+        volkare_camp_tile,
+        dummy_tactic_order: DummyTacticOrder::BeforeHumans,
+        tactic_removal_mode: TacticRemovalMode::VoteOne,
+        allows_concede: false,
+        end_trigger: ScenarioEndTrigger::CityConquered,
+        scoring_config: Some(lost_relic_coop_scoring()),
+        ..full_cooperation_2p()
+    }
+}
+
+/// The Lost Relic (Cooperative) — 2-player variant.
+pub fn lost_relic_coop_2p() -> ScenarioConfig {
+    lost_relic_coop(
+        2,
+        MapShape::Open4,
+        vec![ExpansionId::ShadesOfTezla],
+        VolkareCampTileMode::Excluded,
+    )
+}
+
+/// The Lost Relic (Cooperative) — 3-player variant.
+pub fn lost_relic_coop_3p() -> ScenarioConfig {
+    lost_relic_coop(
+        3,
+        MapShape::Open5,
+        vec![ExpansionId::ShadesOfTezla],
+        VolkareCampTileMode::Excluded,
+    )
+}
+
+/// The Lost Relic (Cooperative) — 4-player variant (adds Lost Legion + Volkare's Camp ruin).
+pub fn lost_relic_coop_4p() -> ScenarioConfig {
+    lost_relic_coop(
+        4,
+        MapShape::Open5,
+        vec![ExpansionId::ShadesOfTezla, ExpansionId::LostLegion],
+        VolkareCampTileMode::CityReplacementGuaranteed,
+    )
+}
+
+fn lost_relic_solo_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Solo,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::Relic(RelicModuleConfig {
+                points_per_piece: 5,
+                every_player_found_bonus: None,
+                all_pieces_found_bonus: Some(10),
+                title_name: None,
+                title_bonus: None,
+                title_tied_bonus: None,
+            }),
+            ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
+                points_per_early_round: 30,
+                points_per_dummy_card: 1,
+                bonus_if_round_not_announced: 5,
+            }),
+        ],
+    }
+}
+
+/// The Lost Relic (Solo) — 1-player variant.
+pub fn lost_relic_solo() -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count: 6,
+        core_tile_count: 1,
+        city_tile_count: 2,
+        map_shape: MapShape::Open3,
+        day_rounds: 1,
+        night_rounds: 1,
+        total_rounds: 2,
+        starting_level: 3,
+        starting_fame: 9,
+        starting_reputation: 0,
+        fame_per_level_crossed: 1,
+        extra_source_dice: 1,
+        extra_unit_offer_slots: 1,
+        city_levels: Vec::new(),
+        destroyed_cities: true,
+        fame_per_tile_explored: 1,
+        fame_per_city_tile_explored: 1,
+        remove_competitive_spells: true,
+        remove_interactive_skills: false,
+        pvp_enabled: false,
+        enabled_expansions: vec![ExpansionId::ShadesOfTezla],
+        dummy_tactic_order: DummyTacticOrder::AfterHumans,
+        tactic_removal_mode: TacticRemovalMode::AllUsed,
+        end_trigger: ScenarioEndTrigger::CityConquered,
+        scoring_config: Some(lost_relic_solo_scoring()),
+        ..solo_conquest()
+    }
+}
+
 fn solo_conquest_scoring() -> ScenarioScoringConfig {
     ScenarioScoringConfig {
         base_score_mode: BaseScoreMode::IndividualFame,
@@ -2257,6 +2415,10 @@ mod tests {
             (SCENARIO_LOST_RELIC_COMPETITIVE_2P, "lost_relic_competitive_2p", lost_relic_competitive_2p),
             (SCENARIO_LOST_RELIC_COMPETITIVE_3P, "lost_relic_competitive_3p", lost_relic_competitive_3p),
             (SCENARIO_LOST_RELIC_COMPETITIVE_4P, "lost_relic_competitive_4p", lost_relic_competitive_4p),
+            (SCENARIO_LOST_RELIC_COOP_2P, "lost_relic_coop_2p", lost_relic_coop_2p),
+            (SCENARIO_LOST_RELIC_COOP_3P, "lost_relic_coop_3p", lost_relic_coop_3p),
+            (SCENARIO_LOST_RELIC_COOP_4P, "lost_relic_coop_4p", lost_relic_coop_4p),
+            (SCENARIO_LOST_RELIC_SOLO, "lost_relic_solo", lost_relic_solo),
         ];
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
         for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
@@ -2462,8 +2624,14 @@ mod tests {
         // 4. Built-in scenarios classify accurately as cooperative vs non-cooperative
         for &id in ALL_SCENARIO_IDS {
             let cfg = get_scenario(id).unwrap();
-            let expected_coop =
-                matches!(id, SCENARIO_FULL_COOPERATION_2P | SCENARIO_FULL_COOPERATION_3P);
+            let expected_coop = matches!(
+                id,
+                SCENARIO_FULL_COOPERATION_2P
+                    | SCENARIO_FULL_COOPERATION_3P
+                    | SCENARIO_LOST_RELIC_COOP_2P
+                    | SCENARIO_LOST_RELIC_COOP_3P
+                    | SCENARIO_LOST_RELIC_COOP_4P
+            );
             assert_eq!(
                 is_cooperative_scenario(&cfg),
                 expected_coop,
