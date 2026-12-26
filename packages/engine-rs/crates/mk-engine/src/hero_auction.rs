@@ -425,7 +425,10 @@ fn finalize_auction_winner(
     };
 
     if let Some(selection_order) = all_assigned_and_order {
-        state.hero_auction = None;
+        let deferred_place_initial_tiles = state
+            .hero_auction
+            .take()
+            .is_some_and(|auction| auction.place_initial_tiles_on_finish);
         state.phase = GamePhase::Round;
         state.round_phase = RoundPhase::TacticsSelection;
         // Rulebook: Round 1 Tactics are selected strictly in reverse Hero selection order,
@@ -463,17 +466,17 @@ fn finalize_auction_winner(
             }
         }
 
-        let has_secret_site_choice = state.players.iter().any(|p| {
-            matches!(
-                p.pending.active,
-                Some(mk_types::pending::ActivePending::SelectSecretSiteHex(_))
-            )
-        });
         crate::setup::init_volkare_return_setup(state);
         crate::setup::init_volkare_quest_setup(state);
         if state.scenario_config.draft_at_start {
             crate::draft_at_start::init_initial_aa_draft(state);
-        } else if !has_secret_site_choice {
+        }
+        if deferred_place_initial_tiles {
+            crate::setup::place_initial_tiles(state);
+        }
+        if !state.scenario_config.draft_at_start
+            && crate::dungeon_lords::secret_site_pending_player_idx(state).is_none()
+        {
             crate::end_turn::promote_level_up_reward(&mut state.players[0]);
         }
 
