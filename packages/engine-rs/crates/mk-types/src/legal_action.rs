@@ -495,6 +495,11 @@ pub enum LegalAction {
         destination: HexCoord,
         cost: u32,
     },
+    /// Pay 1 mana to permanently remove the lowest remaining Magical Seal (`#503`).
+    RemoveMagicalSeal {
+        row: u32,
+        mana_color: ManaColor,
+    },
     Undo,
 }
 

@@ -11,6 +11,7 @@ import type {
   DayNightMode,
   DayNightSequenceConfig,
   ExpansionId,
+  MagicalSealsVariant,
   TimeOfDay,
   VolkareCampVariantMode,
   VolkareCombatLevel,
@@ -30,6 +31,8 @@ import {
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   EXPANSION_DISPLAY_NAMES,
   EXPANSION_SHADES_OF_TEZLA,
+  MAGICAL_SEALS_HEAVY,
+  MAGICAL_SEALS_MILD,
   MAX_CITY_LEVEL,
   MAX_HIGHER_LEVEL,
   MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
@@ -39,6 +42,7 @@ import {
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
@@ -115,6 +119,8 @@ interface AdventureStepProps {
   readonly volkareRaceLevel?: VolkareRaceLevel;
   readonly onVolkareCombatLevelChange?: (level: VolkareCombatLevel) => void;
   readonly onVolkareRaceLevelChange?: (level: VolkareRaceLevel) => void;
+  readonly magicalSeals?: MagicalSealsVariant;
+  readonly onMagicalSealsChange?: (variant: MagicalSealsVariant | undefined) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -170,6 +176,8 @@ export function AdventureStep({
   volkareRaceLevel,
   onVolkareCombatLevelChange,
   onVolkareRaceLevelChange,
+  magicalSeals,
+  onMagicalSealsChange,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -610,6 +618,33 @@ export function AdventureStep({
               />
             </div>
           )}
+
+        {playerCount >= 2 && onMagicalSealsChange && (
+          <div className="setup-feature__option" role="group" aria-label={VARIANT_LABEL_MAGICAL_SEALS}>
+            <span className="setup-feature__option-label">{VARIANT_LABEL_MAGICAL_SEALS}</span>
+            {(
+              [
+                { value: undefined, label: "Off" },
+                { value: MAGICAL_SEALS_MILD, label: "Mild" },
+                { value: MAGICAL_SEALS_HEAVY, label: "Heavy" },
+              ] as const
+            ).map(({ value, label }) => {
+              const active = magicalSeals === value;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className={`setup-toggle ${active ? "is-on" : ""}`}
+                  aria-pressed={active}
+                  data-testid={`magical-seals-option-${label.toLowerCase()}`}
+                  onClick={() => onMagicalSealsChange(value)}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {cityLevelInfo && onCityLevelChange && (() => {
           const effectiveLevel = cityLevel ?? cityLevelInfo.defaultLevel;

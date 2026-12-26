@@ -442,6 +442,19 @@ export function narrateRustEvent(
       );
     }
 
+    case "magicalSealRemoved": {
+      const name = pid ? heroName(players, pid) : "A hero";
+      const row = event["row"] as number | undefined;
+      const manaColor = field(event, "mana_color", "manaColor") as string | undefined;
+      const colorLabel = manaColor ? `${formatEntityName(manaColor)} mana` : "1 mana";
+      const rowLabel = row !== undefined ? `row ${row}` : "the Fame track";
+      return msg(
+        `${name} broke the Magical Seal on ${rowLabel} (${colorLabel})`,
+        EVENT_CATEGORY.LIFECYCLE,
+        pid,
+      );
+    }
+
     case "gameEnded": {
       const reason = event["reason"] as string | undefined;
       const winningPlayerId = field(event, "winning_player_id", "winningPlayerId") as

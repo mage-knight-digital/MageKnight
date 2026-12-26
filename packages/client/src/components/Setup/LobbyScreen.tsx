@@ -13,6 +13,8 @@ import {
   TEAM_B,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_MAGICAL_SEALS,
+  formatMagicalSealsLabel,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
@@ -163,6 +165,9 @@ export function LobbyScreen({
                     ? `, ${lobby.higherLevelInfluencePerLevel} Inf/lvl`
                     : ""
                 })`
+              : ""}
+            {lobby.variants?.magicalSeals
+              ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(lobby.variants.magicalSeals)})`
               : ""}
           </span>
           <span

@@ -1670,6 +1670,32 @@ pub const DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL: u32 = 6;
 /// Maximum allowed Influence budget per starting level for the Higher-Level Start variant.
 pub const MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL: u32 = 20;
 
+/// Shared configuration for competitive catch-up variants (`#503`, `#504`, `#505`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CompetitiveVariantsConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub magical_seals: Option<MagicalSealsVariant>,
+}
+
+impl CompetitiveVariantsConfig {
+    pub fn is_empty(&self) -> bool {
+        self.magical_seals.is_none()
+    }
+}
+
+/// A Magical Seal token placed on the first space of a Fame track row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MagicalSeal {
+    pub row: u32,
+    pub threshold: u32,
+    pub color: ManaColor,
+}
+
 /// Scenario configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScenarioConfig {
@@ -1859,6 +1885,9 @@ pub struct ScenarioConfig {
     /// Volkare's Return (#506) / Blitz (#507) scenario configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare_return: Option<VolkareReturnConfig>,
+    /// Shared configuration for competitive catch-up variants (`#503`, `#504`, `#505`).
+    #[serde(default, skip_serializing_if = "CompetitiveVariantsConfig::is_empty")]
+    pub variants: CompetitiveVariantsConfig,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
@@ -2037,6 +2066,10 @@ pub struct GameState {
     /// Players who have already performed an Incantation during the current Night round.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub night_incantation_players: BTreeSet<PlayerId>,
+
+    /// Active Magical Seals on the Fame track, strictly ascending by `row`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub magical_seals: Vec<MagicalSeal>,
 
     /// Transient buffer for events emitted during effect queue resolution (e.g. auto-resolved choices).
     /// Drained by the action pipeline after each action. Not persisted or serialized.

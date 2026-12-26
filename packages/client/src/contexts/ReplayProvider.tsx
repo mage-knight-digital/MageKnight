@@ -274,6 +274,7 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
   turnStarted: [["player_id", "playerId"], ["time_of_day", "timeOfDay"]],
   turnEnded: [["player_id", "playerId"]],
   darknessCheck: [["die_1", "die1"], ["die_2", "die2"]],
+  magicalSealRemoved: [["player_id", "playerId"], ["mana_color", "manaColor"]],
   gameEnded: [["reason"]],
   tacticSelected: [["player_id", "playerId"], ["tactic_id", "tacticId"]],
   cardPlayed: [

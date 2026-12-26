@@ -12,6 +12,7 @@ import {
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
+  isMagicalSealsVariant,
 } from "@mage-knight/shared";
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
@@ -119,6 +120,21 @@ function isDayNightSequence(value: unknown): boolean {
   }
 }
 
+function isCompetitiveVariantsConfig(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const seals = value["magicalSeals"];
+  return seals === undefined || seals === null || isMagicalSealsVariant(seals);
+}
+
+function isMagicalSeal(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isCounter(value["row"]) &&
+    isCounter(value["threshold"]) &&
+    typeof value["color"] === "string"
+  );
+}
+
 function isTeam(value: unknown): boolean {
   return value === TEAM_A || value === TEAM_B;
 }
@@ -153,6 +169,7 @@ function isLobby(value: unknown): boolean {
       value["volkareRaceLevel"] === "fair" ||
       value["volkareRaceLevel"] === "tight" ||
       value["volkareRaceLevel"] === "thrilling") &&
+    (value["variants"] === undefined || isCompetitiveVariantsConfig(value["variants"])) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&
@@ -293,7 +310,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft,
+    higherLevelDraft, magicalSeals,
     pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
@@ -323,6 +340,8 @@ function isSnapshot(value: unknown): boolean {
     (concedeAllowed === undefined || typeof concedeAllowed === "boolean") &&
     (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
     (higherLevelDraft === undefined || typeof higherLevelDraft === "boolean") &&
+    (magicalSeals === undefined ||
+      (Array.isArray(magicalSeals) && magicalSeals.every(isMagicalSeal))) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault)) &&
     (pendingVolkareCoop === undefined || isVolkareCoopState(pendingVolkareCoop));

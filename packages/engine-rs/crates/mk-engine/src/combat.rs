@@ -860,10 +860,13 @@ pub(crate) fn settle_defeated_enemies(
         &defeated_token_ids,
     );
     let total_fame_gained = base_fame + bonus_fame + scout_bonus;
-
-    if total_fame_gained > 0 {
-        player.fame += total_fame_gained;
-        combat.fame_gained += total_fame_gained;
+    let actual_fame_gained = crate::fame::award_fame_to_player(
+        player,
+        total_fame_gained,
+        crate::fame::fame_cap_for_seals(&state.magical_seals),
+    );
+    if actual_fame_gained > 0 {
+        combat.fame_gained += actual_fame_gained;
     }
     if non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;
@@ -899,7 +902,7 @@ pub(crate) fn settle_defeated_enemies(
     }
 
     Ok(DefeatSettlement {
-        total_fame_gained,
+        total_fame_gained: actual_fame_gained,
         non_summoned_count,
         defeated_summoned_flags,
         faction_tokens_drawn,

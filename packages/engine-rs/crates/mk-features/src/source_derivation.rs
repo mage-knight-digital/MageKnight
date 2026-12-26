@@ -279,6 +279,13 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
             }
         },
         LegalAction::ForcePvpRetreat { .. } => crate::vocab::SOURCE_PVP_MELEE_FORCE_RETREAT,
+        LegalAction::RemoveMagicalSeal { .. } => {
+            if in_combat {
+                crate::vocab::SOURCE_COMBAT_REMOVE_MAGICAL_SEAL
+            } else {
+                crate::vocab::SOURCE_NORMAL_REMOVE_MAGICAL_SEAL
+            }
+        }
     }
 }
 
@@ -744,6 +751,13 @@ mod tests {
         for in_combat in [false, true] {
             add(
                 base_state(in_combat),
+                LegalAction::RemoveMagicalSeal {
+                    row: 3,
+                    mana_color: mk_types::enums::ManaColor::Red,
+                },
+            );
+            add(
+                base_state(in_combat),
                 LegalAction::PlayCardBasic {
                     hand_index: 0,
                     card_id: card_id.clone(),
@@ -1102,6 +1116,22 @@ mod tests {
                 0
             ),
             crate::vocab::SOURCE_PVP_MELEE_FORCE_RETREAT
+        );
+    }
+
+    #[test]
+    fn remove_magical_seal_derives_normal_and_combat_sources() {
+        let action = LegalAction::RemoveMagicalSeal {
+            row: 3,
+            mana_color: mk_types::enums::ManaColor::Red,
+        };
+        assert_eq!(
+            derive_source_str(&action, &base_state(false), 0),
+            crate::vocab::SOURCE_NORMAL_REMOVE_MAGICAL_SEAL
+        );
+        assert_eq!(
+            derive_source_str(&action, &base_state(true), 0),
+            crate::vocab::SOURCE_COMBAT_REMOVE_MAGICAL_SEAL
         );
     }
 }

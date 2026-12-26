@@ -287,6 +287,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         }
         LegalAction::StealPvpArtifact { .. } => crate::vocab::ACTION_STEAL_PVP_ARTIFACT,
         LegalAction::ForcePvpRetreat { .. } => crate::vocab::ACTION_FORCE_PVP_RETREAT,
+        LegalAction::RemoveMagicalSeal { .. } => crate::vocab::ACTION_REMOVE_MAGICAL_SEAL,
         LegalAction::Undo => "UNDO",
     };
     ACTION_TYPE_VOCAB.encode(type_str)
@@ -966,6 +967,11 @@ fn populate_action_features(
                 scalars[SLOT_MOVE_TERRAIN_DIFFICULTY] = terrain_difficulty(hex.terrain);
                 scalars[SLOT_MOVE_HAS_SITE] = if hex.site.is_some() { 1.0 } else { 0.0 };
             }
+        }
+        LegalAction::RemoveMagicalSeal { row, mana_color } => {
+            scalars[SLOT_CHOICE_INDEX] = scale(*row as f32, 10.0);
+            scalars[SLOT_COST] = scale(1.0, 10.0);
+            set_mana_color_one_hot(scalars, *mana_color);
         }
     }
 }
@@ -1781,6 +1787,10 @@ mod tests {
             LegalAction::ForcePvpRetreat {
                 destination: hex,
                 cost: 2,
+            },
+            LegalAction::RemoveMagicalSeal {
+                row: 3,
+                mana_color: ManaColor::Red,
             },
             LegalAction::Undo,
         ];

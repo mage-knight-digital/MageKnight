@@ -222,6 +222,25 @@ pub fn apply_volkare_difficulty_option(
     Ok(())
 }
 
+/// Validates and applies competitive catch-up variant settings (`#503`, `#504`, `#505`).
+pub fn apply_competitive_variants(
+    config: &mut ScenarioConfig,
+    player_count: usize,
+    variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+) -> Result<(), LobbyError> {
+    let Some(variants) = variants else {
+        return Ok(());
+    };
+    if variants.magical_seals.is_some() && player_count < MIN_ONLINE_PLAYERS {
+        return Err(LobbyError::InvalidScenario(
+            "Magical Seals variant is only available for competitive multiplayer games (2-4 players)."
+                .to_string(),
+        ));
+    }
+    config.variants = variants;
+    Ok(())
+}
+
 pub fn build_multiplayer_initial_events(
     state: &GameState,
     seed: u32,
@@ -580,6 +599,7 @@ pub struct CreateRoomOptions {
     pub higher_level_influence_per_level: Option<u32>,
     pub volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
+    pub variants: Option<mk_types::state::CompetitiveVariantsConfig>,
     pub random_cities: bool,
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
@@ -612,6 +632,7 @@ struct GameRoom {
     higher_level_influence_per_level: Option<u32>,
     volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
+    variants: mk_types::state::CompetitiveVariantsConfig,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -637,6 +658,7 @@ impl GameRoom {
             higher_level_influence_per_level: self.higher_level_influence_per_level,
             volkare_combat_level: self.volkare_combat_level,
             volkare_race_level: self.volkare_race_level,
+            variants: (!self.variants.is_empty()).then_some(self.variants),
         }
     }
 
@@ -732,6 +754,15 @@ impl GameRoom {
             self.volkare_race_level,
         )
         .expect("validated volkare difficulty must apply");
+    Ok(())
+}
+
+        apply_competitive_variants(
+            &mut scenario_config,
+            self.player_count,
+            (!self.variants.is_empty()).then_some(self.variants),
+        )
+        .expect("validated competitive variants must apply");
 
         let mut state = match teams.as_deref() {
             Some(assigned) => try_create_multiplayer_game_with_teams(
@@ -914,6 +945,7 @@ impl RoomRegistry {
             higher_level_influence_per_level: None,
             volkare_combat_level: None,
             volkare_race_level: None,
+            variants: None,
             random_cities: false,
             ambush_variant: false,
             random_tile_orientation: false,
@@ -939,6 +971,7 @@ impl RoomRegistry {
             higher_level_influence_per_level,
             volkare_combat_level,
             volkare_race_level,
+            variants,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -970,6 +1003,10 @@ impl RoomRegistry {
             volkare_combat_level,
             volkare_race_level,
         )?;
+    Ok(())
+}
+
+        apply_competitive_variants(&mut scenario_config, player_count, variants)?;
         if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
                 .map_err(LobbyError::HeroNotAvailable)?;
@@ -1028,6 +1065,7 @@ impl RoomRegistry {
             higher_level_influence_per_level,
             volkare_combat_level,
             volkare_race_level,
+            variants: variants.unwrap_or_default(),
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,

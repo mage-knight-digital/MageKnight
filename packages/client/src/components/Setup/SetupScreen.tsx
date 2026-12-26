@@ -18,6 +18,7 @@ import type {
   ExpansionId,
   GameConfig,
   HeroId,
+  MagicalSealsVariant,
   TeamId,
   TimeOfDay,
   VolkareCampVariantMode,
@@ -740,7 +741,8 @@ export function createGameConfigForSetup(
   },
   volkareCombatLevel?: VolkareCombatLevel,
   volkareRaceLevel?: VolkareRaceLevel,
-  volkareCampTile: VolkareCampVariantMode = VOLKARE_CAMP_TILE_EXCLUDED
+  volkareCampTile: VolkareCampVariantMode = VOLKARE_CAMP_TILE_EXCLUDED,
+  magicalSeals?: MagicalSealsVariant
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -787,6 +789,7 @@ export function createGameConfigForSetup(
   const effectiveJustFame =
     justFameVariant && enabledExpansions.includes(EXPANSION_SHADES_OF_TEZLA);
   const effectiveControlOverOffers = playerCount === 1 && controlOverOffers;
+  const effectiveMagicalSeals = playerCount >= 2 ? magicalSeals : undefined;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -816,6 +819,7 @@ export function createGameConfigForSetup(
     ...(isVolkareReturnScenario(launchConfig.scenarioId) && volkareRaceLevel
       ? { volkareRaceLevel }
       : {}),
+    ...(effectiveMagicalSeals ? { variants: { magicalSeals: effectiveMagicalSeals } } : {}),
   };
 }
 
@@ -835,7 +839,10 @@ export interface CreateOnlineRoomParams {
   readonly startingLevel?: number;
   readonly higherLevelInfluencePerLevel?: number;
   readonly volkareCombatLevel?: VolkareCombatLevel;
-  readonly volkareRaceLevel?: VolkareRaceLevel;
+  readonly volkareRaceLevel?: VolkareRaceLevel;,
+  readonly variants?: {
+    readonly magicalSeals?: MagicalSealsVariant;
+  };
 }
 
 interface SetupScreenProps {
@@ -934,6 +941,7 @@ export function SetupScreen({
   );
   const [volkareCombatLevel, setVolkareCombatLevel] = useState<VolkareCombatLevel>("heroic");
   const [volkareRaceLevel, setVolkareRaceLevel] = useState<VolkareRaceLevel>("fair");
+  const [magicalSeals, setMagicalSeals] = useState<MagicalSealsVariant | undefined>(undefined);
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
@@ -1061,6 +1069,9 @@ export function SetupScreen({
       if (!nextLaunch || nextLaunch.serverScenario) {
         setHigherLevelStartEnabled(false);
       }
+      if (nextCount < 2) {
+        setMagicalSeals(undefined);
+      }
       setCityLevelOverride(undefined);
     },
     [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
@@ -1125,6 +1136,9 @@ export function SetupScreen({
         isOnlineCreate ? [] : enabledExpansions
       );
       setPlayerCount(nextCount);
+      if (nextCount < 2) {
+        setMagicalSeals(undefined);
+      }
       resizeSeats(nextCount, nextExpansions);
     },
     [
@@ -1223,6 +1237,7 @@ export function SetupScreen({
         ...(isVolkareReturnScenario(launchConfig.scenarioId)
           ? { volkareCombatLevel, volkareRaceLevel }
           : {}),
+        ...(playerCount >= 2 && magicalSeals ? { variants: { magicalSeals } } : {}),
       });
       return;
     }
@@ -1238,6 +1253,7 @@ export function SetupScreen({
     isCurrentTeamScenario,
     isOnlineCreate,
     launchConfig,
+    magicalSeals,
     onCreateOnlineRoom,
     playerCount,
     randomCities,
@@ -1308,7 +1324,8 @@ export function SetupScreen({
       effectiveHigherLevelStart,
       volkareCombatLevel,
       volkareRaceLevel,
-      effectiveVolkareCampTile
+      effectiveVolkareCampTile,
+      playerCount >= 2 ? magicalSeals : undefined
     );
     if (config) onComplete(config);
   }, [
@@ -1323,6 +1340,7 @@ export function SetupScreen({
     enabledExpansions,
     isCurrentTeamScenario,
     launchConfig,
+    magicalSeals,
     playerCount,
     randomCities,
     randomTileOrientation,
@@ -1422,6 +1440,8 @@ export function SetupScreen({
           onVolkareRaceLevelChange={
             isVolkareReturnScenario(selectedScenarioKey) ? setVolkareRaceLevel : undefined
           }
+          magicalSeals={playerCount >= 2 ? magicalSeals : undefined}
+          onMagicalSealsChange={playerCount >= 2 ? setMagicalSeals : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -1471,6 +1491,7 @@ export function SetupScreen({
           pursuitVariant={pursuitVariant}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
+          magicalSeals={playerCount >= 2 ? magicalSeals : undefined}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

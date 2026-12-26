@@ -1293,6 +1293,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             "Force PvP retreat to ({}, {}) (cost {})",
             destination.q, destination.r, cost
         ),
+        LegalAction::RemoveMagicalSeal { row, mana_color } => {
+            format!("Remove Magical Seal on row {row} ({mana_color:?} mana)")
+        }
         LegalAction::ResolveHigherLevelDraft { action } => match action {
             mk_types::legal_action::HigherLevelDraftAction::ClaimFreeAdvancedAction { index } => {
                 format!("Draft: claim free AA #{index}")

@@ -122,6 +122,7 @@ async fn create_game_handler(
             higher_level_influence_per_level: req.higher_level_influence_per_level,
             volkare_combat_level: req.volkare_combat_level,
             volkare_race_level: req.volkare_race_level,
+            variants: req.variants,
             random_cities: req.random_cities.unwrap_or(false),
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
@@ -935,6 +936,7 @@ async fn handle_ws_text_frame(
             higher_level_influence_per_level,
             volkare_combat_level,
             volkare_race_level,
+            variants,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -985,6 +987,7 @@ async fn handle_ws_text_frame(
                     higher_level_influence_per_level,
                     volkare_combat_level,
                     volkare_race_level,
+                    variants,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1050,6 +1053,7 @@ async fn handle_ws_text_frame(
                     higher_level_influence_per_level: None,
                     volkare_combat_level: None,
                     volkare_race_level: None,
+                    variants: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1117,6 +1121,7 @@ async fn handle_ws_text_frame(
             higher_level_influence_per_level,
             volkare_combat_level,
             volkare_race_level,
+            variants,
             randomize_teams,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
@@ -1132,6 +1137,7 @@ async fn handle_ws_text_frame(
                     higher_level_influence_per_level,
                     volkare_combat_level,
                     volkare_race_level,
+                    variants,
                     random_cities: random_cities.unwrap_or(false),
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
@@ -2066,6 +2072,7 @@ mod tests {
                 higher_level_influence_per_level,
                 volkare_combat_level,
                 volkare_race_level,
+                variants,
                 randomize_teams,
             } => {
                 assert_eq!(player_count, 3);
@@ -2084,6 +2091,7 @@ mod tests {
                 assert!(higher_level_influence_per_level.is_none());
                 assert!(volkare_combat_level.is_none());
                 assert!(volkare_race_level.is_none());
+                assert!(variants.is_none());
                 assert!(randomize_teams.is_none());
             }
             _ => panic!("expected create_room"),
@@ -2147,6 +2155,7 @@ mod tests {
             higher_level_influence_per_level: None,
             volkare_combat_level: None,
             volkare_race_level: None,
+            variants: None,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
@@ -9038,5 +9047,82 @@ mod tests {
             .unwrap();
         assert_eq!(created.lobby.starting_level, Some(3));
         assert_eq!(created.lobby.higher_level_influence_per_level, Some(4));
+    }
+
+    #[test]
+    fn magical_seals_variant_propagates_in_multiplayer_and_rejects_solo() {
+        let seals = mk_types::state::CompetitiveVariantsConfig {
+            magical_seals: Some(mk_types::enums::MagicalSealsVariant::Heavy),
+        };
+
+        // Solo scenario rejects magical_seals.
+        let solo_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(11),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            variants: Some(seals),
+            ..NewGameParams::default()
+        });
+        assert!(matches!(solo_err, Err(LobbyError::InvalidScenario(_))));
+
+        // Training drill rejects magical_seals.
+        let drill_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(11),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            launch_mode: Some(LaunchMode::Solo),
+            variants: Some(seals),
+            ..NewGameParams::default()
+        });
+        assert!(matches!(drill_err, Err(LobbyError::InvalidScenario(_))));
+
+        // Hotseat 2p accepts magical_seals and initializes 9 Heavy seals.
+        let session = create_session_from_new_game(NewGameParams {
+            seed: Some(17),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: "player_0".to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: "player_1".to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            variants: Some(seals),
+            ..NewGameParams::default()
+        })
+        .expect("hotseat 2p should accept magical_seals");
+        assert_eq!(session.state.scenario_config.variants, seals);
+        assert_eq!(session.state.magical_seals.len(), 9);
+        assert_eq!(session.state.magical_seals[0].row, 2);
+
+        // Online CreateRoom rejects 1p magical_seals and propagates variants on LobbyState for 2p.
+        let mut registry = RoomRegistry::default();
+        assert!(matches!(
+            registry.create_room_with_options(CreateRoomOptions {
+                player_count: 1,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+                variants: Some(seals),
+                ..Default::default()
+            }),
+            Err(LobbyError::InvalidPlayerCount(_) | LobbyError::InvalidScenario(_))
+        ));
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(23),
+                hero_id: Some(Hero::Arythea),
+                variants: Some(seals),
+                ..Default::default()
+            })
+            .expect("online 2p room should accept magical_seals");
+        assert_eq!(created.lobby.variants, Some(seals));
     }
 }

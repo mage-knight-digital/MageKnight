@@ -159,6 +159,7 @@ export const ACTION_CHOOSE_PVP_ATTENDANCE = "ChoosePvpAttendance" as const;
 export const ACTION_ASSIGN_PVP_DAMAGE_TO_UNIT = "AssignPvpDamageToUnit" as const;
 export const ACTION_STEAL_PVP_ARTIFACT = "StealPvpArtifact" as const;
 export const ACTION_FORCE_PVP_RETREAT = "ForcePvpRetreat" as const;
+export const ACTION_REMOVE_MAGICAL_SEAL = "RemoveMagicalSeal" as const;
 export const PVP_ATTENDANCE_FULL = "full" as const;
 export const PVP_ATTENDANCE_PARTIAL = "partial" as const;
 export const PVP_ARTIFACT_LOCATION_DISCARD = "discard" as const;

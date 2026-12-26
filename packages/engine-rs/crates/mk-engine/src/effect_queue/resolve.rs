@@ -63,7 +63,7 @@ pub(super) fn resolve_one(
         }
         CardEffect::DrawCards { count } => apply_draw_cards(state, player_idx, *count, undo),
         CardEffect::GainFame { amount } => {
-            state.players[player_idx].fame += amount;
+            crate::fame::award_fame(state, player_idx, *amount);
             // TODO: level-up threshold check (Phase 3)
             ResolveResult::Applied
         }

@@ -839,6 +839,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::AssignPvpDamageToUnit { .. } => "AssignPvpDamageToUnit".to_string(),
         LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact".to_string(),
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat".to_string(),
+        LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal".to_string(),
     }
 }
 
@@ -926,6 +927,9 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         } => Some(format!("{card_id} from {location:?}")),
         LegalAction::ForcePvpRetreat { destination, cost } => {
             Some(format!("to ({}, {}) cost {cost}", destination.q, destination.r))
+        }
+        LegalAction::RemoveMagicalSeal { row, mana_color } => {
+            Some(format!("row {row} with {mana_color:?}"))
         }
         LegalAction::ResolveBannerProtection { remove_all } => Some(if *remove_all {
             "remove wounds".to_string()

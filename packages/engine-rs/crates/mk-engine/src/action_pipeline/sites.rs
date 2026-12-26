@@ -621,7 +621,7 @@ pub(super) fn apply_heal_unit_at_site(
             plan.pool_used,
         );
         if fame_bonus > 0 {
-            state.players[player_idx].fame += fame_bonus;
+            crate::fame::award_fame(state, player_idx, fame_bonus);
         }
     }
 
@@ -677,7 +677,7 @@ pub(super) fn apply_spend_healing_on_unit(
     let fame_bonus =
         crate::effect_queue::consume_golden_grail_fame(&mut state.active_modifiers, needed_hp);
     if fame_bonus > 0 {
-        state.players[player_idx].fame += fame_bonus;
+        crate::fame::award_fame(state, player_idx, fame_bonus);
     }
 
     Ok(ApplyResult {
@@ -993,7 +993,7 @@ pub(super) fn apply_altar_tribute(
         .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
 
     // Grant fame
-    state.players[player_idx].fame += altar.fame;
+    crate::fame::award_fame(state, player_idx, altar.fame);
 
     // Conquer the site
     if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
@@ -1229,7 +1229,7 @@ pub(super) fn apply_use_banner_fear(
             &mk_types::ids::UnitInstanceId::from(enemy_instance_id.as_str()),
         );
         // Grant +1 fame without triggering mid-PvP level-up pending choices.
-        state.players[player_idx].fame += 1;
+        crate::fame::award_fame(state, player_idx, 1);
         return Ok(ApplyResult {
             needs_reenumeration: true,
             game_ended: false,
@@ -1332,7 +1332,7 @@ pub(super) fn apply_use_banner_fear(
     }
 
     // Grant +1 fame
-    state.players[player_idx].fame += 1;
+    crate::fame::award_fame(state, player_idx, 1);
     crate::end_turn::process_level_ups_pub(state, player_idx);
 
     crate::skills::skills_complex::mark_dueling_unit_involvement(
@@ -1759,7 +1759,7 @@ pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
             }
         }
         SiteReward::Fame { amount } => {
-            state.players[player_idx].fame += amount;
+            crate::fame::award_fame(state, player_idx, amount);
         }
         SiteReward::CrystalRoll { .. }
         | SiteReward::CrystalChoice { .. }
@@ -1813,7 +1813,7 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
             }
         }
         SiteReward::Fame { amount } => {
-            state.players[player_idx].fame += amount;
+            crate::fame::award_fame(state, player_idx, amount);
         }
         SiteReward::CrystalRoll { count } => {
             // Roll 0-5 mapping to R/B/G/W/Gold/Black.
@@ -1922,11 +1922,11 @@ pub(crate) fn resolve_crystal_rolls(state: &mut GameState, player_idx: usize, co
                 return; // Remaining rolls resume after choice
             } else {
                 // All colors at max → fame +1 instead
-                state.players[player_idx].fame += 1;
+                crate::fame::award_fame(state, player_idx, 1);
             }
         } else {
             // Black → +1 fame
-            state.players[player_idx].fame += 1;
+            crate::fame::award_fame(state, player_idx, 1);
         }
     }
 }

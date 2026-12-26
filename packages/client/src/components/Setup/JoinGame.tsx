@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { HeroId } from "@mage-knight/shared";
 import {
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_MAGICAL_SEALS,
+  formatMagicalSealsLabel,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
@@ -363,6 +365,11 @@ export function JoinGame({
                 ? `, ${lobby.higherLevelInfluencePerLevel} Inf/lvl`
                 : ""}
               )
+            </span>
+          )}
+          {lobby.variants?.magicalSeals && (
+            <span className="setup-spine__context-value">
+              {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(lobby.variants.magicalSeals)})
             </span>
           )}
           {lobby.ambushVariant && (

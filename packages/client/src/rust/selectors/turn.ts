@@ -1,4 +1,5 @@
-import { ACTION_END_MOVEMENT, ACTION_UNDO, type LegalAction } from "../types";
+import type { ManaColor } from "@mage-knight/shared";
+import { ACTION_END_MOVEMENT, ACTION_REMOVE_MAGICAL_SEAL, ACTION_UNDO, type LegalAction } from "../types";
 
 export type TacticOptionKind = "select" | "remove";
 
@@ -89,5 +90,26 @@ export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
     }
   }
 
+  return result;
+}
+
+export interface MagicalSealAction {
+  readonly row: number;
+  readonly manaColor: ManaColor;
+  readonly action: LegalAction;
+}
+
+export function extractMagicalSealActions(actions: LegalAction[]): MagicalSealAction[] {
+  const result: MagicalSealAction[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && ACTION_REMOVE_MAGICAL_SEAL in action) {
+      const payload = action.RemoveMagicalSeal;
+      result.push({
+        row: payload.row,
+        manaColor: payload.mana_color,
+        action,
+      });
+    }
+  }
   return result;
 }

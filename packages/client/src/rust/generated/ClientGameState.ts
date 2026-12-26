@@ -17,6 +17,7 @@ import type { ClientVolkareState } from "./ClientVolkareState";
 import type { DayNightSequence } from "./DayNightSequence";
 import type { FinalScoreResult } from "./FinalScoreResult";
 import type { GamePhase } from "./GamePhase";
+import type { MagicalSeal } from "./MagicalSeal";
 import type { PlayerId } from "./PlayerId";
 import type { RoundPhase } from "./RoundPhase";
 import type { ScenarioId } from "./ScenarioId";
@@ -73,4 +74,8 @@ pursuitVariant?: boolean,
 /**
  * True when the Shades of Tezla "Starting at a Higher Level" draft is enabled.
  */
-higherLevelDraft?: boolean, factionLeaders?: Array<ClientFactionLeaderState>, };
+higherLevelDraft?: boolean, factionLeaders?: Array<ClientFactionLeaderState>, 
+/**
+ * Active Magical Seals on the Fame track, strictly ascending by `row`.
+ */
+magicalSeals?: Array<MagicalSeal>, };

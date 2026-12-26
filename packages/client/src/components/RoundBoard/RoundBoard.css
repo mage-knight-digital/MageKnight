@@ -96,6 +96,53 @@
   background: var(--table-deep);
 }
 
+.round-board__seals {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.25em 0.65em 0.35em;
+  font-size: 0.78em;
+  line-height: 1.2;
+  background: var(--table-deep);
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.round-board__seals-cap {
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.round-board__seals-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.round-board__seal {
+  padding: 0.05em 0.3em;
+  border-radius: 2px;
+  font-weight: 600;
+  opacity: 0.6;
+  color: #111;
+  background: #bbb;
+}
+
+.round-board__seal.is-lowest {
+  opacity: 1;
+  outline: 1px solid var(--accent);
+}
+
+.round-board__seal.is-red { background: #e05a4f; color: #fff; }
+.round-board__seal.is-blue { background: #4a8bd8; color: #fff; }
+.round-board__seal.is-green { background: #4caf6d; color: #fff; }
+.round-board__seal.is-white { background: #f0efe9; color: #1a1d24; }
+.round-board__seal.is-gold { background: #e5b832; color: #1a1d24; }
+.round-board__seal.is-black { background: #262930; color: #e8e6df; }
+
 .round-board__help {
   padding: 0.3em 0.8em 0.4em;
   font-family: var(--font-ui);

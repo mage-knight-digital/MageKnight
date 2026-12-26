@@ -2238,6 +2238,7 @@ fn build_combat_transposition_key(
         interactive_skill_center,
         pending_source_opening_returns,
         night_incantation_players: _,
+        magical_seals,
     } = state;
 
     let player = &players[0];
@@ -2347,6 +2348,16 @@ fn build_combat_transposition_key(
             mk_types::enums::TimeOfDay::Night => 1,
         });
     });
+    enc.write_if_changed(
+        root.is_some_and(|r| magical_seals == &r.magical_seals),
+        |e| {
+            e.write_slice(magical_seals, |e, seal| {
+                e.write_u32(seal.row);
+                e.write_u32(seal.threshold);
+                e.write_mana_color(seal.color);
+            });
+        },
+    );
 
     enc.write_if_changed(root_player.is_some_and(|rp| *id == rp.id), |e| {
         e.write_str(id.as_str());

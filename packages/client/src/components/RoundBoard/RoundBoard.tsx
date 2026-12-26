@@ -4,6 +4,7 @@ import {
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   formatDayNightSequenceSummary,
+  formatEntityName,
   formatTimeOfDay,
   formatTimeOfDayGlyph,
 } from "@mage-knight/shared";
@@ -167,6 +168,9 @@ export function RoundBoard() {
           };
         });
 
+  const magicalSeals = state.magicalSeals ?? [];
+  const lowestSeal = magicalSeals[0];
+
   return (
     <>
       <header className={revealState === REVEAL_REVEALING ? "round-board round-board--arriving" : "round-board"}>
@@ -220,6 +224,29 @@ export function RoundBoard() {
               })}
             </ol>
           ) : null}
+          {lowestSeal && (
+            <div
+              className="round-board__seals"
+              data-testid="magical-seals-strip"
+              title={`Fame capped at ${Math.max(0, lowestSeal.threshold - 1)} until row ${lowestSeal.row} (${formatEntityName(lowestSeal.color)}) seal is broken`}
+            >
+              <span className="round-board__seals-cap">
+                Cap {Math.max(0, lowestSeal.threshold - 1)}
+              </span>
+              <ol className="round-board__seals-list" aria-label="Remaining Magical Seals">
+                {magicalSeals.map((seal, index) => (
+                  <li
+                    key={seal.row}
+                    className={`round-board__seal is-${seal.color}${index === 0 ? " is-lowest" : ""}`}
+                    aria-label={`Row ${seal.row} ${formatEntityName(seal.color)} seal${index === 0 ? " (active cap)" : ""}`}
+                    title={`Row ${seal.row} (Fame ${seal.threshold}): ${formatEntityName(seal.color)} mana`}
+                  >
+                    R{seal.row}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
         </div>
         <button className="round-board__help" type="button" onClick={() => setIsHelpOpen(true)}>
           Keys

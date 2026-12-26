@@ -695,16 +695,20 @@ fn resolve_site_conquest(
                 summary.all_non_summoned_defeated
             };
             // Half fame (rounded up) for the Keep/Mage Tower garrison only: fame was added
-            // incrementally during attacks, so subtract the excess for defeated garrison
-            // enemies while leaving any provoked rampaging enemy fame intact.
+            // incrementally during attacks, so subtract any excess above the uncapped
+            // half-fame of defeated garrison enemies while leaving provoked rampaging enemy
+            // fame intact. Comparing against `defeated_garrison_fame.div_ceil(2)` ensures a
+            // Magical Seal cap never causes over-subtraction from already-clamped fame.
             // Applies on BOTH full victory AND partial-defeat retreat (Conquer & Hold).
-            let garrison_fame = if summary.has_any_required {
-                summary.defeated_garrison_fame.min(summary.fame_gained)
+            let (garrison_awarded, target_half_fame) = if summary.has_any_required {
+                (
+                    summary.defeated_garrison_fame.min(summary.fame_gained),
+                    summary.defeated_garrison_fame.div_ceil(2),
+                )
             } else {
-                summary.fame_gained
+                (summary.fame_gained, summary.fame_gained.div_ceil(2))
             };
-            let half_fame = garrison_fame.div_ceil(2);
-            let reduction = garrison_fame - half_fame;
+            let reduction = garrison_awarded.saturating_sub(target_half_fame);
             if reduction > 0 {
                 state.players[player_idx].fame =
                     state.players[player_idx].fame.saturating_sub(reduction);

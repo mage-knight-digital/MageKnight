@@ -37,7 +37,8 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v19: Shades of Tezla Starting at a Higher Level draft action, mode, and sources (`#546`)
 /// - v20: Volkare Cooperative Combat (Assault & Defense) actions, mode, and sources (`#491`)
 /// - v21: Volkare's Camp variant actions & sources (`AddRegularUnitToOffer`, `PursueStragglers`, `#499`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 21;
+/// - v22: Lost Legion Magical Seals `RemoveMagicalSeal` action and sources (`#503`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 22;
 
 pub(crate) const ACTION_ADD_REGULAR_UNIT_TO_OFFER: &str = "ADD_REGULAR_UNIT_TO_OFFER";
 pub(crate) const ACTION_PURSUE_STRAGGLERS: &str = "PURSUE_STRAGGLERS";
@@ -53,6 +54,10 @@ pub(crate) const SOURCE_VOLKARE_COOP_CANCEL: &str = "volkare_coop.cancel";
 pub(crate) const SOURCE_VOLKARE_COOP_DECLINE_DEFENSE: &str = "volkare_coop.decline_defense";
 pub(crate) const SOURCE_VOLKARE_COOP_PROPOSE: &str = "volkare_coop.propose";
 pub(crate) const SOURCE_VOLKARE_COOP_RESPOND: &str = "volkare_coop.respond";
+
+pub(crate) const ACTION_REMOVE_MAGICAL_SEAL: &str = "REMOVE_MAGICAL_SEAL";
+pub(crate) const SOURCE_COMBAT_REMOVE_MAGICAL_SEAL: &str = "combat.remove_magical_seal";
+pub(crate) const SOURCE_NORMAL_REMOVE_MAGICAL_SEAL: &str = "normal.remove_magical_seal";
 
 pub(crate) const ACTION_RESOLVE_HIGHER_LEVEL_DRAFT: &str = "RESOLVE_HIGHER_LEVEL_DRAFT";
 pub(crate) const MODE_PENDING_HIGHER_LEVEL_DRAFT: &str = "pending_higher_level_draft";
@@ -360,6 +365,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
     ACTION_PROPOSE_VOLKARE_COOP,
     ACTION_RESPOND_TO_VOLKARE_COOP,
+    ACTION_REMOVE_MAGICAL_SEAL,
     "REROLL_SOURCE_DICE",
     "RESOLVE_ATTACK",
     "RESOLVE_BANNER_PROTECTION",
@@ -432,6 +438,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "combat.play_card.sideways.move", "combat.play_card.sideways.influence",
     "combat.play_card.sideways.attack", "combat.play_card.sideways.block",
     "combat.resolve_attack",
+    SOURCE_COMBAT_REMOVE_MAGICAL_SEAL,
     "combat.skills.activate", SOURCE_COMBAT_FLIP_SKILL_BACK, "combat.units.activate",
     "combat.thugs_payment",
     "combat.use_banner_courage",
@@ -462,6 +469,7 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "normal.faction_tokens.discard_fame",
     "normal.faction_tokens.discard_influence",
     "normal.move",
+    SOURCE_NORMAL_REMOVE_MAGICAL_SEAL,
     "normal.play_card.basic", "normal.play_card.powered",
     "normal.play_card.sideways.move", "normal.play_card.sideways.influence",
     "normal.play_card.sideways.attack", "normal.play_card.sideways.block",
@@ -564,15 +572,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v21() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 21);
+    fn golden_vocab_fingerprints_match_v22() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 22);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 101, 0x2b5f_559f_3acc_c36c),
+            (ACTION_TYPE_VOCAB_NAME, 102, 0x0),
             (MODE_VOCAB_NAME, 34, 0x6dca_c9e6_70f6_dce1),
-            (SOURCE_VOCAB_NAME, 170, 0x161f_ca04_943e_2bf4),
+            (SOURCE_VOCAB_NAME, 172, 0x0),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
