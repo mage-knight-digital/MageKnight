@@ -1208,6 +1208,7 @@ fn on_her_own_plus_3_blocks_recruit_unit() {
         &mk_types::ids::UnitId::from(UNIT_PEASANTS),
         0,
         4,
+        false,
     );
     assert!(
         recruit_err.is_err(),
@@ -1239,6 +1240,7 @@ fn on_her_own_plus_3_blocks_recruit_unit() {
             &mk_types::ids::UnitId::from(UNIT_PEASANTS),
             0,
             0,
+            true,
         )
         .is_err(),
         "validate_recruit_unit must reject 0-cost Bonds of Loyalty recruitment when CannotRecruit is active"
@@ -1421,6 +1423,7 @@ fn on_her_own_choice_1_allows_recruit_and_recruit_first_auto_grants_1() {
         unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         offer_index: 0,
         influence_cost: 4,
+        use_bonds_of_loyalty: false,
     };
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(actions.actions.contains(&recruit_action));
@@ -1443,6 +1446,7 @@ fn on_her_own_choice_1_allows_recruit_and_recruit_first_auto_grants_1() {
             unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
             offer_index: 0,
             influence_cost: 4,
+            use_bonds_of_loyalty: false,
         },
         epoch,
     )
@@ -1592,6 +1596,7 @@ fn on_her_own_undo_restores_cannot_recruit_and_reenables_recruit() {
         unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         offer_index: 0,
         influence_cost: 4,
+        use_bonds_of_loyalty: false,
     };
 
     let before_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1759,6 +1764,7 @@ fn arcane_disguise_x_space_bypass_for_interaction_and_commerce() {
         unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         offer_index: 0,
         influence_cost: 4,
+        use_bonds_of_loyalty: false,
     };
     assert!(
         interacting.actions.contains(&recruit_peasants),
@@ -1850,6 +1856,7 @@ fn arcane_disguise_plus_5_suppresses_bonus_and_thugs_penalty() {
         unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_THUGS),
         offer_index: 0,
         influence_cost: 5,
+        use_bonds_of_loyalty: false,
     };
     assert!(
         after.actions.contains(&recruit_thugs),
@@ -1888,6 +1895,7 @@ fn arcane_disguise_plus_5_suppresses_bonus_and_thugs_penalty() {
             unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_HERO_BLUE),
             offer_index: 0,
             influence_cost: 9,
+            use_bonds_of_loyalty: false,
         }),
         "Hero Blue must cost neutral 9 when IgnoreReputation is active"
     );

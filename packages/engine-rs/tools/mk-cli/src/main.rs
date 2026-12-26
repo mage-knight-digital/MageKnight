@@ -1008,12 +1008,20 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::RecruitUnit {
             unit_id,
             influence_cost,
+            use_bonds_of_loyalty,
             ..
         } => {
             let name = get_unit(unit_id.as_str())
                 .map(|d| d.name)
                 .unwrap_or("?");
-            format!("Recruit {} (cost: {} influence)", name, influence_cost)
+            if *use_bonds_of_loyalty {
+                format!(
+                    "Recruit {} (cost: {} influence) [Bonds of Loyalty]",
+                    name, influence_cost
+                )
+            } else {
+                format!("Recruit {} (cost: {} influence)", name, influence_cost)
+            }
         }
         LegalAction::ActivateUnit {
             unit_instance_id,

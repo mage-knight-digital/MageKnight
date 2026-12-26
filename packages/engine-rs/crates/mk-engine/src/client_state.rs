@@ -406,6 +406,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             })
             .collect(),
         attached_banners: player.attached_banners.to_vec(),
+        bonds_of_loyalty_unit_instance_id: player.bonds_of_loyalty_unit_instance_id.clone(),
 
         skills: player.skills.clone(),
 
@@ -3405,5 +3406,42 @@ mod tests {
             assert!(other_pending.options.is_empty());
             assert!(other_pending.card_ids.is_empty());
         }
+    }
+
+    #[test]
+    fn client_player_exposes_bonds_unit_instance_id_and_preserves_raw_command_tokens() {
+        const SPECTATOR_ID: &str = "spectator";
+        const BOUND_UNIT_INSTANCE: &str = "unit_0";
+        let mut state = create_solo_game(42, Hero::Norowas);
+        crate::setup::place_initial_tiles(&mut state);
+        let self_id = state.players[0].id.clone();
+        let other_id = PlayerId::from(SPECTATOR_ID);
+        state.players[0]
+            .skills
+            .push(SkillId::from(mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY));
+
+        // When Bonds slot is empty: field is None and omitted from serialized JSON.
+        let empty_view = to_client_state(&state, &self_id);
+        assert_eq!(empty_view.players[0].command_tokens, 1);
+        assert_eq!(empty_view.players[0].bonds_of_loyalty_unit_instance_id, None);
+        let empty_json = serde_json::to_value(&empty_view.players[0]).unwrap();
+        assert!(empty_json.get("bondsOfLoyaltyUnitInstanceId").is_none());
+
+        // When Bonds slot is occupied: exposed for both self and opponents, command_tokens stays raw.
+        let bound_id = mk_types::ids::UnitInstanceId::from(BOUND_UNIT_INSTANCE);
+        state.players[0].bonds_of_loyalty_unit_instance_id = Some(bound_id.clone());
+        let self_view = to_client_state(&state, &self_id);
+        let other_view = to_client_state(&state, &other_id);
+        assert_eq!(self_view.players[0].command_tokens, 1);
+        assert_eq!(
+            self_view.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+            Some(&bound_id)
+        );
+        assert_eq!(
+            other_view.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+            Some(&bound_id)
+        );
+        let bound_json = serde_json::to_value(&self_view.players[0]).unwrap();
+        assert_eq!(bound_json["bondsOfLoyaltyUnitInstanceId"], BOUND_UNIT_INSTANCE);
     }
 }

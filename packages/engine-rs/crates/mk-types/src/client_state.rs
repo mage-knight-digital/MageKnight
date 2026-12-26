@@ -321,6 +321,10 @@ pub struct ClientPlayer {
     // Units
     pub units: Vec<ClientPlayerUnit>,
     pub attached_banners: Vec<BannerAttachment>,
+    /// Instance ID of the unit bound to Norowas's Bonds of Loyalty slot, if occupied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub bonds_of_loyalty_unit_instance_id: Option<UnitInstanceId>,
 
     // Skills
     pub skills: Vec<SkillId>,
