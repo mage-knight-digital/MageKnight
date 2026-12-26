@@ -1558,6 +1558,8 @@ async fn websocket_contract_fixture() {
         city_level: None,
         starting_level: None,
         higher_level_influence_per_level: None,
+        volkare_combat_level: None,
+        volkare_race_level: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

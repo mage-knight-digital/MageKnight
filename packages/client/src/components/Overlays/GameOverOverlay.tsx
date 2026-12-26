@@ -96,17 +96,23 @@ function formatObjectiveBanner(result: FinalScoreResult): {
   if (result.objectiveCompleted === undefined) {
     return null;
   }
+  const hasVolkare = result.config.modules.some((m) => m.type === SCORING_MODULE_VOLKARE);
   const hasRelic = result.config.modules.some((m) => m.type === SCORING_MODULE_RELIC);
   const isCoopOrSoloRelic = result.config.modules.some(
     (m) => m.type === SCORING_MODULE_RELIC && !m.titleName
   );
   if (!result.objectiveCompleted) {
     return {
-      text: isCoopOrSoloRelic
-        ? "Defeat — Not All Relic Pieces Found"
-        : "Game Over — Mission Incomplete",
+      text: hasVolkare
+        ? "Defeat — Volkare Prevails"
+        : isCoopOrSoloRelic
+          ? "Defeat — Not All Relic Pieces Found"
+          : "Game Over — Mission Incomplete",
       succeeded: false,
     };
+  }
+  if (hasVolkare) {
+    return { text: "Victory — Volkare Defeated!", succeeded: true };
   }
   if (hasRelic) {
     return { text: "Victory — All Relic Pieces Found!", succeeded: true };

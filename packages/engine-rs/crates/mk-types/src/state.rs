@@ -41,7 +41,8 @@ pub const MAX_SOURCE_DICE: usize = 8;
 /// Max tiles placed on map.
 pub const MAX_TILES: usize = 24;
 /// Max enemies on a hex.
-pub const MAX_HEX_ENEMIES: usize = 8;
+/// Maximum enemies on a single map hex (scaled city levels up to 22 produce 10 defenders).
+pub const MAX_HEX_ENEMIES: usize = 16;
 /// Max rampaging enemies on a hex.
 pub const MAX_RAMPAGING_PER_HEX: usize = 4;
 /// Max attached banners (matches MAX_UNITS; covers all 6 banners plus temporary Mysterious Box).
@@ -1554,6 +1555,76 @@ pub struct PursuingEnemy {
     pub rampaging_type: Option<RampagingEnemyType>,
 }
 
+/// Independent difficulty parameters for Volkare's Return (#506) and Blitz (#507).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct VolkareDifficultyConfig {
+    pub combat_level: VolkareCombatLevel,
+    pub race_level: VolkareRaceLevel,
+}
+
+/// Scenario card movement directions for Volkare in Phase 1 (and Phase 2 tie-breaks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolkareDirectionTable {
+    pub green: crate::hex::HexDirection,
+    pub blue: crate::hex::HexDirection,
+    pub white: crate::hex::HexDirection,
+}
+
+/// Verified from official Lost Legion Rulebook p. 12–13 + Scenario Card `334/377`
+/// in the engine's `StartingB` / `Open4` lattice frame (`StartingB=(0, 0)`, forward = `NE/E/SE`):
+/// - `white: NE` `(1,-1)` exits Camp through Mountain along the `col = -1` left border
+/// - `blue:  E`  `(1, 0)` exits Camp through Wasteland/Draconum straight forward (also `Red` Phase 2 tie-breaker & `Frenzy`)
+/// - `green: SE` `(0, 1)` exits Camp through Desert/Village toward the right border
+pub const VOLKARE_RETURN_DIRECTIONS: VolkareDirectionTable = VolkareDirectionTable {
+    green: crate::hex::HexDirection::SE,
+    blue: crate::hex::HexDirection::E,
+    white: crate::hex::HexDirection::NE,
+};
+
+/// Resolved configuration for Volkare's Return (#506) and Blitz Variant (#507).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolkareReturnConfig {
+    pub difficulty: VolkareDifficultyConfig,
+    pub volkare_level: u32,
+    pub volkare_deck_wounds: u32,
+    pub indecisive_unit_count: u32,
+    pub directions: VolkareDirectionTable,
+    /// Retreat wounds for Rounds `[1-2, 3-4, 5-6]`.
+    pub retreat_wounds_by_round: [u32; 3],
+    /// True in #506 (Phase 3 fend-off/plunder); configured by #507.
+    pub allow_city_plunder_and_fend_off: bool,
+}
+
+/// Action kind driving a multi-step Volkare turn across combat pauses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareTurnStepKind {
+    Move { color: BasicManaColor },
+    RedAction,
+    RedSpell,
+}
+
+/// Continuation state for a multi-step Volkare turn (Spell/Frenzy Step 2 or post-combat withdrawal).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingVolkareTurn {
+    pub card_action: VolkareTurnStepKind,
+    pub steps_remaining: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub came_from: Option<HexCoord>,
+    #[serde(default)]
+    pub ended_on_target_hex: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_to_origin_after_combat: Option<HexCoord>,
+    #[serde(default)]
+    pub is_phase3_city_defense: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_player_idx: Option<usize>,
+}
+
 /// Volkare entity state (Lost Legion antagonist).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VolkareState {
@@ -1569,6 +1640,15 @@ pub struct VolkareState {
     pub deed_deck: Vec<CardId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deed_discard: Vec<CardId>,
+    /// Crystal color marking each slot in `offers.units` (`None` = unmarked / mid-round addition).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indecisive_unit_marks: Vec<Option<ManaColor>>,
+    /// Unused non-interactive skills from Volkare's Hero for solo Common Skill additions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_hero_skills: Vec<SkillId>,
+    /// Multi-step turn continuation (Spell/Frenzy Step 2 or post-combat Hero withdrawal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_turn: Option<PendingVolkareTurn>,
 }
 
 /// Dummy player for solo mode.
@@ -1773,6 +1853,9 @@ pub struct ScenarioConfig {
     /// Enable 4-player 2v2 Team Game rules (rulebook p. 14).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub teams_enabled: bool,
+    /// Volkare's Return (#506) / Blitz (#507) scenario configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volkare_return: Option<VolkareReturnConfig>,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

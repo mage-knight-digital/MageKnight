@@ -242,4 +242,8 @@ export interface GameConfig {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
   };
+  /** Optional Volkare's Return / Blitz independent combat difficulty level. */
+  readonly volkareCombatLevel?: import("./scenarios").VolkareCombatLevel;
+  /** Optional Volkare's Return / Blitz independent race difficulty level. */
+  readonly volkareRaceLevel?: import("./scenarios").VolkareRaceLevel;
 }

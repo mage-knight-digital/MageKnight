@@ -145,6 +145,14 @@ function isLobby(value: unknown): boolean {
       (typeof value["higherLevelInfluencePerLevel"] === "number" &&
         isValidHigherLevelInfluencePerLevel(value["higherLevelInfluencePerLevel"]))) &&
     (value["higherLevelInfluencePerLevel"] === undefined || value["startingLevel"] !== undefined) &&
+    (value["volkareCombatLevel"] === undefined ||
+      value["volkareCombatLevel"] === "daring" ||
+      value["volkareCombatLevel"] === "heroic" ||
+      value["volkareCombatLevel"] === "legendary") &&
+    (value["volkareRaceLevel"] === undefined ||
+      value["volkareRaceLevel"] === "fair" ||
+      value["volkareRaceLevel"] === "tight" ||
+      value["volkareRaceLevel"] === "thrilling") &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&

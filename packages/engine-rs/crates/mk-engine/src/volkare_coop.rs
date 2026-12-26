@@ -1241,6 +1241,10 @@ fn finalize_volkare_coop(
 
     if volkare_army_defeated {
         crate::volkare::remove_volkare_from_map(state);
+        crate::action_pipeline::check_volkare_defeated_scenario_end(
+            state,
+            coop.mode == VolkareCoopMode::Defense,
+        );
     }
 
     let mut troops_defeated = Vec::new();
@@ -1340,8 +1344,7 @@ pub(crate) fn on_volkare_coop_finished(
     state: &mut GameState,
     outcome: VolkareCoopOutcome,
 ) -> VolkareTurnOutcome {
-    state.last_volkare_coop_outcome = Some(outcome);
-    VolkareTurnOutcome::Completed
+    crate::volkare::handle_volkare_coop_finished(state, outcome)
 }
 
 /// Enumerate eligible invitees for a Cooperative Assault on Volkare at `volkare_coord`.

@@ -39,6 +39,8 @@ export interface OfferCardData {
   readonly onAcquire?: () => void;
   /** An Advanced Action a monastery put in the unit offer. */
   readonly isAction?: boolean;
+  /** Indecisive Unit crystal color marking this unit offer slot (Volkare's Return / Blitz). */
+  readonly indecisiveColor?: string;
 }
 
 export interface UnitRewardBanner {
@@ -250,9 +252,12 @@ export function buildOfferPaneCards(
         ? selectedDisbandUnitId
         : null;
 
+    const indecisiveMarks = state.volkare?.indecisiveUnitMarks;
     const unitCards: OfferCardData[] = state.offers.units.map((unitId, offerIndex) => {
       const unit = getUnit(unitId);
       const isElite = unit?.type === UNIT_TYPE_ELITE;
+      const rawMark = indecisiveMarks?.[offerIndex];
+      const markField = rawMark ? { indecisiveColor: rawMark } : {};
 
       const unitRewardOpt =
         directUnitOptions.find((opt) => opt.rewardIndex === offerIndex && opt.unitId === unitId) ??
@@ -264,6 +269,7 @@ export function buildOfferPaneCards(
           canAcquire: true,
           acquireLabel: SELECT_UNIT_REWARD_FREE,
           isElite,
+          ...markField,
           onAcquire: () => sendAction(unitRewardOpt.action),
         };
       }
@@ -279,6 +285,7 @@ export function buildOfferPaneCards(
               canAcquire: true,
               acquireLabel: REPLACE_UNIT_REWARD_FREE,
               isElite,
+              ...markField,
               onAcquire: () => sendAction(match.action),
             };
           }
@@ -288,6 +295,7 @@ export function buildOfferPaneCards(
             canAcquire: false,
             acquireLabel: DISBAND_FIRST_LABEL,
             isElite,
+            ...markField,
             onAcquire: undefined,
           };
         }
@@ -299,6 +307,7 @@ export function buildOfferPaneCards(
           canAcquire: false,
           acquireLabel: UNAVAILABLE_LABEL,
           isElite,
+          ...markField,
           onAcquire: undefined,
         };
       }
@@ -313,6 +322,7 @@ export function buildOfferPaneCards(
         canAcquire: Boolean(recruitInfo),
         acquireLabel: recruitInfo ? `Recruit for ${recruitInfo.influenceCost} Influence` : "",
         isElite,
+        ...markField,
         onAcquire: recruitInfo ? () => sendAction(recruitInfo.action) : undefined,
       };
     });

@@ -4,7 +4,7 @@ use mk_data::scenarios::{
     SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
 };
 use mk_types::client_state::ClientGameState;
-use mk_types::enums::{DayNightSequence, Hero, Team};
+use mk_types::enums::{DayNightSequence, Hero, Team, VolkareCombatLevel, VolkareRaceLevel};
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
@@ -122,6 +122,12 @@ pub struct LobbyState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub higher_level_influence_per_level: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub volkare_combat_level: Option<VolkareCombatLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub volkare_race_level: Option<VolkareRaceLevel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +189,12 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub higher_level_influence_per_level: Option<u32>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub volkare_combat_level: Option<VolkareCombatLevel>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub volkare_race_level: Option<VolkareRaceLevel>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub randomize_teams: Option<bool>,
@@ -289,6 +301,12 @@ pub enum ClientMessage {
         #[serde(default, rename = "higherLevelInfluencePerLevel")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         higher_level_influence_per_level: Option<u32>,
+        #[serde(default, rename = "volkareCombatLevel")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        volkare_combat_level: Option<VolkareCombatLevel>,
+        #[serde(default, rename = "volkareRaceLevel")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        volkare_race_level: Option<VolkareRaceLevel>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -379,6 +397,12 @@ pub enum ClientMessage {
         #[serde(default, rename = "higherLevelInfluencePerLevel")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         higher_level_influence_per_level: Option<u32>,
+        #[serde(default, rename = "volkareCombatLevel")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        volkare_combat_level: Option<VolkareCombatLevel>,
+        #[serde(default, rename = "volkareRaceLevel")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        volkare_race_level: Option<VolkareRaceLevel>,
         #[serde(default, rename = "randomizeTeams")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         randomize_teams: Option<bool>,

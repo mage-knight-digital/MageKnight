@@ -641,7 +641,7 @@ pub(super) fn execute_free_recruit(
     offer_index: usize,
     undo: Option<&mut UndoStack>,
 ) {
-    let unit_id = state.offers.units.remove(offer_index);
+    let unit_id = crate::volkare::remove_unit_offer_at(state, offer_index);
     let unit_def = mk_data::units::get_unit(unit_id.as_str());
     let instance_id = mk_types::ids::UnitInstanceId::from(
         format!("unit_{}", state.next_instance_counter).as_str(),
@@ -665,7 +665,7 @@ pub(super) fn execute_free_recruit(
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     // Replenish offer from unit deck
     if let Some(next_unit) = state.decks.unit_deck.pop() {
-        state.offers.units.push(next_unit);
+        crate::volkare::push_unit_offer(state, next_unit);
         if let Some(stack) = undo {
             stack.set_checkpoint();
         }

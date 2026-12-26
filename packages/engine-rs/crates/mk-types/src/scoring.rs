@@ -260,7 +260,7 @@ pub struct FactionModuleConfig {
 }
 
 /// Volkare scoring module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct VolkareModuleConfig {

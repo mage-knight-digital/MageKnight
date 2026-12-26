@@ -8,16 +8,18 @@ use mk_data::cards::{get_card, CARD_WOUND};
 use mk_data::heroes::build_starting_deck_for_expansions;
 use mk_data::offers::COMPETITIVE_SPELL_IDS;
 use mk_data::pile_helpers::TokenPileStore;
-use mk_types::enums::{BasicManaColor, DeedCardType, Hero, ManaColor, TimeOfDay};
-use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, EnemyTokenId, PlayerId, SourceDieId};
+use mk_types::enums::{BasicManaColor, DeedCardType, EnemyColor, Hero, ManaColor, SiteType, TimeOfDay};
+use mk_types::hex::{HexCoord, HexDirection};
+use mk_types::ids::{CardId, EnemyTokenId, PlayerId, SourceDieId, UnitId};
 use mk_types::legal_action::VolkareAttackDecision;
 use mk_types::pending::{ActivePending, PendingVolkareAttackChoice};
 use mk_types::rng::RngState;
 use mk_types::scoring::ExpansionId;
 use mk_types::state::{
-    GameState, PendingVolkareAttack, PlayerFlags, VolkareArmyState, VolkareAttackOutcome,
-    VolkareAttackPhase, VolkareFleeConsequence, VolkareMovementMode, VolkareState,
+    GameState, PendingVolkareAttack, PendingVolkareTurn, PlayerFlags, VolkareArmyState,
+    VolkareAttackOutcome, VolkareAttackPhase, VolkareCoopOutcome, VolkareDirectionTable,
+    VolkareFleeConsequence, VolkareMovementMode, VolkareReturnConfig, VolkareState,
+    VolkareTurnStepKind,
 };
 
 use crate::action_result::{ApplyError, ApplyResult};
@@ -67,6 +69,54 @@ pub struct VolkareMoveResult {
     pub on_map: bool,
 }
 
+/// Distinct mana crystal colors assigned to Indecisive Unit offer slots (#506).
+pub const INDECISIVE_UNIT_COLORS: [ManaColor; 6] = [
+    ManaColor::Red,
+    ManaColor::Blue,
+    ManaColor::Green,
+    ManaColor::White,
+    ManaColor::Gold,
+    ManaColor::Black,
+];
+
+/// Remove a unit from `state.offers.units` while keeping `indecisive_unit_marks` index-locked.
+pub(crate) fn remove_unit_offer_at(state: &mut GameState, idx: usize) -> UnitId {
+    let unit_id = state.offers.units.remove(idx);
+    if let Some(ref mut volkare) = state.volkare {
+        if idx < volkare.indecisive_unit_marks.len() {
+            volkare.indecisive_unit_marks.remove(idx);
+        }
+    }
+    unit_id
+}
+
+/// Append a unit to `state.offers.units`, keeping mid-round additions unmarked (`None`).
+pub(crate) fn push_unit_offer(state: &mut GameState, unit_id: UnitId) {
+    state.offers.units.push(unit_id);
+    if let Some(ref mut volkare) = state.volkare {
+        if state.scenario_config.volkare_return.is_some() {
+            while volkare.indecisive_unit_marks.len() + 1 < state.offers.units.len() {
+                volkare.indecisive_unit_marks.push(None);
+            }
+            volkare.indecisive_unit_marks.push(None);
+        }
+    }
+}
+
+/// Assign Indecisive Unit mana crystal marks to the first `indecisive_unit_count` slots.
+pub(crate) fn refresh_indecisive_unit_marks(state: &mut GameState) {
+    let Some(ref vr) = state.scenario_config.volkare_return else {
+        return;
+    };
+    let count = (vr.indecisive_unit_count as usize).min(INDECISIVE_UNIT_COLORS.len());
+    let offer_len = state.offers.units.len();
+    if let Some(ref mut volkare) = state.volkare {
+        volkare.indecisive_unit_marks = (0..offer_len)
+            .map(|i| (i < count).then(|| INDECISIVE_UNIT_COLORS[i]))
+            .collect();
+    }
+}
+
 /// Spawn Volkare onto `state`, rolling his initial mana die via `state.rng`.
 ///
 /// If Volkare already exists with an attached army, any tokens still owned by that army
@@ -94,6 +144,9 @@ pub fn spawn_volkare(
         army: None,
         deed_deck: Vec::new(),
         deed_discard: Vec::new(),
+        indecisive_unit_marks: Vec::new(),
+        extra_hero_skills: Vec::new(),
+        pending_turn: None,
     });
     if movement_mode == VolkareMovementMode::Moving {
         let volkare_id = PlayerId::from(VOLKARE_ACTOR_ID);
@@ -575,15 +628,527 @@ pub(crate) fn on_volkare_attack_finished(
     state: &mut GameState,
     outcome: VolkareAttackOutcome,
 ) -> VolkareTurnOutcome {
-    state.last_volkare_attack_outcome = Some(outcome);
+    state.last_volkare_attack_outcome = Some(outcome.clone());
+    if state.scenario_config.volkare_return.is_none() {
+        return VolkareTurnOutcome::Completed;
+    }
+    let defeated_count = outcome
+        .combat_outcome
+        .as_ref()
+        .map_or(0, |c| c.troops_defeated.len());
+    finish_pending_volkare_step(state, true, defeated_count)
+}
+
+/// Scenario hook for cooperative Volkare defense completion (#506, #508).
+pub(crate) fn handle_volkare_coop_finished(
+    state: &mut GameState,
+    outcome: VolkareCoopOutcome,
+) -> VolkareTurnOutcome {
+    state.last_volkare_coop_outcome = Some(outcome.clone());
+    if state.scenario_config.volkare_return.is_none() {
+        return VolkareTurnOutcome::Completed;
+    }
+    finish_pending_volkare_step(state, outcome.agreement_reached, outcome.troops_defeated.len())
+}
+
+fn finish_pending_volkare_step(
+    state: &mut GameState,
+    agreement_reached: bool,
+    defeated_count: usize,
+) -> VolkareTurnOutcome {
+    let Some(mut pending) = state.volkare.as_mut().and_then(|v| v.pending_turn.take()) else {
+        return VolkareTurnOutcome::Completed;
+    };
+    if state.volkare.as_ref().is_some_and(|v| v.is_defeated) {
+        return VolkareTurnOutcome::Completed;
+    }
+    if let Some(origin) = pending.return_to_origin_after_combat.take() {
+        if let Some(ref mut volkare) = state.volkare {
+            volkare.position = Some(origin);
+        }
+    }
+    let Some(vr) = state.scenario_config.volkare_return.clone() else {
+        return VolkareTurnOutcome::Completed;
+    };
+
+    if pending.is_phase3_city_defense {
+        pending.is_phase3_city_defense = false;
+        let Some(city) = revealed_city_coord(state) else {
+            return VolkareTurnOutcome::Completed;
+        };
+        if !agreement_reached {
+            handle_undefended_city_plunder(state, city, &vr);
+            if state.game_ended {
+                return VolkareTurnOutcome::Completed;
+            }
+        } else if !vr.allow_city_plunder_and_fend_off || defeated_count < state.players.len() {
+            crate::end_turn::finalize_volkare_loss(state);
+            return VolkareTurnOutcome::Completed;
+        } else {
+            fend_off_volkare_from_city(state, city, vr.directions.blue);
+            pending.came_from = None;
+        }
+
+        if pending.steps_remaining > 0 {
+            if let Some(ref mut volkare) = state.volkare {
+                volkare.pending_turn = Some(pending);
+            }
+            return advance_volkare_steps(state);
+        }
+        return VolkareTurnOutcome::Completed;
+    }
+
+    if pending.steps_remaining > 0 {
+        if let Some(ref mut volkare) = state.volkare {
+            volkare.pending_turn = Some(pending);
+        }
+        return advance_volkare_steps(state);
+    }
+
+    if pending.ended_on_target_hex {
+        withdraw_heroes_on_volkare_hex(state, pending.came_from, pending.target_player_idx);
+    }
     VolkareTurnOutcome::Completed
+}
+
+fn direction_for_color(directions: VolkareDirectionTable, color: BasicManaColor) -> HexDirection {
+    match color {
+        BasicManaColor::Green => directions.green,
+        BasicManaColor::Blue | BasicManaColor::Red => directions.blue,
+        BasicManaColor::White => directions.white,
+    }
+}
+
+/// Exact integer dot product between two axial unit direction vectors on the pointy-top lattice.
+/// Larger values correspond to smaller angular separation (`2` = 0°, `1` = 60°, `-1` = 120°, `-2` = 180°).
+fn hex_dir_dot(a: HexDirection, b: HexDirection) -> i32 {
+    let (aq, ar) = a.offset();
+    let (bq, br) = b.offset();
+    2 * aq * bq + aq * br + ar * bq + 2 * ar * br
+}
+
+fn revealed_city_coord(state: &GameState) -> Option<HexCoord> {
+    state
+        .map
+        .hexes
+        .values()
+        .find(|h| h.site.as_ref().is_some_and(|s| s.site_type == SiteType::City))
+        .map(|h| h.coord)
+}
+
+fn retreat_wounds_for_round(vr: &VolkareReturnConfig, round: u32) -> u32 {
+    match round {
+        1..=2 => vr.retreat_wounds_by_round[0],
+        3..=4 => vr.retreat_wounds_by_round[1],
+        _ => vr.retreat_wounds_by_round[2],
+    }
+}
+
+fn has_remaining_tiles(state: &GameState) -> bool {
+    !state.map.tile_deck.countryside.is_empty() || !state.map.tile_deck.core.is_empty()
+}
+
+fn unfilled_slot_covering(state: &GameState, coord: HexCoord) -> Option<HexCoord> {
+    state
+        .map
+        .tile_slots
+        .values()
+        .find(|slot| !slot.filled && slot.coord.distance(coord) <= 1)
+        .map(|slot| slot.coord)
+}
+
+fn is_valid_phase1_target(state: &GameState, coord: HexCoord) -> bool {
+    state.map.hexes.contains_key(&coord.key())
+        || (has_remaining_tiles(state) && unfilled_slot_covering(state, coord).is_some())
+}
+
+fn resolve_phase1_target(state: &GameState, pos: HexCoord, desired_dir: HexDirection) -> Option<HexCoord> {
+    let primary = pos.neighbor(desired_dir);
+    if is_valid_phase1_target(state, primary) {
+        return Some(primary);
+    }
+    HexDirection::ALL
+        .into_iter()
+        .filter(|&d| is_valid_phase1_target(state, pos.neighbor(d)))
+        .max_by_key(|&d| hex_dir_dot(d, desired_dir))
+        .map(|d| pos.neighbor(d))
+}
+
+fn active_heroes_at_coord(state: &GameState, coord: HexCoord) -> Vec<usize> {
+    state
+        .players
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !p.flags.contains(PlayerFlags::ELIMINATED) && p.position == Some(coord))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn cyclic_order_after_volkare(state: &GameState, player_idx: usize) -> usize {
+    let len = state.turn_order.len().max(1);
+    let pid = &state.players[player_idx].id;
+    let Some(pos) = state.turn_order.iter().position(|id| id == pid) else {
+        return usize::MAX;
+    };
+    let volkare_pos = state.current_player_index as usize % len;
+    (pos + len - volkare_pos) % len
+}
+
+fn select_red_target(state: &GameState, origin: HexCoord, max_range: u32) -> Option<usize> {
+    for dist in 1..=max_range {
+        let mut candidates: Vec<usize> = state
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                !p.flags.contains(PlayerFlags::ELIMINATED)
+                    && p.position.is_some_and(|pos| origin.distance(pos) == dist)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if !candidates.is_empty() {
+            candidates.sort_by_key(|&idx| {
+                (
+                    std::cmp::Reverse(state.players[idx].fame),
+                    cyclic_order_after_volkare(state, idx),
+                )
+            });
+            return Some(candidates[0]);
+        }
+    }
+    None
+}
+
+fn handle_undefended_city_plunder(state: &mut GameState, city: HexCoord, vr: &VolkareReturnConfig) {
+    let already_burned = state
+        .map
+        .hexes
+        .get(&city.key())
+        .and_then(|h| h.site.as_ref())
+        .is_some_and(|s| s.is_burned);
+    if !vr.allow_city_plunder_and_fend_off || already_burned {
+        if let Some(ref mut v) = state.volkare {
+            v.pending_turn = None;
+        }
+        crate::end_turn::finalize_volkare_loss(state);
+        return;
+    }
+    if let Some(site) = state
+        .map
+        .hexes
+        .get_mut(&city.key())
+        .and_then(|h| h.site.as_mut())
+    {
+        site.is_burned = true;
+    }
+}
+
+fn fend_off_volkare_from_city(state: &mut GameState, city: HexCoord, fallback_dir: HexDirection) {
+    let Some(pos) = state.volkare.as_ref().and_then(|v| v.position) else {
+        return;
+    };
+    let away_dir = HexDirection::ALL
+        .into_iter()
+        .find(|&d| city.neighbor(d) == pos)
+        .unwrap_or(fallback_dir);
+    let target = HexDirection::ALL
+        .into_iter()
+        .filter(|&d| pos.neighbor(d).distance(city) == 2)
+        .max_by_key(|&d| (hex_dir_dot(d, away_dir), hex_dir_dot(d, fallback_dir)))
+        .map(|d| pos.neighbor(d));
+    if let Some(dest) = target {
+        let _ = execute_volkare_move(state, dest);
+    }
+}
+
+fn withdraw_heroes_on_volkare_hex(
+    state: &mut GameState,
+    came_from: Option<HexCoord>,
+    preferred_player_idx: Option<usize>,
+) {
+    let Some(volkare_pos) = state.volkare.as_ref().and_then(|v| v.position) else {
+        return;
+    };
+    let heroes: Vec<usize> = match preferred_player_idx {
+        Some(idx)
+            if state
+                .players
+                .get(idx)
+                .is_some_and(|p| p.position == Some(volkare_pos)) =>
+        {
+            vec![idx]
+        }
+        _ => active_heroes_at_coord(state, volkare_pos),
+    };
+    for player_idx in heroes {
+        let candidates_excl: Vec<HexCoord> = HexDirection::ALL
+            .into_iter()
+            .map(|d| volkare_pos.neighbor(d))
+            .filter(|&n| Some(n) != came_from)
+            .collect();
+        let all_candidates: Vec<HexCoord> = HexDirection::ALL
+            .into_iter()
+            .map(|d| volkare_pos.neighbor(d))
+            .collect();
+        let safe = candidates_excl
+            .iter()
+            .copied()
+            .find(|&n| crate::movement::is_safe_space(state, player_idx, n))
+            .or_else(|| {
+                candidates_excl.iter().copied().find(|&n| {
+                    state.map.hexes.get(&n.key()).is_some_and(|h| {
+                        !matches!(
+                            h.terrain,
+                            mk_types::enums::Terrain::Lake | mk_types::enums::Terrain::Mountain
+                        )
+                    })
+                })
+            })
+            .or_else(|| {
+                all_candidates
+                    .iter()
+                    .copied()
+                    .find(|&n| crate::movement::is_safe_space(state, player_idx, n))
+            })
+            .or_else(|| {
+                all_candidates
+                    .iter()
+                    .copied()
+                    .find(|&n| state.map.hexes.contains_key(&n.key()))
+            });
+        if let Some(dest) = safe {
+            state.players[player_idx].position = Some(dest);
+        }
+    }
+}
+
+fn initiate_volkare_hex_encounter(
+    state: &mut GameState,
+    target: HexCoord,
+    flee_wounds: u32,
+    can_flee: bool,
+    pending: &mut PendingVolkareTurn,
+    is_phase3: bool,
+) -> Option<VolkareTurnOutcome> {
+    let defenders = active_heroes_at_coord(state, target);
+    if defenders.is_empty() {
+        return None;
+    }
+    let flee_consequence = if can_flee {
+        VolkareFleeConsequence::Penalty {
+            wounds_to_hand: flee_wounds,
+            reputation_delta: 0,
+            fame_delta: 0,
+        }
+    } else {
+        VolkareFleeConsequence::None
+    };
+    if defenders.len() == 1 {
+        let player_idx = defenders[0];
+        let Ok(mut opts) = VolkareAttackOptions::standard(state, player_idx, flee_consequence)
+        else {
+            return None;
+        };
+        opts.can_flee = can_flee;
+        if initiate_volkare_attack(state, opts).is_ok() {
+            pending.is_phase3_city_defense = is_phase3;
+            pending.ended_on_target_hex = !is_phase3;
+            pending.target_player_idx = Some(player_idx);
+            return Some(VolkareTurnOutcome::PausedForInteraction);
+        }
+    } else {
+        let opts = crate::volkare_coop::VolkareCoopDefenseOptions {
+            defender_player_idxs: defenders,
+            combat_hex_coord: target,
+        };
+        if crate::volkare_coop::initiate_volkare_cooperative_defense(state, opts).is_ok() {
+            pending.is_phase3_city_defense = is_phase3;
+            pending.ended_on_target_hex = !is_phase3;
+            pending.target_player_idx = None;
+            return Some(VolkareTurnOutcome::PausedForInteraction);
+        }
+    }
+    None
+}
+
+fn advance_volkare_steps(state: &mut GameState) -> VolkareTurnOutcome {
+    let Some(vr) = state.scenario_config.volkare_return.clone() else {
+        return VolkareTurnOutcome::Completed;
+    };
+    let flee_wounds = retreat_wounds_for_round(&vr, state.round);
+
+    loop {
+        let Some(mut pending) = state.volkare.as_mut().and_then(|v| v.pending_turn.take()) else {
+            return VolkareTurnOutcome::Completed;
+        };
+        if pending.steps_remaining == 0 {
+            if pending.ended_on_target_hex {
+                withdraw_heroes_on_volkare_hex(state, pending.came_from, pending.target_player_idx);
+            }
+            return VolkareTurnOutcome::Completed;
+        }
+        let Some(pos) = state.volkare.as_ref().and_then(|v| v.position) else {
+            return VolkareTurnOutcome::Completed;
+        };
+        if state.volkare.as_ref().is_some_and(|v| v.is_defeated) {
+            return VolkareTurnOutcome::Completed;
+        }
+
+        pending.steps_remaining -= 1;
+        let city_opt = revealed_city_coord(state);
+
+        // Phase 3: City revealed and Volkare is adjacent to the City.
+        if let Some(city) = city_opt {
+            if pos.distance(city) == 1 {
+                let is_conquered = state
+                    .map
+                    .hexes
+                    .get(&city.key())
+                    .and_then(|h| h.site.as_ref())
+                    .is_some_and(|s| s.is_conquered);
+                if !is_conquered {
+                    let _ = execute_volkare_move(state, city);
+                    crate::end_turn::finalize_volkare_loss(state);
+                    return VolkareTurnOutcome::Completed;
+                }
+                let defenders = active_heroes_at_coord(state, city);
+                if defenders.is_empty() {
+                    handle_undefended_city_plunder(state, city, &vr);
+                    if state.game_ended {
+                        return VolkareTurnOutcome::Completed;
+                    }
+                    if pending.steps_remaining > 0 {
+                        if let Some(ref mut v) = state.volkare {
+                            v.pending_turn = Some(pending);
+                        }
+                        continue;
+                    }
+                    return VolkareTurnOutcome::Completed;
+                }
+                if let Some(paused) =
+                    initiate_volkare_hex_encounter(state, city, 0, false, &mut pending, true)
+                {
+                    if let Some(ref mut v) = state.volkare {
+                        v.pending_turn = Some(pending);
+                    }
+                    return paused;
+                }
+                return VolkareTurnOutcome::Completed;
+            }
+
+            // Phase 2: City revealed, race strictly closer (Red acts as Blue).
+            let tie_color = match pending.card_action {
+                VolkareTurnStepKind::Move { color } => color,
+                VolkareTurnStepKind::RedAction | VolkareTurnStepKind::RedSpell => {
+                    BasicManaColor::Blue
+                }
+            };
+            let tie_dir = direction_for_color(vr.directions, tie_color);
+            let cur_dist = pos.distance(city);
+            let next = HexDirection::ALL
+                .into_iter()
+                .filter(|&d| pos.neighbor(d).distance(city) < cur_dist)
+                .max_by_key(|&d| hex_dir_dot(d, tie_dir))
+                .map(|d| pos.neighbor(d));
+            if let Some(target) = next {
+                pending.came_from = Some(pos);
+                pending.ended_on_target_hex = false;
+                pending.target_player_idx = None;
+                let _ = execute_volkare_move(state, target);
+                if let Some(paused) = initiate_volkare_hex_encounter(
+                    state,
+                    target,
+                    flee_wounds,
+                    true,
+                    &mut pending,
+                    false,
+                ) {
+                    if let Some(ref mut v) = state.volkare {
+                        v.pending_turn = Some(pending);
+                    }
+                    return paused;
+                }
+            }
+        } else {
+            // Phase 1: City not yet revealed.
+            match pending.card_action {
+                VolkareTurnStepKind::RedAction | VolkareTurnStepKind::RedSpell => {
+                    let is_spell = matches!(pending.card_action, VolkareTurnStepKind::RedSpell);
+                    let range = if is_spell { 2 } else { 1 };
+                    pending.steps_remaining = 0;
+                    if let Some(player_idx) = select_red_target(state, pos, range) {
+                        let flee_consequence = VolkareFleeConsequence::Penalty {
+                            wounds_to_hand: flee_wounds,
+                            reputation_delta: 0,
+                            fame_delta: 0,
+                        };
+                        if let Ok(opts) =
+                            VolkareAttackOptions::standard(state, player_idx, flee_consequence)
+                        {
+                            if initiate_volkare_attack(state, opts).is_ok() {
+                                pending.ended_on_target_hex = false;
+                                pending.return_to_origin_after_combat =
+                                    is_spell.then_some(pos);
+                                pending.target_player_idx = Some(player_idx);
+                                if let Some(ref mut v) = state.volkare {
+                                    v.pending_turn = Some(pending);
+                                }
+                                return VolkareTurnOutcome::PausedForInteraction;
+                            }
+                        }
+                    }
+                    return VolkareTurnOutcome::Completed;
+                }
+                VolkareTurnStepKind::Move { color } => {
+                    let dir = direction_for_color(vr.directions, color);
+                    if let Some(target) = resolve_phase1_target(state, pos, dir) {
+                        if !state.map.hexes.contains_key(&target.key()) {
+                            if let Some(slot_center) = unfilled_slot_covering(state, target) {
+                                let _ = crate::movement::reveal_tile_at_slot(
+                                    state,
+                                    slot_center,
+                                    None,
+                                    None,
+                                );
+                            }
+                        }
+                        pending.came_from = Some(pos);
+                        pending.ended_on_target_hex = false;
+                        pending.target_player_idx = None;
+                        let _ = execute_volkare_move(state, target);
+                        if let Some(paused) = initiate_volkare_hex_encounter(
+                            state,
+                            target,
+                            flee_wounds,
+                            true,
+                            &mut pending,
+                            false,
+                        ) {
+                            if let Some(ref mut v) = state.volkare {
+                                v.pending_turn = Some(pending);
+                            }
+                            return paused;
+                        }
+                    }
+                }
+            }
+        }
+
+        if pending.steps_remaining > 0 {
+            if let Some(ref mut v) = state.volkare {
+                v.pending_turn = Some(pending);
+            }
+        } else {
+            return VolkareTurnOutcome::Completed;
+        }
+    }
 }
 
 /// Execute Volkare's turn in `turn_order`.
 ///
 /// Returns immediately when absent, static, or defeated. When slowed (`round_order_token_flipped`),
 /// restores the token face up and ends without flipping a Deed card; otherwise runs the Deed Deck
-/// prelude (scenario movement and combat AI live in `#506` and `#508`).
+/// prelude and (for Volkare's Return / Blitz) dispatches Phase 1/2/3/Frenzy movement and combat AI.
 pub fn execute_volkare_turn(state: &mut GameState) -> VolkareTurnOutcome {
     if state.pending_volkare_attack.is_some() || state.pending_volkare_coop.is_some() {
         return VolkareTurnOutcome::PausedForInteraction;
@@ -598,8 +1163,92 @@ pub fn execute_volkare_turn(state: &mut GameState) -> VolkareTurnOutcome {
         volkare.round_order_token_flipped = false;
         return VolkareTurnOutcome::Completed;
     }
-    let _directive = resolve_volkare_card_prelude(state);
-    VolkareTurnOutcome::Completed
+    let Some(directive) = resolve_volkare_card_prelude(state) else {
+        return VolkareTurnOutcome::Completed;
+    };
+    if state.scenario_config.volkare_return.is_none() {
+        return VolkareTurnOutcome::Completed;
+    }
+
+    match directive {
+        VolkareTurnDirective::Wound { rolled_mana, .. } => {
+            let remove_idx = state.volkare.as_ref().and_then(|v| {
+                v.indecisive_unit_marks
+                    .iter()
+                    .position(|mark| *mark == Some(rolled_mana))
+            });
+            if let Some(idx) = remove_idx {
+                let _ = remove_unit_offer_at(state, idx);
+            }
+            if let Some(ref mut v) = state.volkare {
+                if let Some(ref mut army) = v.army {
+                    crate::volkare_army::add_volkare_army_token(
+                        army,
+                        EnemyColor::Gray,
+                        false,
+                        &mut state.enemy_tokens,
+                        &mut state.rng,
+                    );
+                }
+            }
+            VolkareTurnOutcome::Completed
+        }
+        VolkareTurnDirective::Action { color, .. } => {
+            let card_action = if color == BasicManaColor::Red {
+                VolkareTurnStepKind::RedAction
+            } else {
+                VolkareTurnStepKind::Move { color }
+            };
+            if let Some(ref mut v) = state.volkare {
+                v.pending_turn = Some(PendingVolkareTurn {
+                    card_action,
+                    steps_remaining: 1,
+                    came_from: None,
+                    ended_on_target_hex: false,
+                    return_to_origin_after_combat: None,
+                    is_phase3_city_defense: false,
+                    target_player_idx: None,
+                });
+            }
+            advance_volkare_steps(state)
+        }
+        VolkareTurnDirective::Spell { color, .. } => {
+            let city_revealed = revealed_city_coord(state).is_some();
+            let (card_action, steps_remaining) = if color == BasicManaColor::Red {
+                (VolkareTurnStepKind::RedSpell, if city_revealed { 2 } else { 1 })
+            } else {
+                (VolkareTurnStepKind::Move { color }, 2)
+            };
+            if let Some(ref mut v) = state.volkare {
+                v.pending_turn = Some(PendingVolkareTurn {
+                    card_action,
+                    steps_remaining,
+                    came_from: None,
+                    ended_on_target_hex: false,
+                    return_to_origin_after_combat: None,
+                    is_phase3_city_defense: false,
+                    target_player_idx: None,
+                });
+            }
+            advance_volkare_steps(state)
+        }
+        VolkareTurnDirective::Frenzy => {
+            if let Some(ref mut v) = state.volkare {
+                v.pending_turn = Some(PendingVolkareTurn {
+                    card_action: VolkareTurnStepKind::Move {
+                        color: BasicManaColor::Blue,
+                    },
+                    steps_remaining: 2,
+                    came_from: None,
+                    ended_on_target_hex: false,
+                    return_to_origin_after_combat: None,
+                    is_phase3_city_defense: false,
+                    target_player_idx: None,
+                });
+            }
+            advance_volkare_steps(state)
+        }
+    }
 }
 
 #[cfg(test)]

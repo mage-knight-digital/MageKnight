@@ -993,6 +993,28 @@ pub enum PredefinedTileTier {
 // Scenario End Trigger
 // =============================================================================
 
+/// Independent combat difficulty level for Volkare's Return (#506) and Blitz (#507).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareCombatLevel {
+    Daring,
+    #[default]
+    Heroic,
+    Legendary,
+}
+
+/// Independent race difficulty level for Volkare's Return (#506) and Blitz (#507).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VolkareRaceLevel {
+    #[default]
+    Fair,
+    Tight,
+    Thrilling,
+}
+
 /// What triggers the end of the scenario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1006,6 +1028,8 @@ pub enum ScenarioEndTrigger {
     DruidNights,
     PortalReturn,
     AllDungeonsConqueredAndMapRevealed,
+    /// Volkare's Return (#506) / Blitz (#507): ends when Volkare's army is destroyed.
+    VolkareDefeated,
 }
 
 // =============================================================================

@@ -1,0 +1,703 @@
+//! Integration tests for Volkare's Return (#506).
+
+use super::*;
+use arrayvec::ArrayVec;
+use crate::commerce::{can_begin_interaction, can_use_city_commerce};
+use crate::end_turn::{count_adjacent_site_hand_bonus, end_round, finalize_volkare_loss};
+use crate::scoring::calculate_final_scores;
+use crate::setup::{
+    create_multiplayer_game, create_solo_game_with_scenario, place_initial_tiles,
+};
+use crate::volkare::{
+    execute_volkare_turn, handle_volkare_coop_finished, on_volkare_attack_finished,
+    refresh_indecisive_unit_marks, remove_volkare_from_map, VolkareTurnOutcome,
+    INDECISIVE_UNIT_COLORS, VOLKARE_ACTOR_ID,
+};
+use mk_data::cards::{CARD_FIREBALL, CARD_MARCH, CARD_RAGE, CARD_SPACE_BENDING, CARD_WOUND};
+use mk_data::city_garrison::{get_city_garrison, get_scaled_city_garrison};
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::offers::COMPETITIVE_SPELL_IDS;
+use mk_data::scenarios::{
+    apply_volkare_difficulty, get_scenario, volkare_return_difficulty_params, volkares_return_1p,
+    volkares_return_4p, SCENARIO_VOLKARES_RETURN_1P, SCENARIO_VOLKARES_RETURN_2P,
+    SCENARIO_VOLKARES_RETURN_3P, SCENARIO_VOLKARES_RETURN_4P,
+};
+use mk_data::skills::is_interactive_skill;
+use mk_data::tiles::create_tile_deck;
+use mk_data::units::UNIT_PEASANTS;
+use mk_types::hex::{HexCoord, HexDirection};
+use mk_types::pending::LevelUpRewardPhase;
+use mk_types::pending::PendingLevelUpReward;
+use mk_types::rng::RngState;
+use mk_types::scoring::ScoringModuleType;
+
+fn insert_plain_hex(state: &mut GameState, coord: HexCoord, site: Option<Site>) {
+    state.map.hexes.insert(
+        coord.key(),
+        HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingB,
+            site,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+}
+
+fn city_site(color: BasicManaColor, is_conquered: bool, is_burned: bool) -> Site {
+    Site {
+        site_type: SiteType::City,
+        owner: is_conquered.then(|| PlayerId::from("player_0")),
+        is_conquered,
+        is_burned,
+        is_secret: false,
+        city_color: Some(color),
+        mine_color: None,
+        deep_mine_colors: None,
+    }
+}
+
+fn setup_solo_return(seed: u32, difficulty: VolkareDifficultyConfig) -> GameState {
+    let mut cfg = volkares_return_1p();
+    apply_volkare_difficulty(&mut cfg, 1, difficulty);
+    let mut state =
+        create_solo_game_with_scenario(seed, Hero::Norowas, cfg, SCENARIO_VOLKARES_RETURN_1P);
+    place_initial_tiles(&mut state);
+    state
+}
+
+fn setup_coop_return(seed: u32, heroes: &[Hero], difficulty: VolkareDifficultyConfig) -> GameState {
+    let id = match heroes.len() {
+        2 => SCENARIO_VOLKARES_RETURN_2P,
+        3 => SCENARIO_VOLKARES_RETURN_3P,
+        4 => SCENARIO_VOLKARES_RETURN_4P,
+        n => panic!("unexpected player count {n}"),
+    };
+    let mut cfg = get_scenario(id).expect("volkare scenario must exist");
+    apply_volkare_difficulty(&mut cfg, heroes.len(), difficulty);
+    let mut state = create_multiplayer_game(seed, heroes, cfg, id);
+    place_initial_tiles(&mut state);
+    state
+}
+
+fn make_volkare_attack_outcome(target_player_idx: usize, defeated: usize) -> VolkareAttackOutcome {
+    let troops_defeated = (0..defeated)
+        .map(|i| {
+            (
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, i as u32 + 1)),
+                EnemyColor::Green,
+            )
+        })
+        .collect();
+    VolkareAttackOutcome {
+        target_player_idx,
+        fled: false,
+        took_full_turn: false,
+        combat_outcome: Some(VolkareCombatOutcome {
+            troops_defeated,
+            volkare_army_defeated: false,
+            all_troops_in_combat_defeated: defeated > 0,
+        }),
+    }
+}
+
+#[test]
+fn volkares_return_difficulty_tables_and_scaled_city_garrison() {
+    let expected_city = [
+        (VolkareCombatLevel::Daring, [4, 6, 8, 10]),
+        (VolkareCombatLevel::Heroic, [6, 9, 12, 16]),
+        (VolkareCombatLevel::Legendary, [10, 14, 18, 22]),
+    ];
+    let expected_volkare = [
+        (VolkareCombatLevel::Daring, [5, 10, 15, 20]),
+        (VolkareCombatLevel::Heroic, [8, 16, 24, 32]),
+        (VolkareCombatLevel::Legendary, [12, 24, 36, 48]),
+    ];
+    let expected_bonus = [
+        (VolkareCombatLevel::Daring, 30),
+        (VolkareCombatLevel::Heroic, 40),
+        (VolkareCombatLevel::Legendary, 50),
+    ];
+    let expected_race = [
+        (VolkareRaceLevel::Fair, 18, [1, 2, 3, 4], 1.0_f32),
+        (VolkareRaceLevel::Tight, 15, [2, 3, 4, 5], 1.5_f32),
+        (VolkareRaceLevel::Thrilling, 12, [3, 4, 5, 6], 2.0_f32),
+    ];
+
+    for (ci, (combat, cities)) in expected_city.into_iter().enumerate() {
+        for (race, wounds, indecisive, mult) in expected_race {
+            for p in 1..=4 {
+                let params = volkare_return_difficulty_params(
+                    p,
+                    VolkareDifficultyConfig {
+                        combat_level: combat,
+                        race_level: race,
+                    },
+                );
+                assert_eq!(params.city_level, cities[p - 1]);
+                assert_eq!(params.volkare_level, expected_volkare[ci].1[p - 1]);
+                assert_eq!(params.volkare_deck_wounds, wounds);
+                assert_eq!(params.indecisive_unit_count, indecisive[p - 1]);
+                assert_eq!(params.scoring.base_bonus, expected_bonus[ci].1);
+                assert_eq!(params.scoring.points_per_card, 2);
+                assert_eq!(params.scoring.race_multiplier, mult);
+            }
+        }
+    }
+
+    assert_eq!(VOLKARE_RETURN_DIRECTIONS.white, HexDirection::NE);
+    assert_eq!(VOLKARE_RETURN_DIRECTIONS.blue, HexDirection::E);
+    assert_eq!(VOLKARE_RETURN_DIRECTIONS.green, HexDirection::SE);
+
+    // Scaled city garrison resolves levels 12, 14, 16, 18, 22 without panicking.
+    for level in [12, 14, 16, 18, 22] {
+        let garrison = get_scaled_city_garrison(BasicManaColor::Blue, level);
+        let expected_len = get_city_garrison(BasicManaColor::Blue, level.div_ceil(2)).len()
+            + get_city_garrison(BasicManaColor::Blue, level / 2).len();
+        assert_eq!(garrison.len(), expected_len);
+        assert!(garrison.len() <= MAX_HEX_ENEMIES);
+    }
+    assert_eq!(get_scaled_city_garrison(BasicManaColor::Blue, 22).len(), 10);
+
+    // 4p deck draws 12 countryside and 4 non-city core + 1 city; initial placement leaves 10 countryside.
+    let cfg4 = volkares_return_4p();
+    let deck = create_tile_deck(&cfg4, &mut RngState::new(7));
+    assert_eq!(deck.countryside.len(), 12);
+    assert_eq!(deck.core.len(), 5);
+    let state4 = setup_coop_return(
+        7,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+        VolkareDifficultyConfig::default(),
+    );
+    assert_eq!(state4.map.tile_deck.countryside.len(), 10);
+    assert!(state4.map.hexes.contains_key(&HexCoord::new(1, -3).key()));
+    assert!(state4.map.hexes.contains_key(&HexCoord::new(3, -2).key()));
+    assert!(state4.map.hexes.contains_key(&HexCoord::new(2, 1).key()));
+}
+
+#[test]
+fn volkares_return_setup_solo_and_coop_offers_and_skills() {
+    let mut state = setup_solo_return(42, VolkareDifficultyConfig::default());
+    assert!(state.dummy_player.is_none());
+    assert_eq!(
+        state.scenario_config.tactic_removal_mode,
+        TacticRemovalMode::AllUsed
+    );
+    assert_eq!(state.scenario_config.extra_source_dice, 1);
+    assert_eq!(state.scenario_config.extra_unit_offer_slots, 1);
+    assert_eq!(state.source.dice.len(), 4);
+    assert_eq!(state.offers.units.len(), 4);
+    assert_eq!(
+        state.turn_order,
+        vec![PlayerId::from("player_0"), PlayerId::from(VOLKARE_ACTOR_ID)]
+    );
+
+    let volkare = state.volkare.as_ref().unwrap();
+    assert_eq!(volkare.movement_mode, VolkareMovementMode::Moving);
+    assert_eq!(volkare.position, Some(HexCoord::new(1, -3)));
+    assert_eq!(
+        volkare.deed_deck.len(),
+        16 + COMPETITIVE_SPELL_IDS.len() + 18
+    );
+    assert!(COMPETITIVE_SPELL_IDS
+        .iter()
+        .all(|&id| volkare.deed_deck.iter().any(|c| c.as_str() == id)));
+    assert!(COMPETITIVE_SPELL_IDS.iter().all(|&id| {
+        !state.decks.spell_deck.iter().any(|c| c.as_str() == id)
+            && !state.offers.spells.iter().any(|c| c.as_str() == id)
+    }));
+    // Interactive skills remain in player decks.
+    assert!(state.players[0]
+        .remaining_hero_skills
+        .iter()
+        .any(|s| is_interactive_skill(s.as_str())));
+
+    // CoreVolkare placed at start does NOT unlock Elite units on Round 1 -> 2.
+    assert!(state
+        .map
+        .tiles
+        .iter()
+        .any(|t| t.tile_id == TileId::CoreVolkare && t.revealed));
+    let mut elite_ids = state.decks.elite_unit_deck.clone();
+    elite_ids.sort();
+    end_round(&mut state);
+    assert_eq!(state.round, 2);
+    assert_eq!(state.offers.units.len(), 4);
+    assert!(
+        state.offers.units.iter().all(|u| !elite_ids.contains(u)),
+        "starting CoreVolkare must not trigger Elite unit dealing"
+    );
+
+    // Solo level-up Skill gain adds 1 skill from volkare.extra_hero_skills to offers.common_skills.
+    let extra_before = state.volkare.as_ref().unwrap().extra_hero_skills.len();
+    assert!(extra_before > 0);
+    let common_before = state.offers.common_skills.len();
+    let drawn_skill = state.players[0].remaining_hero_skills.remove(0);
+    let mut drawn = ArrayVec::new();
+    drawn.push(drawn_skill);
+    state.players[0].pending.active = Some(ActivePending::LevelUpReward(PendingLevelUpReward {
+        level: 2,
+        drawn_skills: drawn,
+        phase: LevelUpRewardPhase::SelectSkill,
+    }));
+    state.round_phase = RoundPhase::PlayerTurns;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChooseLevelUpSkill {
+            skill_index: 0,
+            from_common_pool: false,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.volkare.as_ref().unwrap().extra_hero_skills.len(),
+        extra_before - 1
+    );
+    assert_eq!(state.offers.common_skills.len(), common_before + 1);
+
+    // 2p coop has no tactic removal and no extra_hero_skills.
+    let state2 = setup_coop_return(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    assert_eq!(
+        state2.scenario_config.tactic_removal_mode,
+        TacticRemovalMode::None
+    );
+    assert!(state2.volkare.as_ref().unwrap().extra_hero_skills.is_empty());
+}
+
+#[test]
+fn indecisive_unit_marks_resist_midround_shifts_and_white_city_additions() {
+    let mut state = setup_coop_return(
+        17,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Heroic,
+            race_level: VolkareRaceLevel::Tight,
+        },
+    );
+    // 2p Tight => 3 Indecisive slots: Red, Blue, Green.
+    refresh_indecisive_unit_marks(&mut state);
+    let marks = &state.volkare.as_ref().unwrap().indecisive_unit_marks;
+    assert_eq!(marks[0], Some(INDECISIVE_UNIT_COLORS[0]));
+    assert_eq!(marks[1], Some(INDECISIVE_UNIT_COLORS[1]));
+    assert_eq!(marks[2], Some(INDECISIVE_UNIT_COLORS[2]));
+    assert_eq!(marks[3], None);
+
+    let slot1_unit_before = state.offers.units[1].clone();
+    state.players[0].influence_points = 20;
+    state.round_phase = RoundPhase::PlayerTurns;
+    let elite_hex = HexCoord::new(5, 5);
+    insert_plain_hex(
+        &mut state,
+        elite_hex,
+        Some(city_site(BasicManaColor::White, true, false)),
+    );
+    state.players[0].position = Some(elite_hex);
+    let v_before = state.offers.units.len();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AddEliteToOffer, epoch).unwrap();
+    assert_eq!(state.offers.units.len(), v_before + 1);
+    assert_eq!(
+        *state
+            .volkare
+            .as_ref()
+            .unwrap()
+            .indecisive_unit_marks
+            .last()
+            .unwrap(),
+        None
+    );
+
+    // Recruiting slot 0 removes slot 0's unit and mark, leaving slot 1's Blue mark intact.
+    let peasant_id = UnitId::from(UNIT_PEASANTS);
+    state.offers.units[0] = peasant_id.clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RecruitUnit {
+            unit_id: peasant_id,
+            offer_index: 0,
+            influence_cost: 4,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.offers.units[0], slot1_unit_before);
+    assert_eq!(
+        state.volkare.as_ref().unwrap().indecisive_unit_marks[0],
+        Some(ManaColor::Blue)
+    );
+
+    // Wound card rolling Blue removes slot1_unit_before from the game and adds 1 Gray token.
+    let army_before = state
+        .volkare
+        .as_ref()
+        .unwrap()
+        .army
+        .as_ref()
+        .unwrap()
+        .tokens
+        .len();
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_WOUND)];
+    let mut found_seed = 0u32;
+    for s in 1..200 {
+        let mut r = RngState::new(s);
+        if ManaColor::roll(&mut r) == ManaColor::Blue {
+            found_seed = s;
+            break;
+        }
+    }
+    state.rng = RngState::new(found_seed);
+    assert_eq!(execute_volkare_turn(&mut state), VolkareTurnOutcome::Completed);
+    assert!(!state.offers.units.contains(&slot1_unit_before));
+    let army_after = &state.volkare.as_ref().unwrap().army.as_ref().unwrap().tokens;
+    assert_eq!(army_after.len(), army_before + 1);
+    assert_eq!(army_after.last().unwrap().color, EnemyColor::Gray);
+
+    // Round-end refresh preserves extra_unit_offer_slots (2p + 2 + 1 = 5) and re-marks first 3 slots.
+    end_round(&mut state);
+    assert_eq!(state.offers.units.len(), 5);
+    let refreshed_marks = &state.volkare.as_ref().unwrap().indecisive_unit_marks;
+    assert_eq!(refreshed_marks[0], Some(ManaColor::Red));
+    assert_eq!(refreshed_marks[1], Some(ManaColor::Blue));
+    assert_eq!(refreshed_marks[2], Some(ManaColor::Green));
+    assert_eq!(refreshed_marks[3], None);
+    assert_eq!(refreshed_marks[4], None);
+}
+
+#[test]
+fn volkare_phase1_to_phase2_mid_spell_and_withdrawal_exception() {
+    let mut state = setup_solo_return(99, VolkareDifficultyConfig::default());
+    let start = HexCoord::new(0, 0);
+    let step1 = start.neighbor(VOLKARE_RETURN_DIRECTIONS.blue); // E = (1, 0)
+    state.map.hexes.clear();
+    state.map.tiles.clear();
+    state.map.tile_slots.clear();
+    state.map.tile_deck.countryside.clear();
+    state.map.tile_deck.core = vec![TileId::Core6BlueCity];
+    insert_plain_hex(&mut state, start, None);
+    let city_center = step1.neighbor(HexDirection::E); // (2, 0) -> distance 1 from step1
+    state.map.tile_slots.insert(
+        city_center.key(),
+        TileSlot {
+            coord: city_center,
+            row: 1,
+            column: 1,
+            filled: false,
+            slot_tier: None,
+        },
+    );
+    state.volkare.as_mut().unwrap().position = Some(start);
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_SPACE_BENDING)];
+    state.players[0].position = Some(HexCoord::new(-5, -5));
+    let fame_before = state.players[0].fame;
+    let outcome = execute_volkare_turn(&mut state);
+    assert_eq!(outcome, VolkareTurnOutcome::Completed);
+    assert_eq!(
+        state.players[0].fame, fame_before,
+        "Volkare reveal gives 0 Fame"
+    );
+    // Step 1 revealed Core6BlueCity at (2, 0) -> Step 2 enters Phase 3 on unconquered City -> loss!
+    assert!(state.game_ended);
+    assert_eq!(state.winning_player_id, None);
+
+    // Withdrawal exception: Step 1 attacks Hero P, Step 2 moves Volkare away -> P does NOT withdraw.
+    let mut state2 = setup_solo_return(55, VolkareDifficultyConfig::default());
+    let origin = HexCoord::new(0, 0);
+    let h1 = origin.neighbor(HexDirection::E);
+    let h2 = h1.neighbor(HexDirection::E);
+    let safe_alt = h1.neighbor(HexDirection::NE);
+    state2.map.hexes.clear();
+    insert_plain_hex(&mut state2, origin, None);
+    insert_plain_hex(&mut state2, h1, None);
+    insert_plain_hex(&mut state2, h2, None);
+    insert_plain_hex(&mut state2, safe_alt, None);
+    state2.volkare.as_mut().unwrap().position = Some(origin);
+    state2.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_SPACE_BENDING)];
+    state2.players[0].position = Some(h1);
+    assert_eq!(
+        execute_volkare_turn(&mut state2),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state2, make_volkare_attack_outcome(0, 1));
+    assert_eq!(state2.volkare.as_ref().unwrap().position, Some(h2));
+    assert_eq!(state2.players[0].position, Some(h1));
+
+    // Single-step Action ending on Hero P's hex withdraws P to a safe adjacent hex excluding came_from.
+    let mut state3 = setup_solo_return(56, VolkareDifficultyConfig::default());
+    state3.map.hexes.clear();
+    insert_plain_hex(&mut state3, origin, None);
+    state3.volkare.as_mut().unwrap().position = Some(origin);
+    state3.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+    let target = origin.neighbor(VOLKARE_RETURN_DIRECTIONS.green);
+    let alt = target.neighbor(HexDirection::E);
+    insert_plain_hex(&mut state3, target, None);
+    insert_plain_hex(&mut state3, alt, None);
+    state3.players[0].position = Some(target);
+    assert_eq!(
+        execute_volkare_turn(&mut state3),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state3, make_volkare_attack_outcome(0, 1));
+    assert_eq!(state3.volkare.as_ref().unwrap().position, Some(target));
+    assert_ne!(state3.players[0].position, Some(target));
+    assert_ne!(state3.players[0].position, Some(origin));
+
+    // Red Spell in Phase 1 checks distance 1 then distance 2 and returns to origin without withdrawal.
+    let mut state4 = setup_solo_return(57, VolkareDifficultyConfig::default());
+    state4.map.hexes.clear();
+    insert_plain_hex(&mut state4, origin, None);
+    insert_plain_hex(&mut state4, h1, None);
+    insert_plain_hex(&mut state4, h2, None);
+    state4.volkare.as_mut().unwrap().position = Some(origin);
+    state4.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_FIREBALL)];
+    state4.players[0].position = Some(h2);
+    assert_eq!(
+        execute_volkare_turn(&mut state4),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state4, make_volkare_attack_outcome(0, 0));
+    assert_eq!(state4.volkare.as_ref().unwrap().position, Some(origin));
+    assert_eq!(state4.players[0].position, Some(h2));
+}
+
+#[test]
+fn volkare_phase3_plunder_fend_off_and_loss_conditions() {
+    let mut state = setup_coop_return(
+        10,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    let city = HexCoord::new(2, 0);
+    let adj = HexCoord::new(1, 0);
+    state.map.hexes.clear();
+    insert_plain_hex(
+        &mut state,
+        city,
+        Some(city_site(BasicManaColor::Blue, true, false)),
+    );
+    insert_plain_hex(&mut state, adj, None);
+    state
+        .map
+        .hexes
+        .get_mut(&city.key())
+        .unwrap()
+        .shield_tokens
+        .push(PlayerId::from("player_0"));
+    state.players[0].position = Some(HexCoord::new(0, 0));
+    state.players[1].position = Some(HexCoord::new(0, 0));
+    state.volkare.as_mut().unwrap().position = Some(adj);
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+    assert_eq!(execute_volkare_turn(&mut state), VolkareTurnOutcome::Completed);
+    let burned = state.map.hexes[&city.key()].site.as_ref().unwrap();
+    assert!(burned.is_burned);
+    assert!(burned.is_conquered);
+    assert!(!can_begin_interaction(&state, &state.players[0], burned));
+    assert!(!can_use_city_commerce(
+        burned,
+        &state.players[0],
+        BasicManaColor::Blue
+    ));
+    state.players[0].position = Some(city);
+    assert_eq!(count_adjacent_site_hand_bonus(&state, 0), 0);
+
+    // Same-turn Spell on undefended burned City -> Step 2 loses immediately.
+    state.players[0].position = Some(HexCoord::new(0, 0));
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_SPACE_BENDING)];
+    assert_eq!(execute_volkare_turn(&mut state), VolkareTurnOutcome::Completed);
+    assert!(state.game_ended);
+    assert_eq!(state.winning_player_id, None);
+    assert!(!state.final_score_result.as_ref().unwrap().is_tied);
+
+    // Defended City with >= players.len() defeated tokens -> fended off to dist 2; Spell Step 2 returns to dist 1.
+    let mut state2 = setup_coop_return(
+        11,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    state2.map.hexes.clear();
+    insert_plain_hex(
+        &mut state2,
+        city,
+        Some(city_site(BasicManaColor::Blue, true, false)),
+    );
+    insert_plain_hex(&mut state2, adj, None);
+    insert_plain_hex(&mut state2, HexCoord::new(0, 0), None);
+    state2.players[0].position = Some(city);
+    state2.players[1].position = Some(city);
+    state2.volkare.as_mut().unwrap().position = Some(adj);
+    state2.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_SPACE_BENDING)];
+    assert_eq!(
+        execute_volkare_turn(&mut state2),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let coop_win = VolkareCoopOutcome {
+        mode: VolkareCoopMode::Defense,
+        agreement_reached: true,
+        all_succeeded: true,
+        volkare_army_defeated: false,
+        troops_defeated: vec![
+            (
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+                EnemyColor::Green,
+            ),
+            (
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
+                EnemyColor::Green,
+            ),
+        ],
+        participants: Vec::new(),
+    };
+    state2.pending_volkare_coop = None;
+    let step2 = handle_volkare_coop_finished(&mut state2, coop_win);
+    assert_eq!(step2, VolkareTurnOutcome::Completed);
+    assert!(!state2.game_ended);
+    assert_eq!(
+        state2.volkare.as_ref().unwrap().position.unwrap().distance(city),
+        1
+    );
+
+    // Defended City with < players.len() defeated tokens -> immediate loss (winning_player_id = None, is_tied = false).
+    state2.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+    assert_eq!(
+        execute_volkare_turn(&mut state2),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let coop_loss = VolkareCoopOutcome {
+        mode: VolkareCoopMode::Defense,
+        agreement_reached: true,
+        all_succeeded: false,
+        volkare_army_defeated: false,
+        troops_defeated: vec![(
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            EnemyColor::Green,
+        )],
+        participants: Vec::new(),
+    };
+    state2.pending_volkare_coop = None;
+    handle_volkare_coop_finished(&mut state2, coop_loss);
+    assert!(state2.game_ended);
+    assert_eq!(state2.winning_player_id, None);
+    assert!(!state2.final_score_result.as_ref().unwrap().is_tied);
+}
+
+#[test]
+fn volkare_frenzy_and_scoring_full_simulation() {
+    let mut state = setup_coop_return(
+        77,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Legendary,
+            race_level: VolkareRaceLevel::Thrilling,
+        },
+    );
+    assert_eq!(
+        state.scenario_config.end_trigger,
+        ScenarioEndTrigger::VolkareDefeated
+    );
+
+    // Frenzy: empty deed_deck executes 2 Blue Spell steps without reshuffle or Source reroll.
+    state.map.hexes.clear();
+    let start = HexCoord::new(0, 0);
+    let s1 = start.neighbor(VOLKARE_RETURN_DIRECTIONS.blue);
+    let s2 = s1.neighbor(VOLKARE_RETURN_DIRECTIONS.blue);
+    insert_plain_hex(&mut state, start, None);
+    insert_plain_hex(&mut state, s1, None);
+    insert_plain_hex(&mut state, s2, None);
+    state.players[0].position = Some(HexCoord::new(-5, -5));
+    state.players[1].position = Some(HexCoord::new(-5, -5));
+    let source_before: Vec<_> = state
+        .source
+        .dice
+        .iter()
+        .map(|d| (d.id.clone(), d.color, d.is_depleted))
+        .collect();
+    state.volkare.as_mut().unwrap().position = Some(start);
+    state.volkare.as_mut().unwrap().deed_deck.clear();
+    state.volkare.as_mut().unwrap().deed_discard = vec![CardId::from(CARD_MARCH)];
+    assert_eq!(execute_volkare_turn(&mut state), VolkareTurnOutcome::Completed);
+    assert_eq!(state.volkare.as_ref().unwrap().position, Some(s2));
+    assert_eq!(state.volkare.as_ref().unwrap().deed_deck.len(), 0);
+    let source_after: Vec<_> = state
+        .source
+        .dice
+        .iter()
+        .map(|d| (d.id.clone(), d.color, d.is_depleted))
+        .collect();
+    assert_eq!(source_after, source_before, "Frenzy must not reroll Source dice");
+
+    // Victory scoring: LowestFame + CoopBestOnly(0 titles) + 20 (city) + (50 + 2 * remaining_cards) * 2.0.
+    state.players[0].fame = 12;
+    state.players[1].fame = 25;
+    let city = HexCoord::new(9, 9);
+    insert_plain_hex(
+        &mut state,
+        city,
+        Some(city_site(BasicManaColor::Red, true, false)),
+    );
+    state.volkare.as_mut().unwrap().deed_deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_RAGE),
+    ];
+    remove_volkare_from_map(&mut state);
+    check_volkare_defeated_scenario_end(&mut state, false);
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    state.scenario_end_triggered = false;
+    state.final_turns_remaining = None;
+    check_volkare_defeated_scenario_end(&mut state, true);
+    assert_eq!(state.final_turns_remaining, Some(2));
+
+    let result = calculate_final_scores(&state);
+    assert_eq!(result.objective_completed, Some(true));
+    let p0 = result
+        .player_results
+        .iter()
+        .find(|s| s.player_id == "player_0")
+        .unwrap();
+    assert_eq!(p0.base_score, 12);
+    let volkare_mod = p0
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::Volkare)
+        .unwrap();
+    assert_eq!(volkare_mod.points, 112);
+    assert!(p0
+        .module_results
+        .iter()
+        .any(|m| m.module_type == ScoringModuleType::ObjectiveCompletion && m.points == 20));
+    assert!(p0
+        .achievements
+        .as_ref()
+        .unwrap()
+        .category_scores
+        .iter()
+        .all(|c| !c.has_title && c.title_bonus == 0));
+
+    // Defeat via finalize_volkare_loss clears winning_player_id even with 2 players.
+    let mut lose_state = setup_coop_return(
+        88,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    finalize_volkare_loss(&mut lose_state);
+    assert!(lose_state.game_ended);
+    assert_eq!(lose_state.winning_player_id, None);
+    assert!(!lose_state.final_score_result.as_ref().unwrap().is_tied);
+}

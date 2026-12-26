@@ -1500,7 +1500,7 @@ pub(super) fn apply_add_elite_to_offer(
 
     // Pop from unit deck and add to unit offer
     if let Some(unit_id) = state.decks.unit_deck.pop() {
-        state.offers.units.push(unit_id);
+        crate::volkare::push_unit_offer(state, unit_id);
     }
 
     // Free action — does NOT set HAS_TAKEN_ACTION_THIS_TURN
@@ -1574,7 +1574,7 @@ pub(super) fn apply_select_reward(
                 .ok_or_else(|| ApplyError::InternalError(
                     format!("SelectReward: unit {:?} not in offer", uid),
                 ))?;
-            state.offers.units.remove(offer_idx);
+            crate::volkare::remove_unit_offer_at(state, offer_idx);
 
             // Create PlayerUnit and add to player
             let instance_id = mk_types::ids::UnitInstanceId::from(
@@ -1602,7 +1602,7 @@ pub(super) fn apply_select_reward(
             // Replenish unit offer from deck
             if !state.decks.unit_deck.is_empty() {
                 let new_offer_unit = state.decks.unit_deck.remove(0);
-                state.offers.units.push(new_offer_unit);
+                crate::volkare::push_unit_offer(state, new_offer_unit);
             }
         }
         _ => {
@@ -2212,7 +2212,7 @@ pub(super) fn apply_disband_unit_for_reward(
 
     state.players[player_idx].pending.active = None;
     super::units::remove_player_unit(state, player_idx, unit_idx);
-    state.offers.units.remove(offer_idx);
+    crate::volkare::remove_unit_offer_at(state, offer_idx);
 
     // Create a PlayerUnit and add to player
     let level = mk_data::units::get_unit(reward_unit_id.as_str()).map(|u| u.level).unwrap_or(1);
@@ -2238,7 +2238,7 @@ pub(super) fn apply_disband_unit_for_reward(
     // Replenish unit offer from deck
     if !state.decks.unit_deck.is_empty() {
         let new_offer_unit = state.decks.unit_deck.remove(0);
-        state.offers.units.push(new_offer_unit);
+        crate::volkare::push_unit_offer(state, new_offer_unit);
     }
 
     // Promote next reward

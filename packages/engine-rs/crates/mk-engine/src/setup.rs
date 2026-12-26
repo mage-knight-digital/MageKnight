@@ -409,8 +409,11 @@ fn build_solo_game(
     // Create tile deck from scenario config
     map.tile_deck = mk_data::tiles::create_tile_deck(&scenario_config, &mut rng);
 
-    // Generate tile slots for map shape constraints
-    let total_tiles = 1 + map.tile_deck.countryside.len() as u32 + map.tile_deck.core.len() as u32;
+    // Generate tile slots for map shape constraints (+1 for starting CoreVolkare in Volkare's Return)
+    let total_tiles = 1
+        + map.tile_deck.countryside.len() as u32
+        + map.tile_deck.core.len() as u32
+        + u32::from(scenario_config.volkare_return.is_some());
     map.tile_slots = generate_tile_slots_for_config(&scenario_config, total_tiles);
 
     // Find portal hex for player start position
@@ -452,17 +455,21 @@ fn build_solo_game(
             (&scenario_config).into(),
         );
 
-    // Create dummy player for solo mode
-    let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
-        &[hero],
-        &scenario_config.enabled_expansions,
-        &mut rng,
-    );
-    let dummy = dummy_player::create_dummy_player_for_expansions(
-        dummy_hero,
-        &scenario_config.enabled_expansions,
-        &mut rng,
-    );
+    // Create dummy player for solo mode (skipped in Volkare's Return, where Volkare replaces DummyPlayer)
+    let dummy_player = if scenario_config.volkare_return.is_some() {
+        None
+    } else {
+        let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
+            &[hero],
+            &scenario_config.enabled_expansions,
+            &mut rng,
+        );
+        Some(dummy_player::create_dummy_player_for_expansions(
+            dummy_hero,
+            &scenario_config.enabled_expansions,
+            &mut rng,
+        ))
+    };
 
     // Initial tactics matching Round 1 time of day
     let available_tactics: Vec<TacticId> = get_tactics_for_time(initial_time)
@@ -471,19 +478,22 @@ fn build_solo_game(
         .collect();
 
     let player_id_owned = PlayerId::from(player_id);
-    let dummy_id = PlayerId::from(dummy_player::DUMMY_PLAYER_ID);
+    let mut turn_order = vec![player_id_owned.clone()];
+    if dummy_player.is_some() {
+        turn_order.push(PlayerId::from(dummy_player::DUMMY_PLAYER_ID));
+    }
 
     let ruins_tokens = create_ruins_token_piles(&mut rng);
     let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
 
-    Ok(GameState {
+    let mut state = GameState {
         faction_leaders,
         phase: GamePhase::Round,
         time_of_day: initial_time,
         darkness_fallen: false,
         portal_closed: false,
         round: 1,
-        turn_order: vec![player_id_owned.clone(), dummy_id],
+        turn_order,
         current_player_index: 0,
         end_of_round_announced_by: None,
         players_with_final_turn: Vec::new(),
@@ -547,7 +557,7 @@ fn build_solo_game(
         interactive_skill_center: Vec::new(),
         pending_source_opening_returns: Vec::new(),
 
-        dummy_player: Some(dummy),
+        dummy_player,
         volkare: None,
 
         turn_number: 0,
@@ -557,7 +567,49 @@ fn build_solo_game(
 
         completed_combat: None,
         pvp_combat: None,
-    })
+    };
+    init_volkare_return_setup(&mut state);
+    Ok(state)
+}
+
+/// Shared Volkare's Return (#506) / Blitz (#507) setup for both solo and multiplayer games.
+fn init_volkare_return_setup(state: &mut GameState) {
+    let Some(vr) = state.scenario_config.volkare_return.clone() else {
+        return;
+    };
+    let used_heroes: Vec<Hero> = state.players.iter().map(|p| p.hero).collect();
+    let expansions = state.scenario_config.enabled_expansions.clone();
+    let volkare_hero =
+        mk_data::heroes::select_unused_hero(&used_heroes, &expansions, &mut state.rng);
+    let camp_coord = HexCoord::new(1, -3);
+    crate::volkare::spawn_volkare(state, Some(camp_coord), VolkareMovementMode::Moving);
+    let deck_cfg = crate::volkare::VolkareDeckConfig::standard(
+        volkare_hero,
+        vr.volkare_deck_wounds,
+        expansions,
+    );
+    crate::volkare::init_volkare_deed_deck(state, &deck_cfg);
+    let army = crate::volkare_army::create_volkare_army(
+        vr.volkare_level,
+        false,
+        &mut state.enemy_tokens,
+        &mut state.rng,
+    );
+    let extra_hero_skills = if state.players.len() == 1 {
+        mk_data::skills::get_hero_skill_ids(volkare_hero)
+            .iter()
+            .copied()
+            .filter(|id| !mk_data::skills::is_interactive_skill(id))
+            .map(SkillId::from)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if let Some(ref mut volkare) = state.volkare {
+        volkare.army = Some(army);
+        volkare.extra_hero_skills = extra_hero_skills;
+    }
+    crate::volkare::refresh_indecisive_unit_marks(state);
 }
 
 /// Create a multiplayer game (2-4 players), validating heroes and optional 2v2 teams.
@@ -663,8 +715,11 @@ fn build_multiplayer_game(
     // Create tile deck from scenario config
     map.tile_deck = mk_data::tiles::create_tile_deck(&scenario_config, &mut rng);
 
-    // Generate tile slots for map shape constraints
-    let total_tiles = 1 + map.tile_deck.countryside.len() as u32 + map.tile_deck.core.len() as u32;
+    // Generate tile slots for map shape constraints (+1 for starting CoreVolkare in Volkare's Return)
+    let total_tiles = 1
+        + map.tile_deck.countryside.len() as u32
+        + map.tile_deck.core.len() as u32
+        + u32::from(scenario_config.volkare_return.is_some());
     map.tile_slots = generate_tile_slots_for_config(&scenario_config, total_tiles);
 
     // Find portal hex for player start position
@@ -769,7 +824,7 @@ fn build_multiplayer_game(
     let ruins_tokens = create_ruins_token_piles(&mut rng);
     let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
 
-    Ok(GameState {
+    let mut state = GameState {
         faction_leaders,
         phase: GamePhase::Round,
         time_of_day: initial_time,
@@ -850,7 +905,9 @@ fn build_multiplayer_game(
 
         completed_combat: None,
         pvp_combat: None,
-    })
+    };
+    init_volkare_return_setup(&mut state);
+    Ok(state)
 }
 
 /// Create a two-player game using the 2-player First Reconnaissance scenario.
@@ -929,9 +986,13 @@ pub fn place_initial_tiles(state: &mut GameState) {
         let initial_directions = initial_tile_directions(state.scenario_config.map_shape);
         let starting_center = HexCoord::new(0, 0);
 
+        let is_volkare_return = state.scenario_config.volkare_return.is_some();
         for &dir in initial_directions {
-            // Draw from countryside deck
-            let tile_id = if !state.map.tile_deck.countryside.is_empty() {
+            // In Volkare's Return, the leftmost initial slot (NE) holds Volkare's Camp
+            // without consuming a Countryside tile from the stack.
+            let tile_id = if is_volkare_return && dir == HexDirection::NE {
+                TileId::CoreVolkare
+            } else if !state.map.tile_deck.countryside.is_empty() {
                 state.map.tile_deck.countryside.remove(0)
             } else {
                 continue;

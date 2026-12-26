@@ -38,7 +38,10 @@ pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 pub(crate) use choices::on_skill_acquired;
 
 // Crate-internal re-exports (used by other modules within this crate)
-pub(crate) use combat_end::{check_city_conquered_scenario_end, check_mines_liberation_scenario_end};
+pub(crate) use combat_end::{
+    check_city_conquered_scenario_end, check_mines_liberation_scenario_end,
+    check_volkare_defeated_scenario_end,
+};
 pub(crate) use conversions::can_disband_in_unit_maintenance;
 pub(crate) use combat_actions::discard_non_wounds_from_hand;
 pub(crate) use sites::try_negate_wound_with_fortitude_for_player;

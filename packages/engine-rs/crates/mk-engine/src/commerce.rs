@@ -323,7 +323,7 @@ pub(crate) fn can_learn_aa_at_monastery(site: &Site) -> bool {
     site.site_type == SiteType::Monastery && !site.is_burned
 }
 
-/// Whether `site` is a conquered City of `expected_color` and the player has not combatted this turn.
+/// Whether `site` is a conquered, unburned City of `expected_color` and the player has not combatted this turn.
 pub(crate) fn can_use_city_commerce(
     site: &Site,
     player: &PlayerState,
@@ -331,6 +331,7 @@ pub(crate) fn can_use_city_commerce(
 ) -> bool {
     site.site_type == SiteType::City
         && site.is_conquered
+        && !site.is_burned
         && site.city_color == Some(expected_color)
         && !player
             .flags

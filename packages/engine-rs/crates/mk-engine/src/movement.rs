@@ -9,7 +9,6 @@
 //! - Explore places a new tile adjacent to the player's current tile.
 
 use arrayvec::ArrayVec;
-use mk_data::city_garrison::get_city_garrison;
 use mk_data::enemies::get_enemy;
 use mk_data::enemy_piles::{
     enemy_id_from_token, is_site_enemy_revealed, rampaging_enemy_color, site_defender_config,
@@ -993,10 +992,10 @@ pub(crate) fn draw_city_defenders(
         None => return, // No city color means no garrison to draw
     };
 
-    let garrison = get_city_garrison(color, city_level);
+    let garrison = mk_data::city_garrison::get_scaled_city_garrison(color, city_level);
 
     let mut drawn: Vec<HexEnemy> = Vec::new();
-    for &enemy_color in garrison {
+    for enemy_color in garrison {
         if let Some(token_id) = state
             .enemy_tokens
             .draw_token(enemy_color, &mut state.rng)
@@ -2282,6 +2281,116 @@ pub(crate) fn execute_explore_with_rotation(
 ///
 /// When `rotation_override` is `Some(rot)`, uses `rot % 6` deterministically without rolling RNG.
 /// When `rotation_override` is `None`, rolls `0..=5` after validation iff
+/// Draw and reveal the next tile into `target_center` without charging move points or Fame.
+///
+/// Reused by player exploration (`execute_explore_with_params`) and Volkare Phase 1 reveals.
+pub(crate) fn reveal_tile_at_slot(
+    state: &mut GameState,
+    target_center: HexCoord,
+    rotation_override: Option<u8>,
+    revealed_by: Option<&PlayerId>,
+) -> Result<(TileId, u8, &'static [mk_data::tiles::TileHex]), ExploreError> {
+    for offset in &TILE_HEX_OFFSETS {
+        let coord = HexCoord::new(target_center.q + offset.q, target_center.r + offset.r);
+        if state.map.hexes.contains_key(&coord.key()) {
+            return Err(ExploreError::AreaAlreadyOccupied);
+        }
+    }
+
+    // Draw next tile: Predefined maps pull strictly from the slot's designated tier pile.
+    let tile_id = if state.scenario_config.map_shape == MapShape::Predefined {
+        let slot = state
+            .map
+            .tile_slots
+            .get(&target_center.key())
+            .ok_or(ExploreError::NoTilesAvailable)?;
+        if slot.filled {
+            return Err(ExploreError::AreaAlreadyOccupied);
+        }
+        match slot.slot_tier {
+            Some(PredefinedTileTier::Countryside) if !state.map.tile_deck.countryside.is_empty() => {
+                state.map.tile_deck.countryside.remove(0)
+            }
+            Some(PredefinedTileTier::Core) if !state.map.tile_deck.core.is_empty() => {
+                state.map.tile_deck.core.remove(0)
+            }
+            _ => return Err(ExploreError::NoTilesAvailable),
+        }
+    } else if !state.map.tile_deck.countryside.is_empty() {
+        state.map.tile_deck.countryside.remove(0)
+    } else if !state.map.tile_deck.core.is_empty() {
+        state.map.tile_deck.core.remove(0)
+    } else {
+        return Err(ExploreError::NoTilesAvailable);
+    };
+
+    let tile_hexes = get_tile_hexes(tile_id).ok_or(ExploreError::UnknownTile)?;
+
+    // Roll rotation only after all validation passes and tile_id is resolved so failed
+    // reveals never mutate state.rng.
+    let rotation = match rotation_override {
+        Some(explicit) => explicit % 6,
+        None if state.scenario_config.random_tile_orientation => {
+            roll_tile_rotation(&mut state.rng)
+        }
+        None => 0,
+    };
+
+    // Resolve revealed city color once so Site.city_color and CityState.color never diverge.
+    let city_color = resolve_revealed_city_color(state, tile_id, tile_hexes);
+
+    place_tile_on_map_with_city_color(
+        &mut state.map,
+        tile_id,
+        target_center,
+        tile_hexes,
+        rotation,
+        city_color,
+    );
+    register_revealed_cities_with_color(
+        state,
+        target_center,
+        tile_hexes,
+        rotation,
+        city_color,
+    );
+
+    state.map.tiles.push(TilePlacement {
+        tile_id,
+        center_coord: target_center,
+        revealed: true,
+        rotation,
+        revealed_by: revealed_by.cloned(),
+    });
+
+    if let Some(slot) = state.map.tile_slots.get_mut(&target_center.key()) {
+        slot.filled = true;
+    }
+    crate::setup::ensure_open_slot_frontier(&mut state.map, state.scenario_config.map_shape);
+
+    draw_enemies_on_tile(
+        state,
+        tile_id,
+        target_center,
+        tile_hexes,
+        rotation,
+        revealed_by,
+    );
+
+    if !state.scenario_config.liberation_rules.is_empty() {
+        let coords: Vec<_> = tile_hexes
+            .iter()
+            .map(|hex| rotated_world_coord(target_center, hex.local, rotation))
+            .collect();
+        crate::liberation::apply_liberation_rules_on_coords(state, &coords);
+    }
+
+    draw_ruins_tokens_on_tile(state, target_center, tile_hexes, rotation);
+    draw_monastery_aas_on_tile(state, tile_hexes);
+
+    Ok((tile_id, rotation, tile_hexes))
+}
+
 /// `state.scenario_config.random_tile_orientation` is enabled (otherwise `0`).
 ///
 /// Reused by normal exploration and *Mystical Map* (`distance = 3, cost = 0`).
@@ -2311,116 +2420,16 @@ pub(crate) fn execute_explore_with_params(
     }
 
     let new_center = target_center;
-
-    // Verify no overlap with existing hexes before removing a tile from the deck.
-    for offset in &TILE_HEX_OFFSETS {
-        let coord = HexCoord::new(new_center.q + offset.q, new_center.r + offset.r);
-        if state.map.hexes.contains_key(&coord.key()) {
-            return Err(ExploreError::AreaAlreadyOccupied);
-        }
-    }
-
-    // Draw next tile: Predefined maps pull strictly from the slot's designated tier pile.
-    let tile_id = if state.scenario_config.map_shape == MapShape::Predefined {
-        let slot = state
-            .map
-            .tile_slots
-            .get(&new_center.key())
-            .ok_or(ExploreError::NoTilesAvailable)?;
-        if slot.filled {
-            return Err(ExploreError::AreaAlreadyOccupied);
-        }
-        match slot.slot_tier {
-            Some(PredefinedTileTier::Countryside) if !state.map.tile_deck.countryside.is_empty() => {
-                state.map.tile_deck.countryside.remove(0)
-            }
-            Some(PredefinedTileTier::Core) if !state.map.tile_deck.core.is_empty() => {
-                state.map.tile_deck.core.remove(0)
-            }
-            _ => return Err(ExploreError::NoTilesAvailable),
-        }
-    } else if !state.map.tile_deck.countryside.is_empty() {
-        state.map.tile_deck.countryside.remove(0)
-    } else if !state.map.tile_deck.core.is_empty() {
-        state.map.tile_deck.core.remove(0)
-    } else {
-        return Err(ExploreError::NoTilesAvailable);
-    };
-
-    // Get tile definition
-    let tile_hexes = get_tile_hexes(tile_id).ok_or(ExploreError::UnknownTile)?;
-
-    // Roll rotation only after all validation passes and tile_id is resolved so failed
-    // explores never mutate state.rng.
-    let rotation = match rotation_override {
-        Some(explicit) => explicit % 6,
-        None if state.scenario_config.random_tile_orientation => {
-            roll_tile_rotation(&mut state.rng)
-        }
-        None => 0,
-    };
-
-    // Resolve revealed city color once so Site.city_color and CityState.color never diverge.
-    let city_color = resolve_revealed_city_color(state, tile_id, tile_hexes);
-
-    // Place hexes on the map
-    place_tile_on_map_with_city_color(
-        &mut state.map,
-        tile_id,
-        new_center,
-        tile_hexes,
-        rotation,
-        city_color,
-    );
-    register_revealed_cities_with_color(
+    let exploring_player_id = state.players[player_idx].id.clone();
+    let (tile_id, rotation, tile_hexes) = reveal_tile_at_slot(
         state,
         new_center,
-        tile_hexes,
-        rotation,
-        city_color,
-    );
-
-    // Track tile placement
-    let exploring_player_id = state.players[player_idx].id.clone();
-    state.map.tiles.push(TilePlacement {
-        tile_id,
-        center_coord: new_center,
-        revealed: true,
-        rotation,
-        revealed_by: Some(exploring_player_id.clone()),
-    });
-
-    // Mark tile slot as filled and extend Open-map forward frontier if needed
-    if let Some(slot) = state.map.tile_slots.get_mut(&new_center.key()) {
-        slot.filled = true;
-    }
-    crate::setup::ensure_open_slot_frontier(&mut state.map, state.scenario_config.map_shape);
+        rotation_override,
+        Some(&exploring_player_id),
+    )?;
 
     // Deduct move points
     state.players[player_idx].move_points -= explore_cost;
-
-    // Draw enemies from piles for rampaging hexes and site defenders
-    draw_enemies_on_tile(
-        state,
-        tile_id,
-        new_center,
-        tile_hexes,
-        rotation,
-        Some(&exploring_player_id),
-    );
-
-    if !state.scenario_config.liberation_rules.is_empty() {
-        let coords: Vec<_> = tile_hexes.iter()
-            .map(|hex| rotated_world_coord(new_center, hex.local, rotation))
-            .collect();
-        crate::liberation::apply_liberation_rules_on_coords(state, &coords);
-    }
-
-    // Draw ruins tokens for ancient ruins hexes on the new tile
-    draw_ruins_tokens_on_tile(state, new_center, tile_hexes, rotation);
-
-    // Draw 1 Advanced Action per monastery on the new tile.
-    draw_monastery_aas_on_tile(state, tile_hexes);
 
     let city_tile = mk_data::tiles::is_city_tile(tile_id);
     let has_destroyed_city_site = tile_hexes
@@ -2474,6 +2483,7 @@ pub(crate) fn execute_explore_with_params(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use mk_data::city_garrison::get_city_garrison;
     use mk_data::cards::{CARD_CRYSTAL_MASTERY, CARD_POWER_OF_CRYSTALS};
     use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_PROWLERS, ENEMY_SORCERERS};
     use mk_data::enemy_piles::format_enemy_token_id;
@@ -5520,7 +5530,7 @@ pub(crate) mod tests {
             10
         );
 
-        // Fill hex to MAX_HEX_ENEMIES (8).
+        // Fill hex to MAX_HEX_ENEMIES.
         {
             let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
             while !hex.enemies.is_full() {

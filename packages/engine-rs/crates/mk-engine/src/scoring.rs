@@ -556,6 +556,9 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
         ScenarioEndTrigger::AllDungeonsConqueredAndMapRevealed => {
             Some(crate::dungeon_lords::are_all_dungeons_conquered_and_map_revealed(state))
         }
+        ScenarioEndTrigger::VolkareDefeated => {
+            Some(state.volkare.as_ref().is_some_and(|v| v.is_defeated))
+        }
     }
 }
 
@@ -705,8 +708,50 @@ fn calculate_module_results_for_groups(
                     }
                 }
             }
+            ScoringModuleConfig::Volkare(config) => {
+                let remaining_cards = state
+                    .volkare
+                    .as_ref()
+                    .map_or(0, |v| v.deed_deck.len() as i32);
+                let result = if objective_completed == Some(true) {
+                    let subtotal = config.base_bonus + (remaining_cards * config.points_per_card);
+                    let points = (subtotal as f32 * config.race_multiplier).round() as i32;
+                    ModuleScoreResult {
+                        module_type: ScoringModuleType::Volkare,
+                        points,
+                        breakdown: vec![
+                            ModuleScoreBreakdown {
+                                description: format!(
+                                    "Defeated Volkare ({} + {}×{}) × {:.1}",
+                                    config.base_bonus,
+                                    remaining_cards,
+                                    config.points_per_card,
+                                    config.race_multiplier
+                                ),
+                                points,
+                                quantity: Some(remaining_cards.max(0) as u32),
+                            },
+                        ],
+                        title: None,
+                    }
+                } else {
+                    ModuleScoreResult {
+                        module_type: ScoringModuleType::Volkare,
+                        points: 0,
+                        breakdown: vec![ModuleScoreBreakdown {
+                            description: "Volkare not defeated".to_string(),
+                            points: 0,
+                            quantity: None,
+                        }],
+                        title: None,
+                    }
+                };
+                for results in &mut per_group {
+                    results.push(result.clone());
+                }
+            }
             // Not yet implemented — contribute no points.
-            ScoringModuleConfig::Faction(_) | ScoringModuleConfig::Volkare(_) => {}
+            ScoringModuleConfig::Faction(_) => {}
         }
     }
 
