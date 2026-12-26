@@ -65,6 +65,8 @@ export type {
   ClientTilePlacement,
   ClientTileSlot,
   ClientVolkareCampState,
+  ClientVolkareCoopParticipant,
+  ClientVolkareCoopState,
   CreateGameRequest,
   CustomMapConfig,
   DayNightSequence,
@@ -111,6 +113,9 @@ export type {
   UnitId,
   VolkareAttackDecision,
   VolkareCampTileMode,
+  VolkareCoopDistributionEntry,
+  VolkareCoopMode,
+  VolkareCoopPhase,
 } from "./generated";
 
 // =============================================================================
@@ -158,6 +163,13 @@ export const ACTION_PROPOSE_VOLKARE_COOP = "ProposeVolkareCoop" as const;
 export const ACTION_RESPOND_TO_VOLKARE_COOP = "RespondToVolkareCoop" as const;
 export const ACTION_CANCEL_VOLKARE_COOP = "CancelVolkareCoop" as const;
 export const ACTION_DECLINE_VOLKARE_COOP_DEFENSE = "DeclineVolkareCoopDefense" as const;
+export const VOLKARE_COOP_MODE_ASSAULT = "assault" as const;
+export const VOLKARE_COOP_MODE_DEFENSE = "defense" as const;
+export const VOLKARE_COOP_PHASE_PROPOSING = "proposing" as const;
+export const VOLKARE_COOP_PHASE_AWAITING_RESPONSES = "awaiting_responses" as const;
+export const VOLKARE_COOP_PHASE_AWAITING_ATTENTION = "awaiting_attention" as const;
+export const VOLKARE_COOP_PHASE_PRE_MOVE = "pre_move" as const;
+export const VOLKARE_COOP_PHASE_IN_COMBAT = "in_combat" as const;
 export const ACTION_UNDO = "Undo" as const;
 export const ACTION_SUBSET_CONFIRM = "SubsetConfirm" as const;
 export const ACTION_RESOLVE_ATTACK = "ResolveAttack" as const;

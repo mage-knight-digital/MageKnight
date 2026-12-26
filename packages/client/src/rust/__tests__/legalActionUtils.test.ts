@@ -41,6 +41,7 @@ import {
   extractThugsDamagePayment,
   extractTomeOfAllSpellsOptions,
   extractTurnOptions,
+  extractVolkareCoopActions,
   getEnemyDamageAssignment,
   getSiteHealingCost,
   groupCardActions,
@@ -50,6 +51,10 @@ import {
   reputationInfluenceBonus,
 } from "../legalActionUtils";
 import {
+  ACTION_CANCEL_VOLKARE_COOP,
+  ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
+  ACTION_PROPOSE_VOLKARE_COOP,
+  ACTION_RESPOND_TO_VOLKARE_COOP,
   PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION,
   PENDING_KIND_CONTROL_OVER_OFFERS,
   PENDING_KIND_PURSUIT_MOVE_CHOICE,
@@ -860,6 +865,51 @@ describe("Volkare cooperative combat active participant selector", () => {
     });
     expect(isVolkareCoopActiveParticipant(inCombatState, "player_1", ["EndCombatPhase"])).toBe(true);
     expect(isVolkareCoopActiveParticipant(inCombatState, "player_0", ["EndCombatPhase"])).toBe(false);
+  });
+
+  it("extracts exact Volkare cooperative proposal, response, cancel, and decline-defense actions", () => {
+    const proposeA: LegalAction = {
+      [ACTION_PROPOSE_VOLKARE_COOP]: {
+        invited_player_idxs: [1],
+        distribution: [
+          { playerIdx: 0, eliteCount: 1, commonCount: 1 },
+          { playerIdx: 1, eliteCount: 1, commonCount: 2 },
+        ],
+      },
+    };
+    const proposeB: LegalAction = {
+      [ACTION_PROPOSE_VOLKARE_COOP]: {
+        invited_player_idxs: [1, 2],
+        distribution: [
+          { playerIdx: 0, eliteCount: 1, commonCount: 0 },
+          { playerIdx: 1, eliteCount: 1, commonCount: 1 },
+          { playerIdx: 2, eliteCount: 0, commonCount: 2 },
+        ],
+      },
+    };
+    const accept: LegalAction = { [ACTION_RESPOND_TO_VOLKARE_COOP]: { accept: true } };
+    const decline: LegalAction = { [ACTION_RESPOND_TO_VOLKARE_COOP]: { accept: false } };
+
+    const extracted = extractVolkareCoopActions([
+      "EndTurn",
+      proposeA,
+      accept,
+      ACTION_CANCEL_VOLKARE_COOP,
+      proposeB,
+      decline,
+      ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
+      "Undo",
+    ]);
+
+    expect(extracted.proposeOptions).toHaveLength(2);
+    expect(extracted.proposeOptions[0]?.invitedPlayerIdxs).toEqual([1]);
+    expect(extracted.proposeOptions[0]?.action).toBe(proposeA);
+    expect(extracted.proposeOptions[1]?.invitedPlayerIdxs).toEqual([1, 2]);
+    expect(extracted.proposeOptions[1]?.action).toBe(proposeB);
+    expect(extracted.acceptAction).toBe(accept);
+    expect(extracted.declineAction).toBe(decline);
+    expect(extracted.cancelAction).toBe(ACTION_CANCEL_VOLKARE_COOP);
+    expect(extracted.declineDefenseAction).toBe(ACTION_DECLINE_VOLKARE_COOP_DEFENSE);
   });
 
   it("extracts ResolveInitialAaDraft and ResolveDraftedAaInsert options", () => {

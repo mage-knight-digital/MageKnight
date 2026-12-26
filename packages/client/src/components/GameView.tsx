@@ -183,7 +183,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <VolkareAttackOverlay />
       <GhostlyAttackOverlay />
       <ActionUpgradesOverlay />
-      <VolkareCoopOverlay />
+      <VolkareCoopOverlay launcherHost={assaultLauncherHost} />
       <HandCardQuestion />
       <SpokenQuestionOverlay />
       <HealingAllocationOverlay
