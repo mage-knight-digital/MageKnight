@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { CARD_MARCH, type PlayableCard } from "@mage-knight/shared";
+import { CARD_MARCH } from "@mage-knight/shared";
 import { resolvePlayAnswer } from "../src/components/CardInteraction/cardPlayAnswer";
 import {
   CARD_INTERACTION_ACTION_COMPLETED,
@@ -15,7 +15,6 @@ const sentPlay: CardInteractionState = {
   cardId: CARD_MARCH,
   cardIndex: 0,
   snapshotEpoch: SENT_AT_EPOCH,
-  playability: {} as PlayableCard,
   cardActions: { handIndex: 0, cardId: CARD_MARCH, powered: [], sideways: [] },
 };
 

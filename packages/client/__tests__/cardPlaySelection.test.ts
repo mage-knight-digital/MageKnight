@@ -1,29 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import { CARD_MARCH, MANA_RED, MANA_BLUE, PLAY_SIDEWAYS_AS_MOVE, type PlayableCard } from "@mage-knight/shared";
+import { CARD_MARCH, MANA_RED, MANA_BLUE, PLAY_SIDEWAYS_AS_MOVE } from "@mage-knight/shared";
 import { groupCardActions } from "../src/rust/legalActionUtils";
 import type { LegalAction } from "../src/rust/types";
 import { CARD_INTERACTION_STATE_ACTION_SELECT, type CardInteractionState } from "../src/components/CardInteraction/types";
 import { selectCardPlay } from "../src/components/CardInteraction/cardPlaySelection";
 import { buildCardPlayOptions, CARD_ACTION_POWERED } from "../src/components/CardInteraction/cardPlayOptions";
 
-const playability: PlayableCard = {
-  cardId: CARD_MARCH,
-  name: "March",
-  canPlayBasic: true,
-  canPlayPowered: true,
-  basicEffectDescription: "",
-  poweredEffectDescription: "",
-  isSpell: false,
-  canPlaySideways: true,
-  sidewaysOptions: [{ as: PLAY_SIDEWAYS_AS_MOVE, value: 1 }],
-};
-
 function openMenu(index: number, actions: LegalAction[]): CardInteractionState {
   const cardActions = groupCardActions(actions).get(index);
   if (!cardActions) throw new Error("Missing hand slot");
   return {
     type: CARD_INTERACTION_STATE_ACTION_SELECT, cardId: CARD_MARCH, cardIndex: index,
-    snapshotEpoch: 12, playability, cardActions,
+    snapshotEpoch: 12, cardActions,
   };
 }
 
