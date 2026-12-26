@@ -12,6 +12,7 @@ export interface SiteInfoContext {
   siteType: string;
   isConquered: boolean;
   readonly requiresLiberation?: boolean;
+  readonly isSealed?: boolean;
   readonly isDestroyed?: boolean;
   isBurned?: boolean;
   timeOfDay?: TimeOfDay;
@@ -105,10 +106,15 @@ export const SITE_NECROPOLIS = "necropolis" as const;
 export const SITE_GRAVEYARD = "graveyard" as const;
 
 export function getSiteStatus(
-  site: Pick<SiteInfoContext, "isConquered" | "requiresLiberation" | "isDestroyed">
+  site: Pick<SiteInfoContext, "isConquered" | "requiresLiberation" | "isSealed" | "isDestroyed">
 ): string | null {
   if (site.isDestroyed) return site.isConquered ? "Relic claimed" : "Guarded";
-  if (site.requiresLiberation) return site.isConquered ? "Liberated" : "Unliberated";
+  if (site.requiresLiberation) {
+    if (!site.isConquered) return "Unliberated";
+    if (site.isSealed === false) return "Liberated (Unsealed)";
+    if (site.isSealed === true) return "Sealed";
+    return "Liberated";
+  }
   return site.isConquered ? "Conquered" : null;
 }
 
@@ -253,18 +259,23 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
   },
   [SITE_GRAVEYARD]: {
     name: "Graveyard",
-    tooltip: () => ({
-      interaction: "Day: Night rules apply here",
-      special: ["Night turn start: +1 Black mana token", "Move cost: Underlying terrain"],
-    }),
-    panel: () => ({
-      isFortified: false,
-      special: [
+    tooltip: (context) => {
+      const special = ["Night turn start: +1 Black mana token", "Move cost: Underlying terrain"];
+      if (context.isConquered && context.isSealed === false) {
+        special.push("Seal: Pay 1 mana (non-action, alone on space) for +1 Rep & Shield");
+      }
+      return {
+        interaction: "Day: Night rules apply here",
+        special,
+      };
+    },
+    panel: (context) => {
+      const special = [
         "Day: Night mana rules apply here",
         "Night turn start: +1 Black mana token",
         "Move cost: Underlying terrain",
-      ],
-      sections: [
+      ];
+      const sections = [
         {
           title: "Imbued With Dark Magic",
           body: [
@@ -278,8 +289,22 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
             "Move cost equals the underlying terrain, unaffected by night-rules-during-day.",
           ],
         },
-      ],
-    }),
+      ];
+      if (context.isConquered && context.isSealed === false) {
+        special.push("Unsealed: Pay 1 mana (non-action, alone on space) to seal");
+        sections.push({
+          title: "Sealing",
+          body: [
+            "While alone on a liberated Graveyard, pay 1 mana (not an action) to seal it, place your Shield token, and gain +1 Reputation.",
+          ],
+        });
+      }
+      return {
+        isFortified: false,
+        special,
+        sections,
+      };
+    },
   },
   keep: {
     name: "Keep",

@@ -791,7 +791,7 @@ impl GameRoom {
         scenario_config.random_cities = self.random_cities;
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
-        scenario_config.pursuit_variant = self.pursuit_variant;
+        scenario_config.pursuit_variant |= self.pursuit_variant;
         scenario_config.rampage_variant = self.rampage_variant;
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
@@ -3221,6 +3221,7 @@ mod tests {
             SCENARIO_MINE_LIBERATION_2P,
             mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P,
             mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
+            mk_data::scenarios::SCENARIO_REALM_OF_THE_DEAD_COMP_2P,
         ] {
             let err = reg
                 .create_room_with_options(CreateRoomOptions {

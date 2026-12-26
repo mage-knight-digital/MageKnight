@@ -18,6 +18,7 @@ import {
   HERO_GOLDYX,
   HERO_TOVAK,
   OBJECTIVE_FACTION_LEADERS_DEFEATED,
+  OBJECTIVE_GRAVEYARDS_SEALED,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_OBJECTIVE_COMPLETION,
@@ -1035,6 +1036,68 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
                     pointsEach: 10,
                   },
                 ],
+              },
+            ],
+          },
+          playerResults: [
+            { playerId: "player_0", baseScore: 10, moduleResults: [], totalScore: 10 },
+            { playerId: "player_1", baseScore: 8, moduleResults: [], totalScore: 8 },
+          ],
+          rankings: ["player_0", "player_1"],
+          isTied: false,
+          objectiveCompleted,
+        },
+      };
+      const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+      const dom = mountInDom(
+        <GameContext.Provider value={ctx}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        const banner = dom.query('[data-testid="game-over-objective-banner"]');
+        expect(banner?.textContent).toBe(expected);
+        expect(banner?.classList.contains(expectedClass)).toBe(true);
+      } finally {
+        dom.unmount();
+      }
+    }
+  });
+
+  it("renders Graveyards Sealed objective banners for victory and incomplete", () => {
+    for (const [objectiveCompleted, expected, expectedClass] of [
+      [
+        true,
+        "Victory — Graveyards Sealed & Necromancer Defeated!",
+        "game-over-card__banner--success",
+      ],
+      [false, "Game Over — Mission Incomplete", "game-over-card__banner--incomplete"],
+    ] as const) {
+      const state = {
+        ...createTwoOrThreePlayerEndedState({ gameEnded: true, isTied: false }),
+        winningPlayerId: objectiveCompleted ? "player_0" : null,
+        finalScoreResult: {
+          config: {
+            baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+            achievements: { enabled: false, mode: ACHIEVEMENT_MODE_COMPETITIVE, overrides: {} },
+            modules: [
+              {
+                type: SCORING_MODULE_OBJECTIVE_COMPLETION,
+                objectives: [
+                  {
+                    id: OBJECTIVE_GRAVEYARDS_SEALED,
+                    description: "Graveyards sealed",
+                    pointsEach: 5,
+                  },
+                  {
+                    id: OBJECTIVE_FACTION_LEADERS_DEFEATED,
+                    description: "Necromancer defeated",
+                    pointsEach: 10,
+                  },
+                ],
+                allObjectivesCompletedBonus: 10,
               },
             ],
           },

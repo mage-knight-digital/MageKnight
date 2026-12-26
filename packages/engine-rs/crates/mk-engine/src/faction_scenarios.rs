@@ -73,6 +73,7 @@ pub fn is_faction_leader_city_tile(rules: FactionTileRules, tile_id: TileId) -> 
         FactionTileRules::LifeAndDeath => {
             matches!(tile_id, TileId::Core5GreenCity | TileId::Core8RedCity)
         }
+        FactionTileRules::RealmOfTheDead => tile_id == TileId::Core6BlueCity,
     }
 }
 
@@ -198,7 +199,145 @@ pub(crate) fn apply_faction_tile_reveal_rules(
         FactionTileRules::LifeAndDeath => {
             apply_life_and_death_tile_reveal(state, tile_id, center, tile_hexes, rotation);
         }
+        FactionTileRules::RealmOfTheDead => {
+            apply_realm_of_the_dead_tile_reveal(state, tile_id, center, tile_hexes, rotation);
+        }
     }
+}
+
+fn apply_realm_of_the_dead_tile_reveal(
+    state: &mut GameState,
+    tile_id: TileId,
+    center: HexCoord,
+    tile_hexes: &[TileHex],
+    rotation: u8,
+) {
+    use mk_types::pending::SiteReward;
+
+    for tile_hex in tile_hexes {
+        let coord = movement::rotated_world_coord(center, tile_hex.local, rotation);
+        match tile_hex.site_type {
+            Some(SiteType::MagicalGlade) if !mk_data::tiles::is_core_tile(tile_id) => {
+                let graveyard_idx = state
+                    .map
+                    .liberation_sites
+                    .values()
+                    .filter(|s| s.site_type == SiteType::Graveyard)
+                    .count();
+                movement::place_overlay_tile(state, OverlayTileType::Graveyard, coord)
+                    .expect("valid graveyard overlay over countryside magical glade");
+
+                let (guard_spec, seq_reward): (&[(EnemyColor, u8)], SiteReward) =
+                    match graveyard_idx {
+                        0 => (&[(EnemyColor::Green, 2)], SiteReward::AdvancedAction { count: 1 }),
+                        1 => (
+                            &[(EnemyColor::Green, 1), (EnemyColor::Brown, 1)],
+                            SiteReward::Spell { count: 1 },
+                        ),
+                        2 => (&[(EnemyColor::Red, 1)], SiteReward::Unit),
+                        3 => (
+                            &[(EnemyColor::Green, 1), (EnemyColor::Red, 1)],
+                            SiteReward::Artifact { count: 1 },
+                        ),
+                        _ => (
+                            &[(EnemyColor::Brown, 1), (EnemyColor::Red, 1)],
+                            SiteReward::Compound {
+                                rewards: vec![
+                                    SiteReward::Artifact { count: 1 },
+                                    SiteReward::AdvancedAction { count: 1 },
+                                ],
+                            },
+                        ),
+                    };
+
+                let mut pending_spawns = Vec::new();
+                for &(color, count) in guard_spec {
+                    let drawn = draw_faction_enemies_onto_hex(
+                        state,
+                        coord,
+                        color,
+                        Faction::DarkCrusaders,
+                        count,
+                        false,
+                    );
+                    if drawn < count {
+                        pending_spawns.push(mk_types::state::LiberationEnemySpawn {
+                            color,
+                            faction: None,
+                            count: count - drawn,
+                            is_revealed: false,
+                        });
+                    }
+                }
+
+                let mut config = LiberationConfig::for_site(SiteType::Graveyard, pending_spawns);
+                config.spawn_immediately = false;
+                config.reward = Some(seq_reward);
+                config.reputation_bonus = 0;
+                config.shield_on_liberate = false;
+                config.requires_sealing = true;
+                liberation::mark_location_for_liberation(state, coord, config)
+                    .expect("valid realm of the dead graveyard liberation");
+            }
+            Some(SiteType::City) => match tile_id {
+                TileId::Core6BlueCity => {
+                    let mut config = LiberationConfig::for_site(SiteType::Necropolis, Vec::new());
+                    config.spawn_immediately = false;
+                    config.reward = None;
+                    config.reputation_bonus = 0;
+                    config.shield_on_liberate = false;
+                    config.requires_sealing = false;
+                    place_faction_leader_stronghold(
+                        state,
+                        coord,
+                        OverlayTileType::Necropolis,
+                        Faction::DarkCrusaders,
+                        config,
+                    );
+                }
+                _ => {
+                    place_friendly_city(state, coord);
+                }
+            },
+            _ => {}
+        }
+    }
+}
+
+/// Number of Graveyards currently sealed across the map.
+pub(crate) fn sealed_graveyard_count(state: &GameState) -> u32 {
+    state
+        .map
+        .liberation_sites
+        .values()
+        .filter(|s| s.site_type == SiteType::Graveyard && s.sealed_by.is_some())
+        .count() as u32
+}
+
+/// Expected total Graveyards in Realm of the Dead (falls back to revealed Graveyards when unset).
+pub(crate) fn expected_graveyard_count(state: &GameState) -> u32 {
+    state
+        .scenario_config
+        .countryside_glade_tile_count
+        .unwrap_or_else(|| {
+            state
+                .map
+                .liberation_sites
+                .values()
+                .filter(|s| s.site_type == SiteType::Graveyard)
+                .count() as u32
+        })
+}
+
+/// Whether all expected Graveyards are sealed and the Dark Crusaders leader is defeated.
+pub(crate) fn all_graveyards_sealed_and_leader_defeated(state: &GameState) -> bool {
+    let expected = expected_graveyard_count(state);
+    let sealed = sealed_graveyard_count(state);
+    let leader_defeated = state
+        .faction_leaders
+        .get(&Faction::DarkCrusaders)
+        .is_some_and(|l| l.defeated);
+    expected > 0 && sealed >= expected && leader_defeated
 }
 
 fn apply_life_and_death_tile_reveal(
@@ -292,14 +431,22 @@ fn apply_life_and_death_tile_reveal(
     }
 }
 
-/// Trigger final turns when all scenario Faction Leaders have been defeated.
+/// Trigger final turns when the scenario's Faction Leader objective completes.
 pub(crate) fn check_faction_leader_scenario_end(state: &mut GameState) {
-    if state.scenario_end_triggered
-        || state.scenario_config.end_trigger != ScenarioEndTrigger::FactionLeadersDefeated
-    {
+    if state.scenario_end_triggered {
         return;
     }
-    if !state.faction_leaders.is_empty() && state.faction_leaders.values().all(|l| l.defeated) {
+    let completed = match state.scenario_config.end_trigger {
+        ScenarioEndTrigger::FactionLeadersDefeated => {
+            !state.faction_leaders.is_empty()
+                && state.faction_leaders.values().all(|l| l.defeated)
+        }
+        ScenarioEndTrigger::GraveyardsSealedAndLeaderDefeated => {
+            all_graveyards_sealed_and_leader_defeated(state)
+        }
+        _ => false,
+    };
+    if completed {
         state.scenario_end_triggered = true;
         state.final_turns_remaining =
             Some(crate::action_pipeline::final_turns_after_scenario_objective(state));

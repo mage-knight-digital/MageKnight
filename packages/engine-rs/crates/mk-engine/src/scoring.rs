@@ -586,6 +586,9 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
             !state.faction_leaders.is_empty()
                 && state.faction_leaders.values().all(|l| l.defeated),
         ),
+        ScenarioEndTrigger::GraveyardsSealedAndLeaderDefeated => Some(
+            crate::faction_scenarios::all_graveyards_sealed_and_leader_defeated(state),
+        ),
     }
 }
 
@@ -1085,6 +1088,26 @@ fn objective_progress(state: &GameState, objective_id: &str) -> Option<Objective
                 completed_all_label: "every player has a Shield on all Faction Leaders",
             })
         }
+        OBJECTIVE_GRAVEYARDS_SEALED => {
+            let completed = crate::faction_scenarios::sealed_graveyard_count(state);
+            let total = crate::faction_scenarios::expected_graveyard_count(state);
+            let has_actors = !state.players.is_empty();
+            let every_player_participated = has_actors
+                && state.players.iter().all(|player| {
+                    state.map.liberation_sites.values().any(|lib| {
+                        lib.site_type == SiteType::Graveyard
+                            && lib.sealed_by.as_ref() == Some(&player.id)
+                    })
+                });
+            Some(ObjectiveProgress {
+                completed,
+                total,
+                every_player_participated,
+                every_player_completed_all: false,
+                participation_label: "every player sealed a Graveyard",
+                completed_all_label: "every player completed all",
+            })
+        }
         _ => None,
     }
 }
@@ -1095,10 +1118,15 @@ fn score_objective_completion(
     config: &ObjectiveCompletionModuleConfig,
 ) -> ModuleScoreResult {
     let mut breakdown = Vec::new();
+    let mut all_completed = !config.objectives.is_empty();
     for objective in &config.objectives {
         let Some(progress) = objective_progress(state, &objective.id) else {
+            all_completed = false;
             continue;
         };
+        if !(progress.total > 0 && progress.completed >= progress.total) {
+            all_completed = false;
+        }
         breakdown.push(ModuleScoreBreakdown {
             description: objective.description.clone(),
             points: progress.completed as i32 * objective.points_each,
@@ -1136,6 +1164,15 @@ fn score_objective_completion(
                     quantity: None,
                 });
             }
+        }
+    }
+    if all_completed {
+        if let Some(bonus) = config.all_objectives_completed_bonus {
+            breakdown.push(ModuleScoreBreakdown {
+                description: "All objectives completed".to_string(),
+                points: bonus,
+                quantity: None,
+            });
         }
     }
     let points = breakdown.iter().map(|b| b.points).sum();

@@ -1045,6 +1045,7 @@ pub enum ScenarioEndTrigger {
     /// Volkare's Return (#506) / Blitz (#507): ends when Volkare's army is destroyed.
     VolkareDefeated,
     FactionLeadersDefeated,
+    GraveyardsSealedAndLeaderDefeated,
 }
 
 /// Scenario-specific faction tile placement and reveal rules (Shades of Tezla).
@@ -1054,6 +1055,7 @@ pub enum FactionTileRules {
     #[default]
     None,
     LifeAndDeath,
+    RealmOfTheDead,
 }
 
 impl FactionTileRules {

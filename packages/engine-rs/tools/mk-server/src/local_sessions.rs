@@ -150,7 +150,7 @@ impl GameSession {
                 &mut result.state.rng,
             );
         }
-        result.state.scenario_config.pursuit_variant = pursuit_variant;
+        result.state.scenario_config.pursuit_variant |= pursuit_variant;
         let events = initial_events(&result.state, seed, hero);
         Ok(Self {
             state: result.state,
@@ -241,7 +241,7 @@ impl GameSession {
         scenario_config.random_cities = random_cities;
         scenario_config.ambush_variant |= ambush_variant;
         scenario_config.random_tile_orientation = random_tile_orientation;
-        scenario_config.pursuit_variant = pursuit_variant;
+        scenario_config.pursuit_variant |= pursuit_variant;
         scenario_config.rampage_variant = rampage_variant;
         scenario_config.control_over_offers = control_over_offers;
         apply_city_level_override(&mut scenario_config, city_level)?;
@@ -370,7 +370,7 @@ impl GameSession {
         scenario_config.random_cities = random_cities;
         scenario_config.ambush_variant |= ambush_variant;
         scenario_config.random_tile_orientation = random_tile_orientation;
-        scenario_config.pursuit_variant = pursuit_variant;
+        scenario_config.pursuit_variant |= pursuit_variant;
         scenario_config.rampage_variant = rampage_variant;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;

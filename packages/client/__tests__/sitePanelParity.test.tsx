@@ -381,4 +381,58 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
       listDom.unmount();
     }
   });
+
+  it("shows Liberated (Unsealed) and Sealed status with sealing instructions and SealGraveyard action", () => {
+    const views = (isSealed: boolean) => {
+      const site = makeSite("graveyard", {
+        requiresLiberation: true,
+        isConquered: true,
+        isSealed,
+      });
+      return (
+        <OverlayProvider>
+          <GameContext.Provider value={createMockGameContext(createMinimalState(), [])}>
+            <SitePanel isOpen siteOptions={null} hex={makeHex(site)} onClose={() => {}} />
+            <SiteTooltipContent site={site} isAnimating={false} />
+          </GameContext.Provider>
+        </OverlayProvider>
+      );
+    };
+
+    const dom = mountInDom(views(false));
+    try {
+      for (const selector of [".site-panel", ".site-tooltip"]) {
+        expect(dom.query(`${selector}__status`)?.textContent).toBe("Liberated (Unsealed)");
+        expect(dom.query(selector)?.textContent).toContain("1 mana");
+      }
+      dom.render(views(true));
+      for (const selector of [".site-panel", ".site-tooltip"]) {
+        expect(dom.query(`${selector}__status`)?.textContent).toBe("Sealed");
+        expect(dom.query(selector)?.textContent).not.toContain("Pay 1 mana");
+      }
+    } finally {
+      dom.unmount();
+    }
+
+    const actions: LegalAction[] = [
+      { SealGraveyard: { mana_source: { type: "token", color: "black" } } },
+    ];
+    const info = extractSiteActions(actions);
+    expect(info.sealGraveyardActions).toHaveLength(1);
+    expect(info.hasSiteActions).toBe(true);
+    const onSiteAction = mock(() => {});
+    const listDom = mountInDom(
+      <SiteActionList
+        siteInfo={info}
+        position={{ x: 100, y: 100 }}
+        onAction={onSiteAction}
+        onClose={() => {}}
+      />
+    );
+    try {
+      expect(listDom.container.textContent).toContain("Seal graveyard (Black token)");
+    } finally {
+      listDom.unmount();
+    }
+  });
 });

@@ -41,6 +41,7 @@ function countSiteLines(site: ClientSite, hex: ClientHexState): number {
     const info = getSiteTooltipInfo({
       siteType: type,
       requiresLiberation: site.requiresLiberation,
+      isSealed: site.isSealed,
       isConquered: site.isConquered,
       isDestroyed: site.isDestroyed,
       hasUnrevealedEnemies: hex.enemies.some((enemy) => !enemy.isRevealed),

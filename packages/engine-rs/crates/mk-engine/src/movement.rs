@@ -2116,7 +2116,9 @@ pub(crate) fn draw_enemies_on_tile(
     rotation: u8,
     revealed_by: Option<&PlayerId>,
 ) {
-    let pursuit_target = if state.scenario_config.pursuit_variant {
+    let pursuit_target = if state.scenario_config.pursuit_variant
+        || state.scenario_config.faction_tile_rules == FactionTileRules::RealmOfTheDead
+    {
         revealed_by
     } else {
         None
@@ -2144,8 +2146,8 @@ pub(crate) fn draw_enemies_on_tile(
                     hex.rampaging_enemies = rampagers.clone().collect();
                 }
             }
-            let life_and_death_zone = (state.scenario_config.faction_tile_rules
-                == FactionTileRules::LifeAndDeath)
+            let faction_rules = state.scenario_config.faction_tile_rules;
+            let life_and_death_zone = (faction_rules == FactionTileRules::LifeAndDeath)
                 .then(|| crate::faction_scenarios::slot_zone(state, center));
             for kind in rampagers {
                 let color = rampaging_enemy_color(kind);
@@ -2156,6 +2158,14 @@ pub(crate) fn draw_enemies_on_tile(
                         &mut state.enemy_tokens,
                         color,
                         faction,
+                        &mut state.rng,
+                    )
+                    .map(|draw| draw.token_id)
+                } else if faction_rules == FactionTileRules::RealmOfTheDead {
+                    mk_data::enemy_piles::draw_faction_enemy_or_substitute(
+                        &mut state.enemy_tokens,
+                        color,
+                        Faction::DarkCrusaders,
                         &mut state.rng,
                     )
                     .map(|draw| draw.token_id)

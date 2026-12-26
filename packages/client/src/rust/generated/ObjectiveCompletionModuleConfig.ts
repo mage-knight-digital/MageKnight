@@ -4,4 +4,8 @@ import type { ObjectiveConfig } from "./ObjectiveConfig";
 /**
  * Objective completion scoring module.
  */
-export type ObjectiveCompletionModuleConfig = { objectives: Array<ObjectiveConfig>, };
+export type ObjectiveCompletionModuleConfig = { objectives: Array<ObjectiveConfig>, 
+/**
+ * Optional bonus awarded when every objective in `objectives` has `completed >= total`.
+ */
+allObjectivesCompletedBonus?: number, };

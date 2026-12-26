@@ -83,6 +83,18 @@ export function buildSiteActionItems(info: SiteActionInfo): SiteActionItem[] {
       siteAction: { kind: "legalAction", action: glade.action },
     });
   }
+  for (const [index, seal] of info.sealGraveyardActions.entries()) {
+    const color =
+      seal.manaSource.color.charAt(0).toUpperCase() + seal.manaSource.color.slice(1);
+    const sourceType = seal.manaSource.type;
+    const dieSuffix = seal.manaSource.dieId ? `-${seal.manaSource.dieId}` : "";
+    items.push({
+      id: `seal-graveyard-${seal.manaSource.color}-${sourceType}${dieSuffix}`,
+      label: `Seal graveyard (${color} ${sourceType})`,
+      shortcut: index === 0 ? "L" : String(index + 1),
+      siteAction: { kind: "legalAction", action: seal.action },
+    });
+  }
   addMove("incantation", "Perform incantation", "N", info.incantationAction);
   return items;
 }

@@ -111,6 +111,15 @@ import {
   SCENARIO_LIFE_AND_DEATH_COOP_3P,
   SCENARIO_LIFE_AND_DEATH_COOP_4P,
   SCENARIO_LIFE_AND_DEATH_SOLO,
+  SCENARIO_REALM_OF_THE_DEAD_COMP,
+  SCENARIO_REALM_OF_THE_DEAD_COMP_2P,
+  SCENARIO_REALM_OF_THE_DEAD_COMP_3P,
+  SCENARIO_REALM_OF_THE_DEAD_COMP_4P,
+  SCENARIO_REALM_OF_THE_DEAD_COOP,
+  SCENARIO_REALM_OF_THE_DEAD_COOP_2P,
+  SCENARIO_REALM_OF_THE_DEAD_COOP_3P,
+  SCENARIO_REALM_OF_THE_DEAD_COOP_4P,
+  SCENARIO_REALM_OF_THE_DEAD_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -129,6 +138,7 @@ import {
   isHeroAvailable,
   isLifeAndDeathScenario,
   isLostRelicScenario,
+  isRealmOfTheDeadScenario,
   isTeamScenario,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   isValidCityLevel,
@@ -207,6 +217,9 @@ export type SetupScenarioKey =
   | typeof SCENARIO_LIFE_AND_DEATH_COMPETITIVE
   | typeof SCENARIO_LIFE_AND_DEATH_COOP
   | typeof SCENARIO_LIFE_AND_DEATH_SOLO
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COMP
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COOP
+  | typeof SCENARIO_REALM_OF_THE_DEAD_SOLO
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -557,6 +570,58 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 6,
     tableLength: "About 2 hours",
     objective: "Defeat both Faction Leaders",
+  },
+  {
+    key: SCENARIO_REALM_OF_THE_DEAD_COMP,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_REALM_OF_THE_DEAD_COMP],
+    tagline: "Seal the Graveyards and defeat the Necromancer in 4 rounds",
+    premise:
+      "Dark Crusaders corrupt the countryside with Graveyards and pursue explorers relentlessly. Liberate and seal every Graveyard, storm the Blue City Necropolis, and claim the title of Greatest Enemy.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_REALM_OF_THE_DEAD_COMP_2P },
+      3: { scenarioId: SCENARIO_REALM_OF_THE_DEAD_COMP_3P },
+      4: { scenarioId: SCENARIO_REALM_OF_THE_DEAD_COMP_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 4,
+    tableLength: "About 2 hours",
+    objective: "Seal Graveyards & defeat Necromancer",
+  },
+  {
+    key: SCENARIO_REALM_OF_THE_DEAD_COOP,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_REALM_OF_THE_DEAD_COOP],
+    tagline: "Unite to seal the Graveyards and stop the Necromancer",
+    premise:
+      "Work together with a Dummy Player across an open 5-column realm in a fast 4-round blitz. Seal every countryside Graveyard and defeat the Dark Crusaders leader in the Necropolis.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_REALM_OF_THE_DEAD_COOP_2P },
+      3: { scenarioId: SCENARIO_REALM_OF_THE_DEAD_COOP_3P },
+      4: { scenarioId: SCENARIO_REALM_OF_THE_DEAD_COOP_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 4,
+    tableLength: "About 2 hours",
+    objective: "Seal Graveyards & defeat Necromancer together",
+  },
+  {
+    key: SCENARIO_REALM_OF_THE_DEAD_SOLO,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_REALM_OF_THE_DEAD_SOLO],
+    tagline: "Solo blitz to seal Graveyards and defeat the Necromancer",
+    premise:
+      "Brave the Realm of the Dead alone against the Dummy Player clock. Seal both Graveyards and defeat the level 4 Necromancer in four fast rounds.",
+    launchConfig: {
+      scenarioId: SCENARIO_REALM_OF_THE_DEAD_SOLO,
+    },
+    minPlayers: 1,
+    maxPlayers: 1,
+    rounds: 4,
+    tableLength: "About 90 minutes",
+    objective: "Seal Graveyards & defeat Necromancer",
   },
   {
     key: SETUP_SCENARIO_MINE_LIBERATION,
@@ -941,7 +1006,9 @@ export function createGameConfigForSetup(
     envyAndPity: effectiveEnvyAndPity,
   });
   const effectiveRandomCities =
-    randomCities && !isLifeAndDeathScenario(launchConfig.scenarioId);
+    randomCities &&
+    !isLifeAndDeathScenario(launchConfig.scenarioId) &&
+    !isRealmOfTheDeadScenario(launchConfig.scenarioId);
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -1120,7 +1187,9 @@ export function SetupScreen({
   const isCurrentTeamScenario = isTeamScenario(scenarioId);
   const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
   const supportsRandomCities =
-    !isLostRelicScenario(selectedScenarioKey) && !isLifeAndDeathScenario(selectedScenarioKey);
+    !isLostRelicScenario(selectedScenarioKey) &&
+    !isLifeAndDeathScenario(selectedScenarioKey) &&
+    !isRealmOfTheDeadScenario(selectedScenarioKey);
   const supportsVolkareCamp = supportsVolkareCampVariant(scenarioId);
   const effectiveVolkareCampTile = supportsVolkareCamp
     ? volkareCampTile
