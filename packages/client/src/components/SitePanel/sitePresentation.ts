@@ -2,6 +2,7 @@ import {
   getSiteTooltipInfo,
   getUnit,
   canRecruitAt,
+  hexKey,
   RECRUIT_SITE_VILLAGE,
   RECRUIT_SITE_KEEP,
   RECRUIT_SITE_MAGE_TOWER,
@@ -13,9 +14,46 @@ import {
   SITE_MAGICAL_GLADE,
   SITE_NECROPOLIS,
   SITE_VOLKARES_CAMP,
+  type HexCoord,
   type RecruitSite,
 } from "@mage-knight/shared";
 import type { SiteIconType } from "../Icons";
+
+/**
+ * For Megapolis partner (`E`) hexes whose `shieldTokens` and `enemies` live on
+ * the anchor (`site.partnerCoord`) hex, return a view of `hex` with any empty
+ * fields resolved from the anchor hex.
+ */
+export function resolveMegapolisAnchorHex<
+  T extends {
+    readonly shieldTokens: readonly string[];
+    readonly enemies: readonly unknown[];
+    readonly site?: { readonly partnerCoord?: HexCoord | null } | null;
+  },
+>(
+  hex: T,
+  hexes: Readonly<Record<string, T | undefined>>,
+): T {
+  const partnerCoord = hex.site?.partnerCoord;
+  if (!partnerCoord) return hex;
+  const needsShields = hex.shieldTokens.length === 0;
+  const needsEnemies = hex.enemies.length === 0;
+  if (!needsShields && !needsEnemies) return hex;
+  const partner = hexes[hexKey(partnerCoord)];
+  if (!partner) return hex;
+  const shieldTokens =
+    needsShields && partner.shieldTokens.length > 0
+      ? partner.shieldTokens
+      : hex.shieldTokens;
+  const enemies =
+    needsEnemies && partner.enemies.length > 0
+      ? partner.enemies
+      : hex.enemies;
+  if (shieldTokens === hex.shieldTokens && enemies === hex.enemies) {
+    return hex;
+  }
+  return { ...hex, shieldTokens, enemies };
+}
 
 /**
  * Map site type string to RecruitSite constant

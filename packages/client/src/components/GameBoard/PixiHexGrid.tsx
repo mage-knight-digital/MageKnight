@@ -33,6 +33,7 @@ import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useHexHover } from "../../hooks/useHexHover";
 import { HexTooltip } from "../HexTooltip";
 import { SitePanel } from "../SitePanel";
+import { resolveMegapolisAnchorHex } from "../SitePanel/sitePresentation";
 import {
   OFFER_PANE_ADVANCED_ACTIONS,
   OFFER_PANE_SPELLS,
@@ -600,21 +601,13 @@ export function PixiHexGrid({
     };
   }, [revealingHexKeysRef]);
 
-  // Get hex data for tooltip (resolve anchor shield tokens for Megapolis partner hexes)
+  // Get hex data for tooltip (resolve anchor shield tokens and enemies for Megapolis partner hexes)
   const rawTooltipHex = tooltipHoveredHex && state
     ? state.map.hexes[hexKey(tooltipHoveredHex)] ?? null
     : null;
   const tooltipHex =
-    rawTooltipHex &&
-    state &&
-    rawTooltipHex.shieldTokens.length === 0 &&
-    rawTooltipHex.site?.partnerCoord
-      ? {
-          ...rawTooltipHex,
-          shieldTokens:
-            state.map.hexes[hexKey(rawTooltipHex.site.partnerCoord)]?.shieldTokens ??
-            rawTooltipHex.shieldTokens,
-        }
+    rawTooltipHex && state
+      ? resolveMegapolisAnchorHex(rawTooltipHex, state.map.hexes)
       : rawTooltipHex;
 
   return (

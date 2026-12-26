@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import type { SiteOptions, TimeOfDay } from "@mage-knight/shared";
-import { getSitePanelInfo, getSiteStatus, hexKey, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
+import { getSitePanelInfo, getSiteStatus, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
 import type { ClientHexState } from "../../rust";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
@@ -24,6 +24,7 @@ import {
   getRecruitSiteFromType,
   getSiteIconType,
   getUnitsRecruitableAtSite,
+  resolveMegapolisAnchorHex,
 } from "./sitePresentation";
 import {
   computeFortificationInfo,
@@ -122,6 +123,9 @@ export function SitePanel({
       !isStartingTile(hex.tileId)
   );
 
+  const effectiveHex =
+    hex && state ? resolveMegapolisAnchorHex(hex, state.map.hexes) : hex;
+
   const sharedPanelInfo = site
     ? getSitePanelInfo({
         siteType: site.siteType,
@@ -130,8 +134,8 @@ export function SitePanel({
         requiresLiberation: site.requiresLiberation,
         isBurned: site.isBurned,
         timeOfDay,
-        hasUnrevealedEnemies: hex?.enemies?.some((e) => !e.isRevealed) ?? false,
-        hasEnemies: (hex?.enemies?.length ?? 0) > 0,
+        hasUnrevealedEnemies: effectiveHex?.enemies?.some((e) => !e.isRevealed) ?? false,
+        hasEnemies: (effectiveHex?.enemies?.length ?? 0) > 0,
         mineColor: site.mineColor ?? undefined,
         cityColor: site.cityColor ?? undefined,
         partnerCityColor: site.partnerCityColor ?? undefined,
@@ -140,18 +144,18 @@ export function SitePanel({
         portalClosed: state?.portalClosed,
       })
     : null;
-  const effectiveShieldTokens =
-    hex?.shieldTokens && hex.shieldTokens.length > 0
-      ? hex.shieldTokens
-      : site?.partnerCoord
-        ? state?.map.hexes[hexKey(site.partnerCoord)]?.shieldTokens
-        : hex?.shieldTokens;
+  const effectiveShieldTokens = effectiveHex?.shieldTokens;
 
   const scoutingInfo = site && !siteOptions ? sharedPanelInfo : null;
   const panelSections = scoutingInfo?.sections ?? sharedPanelInfo?.sections ?? null;
   const shouldShowSpecial = !panelSections || panelSections.length === 0;
 
-  const fortificationInfo = computeFortificationInfo(siteType, hex?.enemies, isConquered, site?.isDestroyed);
+  const fortificationInfo = computeFortificationInfo(
+    siteType,
+    effectiveHex?.enemies,
+    isConquered,
+    site?.isDestroyed
+  );
 
   const recruitSite = site?.isDestroyed ? null : getRecruitSiteFromType(siteType);
   const recruitableUnits =
@@ -208,7 +212,7 @@ export function SitePanel({
             info={scoutingInfo}
             site={hex?.site}
             players={state?.players}
-            enemies={hex?.enemies}
+            enemies={effectiveHex?.enemies}
             hasVariantAmbush={hasVariantAmbush}
             shouldShowSpecial={shouldShowSpecial}
             recruitableUnits={recruitableUnits}
@@ -222,7 +226,7 @@ export function SitePanel({
         {siteOptions && (
           <SiteArrivalSections
             siteOptions={siteOptions}
-            enemies={hex?.enemies}
+            enemies={effectiveHex?.enemies}
             hasVariantAmbush={hasVariantAmbush}
             recruitableUnits={recruitableUnits}
             onNavigateToUnitOffer={onNavigateToUnitOffer}
