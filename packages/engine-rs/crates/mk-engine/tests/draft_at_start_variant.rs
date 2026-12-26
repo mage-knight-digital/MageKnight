@@ -4,12 +4,14 @@ use arrayvec::ArrayVec;
 use mk_data::cards::{CARD_AGILITY, CARD_DIPLOMACY, CARD_WOUND};
 use mk_data::offers::AA_OFFER_SIZE;
 use mk_data::scenarios::{
-    apply_draft_at_start_variant, apply_higher_level_variant, first_reconnaissance,
-    full_conquest_3p, solo_conquest, SCENARIO_FIRST_RECONNAISSANCE, SCENARIO_FULL_CONQUEST_3P,
-    SCENARIO_SOLO_CONQUEST,
+    apply_draft_at_start_variant, apply_higher_level_variant, dungeon_lords_2p,
+    first_reconnaissance, full_conquest_2p, full_conquest_3p, solo_conquest,
+    SCENARIO_DUNGEON_LORDS_2P, SCENARIO_FIRST_RECONNAISSANCE, SCENARIO_FULL_CONQUEST_2P,
+    SCENARIO_FULL_CONQUEST_3P, SCENARIO_SOLO_CONQUEST,
 };
+use mk_data::tiles::get_tile_hexes;
 use mk_data::units::UNIT_MAGIC_FAMILIARS;
-use mk_engine::action_pipeline::{apply_legal_action, ApplyError};
+use mk_engine::action_pipeline::{apply_checked_action, apply_legal_action, ApplyError};
 use mk_engine::client_state::{
     to_client_state, PENDING_KIND_DRAFTED_AA_DECK_INSERT, PENDING_KIND_INITIAL_AA_DRAFT,
 };
@@ -19,12 +21,13 @@ use mk_engine::legal_actions::{
 };
 use mk_engine::scoring::calculate_final_scores;
 use mk_engine::setup::{
-    create_multiplayer_game, create_solo_game, create_solo_game_with_scenario, place_initial_tiles,
+    create_multiplayer_auction_game, create_multiplayer_game, create_solo_game,
+    create_solo_game_with_scenario, place_initial_tiles,
 };
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{
-    EnvyAndPityVariant, Hero, ManaColor, RoundPhase, SiteType, Terrain, TileId, TimeOfDay,
-    UnitState,
+    EnvyAndPityVariant, GamePhase, Hero, ManaColor, RoundPhase, SiteType, Terrain, TileId,
+    TimeOfDay, UnitState,
 };
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, UnitId, UnitInstanceId};
@@ -620,4 +623,277 @@ fn draft_at_start_false_leaves_setup_rng_unchanged() {
     assert_eq!(a.players[0].hand, b.players[0].hand);
     assert!(a.initial_aa_draft.is_none());
     assert!(a.players[0].drafted_aa_cards.is_empty());
+}
+
+fn tile_has_site(tile_id: TileId, site_type: SiteType) -> bool {
+    get_tile_hexes(tile_id).is_some_and(|hexes| hexes.iter().any(|h| h.site_type == Some(site_type)))
+}
+
+fn complete_hero_auction(state: &mut mk_types::state::GameState, undo: &mut UndoStack) {
+    let mut steps = 0usize;
+    while state.phase == GamePhase::Setup {
+        let actor_id = active_player_id(state)
+            .expect("auction must have an active actor during Setup")
+            .clone();
+        let pidx = state
+            .players
+            .iter()
+            .position(|p| p.id == actor_id)
+            .expect("actor must exist in players");
+        let actions = enumerate_legal_actions(state, pidx).actions;
+        let action = actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::PickAuctionHero { .. }))
+            .or_else(|| actions.iter().find(|a| matches!(a, LegalAction::PassHeroAuction)))
+            .cloned()
+            .expect("actor must have a PickAuctionHero or PassHeroAuction action");
+        let epoch = state.action_epoch;
+        apply_checked_action(state, undo, pidx, &action, epoch)
+            .expect("auction action must succeed");
+        steps += 1;
+        assert!(steps < 30, "hero auction loop must terminate");
+    }
+}
+
+#[test]
+fn hero_auction_with_draft_at_start_defers_initial_tiles_and_monastery_aas() {
+    let mut state = (1..=100)
+        .find_map(|seed| {
+            let mut cfg = full_conquest_2p();
+            cfg.enabled_expansions
+                .push(mk_types::scoring::ExpansionId::LostLegion);
+            apply_draft_at_start_variant(&mut cfg);
+            let candidate =
+                create_multiplayer_auction_game(seed, 2, cfg, SCENARIO_FULL_CONQUEST_2P);
+            let initial_two = &candidate.map.tile_deck.countryside[..2];
+            initial_two
+                .iter()
+                .any(|&tid| tile_has_site(tid, SiteType::Monastery))
+                .then_some(candidate)
+        })
+        .expect("expected a deterministic Full Conquest 2p (Lost Legion) seed with an initial Monastery tile");
+
+    place_initial_tiles(&mut state);
+
+    // During hero auction: initial countryside tiles, source dice, and offers stay hidden.
+    assert_eq!(state.phase, GamePhase::Setup);
+    assert!(state.hero_auction.is_some());
+    assert!(state.initial_aa_draft.is_none());
+    assert_eq!(state.map.tiles.len(), 1);
+    assert_eq!(state.map.hexes.len(), 7);
+    assert!(state.source.dice.is_empty());
+    assert!(state.offers.advanced_actions.is_empty());
+    assert!(state.offers.monastery_advanced_actions.is_empty());
+    assert!(state.offers.spells.is_empty());
+    assert!(state.offers.units.is_empty());
+
+    let p0_id = state.players[0].id.clone();
+    let auction_view = to_client_state(&state, &p0_id);
+    assert_eq!(auction_view.map.tiles.len(), 1);
+    assert_eq!(auction_view.map.hexes.len(), 7);
+    assert!(auction_view.source.dice.is_empty());
+
+    let mut undo = UndoStack::new();
+    complete_hero_auction(&mut state, &mut undo);
+
+    // During initial AA draft: tiles, source dice, and offers MUST still stay hidden.
+    assert_eq!(state.phase, GamePhase::Round);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    assert!(state.hero_auction.is_none());
+    assert!(state.initial_aa_draft.is_some());
+    assert_eq!(state.map.tiles.len(), 1);
+    assert_eq!(state.map.hexes.len(), 7);
+    assert!(state.source.dice.is_empty());
+    assert!(state.offers.advanced_actions.is_empty());
+    assert!(state.offers.monastery_advanced_actions.is_empty());
+    assert!(state.offers.spells.is_empty());
+    assert!(state.offers.units.is_empty());
+
+    let draft_view = to_client_state(&state, &p0_id);
+    assert_eq!(draft_view.map.tiles.len(), 1);
+    assert_eq!(draft_view.map.hexes.len(), 7);
+    assert!(draft_view.source.dice.is_empty());
+
+    // Complete all 6 draft picks (2 players * 3 rounds).
+    for _ in 0..6 {
+        let pidx = immediate_blocking_pending_player_idx(&state)
+            .expect("draft must have an active drafter");
+        let legal = enumerate_legal_actions(&state, pidx);
+        assert!(
+            matches!(
+                legal.actions.first(),
+                Some(LegalAction::ResolveInitialAaDraft { .. })
+            ),
+            "expected ResolveInitialAaDraft during draft, got {:?}",
+            legal.actions
+        );
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, pidx, &legal.actions[0], epoch)
+            .expect("draft pick must succeed");
+    }
+
+    // After final draft pick: 3 tiles (21 hexes), populated source/offers, and Monastery AA drawn.
+    assert!(state.initial_aa_draft.is_none());
+    assert_eq!(state.map.tiles.len(), 3);
+    assert_eq!(state.map.hexes.len(), 21);
+    assert_eq!(state.source.dice.len(), 4);
+    assert_eq!(state.offers.advanced_actions.len(), AA_OFFER_SIZE);
+    assert_eq!(state.offers.spells.len(), 3);
+    assert_eq!(state.offers.units.len(), 4);
+
+    let monastery_count = state
+        .map
+        .hexes
+        .values()
+        .filter(|h| h.site.as_ref().is_some_and(|s| s.site_type == SiteType::Monastery))
+        .count();
+    assert!(
+        monastery_count >= 1,
+        "selected seed must place at least one initial Monastery"
+    );
+    assert_eq!(
+        state.offers.monastery_advanced_actions.len(),
+        monastery_count,
+        "each initial Monastery must draw 1 Monastery AA card after drafting finishes"
+    );
+    assert_eq!(
+        state.decks.advanced_action_deck.len(),
+        44 - 6 - AA_OFFER_SIZE - monastery_count
+    );
+
+    let post_draft_view = to_client_state(&state, &p0_id);
+    assert_eq!(post_draft_view.map.tiles.len(), 3);
+    assert_eq!(post_draft_view.map.hexes.len(), 21);
+    assert_eq!(post_draft_view.source.dice.len(), 4);
+    assert_eq!(
+        post_draft_view.offers.monastery_advanced_actions.len(),
+        monastery_count
+    );
+}
+
+#[test]
+fn dungeon_lords_auction_with_draft_at_start_and_higher_level_preserves_secret_site_choices() {
+    let mut state = (1..=50)
+        .find_map(|seed| {
+            let mut cfg = dungeon_lords_2p();
+            apply_draft_at_start_variant(&mut cfg);
+            apply_higher_level_variant(&mut cfg, 2, None).unwrap();
+            let candidate =
+                create_multiplayer_auction_game(seed, 2, cfg, SCENARIO_DUNGEON_LORDS_2P);
+            let initial_two = &candidate.map.tile_deck.countryside[..2];
+            initial_two
+                .iter()
+                .any(|&tid| {
+                    tile_has_site(tid, SiteType::Village)
+                        || tile_has_site(tid, SiteType::Monastery)
+                })
+                .then_some(candidate)
+        })
+        .expect("expected a Dungeon Lords 2p seed with an initial Village or Monastery");
+
+    place_initial_tiles(&mut state);
+
+    // During auction: tiles stay hidden and no SelectSecretSiteHex or LevelUpReward exists yet.
+    assert_eq!(state.map.tiles.len(), 1);
+    assert_eq!(state.map.hexes.len(), 7);
+    assert!(state.players.iter().all(|p| p.pending.active.is_none()));
+
+    let mut undo = UndoStack::new();
+    complete_hero_auction(&mut state, &mut undo);
+
+    // During draft: tiles still hidden, InitialAaDraft is active, no SelectSecretSiteHex yet.
+    assert_eq!(state.map.tiles.len(), 1);
+    assert!(state.initial_aa_draft.is_some());
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::InitialAaDraft)
+    ));
+    assert!(state.players.iter().all(|p| !matches!(
+        p.pending.active,
+        Some(ActivePending::SelectSecretSiteHex(_))
+    )));
+
+    // Complete all 6 draft picks.
+    for _ in 0..6 {
+        let pidx = immediate_blocking_pending_player_idx(&state)
+            .expect("draft must have an active drafter");
+        let legal = enumerate_legal_actions(&state, pidx);
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, pidx, &legal.actions[0], epoch)
+            .expect("draft pick must succeed");
+    }
+
+    // Immediately after draft finishes: initial tiles placed and SelectSecretSiteHex appears
+    // (NOT erased by init_initial_aa_draft and NOT clobbered by Higher-Level Start).
+    assert!(state.initial_aa_draft.is_none());
+    assert_eq!(state.map.tiles.len(), 3);
+    assert_eq!(state.map.hexes.len(), 21);
+    assert!(!state.source.dice.is_empty());
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::SelectSecretSiteHex(_))
+        ),
+        "SelectSecretSiteHex must appear after draft completes, got {:?}",
+        state.players[0].pending.active
+    );
+
+    // Resolve every legal SelectSecretSiteHex choice.
+    let mut resolved_secret_sites = 0usize;
+    while let Some(holder_idx) = state.players.iter().position(|p| {
+        matches!(p.pending.active, Some(ActivePending::SelectSecretSiteHex(_)))
+    }) {
+        let actions = enumerate_legal_actions(&state, holder_idx).actions;
+        let choice = actions
+            .into_iter()
+            .find(|a| matches!(a, LegalAction::SelectSecretSiteHex { .. }))
+            .expect("holder of SelectSecretSiteHex must have a legal hex choice");
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, holder_idx, &choice, epoch)
+            .expect("SelectSecretSiteHex must apply cleanly");
+        resolved_secret_sites += 1;
+        assert!(resolved_secret_sites < 20, "secret site loop must terminate");
+    }
+    assert!(resolved_secret_sites >= 1);
+
+    // Once all secret sites are placed, Higher-Level Start reward promotes cleanly.
+    assert!(
+        state.players.iter().any(|p| matches!(
+            p.pending.active,
+            Some(ActivePending::LevelUpReward(_) | ActivePending::HigherLevelDraft(_))
+        )),
+        "starting level-up reward must promote after secret site placement resolves"
+    );
+
+    // Resolve all Higher-Level Start setup rewards until normal tactics selection begins.
+    let mut reward_steps = 0usize;
+    while let Some(holder_idx) = immediate_blocking_pending_player_idx(&state) {
+        let actions = enumerate_legal_actions(&state, holder_idx).actions;
+        assert!(
+            !actions.is_empty(),
+            "blocking setup pending holder must have legal actions"
+        );
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, holder_idx, &actions[0], epoch)
+            .expect("setup reward action must apply cleanly");
+        reward_steps += 1;
+        assert!(reward_steps < 30, "setup reward loop must terminate");
+    }
+
+    let first_selector = state
+        .current_tactic_selector
+        .clone()
+        .expect("tactics selector must be set");
+    let selector_idx = state
+        .players
+        .iter()
+        .position(|p| p.id == first_selector)
+        .unwrap();
+    let tactic_actions = enumerate_legal_actions(&state, selector_idx).actions;
+    assert!(
+        tactic_actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::SelectTactic { .. })),
+        "game must transition cleanly into normal tactics selection, got {tactic_actions:?}"
+    );
 }

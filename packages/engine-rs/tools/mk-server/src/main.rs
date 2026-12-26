@@ -9645,6 +9645,82 @@ mod tests {
     }
 
     #[test]
+    fn auction_heroes_with_draft_at_start_defers_initial_tiles_in_hotseat_and_online_lobby() {
+        // 1. Hotseat auction + draft + action upgrades defers initial tiles during Setup.
+        let hotseat = create_session_from_new_game(NewGameParams {
+            seed: Some(77),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            auction_heroes: Some(true),
+            draft_at_start: Some(true),
+            action_upgrades: Some(true),
+            player_count: Some(2),
+            ..Default::default()
+        })
+        .expect("hotseat 2p auction + draft + action upgrades should succeed");
+        assert_eq!(hotseat.state.phase, mk_types::enums::GamePhase::Setup);
+        assert!(hotseat.state.scenario_config.draft_at_start);
+        assert!(hotseat.state.scenario_config.action_upgrades_enabled);
+        assert!(
+            hotseat
+                .state
+                .hero_auction
+                .as_ref()
+                .expect("auction active")
+                .place_initial_tiles_on_finish
+        );
+        assert_eq!(hotseat.state.map.tiles.len(), 1);
+        assert_eq!(hotseat.state.map.hexes.len(), 7);
+        assert!(hotseat.state.source.dice.is_empty());
+
+        // 2. Online lobby auction + draft + action upgrades propagates both options and hides
+        // initial tiles + source dice in the initial StateUpdate broadcast.
+        let mut registry = RoomRegistry::new();
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(19),
+                auction_heroes: true,
+                draft_at_start: true,
+                action_upgrades: true,
+                ..Default::default()
+            })
+            .expect("online 2p auction + draft + action upgrades room should be created");
+        assert!(created.lobby.auction_heroes);
+        assert!(created.lobby.draft_at_start);
+        assert!(created.lobby.action_upgrades);
+
+        let (tx0, mut rx0) = tokio::sync::mpsc::channel(16);
+        let (_attached0, _close0) = registry
+            .attach_connection(&created.game_id, &created.session_token, tx0)
+            .expect("attach player 0");
+        let (joined1, _) = registry
+            .join_or_rejoin_room(&created.game_id, None)
+            .expect("player 1 joins");
+        assert_eq!(joined1.lobby.status, LobbyStatus::Started);
+
+        let mut verified_deferred_setup = false;
+        while let Ok(msg) = rx0.try_recv() {
+            if let ServerMessage::StateUpdate { state, .. } = msg {
+                if state.phase == mk_types::enums::GamePhase::Setup
+                    && state.hero_auction.is_some()
+                {
+                    assert!(state.draft_at_start);
+                    assert_eq!(state.map.tiles.len(), 1);
+                    assert_eq!(state.map.hexes.len(), 7);
+                    assert!(state.source.dice.is_empty());
+                    verified_deferred_setup = true;
+                }
+            }
+        }
+        assert!(
+            verified_deferred_setup,
+            "expected online auction + draft initial StateUpdate to defer initial tiles and source dice"
+        );
+    }
+
+    #[test]
     fn megapolis_variant_validates_drills_scenarios_and_propagates() {
         use mk_types::state::MegapolisConfig;
 

@@ -1727,50 +1727,87 @@ export function SetupScreen({
     ]
   );
 
+  const createOnlineRoomWithOptions = useCallback(
+    (seatSelection: { readonly auctionHeroes: true } | { readonly heroId: HeroId }) => {
+      if (isCreatingRoom || !launchConfig || !onCreateOnlineRoom) return;
+      const competitiveVariants = normalizeCompetitiveVariants({
+        magicalSeals: effectiveMagicalSeals,
+        ghostlyAttacks: effectiveGhostlyAttacks,
+        envyAndPity: effectiveEnvyAndPity,
+      });
+      void onCreateOnlineRoom({
+        playerCount,
+        scenarioId: launchConfig.scenarioId,
+        ...seatSelection,
+        ...(effectiveDayNightSequence ? { dayNightSequence: effectiveDayNightSequence } : {}),
+        ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
+        ...(randomCities ? { randomCities: true } : {}),
+        ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+        ...(ambushVariant ? { ambushVariant: true } : {}),
+        ...(pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(effectiveActionUpgrades ? { actionUpgrades: true } : {}),
+        ...(playerCount >= 2 && interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
+        ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
+          ? { volkareCampTile: effectiveVolkareCampTile }
+          : {}),
+        ...(effectiveRampageVariant !== RAMPAGE_VARIANT_NONE
+          ? { rampageVariant: effectiveRampageVariant }
+          : {}),
+        ...(effectiveDraftAtStart ? { draftAtStart: true } : {}),
+        ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
+        ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
+        ...(effectiveHigherLevelStart
+          ? {
+              startingLevel: effectiveHigherLevelStart.startingLevel,
+              higherLevelInfluencePerLevel: effectiveHigherLevelStart.influencePerLevel,
+            }
+          : {}),
+        ...(isVolkareScenario(launchConfig.scenarioId)
+          ? { volkareCombatLevel, volkareRaceLevel }
+          : {}),
+        ...(competitiveVariants ? { variants: competitiveVariants } : {}),
+        ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
+        ...(effectiveMegapolis ? { megapolis: effectiveMegapolis } : {}),
+        ...(effectiveCustomMapOverride ? { customMap: effectiveCustomMapOverride } : {}),
+      });
+    },
+    [
+      ambushVariant,
+      effectiveActionUpgrades,
+      effectiveBalanced,
+      effectiveCityLevel,
+      effectiveCustomMapOverride,
+      effectiveDayNightSequence,
+      effectiveDraftAtStart,
+      effectiveEnvyAndPity,
+      effectiveFriendlyVariants,
+      effectiveGhostlyAttacks,
+      effectiveHigherLevelStart,
+      effectiveMagicalSeals,
+      effectiveMegapolis,
+      effectiveRampageVariant,
+      effectiveVolkareCampTile,
+      interactiveCombatEnabled,
+      isCreatingRoom,
+      isCurrentTeamScenario,
+      launchConfig,
+      onCreateOnlineRoom,
+      playerCount,
+      pursuitVariant,
+      randomCities,
+      randomTileOrientation,
+      randomizeTeams,
+      volkareCombatLevel,
+      volkareRaceLevel,
+    ]
+  );
+
   /** Advance from Adventure → Party / Your Hero, or skip hero selection when Auctioning the Heroes is enabled. */
   const enterParty = useCallback(() => {
     if (!isLaunchable) return;
     if (effectiveAuctionHeroes) {
       if (isOnlineCreate) {
-        if (isCreatingRoom || !launchConfig || !onCreateOnlineRoom) return;
-        const competitiveVariants = normalizeCompetitiveVariants({
-          magicalSeals: effectiveMagicalSeals,
-          ghostlyAttacks: effectiveGhostlyAttacks,
-          envyAndPity: effectiveEnvyAndPity,
-        });
-        void onCreateOnlineRoom({
-          playerCount,
-          scenarioId: launchConfig.scenarioId,
-          auctionHeroes: true,
-          ...(effectiveDayNightSequence ? { dayNightSequence: effectiveDayNightSequence } : {}),
-          ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
-          ...(randomCities ? { randomCities: true } : {}),
-          ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
-          ...(ambushVariant ? { ambushVariant: true } : {}),
-          ...(pursuitVariant ? { pursuitVariant: true } : {}),
-          ...(playerCount >= 2 && interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
-          ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
-            ? { volkareCampTile: effectiveVolkareCampTile }
-            : {}),
-          ...(effectiveRampageVariant !== RAMPAGE_VARIANT_NONE
-            ? { rampageVariant: effectiveRampageVariant }
-            : {}),
-          ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
-          ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
-          ...(effectiveHigherLevelStart
-            ? {
-                startingLevel: effectiveHigherLevelStart.startingLevel,
-                higherLevelInfluencePerLevel: effectiveHigherLevelStart.influencePerLevel,
-              }
-            : {}),
-          ...(isVolkareScenario(launchConfig.scenarioId)
-            ? { volkareCombatLevel, volkareRaceLevel }
-            : {}),
-          ...(competitiveVariants ? { variants: competitiveVariants } : {}),
-          ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
-          ...(effectiveMegapolis ? { megapolis: effectiveMegapolis } : {}),
-          ...(effectiveCustomMapOverride ? { customMap: effectiveCustomMapOverride } : {}),
-        });
+        createOnlineRoomWithOptions({ auctionHeroes: true });
         return;
       }
       if (isCurrentTeamScenario && !teamsBalanced) {
@@ -1790,37 +1827,15 @@ export function SetupScreen({
     setStep(SETUP_STEP_PARTY);
     setMaxStep((m) => Math.max(m, 1));
   }, [
-    ambushVariant,
+    createOnlineRoomWithOptions,
     effectiveAuctionHeroes,
-    effectiveBalanced,
-    effectiveCityLevel,
-    effectiveCustomMapOverride,
-    effectiveDayNightSequence,
-    effectiveEnvyAndPity,
-    effectiveFriendlyVariants,
-    effectiveGhostlyAttacks,
-    effectiveHigherLevelStart,
-    effectiveMagicalSeals,
-    effectiveMegapolis,
-    effectiveRampageVariant,
-    effectiveVolkareCampTile,
-    interactiveCombatEnabled,
-    isCreatingRoom,
     isCurrentTeamScenario,
     isLaunchable,
     isOnlineCreate,
-    launchConfig,
-    onCreateOnlineRoom,
     playerCount,
-    pursuitVariant,
-    randomCities,
-    randomTileOrientation,
-    randomizeTeams,
     resizeSeats,
     selectedHeroes,
     teamsBalanced,
-    volkareCombatLevel,
-    volkareRaceLevel,
   ]);
 
   const assignHero = useCallback(
@@ -1868,85 +1883,15 @@ export function SetupScreen({
     if (!isLaunchable) return;
     if (isOnlineCreate) {
       const heroId = selectedHeroes[0];
-      if (!heroId || !launchConfig || !onCreateOnlineRoom) return;
-      const competitiveVariants = normalizeCompetitiveVariants({
-        magicalSeals: effectiveMagicalSeals,
-        ghostlyAttacks: effectiveGhostlyAttacks,
-        envyAndPity: effectiveEnvyAndPity,
-      });
-      void onCreateOnlineRoom({
-        playerCount,
-        scenarioId: launchConfig.scenarioId,
-        heroId,
-        ...(effectiveDayNightSequence ? { dayNightSequence: effectiveDayNightSequence } : {}),
-        ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
-        ...(randomCities ? { randomCities: true } : {}),
-        ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
-        ...(ambushVariant ? { ambushVariant: true } : {}),
-        ...(pursuitVariant ? { pursuitVariant: true } : {}),
-        ...(effectiveActionUpgrades ? { actionUpgrades: true } : {}),
-        ...(playerCount >= 2 && interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
-        ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
-          ? { volkareCampTile: effectiveVolkareCampTile }
-          : {}),
-        ...(effectiveRampageVariant !== RAMPAGE_VARIANT_NONE
-          ? { rampageVariant: effectiveRampageVariant }
-          : {}),
-        ...(effectiveDraftAtStart ? { draftAtStart: true } : {}),
-        ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
-        ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
-        ...(effectiveHigherLevelStart
-          ? {
-              startingLevel: effectiveHigherLevelStart.startingLevel,
-              higherLevelInfluencePerLevel: effectiveHigherLevelStart.influencePerLevel,
-            }
-          : {}),
-        ...(isVolkareScenario(launchConfig.scenarioId)
-          ? { volkareCombatLevel, volkareRaceLevel }
-          : {}),
-        ...(competitiveVariants ? { variants: competitiveVariants } : {}),
-        ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
-        ...(effectiveMegapolis ? { megapolis: effectiveMegapolis } : {}),
-        ...(effectiveCustomMapOverride ? { customMap: effectiveCustomMapOverride } : {}),
-      });
+      if (!heroId) return;
+      createOnlineRoomWithOptions({ heroId });
       return;
     }
 
     if (!teamsBalanced) return;
     setStep(SETUP_STEP_MARCH);
     setMaxStep((m) => Math.max(m, 2));
-  }, [
-    effectiveBalanced,
-    effectiveCityLevel,
-    effectiveCustomMapOverride,
-    effectiveDayNightSequence,
-    effectiveFriendlyVariants,
-    effectiveGhostlyAttacks,
-    effectiveHigherLevelStart,
-    effectiveMagicalSeals,
-    effectiveEnvyAndPity,
-    effectiveMegapolis,
-    effectiveRampageVariant,
-    effectiveDraftAtStart,
-    isCurrentTeamScenario,
-    isLaunchable,
-    isOnlineCreate,
-    launchConfig,
-    onCreateOnlineRoom,
-    playerCount,
-    randomCities,
-    randomTileOrientation,
-    randomizeTeams,
-    ambushVariant,
-    pursuitVariant,
-    effectiveActionUpgrades,
-    interactiveCombatEnabled,
-    effectiveVolkareCampTile,
-    selectedHeroes,
-    teamsBalanced,
-    volkareCombatLevel,
-    volkareRaceLevel,
-  ]);
+  }, [createOnlineRoomWithOptions, isLaunchable, isOnlineCreate, selectedHeroes, teamsBalanced]);
 
   const goToStep = useCallback(
     (index: number) => {

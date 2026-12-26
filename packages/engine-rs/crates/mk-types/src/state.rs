@@ -2281,6 +2281,9 @@ pub struct HeroAuctionState {
     pub folded: Vec<PlayerId>,
     /// Front element is the sole active responder during `ChallengeCheck` / `Bidding`.
     pub awaiting_response: Vec<PlayerId>,
+    /// Set when `place_initial_tiles()` is called during an auction that precedes an initial AA draft.
+    #[serde(default)]
+    pub place_initial_tiles_on_finish: bool,
 }
 
 impl HeroAuctionState {
