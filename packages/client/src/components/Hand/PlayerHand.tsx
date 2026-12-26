@@ -22,10 +22,7 @@ import {
   extractTacticOptions,
   extractUnitActions,
 } from "../../rust/legalActionUtils";
-import {
-  getEffectiveCommandSlots,
-  SKILL_NOROWAS_BONDS_OF_LOYALTY,
-} from "../../rust/types";
+import { getEffectiveCommandSlots } from "../../rust/types";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { formatEntityName } from "@mage-knight/shared";
 import { getCardSpriteStyle } from "../../utils/cardAtlas";
@@ -271,7 +268,6 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     return null;
   }
 
-  const hasBondsOfLoyalty = player.skills.includes(SKILL_NOROWAS_BONDS_OF_LOYALTY);
   const effectiveCommandTokens = getEffectiveCommandSlots(player);
 
   return (
@@ -294,7 +290,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
           units={player.units}
           attachedBanners={player.attachedBanners}
           commandTokens={player.commandTokens}
-          hasBondsOfLoyalty={hasBondsOfLoyalty}
+          effectiveCommandTokens={effectiveCommandTokens}
           bondsOfLoyaltyUnitInstanceId={player.bondsOfLoyaltyUnitInstanceId}
           viewMode={handView}
           activations={unitActions}

@@ -1788,6 +1788,34 @@ mod choice_label_tests {
             "Peasants [Ready] (Banner of Courage (used))"
         );
     }
+
+    #[test]
+    fn format_action_labels_bonds_of_loyalty_recruit_distinctly() {
+        use mk_types::ids::UnitId;
+
+        let state = create_solo_game(42, Hero::Norowas);
+        let normal = LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+            use_bonds_of_loyalty: false,
+        };
+        let bonds = LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 0,
+            use_bonds_of_loyalty: true,
+        };
+
+        assert_eq!(
+            format_action(&normal, &state, 0),
+            "Recruit Peasants (cost: 4 influence)"
+        );
+        assert_eq!(
+            format_action(&bonds, &state, 0),
+            "Recruit Peasants (cost: 0 influence) [Bonds of Loyalty]"
+        );
+    }
 }
 
 #[cfg(test)]

@@ -1312,7 +1312,7 @@ describe("remaining legal-action workflows (#1230)", () => {
     }
   });
 
-  it("opens a Normal vs Bonds slot picker in OfferView and dispatches the chosen action", () => {
+  it("opens a Normal vs Bonds slot picker in OfferView, handles Escape/hotkeys/epoch reset, and dispatches both buttons with epoch", () => {
     const normalRecruit: LegalAction = {
       RecruitUnit: { unit_id: UNIT_PEASANTS, offer_index: 0, influence_cost: 4 },
     };
@@ -1332,26 +1332,29 @@ describe("remaining legal-action workflows (#1230)", () => {
         monasteryAdvancedActions: [],
       },
     });
-    const sent: LegalAction[] = [];
+    const sent: Array<{ action: LegalAction; expectedEpoch?: number }> = [];
     const onClose = mock(() => {});
-    const ctx = {
-      ...createMockGameContext(state, [normalRecruit, bondsRecruit]),
-      sendAction: (action: LegalAction) => {
-        sent.push(action);
-      },
-    };
-
-    const dom = mountInDom(
+    const renderOffer = (epochValue: number) => (
       <OverlayProvider>
-        <GameContext.Provider value={ctx}>
+        <GameContext.Provider
+          value={{
+            ...createMockGameContext(state, [normalRecruit, bondsRecruit]),
+            epoch: epochValue,
+            sendAction: (action: LegalAction, expectedEpoch?: number) => {
+              sent.push({ action, expectedEpoch });
+            },
+          }}
+        >
           <OfferView isVisible onClose={onClose} />
         </GameContext.Provider>
-      </OverlayProvider>,
+      </OverlayProvider>
     );
+
+    const dom = mountInDom(renderOffer(7));
     try {
-      const unitPiece = dom.query(".offer-view__row .piece");
-      expect(unitPiece).not.toBeNull();
-      act(() => (unitPiece as HTMLButtonElement).click());
+      const unitPiece = () => dom.query(".offer-view__row .piece") as HTMLButtonElement | null;
+      expect(unitPiece()).not.toBeNull();
+      act(() => unitPiece()?.click());
 
       // Picker stays open without closing OfferView yet and renders outside .offer-view's z-index: 155 stacking context
       expect(onClose).not.toHaveBeenCalled();
@@ -1360,7 +1363,30 @@ describe("remaining legal-action workflows (#1230)", () => {
       expect(dialog).not.toBeNull();
       expect(dialog?.closest(".offer-view")).toBeNull();
 
-      // Cancel closes the picker without sending an action
+      // Offer tab hotkeys (W = Spells) are blocked while the slot picker is open
+      act(() => {
+        dom.happyWindow.dispatchEvent(
+          new dom.happyWindow.KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true }),
+        );
+      });
+      const unitsTab = Array.from(dom.queryAll(".offer-view__tab")).find(
+        (b) => b.textContent?.trim() === "Units",
+      );
+      expect(unitsTab?.getAttribute("aria-pressed")).toBe("true");
+      expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).not.toBeNull();
+
+      // Escape dismisses only the picker, keeping OfferView open with nothing sent
+      act(() => {
+        dom.happyWindow.dispatchEvent(
+          new dom.happyWindow.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }),
+        );
+      });
+      expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(sent).toEqual([]);
+
+      // Re-open and cancel via "Not yet" button
+      act(() => unitPiece()?.click());
       const cancelBtn = Array.from(dom.queryAll("button")).find(
         (b) => b.textContent?.trim() === "Not yet",
       );
@@ -1369,15 +1395,27 @@ describe("remaining legal-action workflows (#1230)", () => {
       expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).toBeNull();
       expect(sent).toEqual([]);
 
-      // Re-open and choose Normal command slot
-      act(() => (unitPiece as HTMLButtonElement).click());
-      const normalBtn = dom.query('[data-testid="recruit-slot-normal"]') as HTMLButtonElement | null;
-      const bondsBtn = dom.query('[data-testid="recruit-slot-bonds"]') as HTMLButtonElement | null;
-      expect(normalBtn).not.toBeNull();
-      expect(bondsBtn).not.toBeNull();
-      act(() => normalBtn?.click());
-      expect(sent).toEqual([normalRecruit]);
-      expect(onClose).toHaveBeenCalledTimes(1);
+      // Advancing epoch while picker is open clears the stale picker
+      act(() => unitPiece()?.click());
+      expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).not.toBeNull();
+      dom.render(renderOffer(8));
+      expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).toBeNull();
+
+      // Parameterized dispatch check for BOTH Normal and Bonds buttons with explicit epoch
+      for (const [buttonTestId, expectedAction] of [
+        ["recruit-slot-normal", normalRecruit],
+        ["recruit-slot-bonds", bondsRecruit],
+      ] as const) {
+        sent.length = 0;
+        onClose.mockClear();
+        act(() => unitPiece()?.click());
+        const btn = dom.query(`[data-testid="${buttonTestId}"]`) as HTMLButtonElement | null;
+        expect(btn).not.toBeNull();
+        act(() => btn?.click());
+        expect(sent).toEqual([{ action: expectedAction, expectedEpoch: 8 }]);
+        expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).toBeNull();
+        expect(onClose).toHaveBeenCalledTimes(1);
+      }
     } finally {
       dom.unmount();
     }
@@ -1388,7 +1426,8 @@ describe("remaining legal-action workflows (#1230)", () => {
       commandTokens: 1,
       skills: [SKILL_NOROWAS_BONDS_OF_LOYALTY],
     });
-    expect(getEffectiveCommandSlots(player)).toBe(2);
+    const effectiveCommandTokens = getEffectiveCommandSlots(player);
+    expect(effectiveCommandTokens).toBe(2);
 
     // 1 of 2 slots used (Bonds still open) -> "Room for another Unit"
     const domOpen = mountInDom(
@@ -1405,7 +1444,7 @@ describe("remaining legal-action workflows (#1230)", () => {
             },
           ]}
           commandTokens={1}
-          hasBondsOfLoyalty
+          effectiveCommandTokens={effectiveCommandTokens}
           bondsOfLoyaltyUnitInstanceId="unit_1"
           viewMode="ready"
           activations={new Map()}
@@ -1445,7 +1484,7 @@ describe("remaining legal-action workflows (#1230)", () => {
             },
           ]}
           commandTokens={1}
-          hasBondsOfLoyalty
+          effectiveCommandTokens={effectiveCommandTokens}
           bondsOfLoyaltyUnitInstanceId="unit_2"
           viewMode="ready"
           activations={new Map()}

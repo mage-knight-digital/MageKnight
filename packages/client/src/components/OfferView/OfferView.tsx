@@ -363,9 +363,10 @@ function OfferTable({
               const picked = activeRecruitSlotChoice.options.find(
                 (opt) => (opt.useBondsOfLoyalty ? "bonds" : "normal") === id,
               );
+              const selectionEpoch = activeRecruitSlotChoice.epoch;
               setRecruitSlotSelection(null);
               if (picked) {
-                sendAction(picked.action);
+                sendAction(picked.action, selectionEpoch);
                 onClose();
               }
             }}

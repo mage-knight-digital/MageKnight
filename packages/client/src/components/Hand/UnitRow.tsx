@@ -57,7 +57,7 @@ interface UnitRowProps {
   readonly units: readonly ClientPlayerUnit[];
   readonly attachedBanners?: readonly BannerAttachment[];
   readonly commandTokens: number;
-  readonly hasBondsOfLoyalty?: boolean;
+  readonly effectiveCommandTokens?: number;
   readonly bondsOfLoyaltyUnitInstanceId?: string;
   readonly viewMode: CardFanViewMode;
   readonly activations: ReadonlyMap<string, readonly UnitActivation[]>;
@@ -75,10 +75,9 @@ function describeCondition(unit: ClientPlayerUnit & { readonly woundCount?: numb
 function describeNextPlace(
   unitCount: number,
   commandTokens: number,
-  hasBondsOfLoyalty: boolean,
+  effectiveCommandTokens: number,
 ): string | null {
-  const totalSlots = commandTokens + (hasBondsOfLoyalty ? 1 : 0);
-  if (unitCount < totalSlots) {
+  if (unitCount < effectiveCommandTokens) {
     return unitCount === 0 ? "Recruit your first Unit at a village" : "Room for another Unit";
   }
   const level = COMMAND_TOKEN_LEVELS[commandTokens];
@@ -89,7 +88,7 @@ export function UnitRow({
   units,
   attachedBanners = [],
   commandTokens,
-  hasBondsOfLoyalty = false,
+  effectiveCommandTokens = commandTokens,
   bondsOfLoyaltyUnitInstanceId,
   viewMode,
   activations,
@@ -107,7 +106,7 @@ export function UnitRow({
     else bannersByUnit.set(attachment.unitInstanceId, [attachment]);
   }
 
-  const nextPlace = describeNextPlace(units.length, commandTokens, hasBondsOfLoyalty);
+  const nextPlace = describeNextPlace(units.length, commandTokens, effectiveCommandTokens);
   const places = units.length + (nextPlace ? 1 : 0);
   const isFocus = viewMode === "focus";
   const middleWidth = getTableMiddle(viewport).width;
