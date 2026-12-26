@@ -747,11 +747,15 @@ fn to_client_map(state: &GameState) -> ClientMapState {
                     }),
                     shield_tokens: hex.shield_tokens.clone(),
                     overlay_tile,
-                    has_ambush: (!hex.rampaging_enemies.is_empty()
+                    has_ambush: ((!hex.rampaging_enemies.is_empty()
                         && hex
                             .enemies
                             .iter()
-                            .any(|e| crate::movement::hex_enemy_has_scenario_ambush(state, hex, e)))
+                            .any(|e| crate::movement::hex_enemy_has_ambush(state, hex, e)))
+                        || state.pursuing_enemies.iter().any(|p| {
+                            p.coord == hex.coord
+                                && crate::movement::pursuing_enemy_has_ambush(state, p)
+                        }))
                     .then_some(true),
                 };
                 (key, value)

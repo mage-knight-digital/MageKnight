@@ -124,11 +124,11 @@ function formatObjectiveBanner(
           ? "Defeat — Not All Relic Pieces Found"
           : hasGraveyardsObjective
             ? "Defeat — Objective Not Completed"
-            : hasFactionLeadersObjective
-              ? isHiddenValley
-                ? "Defeat — High Priestess Survived"
-                : "Defeat — Faction Leaders Survived"
-              : "Game Over — Mission Incomplete",
+            : isHiddenValley
+              ? "Defeat — High Priestess Survived"
+              : hasFactionLeadersObjective
+                ? "Defeat — Faction Leaders Survived"
+                : "Game Over — Mission Incomplete",
       succeeded: false,
     };
   }
@@ -141,13 +141,11 @@ function formatObjectiveBanner(
   if (hasGraveyardsObjective) {
     return { text: "Victory — Graveyards Sealed & Necromancer Defeated!", succeeded: true };
   }
+  if (isHiddenValley) {
+    return { text: "Victory — High Priestess Defeated!", succeeded: true };
+  }
   if (hasFactionLeadersObjective) {
-    return {
-      text: isHiddenValley
-        ? "Victory — High Priestess Defeated!"
-        : "Victory — All Faction Leaders Defeated!",
-      succeeded: true,
-    };
+    return { text: "Victory — All Faction Leaders Defeated!", succeeded: true };
   }
   const isCityObjective = result.config.modules.some(
     (m) =>

@@ -486,6 +486,8 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
 
     const inactive = buildFreeExploreModel(createWirePlayer({ pending: null }), [skipAction]);
     expect(inactive.isActive).toBe(false);
+    const inactiveEmpty = buildFreeExploreModel(player, []);
+    expect(inactiveEmpty.isActive).toBe(false);
 
     const active = buildFreeExploreModel(player, [exploreAction, skipAction, undoAction]);
     expect(active.isActive).toBe(true);
@@ -532,7 +534,7 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
   });
 
   it("shows Ambush once in HexTooltip and SitePanel when hex.hasAmbush is true", () => {
-    const ambushHex = {
+    const baseHex = {
       coord: { q: 2, r: 0 },
       terrain: "plains",
       tileId: "countryside_1",
@@ -541,8 +543,8 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
       enemies: [{ tokenId: `${ENEMY_CENTAUR_OUTRIDERS}_1`, color: "green", isRevealed: true }],
       ruinsToken: null,
       shieldTokens: [],
-      hasAmbush: true,
     } satisfies ClientHexState;
+    const ambushHex = { ...baseHex, hasAmbush: true } satisfies ClientHexState;
 
     const countBadge = (selector: string) =>
       dom.queryAll(selector).filter((el) => el.textContent?.trim() === "Ambush").length;
@@ -550,10 +552,10 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
     const dom = mountInDom(
       <OverlayProvider>
         <GameContext.Provider value={createMockGameContext({ ...createMinimalState(), ambushVariant: false }, [])}>
-          <SitePanel isOpen siteOptions={null} hex={ambushHex} onClose={() => {}} />
+          <SitePanel isOpen siteOptions={null} hex={baseHex} onClose={() => {}} />
           <HexTooltip
-            hex={ambushHex}
-            coord={ambushHex.coord}
+            hex={baseHex}
+            coord={baseHex.coord}
             position={{ x: 100, y: 100 }}
             isVisible
             ambushVariant={false}
@@ -562,6 +564,24 @@ describe("SitePanel and SiteTooltipContent parity after shared siteInfo migratio
       </OverlayProvider>,
     );
     try {
+      // Negative control: no Ambush badge without hasAmbush or ambushVariant.
+      expect(countBadge(".site-panel__enemy-trait")).toBe(0);
+      expect(countBadge(".enemy-tooltip__ability-name")).toBe(0);
+
+      dom.render(
+        <OverlayProvider>
+          <GameContext.Provider value={createMockGameContext({ ...createMinimalState(), ambushVariant: false }, [])}>
+            <SitePanel isOpen siteOptions={null} hex={ambushHex} onClose={() => {}} />
+            <HexTooltip
+              hex={ambushHex}
+              coord={ambushHex.coord}
+              position={{ x: 100, y: 100 }}
+              isVisible
+              ambushVariant={false}
+            />
+          </GameContext.Provider>
+        </OverlayProvider>,
+      );
       expect(countBadge(".site-panel__enemy-trait")).toBe(1);
       expect(countBadge(".enemy-tooltip__ability-name")).toBe(1);
 

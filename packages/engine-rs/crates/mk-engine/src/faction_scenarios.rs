@@ -271,7 +271,7 @@ pub(crate) fn can_use_influence_for_explore(state: &GameState, player_idx: usize
     {
         return false;
     }
-    !state.map.tile_deck.countryside.is_empty() || !state.map.tile_deck.core.is_empty()
+    !crate::legal_actions::explore::enumerate_free_explore_targets(state).is_empty()
 }
 
 fn apply_realm_of_the_dead_tile_reveal(

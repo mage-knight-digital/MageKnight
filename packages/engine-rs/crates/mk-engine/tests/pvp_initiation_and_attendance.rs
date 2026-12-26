@@ -1261,6 +1261,7 @@ fn direct_apply_site_action_on_shared_hex_rejects_before_pursuit_mutates_state()
         coord: pursuer_hex,
         is_flipped: false,
         rampaging_type: None,
+        from_setup_tile: false,
     });
 
     let mut undo = UndoStack::new();

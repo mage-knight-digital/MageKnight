@@ -1566,6 +1566,9 @@ pub struct PursuingEnemy {
     /// Rampaging encounter type when spawned via the Pursuit Variant (`None` for non-rampaging pursuers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rampaging_type: Option<RampagingEnemyType>,
+    /// True when spawned from a setup tile (excluded from non-setup scenario Ambush rules).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_setup_tile: bool,
 }
 
 /// Independent difficulty parameters for Volkare's Return (#506) and Blitz (#507).

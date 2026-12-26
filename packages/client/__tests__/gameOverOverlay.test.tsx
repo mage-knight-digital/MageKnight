@@ -21,6 +21,7 @@ import {
   HERO_TOVAK,
   OBJECTIVE_FACTION_LEADERS_DEFEATED,
   OBJECTIVE_GRAVEYARDS_SEALED,
+  SCENARIO_HIDDEN_VALLEY_COMP_2P,
   SCENARIO_HIDDEN_VALLEY_COOP_2P,
   SCENARIO_HIDDEN_VALLEY_SOLO,
   SCORING_MODULE_CITY_CONQUEST,
@@ -1262,6 +1263,48 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
         expect(banner?.classList.contains(expectedClass)).toBe(true);
       } finally {
         soloDom.unmount();
+      }
+
+      const compState = {
+        ...createTwoOrThreePlayerEndedState({ gameEnded: true }),
+        scenarioId: SCENARIO_HIDDEN_VALLEY_COMP_2P,
+        winningPlayerId: objectiveCompleted ? "player_0" : null,
+        finalScoreResult: {
+          config: {
+            baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+            achievements: { enabled: true, mode: ACHIEVEMENT_MODE_COMPETITIVE, overrides: {} },
+            modules: [
+              {
+                type: SCORING_MODULE_FACTION,
+                factionName: FACTION_ELEMENTALIST_SCORING_ID,
+                titleName: "Greatest Enemy",
+                titleBonus: 5,
+                titleTiedBonus: 2,
+              },
+            ],
+          },
+          playerResults: [
+            { playerId: "player_0", baseScore: 14, moduleResults: [], totalScore: 14 },
+            { playerId: "player_1", baseScore: 10, moduleResults: [], totalScore: 10 },
+          ],
+          rankings: ["player_0", "player_1"],
+          isTied: false,
+          objectiveCompleted,
+        },
+      };
+      const compDom = mountInDom(
+        <GameContext.Provider value={createMockGameContext(compState, [], () => {}, { myPlayerId: "player_0" })}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        const banner = compDom.query('[data-testid="game-over-objective-banner"]');
+        expect(banner?.textContent).toBe(expectedText);
+        expect(banner?.classList.contains(expectedClass)).toBe(true);
+      } finally {
+        compDom.unmount();
       }
     }
   });

@@ -759,6 +759,20 @@ pub fn hex_enemy_has_ambush(state: &GameState, hex: &HexState, enemy: &HexEnemy)
     token_has_ambush(state, &enemy.token_id, variant_ambush)
 }
 
+/// Whether a pursuing rampaging enemy has active Ambush (respecting `from_setup_tile`
+/// and `AbilityNullifier`).
+pub(crate) fn pursuing_enemy_has_ambush(state: &GameState, p: &PursuingEnemy) -> bool {
+    if p.is_flipped || p.rampaging_type.is_none() {
+        return false;
+    }
+    let granted = state.scenario_config.ambush_variant
+        || (state.scenario_config.ambush_non_setup_rampaging
+            && !p.from_setup_tile
+            && mk_data::enemies::get_enemy(p.enemy_id.as_str())
+                .is_some_and(|def| def.faction == Some(Faction::Elementalist)));
+    token_has_ambush(state, &p.token_id, granted)
+}
+
 /// Validate that an Ambush enemy at `enemy_coord` has a clear revealed route
 /// to the Hero's destination `to` (distance 1 or 2).
 pub(crate) fn ambush_route_clear(
@@ -843,14 +857,7 @@ pub fn find_provoked_rampaging_enemies(
                 .iter()
                 .any(|e| hex_enemy_has_ambush(state, hex, e));
         let pursuing_ambush = state.pursuing_enemies.iter().any(|p| {
-            let granted = state.scenario_config.ambush_variant
-                || (state.scenario_config.ambush_non_setup_rampaging
-                    && mk_data::enemies::get_enemy(p.enemy_id.as_str())
-                        .is_some_and(|def| def.faction == Some(Faction::Elementalist)));
-            p.coord == hex_coord
-                && !p.is_flipped
-                && p.rampaging_type.is_some()
-                && token_has_ambush(state, &p.token_id, granted)
+            p.coord == hex_coord && crate::movement::pursuing_enemy_has_ambush(state, p)
         });
         if !stationary_ambush && !pursuing_ambush {
             continue;

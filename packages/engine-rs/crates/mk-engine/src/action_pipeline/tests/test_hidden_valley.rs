@@ -12,7 +12,10 @@ use crate::movement::{
 };
 use crate::scoring::calculate_final_scores;
 use crate::setup::{create_multiplayer_game, create_solo_game_with_scenario, place_initial_tiles};
-use mk_data::cards::{CARD_IMPROVISATION, CARD_MARCH, CARD_PROMISE, CARD_THREATEN};
+use mk_data::cards::{
+    CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_IMPROVISATION, CARD_MARCH, CARD_PROMISE,
+    CARD_THREATEN,
+};
 use mk_data::enemies::{get_enemy, ENEMY_CENTAUR_OUTRIDERS, ENEMY_PROWLERS};
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_data::offers::COMPETITIVE_SPELL_IDS;
@@ -410,6 +413,18 @@ fn influence_only_playable_outside_interaction_only_in_hidden_valley() {
     let std_legal = enumerate_legal_actions_with_undo(&std_state, 0, &undo);
     assert!(!std_legal.actions.iter().any(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_PROMISE)));
     assert!(!std_legal.actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id, .. } if skill_id.as_str() == SKILL_NOROWAS_BRIGHT_NEGOTIATION)));
+
+    // Blocking conditions suppress Influence-only plays outside interaction even in Hidden Valley.
+    let mut blocked = new_solo_hv();
+    blocked.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    assert!(!crate::faction_scenarios::can_use_influence_for_explore(&blocked, 0));
+    blocked.players[0].flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    blocked.players[0].flags.insert(PlayerFlags::IS_RESTING);
+    assert!(!crate::faction_scenarios::can_use_influence_for_explore(&blocked, 0));
+    blocked.players[0].flags.remove(PlayerFlags::IS_RESTING);
+    blocked.map.tile_deck.countryside.clear();
+    blocked.map.tile_deck.core.clear();
+    assert!(!crate::faction_scenarios::can_use_influence_for_explore(&blocked, 0));
 }
 
 #[test]
@@ -465,6 +480,35 @@ fn ambush_excludes_setup_tiles_and_applies_to_explored_and_pursuers() {
     // Distance 2 clear route provokes Ambush.
     assert!(find_provoked_rampaging_enemies(&state, 0, from_coord, to_coord).contains(&explored_coord));
 
+    // AbilityNullifier suppresses Ambush in both engine logic and ClientHexState.has_ambush.
+    state.active_modifiers.push(ActiveModifier {
+        id: mk_types::ids::ModifierId::from("test_nullify_ambush"),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_NOROWAS_BRIGHT_NEGOTIATION),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::OneEnemy {
+            enemy_id: elem_enemy.token_id.as_str().to_string(),
+        },
+        effect: ModifierEffect::AbilityNullifier {
+            ability: Some(EnemyAbilityType::Ambush),
+            ignore_arcane_immunity: false,
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+    assert!(!hex_enemy_has_ambush(
+        &state,
+        &state.map.hexes[&explored_coord.key()],
+        &elem_enemy
+    ));
+    assert_eq!(
+        to_client_state(&state, &state.players[0].id).map.hexes[&explored_coord.key()].has_ambush,
+        None
+    );
+    state.active_modifiers.clear();
+
     // Mountain / Lake blocking all common neighbors suppresses Ambush provocation.
     state.map.hexes.get_mut(&mid_coord.key()).unwrap().terrain = Terrain::Mountain;
     let other_common = HexCoord::new(9, 1);
@@ -499,7 +543,7 @@ fn ambush_excludes_setup_tiles_and_applies_to_explored_and_pursuers() {
         .iter()
         .any(|a| matches!(a, LegalAction::ChallengeRampaging { hex } if *hex == explored_coord)));
 
-    // Pursuing Elementalist on a plain hex with no map rampaging retains Ambush.
+    // Pursuing Elementalist originating on a setup tile must NOT provoke via Ambush.
     state.map.hexes.get_mut(&explored_coord.key()).unwrap().rampaging_enemies.clear();
     state.map.hexes.get_mut(&explored_coord.key()).unwrap().enemies.clear();
     state.pursuing_enemies.push(PursuingEnemy {
@@ -511,10 +555,26 @@ fn ambush_excludes_setup_tiles_and_applies_to_explored_and_pursuers() {
         coord: explored_coord,
         is_flipped: false,
         rampaging_type: Some(RampagingEnemyType::OrcMarauder),
+        from_setup_tile: true,
     });
     assert!(
+        !find_provoked_rampaging_enemies(&state, 0, from_coord, to_coord).contains(&explored_coord),
+        "setup-tile pursuing Elementalist must not provoke via Ambush"
+    );
+    assert_eq!(
+        to_client_state(&state, &state.players[0].id).map.hexes[&explored_coord.key()].has_ambush,
+        None
+    );
+
+    // Pursuing Elementalist from a non-setup tile retains Ambush and projects has_ambush.
+    state.pursuing_enemies[0].from_setup_tile = false;
+    assert!(
         find_provoked_rampaging_enemies(&state, 0, from_coord, to_coord).contains(&explored_coord),
-        "pursuing rampaging Elementalist must provoke via Ambush"
+        "non-setup pursuing rampaging Elementalist must provoke via Ambush"
+    );
+    assert_eq!(
+        to_client_state(&state, &state.players[0].id).map.hexes[&explored_coord.key()].has_ambush,
+        Some(true)
     );
 }
 
@@ -618,11 +678,13 @@ fn friendly_green_city_white_city_keep_and_high_priestess_scoring() {
     state.players[0].move_points = 10;
     state.players[0].flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     state.players[0].flags.remove(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    let rep_before_hp = state.players[0].reputation;
     apply_enumerated(&mut state, &mut undo, |a| {
         matches!(a, LegalAction::Move { target, .. } if *target == white_city_coord)
     });
     let hp_combat = state.combat.as_ref().expect("High Priestess stronghold move must enter combat");
     assert!(!hp_combat.is_at_fortified_site, "Hidden Valley stronghold assault must be unfortified");
+    assert_eq!(state.players[0].reputation, rep_before_hp, "unfortified stronghold assault must not penalize reputation");
     // Fail assault -> withdraws to hp_origin.
     super::combat_end::end_combat(&mut state, 0);
     assert_eq!(state.players[0].position, Some(hp_origin));
@@ -641,7 +703,7 @@ fn friendly_green_city_white_city_keep_and_high_priestess_scoring() {
     super::combat_end::end_combat(&mut state, 0);
     assert!(state.players[0].pending.active.is_none(), "High Priestess defeat must not grant FreeExplore");
 
-    // Greatest Enemy scoring: strictly Elementalist leader marked_levels, tie-broken by highest marked level.
+    // Greatest Enemy scoring: strictly Elementalist leader marked_levels (excluding Friendly Green City shields), tie-broken by highest marked level.
     let leader = state.faction_leaders.get_mut(&Faction::Elementalist).unwrap();
     leader.marked_levels.clear();
     leader.marked_levels.insert(2, state.players[0].id.clone());
@@ -650,6 +712,15 @@ fn friendly_green_city_white_city_keep_and_high_priestess_scoring() {
     let scores = calculate_final_scores(&state);
     assert_eq!(scores.config.base_score_mode, BaseScoreMode::IndividualFame);
     assert_eq!(scores.config.achievements.mode, AchievementMode::Competitive);
+    let p0_faction = scores
+        .player_results
+        .iter()
+        .find(|r| r.player_id == state.players[0].id.as_str())
+        .unwrap()
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::Faction)
+        .unwrap();
     let p1_faction = scores
         .player_results
         .iter()
@@ -659,6 +730,9 @@ fn friendly_green_city_white_city_keep_and_high_priestess_scoring() {
         .iter()
         .find(|m| m.module_type == ScoringModuleType::Faction)
         .unwrap();
+    assert_eq!(p0_faction.breakdown[0].quantity, Some(1), "Friendly Green City shield must not be counted");
+    assert_eq!(p0_faction.points, 0);
+    assert_eq!(p1_faction.breakdown[0].quantity, Some(1), "Friendly Green City shield must not be counted");
     assert_eq!(
         p1_faction.title.as_ref().map(|t| t.name.as_str()),
         Some(TITLE_GREATEST_ENEMY)
@@ -709,9 +783,28 @@ fn free_explore_triggers_prioritizes_rewards_skips_with_undo_and_handles_empty_d
     for enemy in &mut state.combat.as_mut().unwrap().enemies {
         enemy.is_defeated = true;
     }
-    super::sites::queue_site_reward(&mut state, 0, SiteReward::Fame { amount: 3 });
+    state.decks.artifact_deck = vec![
+        CardId::from(CARD_BANNER_OF_COMMAND),
+        CardId::from(CARD_BANNER_OF_COURAGE),
+    ];
+    super::sites::queue_site_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
     super::combat_end::end_combat(&mut state, 0);
-    assert_eq!(state.players[0].fame, 4); // 1 starting + 3 Fame reward
+    assert!(
+        matches!(state.players[0].pending.active, Some(ActivePending::ArtifactSelection(_))),
+        "interactive site reward must stay active ahead of FreeExplore"
+    );
+    assert!(
+        state.players[0]
+            .pending
+            .deferred
+            .iter()
+            .any(|d| matches!(d, DeferredPending::FreeExplores(2))),
+        "FreeExplores(2) must be deferred behind active site reward"
+    );
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::SelectArtifact { .. })
+    });
     assert!(matches!(
         state.players[0].pending.active,
         Some(ActivePending::FreeExplore { remaining: 2 })
@@ -721,7 +814,6 @@ fn free_explore_triggers_prioritizes_rewards_skips_with_undo_and_handles_empty_d
     let free_targets = enumerate_free_explore_targets(&state);
     assert!(!free_targets.is_empty());
     let chosen = *free_targets.last().unwrap();
-    let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal.actions.contains(&LegalAction::Explore { target_center: chosen }));
     assert!(legal.actions.contains(&LegalAction::SkipFreeExplore));
@@ -765,6 +857,7 @@ fn free_explore_triggers_prioritizes_rewards_skips_with_undo_and_handles_empty_d
         coord: HexCoord::new(0, 0),
         is_flipped: false,
         rampaging_type: Some(RampagingEnemyType::OrcMarauder),
+        from_setup_tile: false,
     });
     crate::combat::execute_enter_combat(
         &mut pursuer_state,
@@ -856,10 +949,50 @@ fn free_explore_triggers_prioritizes_rewards_skips_with_undo_and_handles_empty_d
     assert!(empty_deck.players[0].pending.active.is_none());
     assert!(empty_deck.players[0].pending.deferred.is_empty());
 
-    // Eligible slots still enforce Wedge coastline/adjacency.
-    assert!(eligible_explore_slots(&state, HexCoord::new(0, 0), false, 1)
-        .iter()
-        .all(|c| !state.map.tile_slots[&c.key()].filled));
+    // Exhausting the final tile mid-FreeExplore { remaining: 2 } clears pending.active cleanly.
+    let mut one_tile = new_solo_hv();
+    let last_tile = one_tile.map.tile_deck.countryside.pop().unwrap();
+    one_tile.map.tile_deck.countryside.clear();
+    one_tile.map.tile_deck.core.clear();
+    one_tile.map.tile_deck.countryside.push(last_tile);
+    one_tile.players[0].pending.active = Some(ActivePending::FreeExplore { remaining: 2 });
+    let last_target = *enumerate_free_explore_targets(&one_tile).first().unwrap();
+    let mut last_undo = UndoStack::new();
+    apply_enumerated(&mut one_tile, &mut last_undo, |a| {
+        matches!(a, LegalAction::Explore { target_center } if *target_center == last_target)
+    });
+    assert!(
+        one_tile.players[0].pending.active.is_none(),
+        "FreeExplore must clear once tile deck is exhausted"
+    );
+
+    // Free Explore still enforces Wedge coastline (when next tile is core) and tile adjacency.
+    let mut core_only = new_solo_hv();
+    core_only.map.tile_deck.countryside.clear();
+    let free_core_targets = enumerate_free_explore_targets(&core_only);
+    for target in &free_core_targets {
+        assert!(!core_only.map.tile_slots[&target.key()].filled);
+        let touches_map = core_only
+            .map
+            .tiles
+            .iter()
+            .any(|t| t.center_coord.distance(*target) <= 3);
+        assert!(touches_map, "free explore target {target:?} must adjoin the existing map");
+        let slot = &core_only.map.tile_slots[&target.key()];
+        assert!(
+            !crate::legal_actions::explore::is_coastline_slot(
+                slot,
+                core_only.scenario_config.map_shape,
+                &core_only.map.tile_slots
+            ),
+            "core free explore target {target:?} must not lie on Wedge coastline"
+        );
+    }
+    assert!(
+        eligible_explore_slots(&core_only, HexCoord::new(0, 0), true, 1).is_empty()
+            || !free_core_targets.is_empty(),
+        "Wedge coastline core check executed"
+    );
 }
 
 #[test]
@@ -903,6 +1036,31 @@ fn end_trigger_coop_solo_scoring_and_real_defeat() {
         .find(|m| m.module_type == ScoringModuleType::TimeEfficiency)
         .unwrap();
     assert_eq!(time_mod.points, 30 + dummy_remaining + 5);
+
+    // Solo victory scoring: +20 objective (no participation bonus) + time efficiency.
+    let mut solo_win = new_solo_hv();
+    solo_win.round = 3;
+    solo_win.end_of_round_announced_by = None;
+    let solo_leader = solo_win.faction_leaders.get_mut(&Faction::Elementalist).unwrap();
+    solo_leader.marked_levels.insert(4, solo_win.players[0].id.clone());
+    solo_leader.defeated = true;
+    let solo_dummy_remaining = solo_win.dummy_player.as_ref().unwrap().deck.len() as i32;
+    let solo_scores = calculate_final_scores(&solo_win);
+    assert_eq!(solo_scores.objective_completed, Some(true));
+    assert_eq!(solo_scores.config.base_score_mode, BaseScoreMode::IndividualFame);
+    assert_eq!(solo_scores.config.achievements.mode, AchievementMode::Solo);
+    let solo_obj = solo_scores.player_results[0]
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::ObjectiveCompletion)
+        .unwrap();
+    assert_eq!(solo_obj.points, 20, "solo must award +20 with no participation bonus");
+    let solo_time = solo_scores.player_results[0]
+        .module_results
+        .iter()
+        .find(|m| m.module_type == ScoringModuleType::TimeEfficiency)
+        .unwrap();
+    assert_eq!(solo_time.points, 30 + solo_dummy_remaining + 5);
 
     // Real end_turn solo defeat at end of Round 4.
     let mut solo = new_solo_hv();
