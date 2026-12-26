@@ -8,7 +8,8 @@ use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    MODE_HERO_AUCTION, MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_FREE_EXPLORE,
+    MODE_HERO_AUCTION, MODE_INTERACTIVE_COMBAT_SELECTION, MODE_PENDING_CONTROL_OVER_OFFERS,
+    MODE_PENDING_FREE_EXPLORE,
     MODE_PENDING_GHOSTLY_ATTACK, MODE_PENDING_HIGHER_LEVEL_DRAFT, MODE_PENDING_PITY_WOUND,
     MODE_PENDING_PURSUIT_MOVE_CHOICE, MODE_PENDING_RAMPAGING_CHALLENGE,
     MODE_PENDING_SELECT_SECRET_SITE_HEX, MODE_PENDING_VOLKARE_ATTACK, MODE_PENDING_VOLKARE_COOP,
@@ -128,6 +129,18 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
         .is_some_and(|p| p.phase == mk_types::enums::PvpCombatPhase::DefenderAttendance)
     {
         return MODE_PVP_DEFENDER_ATTENDANCE;
+    }
+
+    // Interactive Combat overseer color selection gate
+    if state
+        .combat
+        .as_deref()
+        .and_then(|c| c.interactive_combat.as_ref())
+        .is_some_and(|ic| {
+            ic.reveal_status == mk_types::state::InteractiveCombatRevealStatus::AwaitingSelection
+        })
+    {
+        return MODE_INTERACTIVE_COMBAT_SELECTION;
     }
 
     // Combat mode (PvE or PvP Ranged/Siege/Melee)
@@ -541,6 +554,18 @@ mod tests {
         let mut hero_auction = base_turn_state();
         hero_auction.phase = GamePhase::Setup;
         cases.push((hero_auction, MODE_HERO_AUCTION));
+        let mut ic_awaiting = base_turn_state();
+        ic_awaiting.combat = Some(Box::new(mk_types::state::CombatState {
+            interactive_combat: Some(mk_types::state::InteractiveCombatState {
+                overseer_id: mk_types::ids::PlayerId::from("p1"),
+                target_enemy_instance_id: mk_types::ids::CombatInstanceId::from("enemy_0"),
+                selected_color: None,
+                reveal_status: mk_types::state::InteractiveCombatRevealStatus::AwaitingSelection,
+                bonus_fame_settled: false,
+            }),
+            ..Default::default()
+        }));
+        cases.push((ic_awaiting, MODE_INTERACTIVE_COMBAT_SELECTION));
 
         let mut derived = BTreeSet::new();
         for (s, expected) in &cases {

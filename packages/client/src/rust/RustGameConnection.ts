@@ -708,6 +708,8 @@ function extractSharedLaunchFields(
   const randomTileOrientation = config.randomTileOrientation === true;
   const ambushVariant = config.ambushVariant === true;
   const pursuitVariant = config.pursuitVariant === true;
+  const interactiveCombatEnabled =
+    config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.interactiveCombatEnabled === true;
   const volkareCampTile =
     config.volkareCampTile && config.volkareCampTile !== "excluded"
       ? config.volkareCampTile
@@ -753,6 +755,7 @@ function extractSharedLaunchFields(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    interactiveCombatEnabled,
     rampageVariant,
     volkareCampTile,
     controlOverOffers,
@@ -831,6 +834,7 @@ function buildNewGameMessage(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    interactiveCombatEnabled,
     rampageVariant,
     volkareCampTile,
     controlOverOffers,
@@ -883,6 +887,7 @@ function buildNewGameMessage(
       ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
       ...(ambushVariant ? { ambushVariant: true } : {}),
       ...(pursuitVariant ? { pursuitVariant: true } : {}),
+      ...(interactiveCombatEnabled ? { interactiveCombatEnabled: true } : {}),
       ...(rampageVariant ? { rampageVariant } : {}),
       ...(volkareCampTile ? { volkareCampTile } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),

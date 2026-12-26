@@ -16,6 +16,7 @@ use crate::hex::{HexCoord, HexEdge};
 use crate::ids::*;
 use crate::state::{
     AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, HeroAuctionSubPhase,
+    InteractiveCombatRevealStatus,
     KeptEnemyToken, MagicalSeal, MazeEntryState, PvpPendingAttack, VolkareCoopDistributionEntry,
     VolkareCoopMode, VolkareCoopPhase, VolkareMovementMode,
 };
@@ -667,6 +668,24 @@ pub struct ClientCombatState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub enemy_assignments: Option<BTreeMap<String, Vec<String>>>,
+    /// Interactive Combat variant state (`#488`), with `selected_color` redacted per viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub interactive_combat: Option<ClientInteractiveCombatState>,
+}
+
+/// Client-visible state for the Interactive Combat variant (`#488`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientInteractiveCombatState {
+    pub overseer_id: PlayerId,
+    pub target_enemy_instance_id: CombatInstanceId,
+    pub reveal_status: InteractiveCombatRevealStatus,
+    /// Visible only to the overseer until `reveal_status == Revealed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub selected_color: Option<ManaColor>,
 }
 
 /// Scenario marker and printed profile at its current level.

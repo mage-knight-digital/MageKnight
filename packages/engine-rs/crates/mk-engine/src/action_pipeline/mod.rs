@@ -454,6 +454,9 @@ fn dispatch_action(
         LegalAction::PassHeroAuction => {
             crate::hero_auction::apply_pass_hero_auction(state, player_idx)
         }
+        LegalAction::SelectInteractiveCombatColor { color } => {
+            combat_actions::apply_select_interactive_combat_color(state, player_idx, *color)
+        }
         LegalAction::DeclinePlunder => sites::apply_decline_plunder(state, player_idx),
         LegalAction::SkipFreeExplore => turn_flow::apply_skip_free_explore(state, player_idx),
         LegalAction::ResolveGladeWound { choice } => {
@@ -909,7 +912,8 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::ResolvePityWound { .. }
         | LegalAction::PickAuctionHero { .. }
         | LegalAction::BidHeroAuction { .. }
-        | LegalAction::PassHeroAuction => false,
+        | LegalAction::PassHeroAuction
+        | LegalAction::SelectInteractiveCombatColor { .. } => false,
         LegalAction::InitiatePvp { .. } => true,
     }
 }

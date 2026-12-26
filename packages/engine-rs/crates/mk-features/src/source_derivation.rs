@@ -153,6 +153,9 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::PickAuctionHero { .. } => crate::vocab::SOURCE_HERO_AUCTION_PICK,
         LegalAction::BidHeroAuction { .. } => crate::vocab::SOURCE_HERO_AUCTION_BID,
         LegalAction::PassHeroAuction => crate::vocab::SOURCE_HERO_AUCTION_PASS,
+        LegalAction::SelectInteractiveCombatColor { .. } => {
+            crate::vocab::SOURCE_COMBAT_INTERACTIVE_SELECT_COLOR
+        }
 
         // === Units ===
         LegalAction::RecruitUnit { .. } => "normal.units.recruit",
@@ -536,6 +539,9 @@ mod tests {
             LegalAction::PickAuctionHero { hero: mk_types::enums::Hero::Arythea },
             LegalAction::BidHeroAuction { fame: 2 },
             LegalAction::PassHeroAuction,
+            LegalAction::SelectInteractiveCombatColor {
+                color: mk_types::enums::ManaColor::White,
+            },
             LegalAction::RecruitUnit {
                 unit_id: unit_id.clone(),
                 offer_index: 0,

@@ -223,6 +223,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::PickAuctionHero { .. } => crate::vocab::ACTION_PICK_AUCTION_HERO,
         LegalAction::BidHeroAuction { .. } => crate::vocab::ACTION_BID_HERO_AUCTION,
         LegalAction::PassHeroAuction => crate::vocab::ACTION_PASS_HERO_AUCTION,
+        LegalAction::SelectInteractiveCombatColor { .. } => {
+            crate::vocab::ACTION_SELECT_INTERACTIVE_COMBAT_COLOR
+        }
         LegalAction::RecruitUnit { .. } => "RECRUIT_UNIT",
         LegalAction::ActivateUnit { .. } => "ACTIVATE_UNIT",
         LegalAction::AssignDamageToHero { .. } | LegalAction::AssignDamageToUnit { .. } => "ASSIGN_DAMAGE",
@@ -853,6 +856,10 @@ fn populate_action_features(
             set_element_one_hot(scalars, *element);
             scalars[SLOT_AMOUNT] = scale(1.0, 10.0);
         }
+        LegalAction::SelectInteractiveCombatColor { color } => {
+            set_mana_color_one_hot(scalars, *color);
+        }
+
         // Actions fully characterized by `action_type_id` and `source_id` with no extra
         // entity or scalar features.
         LegalAction::ActivateTactic
@@ -1730,6 +1737,7 @@ mod tests {
             LegalAction::PickAuctionHero { hero: Hero::Arythea },
             LegalAction::BidHeroAuction { fame: 2 },
             LegalAction::PassHeroAuction,
+            LegalAction::SelectInteractiveCombatColor { color: ManaColor::Red },
             LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3 },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },
             LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 0 },

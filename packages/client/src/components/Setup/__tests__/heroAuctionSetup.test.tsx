@@ -51,6 +51,7 @@ describe("Auctioning the Heroes setup and UI", () => {
       undefined,
       undefined,
       undefined,
+      false,
       true
     );
     expect(config).not.toBeNull();
@@ -85,6 +86,7 @@ describe("Auctioning the Heroes setup and UI", () => {
       undefined,
       undefined,
       undefined,
+      false,
       true
     );
     expect(solo).not.toBeNull();

@@ -44,6 +44,7 @@ export type {
   ClientHexState,
   ClientHigherLevelDraftData,
   HeroAuctionSubPhase,
+  ClientInteractiveCombatState,
   ClientMapState,
   ClientMessage,
   ClientOffers,
@@ -72,10 +73,12 @@ export type {
   HexEdge,
   HigherLevelDraftAction,
   HttpErrorResponse,
+  InteractiveCombatRevealStatus,
   JoinGameRequest,
   LegalAction,
   LobbySlot,
   LobbyState,
+  ManaColor,
   ManaSourceInfo,
   MapShape,
   MazeEntryState,
@@ -179,6 +182,7 @@ export const ACTION_RESOLVE_PITY_WOUND = "ResolvePityWound" as const;
 export const ACTION_PICK_AUCTION_HERO = "PickAuctionHero" as const;
 export const ACTION_BID_HERO_AUCTION = "BidHeroAuction" as const;
 export const ACTION_PASS_HERO_AUCTION = "PassHeroAuction" as const;
+export const ACTION_SELECT_INTERACTIVE_COMBAT_COLOR = "SelectInteractiveCombatColor" as const;
 export const PENDING_KIND_PITY_WOUND = "pity_wound_choice" as const;
 export const PVP_ATTENDANCE_FULL = "full" as const;
 export const PVP_ATTENDANCE_PARTIAL = "partial" as const;

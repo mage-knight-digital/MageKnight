@@ -533,6 +533,10 @@ pub enum LegalAction {
     },
     /// Agree with the pick or fold from the current Hero auction (`#475`).
     PassHeroAuction,
+    /// Interactive Combat (`#488`): overseer secretly selects a spare mana die color.
+    SelectInteractiveCombatColor {
+        color: ManaColor,
+    },
     Undo,
 }
 

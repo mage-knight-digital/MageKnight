@@ -1,4 +1,4 @@
-import type { LegalAction } from "../types";
+import type { LegalAction, ManaColor } from "../types";
 
 export interface UnitActivation {
   abilityIndex: number;
@@ -227,6 +227,26 @@ export function extractThugsDamagePayment(actions: LegalAction[]): ThugsDamagePa
     if (typeof action !== "string" && "PayThugsDamageInfluence" in action) {
       result.push({
         unitInstanceId: action.PayThugsDamageInfluence.unit_instance_id,
+        action,
+      });
+    }
+  }
+  return result;
+}
+
+export interface InteractiveCombatColorOption {
+  color: ManaColor;
+  action: LegalAction;
+}
+
+export function extractInteractiveCombatColorActions(
+  actions: LegalAction[],
+): InteractiveCombatColorOption[] {
+  const result: InteractiveCombatColorOption[] = [];
+  for (const action of actions) {
+    if (typeof action !== "string" && "SelectInteractiveCombatColor" in action) {
+      result.push({
+        color: action.SelectInteractiveCombatColor.color,
         action,
       });
     }

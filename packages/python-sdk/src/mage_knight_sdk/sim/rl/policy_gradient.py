@@ -60,8 +60,9 @@ from .vocabularies import (
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
 # - vocabulary v25 (#538): added Shades of Tezla Realm of the Dead SealGraveyard action and source.
 # - vocabulary v26 (#542): added Shades of Tezla The Hidden Valley FreeExplore mode, SkipFreeExplore action and source.
-# - vocabulary v27 (#475): added Auctioning the Heroes PickAuctionHero, BidHeroAuction, PassHeroAuction, mode, and sources.
-CHECKPOINT_VOCABULARY_VERSION = 27
+# - vocabulary v27 (#488): added Interactive Combat variant SelectInteractiveCombatColor action, mode, and source.
+# - vocabulary v28 (#475): added Auctioning the Heroes PickAuctionHero, BidHeroAuction, PassHeroAuction, mode, and sources.
+CHECKPOINT_VOCABULARY_VERSION = 28
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
