@@ -110,6 +110,46 @@ pub(super) fn apply_explore(
     target_center: mk_types::hex::HexCoord,
 ) -> Result<ApplyResult, ApplyError> {
     let player_id = state.players[player_idx].id.clone();
+    let free_remaining = match state.players[player_idx].pending.active {
+        Some(ActivePending::FreeExplore { remaining }) => Some(remaining),
+        _ => None,
+    };
+    if let Some(remaining) = free_remaining {
+        state.players[player_idx].pending.active = None;
+        let tile_id = match movement::execute_free_explore(state, player_idx, target_center) {
+            Ok(id) => id,
+            Err(e) => {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::FreeExplore { remaining });
+                return Err(ApplyError::InternalError(format!(
+                    "execute_free_explore failed: {:?}",
+                    e
+                )));
+            }
+        };
+        if remaining > 1
+            && !crate::legal_actions::explore::enumerate_free_explore_targets(state).is_empty()
+        {
+            if state.players[player_idx].pending.active.is_none() {
+                state.players[player_idx].pending.active = Some(ActivePending::FreeExplore {
+                    remaining: remaining - 1,
+                });
+            } else {
+                super::sites::queue_free_explores(state, player_idx, remaining - 1);
+            }
+        } else {
+            super::sites::promote_site_reward(state, player_idx);
+        }
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: vec![GameEvent::TileExplored {
+                player_id,
+                tile_id,
+                center: target_center,
+            }],
+        });
+    }
     movement::execute_explore(state, player_idx, target_center)
         .map(|tile_id| ApplyResult {
             needs_reenumeration: true,
@@ -121,6 +161,27 @@ pub(super) fn apply_explore(
             }],
         })
         .map_err(|e| ApplyError::InternalError(format!("execute_explore failed: {:?}", e)))
+}
+
+pub(super) fn apply_skip_free_explore(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<ApplyResult, ApplyError> {
+    if !matches!(
+        state.players[player_idx].pending.active,
+        Some(ActivePending::FreeExplore { .. })
+    ) {
+        return Err(ApplyError::InternalError(
+            "SkipFreeExplore: no active FreeExplore pending".into(),
+        ));
+    }
+    state.players[player_idx].pending.active = None;
+    super::sites::promote_site_reward(state, player_idx);
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
 }
 
 fn enter_rampaging_challenge_combat(

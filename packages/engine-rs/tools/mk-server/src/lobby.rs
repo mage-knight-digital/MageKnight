@@ -3272,6 +3272,7 @@ mod tests {
             mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P,
             mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
             mk_data::scenarios::SCENARIO_REALM_OF_THE_DEAD_COMP_2P,
+            mk_data::scenarios::SCENARIO_HIDDEN_VALLEY_COMP_2P,
         ] {
             let err = reg
                 .create_room_with_options(CreateRoomOptions {

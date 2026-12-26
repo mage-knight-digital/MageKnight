@@ -1057,6 +1057,7 @@ pub enum FactionTileRules {
     None,
     LifeAndDeath,
     RealmOfTheDead,
+    HiddenValley,
 }
 
 impl FactionTileRules {

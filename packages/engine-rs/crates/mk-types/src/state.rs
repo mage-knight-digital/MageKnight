@@ -1210,6 +1210,9 @@ pub struct MapState {
     /// keyed by `HexCoord::key()` and storing the hex's original `RampagingEnemyType` slot(s).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub defeated_rampaging_hexes: BTreeMap<String, ArrayVec<RampagingEnemyType, MAX_RAMPAGING_PER_HEX>>,
+    /// Tile IDs placed during initial setup (excluded from non-setup scenario Ambush rules).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub setup_tile_ids: BTreeSet<TileId>,
 }
 
 /// A single-hex location overlay tile placed over a revealed map hex.
@@ -1573,6 +1576,9 @@ pub struct PursuingEnemy {
     /// Rampaging encounter type when spawned via the Pursuit Variant (`None` for non-rampaging pursuers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rampaging_type: Option<RampagingEnemyType>,
+    /// True when spawned from a setup tile (excluded from non-setup scenario Ambush rules).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_setup_tile: bool,
 }
 
 /// Independent difficulty parameters for Volkare's Return (#506) and Blitz (#507).
@@ -2048,6 +2054,18 @@ pub struct ScenarioConfig {
     /// Scenario-specific faction tile placement and reveal rules (Shades of Tezla).
     #[serde(default, skip_serializing_if = "FactionTileRules::is_none")]
     pub faction_tile_rules: FactionTileRules,
+    /// Multiplier applied to explore move cost after ExploreCostReduction (default 1; 3 in Hidden Valley).
+    #[serde(default = "default_one_u32", skip_serializing_if = "is_one_u32")]
+    pub explore_cost_multiplier: u32,
+    /// Allow Influence points to be spent as Move points for exploring (Hidden Valley).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_influence_for_explore: bool,
+    /// Rampaging Elementalist enemies on tiles revealed after setup gain Ambush (Hidden Valley).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambush_non_setup_rampaging: bool,
+    /// Defeating a rampaging Elementalist token grants a free non-adjacent Explore (Hidden Valley).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_explore_on_elementalist_defeat: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
@@ -2057,6 +2075,14 @@ pub struct ScenarioConfig {
 
     // Scoring
     pub scoring_config: Option<crate::scoring::ScenarioScoringConfig>,
+}
+
+fn default_one_u32() -> u32 {
+    1
+}
+
+fn is_one_u32(value: &u32) -> bool {
+    *value == 1
 }
 
 fn default_starting_level() -> u32 {

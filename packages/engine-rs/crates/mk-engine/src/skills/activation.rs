@@ -267,7 +267,10 @@ pub(crate) fn is_skill_usable_in_context(
     // Suppress influence-only skills when player is not interacting (same as cards).
     // Arcane Disguise is exempt because its IgnoreReputation option is usable outside
     // interaction (pending-choice enumeration hides its Influence option when not interacting).
-    if !is_interacting && skill_id.as_str() != SKILL_KRANG_ARCANE_DISGUISE {
+    if !is_interacting
+        && !crate::faction_scenarios::can_use_influence_for_explore(state, player_idx)
+        && skill_id.as_str() != SKILL_KRANG_ARCANE_DISGUISE
+    {
         if let Some(ref effect) = def.effect {
             if crate::legal_actions::cards::is_influence_only(effect) {
                 return false;

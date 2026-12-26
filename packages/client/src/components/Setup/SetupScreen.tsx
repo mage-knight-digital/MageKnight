@@ -123,6 +123,15 @@ import {
   SCENARIO_REALM_OF_THE_DEAD_COOP_3P,
   SCENARIO_REALM_OF_THE_DEAD_COOP_4P,
   SCENARIO_REALM_OF_THE_DEAD_SOLO,
+  SCENARIO_HIDDEN_VALLEY_COMP,
+  SCENARIO_HIDDEN_VALLEY_COMP_2P,
+  SCENARIO_HIDDEN_VALLEY_COMP_3P,
+  SCENARIO_HIDDEN_VALLEY_COMP_4P,
+  SCENARIO_HIDDEN_VALLEY_COOP,
+  SCENARIO_HIDDEN_VALLEY_COOP_2P,
+  SCENARIO_HIDDEN_VALLEY_COOP_3P,
+  SCENARIO_HIDDEN_VALLEY_COOP_4P,
+  SCENARIO_HIDDEN_VALLEY_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -140,6 +149,7 @@ import {
   getScenarioExpansions,
   hasCustomMapOverride,
   isHeroAvailable,
+  isHiddenValleyScenario,
   isLifeAndDeathScenario,
   isLostRelicScenario,
   isRealmOfTheDeadScenario,
@@ -240,6 +250,9 @@ export type SetupScenarioKey =
   | typeof SCENARIO_REALM_OF_THE_DEAD_COMP
   | typeof SCENARIO_REALM_OF_THE_DEAD_COOP
   | typeof SCENARIO_REALM_OF_THE_DEAD_SOLO
+  | typeof SCENARIO_HIDDEN_VALLEY_COMP
+  | typeof SCENARIO_HIDDEN_VALLEY_COOP
+  | typeof SCENARIO_HIDDEN_VALLEY_SOLO
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -642,6 +655,58 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 4,
     tableLength: "About 90 minutes",
     objective: "Seal Graveyards & defeat Necromancer",
+  },
+  {
+    key: SCENARIO_HIDDEN_VALLEY_COMP,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_HIDDEN_VALLEY_COMP],
+    tagline: "Brave the triple-cost frontier and defeat the High Priestess",
+    premise:
+      "Elementalist rampagers ambush explorers across a treacherous frontier while the friendly Green City aids your party. Defeat Elementalists for free explores, storm the White City Keep and Hidden Valley stronghold, and claim Greatest Enemy.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_HIDDEN_VALLEY_COMP_2P },
+      3: { scenarioId: SCENARIO_HIDDEN_VALLEY_COMP_3P },
+      4: { scenarioId: SCENARIO_HIDDEN_VALLEY_COMP_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 4,
+    tableLength: "About 2 hours",
+    objective: "Defeat the High Priestess",
+  },
+  {
+    key: SCENARIO_HIDDEN_VALLEY_COOP,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_HIDDEN_VALLEY_COOP],
+    tagline: "Unite against the Elementalists and defeat the High Priestess",
+    premise:
+      "Cooperate across an open 5-column frontier against a Dummy Player clock in 4 Blitz-paced rounds. Use Influence to push back the wilderness, defeat rampaging Elementalists for free explores, and topple the High Priestess together.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_HIDDEN_VALLEY_COOP_2P },
+      3: { scenarioId: SCENARIO_HIDDEN_VALLEY_COOP_3P },
+      4: { scenarioId: SCENARIO_HIDDEN_VALLEY_COOP_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 4,
+    tableLength: "About 2 hours",
+    objective: "Defeat the High Priestess together",
+  },
+  {
+    key: SCENARIO_HIDDEN_VALLEY_SOLO,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_HIDDEN_VALLEY_SOLO],
+    tagline: "Solo blitz to defeat the High Priestess in 4 rounds",
+    premise:
+      "Face the Hidden Valley alone against the Dummy Player clock. Defeat rampaging Elementalists for free explores, spend Influence to explore new tiles, and topple the level 4 High Priestess in four fast rounds.",
+    launchConfig: {
+      scenarioId: SCENARIO_HIDDEN_VALLEY_SOLO,
+    },
+    minPlayers: 1,
+    maxPlayers: 1,
+    rounds: 4,
+    tableLength: "About 90 minutes",
+    objective: "Defeat the High Priestess",
   },
   {
     key: SETUP_SCENARIO_MINE_LIBERATION,
@@ -1077,7 +1142,8 @@ export function createGameConfigForSetup(
   const effectiveRandomCities =
     randomCities &&
     !isLifeAndDeathScenario(launchConfig.scenarioId) &&
-    !isRealmOfTheDeadScenario(launchConfig.scenarioId);
+    !isRealmOfTheDeadScenario(launchConfig.scenarioId) &&
+    !isHiddenValleyScenario(launchConfig.scenarioId);
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -1265,7 +1331,8 @@ export function SetupScreen({
   const supportsRandomCities =
     !isLostRelicScenario(selectedScenarioKey) &&
     !isLifeAndDeathScenario(selectedScenarioKey) &&
-    !isRealmOfTheDeadScenario(selectedScenarioKey);
+    !isRealmOfTheDeadScenario(selectedScenarioKey) &&
+    !isHiddenValleyScenario(selectedScenarioKey);
   const supportsVolkareCamp = supportsVolkareCampVariant(scenarioId);
   const effectiveVolkareCampTile = supportsVolkareCamp
     ? volkareCampTile

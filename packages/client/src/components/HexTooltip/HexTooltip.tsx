@@ -214,10 +214,11 @@ export function HexTooltip({
             startIndex={enemyStartIndex}
             isRampaging={hex.rampagingEnemies && hex.rampagingEnemies.length > 0}
             hasVariantAmbush={Boolean(
-              ambushVariant &&
-                hex.rampagingEnemies &&
-                hex.rampagingEnemies.length > 0 &&
-                !isStartingTile(hex.tileId)
+              hex.hasAmbush ||
+                (ambushVariant &&
+                  hex.rampagingEnemies &&
+                  hex.rampagingEnemies.length > 0 &&
+                  !isStartingTile(hex.tileId))
             )}
           />
         )}

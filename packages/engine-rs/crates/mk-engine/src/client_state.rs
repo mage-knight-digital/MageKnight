@@ -24,6 +24,7 @@ const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_se
 pub const PENDING_KIND_CONTROL_OVER_OFFERS: &str = "control_over_offers";
 pub const PENDING_KIND_SELECT_SECRET_SITE_HEX: &str = "select_secret_site_hex";
 pub const PENDING_KIND_HIGHER_LEVEL_DRAFT: &str = "higher_level_draft";
+pub const PENDING_KIND_FREE_EXPLORE: &str = "free_explore";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -670,6 +671,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::ControlOverOffers { .. } => PENDING_KIND_CONTROL_OVER_OFFERS,
         ActivePending::SelectSecretSiteHex(_) => PENDING_KIND_SELECT_SECRET_SITE_HEX,
         ActivePending::HigherLevelDraft(_) => PENDING_KIND_HIGHER_LEVEL_DRAFT,
+        ActivePending::FreeExplore { .. } => PENDING_KIND_FREE_EXPLORE,
     }
 }
 
@@ -759,6 +761,16 @@ fn to_client_map(state: &GameState) -> ClientMapState {
                     }),
                     shield_tokens: hex.shield_tokens.clone(),
                     overlay_tile,
+                    has_ambush: ((!hex.rampaging_enemies.is_empty()
+                        && hex
+                            .enemies
+                            .iter()
+                            .any(|e| crate::movement::hex_enemy_has_ambush(state, hex, e)))
+                        || state.pursuing_enemies.iter().any(|p| {
+                            p.coord == hex.coord
+                                && crate::movement::pursuing_enemy_has_ambush(state, p)
+                        }))
+                    .then_some(true),
                 };
                 (key, value)
             })

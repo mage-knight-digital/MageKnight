@@ -139,6 +139,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::SelectReward { .. } => "SelectReward",
         LegalAction::AltarTribute { .. } => "AltarTribute",
         LegalAction::SealGraveyard { .. } => "SealGraveyard",
+        LegalAction::SkipFreeExplore => "SkipFreeExplore",
         LegalAction::AssignBanner { .. } => "AssignBanner",
         LegalAction::UseBannerCourage { .. } => "UseBannerCourage",
         LegalAction::UseBannerFear { .. } => "UseBannerFear",
@@ -457,6 +458,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
                 die_id: None,
             },
         },
+        LegalAction::SkipFreeExplore,
         LegalAction::AssignBanner {
             hand_index: 0,
             card_id: artifact_id.clone(),
@@ -547,7 +549,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 109);
+    assert_eq!(unique_tags.len(), 110);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

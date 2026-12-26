@@ -332,14 +332,22 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
     }
 }
 
+struct ReconciledCombatTokens {
+    eliminated_volkare_tokens: Vec<(EnemyTokenId, EnemyColor)>,
+    defeated_rampaging_elementalists: u32,
+}
+
 /// Remove defeated and failed temporary map tokens, handle Spawning Grounds replacement
 /// and rampaging reputation bonuses, discard summoned tokens, and eliminate defeated
-/// Volkare army tokens. Returns any eliminated `(EnemyTokenId, EnemyColor)` Volkare tokens.
+/// Volkare army tokens. Returns eliminated Volkare tokens and defeated rampaging
+/// Elementalist count (when `free_explore_on_elementalist_defeat` is enabled).
 fn reconcile_combat_tokens(
     state: &mut GameState,
     player_idx: usize,
     summary: &CombatEndSummary,
-) -> Vec<(EnemyTokenId, EnemyColor)> {
+) -> ReconciledCombatTokens {
+    let track_free_explores = state.scenario_config.free_explore_on_elementalist_defeat;
+    let mut defeated_rampaging_elementalists: u32 = 0;
     let mut held_counts: BTreeMap<EnemyTokenId, usize> = BTreeMap::new();
     for token_id in state
         .players
@@ -409,6 +417,19 @@ fn reconcile_combat_tokens(
             // award per-token reputation immediately (+2 Red, +1 Green/Brown), and record the
             // original slot(s) in `defeated_rampaging_hexes` only once the hex is fully cleared.
             if !to_remove.is_empty() && !hex.rampaging_enemies.is_empty() {
+                if track_free_explores {
+                    for (token_id, color) in &to_remove {
+                        let matches_rampaging = hex
+                            .rampaging_enemies
+                            .iter()
+                            .any(|r| rampaging_enemy_color(*r) == *color);
+                        let is_elementalist = mk_data::enemies::get_enemy(&enemy_id_from_token(token_id))
+                            .is_some_and(|d| d.faction == Some(mk_types::enums::Faction::Elementalist));
+                        if matches_rampaging && is_elementalist {
+                            defeated_rampaging_elementalists += 1;
+                        }
+                    }
+                }
                 let mut rampaging_rep_delta: i32 = 0;
                 if state.scenario_config.rampage_variant == RampageVariant::None {
                     let remaining_colors: Vec<EnemyColor> =
@@ -512,6 +533,12 @@ fn reconcile_combat_tokens(
             {
                 if let Some(rampaging_type) = state.pursuing_enemies[pos].rampaging_type {
                     rampaging_rep_delta += rampaging_reputation_bonus(rampaging_type);
+                    if track_free_explores
+                        && mk_data::enemies::get_enemy(&enemy_id_from_token(token_id))
+                            .is_some_and(|d| d.faction == Some(mk_types::enums::Faction::Elementalist))
+                    {
+                        defeated_rampaging_elementalists += 1;
+                    }
                 }
                 state.pursuing_enemies.remove(pos);
                 to_discard.push((token_id.clone(), *color));
@@ -536,7 +563,7 @@ fn reconcile_combat_tokens(
 
     // 5. Permanently remove defeated Volkare troops from Volkare's army and discard them
     //    unless kept/keepable for Puppet Master.
-    if summary.defeated_volkare_tokens.is_empty() {
+    let eliminated_volkare_tokens = if summary.defeated_volkare_tokens.is_empty() {
         Vec::new()
     } else if let Some(army) = state.volkare.as_mut().and_then(|v| v.army.as_mut()) {
         let removed = crate::combat::remove_enemy_tokens(
@@ -547,6 +574,11 @@ fn reconcile_combat_tokens(
         removed
     } else {
         Vec::new()
+    };
+
+    ReconciledCombatTokens {
+        eliminated_volkare_tokens,
+        defeated_rampaging_elementalists,
     }
 }
 
@@ -1058,27 +1090,33 @@ pub(super) fn end_combat(
         .is_some_and(|s| s.combat_context == CombatContext::Volkare)
         && state.pending_volkare_coop.is_some();
 
-    let (outcomes, combat_context, participant_player_ids, eliminated_volkare_tokens) =
-        if let Some(ref summary) = summary {
-            let eliminated_volkare_tokens = reconcile_combat_tokens(state, player_idx, summary);
-            let outcomes = resolve_site_conquest(
-                state,
-                player_idx,
-                summary,
-                &eliminated_volkare_tokens,
-                defer_coop_city_resolution,
-                defer_volkare_coop_resolution,
-            );
-            check_mines_liberation_scenario_end(state);
-            (
-                outcomes,
-                Some(summary.combat_context),
-                summary.participant_player_ids.clone(),
-                eliminated_volkare_tokens,
-            )
-        } else {
-            (CombatEndOutcomes::default(), None, Vec::new(), Vec::new())
-        };
+    let (
+        outcomes,
+        combat_context,
+        participant_player_ids,
+        eliminated_volkare_tokens,
+        defeated_rampaging_elementalists,
+    ) = if let Some(ref summary) = summary {
+        let reconciled = reconcile_combat_tokens(state, player_idx, summary);
+        let outcomes = resolve_site_conquest(
+            state,
+            player_idx,
+            summary,
+            &reconciled.eliminated_volkare_tokens,
+            defer_coop_city_resolution,
+            defer_volkare_coop_resolution,
+        );
+        check_mines_liberation_scenario_end(state);
+        (
+            outcomes,
+            Some(summary.combat_context),
+            summary.participant_player_ids.clone(),
+            reconciled.eliminated_volkare_tokens,
+            reconciled.defeated_rampaging_elementalists,
+        )
+    } else {
+        (CombatEndOutcomes::default(), None, Vec::new(), Vec::new(), 0)
+    };
 
     if outcomes.burn_monastery_reward {
         sites::queue_site_reward(state, player_idx, SiteReward::Artifact { count: 1 });
@@ -1091,6 +1129,9 @@ pub(super) fn end_combat(
     }
     if let Some(site_type) = outcomes.conquered_site_type {
         queue_conquered_site_reward(state, player_idx, site_type);
+    }
+    if defeated_rampaging_elementalists > 0 {
+        sites::queue_free_explores(state, player_idx, defeated_rampaging_elementalists);
     }
 
     // Dueling: award fame bonus if target defeated without unit involvement
