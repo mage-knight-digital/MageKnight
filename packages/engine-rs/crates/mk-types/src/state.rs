@@ -1168,6 +1168,12 @@ pub struct LiberationSite {
     pub reward: Option<SiteReward>,
     pub reputation_bonus: i8,
     pub shield_on_liberate: bool,
+    /// True when the liberated location requires a separate 1-mana Seal step (Realm of the Dead Graveyards).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_sealing: bool,
+    /// Player who sealed this Graveyard (if `requires_sealing` is true and sealed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_by: Option<PlayerId>,
 }
 
 fn default_true_bool() -> bool {

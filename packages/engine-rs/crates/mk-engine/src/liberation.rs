@@ -34,6 +34,7 @@ pub struct LiberationConfig {
     pub reward: Option<SiteReward>,
     pub reputation_bonus: i8,
     pub shield_on_liberate: bool,
+    pub requires_sealing: bool,
 }
 
 impl LiberationConfig {
@@ -44,6 +45,7 @@ impl LiberationConfig {
             reward: liberation_reward(site_type),
             reputation_bonus: LIBERATION_REPUTATION_BONUS,
             shield_on_liberate: true,
+            requires_sealing: false,
         }
     }
 }
@@ -203,6 +205,8 @@ pub fn mark_location_for_liberation(
             reward: config.reward,
             reputation_bonus: config.reputation_bonus,
             shield_on_liberate: config.shield_on_liberate,
+            requires_sealing: config.requires_sealing,
+            sealed_by: None,
         },
     );
     Ok(())
@@ -288,7 +292,11 @@ pub(crate) fn complete_liberation(state: &mut GameState, player_idx: usize, coor
     location.pending_spawns.clear();
     location.liberated_by = Some(player_id.clone());
     site.is_conquered = true;
-    site.owner = Some(player_id.clone());
+    site.owner = if location.shield_on_liberate {
+        Some(player_id.clone())
+    } else {
+        None
+    };
     if location.shield_on_liberate {
         hex.shield_tokens.push(player_id.clone());
     }

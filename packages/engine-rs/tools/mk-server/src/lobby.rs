@@ -818,7 +818,7 @@ impl GameRoom {
         scenario_config.random_cities = self.random_cities;
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
-        scenario_config.pursuit_variant = self.pursuit_variant;
+        scenario_config.pursuit_variant |= self.pursuit_variant;
         scenario_config.rampage_variant = self.rampage_variant;
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
@@ -3259,6 +3259,7 @@ mod tests {
             SCENARIO_MINE_LIBERATION_2P,
             mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P,
             mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
+            mk_data::scenarios::SCENARIO_REALM_OF_THE_DEAD_COMP_2P,
         ] {
             let err = reg
                 .create_room_with_options(CreateRoomOptions {
@@ -3291,6 +3292,37 @@ mod tests {
                 .unwrap();
             assert_eq!(room.lobby.city_level, Some(9), "{accepted}");
         }
+    }
+
+    #[test]
+    fn realm_of_the_dead_preserves_pursuit_variant_when_option_false() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(
+                    mk_data::scenarios::SCENARIO_REALM_OF_THE_DEAD_COMP_2P.to_string(),
+                ),
+                seed: Some(42),
+                hero_id: Some(Hero::Arythea),
+                pursuit_variant: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+        let game = reg
+            .rooms
+            .get(&p0.game_id)
+            .unwrap()
+            .room
+            .started_game
+            .as_ref()
+            .expect("2p room auto-starts");
+        assert!(game.state.scenario_config.pursuit_variant);
     }
 
     // Silence unused-import warning when TacticId is only used in match arms or future tests.

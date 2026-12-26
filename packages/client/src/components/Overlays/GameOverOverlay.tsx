@@ -12,6 +12,7 @@ import {
   HERO_NAMES,
   OBJECTIVE_CITIES_CONQUERED,
   OBJECTIVE_FACTION_LEADERS_DEFEATED,
+  OBJECTIVE_GRAVEYARDS_SEALED,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_MINE,
@@ -101,6 +102,11 @@ function formatObjectiveBanner(result: FinalScoreResult): {
   const isCoopOrSoloRelic = result.config.modules.some(
     (m) => m.type === SCORING_MODULE_RELIC && !m.titleName
   );
+  const hasGraveyardsObjective = result.config.modules.some(
+    (m) =>
+      m.type === SCORING_MODULE_OBJECTIVE_COMPLETION &&
+      m.objectives.some((o) => o.id === OBJECTIVE_GRAVEYARDS_SEALED)
+  );
   const hasFactionLeadersObjective = result.config.modules.some(
     (m) =>
       m.type === SCORING_MODULE_OBJECTIVE_COMPLETION &&
@@ -112,9 +118,11 @@ function formatObjectiveBanner(result: FinalScoreResult): {
         ? "Defeat — Volkare Prevails"
         : isCoopOrSoloRelic
           ? "Defeat — Not All Relic Pieces Found"
-          : hasFactionLeadersObjective
-            ? "Defeat — Faction Leaders Survived"
-            : "Game Over — Mission Incomplete",
+          : hasGraveyardsObjective
+            ? "Defeat — Objective Not Completed"
+            : hasFactionLeadersObjective
+              ? "Defeat — Faction Leaders Survived"
+              : "Game Over — Mission Incomplete",
       succeeded: false,
     };
   }
@@ -123,6 +131,9 @@ function formatObjectiveBanner(result: FinalScoreResult): {
   }
   if (hasRelic) {
     return { text: "Victory — All Relic Pieces Found!", succeeded: true };
+  }
+  if (hasGraveyardsObjective) {
+    return { text: "Victory — Graveyards Sealed & Necromancer Defeated!", succeeded: true };
   }
   if (hasFactionLeadersObjective) {
     return { text: "Victory — All Faction Leaders Defeated!", succeeded: true };

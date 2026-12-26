@@ -287,6 +287,10 @@ For Units that can be recruited on multiple sites, choose the cheapest option.
 - **Necropolis:** The move cost of the necropolis space is fixed at `2`.
 - **Graveyard:** Inherits the move cost of the underlying terrain (unaffected by night-rules-during-day, so entering a Graveyard on a Forest during the day still costs `3`, not `5`).
 
+**Realm of the Dead Override:**
+- **Graveyard Sealing (`SealGraveyard`):** After liberating a progressive face-down Graveyard (yielding the 1st–5th reward with no immediate Shield or Reputation), a hero standing alone on the space (not in combat, resting, or knocked out) may pay 1 mana under Night mana rules (even at −7 Reputation or after taking an action) as a non-action to seal it, place a Shield token, and gain +1 Reputation. If enemy pile exhaustion causes a partial draw at reveal time, the missing guards are recorded as neutral `pending_spawns` and fought in a follow-up liberation combat once tokens return to the piles.
+- **Blue City Necropolis Stronghold:** `Core6BlueCity` receives the Necropolis overlay and the Dark Crusaders Faction Leader with accompanying tokens (no reward, Reputation, or Shield on liberation; Night mana rules apply).
+
 ---
 
 ### Hidden Valley

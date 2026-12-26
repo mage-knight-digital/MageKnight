@@ -212,3 +212,4 @@ mod test_druid_nights;
 mod test_volkares_return;
 mod test_volkares_quest;
 mod test_life_and_death;
+mod test_realm_of_the_dead;

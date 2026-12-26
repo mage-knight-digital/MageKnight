@@ -168,6 +168,7 @@ impl UndoPolicy {
             | LegalAction::RemoveMagicalSeal { .. }
             | LegalAction::EndMovement
             | LegalAction::ActivateMagicalGlade { .. }
+            | LegalAction::SealGraveyard { .. }
             | LegalAction::ResolvePursuitMove { .. }
             | LegalAction::ResolveHigherLevelDraft {
                 action:

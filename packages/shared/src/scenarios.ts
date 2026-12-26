@@ -41,6 +41,15 @@ export const SCENARIO_LIFE_AND_DEATH_COOP_2P = "life_and_death_coop_2p" as const
 export const SCENARIO_LIFE_AND_DEATH_COOP_3P = "life_and_death_coop_3p" as const;
 export const SCENARIO_LIFE_AND_DEATH_COOP_4P = "life_and_death_coop_4p" as const;
 export const SCENARIO_LIFE_AND_DEATH_SOLO = "life_and_death_solo" as const;
+export const SCENARIO_REALM_OF_THE_DEAD_COMP = "realm_of_the_dead_comp" as const;
+export const SCENARIO_REALM_OF_THE_DEAD_COMP_2P = "realm_of_the_dead_comp_2p" as const;
+export const SCENARIO_REALM_OF_THE_DEAD_COMP_3P = "realm_of_the_dead_comp_3p" as const;
+export const SCENARIO_REALM_OF_THE_DEAD_COMP_4P = "realm_of_the_dead_comp_4p" as const;
+export const SCENARIO_REALM_OF_THE_DEAD_COOP = "realm_of_the_dead_coop" as const;
+export const SCENARIO_REALM_OF_THE_DEAD_COOP_2P = "realm_of_the_dead_coop_2p" as const;
+export const SCENARIO_REALM_OF_THE_DEAD_COOP_3P = "realm_of_the_dead_coop_3p" as const;
+export const SCENARIO_REALM_OF_THE_DEAD_COOP_4P = "realm_of_the_dead_coop_4p" as const;
+export const SCENARIO_REALM_OF_THE_DEAD_SOLO = "realm_of_the_dead_solo" as const;
 export const SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 export const SCENARIO_MINE_LIBERATION_2P = "mine_liberation_2p" as const;
 export const SCENARIO_MINE_LIBERATION_3P = "mine_liberation_3p" as const;
@@ -218,6 +227,15 @@ export type ScenarioId =
   | typeof SCENARIO_LIFE_AND_DEATH_COOP_3P
   | typeof SCENARIO_LIFE_AND_DEATH_COOP_4P
   | typeof SCENARIO_LIFE_AND_DEATH_SOLO
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COMP
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COMP_2P
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COMP_3P
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COMP_4P
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COOP
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COOP_2P
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COOP_3P
+  | typeof SCENARIO_REALM_OF_THE_DEAD_COOP_4P
+  | typeof SCENARIO_REALM_OF_THE_DEAD_SOLO
   | typeof SCENARIO_MINE_LIBERATION
   | typeof SCENARIO_MINE_LIBERATION_2P
   | typeof SCENARIO_MINE_LIBERATION_3P
@@ -307,6 +325,15 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_LIFE_AND_DEATH_COOP_3P]: "Life and Death (Cooperative)",
   [SCENARIO_LIFE_AND_DEATH_COOP_4P]: "Life and Death (Cooperative)",
   [SCENARIO_LIFE_AND_DEATH_SOLO]: "Life and Death (Solo)",
+  [SCENARIO_REALM_OF_THE_DEAD_COMP]: "Realm of the Dead (Competitive)",
+  [SCENARIO_REALM_OF_THE_DEAD_COMP_2P]: "Realm of the Dead (Competitive)",
+  [SCENARIO_REALM_OF_THE_DEAD_COMP_3P]: "Realm of the Dead (Competitive)",
+  [SCENARIO_REALM_OF_THE_DEAD_COMP_4P]: "Realm of the Dead (Competitive)",
+  [SCENARIO_REALM_OF_THE_DEAD_COOP]: "Realm of the Dead (Cooperative)",
+  [SCENARIO_REALM_OF_THE_DEAD_COOP_2P]: "Realm of the Dead (Cooperative)",
+  [SCENARIO_REALM_OF_THE_DEAD_COOP_3P]: "Realm of the Dead (Cooperative)",
+  [SCENARIO_REALM_OF_THE_DEAD_COOP_4P]: "Realm of the Dead (Cooperative)",
+  [SCENARIO_REALM_OF_THE_DEAD_SOLO]: "Realm of the Dead (Solo)",
   [SCENARIO_MINE_LIBERATION]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_2P]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_3P]: "Mine Liberation",
@@ -454,6 +481,21 @@ export function isLifeAndDeathScenario(scenarioId: string | undefined): boolean 
   );
 }
 
+/** Returns `true` for any Realm of the Dead scenario ID (Competitive, Cooperative, or Solo). */
+export function isRealmOfTheDeadScenario(scenarioId: string | undefined): boolean {
+  return (
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COMP ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COMP_2P ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COMP_3P ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COMP_4P ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_2P ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_3P ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_4P ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_SOLO
+  );
+}
+
 /** Returns `true` for scenarios that support the Balanced Development scoring variant. */
 export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
   return (
@@ -465,7 +507,10 @@ export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
     scenarioId === SCENARIO_LOST_RELIC_COOP_4P ||
     scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_2P ||
     scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_3P ||
-    scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_4P
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_4P ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_2P ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_3P ||
+    scenarioId === SCENARIO_REALM_OF_THE_DEAD_COOP_4P
   );
 }
 
@@ -491,7 +536,9 @@ export function getScenarioExpansions(
   selected: readonly ExpansionId[] = [],
 ): readonly ExpansionId[] {
   const withTezla =
-    (isLostRelicScenario(scenarioId) || isLifeAndDeathScenario(scenarioId)) &&
+    (isLostRelicScenario(scenarioId) ||
+      isLifeAndDeathScenario(scenarioId) ||
+      isRealmOfTheDeadScenario(scenarioId)) &&
     !selected.includes(EXPANSION_SHADES_OF_TEZLA)
       ? [...selected, EXPANSION_SHADES_OF_TEZLA]
       : selected;

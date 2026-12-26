@@ -1887,6 +1887,7 @@ fn finalize_game_end(state: &mut GameState) {
             ScenarioEndTrigger::CityConquered
                 | ScenarioEndTrigger::VolkareDefeated
                 | ScenarioEndTrigger::FactionLeadersDefeated
+                | ScenarioEndTrigger::GraveyardsSealedAndLeaderDefeated
         )
         && result.objective_completed == Some(false);
     state.winning_player_id = if result.is_tied || objective_failed {
