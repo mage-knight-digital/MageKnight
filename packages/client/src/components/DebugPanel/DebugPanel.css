@@ -2,22 +2,39 @@
    Debug Panel
    ======================================== */
 
-/* Tucked under the round board, clear of the pieces you play with. */
+/* Docked inline inside RoundBoard's top utility strip, clear of pips and seals. */
 .debug-panel__toggle {
-  position: fixed;
-  top: 6.4em;
-  left: 0;
-  z-index: 170;
-  padding: 0.25em 0.8em 0.35em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0.3em 0.75em 0.35em;
   font-family: var(--font-ui);
-  font-size: var(--table-unit);
+  font-size: max(12px, 0.9em);
+  line-height: 1.2;
   color: var(--text-muted);
-  background: var(--table-deep);
-  border: 0;
+  background: var(--plate-surface);
+  border: 1px solid var(--iron-edge);
+  border-top: 0;
+  border-bottom-left-radius: var(--radius-xs);
+  border-bottom-right-radius: var(--radius-xs);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
   cursor: pointer;
+  transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast);
 }
 
-.debug-panel__toggle:hover { color: var(--text-primary); background: var(--table-lit); }
+.debug-panel__toggle--standalone {
+  position: fixed;
+  top: 0;
+  left: 14.5em;
+  z-index: 160;
+}
+
+.debug-panel__toggle:hover {
+  color: var(--text-primary);
+  background: var(--table-lit);
+  border-color: var(--brass-trim);
+}
 .debug-panel__toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .debug-panel {

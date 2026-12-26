@@ -61,7 +61,8 @@ import {
 import "./UnifiedCardMenu.css";
 
 const UNANSWERED_PLAY_MS = 5000;
-const NOT_PLAYABLE_NOW = "Can't be used now";
+const NOT_PLAYABLE_NOW = "Can't use now";
+const POWERED_NOT_PLAYABLE_NOW = "Can't power now";
 /** A sideways card beside the stage is this share of the held card's height. */
 const SIDEWAYS_CARD_SHARE = 0.3;
 
@@ -349,7 +350,11 @@ export function UnifiedCardMenu() {
                   onClick={() => handlePlay(option)}
                   aria-label={option.isLegal ? `Play the powered effect ${describePayment(option.manaColor)}` : "Powered effect"}
                 >
-                  {!option.isLegal && <span className="card-stage__reason">{NOT_PLAYABLE_NOW}</span>}
+                  {!option.isLegal && (
+                    <span className="card-stage__reason">
+                      {options.basic.isLegal ? POWERED_NOT_PLAYABLE_NOW : NOT_PLAYABLE_NOW}
+                    </span>
+                  )}
                 </button>
               ))
             ) : (

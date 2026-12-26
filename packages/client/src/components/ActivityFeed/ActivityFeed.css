@@ -5,20 +5,28 @@
   right: 0;
   bottom: 100%;
   left: 0;
+  isolation: isolate;
 }
 
 .activity-feed__toggle {
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
-  padding: 0.35em 1em 0.45em;
+  min-height: 28px;
+  padding: 0.35em 1em 0.4em;
   font-family: var(--font-ui);
-  font-size: 0.95em;
+  font-size: max(12px, 0.95em);
   line-height: 1.25;
   text-align: left;
   color: var(--text-secondary);
-  background: var(--table-ground);
-  border: 0;
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-rim);
+  border-right: 0;
+  border-bottom: 0;
+  border-top-left-radius: var(--radius-xs);
+  box-shadow: var(--bevel-highlight);
   cursor: pointer;
+  transition: color var(--dur-fast), background var(--dur-fast);
 }
 
 .activity-feed__toggle:hover { color: var(--text-primary); background: var(--table-lit); }
@@ -34,6 +42,8 @@
 /* Kept in the accessibility tree when closed, so live updates are still announced. */
 .activity-feed--collapsed .activity-feed__messages {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   padding: 0;
@@ -54,14 +64,18 @@
   max-height: 26em;
   padding: 0.6em 1em 0.8em;
   overflow-y: auto;
-  background: var(--table-deep);
+  background: var(--parchment-tint);
+  border: 1px solid var(--brass-rim);
+  border-right: 0;
+  border-bottom: 0;
+  box-shadow: var(--elev-plate);
   scrollbar-width: thin;
-  scrollbar-color: var(--table-line) transparent;
+  scrollbar-color: var(--brass-trim) transparent;
 }
 
 .activity-feed__msg {
   padding: 0.15em 0;
-  font-size: 1em;
+  font-size: max(12px, 1em);
   line-height: 1.4;
   color: var(--text-secondary);
 }
@@ -69,7 +83,7 @@
 .activity-feed__msg--boundary {
   margin-top: 0.6em;
   font-family: var(--font-title);
-  font-size: 1.2em;
+  font-size: max(14px, 1.2em);
   color: var(--text-primary);
 }
 

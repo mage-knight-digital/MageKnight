@@ -10,7 +10,12 @@
   padding: 0.7em 0.9em 0.8em 1em;
   font-size: var(--table-unit);
   color: var(--text-primary);
-  background: var(--table-deep);
+  background: var(--plate-surface);
+  border-top: 1px solid var(--brass-rim);
+  border-left: 1px solid var(--brass-rim);
+  border-top-left-radius: var(--radius-md);
+  box-shadow: var(--elev-plate);
+  isolation: isolate;
 }
 
 .turn-plate__body {
@@ -35,7 +40,7 @@
 .turn-tally__points {
   font-size: 3em;
   font-weight: 600;
-  font-variant-numeric: lining-nums;
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 0.95;
 }
 
@@ -49,16 +54,21 @@
   display: flex;
   align-items: center;
   gap: 0.3em;
-  font-size: 1em;
+  font-size: max(12px, 1em);
   line-height: 1.3;
   color: var(--text-secondary);
 }
 
-.turn-tally__detail { font-size: 0.95em; line-height: 1.25; color: var(--text-muted); }
+.turn-tally__detail {
+  font-size: max(11px, 0.95em);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.25;
+  color: var(--text-muted);
+}
 
 .turn-tally__note {
   margin: -0.2em 0 0.6em;
-  font-size: 0.95em;
+  font-size: max(12px, 0.95em);
   line-height: 1.3;
   color: var(--resist-fire);
 }
@@ -98,21 +108,33 @@
   display: flex;
   align-items: center;
   gap: 0.5em;
-  padding: 0.35em 0.6em 0.45em;
+  min-height: 32px;
+  padding: 0.35em 0.65em 0.4em;
   font-family: var(--font-ui);
-  font-size: 1em;
+  font-size: max(12px, 1em);
   font-weight: 500;
   line-height: 1.2;
   color: var(--text-primary);
   background: var(--table-lit);
-  border: 0;
+  border: 1px solid var(--iron-edge);
   border-radius: var(--radius-xs);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
   cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
 }
 
 .turn-plate__btn:hover:enabled,
-.turn-plate__announce:hover { background: var(--table-line); }
-.turn-plate__btn:disabled { color: var(--text-faint); background: var(--table-ground); cursor: default; }
+.turn-plate__announce:hover {
+  background: color-mix(in srgb, var(--table-lit) 78%, var(--table-line));
+  border-color: var(--brass-trim);
+}
+.turn-plate__btn:disabled {
+  color: var(--text-faint);
+  background: rgb(25 31 43 / 0.6);
+  border-color: rgb(67 73 85 / 0.5);
+  box-shadow: none;
+  cursor: default;
+}
 .turn-plate__btn:focus-visible,
 .turn-plate__announce:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -136,14 +158,14 @@
   height: 8em;
   padding: 0;
   color: var(--accent-ink);
-  background: var(--accent);
+  background: linear-gradient(155deg, #f8d45a 0%, var(--accent) 52%, #c9981f 100%);
   border: 0;
   clip-path: var(--hex-clip);
   cursor: pointer;
-  transition: background 0.12s, transform 0.12s;
+  transition: filter 0.12s, transform 0.12s, background 0.12s;
 }
 
-.end-turn-seal:hover:enabled { background: #ffd95c; }
+.end-turn-seal:hover:enabled { filter: brightness(1.09); }
 .end-turn-seal:active:enabled { transform: scale(0.96); }
 .end-turn-seal:disabled { color: var(--text-faint); background: var(--table-ground); cursor: default; }
 .end-turn-seal:disabled .end-turn-seal__icon { opacity: 0.45; }
@@ -162,7 +184,7 @@
 .end-turn-seal__text {
   max-width: 5em;
   font-family: var(--font-title);
-  font-size: 1.25em;
+  font-size: max(12px, 1.25em);
   line-height: 1;
   text-align: center;
 }

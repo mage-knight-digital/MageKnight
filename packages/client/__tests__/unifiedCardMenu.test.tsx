@@ -119,7 +119,7 @@ describe("CardInteractionProvider + UnifiedCardMenu behavioral lifecycle", () =>
       const basicBtn = dom.query('button[aria-label="Play the basic effect"]');
       const poweredBtn = dom.query('button[aria-label="Powered effect"]');
       expect(basicBtn !== null).toBe(true);
-      expect(poweredBtn?.textContent).toBe("Can't be used now");
+      expect(poweredBtn?.textContent).toBe("Can't power now");
       act(() => basicBtn?.click());
       expect(sent).toEqual([{ action: playBasic, epoch: 1 }]);
       expect(handle.state.type).toBe("completing");

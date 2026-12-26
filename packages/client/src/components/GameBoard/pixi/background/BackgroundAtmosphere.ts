@@ -36,15 +36,15 @@ interface ColorPalette {
 }
 
 const DAY_PALETTE: ColorPalette = {
-  center: 0x4a5d7c,    // Day board storm cloud, lit
-  edge: 0x243049,      // --table-ground
-  dust: [0xf6f4d6, 0xdcdcc4, 0xb8c2cc, 0x94a2b8, 0xf0e0a8],
+  center: 0x3b4555,    // Warm-weathered slate under subtle northwest candlelight
+  edge: 0x1d2431,      // Deepened war-table rim matching --table-ground / --table-deep
+  dust: [0xf6f1db, 0xdcdbd0, 0xb8c1cf, 0x9a8150, 0xf0dfb0],
 };
 
 const NIGHT_PALETTE: ColorPalette = {
-  center: 0x2d3966,    // Night board sky, lit
-  edge: 0x131a36,      // Night --table-deep
-  dust: [0x8f9ccc, 0x7683b4, 0xa9b8e8, 0x5e6ba0, 0xc6d0f2],
+  center: 0x232c4b,    // Night --table-lit moonlit silver-indigo
+  edge: 0x0e1222,      // Night --table-deep
+  dust: [0x9eb0d8, 0x6e7fa8, 0xcfd6e6, 0x5c6b96, 0xdfe6f5],
 };
 
 /** Configuration for the atmosphere */

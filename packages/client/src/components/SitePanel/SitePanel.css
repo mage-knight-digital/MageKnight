@@ -13,9 +13,8 @@
   min-width: 320px;
   max-width: 480px;
   height: 100vh;
-  background:
-    var(--table-ground);
-  border-left: 3px solid var(--table-line);
+  background: var(--plate-surface-raised);
+  border-left: 2px solid var(--brass-rim);
   box-shadow: var(--elev-3);
   display: flex;
   flex-direction: column;
@@ -42,8 +41,8 @@
   align-items: center;
   justify-content: space-between;
   padding: clamp(12px, 2vw, 20px);
-  background: var(--table-deep);
-  border-bottom: 1px solid var(--border-default);
+  background: var(--plate-surface);
+  border-bottom: 1px solid var(--brass-rim);
 }
 
 .site-panel__title {
