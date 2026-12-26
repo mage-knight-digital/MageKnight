@@ -115,7 +115,7 @@ pub(crate) fn enumerate_higher_level_draft(
         }
     }
 
-    if player.units.len() < player.command_tokens as usize {
+    if player.units.len() < crate::commerce::player_command_slots(player) {
         for (index, unit_id) in draft.drawn_units.iter().enumerate() {
             if let Some(def) = mk_data::units::get_unit(unit_id.as_str()) {
                 if draft.influence_remaining >= def.influence_cost {
@@ -271,7 +271,7 @@ pub(crate) fn apply_higher_level_draft(
                 );
             }
             if state.players[player_idx].units.len()
-                >= state.players[player_idx].command_tokens as usize
+                >= crate::commerce::player_command_slots(&state.players[player_idx])
             {
                 return restore(
                     state,
@@ -297,6 +297,7 @@ pub(crate) fn apply_higher_level_draft(
             let instance_id =
                 UnitInstanceId::from(format!("unit_{}", state.next_instance_counter));
             state.next_instance_counter += 1;
+            let inst_id = instance_id.clone();
             state.players[player_idx].units.push(PlayerUnit {
                 instance_id,
                 unit_id,
@@ -308,6 +309,10 @@ pub(crate) fn apply_higher_level_draft(
                 used_ability_indices: Vec::new(),
                 mana_token: None,
             });
+            crate::commerce::maybe_bind_overflow_to_bonds_slot(
+                &mut state.players[player_idx],
+                inst_id,
+            );
             state.players[player_idx].pending.active = Some(ActivePending::HigherLevelDraft(draft));
         }
 

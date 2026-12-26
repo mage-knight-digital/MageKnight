@@ -592,6 +592,7 @@ fn populate_action_features(
                     scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 12.0);
                     if let Some(uid) = draft.and_then(|d| d.drawn_units.get(*index)) {
                         entities.unit_id = UNIT_VOCAB.encode(uid.as_str());
+                        scalars[SLOT_HAS_UNIT] = 1.0;
                         if let Some(def) = mk_data::units::get_unit(uid.as_str()) {
                             scalars[SLOT_COST] = scale(def.influence_cost as f32, 12.0);
                         }
@@ -2391,5 +2392,43 @@ mod tests {
         );
         assert!((encoded[1].scalars[SLOT_CHOICE_INDEX] - scale(1.0, 5.0)).abs() < 1e-6);
         assert!((encoded[2].scalars[SLOT_CHOICE_INDEX] - scale(2.0, 5.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn higher_level_draft_buy_unit_sets_has_unit_flag() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.players[0].pending.active = Some(ActivePending::HigherLevelDraft(
+            mk_types::pending::PendingHigherLevelDraft {
+                starting_level: 2,
+                influence_remaining: 12,
+                free_aas_remaining: 0,
+                drawn_aas: vec![],
+                drawn_units: vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)],
+                drawn_spells: vec![],
+                drawn_artifacts: vec![],
+                purchased_cards: vec![],
+            },
+        ));
+
+        let valid = encode_single_action(
+            &state,
+            0,
+            &LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index: 0 },
+            },
+        );
+        assert_eq!(valid.unit_id, UNIT_VOCAB.encode(UNIT_PEASANTS));
+        assert_eq!(valid.scalars[SLOT_HAS_UNIT], 1.0);
+
+        let missing = encode_single_action(
+            &state,
+            0,
+            &LegalAction::ResolveHigherLevelDraft {
+                action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index: 1 },
+            },
+        );
+        assert_eq!(missing.unit_id, 0);
+        assert_eq!(missing.scalars[SLOT_HAS_UNIT], 0.0);
     }
 }

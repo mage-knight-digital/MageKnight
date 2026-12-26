@@ -76,6 +76,74 @@ fn apply_higher_level_variant_validates_bounds_and_sets_flags() {
     // Zero influence per level is valid.
     apply_higher_level_variant(&mut cfg, 2, Some(0)).unwrap();
     assert_eq!(cfg.higher_level_influence_per_level, 0);
+
+    // Lost Relic defaults to 9 Fame (Level 3): choosing Level 3 preserves 9,
+    // while choosing Level 2 normalizes Fame down to Level 2's threshold.
+    let mut relic_l3 = lost_relic_competitive_2p();
+    assert_eq!(relic_l3.starting_fame, 9);
+    apply_higher_level_variant(&mut relic_l3, 3, None).unwrap();
+    assert_eq!(relic_l3.starting_fame, 9);
+    assert_eq!(relic_l3.starting_level, 3);
+
+    let mut relic_l2 = lost_relic_competitive_2p();
+    apply_higher_level_variant(&mut relic_l2, 2, None).unwrap();
+    assert_eq!(relic_l2.starting_level, 2);
+    assert_eq!(relic_l2.starting_fame, LEVEL_THRESHOLDS[1]);
+    assert_eq!(mk_data::levels::get_level_from_fame(relic_l2.starting_fame), 2);
+}
+
+#[test]
+fn bonds_of_loyalty_grants_extra_draft_command_slot_and_binds_overflow_unit() {
+    let mut cfg = solo_conquest();
+    apply_higher_level_variant(&mut cfg, 2, None).unwrap();
+    let mut state = create_solo_game_with_scenario(42, Hero::Norowas, cfg, SCENARIO_SOLO_CONQUEST);
+    place_initial_tiles(&mut state);
+    let mut undo = UndoStack::new();
+
+    pick_all_drawn_skills(&mut state, &mut undo, 0);
+    // Replace picked skill with Bonds of Loyalty to exercise the extra command slot deterministically.
+    state.players[0].skills = vec![mk_types::ids::SkillId::from(
+        mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY,
+    )];
+    if let Some(ActivePending::HigherLevelDraft(ref mut d)) = state.players[0].pending.active {
+        d.drawn_units = vec![
+            mk_types::ids::UnitId::from(mk_data::units::UNIT_PEASANTS),
+            mk_types::ids::UnitId::from(mk_data::units::UNIT_PEASANTS),
+        ];
+    }
+
+    assert_eq!(state.players[0].command_tokens, 1);
+    assert!(state.players[0].bonds_of_loyalty_unit_instance_id.is_none());
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHigherLevelDraft {
+            action: HigherLevelDraftAction::BuyUnit { index: 0 },
+        },
+    );
+    assert_eq!(state.players[0].units.len(), 1);
+    assert!(state.players[0].bonds_of_loyalty_unit_instance_id.is_none());
+
+    // Second unit must still be enumerated and bind to the Bonds of Loyalty slot.
+    let actions = enumerate_legal_actions(&state, 0).actions;
+    assert!(actions.contains(&LegalAction::ResolveHigherLevelDraft {
+        action: HigherLevelDraftAction::BuyUnit { index: 0 },
+    }));
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHigherLevelDraft {
+            action: HigherLevelDraftAction::BuyUnit { index: 0 },
+        },
+    );
+    assert_eq!(state.players[0].units.len(), 2);
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+        Some(&state.players[0].units[1].instance_id)
+    );
 }
 
 #[test]

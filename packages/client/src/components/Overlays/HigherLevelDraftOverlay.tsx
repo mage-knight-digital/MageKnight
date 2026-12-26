@@ -142,16 +142,19 @@ export function HigherLevelDraftPanel({
                   (sub) => sub.type === "buy_advanced_action" && sub.index === index
                 );
                 const activeAction = freeAction ?? buyAction;
+                const cardName = formatEntityName(cardId);
+                const buttonLabel = freeAction ? "Claim Free" : `Buy (${AA_COST})`;
                 return (
                   <div key={`${cardId}-${index}`} className="higher-level-draft__item">
                     <DraftCardFace cardId={cardId} />
                     <button
                       type="button"
                       className="higher-level-draft__btn"
+                      aria-label={`${buttonLabel} — ${cardName}`}
                       disabled={!activeAction}
                       onClick={() => activeAction && onAction(activeAction)}
                     >
-                      {freeAction ? "Claim Free" : `Buy (${AA_COST})`}
+                      {buttonLabel}
                     </button>
                   </div>
                 );
@@ -171,6 +174,7 @@ export function HigherLevelDraftPanel({
                   (sub) => sub.type === "buy_unit" && sub.index === index
                 );
                 const cost = draft.drawnUnitCosts?.[index];
+                const unitName = formatEntityName(unitId);
                 const recruitLabel =
                   cost !== undefined && cost > 0 ? `Recruit (${cost})` : "Recruit";
                 return (
@@ -179,6 +183,7 @@ export function HigherLevelDraftPanel({
                     <button
                       type="button"
                       className="higher-level-draft__btn"
+                      aria-label={`${recruitLabel} — ${unitName}`}
                       disabled={!buyAction}
                       onClick={() => buyAction && onAction(buyAction)}
                     >
@@ -207,6 +212,7 @@ export function HigherLevelDraftPanel({
                   options,
                   (sub) => sub.type === "buy_spell" && sub.index === index && sub.use_crystal
                 );
+                const spellName = formatEntityName(cardId);
                 return (
                   <div key={`${cardId}-${index}`} className="higher-level-draft__item">
                     <DraftCardFace cardId={cardId} />
@@ -214,6 +220,7 @@ export function HigherLevelDraftPanel({
                       <button
                         type="button"
                         className="higher-level-draft__btn"
+                        aria-label={`Buy (${SPELL_COST}) — ${spellName}`}
                         disabled={!fullAction}
                         onClick={() => fullAction && onAction(fullAction)}
                       >
@@ -222,6 +229,7 @@ export function HigherLevelDraftPanel({
                       <button
                         type="button"
                         className="higher-level-draft__btn"
+                        aria-label={`Buy (${SPELL_CRYSTAL_COST} + crystal) — ${spellName}`}
                         disabled={!crystalAction}
                         onClick={() => crystalAction && onAction(crystalAction)}
                       >
@@ -245,12 +253,14 @@ export function HigherLevelDraftPanel({
                   options,
                   (sub) => sub.type === "buy_artifact" && sub.index === index
                 );
+                const artifactName = formatEntityName(cardId);
                 return (
                   <div key={`${cardId}-${index}`} className="higher-level-draft__item">
                     <DraftCardFace cardId={cardId} />
                     <button
                       type="button"
                       className="higher-level-draft__btn"
+                      aria-label={`Buy (${ARTIFACT_COST}) — ${artifactName}`}
                       disabled={!buyAction}
                       onClick={() => buyAction && onAction(buyAction)}
                     >

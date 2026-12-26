@@ -404,7 +404,8 @@ export function AdventureStep({
           (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
           (ambushVariant !== undefined && onToggleAmbushVariant) ||
           (pursuitVariant !== undefined && onTogglePursuitVariant) ||
-          (controlOverOffers !== undefined && onToggleControlOverOffers)) && (
+          (controlOverOffers !== undefined && onToggleControlOverOffers) ||
+          (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
             {randomCities !== undefined && onToggleRandomCities && (

@@ -91,9 +91,9 @@ describe("Higher-Level Start setup", () => {
     expect(drillRejected).toBeNull();
   });
 
-  it("renders Higher-Level Start toggle and level/influence controls when enabled", () => {
+  it("renders Higher-Level Start toggle button independently and toggles options panel", () => {
     const soloScenario = SOLO_CONQUEST_SCENARIO;
-    const html = renderToStaticMarkup(
+    const enabledHtml = renderToStaticMarkup(
       <AdventureStep
         scenarios={[soloScenario]}
         categoryLabels={SETUP_CATEGORY_LABELS}
@@ -114,9 +114,34 @@ describe("Higher-Level Start setup", () => {
       />
     );
 
-    expect(html).toContain("Higher-Level Start");
-    expect(html).toContain("Level 3");
-    expect(html).toContain("Influence / level");
-    expect(html).toContain("Custom influence per level");
+    expect(enabledHtml).toMatch(/<button[^>]*aria-pressed="true"[^>]*>Higher-Level Start<\/button>/);
+    expect(enabledHtml).toContain("Level 3");
+    expect(enabledHtml).toContain("Influence / level");
+    expect(enabledHtml).toContain("Custom influence per level");
+
+    const disabledHtml = renderToStaticMarkup(
+      <AdventureStep
+        scenarios={[soloScenario]}
+        categoryLabels={SETUP_CATEGORY_LABELS}
+        selectedScenarioKey="solo_conquest"
+        scenario={soloScenario}
+        playerCount={1}
+        mapTiles={undefined}
+        isLaunchable
+        higherLevelStartEnabled={false}
+        higherLevelStartingLevel={3}
+        higherLevelInfluencePerLevel={6}
+        onToggleHigherLevelStart={() => {}}
+        onHigherLevelStartingLevelChange={() => {}}
+        onHigherLevelInfluencePerLevelChange={() => {}}
+        onSelectScenario={() => {}}
+        onPlayerCountChange={() => {}}
+        onNext={() => {}}
+      />
+    );
+
+    expect(disabledHtml).toMatch(/<button[^>]*aria-pressed="false"[^>]*>Higher-Level Start<\/button>/);
+    expect(disabledHtml).not.toContain('aria-label="Higher-Level Start options"');
+    expect(disabledHtml).not.toContain("Custom influence per level");
   });
 });

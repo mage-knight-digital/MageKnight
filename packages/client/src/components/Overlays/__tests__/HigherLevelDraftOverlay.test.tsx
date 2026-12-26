@@ -98,6 +98,11 @@ describe("HigherLevelDraftPanel", () => {
     expect(html).toContain("Buy (9)");
     expect(html).toContain("Buy (7 + crystal)");
     expect(html).toContain("Buy (12)");
+    expect(html).toContain('aria-label="Claim Free — Agility"');
+    expect(html).toContain('aria-label="Recruit (4) — Peasants"');
+    expect(html).toContain('aria-label="Buy (9) — Fireball"');
+    expect(html).toContain('aria-label="Buy (7 + crystal) — Fireball"');
+    expect(html).toContain('aria-label="Buy (12) — Horn of Wrath"');
     expect(html).toContain("Agility");
     expect(html).toContain("Peasants");
     expect(html).toContain("Fireball");

@@ -141,9 +141,9 @@ pub fn apply_higher_level_variant(
         ));
     }
     config.starting_level = starting_level;
-    config.starting_fame = config
-        .starting_fame
-        .max(crate::levels::LEVEL_THRESHOLDS[(starting_level - 1) as usize]);
+    if crate::levels::get_level_from_fame(config.starting_fame) != starting_level {
+        config.starting_fame = crate::levels::LEVEL_THRESHOLDS[(starting_level - 1) as usize];
+    }
     config.higher_level_draft = true;
     config.higher_level_influence_per_level = inf_per_level;
     config.skills_enabled = true;

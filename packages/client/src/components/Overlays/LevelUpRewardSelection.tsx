@@ -6,7 +6,7 @@
  * pool: that takes the lowest one by itself.
  */
 
-import { formatEntityName } from "@mage-knight/shared";
+import { ROUND_PHASE_TACTICS_SELECTION, formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractLevelUpAAOptions, extractLevelUpSkillOptions } from "../../rust/legalActionUtils";
@@ -64,7 +64,11 @@ export function LevelUpRewardSelection() {
   const { drawnSkills, commonPoolSkills } = levelUp;
   const groups: PieceGroup[] = [];
   if (drawnSkills.length > 0) groups.push({ id: "drawn", pieces: toPieces(drawnSkills, false) });
-  const isHigherLevelDraft = Boolean(state?.higherLevelDraft && state.round === 1);
+  const isHigherLevelDraft = Boolean(
+    state?.higherLevelDraft &&
+      state.round === 1 &&
+      state.roundPhase === ROUND_PHASE_TACTICS_SELECTION
+  );
   if (commonPoolSkills.length > 0) {
     groups.push({
       id: "common",
