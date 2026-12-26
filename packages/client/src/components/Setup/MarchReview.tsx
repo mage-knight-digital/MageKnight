@@ -17,6 +17,7 @@ import {
   EXPANSION_DISPLAY_NAMES,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
@@ -59,6 +60,7 @@ interface MarchReviewProps {
   readonly magicalSeals?: MagicalSealsVariant;
   readonly ghostlyAttacks?: boolean;
   readonly envyAndPity?: EnvyAndPityVariant;
+  readonly auctionHeroes?: boolean;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -83,6 +85,7 @@ export function MarchReview({
   magicalSeals,
   ghostlyAttacks = false,
   envyAndPity,
+  auctionHeroes = false,
   cityLevel,
   isLaunchable,
   onBack,
@@ -190,6 +193,12 @@ export function MarchReview({
               </dd>
             </div>
           )}
+          {auctionHeroes && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_AUCTION_HEROES}</dd>
+            </div>
+          )}
           {cityLevel !== undefined && (
             <div>
               <dt>Cities</dt>
@@ -199,24 +208,33 @@ export function MarchReview({
         </dl>
       </section>
 
-      <HeroTile
-        heroes={party}
-        label="Your party"
-        renderHero={(heroId, index, style) => (
-          <div key={heroId} className="setup-hex is-seated" style={style}>
-            <HeroHexFace
-              heroId={heroId}
-              note={
-                party.length > 1
-                  ? teams?.[index]
-                    ? `${seatName(index)} · ${TEAM_LABELS[teams[index]!]}`
-                    : seatName(index)
-                  : null
-              }
-            />
-          </div>
-        )}
-      />
+      {auctionHeroes ? (
+        <section className="setup-feature">
+          <h2 className="setup-feature__title">{VARIANT_LABEL_AUCTION_HEROES}</h2>
+          <p className="setup-feature__premise">
+            Heroes will be selected and auctioned for Fame in random order after launch.
+          </p>
+        </section>
+      ) : (
+        <HeroTile
+          heroes={party}
+          label="Your party"
+          renderHero={(heroId, index, style) => (
+            <div key={heroId} className="setup-hex is-seated" style={style}>
+              <HeroHexFace
+                heroId={heroId}
+                note={
+                  party.length > 1
+                    ? teams?.[index]
+                      ? `${seatName(index)} · ${TEAM_LABELS[teams[index]!]}`
+                      : seatName(index)
+                    : null
+                }
+              />
+            </div>
+          )}
+        />
+      )}
 
       <div className="setup-march__actions">
         <button
@@ -228,7 +246,7 @@ export function MarchReview({
           March out
         </button>
         <button type="button" className="setup-button setup-button--ghost" onClick={onBack}>
-          Change the party
+          {auctionHeroes ? "Change adventure" : "Change the party"}
         </button>
       </div>
 

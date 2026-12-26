@@ -9,6 +9,7 @@ import {
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_ONLINE,
+  GAME_PHASE_SETUP,
   ROUND_PHASE_PLAYER_TURNS,
   type GameConfig,
   type HeroId,
@@ -393,11 +394,15 @@ export function GameProvider(props: GameProviderProps) {
           ? resolveHotseatViewerPlayerId(rawState)
           : rawState.currentPlayerId || rawState.players[0]?.id || DEFAULT_PLAYER_ID;
 
+        const transitioningFromSetup =
+          stateRef.current?.phase === GAME_PHASE_SETUP && rawState.phase !== GAME_PHASE_SETUP;
+
         if (
           isHotseat &&
           !rawState.gameEnded &&
+          rawState.phase !== GAME_PHASE_SETUP &&
           stateRef.current != null &&
-          incomingPlayerId !== visiblePlayerIdRef.current
+          (transitioningFromSetup || incomingPlayerId !== visiblePlayerIdRef.current)
         ) {
           inFlightEpochRef.current = null;
           const previousPending = pendingHotseatUpdateRef.current;
@@ -463,7 +468,7 @@ export function GameProvider(props: GameProviderProps) {
         setOnlineError(null);
 
         const initialHero = onlineSession?.initialHeroSelection;
-        if (initialHero && !initialHeroSentRef.current) {
+        if (initialHero && !initialHeroSentRef.current && !lobby.auctionHeroes) {
           const mySlot = lobby.slots.find((slot) => slot.playerId === joinedPlayerId);
           if (mySlot && mySlot.heroId === null) {
             initialHeroSentRef.current = true;

@@ -190,6 +190,10 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             }
         }),
         envy_and_pity: state.scenario_config.variants.envy_and_pity,
+        hero_auction: state
+            .hero_auction
+            .as_ref()
+            .map(crate::hero_auction::to_client_hero_auction_state),
     }
 }
 

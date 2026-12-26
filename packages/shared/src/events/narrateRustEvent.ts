@@ -457,6 +457,48 @@ export function narrateRustEvent(
       );
     }
 
+    case "heroAuctionStarted": {
+      return msg("Hero auction began", EVENT_CATEGORY.LIFECYCLE);
+    }
+
+    case "heroAuctionPicked": {
+      const hero = event["hero"] as string | undefined;
+      return msg(
+        `${pid ?? "A player"} nominated ${hero ? formatEntityName(hero) : "a hero"}`,
+        EVENT_CATEGORY.LIFECYCLE,
+        pid,
+      );
+    }
+
+    case "heroAuctionBid": {
+      const hero = event["hero"] as string | undefined;
+      const fame = event["fame"] as number | undefined;
+      return msg(
+        `${pid ?? "A player"} bid ${fame ?? "?"} Fame for ${hero ? formatEntityName(hero) : "a hero"}`,
+        EVENT_CATEGORY.LIFECYCLE,
+        pid,
+      );
+    }
+
+    case "heroAuctionPassed": {
+      const hero = event["hero"] as string | undefined;
+      return msg(
+        `${pid ?? "A player"} passed on ${hero ? formatEntityName(hero) : "a hero"}`,
+        EVENT_CATEGORY.LIFECYCLE,
+        pid,
+      );
+    }
+
+    case "heroAuctionWon": {
+      const hero = event["hero"] as string | undefined;
+      const famePaid = field(event, "fame_paid", "famePaid") as number | undefined;
+      return msg(
+        `${pid ?? "A player"} won ${hero ? formatEntityName(hero) : "a hero"} for ${famePaid ?? 0} Fame`,
+        EVENT_CATEGORY.LIFECYCLE,
+        pid,
+      );
+    }
+
     case "gameEnded": {
       const reason = event["reason"] as string | undefined;
       const winningPlayerId = field(event, "winning_player_id", "winningPlayerId") as

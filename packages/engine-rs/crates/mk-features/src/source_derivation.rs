@@ -149,6 +149,9 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
                 crate::vocab::SOURCE_PITY_WOUND_SKIP
             }
         }
+        LegalAction::PickAuctionHero { .. } => crate::vocab::SOURCE_HERO_AUCTION_PICK,
+        LegalAction::BidHeroAuction { .. } => crate::vocab::SOURCE_HERO_AUCTION_BID,
+        LegalAction::PassHeroAuction => crate::vocab::SOURCE_HERO_AUCTION_PASS,
 
         // === Units ===
         LegalAction::RecruitUnit { .. } => "normal.units.recruit",
@@ -527,6 +530,9 @@ mod tests {
             },
             LegalAction::ResolvePityWound { remove_wound: true },
             LegalAction::ResolvePityWound { remove_wound: false },
+            LegalAction::PickAuctionHero { hero: mk_types::enums::Hero::Arythea },
+            LegalAction::BidHeroAuction { fame: 2 },
+            LegalAction::PassHeroAuction,
             LegalAction::RecruitUnit {
                 unit_id: unit_id.clone(),
                 offer_index: 0,

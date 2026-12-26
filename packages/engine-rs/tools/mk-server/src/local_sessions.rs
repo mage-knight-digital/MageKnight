@@ -9,7 +9,8 @@ use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedAp
 use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::interactive_player_id;
 use mk_engine::setup::{
-    place_initial_tiles, try_create_multiplayer_game, try_create_multiplayer_game_with_teams,
+    place_initial_tiles, try_create_multiplayer_auction_game_with_teams,
+    try_create_multiplayer_game, try_create_multiplayer_game_with_teams,
     try_create_solo_game_with_scenario,
 };
 use mk_engine::undo::UndoStack;
@@ -92,6 +93,7 @@ impl GameSession {
         options: LocalSessionOptions,
     ) -> Result<Self, LobbyError> {
         let LocalSessionOptions {
+            balanced_development: _,
             just_fame_variant,
             city_level,
             starting_level,
@@ -105,7 +107,14 @@ impl GameSession {
             pursuit_variant,
             volkare_camp_tile: _,
             control_over_offers,
+            auction_heroes,
         } = options;
+        if auction_heroes {
+            return Err(LobbyError::InvalidScenario(
+                "Auctioning the Heroes is only available for multiplayer games (2-5 players)."
+                    .to_string(),
+            ));
+        }
         if starting_level.is_some() || higher_level_influence_per_level.is_some() {
             return Err(LobbyError::InvalidPayload(
                 "Higher-Level Start variant is not supported on training drills.".to_string(),
@@ -174,6 +183,7 @@ impl GameSession {
             enabled_expansions,
             day_night_sequence,
             LocalSessionOptions {
+                balanced_development: false,
                 just_fame_variant,
                 city_level: None,
                 starting_level: None,
@@ -187,6 +197,7 @@ impl GameSession {
                 pursuit_variant: false,
                 volkare_camp_tile: None,
                 control_over_offers: false,
+                auction_heroes: false,
             },
         )
         .map_err(|e| e.message())
@@ -201,6 +212,7 @@ impl GameSession {
         options: LocalSessionOptions,
     ) -> Result<Self, LobbyError> {
         let LocalSessionOptions {
+            balanced_development: _,
             just_fame_variant,
             city_level,
             starting_level,
@@ -214,7 +226,14 @@ impl GameSession {
             pursuit_variant,
             volkare_camp_tile,
             control_over_offers,
+            auction_heroes,
         } = options;
+        if auction_heroes {
+            return Err(LobbyError::InvalidScenario(
+                "Auctioning the Heroes is only available for multiplayer games (2-5 players)."
+                    .to_string(),
+            ));
+        }
         day_night_sequence
             .validate()
             .map_err(LobbyError::InvalidPayload)?;
@@ -283,6 +302,7 @@ impl GameSession {
             day_night_sequence,
             balanced_development,
             LocalSessionOptions {
+                balanced_development: false,
                 just_fame_variant,
                 city_level: None,
                 starting_level: None,
@@ -296,6 +316,7 @@ impl GameSession {
                 pursuit_variant: false,
                 volkare_camp_tile: None,
                 control_over_offers: false,
+                auction_heroes: false,
             },
         )
     }
@@ -310,6 +331,7 @@ impl GameSession {
         options: LocalSessionOptions,
     ) -> Result<Self, LobbyError> {
         let LocalSessionOptions {
+            balanced_development: _,
             just_fame_variant,
             city_level,
             starting_level,
@@ -323,7 +345,13 @@ impl GameSession {
             pursuit_variant,
             volkare_camp_tile,
             control_over_offers,
+            auction_heroes,
         } = options;
+        if auction_heroes {
+            return Err(LobbyError::InvalidPayload(
+                "Use new_hotseat_auction_with_options when auctionHeroes is enabled.".to_string(),
+            ));
+        }
         if control_over_offers {
             return Err(LobbyError::InvalidPayload(
                 "Control Over the Offers is only available in solo games.".to_string(),
@@ -416,6 +444,94 @@ impl GameSession {
                 LobbyError::InvalidPayload("Hotseat requires at least one hero.".to_string())
             })?;
         let events = build_multiplayer_initial_events(&state, seed, first_hero);
+
+        Ok(Self {
+            state,
+            undo_stack: UndoStack::new(),
+            view: SessionView::Hotseat,
+            pending_events: events,
+            retained_event_batches: VecDeque::new(),
+        })
+    }
+
+    pub(crate) fn new_hotseat_auction_with_options(
+        seed: u32,
+        scenario_id: &str,
+        player_count: usize,
+        teams: Option<&[mk_types::enums::Team]>,
+        enabled_expansions: &[ExpansionId],
+        day_night_sequence: DayNightSequence,
+        options: LocalSessionOptions,
+    ) -> Result<Self, LobbyError> {
+        let LocalSessionOptions {
+            balanced_development,
+            just_fame_variant,
+            city_level,
+            starting_level,
+            higher_level_influence_per_level,
+            volkare_combat_level,
+            volkare_race_level,
+            variants,
+            random_cities,
+            ambush_variant,
+            random_tile_orientation,
+            pursuit_variant,
+            volkare_camp_tile,
+            control_over_offers,
+            auction_heroes: _,
+        } = options;
+        if control_over_offers {
+            return Err(LobbyError::InvalidPayload(
+                "Control Over the Offers is only available in solo games.".to_string(),
+            ));
+        }
+        day_night_sequence
+            .validate()
+            .map_err(LobbyError::InvalidPayload)?;
+        if !(MIN_ONLINE_PLAYERS..=MAX_ONLINE_PLAYERS).contains(&player_count) {
+            return Err(LobbyError::InvalidPayload(format!(
+                "Hotseat Auctioning the Heroes requires {MIN_ONLINE_PLAYERS}-{MAX_ONLINE_PLAYERS} players, got {player_count}."
+            )));
+        }
+        let mut scenario_config = validate_multiplayer_scenario(player_count, scenario_id)
+            .map_err(|e| LobbyError::InvalidPayload(e.message()))?;
+        merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
+        scenario_config.day_night_sequence = day_night_sequence;
+        scenario_config.just_fame_variant = just_fame_variant;
+        scenario_config.random_cities = random_cities;
+        scenario_config.ambush_variant |= ambush_variant;
+        scenario_config.random_tile_orientation = random_tile_orientation;
+        scenario_config.pursuit_variant = pursuit_variant;
+        apply_balanced_development(&mut scenario_config, balanced_development)?;
+        apply_city_level_override(&mut scenario_config, city_level)?;
+        apply_volkare_camp_variant(&mut scenario_config, volkare_camp_tile)?;
+        apply_higher_level_variant_option(
+            &mut scenario_config,
+            starting_level,
+            higher_level_influence_per_level,
+        )?;
+        apply_volkare_difficulty_option(
+            &mut scenario_config,
+            player_count,
+            volkare_combat_level,
+            volkare_race_level,
+        )?;
+        apply_competitive_variants(&mut scenario_config, player_count, variants)?;
+        let mut state = try_create_multiplayer_auction_game_with_teams(
+            seed,
+            player_count,
+            teams,
+            scenario_config,
+            scenario_id,
+        )
+        .map_err(|e| match e {
+            mk_engine::setup::SetupError::InvalidTeamAssignment(msg) => {
+                LobbyError::TeamNotBalanced(msg)
+            }
+            other => LobbyError::InvalidPayload(other.to_string()),
+        })?;
+        place_initial_tiles(&mut state);
+        let events = build_multiplayer_initial_events(&state, seed, Hero::Arythea);
 
         Ok(Self {
             state,
@@ -539,6 +655,7 @@ impl GameSession {
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct LocalSessionOptions {
     pub(crate) just_fame_variant: bool,
+    pub(crate) balanced_development: bool,
     pub(crate) city_level: Option<u32>,
     pub(crate) random_cities: bool,
     pub(crate) ambush_variant: bool,
@@ -551,6 +668,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub(crate) volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     pub(crate) variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+    pub(crate) auction_heroes: bool,
 }
 
 #[derive(Debug, Default)]
@@ -578,6 +696,8 @@ pub(crate) struct NewGameParams {
     pub(crate) volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub(crate) volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     pub(crate) variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+    pub(crate) auction_heroes: Option<bool>,
+    pub(crate) player_count: Option<usize>,
 }
 
 pub(crate) fn create_session_from_new_game(
@@ -594,6 +714,7 @@ pub(crate) fn create_session_from_new_game(
     let balanced_development = params.balanced_development;
     let options = LocalSessionOptions {
         just_fame_variant: params.just_fame_variant.unwrap_or(false),
+        balanced_development: params.balanced_development.unwrap_or(false),
         city_level: params.city_level,
         starting_level: params.starting_level,
         higher_level_influence_per_level: params.higher_level_influence_per_level,
@@ -606,6 +727,7 @@ pub(crate) fn create_session_from_new_game(
         pursuit_variant: params.pursuit_variant.unwrap_or(false),
         volkare_camp_tile: params.volkare_camp_tile,
         control_over_offers: params.control_over_offers.unwrap_or(false),
+        auction_heroes: params.auction_heroes.unwrap_or(false),
     };
 
     match params.launch_mode.unwrap_or(LaunchMode::Solo) {
@@ -662,18 +784,57 @@ pub(crate) fn create_session_from_new_game(
             let scenario_id = params.scenario_id.ok_or_else(|| {
                 LobbyError::InvalidPayload("Hotseat new_game requires scenarioId.".to_string())
             })?;
-            let players = params.players.ok_or_else(|| {
-                LobbyError::InvalidPayload("Hotseat new_game requires players.".to_string())
-            })?;
-            GameSession::new_hotseat_with_options(
-                seed,
-                &scenario_id,
-                &players,
-                &enabled_expansions,
-                day_night_sequence,
-                balanced_development,
-                options,
-            )
+            if options.auction_heroes {
+                let player_count = params
+                    .player_count
+                    .or_else(|| params.players.as_ref().map(Vec::len))
+                    .ok_or_else(|| {
+                        LobbyError::InvalidPayload(
+                            "Hotseat Auctioning the Heroes requires playerCount or players."
+                                .to_string(),
+                        )
+                    })?;
+                let teams = params.players.as_ref().and_then(|players| {
+                    let any_team = players.iter().any(|p| p.team.is_some());
+                    any_team.then(|| players.iter().filter_map(|p| p.team).collect::<Vec<_>>())
+                });
+                if let Some(ref players) = params.players {
+                    let any_team = players.iter().any(|p| p.team.is_some());
+                    let all_teams = players.iter().all(|p| p.team.is_some());
+                    if any_team && !all_teams {
+                        return Err(LobbyError::TeamNotBalanced(
+                            "All 4 players must specify a team when any team is set.".to_string(),
+                        ));
+                    }
+                    if players.len() != player_count {
+                        return Err(LobbyError::InvalidPayload(
+                            "players length must match playerCount.".to_string(),
+                        ));
+                    }
+                }
+                GameSession::new_hotseat_auction_with_options(
+                    seed,
+                    &scenario_id,
+                    player_count,
+                    teams.as_deref(),
+                    &enabled_expansions,
+                    day_night_sequence,
+                    options,
+                )
+            } else {
+                let players = params.players.ok_or_else(|| {
+                    LobbyError::InvalidPayload("Hotseat new_game requires players.".to_string())
+                })?;
+                GameSession::new_hotseat_with_options(
+                    seed,
+                    &scenario_id,
+                    &players,
+                    &enabled_expansions,
+                    day_night_sequence,
+                    balanced_development,
+                    options,
+                )
+            }
         }
         LaunchMode::Online => {
             if options.control_over_offers {

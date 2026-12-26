@@ -337,7 +337,7 @@ struct ArtifactPayload {
     chosen_action: Option<LegalAction>,
 }
 
-fn build_replay_artifact(replay: &ReplayFile) -> (ArtifactFile, u32) {
+fn build_replay_artifact(replay: &ReplayFile) -> (ArtifactFile, i32) {
     let hero = parse_replay_hero(&replay.hero);
     let mut state = create_solo_game(replay.seed, hero);
     place_initial_tiles(&mut state);
@@ -349,7 +349,7 @@ fn build_replay_artifact_from_state(
     seed: u32,
     hero: Hero,
     actions: &[usize],
-) -> (ArtifactFile, u32) {
+) -> (ArtifactFile, i32) {
     let mut undo = UndoStack::new();
     let player_idx = 0;
     let player_id = state.players[player_idx].id.clone();
@@ -1002,6 +1002,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
                 "Envy & Pity: keep all Wounds".into()
             }
         }
+        LegalAction::PickAuctionHero { hero } => format!("Auction: pick {hero:?}"),
+        LegalAction::BidHeroAuction { fame } => format!("Auction: bid {fame} Fame"),
+        LegalAction::PassHeroAuction => "Auction: pass / agree".into(),
         LegalAction::RecruitUnit {
             unit_id,
             influence_cost,

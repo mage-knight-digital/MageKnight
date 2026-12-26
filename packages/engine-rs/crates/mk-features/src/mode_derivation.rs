@@ -3,15 +3,16 @@
 //! The mode tells the network what "phase" the game is in, which determines
 //! what kinds of actions are available.
 
-use mk_types::enums::RoundPhase;
+use mk_types::enums::{GamePhase, RoundPhase};
 use mk_types::pending::ActivePending;
 use mk_types::state::GameState;
 
 use crate::vocab::{
-    MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_HIGHER_LEVEL_DRAFT, MODE_PENDING_PITY_WOUND,
-    MODE_PENDING_PURSUIT_MOVE_CHOICE, MODE_PENDING_RAMPAGING_CHALLENGE,
-    MODE_PENDING_GHOSTLY_ATTACK, MODE_PENDING_SELECT_SECRET_SITE_HEX, MODE_PENDING_VOLKARE_ATTACK,
-    MODE_PENDING_VOLKARE_COOP, MODE_PVP_DEFENDER_ATTENDANCE, MODE_VOCAB,
+    MODE_HERO_AUCTION, MODE_PENDING_CONTROL_OVER_OFFERS, MODE_PENDING_GHOSTLY_ATTACK,
+    MODE_PENDING_HIGHER_LEVEL_DRAFT, MODE_PENDING_PITY_WOUND, MODE_PENDING_PURSUIT_MOVE_CHOICE,
+    MODE_PENDING_RAMPAGING_CHALLENGE, MODE_PENDING_SELECT_SECRET_SITE_HEX,
+    MODE_PENDING_VOLKARE_ATTACK, MODE_PENDING_VOLKARE_COOP, MODE_PVP_DEFENDER_ATTENDANCE,
+    MODE_VOCAB,
 };
 
 /// Derive the mode string from game state and return its MODE_VOCAB index.
@@ -22,6 +23,9 @@ pub fn derive_mode(state: &GameState, player_idx: usize) -> u16 {
 
 /// Derive the mode string from game state.
 pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
+    if state.phase == GamePhase::Setup {
+        return MODE_HERO_AUCTION;
+    }
     let player = &state.players[player_idx];
 
     // Pre-game Higher-Level Start / setup rewards and pre-draw Pity choice occur
@@ -526,6 +530,9 @@ mod tests {
             claimed_provoked_hexes: Vec::new(),
         });
         cases.push((volkare_coop, MODE_PENDING_VOLKARE_COOP));
+        let mut hero_auction = base_turn_state();
+        hero_auction.phase = GamePhase::Setup;
+        cases.push((hero_auction, MODE_HERO_AUCTION));
 
         let mut derived = BTreeSet::new();
         for (s, expected) in &cases {

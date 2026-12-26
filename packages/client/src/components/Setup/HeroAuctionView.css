@@ -1,0 +1,58 @@
+.hero-auction__center {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.hero-auction__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  border-radius: var(--radius-md);
+  background: rgba(15, 20, 34, 0.8);
+  border: 1px solid var(--table-line);
+}
+
+.hero-auction__headline {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: 1.35rem;
+  font-weight: 400;
+}
+
+.hero-auction__status {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.hero-auction__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.hero-auction__quick-bids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.hero-auction__stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.hero-auction__bid-input {
+  width: 4.5rem;
+  padding: 0.35rem 0.5rem;
+  text-align: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--table-line);
+  background: rgba(10, 14, 24, 0.9);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}

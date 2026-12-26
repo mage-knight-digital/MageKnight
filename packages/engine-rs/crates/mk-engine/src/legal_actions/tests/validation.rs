@@ -376,7 +376,7 @@ fn explore_awards_fame() {
 
         assert_eq!(
             state.players[0].fame,
-            initial_fame + state.scenario_config.fame_per_tile_explored,
+            initial_fame + state.scenario_config.fame_per_tile_explored as i32,
             "Exploring should award fame_per_tile_explored"
         );
     }

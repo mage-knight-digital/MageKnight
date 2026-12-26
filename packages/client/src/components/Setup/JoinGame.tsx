@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { HeroId } from "@mage-knight/shared";
 import {
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
@@ -223,7 +224,7 @@ export function JoinGame({
   }, [setFocusedHeroId, setPointedHeroId]);
 
   const handleJoinSubmit = useCallback(async () => {
-    if (!lobby || !selectedHero || isJoining) return;
+    if (!lobby || (!lobby.auctionHeroes && !selectedHero) || isJoining) return;
     setIsJoining(true);
     setError(null);
     try {
@@ -239,7 +240,7 @@ export function JoinGame({
         playerId: resp.playerId,
         sessionToken: resp.sessionToken,
         initialLobby: resp.lobby,
-        initialHeroSelection: selectedHero,
+        initialHeroSelection: lobby.auctionHeroes ? undefined : (selectedHero ?? undefined),
       });
     } catch (err) {
       if (!mountedRef.current) return;
@@ -383,6 +384,11 @@ export function JoinGame({
               {VARIANT_LABEL_GHOSTLY_ATTACKS}
             </span>
           )}
+          {lobby.auctionHeroes && (
+            <span className="setup-spine__context-value">
+              {VARIANT_LABEL_AUCTION_HEROES}
+            </span>
+          )}
           {lobby.variants?.envyAndPity && (
             <span className="setup-spine__context-value">
               {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(lobby.variants.envyAndPity)})
@@ -417,22 +423,33 @@ export function JoinGame({
       <main className="setup-beat setup-beat--enter setup-party setup-party--shared">
         <SeatList seats={onlineSeatRows(slots, mySeatIndex)} />
 
-        <HeroIntro heroId={shownHeroId} />
+        {lobby.auctionHeroes ? (
+          <section className="setup-feature">
+            <h1 className="setup-feature__title">{VARIANT_LABEL_AUCTION_HEROES}</h1>
+            <p className="setup-feature__premise">
+              Claim an open seat now. Heroes will be picked and auctioned for Fame once every seat is filled.
+            </p>
+          </section>
+        ) : (
+          <>
+            <HeroIntro heroId={shownHeroId} />
 
-        <HeroChoices
-          heroes={availableHeroes}
-          seats={seats}
-          mySeatIndex={mySeatIndex}
-          seatNote={(seat) => onlineSeatNote(seat, mySeatIndex)}
-          shownHeroId={shownHeroId}
-          disabled={isJoining}
-          onPick={(heroId) => {
-            setError(null);
-            setSelectedHero(heroId);
-          }}
-          onPointAt={setPointedHeroId}
-          onFocusHero={setFocusedHeroId}
-        />
+            <HeroChoices
+              heroes={availableHeroes}
+              seats={seats}
+              mySeatIndex={mySeatIndex}
+              seatNote={(seat) => onlineSeatNote(seat, mySeatIndex)}
+              shownHeroId={shownHeroId}
+              disabled={isJoining}
+              onPick={(heroId) => {
+                setError(null);
+                setSelectedHero(heroId);
+              }}
+              onPointAt={setPointedHeroId}
+              onFocusHero={setFocusedHeroId}
+            />
+          </>
+        )}
 
         <div className="setup-party__next">
           {(lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
@@ -467,15 +484,17 @@ export function JoinGame({
             </div>
           )}
           <p className="setup-party__status" role="status">
-            {selectedHero
-              ? `You'll join as ${seatName(mySeatIndex)}.`
-              : "Pick a hero nobody has taken."}
+            {lobby.auctionHeroes
+              ? `You'll join as ${seatName(mySeatIndex)}. Heroes are auctioned once all seats fill.`
+              : selectedHero
+                ? `You'll join as ${seatName(mySeatIndex)}.`
+                : "Pick a hero nobody has taken."}
           </p>
           <div className="setup-join__actions">
             <button
               type="button"
               className="setup-button setup-button--primary"
-              disabled={!selectedHero || isJoining}
+              disabled={(!lobby.auctionHeroes && !selectedHero) || isJoining}
               onClick={handleJoinSubmit}
             >
               {isJoining ? "Joining" : "Join game"}

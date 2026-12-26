@@ -216,7 +216,7 @@ fn ghostly_reveal_replenish_and_no_attack_phase_no_rewards() {
 
     // Start P0 at level 2 (no pending skill draw on 2 -> 3 odd level-up).
     state.players[0].level = 2;
-    state.players[0].fame = LEVEL_THRESHOLDS[2]; // level 3
+    state.players[0].fame = LEVEL_THRESHOLDS[2] as i32; // level 3
     let snapshot_before_lvl = state.clone();
     process_level_ups_pub(&mut state, 0);
     assert_eq!(state.players[0].level, 3);
@@ -625,7 +625,7 @@ fn ghostly_cross_round_attack_triggers_before_round2_turn1() {
     state.players[1].hand.clear();
     state.players[1].deck.clear();
     // P0 reaches level 3 (d_all = 2 -> Brown) at end of Round 1.
-    state.players[0].fame = LEVEL_THRESHOLDS[2];
+    state.players[0].fame = LEVEL_THRESHOLDS[2] as i32;
     process_level_ups_pub(&mut state, 0);
     state.players[0].pending.active = None;
     state.players[0].pending.deferred.clear();
@@ -696,7 +696,7 @@ fn ghostly_extra_turn_triggers_and_stashes_tactic_pending() {
     enter_player_turns(&mut state);
     state.players[0].deck = vec![CardId::from(CARD_MARCH); 4];
     state.players[1].deck = vec![CardId::from(CARD_MARCH); 4];
-    state.players[0].fame = LEVEL_THRESHOLDS[2];
+    state.players[0].fame = LEVEL_THRESHOLDS[2] as i32;
     process_level_ups_pub(&mut state, 0);
     state.players[0].pending.active = None;
     state.players[0].pending.deferred.clear();

@@ -44,6 +44,7 @@ import {
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
+  VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_ENVY_AND_PITY,
@@ -130,6 +131,8 @@ interface AdventureStepProps {
   readonly onGhostlyAttacksChange?: (enabled: boolean) => void;
   readonly envyAndPity?: EnvyAndPityVariant;
   readonly onEnvyAndPityChange?: (variant: EnvyAndPityVariant | undefined) => void;
+  readonly auctionHeroes?: boolean;
+  readonly onToggleAuctionHeroes?: () => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -191,6 +194,8 @@ export function AdventureStep({
   onGhostlyAttacksChange,
   envyAndPity,
   onEnvyAndPityChange,
+  auctionHeroes,
+  onToggleAuctionHeroes,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -447,7 +452,8 @@ export function AdventureStep({
           (pursuitVariant !== undefined && onTogglePursuitVariant) ||
           (volkareCampTile !== undefined && onVolkareCampTileChange) ||
           (controlOverOffers !== undefined && onToggleControlOverOffers) ||
-          (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart)) && (
+          (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart) ||
+          (auctionHeroes !== undefined && onToggleAuctionHeroes)) && (
           <div className="setup-feature__option" role="group" aria-label="Variants">
             <span className="setup-feature__option-label">Variants</span>
             {randomCities !== undefined && onToggleRandomCities && (
@@ -526,6 +532,17 @@ export function AdventureStep({
                 aria-pressed={higherLevelStartEnabled}
               >
                 {VARIANT_LABEL_HIGHER_LEVEL_START}
+              </button>
+            )}
+            {auctionHeroes !== undefined && onToggleAuctionHeroes && (
+              <button
+                type="button"
+                className={`setup-toggle ${auctionHeroes ? "is-on" : ""}`}
+                data-testid="toggle-auction-heroes"
+                onClick={onToggleAuctionHeroes}
+                aria-pressed={auctionHeroes}
+              >
+                {VARIANT_LABEL_AUCTION_HEROES}
               </button>
             )}
           </div>

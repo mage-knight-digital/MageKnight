@@ -6,7 +6,8 @@ use mk_engine::client_state::to_client_state;
 use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{
-    create_multiplayer_game, place_initial_tiles, try_create_multiplayer_game_with_teams,
+    create_multiplayer_game, place_initial_tiles, try_create_multiplayer_auction_game_with_teams,
+    try_create_multiplayer_game_with_teams,
 };
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{DayNightSequence, Hero, Team, VolkareCampTileMode};
@@ -294,6 +295,11 @@ pub fn build_multiplayer_initial_events(
     seed: u32,
     first_hero: Hero,
 ) -> Vec<GameEvent> {
+    if let Some(ref auction) = state.hero_auction {
+        return vec![GameEvent::HeroAuctionStarted {
+            selection_order: auction.selection_order.clone(),
+        }];
+    }
     let active_player_id = mk_engine::legal_actions::active_player_id(state)
         .cloned()
         .or_else(|| state.turn_order.first().cloned())
@@ -654,6 +660,7 @@ pub struct CreateRoomOptions {
     pub pursuit_variant: bool,
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
     pub randomize_teams: bool,
+    pub auction_heroes: bool,
 }
 
 #[derive(Debug)]
@@ -682,6 +689,7 @@ struct GameRoom {
     volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     variants: mk_types::state::CompetitiveVariantsConfig,
     enabled_expansions: Vec<mk_types::scoring::ExpansionId>,
+    auction_heroes: bool,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -709,6 +717,7 @@ impl GameRoom {
             volkare_race_level: self.volkare_race_level,
             variants: (!self.variants.is_empty()).then_some(self.variants),
             enabled_expansions: self.enabled_expansions.clone(),
+            auction_heroes: self.auction_heroes,
         }
     }
 
@@ -753,11 +762,11 @@ impl GameRoom {
         if self.status != LobbyStatus::Lobby {
             return None;
         }
-        if !self
-            .slots
-            .iter()
-            .all(|slot| slot.player_id.is_some() && slot.hero_id.is_some())
-        {
+        let all_seated = self.slots.iter().all(|slot| slot.player_id.is_some());
+        if !all_seated {
+            return None;
+        }
+        if !self.auction_heroes && !self.slots.iter().all(|slot| slot.hero_id.is_some()) {
             return None;
         }
 
@@ -811,22 +820,36 @@ impl GameRoom {
         )
         .expect("validated competitive variants must apply");
 
-        let mut state = match teams.as_deref() {
-            Some(assigned) => try_create_multiplayer_game_with_teams(
+        let mut state = if self.auction_heroes {
+            try_create_multiplayer_auction_game_with_teams(
                 self.seed,
-                &heroes,
-                Some(assigned),
+                self.player_count,
+                teams.as_deref(),
                 scenario_config,
                 &self.scenario_id,
             )
-            .expect("validated team game must build"),
-            None => create_multiplayer_game(self.seed, &heroes, scenario_config, &self.scenario_id),
+            .expect("validated auction game must build")
+        } else {
+            match teams.as_deref() {
+                Some(assigned) => try_create_multiplayer_game_with_teams(
+                    self.seed,
+                    &heroes,
+                    Some(assigned),
+                    scenario_config,
+                    &self.scenario_id,
+                )
+                .expect("validated team game must build"),
+                None => {
+                    create_multiplayer_game(self.seed, &heroes, scenario_config, &self.scenario_id)
+                }
+            }
         };
         place_initial_tiles(&mut state);
 
         // Redact the server RNG seed from online client broadcasts so peers cannot
         // reconstruct shuffled decks or opponent hands from Mulberry32.
-        let events = build_multiplayer_initial_events(&state, REDACTED_ONLINE_SEED, heroes[0]);
+        let first_hero = heroes.first().copied().unwrap_or(Hero::Arythea);
+        let events = build_multiplayer_initial_events(&state, REDACTED_ONLINE_SEED, first_hero);
         self.status = LobbyStatus::Started;
         self.started_game = Some(StartedRoomGame {
             state,
@@ -999,6 +1022,7 @@ impl RoomRegistry {
             pursuit_variant: false,
             volkare_camp_tile: None,
             randomize_teams: false,
+            auction_heroes: false,
         })
     }
 
@@ -1025,6 +1049,7 @@ impl RoomRegistry {
             pursuit_variant,
             volkare_camp_tile,
             randomize_teams,
+            auction_heroes,
         } = options;
         let day_night_sequence = day_night_sequence.unwrap_or_default();
         day_night_sequence
@@ -1051,7 +1076,16 @@ impl RoomRegistry {
             volkare_race_level,
         )?;
         apply_competitive_variants(&mut scenario_config, player_count, variants)?;
-        if let Some(hero) = hero_id {
+        if auction_heroes {
+            let available =
+                mk_data::heroes::available_heroes(&scenario_config.enabled_expansions);
+            if available.len() < player_count {
+                return Err(LobbyError::InvalidScenario(format!(
+                    "Auctioning the Heroes for {player_count} players requires at least {player_count} available heroes, got {}.",
+                    available.len()
+                )));
+            }
+        } else if let Some(hero) = hero_id {
             mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
                 .map_err(LobbyError::HeroNotAvailable)?;
         }
@@ -1090,7 +1124,7 @@ impl RoomRegistry {
         let mut slots: Vec<RoomSlot> = initial_teams.into_iter().map(RoomSlot::open).collect();
         slots[0].player_id = Some(creator_id.clone());
         slots[0].session_token = Some(session_token.clone());
-        slots[0].hero_id = hero_id;
+        slots[0].hero_id = if auction_heroes { None } else { hero_id };
 
         let room = GameRoom {
             game_id: game_id.clone(),
@@ -1111,6 +1145,7 @@ impl RoomRegistry {
             volkare_race_level,
             variants: variants.unwrap_or_default(),
             enabled_expansions: scenario_config.enabled_expansions.clone(),
+            auction_heroes,
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,
@@ -1202,6 +1237,7 @@ impl RoomRegistry {
         entry.room.slots[open_idx].session_token = Some(new_token.clone());
         entry.room.slots[open_idx].last_disconnect_reason = None;
 
+        let started_events = entry.room.start_game_if_ready();
         let lobby = entry.room.lobby_state();
         broadcast_to_connections(
             entry,
@@ -1210,6 +1246,16 @@ impl RoomRegistry {
             },
             &self.clock,
         );
+        if let Some(events) = started_events {
+            broadcast_to_connections(
+                entry,
+                &ServerMessage::GameStarted {
+                    game_id: entry.room.game_id.clone(),
+                },
+                &self.clock,
+            );
+            broadcast_state_updates(entry, &events, &self.clock);
+        }
         if entry.connections.is_empty() {
             entry.idle_since = Some(self.clock.now());
         }
@@ -1349,6 +1395,9 @@ impl RoomRegistry {
 
         if entry.room.status != LobbyStatus::Lobby {
             return Err(LobbyError::NotInLobby);
+        }
+        if entry.room.auction_heroes {
+            return Err(LobbyError::ActionNotLegal);
         }
 
         mk_data::heroes::validate_hero_available(hero_id, &entry.room.enabled_expansions)

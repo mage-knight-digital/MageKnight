@@ -13,6 +13,7 @@ import {
   TEAM_B,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
@@ -192,11 +193,13 @@ export function LobbyScreen({
         <section className="setup-feature">
           <div role="status">
             <h1 className="setup-feature__title">
-              {!hasHero
-                ? "Pick your hero"
-                : isTeamLobby && !myTeamConfirmed
-                  ? "Confirm your team"
-                  : getWaitingMessage(lobby, openSeats)}
+              {lobby.auctionHeroes
+                ? getWaitingMessage(lobby, openSeats)
+                : !hasHero
+                  ? "Pick your hero"
+                  : isTeamLobby && !myTeamConfirmed
+                    ? "Confirm your team"
+                    : getWaitingMessage(lobby, openSeats)}
             </h1>
           </div>
           {errorMessage && (
@@ -205,9 +208,11 @@ export function LobbyScreen({
             </div>
           )}
           <p className="setup-feature__premise">
-            {isTeamLobby
-              ? "The game starts by itself once everyone has a hero, teams are balanced (2 vs 2), and everyone has confirmed their team. Until then you can switch to any open hero or team."
-              : "The game starts by itself once everyone has a hero. Until then you can switch to any hero nobody has taken."}
+            {lobby.auctionHeroes
+              ? "The hero auction starts automatically once every seat is filled."
+              : isTeamLobby
+                ? "The game starts by itself once everyone has a hero, teams are balanced (2 vs 2), and everyone has confirmed their team. Until then you can switch to any open hero or team."
+                : "The game starts by itself once everyone has a hero. Until then you can switch to any hero nobody has taken."}
           </p>
           {isTeamLobby && myTeam && onSelectTeam && (
             <div className="setup-feature__option">
@@ -238,8 +243,14 @@ export function LobbyScreen({
               )}
             </div>
           )}
-          {(nonStandardDayNight || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
+          {(nonStandardDayNight || lobby.auctionHeroes || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
             <dl className="setup-feature__facts">
+              {lobby.auctionHeroes && (
+                <div>
+                  <dt>Variant</dt>
+                  <dd>{VARIANT_LABEL_AUCTION_HEROES}</dd>
+                </div>
+              )}
               {lobby.variants?.magicalSeals && (
                 <div>
                   <dt>Variant</dt>
@@ -293,16 +304,18 @@ export function LobbyScreen({
           )}
         </section>
 
-        <HeroChoices
-          heroes={getAvailableHeroes(
-            getScenarioExpansions(lobby.scenarioId, lobby.enabledExpansions)
-          )}
-          seats={lobby.slots.map((slot) => slot.heroId)}
-          mySeatIndex={mySlotIndex}
-          seatNote={(seat) => onlineSeatNote(seat, mySlotIndex)}
-          disabled={!isConnected}
-          onPick={onSelectHero}
-        />
+        {!lobby.auctionHeroes && (
+          <HeroChoices
+            heroes={getAvailableHeroes(
+              getScenarioExpansions(lobby.scenarioId, lobby.enabledExpansions)
+            )}
+            seats={lobby.slots.map((slot) => slot.heroId)}
+            mySeatIndex={mySlotIndex}
+            seatNote={(seat) => onlineSeatNote(seat, mySlotIndex)}
+            disabled={!isConnected}
+            onPick={onSelectHero}
+          />
+        )}
       </main>
     </div>
   );

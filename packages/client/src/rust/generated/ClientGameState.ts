@@ -6,6 +6,7 @@ import type { ClientDeckCounts } from "./ClientDeckCounts";
 import type { ClientDummyPlayer } from "./ClientDummyPlayer";
 import type { ClientFactionLeaderState } from "./ClientFactionLeaderState";
 import type { ClientGhostlyAttacksState } from "./ClientGhostlyAttacksState";
+import type { ClientHeroAuctionState } from "./ClientHeroAuctionState";
 import type { ClientManaSource } from "./ClientManaSource";
 import type { ClientMapState } from "./ClientMapState";
 import type { ClientOffers } from "./ClientOffers";
@@ -93,4 +94,8 @@ ghostlyAttacks?: ClientGhostlyAttacksState,
 /**
  * Active Envy & Pity competitive catch-up variant (`#504`), if enabled.
  */
-envyAndPity?: EnvyAndPityVariant, };
+envyAndPity?: EnvyAndPityVariant, 
+/**
+ * Client-visible Auctioning the Heroes state during `GamePhase::Setup` (`#475`).
+ */
+heroAuction?: ClientHeroAuctionState, };

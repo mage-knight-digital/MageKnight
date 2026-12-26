@@ -799,7 +799,8 @@ export function createGameConfigForSetup(
   volkareCampTile: VolkareCampVariantMode = VOLKARE_CAMP_TILE_EXCLUDED,
   magicalSeals?: MagicalSealsVariant,
   ghostlyAttacks = false,
-  envyAndPity?: EnvyAndPityVariant
+  envyAndPity?: EnvyAndPityVariant,
+  auctionHeroes = false
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -820,7 +821,14 @@ export function createGameConfigForSetup(
   if (teamScenario && (!resolvedTeams || !isBalanced2v2(resolvedTeams))) {
     return null;
   }
-  const heroIds = selectedHeroes.slice(0, playerCount);
+  const effectiveAuctionHeroes = playerCount > 1 && auctionHeroes;
+  const availableForAuction = getAvailableHeroes(enabledExpansions);
+  if (effectiveAuctionHeroes && availableForAuction.length < playerCount) {
+    return null;
+  }
+  const heroIds = effectiveAuctionHeroes
+    ? availableForAuction.slice(0, playerCount)
+    : selectedHeroes.slice(0, playerCount);
   if (
     heroIds.length !== playerCount ||
     heroIds.some((hero) => hero == null || !isHeroAvailable(hero, enabledExpansions))
@@ -899,13 +907,15 @@ export function createGameConfigForSetup(
       ? { volkareRaceLevel }
       : {}),
     ...(variants ? { variants } : {}),
+    ...(effectiveAuctionHeroes ? { auctionHeroes: true } : {}),
   };
 }
 
 export interface CreateOnlineRoomParams {
   readonly playerCount: number;
   readonly scenarioId: GameConfig["scenarioId"];
-  readonly heroId: HeroId;
+  readonly heroId?: HeroId;
+  readonly auctionHeroes?: boolean;
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly balancedDevelopment?: boolean;
   readonly randomCities?: boolean;
@@ -1021,6 +1031,7 @@ export function SetupScreen({
   const [magicalSeals, setMagicalSeals] = useState<MagicalSealsVariant | undefined>(undefined);
   const [ghostlyAttacks, setGhostlyAttacks] = useState(false);
   const [envyAndPity, setEnvyAndPity] = useState<EnvyAndPityVariant | undefined>(undefined);
+  const [auctionHeroes, setAuctionHeroes] = useState(false);
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
@@ -1084,11 +1095,15 @@ export function SetupScreen({
   const stepOrder = isOnlineCreate ? CREATE_ONLINE_STEPS : undefined;
   const stepIndex = STEP_ORDER.indexOf(step);
 
+  const supportsAuctionHeroes =
+    playerCount > 1 && availableHeroes.length >= playerCount;
+  const effectiveAuctionHeroes = supportsAuctionHeroes && auctionHeroes;
   const allSelected = useMemo(
     () =>
-      selectedHeroes.length === requiredSeatCount &&
-      selectedHeroes.every((h) => h !== null),
-    [selectedHeroes, requiredSeatCount]
+      effectiveAuctionHeroes ||
+      (selectedHeroes.length === requiredSeatCount &&
+        selectedHeroes.every((h) => h !== null)),
+    [effectiveAuctionHeroes, selectedHeroes, requiredSeatCount]
   );
   /** A party that has since gained an empty seat or imbalanced teams cannot jump ahead to March. */
   const reachableStep =
@@ -1171,6 +1186,9 @@ export function SetupScreen({
       if (nextCount < 2 || !supportsEnvyAndPityForScenario(nextLaunch?.scenarioId)) {
         setEnvyAndPity(undefined);
       }
+      if (nextCount < 2) {
+        setAuctionHeroes(false);
+      }
       setCityLevelOverride(undefined);
     },
     [playerCount, resizeSeats, isOnlineCreate, enabledExpansions]
@@ -1214,6 +1232,10 @@ export function SetupScreen({
 
   const handleToggleControlOverOffers = useCallback(() => {
     setControlOverOffers((prev) => !prev);
+  }, []);
+
+  const handleToggleAuctionHeroes = useCallback(() => {
+    setAuctionHeroes((prev) => !prev);
   }, []);
 
   const handleToggleHigherLevelStart = useCallback(() => {
@@ -1287,8 +1309,48 @@ export function SetupScreen({
     ]
   );
 
-  /** Advance from Adventure → Party / Your Hero, focusing the first open seat. */
+  /** Advance from Adventure → Party / Your Hero, or skip hero selection when Auctioning the Heroes is enabled. */
   const enterParty = useCallback(() => {
+    if (effectiveAuctionHeroes) {
+      if (isOnlineCreate) {
+        if (!launchConfig || !onCreateOnlineRoom) return;
+        const competitiveVariants = normalizeCompetitiveVariants({
+          magicalSeals: effectiveMagicalSeals,
+          ghostlyAttacks: effectiveGhostlyAttacks,
+          envyAndPity: effectiveEnvyAndPity,
+        });
+        void onCreateOnlineRoom({
+          playerCount,
+          scenarioId: launchConfig.scenarioId,
+          auctionHeroes: true,
+          ...(effectiveDayNightSequence ? { dayNightSequence: effectiveDayNightSequence } : {}),
+          ...(effectiveBalanced ? { balancedDevelopment: true } : {}),
+          ...(randomCities ? { randomCities: true } : {}),
+          ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
+          ...(ambushVariant ? { ambushVariant: true } : {}),
+          ...(pursuitVariant ? { pursuitVariant: true } : {}),
+          ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
+            ? { volkareCampTile: effectiveVolkareCampTile }
+            : {}),
+          ...(isCurrentTeamScenario && randomizeTeams ? { randomizeTeams: true } : {}),
+          ...(effectiveCityLevel !== undefined ? { cityLevel: effectiveCityLevel } : {}),
+          ...(effectiveHigherLevelStart
+            ? {
+                startingLevel: effectiveHigherLevelStart.startingLevel,
+                higherLevelInfluencePerLevel: effectiveHigherLevelStart.influencePerLevel,
+              }
+            : {}),
+          ...(isVolkareScenario(launchConfig.scenarioId)
+            ? { volkareCombatLevel, volkareRaceLevel }
+            : {}),
+          ...(competitiveVariants ? { variants: competitiveVariants } : {}),
+        });
+        return;
+      }
+      setStep(SETUP_STEP_MARCH);
+      setMaxStep((m) => Math.max(m, 2));
+      return;
+    }
     resizeSeats(playerCount);
     setActiveSeatIndex(
       Math.max(
@@ -1298,7 +1360,31 @@ export function SetupScreen({
     );
     setStep(SETUP_STEP_PARTY);
     setMaxStep((m) => Math.max(m, 1));
-  }, [playerCount, resizeSeats, selectedHeroes]);
+  }, [
+    ambushVariant,
+    effectiveAuctionHeroes,
+    effectiveBalanced,
+    effectiveCityLevel,
+    effectiveDayNightSequence,
+    effectiveEnvyAndPity,
+    effectiveGhostlyAttacks,
+    effectiveHigherLevelStart,
+    effectiveMagicalSeals,
+    effectiveVolkareCampTile,
+    isCurrentTeamScenario,
+    isOnlineCreate,
+    launchConfig,
+    onCreateOnlineRoom,
+    playerCount,
+    pursuitVariant,
+    randomCities,
+    randomTileOrientation,
+    randomizeTeams,
+    resizeSeats,
+    selectedHeroes,
+    volkareCombatLevel,
+    volkareRaceLevel,
+  ]);
 
   const assignHero = useCallback(
     (hero: HeroId) => {
@@ -1466,11 +1552,13 @@ export function SetupScreen({
       effectiveVolkareCampTile,
       effectiveMagicalSeals,
       effectiveGhostlyAttacks,
-      effectiveEnvyAndPity
+      effectiveEnvyAndPity,
+      effectiveAuctionHeroes
     );
     if (config) onComplete(config);
   }, [
     allSelected,
+    effectiveAuctionHeroes,
     dayNightSequence,
     effectiveBalanced,
     effectiveCityLevel,
@@ -1518,7 +1606,15 @@ export function SetupScreen({
           playerCount={playerCount}
           mapTiles={mapTiles}
           isLaunchable={isLaunchable}
-          nextLabel={isOnlineCreate ? "Choose your hero" : undefined}
+          nextLabel={
+            effectiveAuctionHeroes
+              ? isOnlineCreate
+                ? "Create room"
+                : "Review setup"
+              : isOnlineCreate
+                ? "Choose your hero"
+                : undefined
+          }
           enabledExpansions={!isOnlineCreate ? effectiveExpansions : undefined}
           requiredExpansions={getScenarioExpansions(scenarioId)}
           onToggleExpansion={!isOnlineCreate ? toggleExpansion : undefined}
@@ -1589,6 +1685,8 @@ export function SetupScreen({
           onGhostlyAttacksChange={supportsMagicalSeals ? handleGhostlyAttacksChange : undefined}
           envyAndPity={effectiveEnvyAndPity}
           onEnvyAndPityChange={supportsEnvyAndPity ? handleEnvyAndPityChange : undefined}
+          auctionHeroes={supportsAuctionHeroes ? auctionHeroes : undefined}
+          onToggleAuctionHeroes={supportsAuctionHeroes ? handleToggleAuctionHeroes : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -1641,9 +1739,14 @@ export function SetupScreen({
           magicalSeals={effectiveMagicalSeals}
           ghostlyAttacks={effectiveGhostlyAttacks}
           envyAndPity={effectiveEnvyAndPity}
+          auctionHeroes={effectiveAuctionHeroes}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
-          onBack={enterParty}
+          onBack={
+            effectiveAuctionHeroes
+              ? () => setStep(SETUP_STEP_ADVENTURE)
+              : enterParty
+          }
           onLaunch={handleLaunch}
         />
       )}

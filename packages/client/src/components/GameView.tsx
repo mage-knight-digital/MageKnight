@@ -1,10 +1,12 @@
 import { useState, useCallback, useEffect } from "react";
+import { GAME_PHASE_SETUP } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
 import { useMyPlayer } from "../hooks/useMyPlayer";
 import { useCinematic } from "../contexts/CinematicContext";
 import { useOverlay, useRegisterOverlay } from "../contexts/OverlayContext";
 import { UnifiedCardMenu } from "./CardInteraction";
 import { WaitingOverlay } from "./WaitingOverlay";
+import { HeroAuctionView } from "./Setup/HeroAuctionView";
 import { PixiHexGrid } from "./GameBoard/PixiHexGrid";
 import { ManaSourceOverlay } from "./GameBoard/ManaSourceOverlay";
 import { RoundBoard } from "./RoundBoard";
@@ -122,6 +124,10 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
 
   if (!state) {
     return <div className="loading">Loading game state...</div>;
+  }
+
+  if (state.phase === GAME_PHASE_SETUP && state.heroAuction) {
+    return <HeroAuctionView state={state} auction={state.heroAuction} />;
   }
 
   const appClassName = [

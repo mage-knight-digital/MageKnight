@@ -141,6 +141,8 @@ pub struct LobbyState {
     pub variants: Option<CompetitiveVariantsConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enabled_expansions: Vec<ExpansionId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auction_heroes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +219,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub randomize_teams: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub auction_heroes: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -332,6 +337,12 @@ pub enum ClientMessage {
         #[serde(default)]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         variants: Option<CompetitiveVariantsConfig>,
+        #[serde(default, rename = "auctionHeroes")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        auction_heroes: Option<bool>,
+        #[serde(default, rename = "playerCount")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        player_count: Option<usize>,
         #[serde(default, rename = "abandonSessionId")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
@@ -437,6 +448,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "randomizeTeams")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         randomize_teams: Option<bool>,
+        #[serde(default, rename = "auctionHeroes")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        auction_heroes: Option<bool>,
     },
     JoinGame {
         #[serde(rename = "gameId")]

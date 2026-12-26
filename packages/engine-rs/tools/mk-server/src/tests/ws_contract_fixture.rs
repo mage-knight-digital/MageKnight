@@ -181,6 +181,9 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::RespondToVolkareCoop { .. } => "RespondToVolkareCoop",
         LegalAction::CancelVolkareCoop => "CancelVolkareCoop",
         LegalAction::DeclineVolkareCoopDefense => "DeclineVolkareCoopDefense",
+        LegalAction::PickAuctionHero { .. } => "PickAuctionHero",
+        LegalAction::BidHeroAuction { .. } => "BidHeroAuction",
+        LegalAction::PassHeroAuction => "PassHeroAuction",
         LegalAction::Undo => "Undo",
     }
 }
@@ -534,11 +537,16 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             token_id: faction_token_id,
             bonus: FactionTokenDiscardBonus::Fame,
         },
+        LegalAction::PickAuctionHero {
+            hero: Hero::Arythea,
+        },
+        LegalAction::BidHeroAuction { fame: 2 },
+        LegalAction::PassHeroAuction,
         LegalAction::Undo,
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 108);
+    assert_eq!(unique_tags.len(), 111);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -608,6 +616,11 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::PvpAttackCancelled { .. } => "pvpAttackCancelled",
         GameEvent::PvpCombatEnded { .. } => "pvpCombatEnded",
         GameEvent::MagicalSealRemoved { .. } => "magicalSealRemoved",
+        GameEvent::HeroAuctionStarted { .. } => "heroAuctionStarted",
+        GameEvent::HeroAuctionPicked { .. } => "heroAuctionPicked",
+        GameEvent::HeroAuctionBid { .. } => "heroAuctionBid",
+        GameEvent::HeroAuctionPassed { .. } => "heroAuctionPassed",
+        GameEvent::HeroAuctionWon { .. } => "heroAuctionWon",
         GameEvent::GameEnded { .. } => "gameEnded",
     }
 }
@@ -1015,14 +1028,35 @@ fn all_game_event_samples() -> Vec<GameEvent> {
             winning_player_id: Some(player_id.clone()),
         },
         GameEvent::MagicalSealRemoved {
-            player_id,
+            player_id: player_id.clone(),
             row: 3,
             mana_color: ManaColor::Red,
+        },
+        GameEvent::HeroAuctionStarted {
+            selection_order: vec![player_id.clone(), PlayerId::from(SAMPLE_PLAYER_1_ID)],
+        },
+        GameEvent::HeroAuctionPicked {
+            player_id: player_id.clone(),
+            hero: Hero::Arythea,
+        },
+        GameEvent::HeroAuctionBid {
+            player_id: player_id.clone(),
+            hero: Hero::Arythea,
+            fame: 2,
+        },
+        GameEvent::HeroAuctionPassed {
+            player_id: player_id.clone(),
+            hero: Hero::Arythea,
+        },
+        GameEvent::HeroAuctionWon {
+            player_id,
+            hero: Hero::Arythea,
+            fame_paid: 2,
         },
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 57);
+    assert_eq!(unique_tags.len(), 62);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();
@@ -1590,6 +1624,7 @@ async fn websocket_contract_fixture() {
         volkare_race_level: None,
         variants: None,
         enabled_expansions: Vec::new(),
+        auction_heroes: false,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

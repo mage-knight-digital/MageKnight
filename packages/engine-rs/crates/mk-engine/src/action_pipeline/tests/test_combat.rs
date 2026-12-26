@@ -6679,7 +6679,7 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
         let combat = state.combat.as_ref().unwrap();
         assert!(combat.enemies[0].is_defeated);
         assert_eq!(
-            state.players[0].fame, expected_fame,
+            state.players[0].fame, expected_fame as i32,
             "{artifact_id} (summoned={is_summoned}) burning shield fame"
         );
         assert_eq!(
@@ -6769,7 +6769,7 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
         let combat = state.combat.as_ref().unwrap();
         assert!(combat.enemies[0].is_defeated);
         assert_eq!(
-            state.players[0].fame, expected_fame,
+            state.players[0].fame, expected_fame as i32,
             "basic Sword of Justice (summoned={is_summoned}) fame"
         );
         assert_eq!(
@@ -6914,7 +6914,7 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
 
         let combat = state.combat.as_ref().unwrap();
         assert!(combat.enemies[0].is_defeated);
-        assert_eq!(state.players[0].fame, expected_fame);
+        assert_eq!(state.players[0].fame, expected_fame as i32);
         assert_eq!(combat.fame_gained, expected_fame);
         assert_eq!(state.players[0].reputation, expected_rep);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
@@ -6965,7 +6965,7 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
         assert!(state.combat.is_none());
         let completed = state.completed_combat.as_ref().unwrap();
         assert!(completed.victory);
-        assert_eq!(state.players[0].fame, expected_fame);
+        assert_eq!(state.players[0].fame, expected_fame as i32);
         assert_eq!(completed.fame_gained, expected_fame);
         assert_eq!(state.players[0].reputation, expected_rep);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
@@ -7007,7 +7007,7 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
 
         let combat = state.combat.as_ref().unwrap();
         assert!(combat.enemies[0].is_defeated);
-        assert_eq!(state.players[0].fame, expected_fame);
+        assert_eq!(state.players[0].fame, expected_fame as i32);
         assert_eq!(combat.fame_gained, expected_fame);
         assert_eq!(state.players[0].reputation, expected_rep);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 1);

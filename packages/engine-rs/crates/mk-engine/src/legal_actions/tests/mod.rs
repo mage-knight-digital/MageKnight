@@ -219,7 +219,7 @@ pub(super) fn setup_level_up_game(fame: u32) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
-    state.players[0].fame = fame;
+    state.players[0].fame = fame as i32;
     state.players[0].level = 1; // Start at level 1
     // Ensure deck has cards for card draw after level-up
     state.players[0].deck = (0..10)

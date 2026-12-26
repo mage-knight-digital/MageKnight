@@ -179,6 +179,7 @@
 }
 
 .hero-mat__piece--fame { padding: 0 0 0.15em; width: 1.6em; }
+.hero-mat__piece--negative { width: auto; min-width: 1.6em; padding: 0 0.2em 0.15em; color: #ffab91; }
 
 .hero-mat__next { font-size: 0.85em; line-height: 1.2; color: var(--text-muted); }
 
