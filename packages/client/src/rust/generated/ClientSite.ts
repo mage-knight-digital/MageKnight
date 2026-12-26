@@ -28,4 +28,8 @@ cityLevel?: number, mineColor: BasicManaColor | null,
 /**
  * Per-path shield ownership for Maze/Labyrinth sites.
  */
-mazePaths?: { [key in MazePath]?: PlayerId }, requiresLiberation?: boolean, };
+mazePaths?: { [key in MazePath]?: PlayerId }, requiresLiberation?: boolean, 
+/**
+ * Sealing state for Graveyards requiring sealing (`Some(false)` = liberated unsealed, `Some(true)` = sealed).
+ */
+isSealed?: boolean, };

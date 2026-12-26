@@ -350,6 +350,10 @@ pub enum LegalAction {
     AltarTribute {
         mana_sources: Vec<ManaSourceInfo>,
     },
+    /// Seal a liberated Graveyard by paying 1 mana (free non-action; +1 Rep + Shield).
+    SealGraveyard {
+        mana_source: ManaSourceInfo,
+    },
     /// Assign a banner artifact card to a unit (free action).
     AssignBanner {
         hand_index: usize,

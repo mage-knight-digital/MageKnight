@@ -183,7 +183,8 @@ fn enter_rampaging_challenge_combat(
             is_other_player_fortified_site,
         } => {
             let anchor = movement::city_anchor_coord(state, target);
-            let site_entries = movement::collect_map_token_entries(state, &[anchor], true);
+            let mut site_entries = movement::collect_map_token_entries(state, &[anchor], true);
+            site_entries.extend(crate::liberation::leaders_at(state, target));
             let rampaging_entries: Vec<combat::CombatEnemyEntry> = pending
                 .selected_hexes
                 .iter()

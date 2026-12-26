@@ -97,6 +97,15 @@ pub fn create_mana_source(
 // Player creation
 // =============================================================================
 
+/// Effective starting reputation, overriding scenario defaults under Rampage! variants.
+pub fn effective_starting_reputation(config: &ScenarioConfig) -> i8 {
+    match config.rampage_variant {
+        RampageVariant::None => config.starting_reputation,
+        RampageVariant::Rampage => -2,
+        RampageVariant::MoreRampage => -4,
+    }
+}
+
 /// Create a player with shuffled deck and drawn hand.
 fn create_player(
     id: &str,
@@ -133,7 +142,7 @@ fn create_player(
         fame,
         relic_pieces: 0,
         level,
-        reputation: config.starting_reputation,
+        reputation: effective_starting_reputation(config),
 
         armor: stats.armor,
         hand_limit: stats.hand_limit,
@@ -266,6 +275,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         overlay_tiles: BTreeMap::new(),
         liberation_sites: BTreeMap::new(),
         maze_path_shields: BTreeMap::new(),
+        defeated_rampaging_hexes: BTreeMap::new(),
     }
 }
 
@@ -1147,6 +1157,13 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 rotation,
                 None,
             );
+            crate::faction_scenarios::apply_faction_tile_reveal_rules(
+                state,
+                tile_id,
+                center,
+                tile_hexes,
+                rotation,
+            );
             crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, rotation);
             crate::movement::draw_monastery_aas_on_tile(state, tile_hexes);
             if state.scenario_config.secret_dungeons_enabled {
@@ -1481,6 +1498,203 @@ fn initial_tile_directions(shape: MapShape) -> &'static [HexDirection] {
         | MapShape::Open5
         | MapShape::Predefined => &[HexDirection::NE, HexDirection::E, HexDirection::SE],
     }
+}
+
+/// Errors returned when validating a `CustomMapConfig` against a scenario.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CustomMapConfigError {
+    PredefinedMap,
+    VolkareScenario,
+    FixedTilePool,
+    CountrysideOutOfRange { got: u32, min: u32, max: u32 },
+    CoreOutOfRange { got: u32, min: u32, max: u32 },
+    CityOutOfRange { got: u32, max: u32 },
+    CityRequiredForEndTrigger,
+    WedgeCoreCapacityExceeded {
+        countryside: u32,
+        core_and_city: u32,
+        max: u32,
+    },
+}
+
+impl std::fmt::Display for CustomMapConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PredefinedMap => {
+                write!(f, "Custom map overrides are not supported for predefined map layouts.")
+            }
+            Self::VolkareScenario => {
+                write!(f, "Custom map overrides are not supported for Volkare scenarios.")
+            }
+            Self::FixedTilePool => {
+                write!(f, "This scenario uses all available tiles; tile counts cannot be changed.")
+            }
+            Self::CountrysideOutOfRange { got, min, max } => write!(
+                f,
+                "Countryside tile count must be between {min} and {max} (got {got})."
+            ),
+            Self::CoreOutOfRange { got, min, max } => write!(
+                f,
+                "Core tile count must be between {min} and {max} (got {got})."
+            ),
+            Self::CityOutOfRange { got, max } => {
+                write!(f, "City tile count must be between 0 and {max} (got {got}).")
+            }
+            Self::CityRequiredForEndTrigger => {
+                write!(f, "This scenario requires at least 1 city tile.")
+            }
+            Self::WedgeCoreCapacityExceeded {
+                countryside,
+                core_and_city,
+                max,
+            } => write!(
+                f,
+                "Wedge map with {countryside} countryside tiles supports at most {max} core+city tiles (got {core_and_city})."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CustomMapConfigError {}
+
+/// Canonicalize legacy `MapShape::Open` to `MapShape::Open5`.
+pub fn normalize_map_shape(shape: MapShape) -> MapShape {
+    match shape {
+        MapShape::Open => MapShape::Open5,
+        other => other,
+    }
+}
+
+/// Maximum total non-city core + city tiles permitted on a `MapShape::Wedge` map
+/// for a given countryside tile count.
+pub fn max_wedge_core_tiles(countryside: u32, max_core_and_city: u32) -> u32 {
+    match countryside {
+        0..=1 => 0,
+        2 => 1,
+        3 => 2,
+        4 => 4,
+        5 => 3,
+        6 => 5,
+        _ => max_core_and_city,
+    }
+}
+
+/// Return only the fields of `custom` that differ from `default_config`, or `None`
+/// if the override matches the scenario's defaults.
+pub fn normalize_custom_map(
+    default_config: &ScenarioConfig,
+    custom: &CustomMapConfig,
+) -> Option<CustomMapConfig> {
+    let default_shape = normalize_map_shape(default_config.map_shape);
+    let map_shape = custom
+        .map_shape
+        .map(normalize_map_shape)
+        .filter(|&shape| shape != default_shape);
+    let countryside_tile_count = custom
+        .countryside_tile_count
+        .filter(|&n| n != default_config.countryside_tile_count);
+    let core_tile_count = custom
+        .core_tile_count
+        .filter(|&n| n != default_config.core_tile_count);
+    let city_tile_count = custom
+        .city_tile_count
+        .filter(|&n| n != default_config.city_tile_count);
+
+    if map_shape.is_none()
+        && countryside_tile_count.is_none()
+        && core_tile_count.is_none()
+        && city_tile_count.is_none()
+    {
+        None
+    } else {
+        Some(CustomMapConfig {
+            map_shape,
+            countryside_tile_count,
+            core_tile_count,
+            city_tile_count,
+        })
+    }
+}
+
+/// Validate `custom` against `config` and apply resolved map overrides only if every check passes.
+pub fn validate_and_apply_custom_map(
+    config: &mut ScenarioConfig,
+    custom: &CustomMapConfig,
+) -> Result<(), CustomMapConfigError> {
+    let raw_shape = custom.map_shape.unwrap_or(config.map_shape);
+    if config.map_shape == MapShape::Predefined
+        || raw_shape == MapShape::Predefined
+        || !config.predefined_countryside_tiles.is_empty()
+        || !config.predefined_core_tiles.is_empty()
+    {
+        return Err(CustomMapConfigError::PredefinedMap);
+    }
+    if config.volkare_return.is_some() || config.volkare_quest.is_some() {
+        return Err(CustomMapConfigError::VolkareScenario);
+    }
+
+    let shape = normalize_map_shape(raw_shape);
+    let countryside = custom
+        .countryside_tile_count
+        .unwrap_or(config.countryside_tile_count);
+    let core = custom.core_tile_count.unwrap_or(config.core_tile_count);
+    let city = custom.city_tile_count.unwrap_or(config.city_tile_count);
+
+    if config.use_all_available_tiles
+        && (countryside != config.countryside_tile_count
+            || core != config.core_tile_count
+            || city != config.city_tile_count)
+    {
+        return Err(CustomMapConfigError::FixedTilePool);
+    }
+
+    let bounds = mk_data::tiles::tile_count_bounds_for_config(config);
+    let min_countryside = initial_tile_directions(shape).len() as u32;
+
+    if countryside < min_countryside || countryside > bounds.max_countryside {
+        return Err(CustomMapConfigError::CountrysideOutOfRange {
+            got: countryside,
+            min: min_countryside,
+            max: bounds.max_countryside,
+        });
+    }
+    if core < bounds.min_core || core > bounds.max_core {
+        return Err(CustomMapConfigError::CoreOutOfRange {
+            got: core,
+            min: bounds.min_core,
+            max: bounds.max_core,
+        });
+    }
+    if city > bounds.max_city {
+        return Err(CustomMapConfigError::CityOutOfRange {
+            got: city,
+            max: bounds.max_city,
+        });
+    }
+    if config.end_trigger != ScenarioEndTrigger::RoundLimit && city == 0 {
+        return Err(CustomMapConfigError::CityRequiredForEndTrigger);
+    }
+    if shape == MapShape::Wedge {
+        let max_core_and_city = bounds.max_core.saturating_add(bounds.max_city);
+        let max = max_wedge_core_tiles(countryside, max_core_and_city);
+        let core_and_city = core.saturating_add(city);
+        if core_and_city > max {
+            return Err(CustomMapConfigError::WedgeCoreCapacityExceeded {
+                countryside,
+                core_and_city,
+                max,
+            });
+        }
+    }
+
+    if shape != normalize_map_shape(config.map_shape) {
+        config.starting_tile = None;
+    }
+    config.map_shape = shape;
+    config.countryside_tile_count = countryside;
+    config.core_tile_count = core;
+    config.city_tile_count = city;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -3250,5 +3464,426 @@ mod tests {
             crate::movement::get_effective_site_type(&state, neighbor),
             Some(SiteType::Graveyard)
         );
+    }
+
+    #[test]
+    fn validate_and_apply_custom_map_enforces_invariants_without_partial_mutation() {
+        use mk_data::scenarios::{
+            blitz_conquest_2p, conquer_and_hold_2p, druid_nights_4p, druid_nights_epic_2p,
+            dungeon_lords_2p, first_reconnaissance, first_reconnaissance_4p, lost_relic_coop_4p,
+            mine_liberation_2p, solo_conquest,
+        };
+        use mk_data::tiles::{MAX_CITY_TILES, MAX_COUNTRYSIDE_TILES, MAX_NON_CITY_CORE_TILES};
+
+        // 1. Pool upper bounds on base-game scenario.
+        let mut cfg = solo_conquest();
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut cfg,
+                &CustomMapConfig {
+                    countryside_tile_count: Some(MAX_COUNTRYSIDE_TILES + 1),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::CountrysideOutOfRange {
+                got: 12,
+                min: 2,
+                max: 11,
+            })
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut cfg,
+                &CustomMapConfig {
+                    core_tile_count: Some(MAX_NON_CITY_CORE_TILES + 1),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::CoreOutOfRange {
+                got: 5,
+                min: 0,
+                max: 4,
+            })
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut cfg,
+                &CustomMapConfig {
+                    city_tile_count: Some(MAX_CITY_TILES + 1),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::CityOutOfRange { got: 5, max: 4 })
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut cfg,
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Open3),
+                    countryside_tile_count: Some(5),
+                    core_tile_count: Some(2),
+                    city_tile_count: Some(0),
+                },
+            ),
+            Err(CustomMapConfigError::CityRequiredForEndTrigger)
+        );
+        // Failed validation must leave config unchanged (including on mixed valid+invalid input).
+        assert_eq!(cfg.countryside_tile_count, 7);
+        assert_eq!(cfg.core_tile_count, 2);
+        assert_eq!(cfg.city_tile_count, 2);
+        assert_eq!(cfg.map_shape, MapShape::Wedge);
+
+        // 2. Shape-specific countryside minimums (2 for Wedge, 3 for Open*).
+        assert!(matches!(
+            validate_and_apply_custom_map(
+                &mut solo_conquest(),
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Open3),
+                    countryside_tile_count: Some(2),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::CountrysideOutOfRange {
+                got: 2,
+                min: 3,
+                max: 11,
+            })
+        ));
+        assert!(matches!(
+            validate_and_apply_custom_map(
+                &mut solo_conquest(),
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Wedge),
+                    countryside_tile_count: Some(1),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::CountrysideOutOfRange {
+                got: 1,
+                min: 2,
+                max: 11,
+            })
+        ));
+
+        // 3. City floor for non-RoundLimit scenarios.
+        for base in [first_reconnaissance(), solo_conquest(), blitz_conquest_2p()] {
+            let mut copy = base;
+            assert_eq!(
+                validate_and_apply_custom_map(
+                    &mut copy,
+                    &CustomMapConfig {
+                        city_tile_count: Some(0),
+                        ..Default::default()
+                    },
+                ),
+                Err(CustomMapConfigError::CityRequiredForEndTrigger)
+            );
+        }
+
+        // 4. Tight Wedge capacity matrix: C=4, K+City=4 valid; C=2, K+City=2 and C=5, K+City=4 invalid.
+        let mut tight_ok = solo_conquest();
+        assert!(validate_and_apply_custom_map(
+            &mut tight_ok,
+            &CustomMapConfig {
+                map_shape: Some(MapShape::Wedge),
+                countryside_tile_count: Some(4),
+                core_tile_count: Some(2),
+                city_tile_count: Some(2),
+            },
+        )
+        .is_ok());
+        assert_eq!(
+            (
+                tight_ok.countryside_tile_count,
+                tight_ok.core_tile_count,
+                tight_ok.city_tile_count
+            ),
+            (4, 2, 2)
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut solo_conquest(),
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Wedge),
+                    countryside_tile_count: Some(2),
+                    core_tile_count: Some(1),
+                    city_tile_count: Some(1),
+                },
+            ),
+            Err(CustomMapConfigError::WedgeCoreCapacityExceeded {
+                countryside: 2,
+                core_and_city: 2,
+                max: 1,
+            })
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut solo_conquest(),
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Wedge),
+                    countryside_tile_count: Some(5),
+                    core_tile_count: Some(2),
+                    city_tile_count: Some(2),
+                },
+            ),
+            Err(CustomMapConfigError::WedgeCoreCapacityExceeded {
+                countryside: 5,
+                core_and_city: 4,
+                max: 3,
+            })
+        );
+        assert!(validate_and_apply_custom_map(
+            &mut solo_conquest(),
+            &CustomMapConfig {
+                map_shape: Some(MapShape::Wedge),
+                countryside_tile_count: Some(6),
+                core_tile_count: Some(3),
+                city_tile_count: Some(2),
+            },
+        )
+        .is_ok());
+
+        // 5. Legacy MapShape::Open normalizes to Open5.
+        let mut open_cfg = solo_conquest();
+        validate_and_apply_custom_map(
+            &mut open_cfg,
+            &CustomMapConfig {
+                map_shape: Some(MapShape::Open),
+                countryside_tile_count: Some(3),
+                core_tile_count: Some(4),
+                city_tile_count: Some(4),
+            },
+        )
+        .unwrap();
+        assert_eq!(open_cfg.map_shape, MapShape::Open5);
+        assert_eq!(
+            normalize_custom_map(
+                &first_reconnaissance_4p(),
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Open),
+                    ..Default::default()
+                },
+            ),
+            None
+        );
+
+        // 6. Special scenarios on main: Predefined, use_all_available_tiles, fixed cities, required core,
+        //    Lost Legion / Volkare city replacement, and explicit starting_tile clearing on shape switch.
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut conquer_and_hold_2p(),
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Open3),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::PredefinedMap)
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut solo_conquest(),
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Predefined),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::PredefinedMap)
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut druid_nights_epic_2p(),
+                &CustomMapConfig {
+                    countryside_tile_count: Some(8),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::FixedTilePool)
+        );
+        assert!(validate_and_apply_custom_map(
+            &mut druid_nights_epic_2p(),
+            &CustomMapConfig {
+                map_shape: Some(MapShape::Open4),
+                ..Default::default()
+            },
+        )
+        .is_ok());
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut mine_liberation_2p(),
+                &CustomMapConfig {
+                    core_tile_count: Some(4),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::CoreOutOfRange {
+                got: 4,
+                min: 0,
+                max: 3,
+            })
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut dungeon_lords_2p(),
+                &CustomMapConfig {
+                    core_tile_count: Some(0),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::CoreOutOfRange {
+                got: 0,
+                min: 1,
+                max: 4,
+            })
+        );
+
+        let mut dn4 = druid_nights_4p();
+        assert_eq!(dn4.starting_tile, Some(TileId::StartingB));
+        validate_and_apply_custom_map(
+            &mut dn4,
+            &CustomMapConfig {
+                map_shape: Some(MapShape::Wedge),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(dn4.starting_tile, None);
+        assert_eq!(starting_tile_for_config(&dn4), TileId::StartingA);
+
+        let mut dl2 = dungeon_lords_2p();
+        assert_eq!(dl2.starting_tile, Some(TileId::StartingA));
+        validate_and_apply_custom_map(
+            &mut dl2,
+            &CustomMapConfig {
+                map_shape: Some(MapShape::Open4),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(dl2.starting_tile, None);
+        assert_eq!(starting_tile_for_config(&dl2), TileId::StartingB);
+
+        let mut lr4 = lost_relic_coop_4p();
+        validate_and_apply_custom_map(
+            &mut lr4,
+            &CustomMapConfig {
+                map_shape: Some(MapShape::Wedge),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!((lr4.map_shape, lr4.city_tile_count), (MapShape::Wedge, 5));
+
+        // Volkare's Return / Blitz reject custom map overrides; Quest is Predefined.
+        use mk_data::scenarios::{
+            blitz_conquest_5p, first_reconnaissance_5p, full_conquest_5p, full_cooperation_4p,
+            volkares_quest_1p, volkares_return_1p, volkares_return_blitz_2p,
+        };
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut volkares_return_1p(),
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Wedge),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::VolkareScenario)
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut volkares_return_blitz_2p(),
+                &CustomMapConfig {
+                    countryside_tile_count: Some(5),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::VolkareScenario)
+        );
+        assert_eq!(
+            validate_and_apply_custom_map(
+                &mut volkares_quest_1p(),
+                &CustomMapConfig {
+                    countryside_tile_count: Some(5),
+                    ..Default::default()
+                },
+            ),
+            Err(CustomMapConfigError::PredefinedMap)
+        );
+
+        // Lost Legion 5p competitive & 4p coop scenarios allow custom map overrides within expanded bounds.
+        let fr5_bounds = mk_data::tiles::tile_count_bounds_for_config(&first_reconnaissance_5p());
+        assert_eq!((fr5_bounds.max_countryside, fr5_bounds.max_core, fr5_bounds.max_city), (14, 6, 4));
+        for cfg_fn in [full_conquest_5p, blitz_conquest_5p, full_cooperation_4p] {
+            let mut cfg = cfg_fn();
+            let bounds = mk_data::tiles::tile_count_bounds_for_config(&cfg);
+            assert_eq!((bounds.max_countryside, bounds.max_core, bounds.max_city), (14, 6, 5));
+            validate_and_apply_custom_map(
+                &mut cfg,
+                &CustomMapConfig {
+                    map_shape: Some(MapShape::Open5),
+                    countryside_tile_count: Some(14),
+                    core_tile_count: Some(6),
+                    city_tile_count: Some(5),
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                (
+                    cfg.map_shape,
+                    cfg.countryside_tile_count,
+                    cfg.core_tile_count,
+                    cfg.city_tile_count
+                ),
+                (MapShape::Open5, 14, 6, 5)
+            );
+        }
+    }
+
+    #[test]
+    fn rampage_variant_overrides_starting_reputation_including_blitz_conquest() {
+        use crate::commerce::reputation_cost_modifier;
+        use mk_data::scenarios::{
+            blitz_conquest_2p, first_reconnaissance, SCENARIO_BLITZ_CONQUEST_2P,
+            SCENARIO_FIRST_RECONNAISSANCE,
+        };
+
+        for (variant, expected_rep, expected_penalty) in [
+            (RampageVariant::None, 0, 0),
+            (RampageVariant::Rampage, -2, 1),
+            (RampageVariant::MoreRampage, -4, 2),
+        ] {
+            let mut solo_cfg = first_reconnaissance();
+            solo_cfg.rampage_variant = variant;
+            assert_eq!(effective_starting_reputation(&solo_cfg), expected_rep);
+            let solo = create_solo_game_with_scenario(
+                7,
+                Hero::Arythea,
+                solo_cfg,
+                SCENARIO_FIRST_RECONNAISSANCE,
+            );
+            assert_eq!(solo.players[0].reputation, expected_rep);
+            assert_eq!(reputation_cost_modifier(solo.players[0].reputation), expected_penalty);
+        }
+
+        // Blitz Conquest defaults to +2 Reputation; Rampage! variants MUST override to -2 / -4
+        // rather than subtracting from +2.
+        for (variant, expected_rep, expected_penalty) in [
+            (RampageVariant::None, 2, -1),
+            (RampageVariant::Rampage, -2, 1),
+            (RampageVariant::MoreRampage, -4, 2),
+        ] {
+            let mut blitz_cfg = blitz_conquest_2p();
+            blitz_cfg.rampage_variant = variant;
+            assert_eq!(effective_starting_reputation(&blitz_cfg), expected_rep);
+            let mp = create_multiplayer_game(
+                7,
+                &[Hero::Arythea, Hero::Tovak],
+                blitz_cfg,
+                SCENARIO_BLITZ_CONQUEST_2P,
+            );
+            for player in &mp.players {
+                assert_eq!(player.reputation, expected_rep);
+                assert_eq!(reputation_cost_modifier(player.reputation), expected_penalty);
+            }
+        }
     }
 }

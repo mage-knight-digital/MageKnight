@@ -137,7 +137,14 @@ pub(super) fn apply_resolve_circlet_of_proficiency(
     match pending.mode {
         mk_types::pending::EffectMode::Basic => {
             // One-shot borrowed use: dispatch through the skill owner without marking cooldowns.
-            return skills::apply_borrowed_skill(state, player_idx, skill_id, undo_stack);
+            match skills::apply_borrowed_skill(state, player_idx, skill_id, undo_stack) {
+                Ok(result) => return Ok(result),
+                Err(err) => {
+                    state.players[player_idx].pending.active =
+                        Some(ActivePending::CircletOfProficiency(pending));
+                    return Err(err);
+                }
+            }
         }
         mk_types::pending::EffectMode::Powered => {
             // Permanent acquisition: add skill to player, remove from common pool

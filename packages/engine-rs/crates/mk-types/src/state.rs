@@ -1170,6 +1170,12 @@ pub struct LiberationSite {
     pub reward: Option<SiteReward>,
     pub reputation_bonus: i8,
     pub shield_on_liberate: bool,
+    /// True when the liberated location requires a separate 1-mana Seal step (Realm of the Dead Graveyards).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_sealing: bool,
+    /// Player who sealed this Graveyard (if `requires_sealing` is true and sealed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_by: Option<PlayerId>,
 }
 
 fn default_true_bool() -> bool {
@@ -1200,6 +1206,10 @@ pub struct MapState {
     /// Per-path conquered shield ownership for Maze/Labyrinth hexes, keyed by `HexCoord::key()`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub maze_path_shields: BTreeMap<String, BTreeMap<MazePath, PlayerId>>,
+    /// Cleared rampaging hexes awaiting end-of-round respawn rolls under Rampage! variants,
+    /// keyed by `HexCoord::key()` and storing the hex's original `RampagingEnemyType` slot(s).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub defeated_rampaging_hexes: BTreeMap<String, ArrayVec<RampagingEnemyType, MAX_RAMPAGING_PER_HEX>>,
 }
 
 /// A single-hex location overlay tile placed over a revealed map hex.
@@ -1809,6 +1819,25 @@ pub struct MegapolisConfig {
     pub second_level: Option<u32>,
 }
 
+/// Optional overrides for a scenario's map shape and per-type tile counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CustomMapConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub map_shape: Option<MapShape>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub countryside_tile_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub core_tile_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub city_tile_count: Option<u32>,
+}
+
 /// Scenario configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScenarioConfig {
@@ -1970,6 +1999,9 @@ pub struct ScenarioConfig {
     /// tiles gain Pursuit targeting the player who revealed that tile.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pursuit_variant: bool,
+    /// Optional Rampage! / More Rampage! side-quest variant.
+    #[serde(default, skip_serializing_if = "RampageVariant::is_none")]
+    pub rampage_variant: RampageVariant,
     /// Lost Legion solo variant: allow removing the middle card of Spell/AA offers at round end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub control_over_offers: bool,
@@ -2007,6 +2039,15 @@ pub struct ScenarioConfig {
     /// Volkare's Quest (#508) scenario configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare_quest: Option<VolkareQuestConfig>,
+    /// Exact number of countryside tiles containing a Magical Glade to include in the deck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countryside_glade_tile_count: Option<u32>,
+    /// City tiles guaranteed to be included in the city deck (shuffled with any remaining slots).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_city_tiles: Vec<TileId>,
+    /// Scenario-specific faction tile placement and reveal rules (Shades of Tezla).
+    #[serde(default, skip_serializing_if = "FactionTileRules::is_none")]
+    pub faction_tile_rules: FactionTileRules,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,

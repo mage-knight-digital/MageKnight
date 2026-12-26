@@ -190,6 +190,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             }
         }),
         envy_and_pity: state.scenario_config.variants.envy_and_pity,
+        rampage_variant: state.scenario_config.rampage_variant,
     }
 }
 
@@ -724,6 +725,10 @@ fn to_client_map(state: &GameState) -> ClientMapState {
                         ClientSite {
                             is_destroyed: destroyed.then_some(true),
                             requires_liberation: map.liberation_sites.contains_key(&key).then_some(true),
+                            is_sealed: map
+                                .liberation_sites
+                                .get(&key)
+                                .and_then(|l| l.requires_sealing.then_some(l.sealed_by.is_some())),
                             site_type,
                             owner: s.owner.clone(),
                             is_conquered: s.is_conquered,

@@ -188,6 +188,21 @@ pub struct TimeEfficiencyModuleConfig {
 
 /// Objective ID: number of conquered cities (out of the scenario's city count).
 pub const OBJECTIVE_CITIES_CONQUERED: &str = "cities_conquered";
+/// Objective ID: number of defeated Faction Leaders (Shades of Tezla).
+pub const OBJECTIVE_FACTION_LEADERS_DEFEATED: &str = "faction_leaders_defeated";
+/// Objective ID: number of sealed Graveyards (Realm of the Dead).
+pub const OBJECTIVE_GRAVEYARDS_SEALED: &str = "graveyards_sealed";
+
+/// Faction scoring module identifier for Elementalists.
+pub const FACTION_ELEMENTALIST_SCORING_ID: &str = "elementalist";
+/// Faction scoring module identifier for Dark Crusaders.
+pub const FACTION_DARK_CRUSADERS_SCORING_ID: &str = "dark_crusaders";
+/// Shared competitive title name for single-faction Shades of Tezla scenarios.
+pub const TITLE_GREATEST_ENEMY: &str = "Greatest Enemy";
+/// Competitive title name for Elementalist faction scoring in Life and Death.
+pub const TITLE_ELEMENTALIST_GREATEST_ENEMY: &str = "Elementalist's Greatest Enemy";
+/// Competitive title name for Dark Crusaders faction scoring in Life and Death.
+pub const TITLE_DARK_CRUSADERS_GREATEST_ENEMY: &str = "Dark Crusader's Greatest Enemy";
 
 /// Objective configuration within a scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,6 +218,9 @@ pub struct ObjectiveConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub every_player_participated_bonus: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub every_player_completed_all_bonus: Option<i32>,
 }
 
 /// Objective completion scoring module.
@@ -211,6 +229,10 @@ pub struct ObjectiveConfig {
 #[serde(rename_all = "camelCase")]
 pub struct ObjectiveCompletionModuleConfig {
     pub objectives: Vec<ObjectiveConfig>,
+    /// Optional bonus awarded when every objective in `objectives` has `completed >= total`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub all_objectives_completed_bonus: Option<i32>,
 }
 
 /// Mine scoring module.

@@ -84,9 +84,22 @@ pub(crate) fn eligible_explore_slots(
                 continue;
             }
         } else if next_tile_is_core
-            && is_coastline_slot(slot, state.scenario_config.map_shape, &state.map.tile_slots)
+            && (is_coastline_slot(slot, state.scenario_config.map_shape, &state.map.tile_slots)
+                || (state
+                    .map
+                    .tile_deck
+                    .core
+                    .first()
+                    .is_some_and(|&t| mk_data::tiles::is_city_tile(t))
+                    && !state
+                        .map
+                        .tile_deck
+                        .core
+                        .iter()
+                        .any(|&t| !mk_data::tiles::is_city_tile(t))
+                    && crate::faction_scenarios::is_forbidden_city_slot(state, slot)))
         {
-            // Coastline filtering: core tiles cannot be placed on coastline slots.
+            // Coastline filtering & scenario Southern-city bans (aligned with execute_explore_with_params).
             continue;
         }
 

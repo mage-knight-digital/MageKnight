@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HeroId, TeamId } from "@mage-knight/shared";
 import {
+  RAMPAGE_VARIANT_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_NONE,
   TEAM_A,
   TEAM_B,
   TEAM_LABELS,
@@ -21,6 +23,7 @@ import {
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
+  formatCustomMapSummary,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -142,6 +145,7 @@ export function LobbyScreen({
   const openSeats = lobby.slots.filter((slot) => slot.playerId === null).length;
   const isConnected = connectionStatus === "connected";
   const nonStandardDayNight = getNonStandardDayNightSequence(lobby.dayNightSequence);
+  const customMapSummary = lobby.customMap ? formatCustomMapSummary(lobby.customMap) : "";
 
   return (
     <div className="setup-screen">
@@ -161,6 +165,9 @@ export function LobbyScreen({
             {lobby.randomTileOrientation ? ` · ${VARIANT_LABEL_RANDOM_TILE_ORIENTATION}` : ""}
             {lobby.ambushVariant ? ` · ${VARIANT_LABEL_AMBUSH_FULL}` : ""}
             {lobby.pursuitVariant ? ` · ${VARIANT_PURSUIT_LABEL}` : ""}
+            {lobby.rampageVariant && lobby.rampageVariant !== RAMPAGE_VARIANT_NONE
+              ? ` · ${RAMPAGE_VARIANT_DISPLAY_NAMES[lobby.rampageVariant]}`
+              : ""}
             {lobby.cityLevel !== undefined ? ` · City Level ${lobby.cityLevel}` : ""}
             {lobby.startingLevel !== undefined
               ? ` · Higher-Level Start (L${lobby.startingLevel}${
@@ -180,6 +187,7 @@ export function LobbyScreen({
                     : ""
                 })`
               : ""}
+            {customMapSummary ? ` · ${customMapSummary}` : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}
@@ -245,7 +253,7 @@ export function LobbyScreen({
               )}
             </div>
           )}
-          {(nonStandardDayNight || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
+          {(nonStandardDayNight || customMapSummary || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
             <dl className="setup-feature__facts">
               {lobby.variants?.magicalSeals && (
                 <div>
@@ -273,6 +281,12 @@ export function LobbyScreen({
                 <div>
                   <dt>Cycle</dt>
                   <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
+                </div>
+              )}
+              {customMapSummary && (
+                <div>
+                  <dt>Map</dt>
+                  <dd>{customMapSummary}</dd>
                 </div>
               )}
             </dl>

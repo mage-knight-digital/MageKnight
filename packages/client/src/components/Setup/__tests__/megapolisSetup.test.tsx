@@ -44,6 +44,8 @@ describe("Megapolis setup and presentation", () => {
       undefined,
       false,
       undefined,
+      undefined,
+      undefined,
       { count: 2, level: 15 }
     );
     expect(validTwo?.megapolis).toEqual({ count: 2, level: 15 });
@@ -71,6 +73,8 @@ describe("Megapolis setup and presentation", () => {
         undefined,
         undefined,
         false,
+        undefined,
+        undefined,
         undefined,
         { count: 1, level: 25 }
       )
@@ -102,6 +106,8 @@ describe("Megapolis setup and presentation", () => {
         undefined,
         false,
         undefined,
+        undefined,
+        undefined,
         { count: 1, level: 12 }
       )?.megapolis
     ).toEqual({ count: 1, level: 12 });
@@ -127,6 +133,8 @@ describe("Megapolis setup and presentation", () => {
         undefined,
         undefined,
         false,
+        undefined,
+        undefined,
         undefined,
         { count: 2, level: 12 }
       )
@@ -158,6 +166,8 @@ describe("Megapolis setup and presentation", () => {
         undefined,
         false,
         undefined,
+        undefined,
+        undefined,
         { count: 1, level: 12 }
       )
     ).toBeNull();
@@ -185,6 +195,8 @@ describe("Megapolis setup and presentation", () => {
         "city_replacement_guaranteed",
         undefined,
         false,
+        undefined,
+        undefined,
         undefined,
         { count: 1, level: 12 }
       )

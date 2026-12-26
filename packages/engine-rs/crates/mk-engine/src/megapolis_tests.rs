@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use mk_data::city_garrison::{get_city_garrison, get_scaled_city_garrison};
+use mk_data::city_garrison::get_scaled_city_garrison;
 use mk_data::enemies::{
     ENEMY_DIGGERS, ENEMY_FIRE_MAGES, ENEMY_GUARDSMEN, ENEMY_ICE_MAGES,
 };
@@ -121,8 +121,8 @@ fn megapolis_level_split_and_garrison_through_24() {
 
     // Level 12 splits into 6 + 6 and produces 8 tokens for Green/Red/White.
     let green_12 = get_scaled_city_garrison(BasicManaColor::Green, 12);
-    let mut expected_green_12 = get_city_garrison(BasicManaColor::Green, 6).to_vec();
-    expected_green_12.extend_from_slice(get_city_garrison(BasicManaColor::Green, 6));
+    let mut expected_green_12 = get_scaled_city_garrison(BasicManaColor::Green, 6);
+    expected_green_12.extend(get_scaled_city_garrison(BasicManaColor::Green, 6));
     assert_eq!(green_12, expected_green_12);
     assert_eq!(green_12.len(), 8);
 

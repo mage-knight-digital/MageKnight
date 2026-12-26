@@ -269,6 +269,8 @@ pub(crate) fn apply_resolve_ghostly_attack(
         GhostlyAttackDecision::FullTurn => {
             if !turn_slot_initialized {
                 crate::end_turn::start_player_turn(state, player_idx);
+            } else {
+                crate::end_turn::apply_turn_start_site_mana(state, player_idx);
             }
             state
                 .pending_ghostly_attack

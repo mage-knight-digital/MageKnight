@@ -40,7 +40,7 @@ pub(crate) use choices::on_skill_acquired;
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use combat_end::{
     check_city_conquered_scenario_end, check_mines_liberation_scenario_end,
-    sync_megapolis_conquest_state,
+    final_turns_after_scenario_objective, sync_megapolis_conquest_state,
 };
 pub(crate) use conversions::can_disband_in_unit_maintenance;
 pub(crate) use combat_actions::discard_non_wounds_from_hand;
@@ -702,6 +702,9 @@ fn dispatch_action(
         LegalAction::AltarTribute { mana_sources } => {
             sites::apply_altar_tribute(state, player_idx, mana_sources)
         }
+        LegalAction::SealGraveyard { mana_source } => {
+            sites::apply_seal_graveyard(state, player_idx, mana_source)
+        }
         LegalAction::AssignBanner {
             hand_index,
             card_id,
@@ -811,6 +814,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::PerformIncantation
         | LegalAction::PursueStragglers { .. }
         | LegalAction::AltarTribute { .. }
+        | LegalAction::SealGraveyard { .. }
         | LegalAction::BuyArtifact
         | LegalAction::BuyCityAdvancedAction { .. }
         | LegalAction::BuyCityAdvancedActionFromDeck

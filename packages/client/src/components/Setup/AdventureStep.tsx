@@ -13,6 +13,7 @@ import type {
   EnvyAndPityVariant,
   ExpansionId,
   MagicalSealsVariant,
+  RampageVariant,
   TimeOfDay,
   VolkareCampVariantMode,
   VolkareCombatLevel,
@@ -20,6 +21,8 @@ import type {
 } from "@mage-knight/shared";
 import {
   ALL_EXPANSIONS,
+  ALL_RAMPAGE_VARIANTS,
+  CUSTOM_MAP_SHAPES,
   VOLKARE_COMBAT_LEVELS,
   VOLKARE_RACE_LEVELS,
   isVolkareScenario,
@@ -43,6 +46,9 @@ import {
   MIN_CITY_LEVEL,
   MIN_HIGHER_LEVEL,
   MIN_MEGAPOLIS_LEVEL,
+  RAMPAGE_VARIANT_DESCRIPTION,
+  RAMPAGE_VARIANT_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_LABEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
@@ -64,7 +70,12 @@ import {
   formatTimeOfDayGlyph,
 } from "@mage-knight/shared";
 import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
-import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
+import type { ScenarioMapDefaults, ScenarioMapTile } from "../../rust/generated/scenarioMaps";
+import {
+  CUSTOM_MAP_SHAPE_BUTTON_LABELS,
+  minCountrysideForShape,
+  type ResolvedMapSettings,
+} from "./customMapPreview";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
 import type { SetupCityLevelInfo, SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
@@ -112,6 +123,8 @@ interface AdventureStepProps {
   readonly onToggleAmbushVariant?: () => void;
   readonly pursuitVariant?: boolean;
   readonly onTogglePursuitVariant?: () => void;
+  readonly rampageVariant?: RampageVariant;
+  readonly onRampageVariantChange?: (variant: RampageVariant) => void;
   readonly volkareCampTile?: VolkareCampVariantMode;
   readonly onVolkareCampTileChange?: (mode: VolkareCampVariantMode) => void;
   /** Solo-only Lost Legion variant toggle (omitted for multiplayer/online). */
@@ -141,6 +154,12 @@ interface AdventureStepProps {
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
+  readonly customMapDefaults?: ScenarioMapDefaults;
+  readonly customMapSettings?: ResolvedMapSettings;
+  readonly customMapModified?: boolean;
+  readonly customMapError?: string | null;
+  readonly onCustomMapChange?: (next: ResolvedMapSettings) => void;
+  readonly onResetCustomMap?: () => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -179,6 +198,8 @@ export function AdventureStep({
   onToggleAmbushVariant,
   pursuitVariant,
   onTogglePursuitVariant,
+  rampageVariant,
+  onRampageVariantChange,
   volkareCampTile,
   onVolkareCampTileChange,
   controlOverOffers,
@@ -207,6 +228,12 @@ export function AdventureStep({
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
+  customMapDefaults,
+  customMapSettings,
+  customMapModified = false,
+  customMapError = null,
+  onCustomMapChange,
+  onResetCustomMap,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
@@ -577,6 +604,28 @@ export function AdventureStep({
             </div>
           )}
 
+        {rampageVariant !== undefined && onRampageVariantChange && (
+          <div
+            className="setup-feature__option"
+            role="group"
+            aria-label={RAMPAGE_VARIANT_LABEL}
+            title={RAMPAGE_VARIANT_DESCRIPTION}
+          >
+            <span className="setup-feature__option-label">{RAMPAGE_VARIANT_LABEL}</span>
+            {ALL_RAMPAGE_VARIANTS.map((variant) => (
+              <button
+                key={variant}
+                type="button"
+                className={`setup-toggle ${rampageVariant === variant ? "is-on" : ""}`}
+                onClick={() => onRampageVariantChange(variant)}
+                aria-pressed={rampageVariant === variant}
+              >
+                {RAMPAGE_VARIANT_DISPLAY_NAMES[variant]}
+              </button>
+            ))}
+          </div>
+        )}
+
         {higherLevelStartEnabled &&
           higherLevelStartingLevel !== undefined &&
           higherLevelInfluencePerLevel !== undefined &&
@@ -822,6 +871,119 @@ export function AdventureStep({
             </div>
           );
         })()}
+
+        {customMapDefaults &&
+          customMapSettings &&
+          onCustomMapChange &&
+          onResetCustomMap && (() => {
+            const minCs = minCountrysideForShape(customMapSettings.mapShape);
+            const tileCountsEditable = customMapDefaults.allowsTileCounts;
+            const steppers: readonly {
+              readonly label: string;
+              readonly value: number;
+              readonly min: number;
+              readonly max: number;
+              readonly disabled: boolean;
+              readonly onChange: (value: number) => void;
+            }[] = [
+              {
+                label: "Countryside",
+                value: customMapSettings.countrysideTileCount,
+                min: minCs,
+                max: customMapDefaults.maxCountrysideTileCount,
+                disabled: !tileCountsEditable,
+                onChange: (value) =>
+                  onCustomMapChange({ ...customMapSettings, countrysideTileCount: value }),
+              },
+              {
+                label: "Core",
+                value: customMapSettings.coreTileCount,
+                min: customMapDefaults.minCoreTileCount,
+                max: customMapDefaults.maxCoreTileCount,
+                disabled: !tileCountsEditable,
+                onChange: (value) =>
+                  onCustomMapChange({ ...customMapSettings, coreTileCount: value }),
+              },
+              {
+                label: "City",
+                value: customMapSettings.cityTileCount,
+                min: 0,
+                max: customMapDefaults.maxCityTileCount,
+                disabled: !tileCountsEditable,
+                onChange: (value) =>
+                  onCustomMapChange({ ...customMapSettings, cityTileCount: value }),
+              },
+            ];
+            return (
+              <div className="setup-feature__option" role="group" aria-label="Map & Tiles">
+                <span className="setup-feature__option-label">Map & Tiles</span>
+                {CUSTOM_MAP_SHAPES.map((shape) => {
+                  const isSelected = customMapSettings.mapShape === shape;
+                  return (
+                    <button
+                      key={shape}
+                      type="button"
+                      className={`setup-toggle ${isSelected ? "is-on" : ""}`}
+                      onClick={() => onCustomMapChange({ ...customMapSettings, mapShape: shape })}
+                      aria-pressed={isSelected}
+                    >
+                      {CUSTOM_MAP_SHAPE_BUTTON_LABELS[shape]}
+                    </button>
+                  );
+                })}
+                <div className="setup-day-night__editor">
+                  {steppers.map(({ label, value, min, max, disabled, onChange }) => (
+                    <div key={label} className="setup-map-stepper">
+                      <span className="setup-map-stepper__label">{label}</span>
+                      <button
+                        type="button"
+                        className="setup-toggle setup-day-night__step"
+                        disabled={disabled || value <= min}
+                        aria-label={`Decrease ${label.toLowerCase()} tiles`}
+                        onClick={() => onChange(Math.max(min, value - 1))}
+                      >
+                        −
+                      </button>
+                      <span
+                        className={`setup-city-level__value ${customMapModified ? "is-custom" : ""}`}
+                        aria-live="polite"
+                      >
+                        {value}
+                      </span>
+                      <button
+                        type="button"
+                        className="setup-toggle setup-day-night__step"
+                        disabled={disabled || value >= max}
+                        aria-label={`Increase ${label.toLowerCase()} tiles`}
+                        onClick={() => onChange(Math.min(max, value + 1))}
+                      >
+                        +
+                      </button>
+                    </div>
+                  ))}
+                  {!tileCountsEditable && (
+                    <p className="setup-day-night__note">
+                      This scenario uses all available tiles; only the map shape can be changed.
+                    </p>
+                  )}
+                  {customMapError && (
+                    <p className="setup-alert" role="alert">
+                      {customMapError}
+                    </p>
+                  )}
+                  {(customMapModified || customMapError) && (
+                    <button
+                      type="button"
+                      className="setup-toggle"
+                      onClick={onResetCustomMap}
+                    >
+                      Reset to scenario defaults
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
         {dayNightSequence && onDayNightSequenceChange && (
           <div className="setup-feature__option" role="group" aria-label="Day / Night">
