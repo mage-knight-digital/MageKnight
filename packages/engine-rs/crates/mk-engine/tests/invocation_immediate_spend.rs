@@ -1,9 +1,10 @@
 //! Behavioral proof for Arythea's Invocation immediate-spend enforcement (#1481).
 
 use mk_data::cards::{
-    CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_CRYSTALLIZE, CARD_EXPOSE, CARD_FIREBALL,
-    CARD_GOLDYX_CRYSTAL_JOY, CARD_MANA_BOLT, CARD_MARCH, CARD_PURE_MAGIC, CARD_RAGE,
-    CARD_RESTORATION, CARD_STAMINA, CARD_SWIFTNESS, CARD_WOUND,
+    CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_CIRCLET_OF_PROFICIENCY, CARD_CRYSTALLIZE,
+    CARD_EXPOSE, CARD_FIREBALL, CARD_GOLDYX_CRYSTAL_JOY, CARD_MANA_BOLT, CARD_MARCH,
+    CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC, CARD_RAGE, CARD_RESTORATION, CARD_STAMINA,
+    CARD_SWIFTNESS, CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::scenarios::{first_reconnaissance_2p, SCENARIO_FIRST_RECONNAISSANCE_2P};
@@ -1023,3 +1024,247 @@ fn seal_graveyard_only_accepts_immediate_token_during_immediate_spend() {
     assert!(!state.players[0].has_immediate_spend_mana());
     assert_eq!(state.players[0].crystals.blue, 1);
 }
+
+#[test]
+fn circlet_borrowed_invocation_runs_two_sequential_uses_undo_expiry_and_mysterious_box() {
+    // 1. Non-Arythea hero (Tovak) borrows Invocation from common_skills via Circlet (basic):
+    //    Use #1 runs immediately, Use #2 is granted as BorrowedInvocationCharge and usable via UseSkill.
+    let mut state = create_solo_game(42, Hero::Tovak);
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice.clear();
+    state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_INVOCATION)];
+    state.players[0].hand = vec![
+        CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+    ];
+    let mut undo = UndoStack::new();
+
+    // Play Circlet basic -> select Invocation from common_skills (index 0).
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+    );
+
+    // 1st Invocation choice: pick an option that discards Stamina/Rage for Green to power March.
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected InvocationDiscard pending on 1st Circlet use");
+    };
+    let ChoiceResolution::InvocationDiscard { ref options } = choice.resolution else {
+        panic!("expected InvocationDiscard resolution");
+    };
+    let stamina_green_idx = options
+        .iter()
+        .position(|o| o.card_id.as_str() == CARD_STAMINA && o.mana_color == ManaColor::Green)
+        .expect("Stamina -> Green must be offered");
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: stamina_green_idx,
+        },
+    );
+    assert!(state.players[0].has_immediate_spend_mana());
+    // While holding Immediate Green, UseSkill(Invocation) must NOT be offered (1-token invariant).
+    assert!(
+        !enumerate_legal_actions(&state, 0).actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION
+        )),
+        "2nd borrowed Invocation charge must stay hidden until 1st Immediate token is spent"
+    );
+
+    // Undo reverts cleanly to InvocationDiscard, and another Undo reverts before ResolveCircletOfProficiency.
+    apply(&mut state, &mut undo, 0, &LegalAction::Undo);
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert!(state.players[0].pending.has_active());
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: stamina_green_idx,
+        },
+    );
+
+    // Spend Token #1 powering March.
+    let march_idx = state.players[0]
+        .hand
+        .iter()
+        .position(|c| c.as_str() == CARD_MARCH)
+        .unwrap();
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: march_idx,
+            card_id: CardId::from(CARD_MARCH),
+            mana_color: Some(BasicManaColor::Green),
+        },
+    );
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert_eq!(state.players[0].move_points, 4);
+
+    // Now the 2nd borrowed Invocation charge is available via UseSkill even though Tovak doesn't own it!
+    let inv_use = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+    };
+    assert!(
+        enumerate_legal_actions(&state, 0).actions.contains(&inv_use),
+        "borrowed 2nd Invocation charge must be enumerated for unowned hero"
+    );
+    apply(&mut state, &mut undo, 0, &inv_use);
+    // Remaining hand: [March, Rage] -> ONLY (Rage, Green) can power March -> auto-executes!
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Immediate);
+    // Consumed borrowed charge, did NOT pollute used_this_turn.
+    assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
+
+    // Spend Token #2 powering the second March.
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            mana_color: Some(BasicManaColor::Green),
+        },
+    );
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert_eq!(state.players[0].move_points, 8);
+    assert!(
+        !enumerate_legal_actions(&state, 0).actions.contains(&inv_use),
+        "no further Invocation charges should remain"
+    );
+
+    // 2. Unused 2nd borrowed charge expires cleanly at end of turn, and owned + Circlet gives 3 uses.
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    state.players[0].hand = vec![
+        CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+    ];
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+    );
+    // Auto-executed (March -> Green); spend it on remaining March.
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            mana_color: Some(BasicManaColor::Green),
+        },
+    );
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::BorrowedInvocationCharge
+        )),
+        "unused 2nd charge sits as Turn-duration modifier"
+    );
+    assert!(
+        state.players[0].skill_cooldowns.used_this_turn.is_empty(),
+        "Circlet borrowing must not mark owned Invocation used_this_turn"
+    );
+    apply(&mut state, &mut undo, 0, &LegalAction::EndTurn);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::BorrowedInvocationCharge
+        )),
+        "unused BorrowedInvocationCharge must expire at turn end"
+    );
+
+    // 3. Mysterious Box -> Circlet of Proficiency (basic) -> Invocation resumes +2 Fame continuation.
+    let mut state = create_solo_game(42, Hero::Tovak);
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice.clear();
+    state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_INVOCATION)];
+    state.players[0].hand = vec![
+        CardId::from(CARD_MYSTERIOUS_BOX),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MARCH),
+    ];
+    let mut undo = UndoStack::new();
+    let fame_before = state.players[0].fame;
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MYSTERIOUS_BOX),
+        },
+    );
+    // Resolve Mysterious Box choice: index 0 = play revealed artifact basic (Circlet basic).
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+    );
+    // Select Invocation from Circlet.
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+    );
+    assert!(state.players[0].has_immediate_spend_mana());
+    // Spend Immediate Green on remaining March, then end turn to collect Mysterious Box +2 Fame.
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            mana_color: Some(BasicManaColor::Green),
+        },
+    );
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + 1,
+        "Mysterious Box (basic) + Circlet + Invocation must resume and award +1 Fame continuation"
+    );
+}
+

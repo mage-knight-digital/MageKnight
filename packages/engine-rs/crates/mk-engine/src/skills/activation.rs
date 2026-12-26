@@ -379,6 +379,35 @@ fn dispatch_non_interactive_custom_skill(
 // Skill activation
 // =============================================================================
 
+/// Whether `player_idx` holds a Turn-scoped borrowed Arythea Invocation charge
+/// granted by Circlet of Proficiency (basic).
+pub(crate) fn has_borrowed_invocation_charge(state: &GameState, player_idx: usize) -> bool {
+    let player_id = &state.players[player_idx].id;
+    state.active_modifiers.iter().any(|m| {
+        crate::modifiers::modifier_applies_to_player(m, player_id)
+            && matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::BorrowedInvocationCharge
+            )
+    })
+}
+
+fn consume_borrowed_invocation_charge(state: &mut GameState, player_idx: usize) -> bool {
+    let player_id = &state.players[player_idx].id;
+    if let Some(pos) = state.active_modifiers.iter().position(|m| {
+        crate::modifiers::modifier_applies_to_player(m, player_id)
+            && matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::BorrowedInvocationCharge
+            )
+    }) {
+        state.active_modifiers.remove(pos);
+        true
+    } else {
+        false
+    }
+}
+
 pub(crate) fn apply_use_skill(
     state: &mut GameState,
     player_idx: usize,
@@ -438,28 +467,34 @@ pub(crate) fn apply_use_skill(
         ));
     }
 
-    // Mark cooldown
-    let player = &mut state.players[player_idx];
+    // Mark cooldown (or consume a Turn-scoped Circlet borrowed Invocation charge).
     match def.usage_type {
         SkillUsageType::OncePerTurn => {
-            if player.flags.contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT) {
+            if state.players[player_idx]
+                .flags
+                .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+            {
                 return Err(ApplyError::InternalError(
                     "Once-per-turn skills are unavailable in limited combat".into(),
                 ));
             }
-            player
-                .skill_cooldowns
-                .used_this_turn
-                .push(skill_id.clone());
+            if !(skill_id.as_str() == SKILL_ARYTHEA_INVOCATION
+                && consume_borrowed_invocation_charge(state, player_idx))
+            {
+                state.players[player_idx]
+                    .skill_cooldowns
+                    .used_this_turn
+                    .push(skill_id.clone());
+            }
         }
         SkillUsageType::OncePerRound if skill_id.as_str() == SKILL_KRANG_SHAMANIC_RITUAL => {
-            let flipped = &mut player.skill_flip_state.flipped_skills;
+            let flipped = &mut state.players[player_idx].skill_flip_state.flipped_skills;
             if !flipped.contains(skill_id) {
                 flipped.push(skill_id.clone());
             }
         }
         SkillUsageType::OncePerRound | SkillUsageType::Interactive => {
-            player
+            state.players[player_idx]
                 .skill_cooldowns
                 .used_this_round
                 .push(skill_id.clone());
@@ -684,8 +719,28 @@ pub(crate) fn apply_borrowed_skill(
         ));
     }
 
-    // Compendium special cases for Krang's flip-capable and wheel skills:
+    // Compendium / immediate-spend special cases for Circlet of Proficiency (basic):
     match skill_id.as_str() {
+        // WHY: Running two consecutive InvocationDiscard prompts before returning to the
+        // turn loop creates 2-token sequential deadlock/ordering traps (e.g. discarding the
+        // 1st token's consumer). Run the 1st use now and grant the 2nd as a Turn-scoped
+        // BorrowedInvocationCharge so at most one Immediate token exists at any time.
+        SKILL_ARYTHEA_INVOCATION => {
+            if !skills_complex::has_invocation_options(state, player_idx, None) {
+                return Err(ApplyError::InternalError(
+                    "Invocation: no immediately spendable mana options".into(),
+                ));
+            }
+            push_skill_modifier(
+                state,
+                player_idx,
+                skill_id,
+                ModifierDuration::Turn,
+                ModifierScope::SelfScope,
+                ModifierEffect::BorrowedInvocationCharge,
+            );
+            return skills_complex::apply_invocation(state, player_idx, skill_id);
+        }
         // Compendium (Master of Chaos + Circlet): roll a spare mana die, then take
         // the next two clockwise effects in order without mutating owned wheel state.
         SKILL_KRANG_MASTER_OF_CHAOS => {

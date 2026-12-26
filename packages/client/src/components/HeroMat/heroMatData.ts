@@ -29,6 +29,17 @@ export function extractSkillActions(actions: readonly LegalAction[]): SkillActio
 }
 
 /**
+ * Usable skills granted temporarily (e.g. a Circlet-borrowed Invocation charge)
+ * that are not in the player's owned `skills` list.
+ */
+export function extractBorrowedUsableSkills(
+  usable: ReadonlyMap<string, LegalAction>,
+  ownedSkills: readonly string[],
+): readonly [string, LegalAction][] {
+  return [...usable].filter(([skillId]) => !ownedSkills.includes(skillId));
+}
+
+/**
  * Fame needed for the next level, or null at the top of the track. Fame can run
  * ahead of the level while a level-up waits for the end of the turn.
  */

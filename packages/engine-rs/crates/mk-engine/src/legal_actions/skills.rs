@@ -3,9 +3,10 @@
 //! Produces `UseSkill` legal actions for skills the player can currently activate.
 
 use mk_data::skills::{
-    get_skill, SkillUsageType, SKILL_ARYTHEA_MOTIVATION, SKILL_BRAEVALAR_REGENERATE,
-    SKILL_GOLDYX_MOTIVATION, SKILL_KRANG_REGENERATE, SKILL_NOROWAS_MOTIVATION,
-    SKILL_TOVAK_I_FEEL_NO_PAIN, SKILL_TOVAK_MOTIVATION, SKILL_WOLFHAWK_MOTIVATION,
+    get_skill, SkillUsageType, SKILL_ARYTHEA_INVOCATION, SKILL_ARYTHEA_MOTIVATION,
+    SKILL_BRAEVALAR_REGENERATE, SKILL_GOLDYX_MOTIVATION, SKILL_KRANG_REGENERATE,
+    SKILL_NOROWAS_MOTIVATION, SKILL_TOVAK_I_FEEL_NO_PAIN, SKILL_TOVAK_MOTIVATION,
+    SKILL_WOLFHAWK_MOTIVATION,
 };
 use mk_types::legal_action::LegalAction;
 use mk_types::state::GameState;
@@ -75,6 +76,23 @@ pub(super) fn enumerate_skill_activations(
         actions.push(LegalAction::UseSkill {
             skill_id: skill_id.clone(),
         });
+    }
+
+    // Turn-scoped borrowed Arythea Invocation charge granted by Circlet of Proficiency (basic).
+    if crate::skills::activation::has_borrowed_invocation_charge(state, player_idx) {
+        let inv_id = mk_types::ids::SkillId::from(SKILL_ARYTHEA_INVOCATION);
+        let already_emitted = actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if *skill_id == inv_id));
+        if !already_emitted {
+            if let Some(def) = get_skill(SKILL_ARYTHEA_INVOCATION) {
+                if crate::skills::activation::is_skill_usable_in_context(
+                    state, player_idx, &inv_id, &def, None,
+                ) {
+                    actions.push(LegalAction::UseSkill { skill_id: inv_id });
+                }
+            }
+        }
     }
 }
 

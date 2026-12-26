@@ -21,7 +21,7 @@ import { getCrystalSpriteStyle, getTacticSpriteStyle } from "../../utils/cardAtl
 import { skillImagePath } from "../../utils/skillImagePath";
 import { getSkillDescription } from "../../rust/generated/skillDescriptions";
 import { getTableUnit } from "../../utils/tableLayout";
-import { extractSkillActions, getNextLevelFame } from "./heroMatData";
+import { extractBorrowedUsableSkills, extractSkillActions, getNextLevelFame } from "./heroMatData";
 import "./HeroMat.css";
 
 const CRYSTAL_COLORS = [MANA_RED, MANA_BLUE, MANA_GREEN, MANA_WHITE] as const;
@@ -128,7 +128,9 @@ export function HeroMat({ tabs }: HeroMatProps) {
   const heroName = HERO_NAMES[player.hero as HeroId];
   const nextLevelFame = getNextLevelFame(player.level, player.fame);
   const reputation = player.reputation > 0 ? `+${player.reputation}` : `${player.reputation}`;
-  const hasSkills = player.skills.length > 0 || skillActions.returnable.size > 0;
+  const borrowedUsableSkills = extractBorrowedUsableSkills(skillActions.usable, player.skills);
+  const hasSkills =
+    player.skills.length > 0 || borrowedUsableSkills.length > 0 || skillActions.returnable.size > 0;
 
   return (
     <section
@@ -151,6 +153,15 @@ export function HeroMat({ tabs }: HeroMatProps) {
               />
             );
           })}
+          {borrowedUsableSkills.map(([skillId, action]) => (
+            <SkillToken
+              key={`borrowed-${skillId}`}
+              skillId={skillId}
+              action={action}
+              label={formatEntityName(skillId)}
+              onUse={handleUse}
+            />
+          ))}
           {[...skillActions.returnable].map(([skillId, action]) => (
             <SkillToken
               key={`return-${skillId}`}
