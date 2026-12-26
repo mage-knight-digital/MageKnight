@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -198,7 +199,7 @@ def run_game_for_replay(
     return result
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate replay files from a trained checkpoint")
     parser.add_argument("checkpoint", help="Path to checkpoint .pt file")
     parser.add_argument("--seeds", default="1-10", help="Seed range (e.g. '1-10' or '1,5,42')")
@@ -209,7 +210,7 @@ def main() -> int:
     parser.add_argument("--commerce-oracle", action="store_true", default=False, help="Auto-resolve commerce via search oracle")
     parser.add_argument("--greedy", action="store_true", default=False, help="Use greedy (argmax) action selection instead of sampling")
     parser.add_argument("--artifact", action="store_true", default=False, help="Generate UI-viewable artifact files (with full state snapshots)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     # Parse seeds
     if "-" in args.seeds and "," not in args.seeds:
@@ -238,6 +239,7 @@ def main() -> int:
     # Generate replays
     suffix = "artifacts" if args.artifact else "replays"
     print(f"Generating {len(seeds)} {suffix} → {output_dir}/")
+    first_out_path: Path | None = None
     for seed in seeds:
         hero = resolve_hero(args.hero, seed)
         replay = run_game_for_replay(
@@ -252,16 +254,21 @@ def main() -> int:
         out_path = output_dir / f"seed_{seed}_{hero}_{replay['score']}score.json"
         with open(out_path, "w") as f:
             json.dump(replay, f)
+        if first_out_path is None:
+            first_out_path = out_path
 
         print(f"  seed={seed:>4d}  hero={hero:<12s}  steps={replay['steps']:>4d}  fame={replay['fame']:>3d}  score={replay['score']:>3d}  lv={replay['level']}  r={replay['round']}  {replay['outcome']}")
 
-    print(f"\nDone!")
+    print("\nDone!")
     if args.artifact:
         print(f"Load in UI: drag & drop any artifact from {output_dir}/ into the replay viewer")
-    else:
-        print(f"Step through with:")
-        print(f"  cd packages/engine-rs")
-        print(f"  cargo run --release -p mk-cli -- --replay ../../packages/python-sdk/{output_dir}/seed_1.json --step")
+    elif first_out_path is not None:
+        print("Step through with:")
+        print("  cd packages/engine-rs")
+        print(
+            "  cargo run --release -p mk-cli -- "
+            f"--replay {shlex.quote(str(first_out_path.resolve()))} --step"
+        )
     return 0
 
 

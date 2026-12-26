@@ -220,11 +220,10 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     const cardId = handArray[index];
     if (!cardId) return;
 
-    const playability = playableCardMap.get(index);
     const actions = cardActions.get(index);
 
     // Don't allow selecting non-playable cards
-    if (!playability || !actions || actions.cardId !== cardId) {
+    if (!actions || actions.cardId !== cardId) {
       return;
     }
 
@@ -240,11 +239,10 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
         cardId,
         cardIndex: index,
         snapshotEpoch: epoch,
-        playability,
         cardActions: actions,
       });
     }
-  }, [isMyTurn, handArray, playableCardMap, cardActions, activeMenuState, cardInteractionDispatch, epoch]);
+  }, [isMyTurn, handArray, cardActions, activeMenuState, cardInteractionDispatch, epoch]);
 
   const handleOpenUnit = useCallback(
     (unitInstanceId: string | null) => {

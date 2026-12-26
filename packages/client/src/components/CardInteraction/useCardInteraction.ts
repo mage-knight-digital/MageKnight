@@ -13,7 +13,6 @@ import {
   CARD_INTERACTION_STATE_COMPLETING,
   CARD_INTERACTION_STATE_EFFECT_CHOICE,
   CARD_INTERACTION_STATE_IDLE,
-  CARD_INTERACTION_STATE_MANA_SELECT,
   type CardInteractionAction,
   type CardInteractionState,
 } from "./types";
@@ -27,8 +26,6 @@ interface UseCardInteractionResult {
   readonly isMenuOpen: boolean;
   /** Whether in action selection state */
   readonly isActionSelect: boolean;
-  /** Whether in mana selection state */
-  readonly isManaSelect: boolean;
   /** Whether in effect choice state */
   readonly isEffectChoice: boolean;
   /** Whether in completing state (action being sent) */
@@ -57,7 +54,6 @@ export function useCardInteraction(): UseCardInteractionResult {
     dispatch,
     isMenuOpen: state.type !== CARD_INTERACTION_STATE_IDLE,
     isActionSelect: state.type === CARD_INTERACTION_STATE_ACTION_SELECT,
-    isManaSelect: state.type === CARD_INTERACTION_STATE_MANA_SELECT,
     isEffectChoice: state.type === CARD_INTERACTION_STATE_EFFECT_CHOICE,
     isCompleting: state.type === CARD_INTERACTION_STATE_COMPLETING,
   };
@@ -81,7 +77,6 @@ export function useCardInteractionOptional(): UseCardInteractionResult | null {
     dispatch,
     isMenuOpen: state.type !== CARD_INTERACTION_STATE_IDLE,
     isActionSelect: state.type === CARD_INTERACTION_STATE_ACTION_SELECT,
-    isManaSelect: state.type === CARD_INTERACTION_STATE_MANA_SELECT,
     isEffectChoice: state.type === CARD_INTERACTION_STATE_EFFECT_CHOICE,
     isCompleting: state.type === CARD_INTERACTION_STATE_COMPLETING,
   };

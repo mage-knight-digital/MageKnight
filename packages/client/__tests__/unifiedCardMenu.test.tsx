@@ -5,7 +5,6 @@ import {
   CARD_MARCH,
   PLAY_SIDEWAYS_AS_MOVE,
   type CardId,
-  type PlayableCard,
 } from "@mage-knight/shared";
 import { loadAtlas, resetAtlasCache } from "../src/utils/cardAtlas";
 import { GameContext } from "../src/contexts/GameContext";
@@ -34,18 +33,6 @@ import { createPixiDomHarness } from "./helpers/pixiDomHarness";
 const UNDO: LegalAction = "Undo";
 const CARD_IMPROVISATION = "improvisation" as CardId;
 
-const IMPROVISATION_PLAYABILITY: PlayableCard = {
-  cardId: CARD_IMPROVISATION,
-  name: "Improvisation",
-  canPlayBasic: true,
-  canPlayPowered: false,
-  basicEffectDescription: "",
-  poweredEffectDescription: "",
-  isSpell: false,
-  canPlaySideways: true,
-  sidewaysOptions: [{ as: PLAY_SIDEWAYS_AS_MOVE, value: 1 }],
-};
-
 interface HarnessHandle {
   state: CardInteractionState;
   dispatch: (action: CardInteractionAction) => void;
@@ -69,7 +56,6 @@ function openImprovisation(handle: HarnessHandle, epoch: number, legalActions: L
       cardId: CARD_IMPROVISATION,
       cardIndex: 0,
       snapshotEpoch: epoch,
-      playability: IMPROVISATION_PLAYABILITY,
       cardActions,
     });
   });

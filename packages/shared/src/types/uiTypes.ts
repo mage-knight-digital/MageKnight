@@ -8,19 +8,11 @@
 import type { HexCoord } from "../hex.js";
 import type { CardId, ManaColor } from "../ids.js";
 import type {
-  ManaSourceType,
   PLAY_SIDEWAYS_AS_ATTACK,
   PLAY_SIDEWAYS_AS_BLOCK,
   PLAY_SIDEWAYS_AS_INFLUENCE,
   PLAY_SIDEWAYS_AS_MOVE,
 } from "../valueConstants.js";
-
-/** Info about the mana source used to power a card. */
-export interface ManaSourceInfo {
-  readonly type: ManaSourceType;
-  readonly color: ManaColor;
-  readonly dieId?: string; // Required when type is "die"
-}
 
 // ============================================================================
 // Movement
@@ -63,8 +55,6 @@ export interface PlayableCard {
   readonly canPlayPowered: boolean;
   readonly requiredMana?: ManaColor; // For powered effect (spell's color, not black)
   readonly isSpell?: boolean; // If true, powered effect needs black + requiredMana
-  /** Pre-computed mana source(s) for powered play. Action cards: [source], Spells: [blackSource, colorSource]. */
-  readonly poweredManaOptions?: readonly ManaSourceInfo[];
   readonly canPlaySideways: boolean;
   readonly sidewaysOptions?: readonly SidewaysOption[];
   readonly basicEffectDescription: string;

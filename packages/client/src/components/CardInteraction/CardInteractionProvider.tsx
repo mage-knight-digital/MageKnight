@@ -16,20 +16,15 @@ import {
   CARD_INTERACTION_OPEN_MENU,
   CARD_INTERACTION_CLOSE_MENU,
   CARD_INTERACTION_SELECT_BASIC,
-  CARD_INTERACTION_SELECT_POWERED,
   CARD_INTERACTION_SELECT_SIDEWAYS,
-  CARD_INTERACTION_SELECT_MANA_SOURCE,
-  CARD_INTERACTION_BACK_TO_ACTION_SELECT,
   CARD_INTERACTION_SELECT_CHOICE,
   CARD_INTERACTION_ENGINE_CHOICE_REQUIRED,
   CARD_INTERACTION_ACTION_COMPLETED,
   CARD_INTERACTION_STATE_ACTION_SELECT,
   CARD_INTERACTION_STATE_COMPLETING,
   CARD_INTERACTION_STATE_EFFECT_CHOICE,
-  CARD_INTERACTION_STATE_MANA_SELECT,
 } from "./types";
 import { CardInteractionContext } from "./CardInteractionContext";
-import { MANA_BLACK, type ManaColor } from "@mage-knight/shared";
 
 // ============================================================================
 // Reducer
@@ -46,7 +41,6 @@ function cardInteractionReducer(
         cardId: action.cardId,
         cardIndex: action.cardIndex,
         snapshotEpoch: action.snapshotEpoch,
-        playability: action.playability,
         cardActions: action.cardActions,
       };
     }
@@ -65,70 +59,7 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: state.snapshotEpoch,
-        playability: state.playability,
         cardActions: state.cardActions,
-      };
-    }
-
-    case CARD_INTERACTION_SELECT_POWERED: {
-      if (state.type !== CARD_INTERACTION_STATE_ACTION_SELECT) {
-        console.warn("[CardInteraction] SELECT_POWERED in wrong state:", state.type);
-        return state;
-      }
-
-      const isSpell = state.playability.isSpell;
-      const requiredMana = state.playability.requiredMana;
-
-      if (isSpell && action.blackSources && action.blackSources.length > 0) {
-        // Spell: Start two-step mana selection with black mana first
-        return {
-          type: CARD_INTERACTION_STATE_MANA_SELECT,
-          cardId: state.cardId,
-          cardIndex: state.cardIndex,
-          snapshotEpoch: state.snapshotEpoch,
-          playability: state.playability,
-          cardActions: state.cardActions,
-          requiredColor: MANA_BLACK,
-          availableSources: action.blackSources,
-          spellStep: "black",
-        };
-      }
-
-      if (action.availableSources.length === 0) {
-        // No mana sources needed (shouldn't happen for powered, but handle gracefully)
-        return {
-          type: CARD_INTERACTION_STATE_COMPLETING,
-          cardId: state.cardId,
-          cardIndex: state.cardIndex,
-          snapshotEpoch: state.snapshotEpoch,
-          playability: state.playability,
-          cardActions: state.cardActions,
-        };
-      }
-
-      if (action.availableSources.length === 1 && !isSpell) {
-        // Single source for non-spell: auto-select and go to completing
-        // The selected source will be passed via the action handler
-        return {
-          type: CARD_INTERACTION_STATE_COMPLETING,
-          cardId: state.cardId,
-          cardIndex: state.cardIndex,
-          snapshotEpoch: state.snapshotEpoch,
-          playability: state.playability,
-          cardActions: state.cardActions,
-        };
-      }
-
-      // Multiple sources for action card: show mana selection
-      return {
-        type: CARD_INTERACTION_STATE_MANA_SELECT,
-        cardId: state.cardId,
-        cardIndex: state.cardIndex,
-        snapshotEpoch: state.snapshotEpoch,
-        playability: state.playability,
-        cardActions: state.cardActions,
-        requiredColor: requiredMana as ManaColor,
-        availableSources: action.availableSources,
       };
     }
 
@@ -142,75 +73,6 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: state.snapshotEpoch,
-        playability: state.playability,
-        cardActions: state.cardActions,
-      };
-    }
-
-    case CARD_INTERACTION_SELECT_MANA_SOURCE: {
-      if (state.type !== CARD_INTERACTION_STATE_MANA_SELECT) {
-        console.warn("[CardInteraction] SELECT_MANA_SOURCE in wrong state:", state.type);
-        return state;
-      }
-
-      if (state.spellStep === "black") {
-        // Spell: black mana selected, now need color mana
-        // Note: availableSources for color step will be set by the component
-        // that has access to game state. For now we transition but expect
-        // the component to update availableSources.
-        return {
-          type: CARD_INTERACTION_STATE_MANA_SELECT,
-          cardId: state.cardId,
-          cardIndex: state.cardIndex,
-          snapshotEpoch: state.snapshotEpoch,
-          playability: state.playability,
-          cardActions: state.cardActions,
-          requiredColor: state.playability.requiredMana as ManaColor,
-          availableSources: [], // Will be populated by component
-          spellStep: "color",
-          blackSource: action.source,
-        };
-      }
-
-      // Either spell color step or action card: complete the selection
-      return {
-        type: CARD_INTERACTION_STATE_COMPLETING,
-        cardId: state.cardId,
-        cardIndex: state.cardIndex,
-        snapshotEpoch: state.snapshotEpoch,
-        playability: state.playability,
-        cardActions: state.cardActions,
-      };
-    }
-
-    case CARD_INTERACTION_BACK_TO_ACTION_SELECT: {
-      if (state.type !== CARD_INTERACTION_STATE_MANA_SELECT) {
-        console.warn("[CardInteraction] BACK_TO_ACTION_SELECT in wrong state:", state.type);
-        return state;
-      }
-
-      if (state.spellStep === "color") {
-        // Spell color step: go back to black step
-        return {
-          type: CARD_INTERACTION_STATE_MANA_SELECT,
-          cardId: state.cardId,
-          cardIndex: state.cardIndex,
-          snapshotEpoch: state.snapshotEpoch,
-          playability: state.playability,
-          cardActions: state.cardActions,
-          requiredColor: MANA_BLACK,
-          availableSources: [], // Will be populated by component
-          spellStep: "black",
-        };
-      }
-
-      // Black step or action card: go back to action select
-      return {
-        type: CARD_INTERACTION_STATE_ACTION_SELECT,
-        cardId: state.cardId,
-        cardIndex: state.cardIndex,
-        snapshotEpoch: state.snapshotEpoch,
-        playability: state.playability,
         cardActions: state.cardActions,
       };
     }
@@ -227,7 +89,6 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: action.snapshotEpoch,
-        playability: state.playability,
         cardActions: state.cardActions,
         isAnswer: true,
       };
@@ -243,7 +104,6 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         snapshotEpoch: state.snapshotEpoch,
-        playability: state.playability,
         cardActions: state.cardActions,
         pendingChoice: action.pendingChoice,
       };

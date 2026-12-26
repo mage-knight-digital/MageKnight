@@ -56,7 +56,6 @@ import {
   CARD_INTERACTION_STATE_COMPLETING,
   CARD_INTERACTION_STATE_EFFECT_CHOICE,
   CARD_INTERACTION_STATE_IDLE,
-  CARD_INTERACTION_STATE_MANA_SELECT,
 } from "./types";
 import "./UnifiedCardMenu.css";
 
@@ -155,8 +154,7 @@ export function UnifiedCardMenu() {
   // A held card belongs to the snapshot that supplied its actions.
   useEffect(() => {
     if (
-      (interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT ||
-        interactionState.type === CARD_INTERACTION_STATE_MANA_SELECT) &&
+      interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT &&
       interactionState.snapshotEpoch !== epoch
     ) {
       dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
