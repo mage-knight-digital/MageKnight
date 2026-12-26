@@ -73,16 +73,24 @@ export function getCardStageRect(viewport: Viewport): CardStageRect {
 export function getCardStageAsideLayout(
   viewport: Viewport,
   stage: CardStageRect,
+  bottomClearance = STAGE_EDGE_MARGIN,
 ): CardStageAsideLayout {
   const rightEdge = stage.left + stage.width;
   const rightSpace = viewport.width - rightEdge;
   if (rightSpace >= ASIDE_BESIDE_MIN_WIDTH) {
     const maxWidth = Math.max(0, rightSpace - STAGE_EDGE_MARGIN);
-    const maxHeight = Math.max(0, viewport.height - stage.top - STAGE_EDGE_MARGIN);
+    const reservedBottom = Math.max(STAGE_EDGE_MARGIN, bottomClearance);
+    const availableBottom = Math.max(STAGE_EDGE_MARGIN, viewport.height - reservedBottom);
+    const minNeededHeight = Math.min(260, availableBottom - STAGE_EDGE_MARGIN);
+    const top = Math.max(
+      STAGE_EDGE_MARGIN,
+      Math.min(stage.top, availableBottom - minNeededHeight),
+    );
+    const maxHeight = Math.max(0, availableBottom - top);
     return {
       placement: "beside",
       left: rightEdge,
-      top: stage.top,
+      top,
       maxWidth,
       maxHeight,
       isNarrow: maxWidth - ASIDE_GAP < ASIDE_TWO_COL_MIN_WIDTH,

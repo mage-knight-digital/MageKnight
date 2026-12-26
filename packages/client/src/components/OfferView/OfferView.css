@@ -58,9 +58,22 @@
 }
 
 .offer-view__tabs {
+  position: relative;
   display: flex;
   gap: 2rem;
-  border-bottom: 1px solid var(--brass-subtle);
+  padding-bottom: 0.5rem;
+  border-bottom: 0;
+}
+.offer-view__tabs::after {
+  content: "";
+  position: absolute;
+  left: -1.5rem;
+  right: -1.5rem;
+  bottom: -0.5rem;
+  height: 1.15rem;
+  background: var(--ui-card-divider) center / 100% auto no-repeat;
+  pointer-events: none;
+  opacity: 0.9;
 }
 .offer-view--reward .offer-view__tabs { margin-bottom: 1rem; }
 

@@ -67,13 +67,24 @@
   --parchment-text: #f6f1db;
   --parchment-text-faint: #b8c1cf;
 
-  /* Layered plate material (zero backdrop-filter over WebGL) */
+  /* Layered tactile stone/vellum surfaces (zero backdrop-filter over WebGL; textures injected from UI_ART JS imports) */
+  --table-backdrop:
+    radial-gradient(ellipse 88% 78% at 12% 14%, rgb(154 129 80 / 0.13) 0%, transparent 56%),
+    radial-gradient(ellipse 98% 96% at 88% 92%, rgb(6 9 16 / 0.52) 0%, transparent 64%),
+    var(--ui-table-day) center / 680px 680px repeat,
+    var(--table-ground);
   --plate-surface:
-    linear-gradient(168deg, rgb(255 244 214 / 0.055) 0%, transparent 42%, rgb(6 9 16 / 0.24) 100%),
+    linear-gradient(168deg, rgb(255 244 214 / 0.055) 0%, rgb(18 22 32 / 0.52) 48%, rgb(8 11 18 / 0.72) 100%),
+    var(--ui-plate-slate) center / 256px 256px repeat,
     var(--table-deep);
   --plate-surface-raised:
-    linear-gradient(170deg, rgb(255 244 214 / 0.05) 0%, transparent 46%, rgb(6 9 16 / 0.2) 100%),
+    linear-gradient(170deg, rgb(255 244 214 / 0.06) 0%, rgb(30 37 50 / 0.48) 50%, rgb(10 14 24 / 0.62) 100%),
+    var(--ui-plate-slate) center / 256px 256px repeat,
     var(--table-ground);
+  --parchment-surface:
+    linear-gradient(168deg, rgb(56 46 34 / 0.48) 0%, rgb(30 25 19 / 0.68) 100%),
+    var(--ui-parchment-strip) center / 320px 240px repeat,
+    var(--parchment-tint);
   --bevel-highlight: inset 0 1px 0 rgb(255 244 214 / 0.11), inset 0 -1px 0 rgb(0 0 0 / 0.42);
 
   /* Motion */
@@ -142,12 +153,23 @@
   --border-default: var(--brass-rim);
   --border-on-raised: #4b5782;
 
+  --table-backdrop:
+    radial-gradient(ellipse 88% 78% at 14% 12%, rgb(134 156 218 / 0.12) 0%, transparent 58%),
+    radial-gradient(ellipse 98% 96% at 88% 92%, rgb(3 4 12 / 0.68) 0%, transparent 64%),
+    var(--ui-table-night) center / 680px 680px repeat,
+    var(--table-ground);
   --plate-surface:
-    linear-gradient(168deg, rgb(186 204 255 / 0.055) 0%, transparent 46%, rgb(4 6 14 / 0.3) 100%),
+    linear-gradient(168deg, rgb(186 204 255 / 0.055) 0%, rgb(12 16 32 / 0.68) 46%, rgb(4 6 14 / 0.82) 100%),
+    var(--ui-plate-slate) center / 256px 256px repeat,
     var(--table-deep);
   --plate-surface-raised:
-    linear-gradient(170deg, rgb(186 204 255 / 0.05) 0%, transparent 46%, rgb(4 6 14 / 0.25) 100%),
+    linear-gradient(170deg, rgb(186 204 255 / 0.06) 0%, rgb(20 26 48 / 0.64) 48%, rgb(8 11 22 / 0.76) 100%),
+    var(--ui-plate-slate) center / 256px 256px repeat,
     var(--table-ground);
+  --parchment-surface:
+    linear-gradient(168deg, rgb(22 26 44 / 0.76) 0%, rgb(12 15 28 / 0.86) 100%),
+    var(--ui-parchment-strip) center / 320px 240px repeat,
+    var(--parchment-tint);
   --bevel-highlight: inset 0 1px 0 rgb(198 214 255 / 0.11), inset 0 -1px 0 rgb(0 0 0 / 0.52);
   --elev-plate:
     inset 0 1px 0 rgb(198 214 255 / 0.1),
@@ -305,8 +327,8 @@ body {
 
 .hex-grid { background: var(--surface-canvas); }
 
-/* Inset focus indicator so keyboard focus on the full-viewport map stays visible. */
-.hex-grid:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Soft inset focus indicator so keyboard focus on the full-viewport map stays subtle. */
+.hex-grid:focus-visible { outline: 1px solid rgb(246 244 214 / 0.35); outline-offset: -1px; }
 
 /* ============================================
    Cinematic Mode

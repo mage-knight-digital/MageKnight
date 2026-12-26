@@ -36,18 +36,8 @@
   overflow: hidden;
   font-family: var(--day-font-text);
   color: var(--day-text);
-  /* Subtle candlelit northwest falloff + calm slate grain without backdrop-filter or raster images. */
-  background:
-    radial-gradient(ellipse 95% 85% at 14% 10%, rgb(154 129 80 / 0.11) 0%, transparent 56%),
-    radial-gradient(ellipse 100% 100% at 88% 92%, rgb(6 9 16 / 0.48) 0%, transparent 62%),
-    repeating-linear-gradient(
-      135deg,
-      rgb(255 244 214 / 0.014) 0px,
-      rgb(255 244 214 / 0.014) 1px,
-      transparent 1px,
-      transparent 6px
-    ),
-    linear-gradient(155deg, #2b3547 0%, var(--day-ground) 48%, #1a2130 100%);
+  /* Painterly weathered war-table surface (zero backdrop-filter, texture injected from UI_ART). */
+  background: var(--table-backdrop);
   -webkit-font-smoothing: antialiased;
 }
 .setup-screen *,
@@ -143,7 +133,8 @@
   border-bottom: 1px solid var(--day-brass-rim);
   box-shadow: var(--elev-plate);
 }
-.setup-spine__brand { display: flex; align-items: baseline; gap: 0.55rem; min-width: 0; }
+.setup-spine__brand { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
+.setup-spine__crest { width: 1.85rem; height: 1.85rem; flex: none; object-fit: contain; filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.6)); }
 .setup-spine__brand b { font-family: var(--day-font-title); font-weight: 400; font-size: 1.75rem; line-height: 1; color: var(--day-text); }
 .setup-spine__brand span { font-size: max(12px, 1rem); color: var(--day-text-soft); }
 .setup-spine__steps { display: flex; align-items: center; gap: 0.35rem; justify-self: center; }
@@ -210,9 +201,11 @@
   display: flex;
   flex-direction: column;
   gap: clamp(0.75rem, 2.6vh, 1.75rem);
-  padding: clamp(0.75rem, 3.5vh, 2.2rem) 0 2.5rem;
-  background: rgb(14 18 28 / 0.34);
+  padding: clamp(0.75rem, 3.5vh, 2.2rem) 0 3.25rem;
+  background: rgb(14 18 28 / 0.38);
   border-right: 1px solid var(--day-brass-subtle);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.6rem), rgb(0 0 0 / 0.14) 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.6rem), rgb(0 0 0 / 0.14) 100%);
   scrollbar-width: thin;
   scrollbar-color: var(--day-brass-subtle) transparent;
 }
@@ -310,14 +303,16 @@ button.setup-choice:hover {
   margin: 0;
   display: grid;
   gap: 0.35rem;
-  padding: 0.6rem 0.9rem;
+  padding: 0.68rem 1rem;
   font-family: var(--day-font-text);
   font-size: 1.1rem;
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.35;
-  background: rgb(20 26 38 / 0.52);
+  background: var(--parchment-surface);
+  border: 1px solid var(--day-brass-subtle);
   border-left: 2px solid var(--day-brass-rim);
   border-radius: 0 3px 3px 0;
+  box-shadow: var(--elev-1);
 }
 .setup-feature__facts div { display: grid; grid-template-columns: 4.5rem 1fr; }
 .setup-feature__facts dt { color: var(--day-text-soft); }
@@ -546,9 +541,19 @@ button.setup-hex { cursor: pointer; }
 }
 /* Slightly oversized, to lose the silver frame painted around each portrait. */
 .setup-hex__art { position: absolute; top: 50%; left: 50%; height: 108%; max-width: none; aspect-ratio: 1; translate: -50% -50%; }
+.setup-hex__bezel {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  object-fit: fill;
+  pointer-events: none;
+  z-index: 3;
+}
 .setup-hex__plate {
   position: absolute;
   inset: auto 0 17%;
+  z-index: 2;
   display: grid;
   justify-items: center;
   padding: 0.25rem 0.5rem 0.4rem;
@@ -583,17 +588,7 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
   position: relative;
   flex: 1;
   min-height: 0;
-  background:
-    radial-gradient(ellipse 80% 75% at 10% 16%, rgb(154 129 80 / 0.14) 0%, transparent 58%),
-    radial-gradient(ellipse 95% 95% at 18% 92%, rgb(6 9 16 / 0.56) 0%, transparent 62%),
-    repeating-linear-gradient(
-      135deg,
-      rgb(255 244 214 / 0.015) 0px,
-      rgb(255 244 214 / 0.015) 1px,
-      transparent 1px,
-      transparent 6px
-    ),
-    linear-gradient(170deg, #273041 0%, var(--day-ground) 45%, #181e2c 100%);
+  background: var(--table-backdrop);
 }
 /* Forged antique-brass trim tracing the hexagonal cutout silhouette. */
 .setup-menu::before {
@@ -663,28 +658,40 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
   flex-direction: column;
   justify-content: space-between;
   gap: clamp(0.75rem, 3vh, 2rem);
-  padding: clamp(1rem, 5.5vh, 3.6rem) 0 clamp(0.75rem, 3.5vh, 2.25rem);
+  padding: clamp(1rem, 5vh, 3.2rem) 0 clamp(0.75rem, 3.5vh, 2.25rem);
+}
+.setup-menu__masthead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: calc(var(--menu-column) + var(--menu-hex-step));
+  padding-inline: var(--menu-gutter);
+}
+.setup-menu__crest {
+  width: clamp(2.2rem, 5vh, 3.2rem);
+  height: clamp(2.2rem, 5vh, 3.2rem);
+  margin-bottom: clamp(0.25rem, 1vh, 0.55rem);
+  object-fit: contain;
+  filter: drop-shadow(0 2px 6px rgb(6 9 16 / 0.65));
 }
 .setup-menu__title {
   margin: 0;
-  max-width: calc(var(--menu-column) + var(--menu-hex-step));
-  padding-inline: var(--menu-gutter);
+  padding: 0 0 0.06em;
   font-family: var(--day-font-title);
   font-weight: 400;
-  font-size: clamp(3rem, min(8vw, 12.8vh), 7.6rem);
+  font-size: clamp(3rem, min(8vw, 12.2vh), 7.4rem);
   /* >= 0.94 prevents descender/glyph overflow at short viewports like 960x640. */
   line-height: 0.98;
-  padding-bottom: 0.06em;
   color: var(--day-text);
   text-shadow: 0 2px 0 rgb(8 11 18 / 0.78), 0 8px 24px rgb(6 9 16 / 0.55);
 }
-.setup-menu__title::after {
-  content: "";
+.setup-menu__divider {
   display: block;
-  width: min(14rem, calc(100% - var(--menu-gutter)));
-  height: 1px;
-  margin-top: clamp(0.5rem, 1.5vh, 0.9rem);
-  background: linear-gradient(90deg, var(--day-brass) 0%, var(--day-brass-subtle) 70%, transparent 100%);
+  width: min(17rem, calc(100% - var(--menu-gutter) * 0.25));
+  height: auto;
+  margin-top: clamp(0.35rem, 1.1vh, 0.65rem);
+  opacity: 0.92;
+  filter: drop-shadow(0 2px 4px rgb(6 9 16 / 0.6));
 }
 .setup-menu__choices {
   margin: 0;
@@ -755,7 +762,17 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
   .setup-spine__brand span,
   .setup-spine__context-value { display: none; }
   .setup-adventure { display: flex; overflow-y: auto; }
-  .setup-adventure__list { flex-shrink: 0; overflow: visible; gap: 0.75rem; padding: 0.25rem 0 0; border-right: 0; background: none; order: 1; }
+  .setup-adventure__list {
+    flex-shrink: 0;
+    overflow: visible;
+    gap: 0.75rem;
+    padding: 0.25rem 0 0;
+    border-right: 0;
+    background: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+    order: 1;
+  }
   .setup-adventure__map { flex-shrink: 0; height: 34vh; padding: 0.5rem 1rem 0; }
   .setup-feature {
     flex-shrink: 0;

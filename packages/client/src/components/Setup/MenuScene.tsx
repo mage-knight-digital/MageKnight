@@ -5,6 +5,7 @@
 
 import type { ReactNode } from "react";
 import { assetUrl } from "../../assets/assetPaths";
+import { UI_ART } from "../../assets/ui";
 
 interface MenuSceneProps {
   readonly title: string;
@@ -23,7 +24,21 @@ export function MenuScene({ title, children }: MenuSceneProps) {
         </div>
 
         <div className="setup-menu__panel">
-          <h1 className="setup-menu__title">{title}</h1>
+          <div className="setup-menu__masthead">
+            <img
+              className="setup-menu__crest"
+              src={UI_ART.crestSunDay}
+              alt=""
+              aria-hidden="true"
+            />
+            <h1 className="setup-menu__title">{title}</h1>
+            <img
+              className="setup-menu__divider"
+              src={UI_ART.cardTrayDivider}
+              alt=""
+              aria-hidden="true"
+            />
+          </div>
           {children}
         </div>
       </main>

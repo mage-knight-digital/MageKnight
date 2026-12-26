@@ -17,6 +17,19 @@
   box-shadow: var(--elev-plate);
 }
 
+.hero-mat::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 1.75em;
+  height: 1.75em;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  transform: scaleX(-1);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
 .hero-mat--arriving { animation: hero-mat-arrive 0.45s var(--ease-out-expo); }
 
 @keyframes hero-mat-arrive {
@@ -115,7 +128,7 @@
   font-size: max(12px, 1em);
   line-height: 1.4;
   color: var(--text-primary);
-  background: var(--parchment-tint);
+  background: var(--parchment-surface);
   border: 1px solid var(--brass-rim);
   border-radius: var(--radius-sm);
   box-shadow: var(--elev-3);
@@ -150,22 +163,31 @@
 }
 
 .hero-mat__portrait {
+  position: relative;
   flex: none;
   width: 6em;
-  height: 6.9em;
-  padding: 2px;
-  background: linear-gradient(155deg, var(--brass-trim), var(--brass-shadow));
+  height: 6.93em;
+  background: var(--table-deep);
   clip-path: var(--hex-clip);
   box-shadow: var(--elev-2);
 }
 
-.hero-mat__portrait img {
+.hero-mat__portrait img:first-child {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
   clip-path: var(--hex-clip);
-  transform: scale(1.12);
+  transform: scale(1.1);
+}
+
+.hero-mat__bezel {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  object-fit: fill;
+  pointer-events: none;
 }
 
 .hero-mat__facts { flex: 1; min-width: 0; }

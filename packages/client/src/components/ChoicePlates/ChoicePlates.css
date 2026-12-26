@@ -1,16 +1,30 @@
 .choice-plates {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   width: max-content;
   max-width: min(34rem, 92vw);
   max-height: 80vh;
-  padding: 1rem 1.1rem 1.1rem;
+  padding: 1rem 1.15rem 1.1rem;
   background: var(--plate-surface-raised);
   border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
   box-shadow: var(--elev-plate);
 }
+
+.choice-plates::before,
+.choice-plates::after {
+  content: "";
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.68;
+  pointer-events: none;
+}
+.choice-plates::before { top: 2px; left: 2px; }
+.choice-plates::after { right: 2px; bottom: 2px; transform: rotate(180deg); }
 
 .choice-plates__question {
   margin-bottom: 0.2rem;
@@ -24,9 +38,13 @@
 .choice-plates__note {
   max-width: 28rem;
   margin-bottom: 0.4rem;
+  padding: 0.35rem 0.6rem;
   font-size: max(12px, 1.05rem);
   line-height: 1.35;
   color: var(--text-secondary);
+  background: var(--parchment-surface);
+  border-left: 2px solid var(--brass-rim);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
 }
 
 .choice-plates__list {

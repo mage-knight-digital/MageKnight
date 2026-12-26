@@ -37,12 +37,24 @@
 
 /* Header */
 .site-panel__header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: clamp(12px, 2vw, 20px);
   background: var(--plate-surface);
-  border-bottom: 1px solid var(--brass-rim);
+  border-bottom: 0;
+}
+.site-panel__header::after {
+  content: "";
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: -0.45rem;
+  height: 0.95rem;
+  background: var(--ui-card-divider) center / 100% auto no-repeat;
+  pointer-events: none;
+  opacity: 0.88;
 }
 
 .site-panel__title {
