@@ -9,4 +9,4 @@ import type { VolkareMovementMode } from "./VolkareMovementMode";
 /**
  * Client-visible Volkare state.
  */
-export type ClientVolkareState = { position: HexCoord | null, movementMode: VolkareMovementMode, manaDie: ManaColor, selectedTactic: TacticId | null, roundOrderTokenFlipped: boolean, isDefeated: boolean, army?: ClientVolkareArmy, deedDeckCount: number, deedDiscard: Array<CardId>, };
+export type ClientVolkareState = { position: HexCoord | null, movementMode: VolkareMovementMode, manaDie: ManaColor, selectedTactic: TacticId | null, roundOrderTokenFlipped: boolean, isDefeated: boolean, army?: ClientVolkareArmy, deedDeckCount: number, deedDiscard: Array<CardId>, indecisiveUnitMarks?: Array<ManaColor | null>, };

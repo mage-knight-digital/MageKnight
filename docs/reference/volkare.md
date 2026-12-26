@@ -69,3 +69,37 @@ Before Volkare combat starts, Volkare's dedicated 6-sided mana die is rolled (or
 - **Agreement & sequential execution**: Once accepted (or immediately in Defense when the coordinator takes all tokens), each pool is shuffled independently via `state.rng.shuffle`, all army tokens are revealed, and Volkare's mana die is rolled once (`shared_die_color`). Participants execute sequentially in cyclic Round Order with Source dice retained (`used_die_ids`) until post-battle Step 8 / post-defense cleanup.
   - **Assault**: Invitees flip `ROUND_ORDER_TOKEN_FLIPPED` (proposer does not). Each participant enters a `PreMove` window paying normal `evaluate_move_step` cost from `assault_origin`, faces site fortification on fortified hexes plus per-edge wall fortification, and claims any provoked rampaging hexes so later participants never re-fight them (`claimed_provoked_hexes`). Defeated troops are permanently removed from `VolkareState.army`. If all participants defeat their shares (`volkare.army.is_defeated()`), Volkare is removed, the proposer stays on `volkare_coord`, and all others return to `assault_origin`; if any participant fails, all withdraw to `assault_origin` before Step 8.
   - **Defense**: Earliest defender in cyclic Round Order after Volkare is the coordinator (`Proposing`). Declining returns the proposal to `Proposing` (or `DeclineVolkareCoopDefense` reports `agreement_reached: false`). Participating defenders choose `FaceVolkareLimited` or `FaceVolkareFullTurn` (via `ResolveVolkareAttack`; Full Turn disallowed if `ROUND_ORDER_TOKEN_FLIPPED` or hand holds only Wounds). Fortifications are `false` for all legs. Limited defenders clean up via `cleanup_limited_combat_turn` after all legs finish; Full-Turn defenders run Step 8 (`CooperativeAssaultEndTurn::volkare_defense_outcome`) before resuming past Volkare's turn slot without double-decrementing final turns.
+
+## Volkare's Return Scenario (`#506`)
+
+Registered as `SCENARIO_VOLKARES_RETURN_1P..4P` (`"volkares_return_1p"..="volkares_return_4p"`). Runs 6 rounds (3 Day + 3 Night) on `MapShape::Open4` with `StartingB` at `(0, 0)`, `CoreVolkare` at `NE` `(1, -3)` (excluded from `has_core_tile_revealed` for Elite Unit dealing when `volkare_camp_tile == Excluded`), and 2 initial Countryside tiles at `E` `(3, -2)` and `SE` `(2, 1)`. Uses `extra_source_dice = 1`, `extra_unit_offer_slots = 1`, `remove_competitive_spells = true`, `remove_interactive_skills = false`, `TacticRemovalMode::AllUsed` in 1p (Volkare's tactic is never removed), and `TacticRemovalMode::None` in 2p–4p.
+
+### Difficulty Matrix (`volkare_return_difficulty_params` / `apply_volkare_difficulty`)
+
+| Combat Level | City Level (1p / 2p / 3p / 4p) | Volkare Army Level (1p / 2p / 3p / 4p) | Base Defeat Bonus |
+|---|---|---|---|
+| `Daring` | `4 / 6 / 8 / 10` | `5 / 10 / 15 / 20` | `+30` |
+| `Heroic` (default) | `6 / 9 / 12 / 16` | `8 / 16 / 24 / 32` | `+40` |
+| `Legendary` | `10 / 14 / 18 / 22` | `12 / 24 / 36 / 48` | `+50` |
+
+| Race Level | Wounds in Deed Deck | Indecisive Units (1p / 2p / 3p / 4p) | Race Multiplier |
+|---|---|---|---|
+| `Fair` (default) | `18` | `1 / 2 / 3 / 4` | `×1.0` |
+| `Tight` | `15` | `2 / 3 / 4 / 5` | `×1.5` |
+| `Thrilling` | `12` | `3 / 4 / 5 / 6` | `×2.0` |
+
+- City levels `> 11` use `mk_data::city_garrison::get_scaled_city_garrison(color, level)` (splitting into `ceil(level/2) + floor(level/2)`); `MAX_HEX_ENEMIES` is `16` (level 22 produces 10 tokens).
+- `VOLKARE_RETURN_DIRECTIONS` = `{ white: NE, blue: E, green: SE }`.
+
+### Indecisive Units & Turn Phases
+
+- **Indecisive Units**: First `N` unit offer slots are marked with `[Red, Blue, Green, White, Gold, Black]` at setup and round-end refresh (`refresh_indecisive_unit_marks`). All unit offer mutations route through `volkare::remove_unit_offer_at` and `volkare::push_unit_offer` so marks remain index-locked and mid-round additions (`AddEliteToOffer`, rewards, free recruits, `Bonds of Loyalty`) stay unmarked (`None`).
+- **Wound Card**: Rolls Volkare's mana die; if a unit slot bears that crystal color, removes that unit from the game; adds 1 face-down `Gray` token to Volkare's army.
+- **Phase 1 (Exploring, no City revealed)**: `Green/Blue/White` move 1 step (Action) or 2 separate steps (Spell) in the card's scenario direction (falling back to closest angular valid `Open4` hex), revealing unexplored tiles without awarding Fame. `Red Action` attacks an adjacent Hero (highest Fame, then cyclic Round Order) without moving; `Red Spell` checks distance 1 then distance 2 and returns to origin without Hero withdrawal.
+- **Phase 2 (Race for the City)**: Non-Wound cards (`Red` uses `Blue` tie-breaker) move strictly closer to the City across virtual/off-map hexes without revealing tiles.
+- **Phase 3 (Battle for the City, distance 1 from City)**:
+  - Unconquered City -> immediate loss.
+  - Conquered, 0 defenders -> first time sets `is_burned = true` (disables City interaction, commerce, and hand-limit bonus while preserving `is_conquered = true`); second plunder -> immediate loss.
+  - Conquered, `>= 1` defenders -> mandatory fight (`can_flee: false`). Defeating `< players.len()` troops (or declining defense) -> immediate loss; defeating `>= players.len()` troops fends Volkare off 1 step to distance `2` (a Spell's Step 2 moves him back adjacent).
+- **Frenzy (empty Deed Deck)**: Executes 2 Blue Spell steps with no Source die reroll and no reshuffle.
+- **End & Scoring**: Destroying Volkare's army triggers final turns (`players.len() + 1` on player turn / `players.len()` on Limited/Defense) and skips Volkare thereafter. Victory scoring uses `LowestFame` + `CoopBestOnly` (no titles) + `20` per conquered City + `round((base_bonus + 2 * deed_deck.len()) * race_multiplier)`. All losses clear `winning_player_id = None` and `is_tied = false`.

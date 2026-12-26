@@ -737,6 +737,8 @@ pub struct ClientVolkareState {
     pub deed_deck_count: usize,
     #[serde(default)]
     pub deed_discard: Vec<CardId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indecisive_unit_marks: Vec<Option<ManaColor>>,
 }
 
 /// Client-visible participant status in a Volkare cooperative combat (#491).

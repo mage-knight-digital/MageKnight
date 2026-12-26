@@ -286,7 +286,13 @@ function OfferTable({
               artId={card.id}
               name={formatEntityName(card.id)}
               height={height}
-              caption={card.acquireLabel || undefined}
+              caption={
+                card.indecisiveColor
+                  ? card.acquireLabel
+                    ? `${card.acquireLabel} · Indecisive (${formatEntityName(card.indecisiveColor)})`
+                    : `Indecisive (${formatEntityName(card.indecisiveColor)})`
+                  : card.acquireLabel || undefined
+              }
               hasGoldCaption={card.canAcquire}
               isPicked={
                 isRewardMode && pane === OFFER_PANE_UNITS && !card.isAction && !card.canAcquire

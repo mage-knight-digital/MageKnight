@@ -251,7 +251,7 @@ pub(crate) fn on_skill_acquired(
         let count = 2.min(state.decks.unit_deck.len());
         for _ in 0..count {
             let unit_id = state.decks.unit_deck.remove(0);
-            state.offers.units.push(unit_id);
+            crate::volkare::push_unit_offer(state, unit_id);
         }
         if count > 0 {
             revealed_hidden_or_rng = true;
@@ -262,6 +262,24 @@ pub(crate) fn on_skill_acquired(
         if let Some(stack) = undo_stack {
             stack.set_checkpoint();
         }
+    }
+}
+
+/// In 1-player Volkare's Return (#506), after each player level-up Skill gain,
+/// add 1 random skill from Volkare's unused Hero skill pool to `offers.common_skills`.
+fn maybe_add_volkare_solo_common_skill(state: &mut GameState) {
+    if state.players.len() != 1 {
+        return;
+    }
+    let Some(ref mut volkare) = state.volkare else {
+        return;
+    };
+    if volkare.extra_hero_skills.is_empty() {
+        return;
+    }
+    if let Some(idx) = state.rng.random_index(volkare.extra_hero_skills.len()) {
+        let skill = volkare.extra_hero_skills.remove(idx);
+        state.offers.common_skills.push(skill);
     }
 }
 
@@ -301,6 +319,7 @@ pub(super) fn apply_choose_level_up_skill(
         for skill in reward.drawn_skills.iter() {
             state.offers.common_skills.push(skill.clone());
         }
+        maybe_add_volkare_solo_common_skill(state);
 
         // Auto-resolve AA: forced lowest position (skipped during Higher-Level Start draft,
         // where players draft AAs from their personal pool instead of the common offer).
@@ -343,6 +362,7 @@ pub(super) fn apply_choose_level_up_skill(
                 state.offers.common_skills.push(skill.clone());
             }
         }
+        maybe_add_volkare_solo_common_skill(state);
 
         let skip_offer_aa = state.round_phase == mk_types::enums::RoundPhase::TacticsSelection
             && state.scenario_config.higher_level_draft;

@@ -12,9 +12,14 @@ import type {
   DayNightSequenceConfig,
   ExpansionId,
   TimeOfDay,
+  VolkareCombatLevel,
+  VolkareRaceLevel,
 } from "@mage-knight/shared";
 import {
   ALL_EXPANSIONS,
+  VOLKARE_COMBAT_LEVELS,
+  VOLKARE_RACE_LEVELS,
+  isVolkareReturnScenario,
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
@@ -101,6 +106,10 @@ interface AdventureStepProps {
   readonly onToggleHigherLevelStart?: () => void;
   readonly onHigherLevelStartingLevelChange?: (level: number) => void;
   readonly onHigherLevelInfluencePerLevelChange?: (value: number) => void;
+  readonly volkareCombatLevel?: VolkareCombatLevel;
+  readonly volkareRaceLevel?: VolkareRaceLevel;
+  readonly onVolkareCombatLevelChange?: (level: VolkareCombatLevel) => void;
+  readonly onVolkareRaceLevelChange?: (level: VolkareRaceLevel) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -150,6 +159,10 @@ export function AdventureStep({
   onToggleHigherLevelStart,
   onHigherLevelStartingLevelChange,
   onHigherLevelInfluencePerLevelChange,
+  volkareCombatLevel,
+  volkareRaceLevel,
+  onVolkareCombatLevelChange,
+  onVolkareRaceLevelChange,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -471,6 +484,39 @@ export function AdventureStep({
             )}
           </div>
         )}
+
+        {isVolkareReturnScenario(selectedScenarioKey) &&
+          volkareCombatLevel &&
+          volkareRaceLevel &&
+          onVolkareCombatLevelChange &&
+          onVolkareRaceLevelChange && (
+            <div className="setup-feature__option" role="group" aria-label="Volkare difficulty">
+              <span className="setup-feature__option-label">Combat Level</span>
+              {VOLKARE_COMBAT_LEVELS.map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  className={`setup-toggle ${volkareCombatLevel === level ? "is-on" : ""}`}
+                  onClick={() => onVolkareCombatLevelChange(level)}
+                  aria-pressed={volkareCombatLevel === level}
+                >
+                  {level.charAt(0).toUpperCase() + level.slice(1)}
+                </button>
+              ))}
+              <span className="setup-feature__option-label">Race Level</span>
+              {VOLKARE_RACE_LEVELS.map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  className={`setup-toggle ${volkareRaceLevel === level ? "is-on" : ""}`}
+                  onClick={() => onVolkareRaceLevelChange(level)}
+                  aria-pressed={volkareRaceLevel === level}
+                >
+                  {level.charAt(0).toUpperCase() + level.slice(1)}
+                </button>
+              ))}
+            </div>
+          )}
 
         {higherLevelStartEnabled &&
           higherLevelStartingLevel !== undefined &&

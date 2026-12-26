@@ -304,12 +304,12 @@ interface MineModule {
   readonly titleTiedBonus: number;            // Default: 2 (awarded on non-zero tie; 0 if max is 0)
 }
 
-// Volkare Defeat Module
+// Volkare Defeat Module (implemented in Rust as `ScoringModuleConfig::Volkare` + `ScenarioEndTrigger::VolkareDefeated`, #506)
 interface VolkareDefeatModule {
-  readonly type: "volkare_defeat";
-  readonly baseBonusByCombatLevel: readonly [number, number, number]; // [30, 40, 50]
-  readonly pointsPerRemainingCard: number;    // Default: 2
-  readonly multiplierByRaceLevel: readonly [number, number, number]; // [1, 1.5, 2]
+  readonly type: "volkare";
+  readonly baseBonus: number;       // 30 (Daring) / 40 (Heroic) / 50 (Legendary)
+  readonly pointsPerCard: number;   // Default: 2
+  readonly raceMultiplier: number;  // 1.0 (Fair) / 1.5 (Tight) / 2.0 (Thrilling)
 }
 
 // Victory Points Module (alternative to Fame — implemented for Conquer and Hold #465)

@@ -710,6 +710,8 @@ function extractSharedLaunchFields(
   const startingLevel = config.higherLevelStart?.startingLevel;
   const higherLevelInfluencePerLevel =
     startingLevel !== undefined ? config.higherLevelStart?.influencePerLevel : undefined;
+  const volkareCombatLevel = config.volkareCombatLevel;
+  const volkareRaceLevel = config.volkareRaceLevel;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -729,6 +731,8 @@ function extractSharedLaunchFields(
     cityLevel,
     startingLevel,
     higherLevelInfluencePerLevel,
+    volkareCombatLevel,
+    volkareRaceLevel,
     abandonFields,
   };
 }
@@ -798,6 +802,8 @@ function buildNewGameMessage(
     cityLevel,
     startingLevel,
     higherLevelInfluencePerLevel,
+    volkareCombatLevel,
+    volkareRaceLevel,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -823,6 +829,8 @@ function buildNewGameMessage(
       ...(cityLevel !== undefined ? { cityLevel } : {}),
       ...(startingLevel !== undefined ? { startingLevel } : {}),
       ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
+      ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
+      ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
       ...abandonFields,
     };
   }
@@ -844,6 +852,8 @@ function buildNewGameMessage(
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(startingLevel !== undefined ? { startingLevel } : {}),
     ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
+    ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
+    ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
     ...abandonFields,
   };
 }

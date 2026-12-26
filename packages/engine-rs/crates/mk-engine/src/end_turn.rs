@@ -735,7 +735,8 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                         bonus += 1;
                     }
                     SiteType::City
-                        if !state.scenario_config.is_destroyed_city(site.site_type)
+                        if !site.is_burned
+                            && !state.scenario_config.is_destroyed_city(site.site_type)
                             && hex_state.shield_tokens.contains(player_id) =>
                     {
                         let city_bonus = if state.scenario_config.cities_friendly_no_leader {
@@ -1110,7 +1111,13 @@ fn complete_player_end_turn(
         // The skipped regular slot consumes the defender's final turn exactly once.
         if check_round_end_for_participants(state, player_idx, &[finishing_id]) {
             let outcome = take_volkare_attack_outcome(state);
-            crate::volkare::on_volkare_attack_finished(state, outcome);
+            let step = crate::volkare::on_volkare_attack_finished(state, outcome);
+            if state.game_ended {
+                return EndTurnResult::GameEnded;
+            }
+            if step == crate::volkare::VolkareTurnOutcome::PausedForInteraction {
+                return EndTurnResult::VolkareInteraction;
+            }
             return finish_round(state);
         }
         return finish_volkare_turn_and_advance(state);
@@ -1181,7 +1188,13 @@ fn complete_player_end_turn(
 
         if let Some(defense_outcome) = step8.volkare_defense_outcome {
             if check_round_end_for_participants(state, player_idx, &all_participants) {
-                crate::volkare_coop::on_volkare_coop_finished(state, defense_outcome);
+                let step = crate::volkare_coop::on_volkare_coop_finished(state, defense_outcome);
+                if state.game_ended {
+                    return EndTurnResult::GameEnded;
+                }
+                if step == crate::volkare::VolkareTurnOutcome::PausedForInteraction {
+                    return EndTurnResult::VolkareInteraction;
+                }
                 return finish_round(state);
             }
             return finish_volkare_coop_turn_and_advance(state, defense_outcome);
@@ -1330,7 +1343,9 @@ pub(crate) fn advance_past_non_player_turns(
             } else {
                 crate::volkare::execute_volkare_turn(state)
             };
-            if outcome == crate::volkare::VolkareTurnOutcome::PausedForInteraction {
+            if state.game_ended
+                || outcome == crate::volkare::VolkareTurnOutcome::PausedForInteraction
+            {
                 return;
             }
             *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
@@ -1509,7 +1524,13 @@ pub(crate) fn finish_volkare_coop_turn_and_advance(
     state: &mut GameState,
     outcome: VolkareCoopOutcome,
 ) -> EndTurnResult {
-    crate::volkare_coop::on_volkare_coop_finished(state, outcome);
+    let step = crate::volkare_coop::on_volkare_coop_finished(state, outcome);
+    if state.game_ended {
+        return EndTurnResult::GameEnded;
+    }
+    if step == crate::volkare::VolkareTurnOutcome::PausedForInteraction {
+        return EndTurnResult::VolkareInteraction;
+    }
     let turn_order_len = state.turn_order.len();
     let next_turn_idx = (state.current_player_index as usize + 1) % turn_order_len.max(1);
     advance_from_turn_idx(state, next_turn_idx, None)
@@ -1552,6 +1573,13 @@ fn advance_from_turn_idx(
 ) -> EndTurnResult {
     let turn_order_len = state.turn_order.len();
     advance_past_non_player_turns(state, &mut next_turn_idx, finished_attack);
+    if state.game_ended {
+        return EndTurnResult::GameEnded;
+    }
+    if state.pending_volkare_attack.is_some() || state.pending_volkare_coop.is_some() {
+        state.current_player_index = next_turn_idx as u32;
+        return EndTurnResult::VolkareInteraction;
+    }
 
     // Auto-skip players with flipped round-order tokens (from cooperative assaults)
     {
@@ -1606,6 +1634,15 @@ fn advance_from_turn_idx(
                     // Advance past this player, skip any non-player actors
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;
                     advance_past_non_player_turns(state, &mut next_turn_idx, None);
+                    if state.game_ended {
+                        return EndTurnResult::GameEnded;
+                    }
+                    if state.pending_volkare_attack.is_some()
+                        || state.pending_volkare_coop.is_some()
+                    {
+                        state.current_player_index = next_turn_idx as u32;
+                        return EndTurnResult::VolkareInteraction;
+                    }
 
                     safety += 1;
                     continue;
@@ -1766,13 +1803,15 @@ fn finalize_game_end(state: &mut GameState) {
     let result = crate::scoring::calculate_final_scores(state);
 
     // Determine winning player from rankings.
-    // In solo or cooperative conquest scenarios, failing to conquer all cities is
-    // a defeat even though the score is still calculated.
-    let conquest_failed = (state.players.len() == 1
-        || mk_data::scenarios::is_cooperative_scenario(&state.scenario_config))
-        && state.scenario_config.end_trigger == ScenarioEndTrigger::CityConquered
+    // In solo or cooperative conquest/Volkare scenarios, failing the scenario objective
+    // is a defeat even though the team score is still calculated and multiple players share it.
+    let objective_failed = (!state.scenario_config.pvp_enabled || state.players.len() == 1)
+        && matches!(
+            state.scenario_config.end_trigger,
+            ScenarioEndTrigger::CityConquered | ScenarioEndTrigger::VolkareDefeated
+        )
         && result.objective_completed == Some(false);
-    state.winning_player_id = if result.is_tied || conquest_failed {
+    state.winning_player_id = if result.is_tied || objective_failed {
         None
     } else {
         result
@@ -1903,13 +1942,30 @@ pub fn concede_game(
 // End round helpers
 // =============================================================================
 
+/// Finalize an immediate scenario defeat for Volkare's Return (#506) / Blitz (#507).
+///
+/// Always records `winning_player_id = None` and calculates team scores.
+pub(crate) fn finalize_volkare_loss(state: &mut GameState) {
+    finalize_game_end(state);
+    state.winning_player_id = None;
+    if let Some(ref mut result) = state.final_score_result {
+        result.is_tied = false;
+        result.objective_completed = Some(false);
+    }
+}
+
 /// Check if any Core tile has been revealed on the map.
+///
+/// In Volkare's Return (`volkare_camp_tile == Excluded`), the starting `CoreVolkare`
+/// camp tile does NOT count as a revealed Core tile for Elite Unit offer dealing.
 fn has_core_tile_revealed(state: &GameState) -> bool {
-    state
-        .map
-        .tiles
-        .iter()
-        .any(|tp| tp.revealed && mk_data::tiles::is_core_tile(tp.tile_id))
+    let exclude_camp =
+        state.scenario_config.volkare_camp_tile == VolkareCampTileMode::Excluded;
+    state.map.tiles.iter().any(|tp| {
+        tp.revealed
+            && mk_data::tiles::is_core_tile(tp.tile_id)
+            && !(exclude_camp && tp.tile_id == TileId::CoreVolkare)
+    })
 }
 
 /// Whether the upcoming round (`state.round + 1`) should alternate Elite and Regular units.
@@ -2149,6 +2205,7 @@ pub(crate) fn end_round_with_offer_choices(
         deal_elites,
         deal_elites,
     );
+    crate::volkare::refresh_indecisive_unit_marks(state);
 
     // Monastery AA offer refresh: return old → draw new per unburned monastery
     let unburned_monastery_count = count_unburned_monasteries(&state.map.hexes);

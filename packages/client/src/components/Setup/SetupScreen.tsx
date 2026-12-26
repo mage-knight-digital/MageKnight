@@ -70,6 +70,14 @@ import {
   SCENARIO_LOST_RELIC_COOP_3P,
   SCENARIO_LOST_RELIC_COOP_4P,
   SCENARIO_LOST_RELIC_SOLO,
+  SCENARIO_VOLKARES_RETURN,
+  SCENARIO_VOLKARES_RETURN_1P,
+  SCENARIO_VOLKARES_RETURN_2P,
+  SCENARIO_VOLKARES_RETURN_3P,
+  SCENARIO_VOLKARES_RETURN_4P,
+  isVolkareReturnScenario,
+  type VolkareCombatLevel,
+  type VolkareRaceLevel,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -120,6 +128,7 @@ const SETUP_SCENARIO_FULL_COOPERATION = "full_cooperation" as const;
 const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 const SETUP_SCENARIO_LOST_RELIC_COOP = SCENARIO_LOST_RELIC_COOP;
 const SETUP_SCENARIO_LOST_RELIC_SOLO = SCENARIO_LOST_RELIC_SOLO;
+const SETUP_SCENARIO_VOLKARES_RETURN = SCENARIO_VOLKARES_RETURN;
 const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 const SETUP_SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
 const SETUP_SCENARIO_DRUID_NIGHTS = "druid_nights" as const;
@@ -156,6 +165,7 @@ export type SetupScenarioKey =
   | typeof SCENARIO_LOST_RELIC_COMPETITIVE
   | typeof SETUP_SCENARIO_LOST_RELIC_COOP
   | typeof SETUP_SCENARIO_LOST_RELIC_SOLO
+  | typeof SETUP_SCENARIO_VOLKARES_RETURN
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -377,6 +387,25 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 2,
     tableLength: "Short game",
     objective: "Recover all relic pieces together",
+  },
+  {
+    key: SETUP_SCENARIO_VOLKARES_RETURN,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_VOLKARES_RETURN],
+    tagline: "Race General Volkare for the City",
+    premise:
+      "General Volkare marches through the Open 4-column realm toward the single City. Conquer the City and destroy or fend off Volkare's army before Round 6 ends or the City falls.",
+    launchVariants: {
+      1: { scenarioId: SCENARIO_VOLKARES_RETURN_1P },
+      2: { scenarioId: SCENARIO_VOLKARES_RETURN_2P },
+      3: { scenarioId: SCENARIO_VOLKARES_RETURN_3P },
+      4: { scenarioId: SCENARIO_VOLKARES_RETURN_4P },
+    },
+    minPlayers: 1,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "Epic game",
+    objective: "Defeat General Volkare's army",
   },
   {
     key: SETUP_SCENARIO_LOST_RELIC_SOLO,
@@ -679,7 +708,9 @@ export function createGameConfigForSetup(
   higherLevelStart?: {
     readonly startingLevel: number;
     readonly influencePerLevel?: number;
-  }
+  },
+  volkareCombatLevel?: VolkareCombatLevel,
+  volkareRaceLevel?: VolkareRaceLevel
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -745,6 +776,12 @@ export function createGameConfigForSetup(
     ...(effectiveControlOverOffers ? { controlOverOffers: true } : {}),
     ...(cityLevel !== undefined ? { cityLevel } : {}),
     ...(higherLevelStart ? { higherLevelStart } : {}),
+    ...(isVolkareReturnScenario(launchConfig.scenarioId) && volkareCombatLevel
+      ? { volkareCombatLevel }
+      : {}),
+    ...(isVolkareReturnScenario(launchConfig.scenarioId) && volkareRaceLevel
+      ? { volkareRaceLevel }
+      : {}),
   };
 }
 
@@ -762,6 +799,8 @@ export interface CreateOnlineRoomParams {
   readonly cityLevel?: number;
   readonly startingLevel?: number;
   readonly higherLevelInfluencePerLevel?: number;
+  readonly volkareCombatLevel?: VolkareCombatLevel;
+  readonly volkareRaceLevel?: VolkareRaceLevel;
 }
 
 interface SetupScreenProps {
@@ -855,6 +894,8 @@ export function SetupScreen({
   const [higherLevelInfluencePerLevel, setHigherLevelInfluencePerLevel] = useState<number>(
     DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL
   );
+  const [volkareCombatLevel, setVolkareCombatLevel] = useState<VolkareCombatLevel>("heroic");
+  const [volkareRaceLevel, setVolkareRaceLevel] = useState<VolkareRaceLevel>("fair");
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
@@ -1134,6 +1175,9 @@ export function SetupScreen({
               higherLevelInfluencePerLevel: effectiveHigherLevelStart.influencePerLevel,
             }
           : {}),
+        ...(isVolkareReturnScenario(launchConfig.scenarioId)
+          ? { volkareCombatLevel, volkareRaceLevel }
+          : {}),
       });
       return;
     }
@@ -1158,6 +1202,8 @@ export function SetupScreen({
     pursuitVariant,
     selectedHeroes,
     teamsBalanced,
+    volkareCombatLevel,
+    volkareRaceLevel,
   ]);
 
   const goToStep = useCallback(
@@ -1213,7 +1259,9 @@ export function SetupScreen({
       pursuitVariant,
       effectiveControlOverOffers,
       isCurrentTeamScenario ? selectedTeams : undefined,
-      effectiveHigherLevelStart
+      effectiveHigherLevelStart,
+      volkareCombatLevel,
+      volkareRaceLevel
     );
     if (config) onComplete(config);
   }, [
@@ -1234,6 +1282,8 @@ export function SetupScreen({
     pursuitVariant,
     selectedHeroes,
     selectedTeams,
+    volkareCombatLevel,
+    volkareRaceLevel,
     onComplete,
   ]);
 
@@ -1309,6 +1359,18 @@ export function SetupScreen({
           }
           onHigherLevelInfluencePerLevelChange={
             supportsHigherLevelStart ? setHigherLevelInfluencePerLevel : undefined
+          }
+          volkareCombatLevel={
+            isVolkareReturnScenario(selectedScenarioKey) ? volkareCombatLevel : undefined
+          }
+          volkareRaceLevel={
+            isVolkareReturnScenario(selectedScenarioKey) ? volkareRaceLevel : undefined
+          }
+          onVolkareCombatLevelChange={
+            isVolkareReturnScenario(selectedScenarioKey) ? setVolkareCombatLevel : undefined
+          }
+          onVolkareRaceLevelChange={
+            isVolkareReturnScenario(selectedScenarioKey) ? setVolkareRaceLevel : undefined
           }
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}

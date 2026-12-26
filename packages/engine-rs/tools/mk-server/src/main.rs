@@ -120,6 +120,8 @@ async fn create_game_handler(
             city_level: req.city_level,
             starting_level: req.starting_level,
             higher_level_influence_per_level: req.higher_level_influence_per_level,
+            volkare_combat_level: req.volkare_combat_level,
+            volkare_race_level: req.volkare_race_level,
             random_cities: req.random_cities.unwrap_or(false),
             ambush_variant: req.ambush_variant.unwrap_or(false),
             random_tile_orientation: req.random_tile_orientation.unwrap_or(false),
@@ -929,6 +931,8 @@ async fn handle_ws_text_frame(
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            volkare_combat_level,
+            volkare_race_level,
             abandon_session_id,
             abandon_session_token,
         } => {
@@ -976,6 +980,8 @@ async fn handle_ws_text_frame(
                     city_level,
                     starting_level,
                     higher_level_influence_per_level,
+                    volkare_combat_level,
+                    volkare_race_level,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1038,6 +1044,8 @@ async fn handle_ws_text_frame(
                     city_level: None,
                     starting_level: None,
                     higher_level_influence_per_level: None,
+                    volkare_combat_level: None,
+                    volkare_race_level: None,
                 },
                 abandon_session_id.as_deref(),
                 abandon_session_token.as_deref(),
@@ -1102,6 +1110,8 @@ async fn handle_ws_text_frame(
             city_level,
             starting_level,
             higher_level_influence_per_level,
+            volkare_combat_level,
+            volkare_race_level,
             randomize_teams,
         } => {
             let res = attach_room_socket(registry, local_sessions, slot, |reg| {
@@ -1115,6 +1125,8 @@ async fn handle_ws_text_frame(
                     city_level,
                     starting_level,
                     higher_level_influence_per_level,
+                    volkare_combat_level,
+                    volkare_race_level,
                     random_cities: random_cities.unwrap_or(false),
                     ambush_variant: ambush_variant.unwrap_or(false),
                     random_tile_orientation: random_tile_orientation.unwrap_or(false),
@@ -2045,6 +2057,8 @@ mod tests {
                 city_level,
                 starting_level,
                 higher_level_influence_per_level,
+                volkare_combat_level,
+                volkare_race_level,
                 randomize_teams,
             } => {
                 assert_eq!(player_count, 3);
@@ -2060,6 +2074,8 @@ mod tests {
                 assert!(city_level.is_none());
                 assert!(starting_level.is_none());
                 assert!(higher_level_influence_per_level.is_none());
+                assert!(volkare_combat_level.is_none());
+                assert!(volkare_race_level.is_none());
                 assert!(randomize_teams.is_none());
             }
             _ => panic!("expected create_room"),
@@ -2120,6 +2136,8 @@ mod tests {
             city_level: None,
             starting_level: None,
             higher_level_influence_per_level: None,
+            volkare_combat_level: None,
+            volkare_race_level: None,
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {

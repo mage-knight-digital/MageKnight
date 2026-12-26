@@ -86,7 +86,7 @@ pub(super) fn apply_recruit_unit(
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
-    state.offers.units.remove(plan.offer_index);
+    crate::volkare::remove_unit_offer_at(state, plan.offer_index);
 
     Ok(ApplyResult {
         needs_reenumeration: true,

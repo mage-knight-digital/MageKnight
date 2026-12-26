@@ -86,6 +86,26 @@ pub fn get_city_garrison(city_color: BasicManaColor, level: u32) -> &'static [En
     }
 }
 
+/// Get the garrison composition for any city level (`>= 1`).
+///
+/// Levels `1..=11` delegate directly to [`get_city_garrison`]. Levels above `11`
+/// (e.g., Volkare's Return levels `12, 14, 16, 18, 22`) split deterministically
+/// into `ceil(level / 2)` and `floor(level / 2)` lookups summing to `level`.
+pub fn get_scaled_city_garrison(city_color: BasicManaColor, level: u32) -> Vec<EnemyColor> {
+    if is_valid_city_level(level) {
+        return get_city_garrison(city_color, level).to_vec();
+    }
+    assert!(
+        level >= MIN_CITY_LEVEL,
+        "Invalid city level: {level} (must be >= {MIN_CITY_LEVEL})"
+    );
+    let upper = level.div_ceil(2);
+    let lower = level / 2;
+    let mut garrison = get_scaled_city_garrison(city_color, upper);
+    garrison.extend(get_scaled_city_garrison(city_color, lower));
+    garrison
+}
+
 // =============================================================================
 // Tests
 // =============================================================================

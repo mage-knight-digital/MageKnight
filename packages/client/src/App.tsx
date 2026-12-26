@@ -191,6 +191,12 @@ export function App() {
         ...(params.startingLevel !== undefined && params.higherLevelInfluencePerLevel !== undefined
           ? { higherLevelInfluencePerLevel: params.higherLevelInfluencePerLevel }
           : {}),
+        ...(params.volkareCombatLevel !== undefined
+          ? { volkareCombatLevel: params.volkareCombatLevel }
+          : {}),
+        ...(params.volkareRaceLevel !== undefined
+          ? { volkareRaceLevel: params.volkareRaceLevel }
+          : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

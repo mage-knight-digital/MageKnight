@@ -5763,7 +5763,7 @@ fn setup_fortified_assault(
     }
 
     // Build the target hex with a Keep and garrison enemies
-    let mut enemies: ArrayVec<HexEnemy, 8> = ArrayVec::new();
+    let mut enemies: ArrayVec<HexEnemy, MAX_HEX_ENEMIES> = ArrayVec::new();
     for (i, id) in enemy_ids.iter().enumerate() {
         enemies.push(HexEnemy {
             token_id: EnemyTokenId::from(format!("{}_{}", id, i)),
