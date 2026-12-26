@@ -270,9 +270,6 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
       5: { scenarioId: SCENARIO_FULL_CONQUEST_5P },
     },
     cityLevelInfo: { defaultLevel: 4, defaultLabel: "4" },
-    cityLevelVariants: {
-      5: { defaultLevel: 4, defaultLabel: "4" },
-    },
     minPlayers: 2,
     maxPlayers: 5,
     rounds: 6,
@@ -324,7 +321,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     cityLevelVariants: {
       2: { defaultLevel: 5, defaultLabel: "5 / 5 / 8" },
       3: { defaultLevel: 5, defaultLabel: "5 / 5 / 5 / 11" },
-      4: { defaultLevel: 5, defaultLabel: "5 / 11" },
+      4: { defaultLevel: 5, defaultLabel: "5 / 5 / 5 / 5 / 11" },
     },
     minPlayers: 2,
     maxPlayers: 4,
@@ -338,7 +335,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     title: "Blitz Conquest",
     tagline: "Race for the cities in 4 rounds",
     premise:
-      "A shorter, hotter war. Fame and the source of mana run faster here — strike early, strike hard, and seize the cities before anyone else can muster their strength.",
+      "A shorter, hotter war. Fame and the source of mana run faster here — strike early, strike hard, and seize the cities before anyone else can muster their strength. In 5-player games, The Lost Legion is enabled and Volkare's Camp joins as a fifth site.",
     launchVariants: {
       2: { scenarioId: SCENARIO_BLITZ_CONQUEST_2P },
       3: { scenarioId: SCENARIO_BLITZ_CONQUEST_3P },
@@ -346,9 +343,6 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
       5: { scenarioId: SCENARIO_BLITZ_CONQUEST_5P },
     },
     cityLevelInfo: { defaultLevel: 3, defaultLabel: "3" },
-    cityLevelVariants: {
-      5: { defaultLevel: 3, defaultLabel: "3" },
-    },
     minPlayers: 2,
     maxPlayers: 5,
     rounds: 4,

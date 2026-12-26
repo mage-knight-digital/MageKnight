@@ -1595,6 +1595,15 @@ mod tests {
                 vec![]
             };
             assert_eq!(boot.lobby.enabled_expansions, expected_expansions);
+            let serialized = serde_json::to_value(&boot.lobby).unwrap();
+            if count == 5 {
+                assert_eq!(serialized["enabledExpansions"], serde_json::json!(["lost_legion"]));
+            } else {
+                assert!(
+                    serialized.get("enabledExpansions").is_none(),
+                    "base {count}p lobby must omit enabledExpansions: {serialized}"
+                );
+            }
         }
 
         for (count, scenario_id) in [

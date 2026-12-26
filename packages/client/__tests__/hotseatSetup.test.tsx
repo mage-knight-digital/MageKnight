@@ -19,6 +19,7 @@ import {
   HERO_BRAEVALAR,
   HERO_GOLDYX,
   HERO_KRANG,
+  HERO_NOROWAS,
   HERO_TOVAK,
   HERO_WOLFHAWK,
   SCENARIO_BLITZ_CONQUEST_3P,
@@ -511,11 +512,11 @@ describe("More Players (5p competitive & 4p coop)", () => {
       expect(button("The Lost Legion").disabled).toBe(true);
       expect(button("The Lost Legion").getAttribute("aria-pressed")).toBe("true");
       click("Take your seats");
+      click("Wolfhawk");
       click("Arythea");
       click("Tovak");
       click("Goldyx");
       click("Norowas");
-      click("Wolfhawk");
       click("Review the muster");
       click("March out");
       expect(launches[0]?.scenarioId).toBe(SCENARIO_FULL_CONQUEST_5P);
@@ -528,6 +529,17 @@ describe("More Players (5p competitive & 4p coop)", () => {
       expect(button("The Lost Legion").getAttribute("aria-pressed")).toBe("false");
       click("Take your seats");
       expect(dom.container.textContent).not.toContain("Wolfhawk");
+      expect(button("Review the muster").disabled).toBe(true);
+      click("Norowas");
+      click("Review the muster");
+      click("March out");
+      expect(launches[1]?.scenarioId).toBe(SCENARIO_FULL_CONQUEST_4P);
+      expect(launches[1]?.heroIds).toEqual([
+        HERO_NOROWAS,
+        HERO_ARYTHEA,
+        HERO_TOVAK,
+        HERO_GOLDYX,
+      ]);
     } finally {
       dom.unmount();
     }

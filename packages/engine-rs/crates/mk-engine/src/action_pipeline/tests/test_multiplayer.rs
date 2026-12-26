@@ -2281,6 +2281,7 @@ fn more_players_round_1_and_round_2_source_dice_and_unit_offer_counts() {
         (SCENARIO_FULL_COOPERATION_4P, full_cooperation_4p(), &four_heroes, 6, 6),
     ];
 
+    const PLAYER_0_ID: &str = "player_0";
     for (scenario_id, config, heroes, expected_dice, expected_units) in cases {
         let mut state = crate::setup::create_multiplayer_game(42, heroes, config, scenario_id);
         crate::setup::place_initial_tiles(&mut state);
@@ -2303,8 +2304,8 @@ fn more_players_round_1_and_round_2_source_dice_and_unit_offer_counts() {
         }
         state.round_phase = RoundPhase::PlayerTurns;
         state.current_player_index = 0;
-        state.end_of_round_announced_by = Some(PlayerId::from("player_0"));
-        state.players_with_final_turn = vec![PlayerId::from("player_0")];
+        state.end_of_round_announced_by = Some(PlayerId::from(PLAYER_0_ID));
+        state.players_with_final_turn = vec![PlayerId::from(PLAYER_0_ID)];
         state.players[0]
             .flags
             .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -2329,6 +2330,7 @@ fn more_players_round_1_and_round_2_source_dice_and_unit_offer_counts() {
 fn full_cooperation_4p_six_rounds_preserve_all_six_tactics() {
     use mk_data::scenarios::{full_cooperation_4p, SCENARIO_FULL_COOPERATION_4P};
 
+    const PLAYER_0_ID: &str = "player_0";
     let humans = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
     let mut state = crate::setup::create_multiplayer_game(
         101,
@@ -2374,11 +2376,11 @@ fn full_cooperation_4p_six_rounds_preserve_all_six_tactics() {
             let p0_pos = state
                 .turn_order
                 .iter()
-                .position(|id| id.as_str() == "player_0")
+                .position(|id| id.as_str() == PLAYER_0_ID)
                 .unwrap();
             state.current_player_index = p0_pos as u32;
-            state.end_of_round_announced_by = Some(PlayerId::from("player_0"));
-            state.players_with_final_turn = vec![PlayerId::from("player_0")];
+            state.end_of_round_announced_by = Some(PlayerId::from(PLAYER_0_ID));
+            state.players_with_final_turn = vec![PlayerId::from(PLAYER_0_ID)];
             state.players[0]
                 .flags
                 .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);

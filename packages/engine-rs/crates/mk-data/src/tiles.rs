@@ -1140,6 +1140,12 @@ mod tests {
             let deck = create_tile_deck(&config, &mut rng);
             assert_eq!(deck.countryside.len(), expected_cs);
             assert_eq!(deck.core.len(), expected_non_city + expected_cities);
+            assert!(
+                deck.core[..expected_non_city]
+                    .iter()
+                    .all(|&t| !is_city_tile(t) && t != TileId::CoreVolkare),
+                "non-city core slice must exclude city tiles and CoreVolkare"
+            );
             let city_or_camp = deck.core[expected_non_city..].to_vec();
             assert_eq!(city_or_camp.len(), expected_cities);
             assert_eq!(

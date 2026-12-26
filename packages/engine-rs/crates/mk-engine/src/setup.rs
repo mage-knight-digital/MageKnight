@@ -1877,7 +1877,8 @@ mod tests {
         assert_eq!(state.offers.units.len(), 7); // 5 + 2
         assert_eq!(state.turn_order.len(), 5);
         assert_eq!(state.tactics_selection_order.len(), 5);
-        assert_eq!(state.tactics_selection_order[0].as_str(), "player_4");
+        const LAST_PLAYER_ID: &str = "player_4";
+        assert_eq!(state.tactics_selection_order[0].as_str(), LAST_PLAYER_ID);
         assert!(state.dummy_player.is_none());
         assert_eq!(state.map.tile_deck.countryside.len(), 13);
         assert_eq!(state.map.tile_deck.core.len(), 4); // 3 non-city + 1 city
