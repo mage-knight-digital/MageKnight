@@ -1634,6 +1634,15 @@ fn advance_from_turn_idx(
                     // Advance past this player, skip any non-player actors
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;
                     advance_past_non_player_turns(state, &mut next_turn_idx, None);
+                    if state.game_ended {
+                        return EndTurnResult::GameEnded;
+                    }
+                    if state.pending_volkare_attack.is_some()
+                        || state.pending_volkare_coop.is_some()
+                    {
+                        state.current_player_index = next_turn_idx as u32;
+                        return EndTurnResult::VolkareInteraction;
+                    }
 
                     safety += 1;
                     continue;

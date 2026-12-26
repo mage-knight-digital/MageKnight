@@ -1102,32 +1102,36 @@ fn advance_volkare_steps(state: &mut GameState) -> VolkareTurnOutcome {
                 VolkareTurnStepKind::Move { color } => {
                     let dir = direction_for_color(vr.directions, color);
                     if let Some(target) = resolve_phase1_target(state, pos, dir) {
+                        let mut revealed_ok = true;
                         if !state.map.hexes.contains_key(&target.key()) {
                             if let Some(slot_center) = unfilled_slot_covering(state, target) {
-                                let _ = crate::movement::reveal_tile_at_slot(
+                                revealed_ok = crate::movement::reveal_tile_at_slot(
                                     state,
                                     slot_center,
                                     None,
                                     None,
-                                );
+                                )
+                                .is_ok();
                             }
                         }
-                        pending.came_from = Some(pos);
-                        pending.ended_on_target_hex = false;
-                        pending.target_player_idx = None;
-                        let _ = execute_volkare_move(state, target);
-                        if let Some(paused) = initiate_volkare_hex_encounter(
-                            state,
-                            target,
-                            flee_wounds,
-                            true,
-                            &mut pending,
-                            false,
-                        ) {
-                            if let Some(ref mut v) = state.volkare {
-                                v.pending_turn = Some(pending);
+                        if revealed_ok {
+                            pending.came_from = Some(pos);
+                            pending.ended_on_target_hex = false;
+                            pending.target_player_idx = None;
+                            let _ = execute_volkare_move(state, target);
+                            if let Some(paused) = initiate_volkare_hex_encounter(
+                                state,
+                                target,
+                                flee_wounds,
+                                true,
+                                &mut pending,
+                                false,
+                            ) {
+                                if let Some(ref mut v) = state.volkare {
+                                    v.pending_turn = Some(pending);
+                                }
+                                return paused;
                             }
-                            return paused;
                         }
                     }
                 }
@@ -1139,6 +1143,9 @@ fn advance_volkare_steps(state: &mut GameState) -> VolkareTurnOutcome {
                 v.pending_turn = Some(pending);
             }
         } else {
+            if pending.ended_on_target_hex {
+                withdraw_heroes_on_volkare_hex(state, pending.came_from, pending.target_player_idx);
+            }
             return VolkareTurnOutcome::Completed;
         }
     }

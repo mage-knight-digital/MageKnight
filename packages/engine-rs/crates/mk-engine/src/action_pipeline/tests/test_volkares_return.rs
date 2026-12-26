@@ -701,3 +701,81 @@ fn volkare_frenzy_and_scoring_full_simulation() {
     assert_eq!(lose_state.winning_player_id, None);
     assert!(!lose_state.final_score_result.as_ref().unwrap().is_tied);
 }
+
+#[test]
+fn volkare_adversarial_regressions_flipped_skip_loss_and_stuck_step2_withdraw() {
+    // Regression 1: Flipped-token skip directly into Volkare Phase 3 loss returns GameEnded.
+    let mut state = setup_coop_return(
+        101,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    let city = HexCoord::new(2, 0);
+    let adj = HexCoord::new(1, 0);
+    state.map.hexes.clear();
+    insert_plain_hex(
+        &mut state,
+        city,
+        Some(city_site(BasicManaColor::Blue, false, false)),
+    );
+    insert_plain_hex(&mut state, adj, None);
+    state.volkare.as_mut().unwrap().position = Some(adj);
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+    state.turn_order = vec![
+        PlayerId::from("player_0"),
+        PlayerId::from("player_1"),
+        PlayerId::from(VOLKARE_ACTOR_ID),
+    ];
+    state.current_player_index = 0;
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    let res = crate::end_turn::advance_turn_pub(&mut state, 0);
+    assert!(matches!(res, crate::end_turn::EndTurnResult::GameEnded));
+    assert!(state.game_ended);
+    assert_eq!(state.winning_player_id, None);
+
+    // Regression 2: Phase 1 Spell Step 1 ends on Hero's hex; Step 2 hits an overlapping
+    // tile slot whose reveal_tile_at_slot returns Err -> Volkare stays put on target
+    // and Hero still withdraws to safe_alt (excluding came_from).
+    let mut state2 = setup_solo_return(102, VolkareDifficultyConfig::default());
+    let origin = HexCoord::new(0, 0);
+    let target = origin.neighbor(VOLKARE_RETURN_DIRECTIONS.blue); // (1, 0)
+    let safe_alt = target.neighbor(HexDirection::NE); // (2, -1)
+    let overlap_slot = target.neighbor(HexDirection::E); // (2, 0), distance 1 from safe_alt
+    state2.map.hexes.clear();
+    state2.map.tile_slots.clear();
+    state2.map.tile_deck.countryside = vec![TileId::Countryside1];
+    state2.map.tile_deck.core.clear();
+    insert_plain_hex(&mut state2, origin, None);
+    insert_plain_hex(&mut state2, target, None);
+    insert_plain_hex(&mut state2, safe_alt, None);
+    state2.map.tile_slots.insert(
+        overlap_slot.key(),
+        TileSlot {
+            coord: overlap_slot,
+            row: 1,
+            column: 1,
+            filled: false,
+            slot_tier: None,
+        },
+    );
+    state2.players[0].position = Some(target);
+    state2.volkare.as_mut().unwrap().position = Some(origin);
+    state2.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_SPACE_BENDING)];
+    assert_eq!(
+        execute_volkare_turn(&mut state2),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state2, make_volkare_attack_outcome(0, 1));
+    assert_eq!(
+        state2.volkare.as_ref().unwrap().position,
+        Some(target),
+        "failed tile reveal must not move Volkare off-map"
+    );
+    assert_eq!(
+        state2.players[0].position,
+        Some(safe_alt),
+        "Hero must still withdraw when Step 2 does not move Volkare away"
+    );
+}
