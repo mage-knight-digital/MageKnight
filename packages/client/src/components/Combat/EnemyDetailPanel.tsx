@@ -57,16 +57,18 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
   const summons = enemy.summons ?? [];
   const attackElements = getEnemyAttackElements(attackSource);
   const nonPhysicalElements = attackElements.filter((element) => element !== "physical");
-  const hasResistances = enemy.resistances.length > 0;
+  const activeResistances: readonly ResistanceType[] = enemy.effectiveResistances ?? enemy.resistances;
+  const activeResistanceSet = new Set<ResistanceType>(activeResistances);
+  const strippedResistances: ResistanceType[] = enemy.resistances.filter(
+    (resistance) => !activeResistanceSet.has(resistance),
+  );
+  const hasResistances = activeResistances.length > 0 || strippedResistances.length > 0;
   const hasElementalAttacks = nonPhysicalElements.length > 0;
   const hasMultipleAttacks = attacks.length > 1;
   const primaryElement = attacks[0]?.element ?? enemy.attackElement;
   const primaryElementInfo = getElementInfo(primaryElement);
   const effectiveArmor = enemy.effectiveArmor;
   const isArmorModified = effectiveArmor !== enemy.armor;
-
-  // Get list of active resistances (resistances is already an array)
-  const activeResistances: ResistanceType[] = [...enemy.resistances];
 
   // Handle ESC key to close
   useEffect(() => {
@@ -258,6 +260,31 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
                     </div>
                     <p className="enemy-detail-rule">{desc.fullDesc}</p>
                     <p className="enemy-detail-tip">{desc.counter}</p>
+                  </div>
+                );
+              })}
+              {strippedResistances.map((resistance) => {
+                const desc = RESISTANCE_DESCRIPTIONS[resistance];
+                const iconType = RESISTANCE_ICONS[resistance] || null;
+                return (
+                  <div
+                    key={resistance}
+                    className="enemy-detail-resistance enemy-detail-resistance--removed"
+                  >
+                    <div className="enemy-detail-resistance-header">
+                      {iconType ? (
+                        <GameIcon type={iconType} className="enemy-detail-resistance-icon" />
+                      ) : (
+                        <span className="enemy-detail-resistance-icon-fallback">{desc.icon}</span>
+                      )}
+                      <s className="enemy-detail-resistance-name enemy-detail-resistance-name--removed">
+                        {desc.name}
+                      </s>
+                      <span className="enemy-detail-resistance-status">Removed</span>
+                    </div>
+                    <p className="enemy-detail-rule">
+                      Removed for this combat. Attacks of this type deal full damage.
+                    </p>
                   </div>
                 );
               })}

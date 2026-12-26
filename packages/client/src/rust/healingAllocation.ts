@@ -4,10 +4,11 @@ import {
   RECRUIT_SITE_VILLAGE,
   formatEntityName,
   getUnit,
+  hexKey,
   type UnitState,
 } from "@mage-knight/shared";
 import { extractSiteActions } from "./selectors/sites";
-import type { ClientPlayer, LegalAction, UnitId } from "./types";
+import type { ClientGameState, ClientPlayer, LegalAction, UnitId } from "./types";
 
 export const SITE_HEAL_COST_VILLAGE = 3;
 export const SITE_HEAL_COST_MONASTERY = 2;
@@ -50,6 +51,24 @@ export function getSiteHealingCost(siteType: string | null | undefined): number 
   if (siteType === RECRUIT_SITE_VILLAGE) return SITE_HEAL_COST_VILLAGE;
   if (siteType === RECRUIT_SITE_MONASTERY) return SITE_HEAL_COST_MONASTERY;
   return null;
+}
+
+/**
+ * Count the player's shield tokens on a conquered Volkare's Camp at distance <= 1,
+ * matching `mk-engine` commerce.rs camp_shield_bonus.
+ */
+export function getConqueredVolkareCampShieldBonus(
+  state: ClientGameState | null,
+  player: ClientPlayer | null,
+): number {
+  const camp = state?.volkareCamp;
+  if (!state || !player?.position || !camp?.isConquered) return 0;
+  const dq = player.position.q - camp.coord.q;
+  const dr = player.position.r - camp.coord.r;
+  if (Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr)) > 1) return 0;
+  const campHex = state.map.hexes[hexKey(camp.coord)];
+  if (!campHex) return 0;
+  return campHex.shieldTokens.filter((id) => id === player.id).length;
 }
 
 export interface WoundedUnitHealingInfo {
@@ -103,28 +122,18 @@ export function computeHealingBudget(
   siteType: string | null | undefined,
   legalActions: readonly LegalAction[],
   siteIsBurned = false,
+  campShieldBonus = 0,
 ): HealingBudgetSummary {
   const siteInfo = extractSiteActions([...legalActions]);
   const healCost = getSiteHealingCost(siteType);
+  const hasLegalSiteHeal = siteInfo.canHealAtSite;
   const isSiteMode =
     !siteIsBurned &&
     healCost !== null &&
     !player.isResting &&
-    player.reputation !== -7 &&
-    (player.isInteracting || siteInfo.canHealAtSite);
+    (hasLegalSiteHeal || (player.isInteracting && player.reputation !== -7));
 
-  const repPending =
-    isSiteMode && !player.reputationBonusAppliedThisTurn
-      ? reputationInfluenceBonus(player.reputation)
-      : 0;
-  const effectiveInfluence = isSiteMode
-    ? Math.max(0, player.influencePoints + repPending)
-    : 0;
-  const buyableHealingPoints =
-    isSiteMode && healCost !== null ? Math.floor(effectiveInfluence / healCost) : 0;
   const poolHealingPoints = Math.max(0, player.healingPoints);
-  const totalAvailablePoints = buyableHealingPoints + poolHealingPoints;
-
   const heroWoundsInHand = player.hand.filter((card) => card === CARD_WOUND).length;
 
   const woundedUnits: WoundedUnitHealingInfo[] = [];
@@ -140,6 +149,59 @@ export function computeHealingBudget(
       state: unit.state,
     });
   }
+
+  // Derive the minimum buyable healing points proven by the authoritative engine's legalActions:
+  // - InteractSite { healing } guarantees at least `healing` buyable HP.
+  // - HealUnitAtSite { unit_instance_id } guarantees at least `max(0, unit.level - poolHealingPoints)` buyable HP.
+  let minBuyableFromActions = 0;
+  if (isSiteMode && hasLegalSiteHeal) {
+    for (const opt of siteInfo.healOptions) {
+      if (opt.healing > minBuyableFromActions) {
+        minBuyableFromActions = opt.healing;
+      }
+    }
+    const woundedUnitsById = new Map(woundedUnits.map((u) => [u.instanceId, u]));
+    for (const unitAction of siteInfo.healUnitSiteActions) {
+      const unit = woundedUnitsById.get(unitAction.unitInstanceId);
+      if (!unit) continue;
+      const neededBoughtHp = Math.max(0, unit.level - poolHealingPoints);
+      if (neededBoughtHp > minBuyableFromActions) {
+        minBuyableFromActions = neededBoughtHp;
+      }
+    }
+  }
+
+  // At X-space (-7), the engine only emits site-healing actions when RuleOverride::IgnoreReputation
+  // is active (effective reputation = 0), so no negative reputation penalty applies.
+  const ignoreReputationInferred = isSiteMode && hasLegalSiteHeal && player.reputation === -7;
+  const rawRepPending =
+    isSiteMode && !player.reputationBonusAppliedThisTurn && !ignoreReputationInferred
+      ? reputationInfluenceBonus(player.reputation)
+      : 0;
+  const pendingCampBonus =
+    isSiteMode && !player.reputationBonusAppliedThisTurn ? Math.max(0, campShieldBonus) : 0;
+
+  const estimatedEffectiveInfluence = isSiteMode
+    ? Math.max(0, player.influencePoints + rawRepPending + pendingCampBonus)
+    : 0;
+  const minInfluenceFromActions =
+    isSiteMode && healCost !== null ? minBuyableFromActions * healCost : 0;
+
+  // When legalActions prove more influence than raw reputation implies (e.g. IgnoreReputation
+  // suppressing a negative reputation penalty or an unpassed camp shield bonus), trust the
+  // authoritative legalActions floor.
+  const effectiveInfluence = isSiteMode
+    ? Math.max(estimatedEffectiveInfluence, minInfluenceFromActions)
+    : 0;
+  const repPending =
+    rawRepPending < 0 && minInfluenceFromActions > estimatedEffectiveInfluence
+      ? 0
+      : rawRepPending;
+  const buyableHealingPoints =
+    isSiteMode && healCost !== null
+      ? Math.max(Math.floor(effectiveInfluence / healCost), minBuyableFromActions)
+      : 0;
+  const totalAvailablePoints = buyableHealingPoints + poolHealingPoints;
 
   const siteName =
     siteType === RECRUIT_SITE_VILLAGE
