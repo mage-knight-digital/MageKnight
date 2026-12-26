@@ -79,6 +79,47 @@ export function normalizeCompetitiveVariants(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+export const VARIANT_LABEL_NO_INTERACTIVE_SPELLS = "No Interactive Spells" as const;
+export const VARIANT_LABEL_NO_INTERACTIVE_SKILLS = "No Interactive Skills" as const;
+export const VARIANT_LABEL_NO_PVP_COMBAT = "No PvP Combat" as const;
+export const VARIANT_LABEL_FRIENDLY_MANA = "Friendly Mana" as const;
+
+export interface FriendlyGameVariants {
+  readonly noInteractiveSpells: boolean;
+  readonly noInteractiveSkills: boolean;
+  readonly noPvpCombat: boolean;
+  readonly friendlyMana: boolean;
+}
+
+export type FriendlyGameVariantKey = keyof FriendlyGameVariants;
+
+export const DEFAULT_FRIENDLY_VARIANTS: FriendlyGameVariants = {
+  noInteractiveSpells: false,
+  noInteractiveSkills: false,
+  noPvpCombat: false,
+  friendlyMana: false,
+};
+
+export function hasAnyFriendlyVariant(variants?: FriendlyGameVariants): boolean {
+  if (!variants) return false;
+  return (
+    variants.noInteractiveSpells ||
+    variants.noInteractiveSkills ||
+    variants.noPvpCombat ||
+    variants.friendlyMana
+  );
+}
+
+export function formatFriendlyVariantLabels(variants?: FriendlyGameVariants): string[] {
+  if (!variants) return [];
+  const labels: string[] = [];
+  if (variants.noInteractiveSpells) labels.push(VARIANT_LABEL_NO_INTERACTIVE_SPELLS);
+  if (variants.noInteractiveSkills) labels.push(VARIANT_LABEL_NO_INTERACTIVE_SKILLS);
+  if (variants.noPvpCombat) labels.push(VARIANT_LABEL_NO_PVP_COMBAT);
+  if (variants.friendlyMana) labels.push(VARIANT_LABEL_FRIENDLY_MANA);
+  return labels;
+}
+
 export const MAP_SHAPE_WEDGE = "wedge" as const;
 export const MAP_SHAPE_OPEN3 = "open3" as const;
 export const MAP_SHAPE_OPEN4 = "open4" as const;
@@ -373,6 +414,8 @@ export interface GameConfig {
   readonly variants?: CompetitiveVariantsConfig;
   /** Optional Auctioning the Heroes setup variant (#475). */
   readonly auctionHeroes?: boolean;
+  /** Optional Friendly Game variant toggles (rulebook p. 14). */
+  readonly friendlyVariants?: FriendlyGameVariants;
   /** Optional custom map shape and tile count overrides (ignored on training drills). */
   readonly customMap?: CustomMapConfig;
 }

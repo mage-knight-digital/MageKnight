@@ -59,7 +59,10 @@ export function HeroAuctionView({ state, auction }: HeroAuctionViewProps) {
   const { legalActions, sendAction, myPlayerId } = useGame();
   const [pointedHeroId, setPointedHeroId] = useState<HeroId | null>(null);
   const [focusedHeroId, setFocusedHeroId] = useState<HeroId | null>(null);
-  const [customBid, setCustomBid] = useState<number | null>(null);
+  const [customBidDraft, setCustomBidDraft] = useState<{
+    readonly key: string;
+    readonly value: string;
+  } | null>(null);
 
   const legalBids = useMemo(() => extractLegalBids(legalActions), [legalActions]);
   const pickableHeroes = useMemo(() => extractPickableHeroes(legalActions), [legalActions]);
@@ -72,10 +75,21 @@ export function HeroAuctionView({ state, auction }: HeroAuctionViewProps) {
 
   const minLegalBid = legalBids[0] ?? auction.minBid ?? null;
   const maxLegalBid = legalBids.length > 0 ? legalBids[legalBids.length - 1]! : null;
+  const bidWindowKey = `${auction.subPhase}:${auction.nominatedHero ?? ""}:${minLegalBid ?? ""}:${maxLegalBid ?? ""}`;
+  const rawDraftValue =
+    customBidDraft && customBidDraft.key === bidWindowKey ? customBidDraft.value : null;
+  const parsedDraftBid =
+    rawDraftValue !== null && /^\d+$/.test(rawDraftValue.trim())
+      ? Number.parseInt(rawDraftValue.trim(), 10)
+      : null;
   const clampedCustomBid =
     minLegalBid !== null && maxLegalBid !== null
-      ? Math.min(Math.max(customBid ?? minLegalBid, minLegalBid), maxLegalBid)
+      ? Math.min(Math.max(parsedDraftBid ?? minLegalBid, minLegalBid), maxLegalBid)
       : null;
+  const displayCustomBid =
+    rawDraftValue !== null ? rawDraftValue : clampedCustomBid !== null ? String(clampedCustomBid) : "";
+  const effectiveSubmitBid = rawDraftValue !== null ? parsedDraftBid : clampedCustomBid;
+  const isCustomBidValid = effectiveSubmitBid !== null && legalBids.includes(effectiveSubmitBid);
 
   const assignmentByPlayer = useMemo(() => {
     const map = new Map<string, { hero: HeroId; famePaid: number }>();
@@ -160,13 +174,13 @@ export function HeroAuctionView({ state, auction }: HeroAuctionViewProps) {
 
   const handleBid = (fame: number) => {
     if (!canAct || !legalBids.includes(fame)) return;
-    setCustomBid(null);
+    setCustomBidDraft(null);
     sendAction({ BidHeroAuction: { fame } });
   };
 
   const handlePass = () => {
     if (!canAct || !canPass) return;
-    setCustomBid(null);
+    setCustomBidDraft(null);
     sendAction("PassHeroAuction");
   };
 
@@ -263,7 +277,12 @@ export function HeroAuctionView({ state, auction }: HeroAuctionViewProps) {
                           className="setup-toggle setup-toggle--compact"
                           aria-label="Decrease bid"
                           disabled={clampedCustomBid <= minLegalBid}
-                          onClick={() => setCustomBid(Math.max(minLegalBid, clampedCustomBid - 1))}
+                          onClick={() =>
+                            setCustomBidDraft({
+                              key: bidWindowKey,
+                              value: String(Math.max(minLegalBid, clampedCustomBid - 1)),
+                            })
+                          }
                         >
                           −
                         </button>
@@ -274,10 +293,15 @@ export function HeroAuctionView({ state, auction }: HeroAuctionViewProps) {
                           data-testid="auction-bid-input"
                           min={minLegalBid}
                           max={maxLegalBid}
-                          value={clampedCustomBid}
+                          value={displayCustomBid}
                           onChange={(event) => {
-                            const parsed = Number.parseInt(event.target.value, 10);
-                            if (Number.isFinite(parsed)) setCustomBid(parsed);
+                            setCustomBidDraft({ key: bidWindowKey, value: event.target.value });
+                          }}
+                          onBlur={() => {
+                            setCustomBidDraft({
+                              key: bidWindowKey,
+                              value: String(clampedCustomBid),
+                            });
                           }}
                         />
                         <button
@@ -285,7 +309,12 @@ export function HeroAuctionView({ state, auction }: HeroAuctionViewProps) {
                           className="setup-toggle setup-toggle--compact"
                           aria-label="Increase bid"
                           disabled={clampedCustomBid >= maxLegalBid}
-                          onClick={() => setCustomBid(Math.min(maxLegalBid, clampedCustomBid + 1))}
+                          onClick={() =>
+                            setCustomBidDraft({
+                              key: bidWindowKey,
+                              value: String(Math.min(maxLegalBid, clampedCustomBid + 1)),
+                            })
+                          }
                         >
                           +
                         </button>
@@ -293,9 +322,16 @@ export function HeroAuctionView({ state, auction }: HeroAuctionViewProps) {
                           type="button"
                           className="setup-button setup-button--primary"
                           data-testid="auction-custom-bid-button"
-                          onClick={() => handleBid(clampedCustomBid)}
+                          disabled={!isCustomBidValid}
+                          onClick={() => {
+                            if (effectiveSubmitBid !== null && isCustomBidValid) {
+                              handleBid(effectiveSubmitBid);
+                            }
+                          }}
                         >
-                          Submit {clampedCustomBid} Fame
+                          {isCustomBidValid && effectiveSubmitBid !== null
+                            ? `Submit ${effectiveSubmitBid} Fame`
+                            : "Submit bid"}
                         </button>
                       </div>
                     )}

@@ -26,6 +26,7 @@ import {
   VARIANT_PURSUIT_LABEL,
   formatCustomMapSummary,
   formatDayNightSequenceSummary,
+  formatFriendlyVariantLabels,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   getScenarioExpansions,
@@ -82,9 +83,11 @@ function getWaitingMessage(lobby: LobbyState, openSeats: number): string {
     return `Waiting for ${COUNT_WORDS[openSeats] ?? openSeats} more ${openSeats === 1 ? "player" : "players"}`;
   }
   // The last ready confirmation starts the game, so here at least one player is still choosing, teams are imbalanced, or teams are unconfirmed.
-  const choosing = lobby.slots.filter((slot) => slot.heroId === null).length;
-  if (choosing > 0) {
-    return `Waiting for ${COUNT_WORDS[choosing] ?? choosing} ${choosing === 1 ? "player" : "players"} to pick a hero`;
+  if (!lobby.auctionHeroes) {
+    const choosing = lobby.slots.filter((slot) => slot.heroId === null).length;
+    if (choosing > 0) {
+      return `Waiting for ${COUNT_WORDS[choosing] ?? choosing} ${choosing === 1 ? "player" : "players"} to pick a hero`;
+    }
   }
   if (!isLobbyTeamsBalanced(lobby)) {
     return "Waiting for balanced teams (2 vs 2)";
@@ -146,6 +149,7 @@ export function LobbyScreen({
   const openSeats = lobby.slots.filter((slot) => slot.playerId === null).length;
   const isConnected = connectionStatus === "connected";
   const nonStandardDayNight = getNonStandardDayNightSequence(lobby.dayNightSequence);
+  const friendlyLabels = formatFriendlyVariantLabels(lobby.friendlyVariants);
   const customMapSummary = lobby.customMap ? formatCustomMapSummary(lobby.customMap) : "";
 
   return (
@@ -181,6 +185,7 @@ export function LobbyScreen({
               ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(lobby.variants.magicalSeals)})`
               : ""}
             {lobby.variants?.ghostlyAttacks ? ` · ${VARIANT_LABEL_GHOSTLY_ATTACKS}` : ""}
+            {friendlyLabels.length > 0 ? ` · ${friendlyLabels.join(" · ")}` : ""}
             {customMapSummary ? ` · ${customMapSummary}` : ""}
           </span>
           <span
@@ -217,7 +222,9 @@ export function LobbyScreen({
           )}
           <p className="setup-feature__premise">
             {lobby.auctionHeroes
-              ? "The hero auction starts automatically once every seat is filled."
+              ? isTeamLobby
+                ? "The hero auction starts automatically once every seat is filled, teams are balanced (2 vs 2), and everyone has confirmed their team."
+                : "The hero auction starts automatically once every seat is filled."
               : isTeamLobby
                 ? "The game starts by itself once everyone has a hero, teams are balanced (2 vs 2), and everyone has confirmed their team. Until then you can switch to any open hero or team."
                 : "The game starts by itself once everyone has a hero. Until then you can switch to any hero nobody has taken."}

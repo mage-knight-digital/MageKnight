@@ -3460,6 +3460,117 @@ test("sendNewGame forwards auctionHeroes on hotseat and decodeServerMessage vali
   }
 });
 
+test("sendNewGame forwards friendlyVariants when active and decodeServerMessage validates lobby.friendlyVariants", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame({
+      launchMode: "hotseat",
+      playerIds: ["player_0", "player_1"],
+      heroIds: ["arythea", "tovak"],
+      seats: [
+        { playerId: "player_0", heroId: "arythea", controller: "local" },
+        { playerId: "player_1", heroId: "tovak", controller: "local" },
+      ],
+      scenarioId: "full_conquest_2p",
+      friendlyVariants: {
+        noInteractiveSpells: true,
+        noInteractiveSkills: false,
+        noPvpCombat: true,
+        friendlyMana: true,
+      },
+    });
+    const activeSent = JSON.parse(conn.sent[conn.sent.length - 1]!);
+    expect(activeSent.friendlyVariants).toEqual({
+      noInteractiveSpells: true,
+      noInteractiveSkills: false,
+      noPvpCombat: true,
+      friendlyMana: true,
+    });
+
+    conn.connection.sendNewGame({
+      launchMode: "solo",
+      playerIds: ["player_0"],
+      heroIds: ["arythea"],
+      seats: [{ playerId: "player_0", heroId: "arythea", controller: "local" }],
+      scenarioId: "solo_conquest",
+      friendlyVariants: {
+        noInteractiveSpells: false,
+        noInteractiveSkills: false,
+        noPvpCombat: false,
+        friendlyMana: false,
+      },
+    });
+    const emptySent = JSON.parse(conn.sent[conn.sent.length - 1]!);
+    expect(emptySent.friendlyVariants).toBeUndefined();
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const baseLobby = {
+      gameId: "FRND01",
+      scenarioId: "full_conquest_2p",
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: "arythea", ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const validBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: baseLobby,
+      })
+    );
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: {
+          ...baseLobby,
+          friendlyVariants: {
+            noInteractiveSpells: true,
+            noInteractiveSkills: true,
+            noPvpCombat: false,
+            friendlyMana: true,
+          },
+        },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls.length).toBe(validBefore + 2);
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].friendlyVariants).toBeUndefined();
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore + 1]?.[0].friendlyVariants).toEqual({
+      noInteractiveSpells: true,
+      noInteractiveSkills: true,
+      noPvpCombat: false,
+      friendlyMana: true,
+    });
+
+    const errBefore = online.options.onError.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, friendlyVariants: "invalid" },
+      })
+    );
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: {
+          ...baseLobby,
+          friendlyVariants: { noInteractiveSpells: true },
+        },
+      })
+    );
+    expect(online.options.onError.mock.calls.length).toBe(errBefore + 2);
+  } finally {
+    online.connection.disconnect();
+  }
+});
+
 test("sendNewGame forwards customMap for solo/hotseat, omits on drills, and decodes lobby customMap", () => {
   expect(formatOnlineError(ERR_INVALID_MAP_CONFIG, "Bad map counts.")).toBe("Bad map counts.");
   expect(formatOnlineError(ERR_INVALID_MAP_CONFIG)).toContain("invalid");

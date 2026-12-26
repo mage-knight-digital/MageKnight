@@ -463,7 +463,15 @@ fn finalize_auction_winner(
             }
         }
 
-        crate::end_turn::promote_level_up_reward(&mut state.players[0]);
+        let has_secret_site_choice = state.players.iter().any(|p| {
+            matches!(
+                p.pending.active,
+                Some(mk_types::pending::ActivePending::SelectSecretSiteHex(_))
+            )
+        });
+        if !has_secret_site_choice {
+            crate::end_turn::promote_level_up_reward(&mut state.players[0]);
+        }
         crate::setup::init_volkare_return_setup(state);
         crate::setup::init_volkare_quest_setup(state);
 

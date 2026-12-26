@@ -227,7 +227,11 @@ pub(crate) fn orb_of_twilight_colors(state: &GameState) -> Vec<ManaColor> {
         if crate::mana::is_in_source(state, die) {
             match die.color {
                 ManaColor::Black => has_black = true,
-                ManaColor::Gold => has_gold = true,
+                ManaColor::Gold
+                    if !crate::mana::is_gold_die_reroll_or_reset_blocked(state, die) =>
+                {
+                    has_gold = true;
+                }
                 _ => {}
             }
         }
@@ -249,12 +253,11 @@ pub(crate) fn flip_source_die_for_orb(state: &mut GameState, source_color: ManaC
         ManaColor::Gold => ManaColor::Black,
         _ => return false,
     };
-    let Some(die_idx) = state
-        .source
-        .dice
-        .iter()
-        .position(|d| crate::mana::is_in_source(state, d) && d.color == source_color)
-    else {
+    let Some(die_idx) = state.source.dice.iter().position(|d| {
+        crate::mana::is_in_source(state, d)
+            && d.color == source_color
+            && !crate::mana::is_gold_die_reroll_or_reset_blocked(state, d)
+    }) else {
         return false;
     };
     let time_of_day = state.time_of_day;

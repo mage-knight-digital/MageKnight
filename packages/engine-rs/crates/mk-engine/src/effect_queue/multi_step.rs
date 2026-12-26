@@ -377,7 +377,10 @@ pub(super) fn mana_draw_takeable_dice(state: &GameState) -> Vec<(SourceDieId, Ma
         .source
         .dice
         .iter()
-        .filter(|die| crate::mana::is_in_source(state, die))
+        .filter(|die| {
+            crate::mana::is_in_source(state, die)
+                && !crate::mana::is_gold_die_reroll_or_reset_blocked(state, die)
+        })
         .filter(|die| {
             let key = (die.color, die.is_depleted);
             let is_new = !seen.contains(&key);

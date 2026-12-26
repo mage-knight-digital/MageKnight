@@ -13,7 +13,7 @@ use mk_types::enums::{
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
-use mk_types::state::CustomMapConfig;
+use mk_types::state::{CustomMapConfig, FriendlyGameVariants};
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
@@ -148,6 +148,9 @@ pub struct LobbyState {
     pub enabled_expansions: Vec<ExpansionId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auction_heroes: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub friendly_variants: Option<FriendlyGameVariants>,
     /// Normalized custom map overrides differing from the scenario defaults (`None` if default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -234,6 +237,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub auction_heroes: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub friendly_variants: Option<FriendlyGameVariants>,
     /// Optional map shape and per-type tile count overrides (rejected on predefined maps).
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
@@ -362,6 +368,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "playerCount")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         player_count: Option<usize>,
+        #[serde(default, rename = "friendlyVariants")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        friendly_variants: Option<FriendlyGameVariants>,
         /// Optional map shape and per-type tile count overrides (rejected on drills and predefined maps).
         #[serde(default, rename = "customMap")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
@@ -477,6 +486,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "auctionHeroes")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         auction_heroes: Option<bool>,
+        #[serde(default, rename = "friendlyVariants")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        friendly_variants: Option<FriendlyGameVariants>,
         /// Optional map shape and per-type tile count overrides (rejected on predefined maps).
         #[serde(default, rename = "customMap")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]

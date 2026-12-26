@@ -49,6 +49,7 @@ describe("Auctioning the Heroes setup and UI", () => {
       undefined,
       undefined,
       undefined,
+      undefined,
       true
     );
     expect(config).not.toBeNull();
@@ -81,8 +82,11 @@ describe("Auctioning the Heroes setup and UI", () => {
       undefined,
       undefined,
       undefined,
+      undefined,
       true
     );
+    expect(solo).not.toBeNull();
+    expect(solo?.launchMode).toBe("solo");
     expect(solo?.auctionHeroes).toBeUndefined();
   });
 
@@ -104,7 +108,35 @@ describe("Auctioning the Heroes setup and UI", () => {
       />
     );
     expect(advHtml).toContain(VARIANT_LABEL_AUCTION_HEROES);
-    expect(advHtml).toContain('aria-pressed="true"');
+    const toggleTag = advHtml.match(/<button[^>]*data-testid="toggle-auction-heroes"[^>]*>/)?.[0];
+    expect(toggleTag).toBeDefined();
+    expect(toggleTag).toContain('aria-pressed="true"');
+
+    const advSubmittingHtml = renderToStaticMarkup(
+      <AdventureStep
+        scenarios={SETUP_SCENARIOS}
+        categoryLabels={SETUP_CATEGORY_LABELS}
+        selectedScenarioKey="full_conquest"
+        scenario={FULL_CONQUEST_SCENARIO}
+        playerCount={2}
+        mapTiles={undefined}
+        isLaunchable={true}
+        auctionHeroes={true}
+        isSubmitting={true}
+        errorMessage="Room creation failed."
+        onToggleAuctionHeroes={mock(() => {})}
+        onSelectScenario={mock(() => {})}
+        onPlayerCountChange={mock(() => {})}
+        onNext={mock(() => {})}
+      />
+    );
+    expect(advSubmittingHtml).toContain('role="alert"');
+    expect(advSubmittingHtml).toContain("Room creation failed.");
+    const nextButtonTag = advSubmittingHtml.match(
+      /<button[^>]*class="[^"]*setup-adventure__next[^"]*"[^>]*>/
+    )?.[0];
+    expect(nextButtonTag).toBeDefined();
+    expect(nextButtonTag).toContain("disabled=");
 
     const marchHtml = renderToStaticMarkup(
       <MarchReview
@@ -147,6 +179,34 @@ describe("Auctioning the Heroes setup and UI", () => {
     expect(lobbyHtml).toContain("hero auction starts automatically");
     expect(lobbyHtml).not.toContain("Pick your hero");
     expect(lobbyHtml).not.toContain('aria-label="Heroes"');
+
+    const unbalancedTeamAuctionLobby = {
+      gameId: "AUCTM4",
+      scenarioId: "blitz_team_conquest_4p",
+      playerCount: 4,
+      status: "lobby" as const,
+      auctionHeroes: true,
+      slots: [
+        { playerId: "player_0", heroId: null, ready: false, team: "team_a" as const, teamConfirmed: true },
+        { playerId: "player_1", heroId: null, ready: false, team: "team_a" as const, teamConfirmed: true },
+        { playerId: "player_2", heroId: null, ready: false, team: "team_a" as const, teamConfirmed: false },
+        { playerId: "player_3", heroId: null, ready: false, team: "team_b" as const, teamConfirmed: false },
+      ],
+    };
+    const teamLobbyHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={unbalancedTeamAuctionLobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={mock(() => {})}
+        onSelectTeam={mock(() => {})}
+        onLeave={mock(() => {})}
+      />
+    );
+    expect(teamLobbyHtml).toContain("Waiting for balanced teams (2 vs 2)");
+    expect(teamLobbyHtml).not.toContain("to pick a hero");
+    expect(teamLobbyHtml).toContain("teams are balanced (2 vs 2), and everyone has confirmed their team");
 
     const joinHtml = renderToStaticMarkup(
       <JoinGame

@@ -11,6 +11,7 @@ import {
   GAME_LAUNCH_MODE_SOLO,
   hasCustomMapOverride,
   normalizeCompetitiveVariants,
+  hasAnyFriendlyVariant,
   RAMPAGE_VARIANT_NONE,
   supportsBalancedDevelopment,
   supportsDayNightSequence,
@@ -729,6 +730,9 @@ function extractSharedLaunchFields(
       : undefined;
   const auctionHeroes =
     config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.auctionHeroes === true;
+  const friendlyVariants = hasAnyFriendlyVariant(config.friendlyVariants)
+    ? config.friendlyVariants
+    : undefined;
   const customMap =
     !config.serverScenario && hasCustomMapOverride(config.customMap)
       ? config.customMap
@@ -758,6 +762,7 @@ function extractSharedLaunchFields(
     volkareRaceLevel,
     variants,
     auctionHeroes,
+    friendlyVariants,
     customMap,
     abandonFields,
   };
@@ -834,6 +839,7 @@ function buildNewGameMessage(
     volkareRaceLevel,
     variants,
     auctionHeroes,
+    friendlyVariants,
     customMap,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
@@ -882,6 +888,7 @@ function buildNewGameMessage(
       ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
       ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
       ...(variants ? { variants } : {}),
+      ...(friendlyVariants ? { friendlyVariants } : {}),
       ...(customMap ? { customMap } : {}),
       ...abandonFields,
     };
@@ -908,6 +915,7 @@ function buildNewGameMessage(
     ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
     ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
     ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
+    ...(friendlyVariants ? { friendlyVariants } : {}),
     ...(customMap ? { customMap } : {}),
     ...abandonFields,
   };

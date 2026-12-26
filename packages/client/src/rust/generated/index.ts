@@ -79,6 +79,7 @@ export type { FactionModuleConfig } from "./FactionModuleConfig";
 export type { FactionTokenDiscardBonus } from "./FactionTokenDiscardBonus";
 export type { FactionTokenId } from "./FactionTokenId";
 export type { FinalScoreResult } from "./FinalScoreResult";
+export type { FriendlyGameVariants } from "./FriendlyGameVariants";
 export type { GameEvent } from "./GameEvent";
 export type { GamePhase } from "./GamePhase";
 export type { GhostlyAttackDecision } from "./GhostlyAttackDecision";

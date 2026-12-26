@@ -2,10 +2,10 @@
 
 use mk_data::enemies::ENEMY_CURSED_HAGS;
 use mk_data::scenarios::{
-    blitz_conquest_2p, first_reconnaissance_2p, full_conquest_2p, full_conquest_3p,
-    full_conquest_4p, full_conquest_5p, SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_FIRST_RECONNAISSANCE_2P,
-    SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
-    SCENARIO_FULL_CONQUEST_5P,
+    blitz_conquest_2p, dungeon_lords_2p, first_reconnaissance_2p, full_conquest_2p,
+    full_conquest_3p, full_conquest_4p, full_conquest_5p, SCENARIO_BLITZ_CONQUEST_2P,
+    SCENARIO_DUNGEON_LORDS_2P, SCENARIO_FIRST_RECONNAISSANCE_2P, SCENARIO_FULL_CONQUEST_2P,
+    SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P, SCENARIO_FULL_CONQUEST_5P,
 };
 use mk_engine::action_pipeline::{apply_checked_action, apply_legal_action};
 use mk_engine::client_state::to_client_state;
@@ -319,14 +319,16 @@ fn negative_fame_crossing_zero_grants_no_level_up_or_blitz_bonus() {
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].fame = -4;
     state.players[0].level = 1;
-    state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
 
     // Gain 5 Fame: -4 -> +1 (crosses 0, still below Level 2 threshold of 3)
     let gained = award_fame(&mut state, 0, 5);
     assert_eq!(gained, 5);
     assert_eq!(state.players[0].fame, 1);
 
-    let _ = end_turn(&mut state, 0);
+    end_turn(&mut state, 0).expect("end_turn must succeed and reach level-up processing");
     assert_eq!(state.players[0].level, 1, "crossing 0 must not trigger level-up");
     assert_eq!(state.players[0].fame, 1, "Blitz bonus must not fire when crossing 0");
     assert!(state.players[0].skills.is_empty());
@@ -433,3 +435,87 @@ fn keep_half_fame_subtraction_goes_below_zero_and_scoring_uses_signed_fame() {
     assert_eq!(lowest.player_results[0].base_score, -3);
     assert_eq!(lowest.player_results[1].base_score, -3);
 }
+
+#[test]
+fn dungeon_lords_with_higher_level_start_preserves_secret_site_choices_after_auction() {
+    use mk_types::pending::ActivePending;
+
+    let mut chosen = None;
+    for seed in 1..=50 {
+        let mut cfg = dungeon_lords_2p();
+        cfg.starting_level = 2;
+        cfg.auction_heroes = true;
+        let mut state = create_multiplayer_auction_game(seed, 2, cfg, SCENARIO_DUNGEON_LORDS_2P);
+        place_initial_tiles(&mut state);
+        if matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::SelectSecretSiteHex(_))
+        ) {
+            chosen = Some(state);
+            break;
+        }
+    }
+    let mut state =
+        chosen.expect("expected a Dungeon Lords seed with initial SelectSecretSiteHex choice");
+    let mut undo = UndoStack::new();
+
+    // Complete the hero auction by picking and agreeing (passing) for each player.
+    while state.phase == GamePhase::Setup {
+        let actor_id = active_player_id(&state)
+            .expect("auction must have an active actor during Setup")
+            .clone();
+        let idx = player_idx(&state, &actor_id);
+        let actions = enumerate_legal_actions_with_undo(&state, idx, &undo).actions;
+        let action = actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::PickAuctionHero { .. }))
+            .or_else(|| actions.iter().find(|a| matches!(a, LegalAction::PassHeroAuction)))
+            .cloned()
+            .expect("actor must have a pick or pass action during auction");
+        act(&mut state, &mut undo, &actor_id, action);
+    }
+
+    assert_eq!(state.phase, GamePhase::Round);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::SelectSecretSiteHex(_))
+        ),
+        "auction completion must preserve initial SelectSecretSiteHex instead of overwriting it with LevelUpReward"
+    );
+
+    // Resolve every queued SelectSecretSiteHex choice.
+    let mut resolved_secret_sites = 0usize;
+    loop {
+        let holder_idx = state.players.iter().position(|p| {
+            matches!(p.pending.active, Some(ActivePending::SelectSecretSiteHex(_)))
+        });
+        let Some(idx) = holder_idx else {
+            break;
+        };
+        let actions = enumerate_legal_actions_with_undo(&state, idx, &undo).actions;
+        let choice = actions
+            .into_iter()
+            .find(|a| matches!(a, LegalAction::SelectSecretSiteHex { .. }))
+            .expect("holder of SelectSecretSiteHex must have a legal hex choice");
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, idx, &choice, epoch)
+            .expect("SelectSecretSiteHex must apply cleanly");
+        resolved_secret_sites += 1;
+        assert!(resolved_secret_sites < 20, "secret site loop must terminate");
+    }
+    assert!(
+        resolved_secret_sites >= 1,
+        "at least one secret site placement must resolve before starting rewards"
+    );
+
+    assert!(
+        state.players.iter().any(|p| matches!(
+            p.pending.active,
+            Some(ActivePending::LevelUpReward(_) | ActivePending::HigherLevelDraft(_))
+        )),
+        "starting level-up reward must be promoted once all secret site choices resolve"
+    );
+}
+
