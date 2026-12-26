@@ -5,13 +5,14 @@
 
 use mk_types::effect::CardEffect;
 use mk_types::enums::{FactionTokenDiscardBonus, SidewaysAs};
-use mk_types::legal_action::{LegalAction, VolkareAttackDecision};
+use mk_types::legal_action::{GhostlyAttackDecision, LegalAction, VolkareAttackDecision};
 use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::GameState;
 
 use crate::vocab::{
     SOURCE_ACTIVATE_MAGICAL_GLADE, SOURCE_COMBAT_FLIP_SKILL_BACK,
-    SOURCE_CONTROL_OVER_OFFERS_RESOLVE, SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
+    SOURCE_CONTROL_OVER_OFFERS_RESOLVE, SOURCE_GHOSTLY_ATTACK_FULL_TURN,
+    SOURCE_GHOSTLY_ATTACK_LIMITED, SOURCE_MAZE_ABANDON, SOURCE_MAZE_PATH,
     SOURCE_NORMAL_END_MOVEMENT, SOURCE_NORMAL_FLIP_SKILL_BACK, SOURCE_PERFORM_INCANTATION,
     SOURCE_PURSUIT_MOVE_CHOICE, SOURCE_RAMPAGING_CHALLENGE_ADD, SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
     SOURCE_ROTATE_MASTER_OF_CHAOS_FREE, SOURCE_NORMAL_PVP_INITIATE, SOURCE_PVP_ATTENDANCE_FULL,
@@ -167,6 +168,10 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
             VolkareAttackDecision::Flee => SOURCE_VOLKARE_FLEE,
             VolkareAttackDecision::FaceVolkareFullTurn => SOURCE_VOLKARE_FULL_TURN,
             VolkareAttackDecision::FaceVolkareLimited => SOURCE_VOLKARE_LIMITED,
+        },
+        LegalAction::ResolveGhostlyAttack { decision } => match decision {
+            GhostlyAttackDecision::FullTurn => SOURCE_GHOSTLY_ATTACK_FULL_TURN,
+            GhostlyAttackDecision::LimitedCombat => SOURCE_GHOSTLY_ATTACK_LIMITED,
         },
         LegalAction::ResolveChoice { choice_index } => {
             derive_resolve_choice_source(state, player_idx, *choice_index)
@@ -502,6 +507,8 @@ mod tests {
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::FaceVolkareFullTurn },
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::FaceVolkareLimited },
+            LegalAction::ResolveGhostlyAttack { decision: GhostlyAttackDecision::FullTurn },
+            LegalAction::ResolveGhostlyAttack { decision: GhostlyAttackDecision::LimitedCombat },
             LegalAction::ResolveGladeWound {
                 choice: GladeWoundChoice::Hand,
             },

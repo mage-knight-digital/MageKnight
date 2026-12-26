@@ -413,6 +413,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
         declaredAttackType: null,
         declaredAttackArmorNeeded: null,
         isCombatWon: false,
+        isGhostlyAttack: false,
       };
       await act(async () => {
         harness.root.render(renderGrid({ q: 0, r: 0 }, combatState));

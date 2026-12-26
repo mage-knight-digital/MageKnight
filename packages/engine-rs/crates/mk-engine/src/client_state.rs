@@ -18,6 +18,7 @@ pub const PENDING_PHASE_HEX_COST_REDUCTION: &str = "hex";
 pub const PENDING_PHASE_TERRAIN_COST_REDUCTION: &str = "terrain";
 
 const PENDING_KIND_VOLKARE_ATTACK: &str = "volkare_attack";
+const PENDING_KIND_GHOSTLY_ATTACK: &str = "ghostly_attack";
 const PENDING_KIND_CRYSTAL_CHOICE: &str = "crystal_choice";
 const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_selection";
 pub const PENDING_KIND_CONTROL_OVER_OFFERS: &str = "control_over_offers";
@@ -158,6 +159,36 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         pursuit_variant: state.scenario_config.pursuit_variant,
         higher_level_draft: state.scenario_config.higher_level_draft,
         magical_seals: state.magical_seals.clone(),
+        ghostly_attacks: state.ghostly_attacks.as_ref().map(|ga| {
+            let queued_attacks = ga
+                .queued_attacks
+                .iter()
+                .filter_map(|(&pidx, token_ids)| {
+                    if token_ids.is_empty() {
+                        return None;
+                    }
+                    let player_id = state.players.get(pidx)?.id.clone();
+                    let enemy_ids = token_ids
+                        .iter()
+                        .map(|tid| {
+                            mk_types::ids::EnemyId::from(
+                                mk_data::enemy_piles::enemy_id_from_token(tid),
+                            )
+                        })
+                        .collect();
+                    Some(ClientQueuedGhostlyAttack {
+                        player_id,
+                        enemy_ids,
+                        token_ids: token_ids.clone(),
+                    })
+                })
+                .collect();
+            ClientGhostlyAttacksState {
+                has_brown_token: ga.brown_token.is_some(),
+                has_red_token: ga.red_token.is_some(),
+                queued_attacks,
+            }
+        }),
     }
 }
 
@@ -616,6 +647,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::Meditation(_) => "meditation",
         ActivePending::PlunderDecision => "plunder_decision",
         ActivePending::VolkareAttack(_) => PENDING_KIND_VOLKARE_ATTACK,
+        ActivePending::GhostlyAttack(_) => PENDING_KIND_GHOSTLY_ATTACK,
         ActivePending::UnitMaintenance(_) => "unit_maintenance",
         ActivePending::TerrainCostReduction(_) => "terrain_cost_reduction",
         ActivePending::CardEndTurnEffect(pending) => match pending.effect {
@@ -882,6 +914,7 @@ fn to_client_combat(
         pending_damage_enemy_id,
         eligible_attack_targets,
         is_combat_won: combat.is_won(),
+        is_ghostly_attack: combat.combat_context == CombatContext::GhostlyAttack,
         cooperative_participants: (!combat.cooperative_participants.is_empty())
             .then(|| combat.cooperative_participants.clone()),
         active_cooperative_participant_id: combat

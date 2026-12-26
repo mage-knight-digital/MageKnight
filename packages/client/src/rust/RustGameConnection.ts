@@ -719,7 +719,9 @@ function extractSharedLaunchFields(
   const variants =
     config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.variants?.magicalSeals
       ? { magicalSeals: config.variants.magicalSeals }
-      : undefined;
+      : config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.variants?.ghostlyAttacks
+        ? { ghostlyAttacks: true }
+        : undefined;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,

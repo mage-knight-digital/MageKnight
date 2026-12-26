@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { HeroId } from "@mage-knight/shared";
 import {
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_MAGICAL_SEALS,
   formatMagicalSealsLabel,
   VARIANT_PURSUIT_LABEL,
@@ -372,6 +373,11 @@ export function JoinGame({
               {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(lobby.variants.magicalSeals)})
             </span>
           )}
+          {lobby.variants?.ghostlyAttacks && (
+            <span className="setup-spine__context-value">
+              {VARIANT_LABEL_GHOSTLY_ATTACKS}
+            </span>
+          )}
           {lobby.ambushVariant && (
             <span className="setup-spine__context-value">
               {VARIANT_LABEL_AMBUSH_FULL}
@@ -419,14 +425,22 @@ export function JoinGame({
         />
 
         <div className="setup-party__next">
-          {lobby.variants?.magicalSeals && (
+          {(lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks) && (
             <dl className="setup-feature__facts">
-              <div>
-                <dt>Variant</dt>
-                <dd>
-                  {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(lobby.variants.magicalSeals)})
-                </dd>
-              </div>
+              {lobby.variants?.magicalSeals && (
+                <div>
+                  <dt>Variant</dt>
+                  <dd>
+                    {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(lobby.variants.magicalSeals)})
+                  </dd>
+                </div>
+              )}
+              {lobby.variants?.ghostlyAttacks && (
+                <div>
+                  <dt>Variant</dt>
+                  <dd>{VARIANT_LABEL_GHOSTLY_ATTACKS}</dd>
+                </div>
+              )}
             </dl>
           )}
           {error && (

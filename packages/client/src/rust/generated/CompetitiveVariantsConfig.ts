@@ -4,4 +4,4 @@ import type { MagicalSealsVariant } from "./MagicalSealsVariant";
 /**
  * Shared configuration for competitive catch-up variants (`#503`, `#504`, `#505`).
  */
-export type CompetitiveVariantsConfig = { magicalSeals?: MagicalSealsVariant | null, };
+export type CompetitiveVariantsConfig = { magicalSeals?: MagicalSealsVariant | null, ghostlyAttacks?: boolean, };

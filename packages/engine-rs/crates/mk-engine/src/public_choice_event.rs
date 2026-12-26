@@ -386,6 +386,7 @@ pub(crate) fn public_choice_description(
         | ActivePending::Meditation(_)
         | ActivePending::PlunderDecision
         | ActivePending::VolkareAttack(_)
+        | ActivePending::GhostlyAttack(_)
         | ActivePending::UnitMaintenance(_)
         | ActivePending::TerrainCostReduction(_)
         | ActivePending::CardEndTurnEffect(_)

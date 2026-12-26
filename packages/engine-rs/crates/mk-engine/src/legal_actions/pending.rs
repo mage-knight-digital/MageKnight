@@ -100,6 +100,13 @@ pub(super) fn enumerate_pending(
                 }
             }));
         }
+        ActivePending::GhostlyAttack(choice) => {
+            actions.extend(
+                choice
+                    .decisions()
+                    .map(|decision| LegalAction::ResolveGhostlyAttack { decision }),
+            );
+        }
         ActivePending::PlunderDecision => {
             actions.push(LegalAction::PlunderSite);
             actions.push(LegalAction::DeclinePlunder);

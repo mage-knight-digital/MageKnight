@@ -17,6 +17,7 @@ import {
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_MAGICAL_SEALS,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
@@ -53,6 +54,7 @@ interface MarchReviewProps {
     readonly influencePerLevel?: number;
   };
   readonly magicalSeals?: MagicalSealsVariant;
+  readonly ghostlyAttacks?: boolean;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -75,6 +77,7 @@ export function MarchReview({
   controlOverOffers = false,
   higherLevelStart,
   magicalSeals,
+  ghostlyAttacks = false,
   cityLevel,
   isLaunchable,
   onBack,
@@ -166,6 +169,12 @@ export function MarchReview({
               <dd>
                 {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(magicalSeals)})
               </dd>
+            </div>
+          )}
+          {ghostlyAttacks && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_GHOSTLY_ATTACKS}</dd>
             </div>
           )}
           {cityLevel !== undefined && (

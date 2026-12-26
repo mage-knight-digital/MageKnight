@@ -400,6 +400,9 @@ fn dispatch_action(
         LegalAction::ResolveVolkareAttack { decision } => {
             crate::volkare::apply_resolve_volkare_attack(state, player_idx, *decision)
         }
+        LegalAction::ResolveGhostlyAttack { decision } => {
+            crate::ghostly_attacks::apply_resolve_ghostly_attack(state, player_idx, *decision)
+        }
         LegalAction::ResolveControlOverOffers {
             remove_middle_aa,
             remove_middle_spell,
@@ -835,6 +838,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::SelectSecretSiteHex { .. }
         | LegalAction::ResolveHigherLevelDraft { .. }
         | LegalAction::ResolveVolkareAttack { .. }
+        | LegalAction::ResolveGhostlyAttack { .. }
         | LegalAction::EndTurn
         | LegalAction::ForfeitTurn
         | LegalAction::Undo

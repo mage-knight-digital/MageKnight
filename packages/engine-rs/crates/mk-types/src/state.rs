@@ -1716,12 +1716,59 @@ pub struct CompetitiveVariantsConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub magical_seals: Option<MagicalSealsVariant>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ghostly_attacks: bool,
 }
 
 impl CompetitiveVariantsConfig {
     pub fn is_empty(&self) -> bool {
-        self.magical_seals.is_none()
+        self.magical_seals.is_none() && !self.ghostly_attacks
     }
+}
+
+/// Highest Ghostly Attack trigger earned by a player during a turn (`#505`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GhostlyAttackTrigger {
+    Brown,
+    Red,
+    Both,
+}
+
+/// Persistent state for the Lost Legion Ghostly Attacks catch-up variant (`#505`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GhostlyAttacksState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brown_token: Option<EnemyTokenId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_token: Option<EnemyTokenId>,
+    /// Highest trigger earned during the turn per `player_idx`, revealed at End of Turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_turn_triggers: BTreeMap<usize, GhostlyAttackTrigger>,
+    /// Revealed enemy tokens waiting to attack each player before their next turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub queued_attacks: BTreeMap<usize, Vec<EnemyTokenId>>,
+}
+
+/// Lifecycle phase of an active Ghostly Attack interruption (`#505`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GhostlyAttackPhase {
+    AwaitingResponse,
+    InLimitedCombat,
+    InFullTurn,
+}
+
+/// Active Ghostly Attack awaiting response or resolving before/during a player's turn (`#505`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingGhostlyAttack {
+    pub target_player_idx: usize,
+    pub token_ids: Vec<EnemyTokenId>,
+    pub phase: GhostlyAttackPhase,
+    /// True when triggered directly from `TacticsSelection -> PlayerTurns` or an extra turn.
+    pub turn_slot_initialized: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stashed_turn_start_pending: Option<crate::pending::ActivePending>,
 }
 
 /// A Magical Seal token placed on the first space of a Fame track row.
@@ -2114,6 +2161,14 @@ pub struct GameState {
     /// Active Magical Seals on the Fame track, strictly ascending by `row`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub magical_seals: Vec<MagicalSeal>,
+
+    /// Persistent Ghostly Attacks variant state (`#505`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ghostly_attacks: Option<GhostlyAttacksState>,
+
+    /// Active Ghostly Attack awaiting response or currently resolving (`#505`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_ghostly_attack: Option<PendingGhostlyAttack>,
 
     /// Actual post-cap Fame awarded from defeating required garrison enemies in the
     /// active combat (used by `OtherPlayerFortifiedSite` Keep half-fame settlement).

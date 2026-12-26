@@ -529,6 +529,9 @@ pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::
             if let Some(idx) = crate::volkare::volkare_attack_active_player(state) {
                 return state.players.get(idx).map(|p| &p.id);
             }
+            if let Some(idx) = crate::ghostly_attacks::ghostly_attack_active_player(state) {
+                return state.players.get(idx).map(|p| &p.id);
+            }
             if let Some(idx) = crate::volkare_coop::volkare_coop_active_player_idx(state) {
                 return state.players.get(idx).map(|p| &p.id);
             }

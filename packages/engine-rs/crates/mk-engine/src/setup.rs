@@ -461,6 +461,7 @@ fn build_solo_game(
     // Create enemy token piles
     let enemy_tokens =
         create_enemy_token_piles_with_options(&mut rng, scenario_config.sort_enemies_by_faction);
+    let ghostly_attacks: Option<GhostlyAttacksState> = None;
 
     // Create offers and decks
     let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
@@ -586,6 +587,8 @@ fn build_solo_game(
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
         magical_seals,
+        ghostly_attacks,
+        pending_ghostly_attack: None,
         combat_garrison_fame_gained: 0,
 
         event_buffer: Vec::new(),
@@ -816,8 +819,16 @@ fn build_multiplayer_game(
     );
 
     // Create enemy token piles
-    let enemy_tokens =
+    let mut enemy_tokens =
         create_enemy_token_piles_with_options(&mut rng, scenario_config.sort_enemies_by_faction);
+
+    // Initialize Lost Legion Ghostly Attacks face-down tokens on the Fame track (#505).
+    let ghostly_attacks = crate::ghostly_attacks::init_ghostly_attacks(
+        scenario_config.variants.ghostly_attacks,
+        player_count,
+        &mut enemy_tokens,
+        &mut rng,
+    );
 
     // Create offers and decks
     let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
@@ -963,6 +974,8 @@ fn build_multiplayer_game(
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
         magical_seals,
+        ghostly_attacks,
+        pending_ghostly_attack: None,
         combat_garrison_fame_gained: 0,
 
         event_buffer: Vec::new(),

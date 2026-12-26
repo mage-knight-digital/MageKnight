@@ -522,6 +522,13 @@ fn capture_action_events(
                 detail: Some(crate::choice_description::volkare_attack_label(*decision).into()),
             });
         }
+        LegalAction::ResolveGhostlyAttack { decision } => {
+            pre_events.push(GameEvent::ActionTaken {
+                player_id: player_id.clone(),
+                action_type: action_type_label(action),
+                detail: Some(crate::choice_description::ghostly_attack_label(*decision).into()),
+            });
+        }
         LegalAction::ResolveChoice { choice_index } => {
             let active = state.players[player_idx].pending.active.as_ref();
             let (source_card, source_skill) = match active {
@@ -793,6 +800,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit".to_string(),
         LegalAction::PlunderSite => "PlunderSite".to_string(),
         LegalAction::ResolveVolkareAttack { .. } => "ResolveVolkareAttack".to_string(),
+        LegalAction::ResolveGhostlyAttack { .. } => "ResolveGhostlyAttack".to_string(),
         LegalAction::DeclinePlunder => "DeclinePlunder".to_string(),
         LegalAction::ResolveGladeWound { .. } => "ResolveGladeWound".to_string(),
         LegalAction::RecruitUnit { .. } => "RecruitUnit".to_string(),

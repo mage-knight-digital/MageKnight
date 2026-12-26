@@ -13,6 +13,7 @@ import {
   TEAM_B,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_MAGICAL_SEALS,
   formatMagicalSealsLabel,
   VARIANT_LABEL_RANDOM_CITIES,
@@ -169,6 +170,7 @@ export function LobbyScreen({
             {lobby.variants?.magicalSeals
               ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(lobby.variants.magicalSeals)})`
               : ""}
+            {lobby.variants?.ghostlyAttacks ? ` · ${VARIANT_LABEL_GHOSTLY_ATTACKS}` : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}
@@ -234,7 +236,7 @@ export function LobbyScreen({
               )}
             </div>
           )}
-          {(nonStandardDayNight || lobby.variants?.magicalSeals) && (
+          {(nonStandardDayNight || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks) && (
             <dl className="setup-feature__facts">
               {lobby.variants?.magicalSeals && (
                 <div>
@@ -242,6 +244,12 @@ export function LobbyScreen({
                   <dd>
                     {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(lobby.variants.magicalSeals)})
                   </dd>
+                </div>
+              )}
+              {lobby.variants?.ghostlyAttacks && (
+                <div>
+                  <dt>Variant</dt>
+                  <dd>{VARIANT_LABEL_GHOSTLY_ATTACKS}</dd>
                 </div>
               )}
               {nonStandardDayNight && (

@@ -100,6 +100,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             turn_number: 0,
             night_incantation_players: Default::default(),
             magical_seals: Vec::new(),
+            ghostly_attacks: None,
+            pending_ghostly_attack: None,
             combat_garrison_fame_gained: 0,
             event_buffer: Vec::new(),
             completed_combat: None,

@@ -898,7 +898,9 @@ pub(super) fn apply_end_combat_phase(
             };
 
             // Hook: BowPhaseFameTracking — award fame for enemies defeated in ranged/siege phase
-            if ranged_defeats > 0 {
+            let is_ghostly_attack =
+                combat_ref(state, "EndCombatPhase")?.combat_context == CombatContext::GhostlyAttack;
+            if ranged_defeats > 0 && !is_ghostly_attack {
                 let bonus_fame: u32 = crate::modifiers::modifiers_for(
                     &state.active_modifiers,
                     crate::modifiers::ModifierTarget::Player(&player_id),
@@ -1147,8 +1149,13 @@ pub(super) fn apply_end_combat_phase(
             }
 
             // Early combat collapse: skip empty Attack phase once combat is won (after
-            // applying any Paralyze hand discard above).
-            if combat_ref(state, "EndCombatPhase")?.is_won() {
+            // applying any Paralyze hand discard above). Ghostly Attacks also end directly
+            // after AssignDamage with no Attack phase (#505).
+            let should_end_after_damage = {
+                let combat = combat_ref(state, "EndCombatPhase")?;
+                combat.is_won() || combat.combat_context == CombatContext::GhostlyAttack
+            };
+            if should_end_after_damage {
                 undo_stack.set_checkpoint();
                 return finish_combat_phase(state, player_idx);
             }

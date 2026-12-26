@@ -153,6 +153,7 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
         activeFighterLabel={activeFighterLabel}
         isAtFortifiedSite={combat.isAtFortifiedSite}
         isWallFortified={combat.isWallFortified}
+        isGhostlyAttack={combat.isGhostlyAttack}
       />
       <PixiEnemyTokens enemies={tokens} onEnemyClick={setDetailEnemyId} />
       <PixiEnemyCard enemies={cards} onEnemyClick={setDetailEnemyId} onMove={handleMove} />

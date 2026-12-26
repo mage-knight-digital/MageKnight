@@ -37,6 +37,7 @@ export type {
   ClientEnemyAttackDamage,
   ClientFactionLeaderState,
   ClientGameState,
+  ClientGhostlyAttacksState,
   ClientHexEnemy,
   ClientHexState,
   ClientHigherLevelDraftData,
@@ -48,6 +49,7 @@ export type {
   ClientPlayerUnit,
   ClientPursuingEnemy,
   ClientPvpCombatState,
+  ClientQueuedGhostlyAttack,
   PvpPendingAttack,
   ClientRuinsToken,
   ClientSite,
@@ -60,6 +62,7 @@ export type {
   Faction,
   FinalScoreResult,
   GameEvent,
+  GhostlyAttackDecision,
   Hero,
   HexEdge,
   HigherLevelDraftAction,
@@ -143,6 +146,9 @@ export const ACTION_RESOLVE_VOLKARE_ATTACK = "ResolveVolkareAttack" as const;
 export const VOLKARE_ATTACK_LIMITED = "face_volkare_limited" as const;
 export const VOLKARE_ATTACK_FULL_TURN = "face_volkare_full_turn" as const;
 export const VOLKARE_ATTACK_FLEE = "flee" as const;
+export const ACTION_RESOLVE_GHOSTLY_ATTACK = "ResolveGhostlyAttack" as const;
+export const GHOSTLY_ATTACK_FULL_TURN = "full_turn" as const;
+export const GHOSTLY_ATTACK_LIMITED = "limited_combat" as const;
 export const ACTION_RESOLVE_CARD_END_TURN = "ResolveCardEndTurnEffect" as const;
 export const ACTION_RESOLVE_HEX_COST_REDUCTION = "ResolveHexCostReduction" as const;
 export const ACTION_RESOLVE_TERRAIN_COST_REDUCTION = "ResolveTerrainCostReduction" as const;

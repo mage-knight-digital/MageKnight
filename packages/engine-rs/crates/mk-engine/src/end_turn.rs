@@ -559,6 +559,9 @@ pub(crate) fn finish_forfeit_turn_after_banner(
     let player = &mut state.players[player_idx];
     player.discard.append(&mut player.play_area);
 
+    // Reveal any Ghostly Attack token(s) triggered this turn before advancing.
+    crate::ghostly_attacks::reveal_and_replenish_for_player(state, player_idx);
+
     // Minimal turn cleanup (return dice, expire Turn modifiers, reset flags/mana) —
     // no site benefits and no card draw.
     cleanup_turn_without_draw(state, player_idx);
@@ -593,6 +596,7 @@ fn process_level_ups(state: &mut GameState, player_idx: usize) {
         player.command_tokens = stats.command_slots;
 
         queue_level_up_rewards(player, old_level, new_level, &mut state.rng);
+        crate::ghostly_attacks::record_level_up_trigger(state, player_idx, new_level);
 
         // Blitz: grant bonus fame per line crossed, then loop to catch cascading level-ups
         if bonus_per_line > 0 {
@@ -1114,6 +1118,12 @@ fn complete_player_end_turn(
     is_time_bending: bool,
 ) -> EndTurnResult {
     let finishing_id = state.players[player_idx].id.clone();
+    if state.pending_ghostly_attack.as_ref().is_some_and(|attack| {
+        attack.phase == GhostlyAttackPhase::InFullTurn && attack.target_player_idx == player_idx
+    }) {
+        state.pending_ghostly_attack = None;
+    }
+    crate::ghostly_attacks::reveal_and_replenish_for_player(state, player_idx);
     if state.pending_volkare_attack.as_ref().is_some_and(|attack| {
         attack.phase == VolkareAttackPhase::InFullTurn && attack.target_player_idx == player_idx
     }) {
@@ -1491,6 +1501,7 @@ fn advance_turn_with_round_end_candidates(
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
         apply_turn_start_site_mana(state, current_player_idx);
+        crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1510,6 +1521,7 @@ fn advance_turn_with_round_end_candidates(
         player.skill_cooldowns.used_this_turn.clear();
         player.skill_cooldowns.used_this_combat.clear();
         apply_turn_start_site_mana(state, current_player_idx);
+        crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -1611,6 +1623,14 @@ fn advance_from_turn_idx(
                 .position(|p| &p.id == candidate_id);
 
             if let Some(pidx) = candidate_idx {
+                // Ghostly Attacks interrupt before a player's next turn slot, including
+                // before a flipped Round Order token skip (forced LimitedCombat, then skip).
+                if crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, pidx, false) {
+                    state.current_player_index = next_turn_idx as u32;
+                    return EndTurnResult::NextPlayer {
+                        next_player_idx: pidx,
+                    };
+                }
                 if state.players[pidx]
                     .flags
                     .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
@@ -1684,6 +1704,15 @@ fn advance_from_turn_idx(
         .position(|p| &p.id == next_player_id)
         .expect("Turn order entry not found in players");
 
+    begin_player_turn_at_slot(state, next_player_idx);
+
+    EndTurnResult::NextPlayer {
+        next_player_idx,
+    }
+}
+
+/// Initialize a player's regular turn at their active `turn_order` slot.
+pub(crate) fn begin_player_turn_at_slot(state: &mut GameState, next_player_idx: usize) {
     start_player_turn(state, next_player_idx);
 
     // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
@@ -1696,9 +1725,27 @@ fn advance_from_turn_idx(
 
     // Sparing Power before-turn setup: if next player has sparing_power and hasn't flipped
     maybe_offer_sparing_power(state, next_player_idx);
+}
 
+/// Resume turn flow after a Ghostly Attack resolved in `LimitedCombat`.
+pub(crate) fn finish_ghostly_limited_combat(
+    state: &mut GameState,
+    player_idx: usize,
+    turn_slot_initialized: bool,
+) -> EndTurnResult {
+    if state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    {
+        return advance_from_turn_idx(state, state.current_player_index as usize, None);
+    }
+    if !turn_slot_initialized {
+        begin_player_turn_at_slot(state, player_idx);
+    } else {
+        refresh_or_clear_turn_start_tactic_pending(state, player_idx);
+    }
     EndTurnResult::NextPlayer {
-        next_player_idx,
+        next_player_idx: player_idx,
     }
 }
 
@@ -1935,6 +1982,7 @@ pub fn concede_game(
     state.pending_cooperative_assault = None;
     state.cooperative_assault = None;
     state.pending_volkare_coop = None;
+    state.pending_ghostly_attack = None;
     state.pending_cooperative_assault_end_turn = None;
     for player in &mut state.players {
         player.pending = PendingQueue::new();
@@ -2264,6 +2312,10 @@ pub(crate) fn end_round_with_offer_choices(
     state.cooperative_assault = None;
     state.pending_volkare_attack = None;
     state.pending_volkare_coop = None;
+    state.pending_ghostly_attack = None;
+    if let Some(ref mut ga) = state.ghostly_attacks {
+        ga.pending_turn_triggers.clear();
+    }
     state.pending_cooperative_assault_end_turn = None;
     state.pvp_combat = None;
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);

@@ -25,6 +25,7 @@ import {
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_PROPOSE_VOLKARE_COOP,
   ACTION_REMOVE_MAGICAL_SEAL,
+  ACTION_RESOLVE_GHOSTLY_ATTACK,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_RESPOND_TO_VOLKARE_COOP,
@@ -34,6 +35,8 @@ import {
   PVP_ARTIFACT_LOCATION_WOUNDED_UNIT,
   PVP_ATTENDANCE_FULL,
   PVP_ATTENDANCE_PARTIAL,
+  GHOSTLY_ATTACK_FULL_TURN,
+  GHOSTLY_ATTACK_LIMITED,
   VOLKARE_ATTACK_FLEE,
   VOLKARE_ATTACK_FULL_TURN,
   VOLKARE_ATTACK_LIMITED,
@@ -126,7 +129,30 @@ function isDayNightSequence(value: unknown): boolean {
 function isCompetitiveVariantsConfig(value: unknown): boolean {
   if (!isRecord(value)) return false;
   const seals = value["magicalSeals"];
-  return seals === undefined || seals === null || isMagicalSealsVariant(seals);
+  const ghostly = value["ghostlyAttacks"];
+  return (
+    (seals === undefined || seals === null || isMagicalSealsVariant(seals)) &&
+    (ghostly === undefined || typeof ghostly === "boolean")
+  );
+}
+
+function isGhostlyAttacksState(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const queued = value["queuedAttacks"];
+  return (
+    typeof value["hasBrownToken"] === "boolean" &&
+    typeof value["hasRedToken"] === "boolean" &&
+    Array.isArray(queued) &&
+    queued.every(
+      (entry) =>
+        isRecord(entry) &&
+        isId(entry["playerId"]) &&
+        Array.isArray(entry["enemyIds"]) &&
+        entry["enemyIds"].every(isId) &&
+        Array.isArray(entry["tokenIds"]) &&
+        entry["tokenIds"].every(isId)
+    )
+  );
 }
 
 function isManaColorValue(value: unknown): value is ManaColor {
@@ -318,7 +344,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft, magicalSeals,
+    higherLevelDraft, magicalSeals, ghostlyAttacks,
     pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
@@ -350,6 +376,7 @@ function isSnapshot(value: unknown): boolean {
     (higherLevelDraft === undefined || typeof higherLevelDraft === "boolean") &&
     (magicalSeals === undefined ||
       (Array.isArray(magicalSeals) && magicalSeals.every(isMagicalSeal))) &&
+    (ghostlyAttacks === undefined || isGhostlyAttacksState(ghostlyAttacks)) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault)) &&
     (pendingVolkareCoop === undefined || isVolkareCoopState(pendingVolkareCoop));
@@ -412,6 +439,10 @@ export function isActionToken(value: unknown): value is LegalAction {
   if (variant === ACTION_RESOLVE_VOLKARE_ATTACK) {
     const decision = payload["decision"];
     return decision === VOLKARE_ATTACK_LIMITED || decision === VOLKARE_ATTACK_FULL_TURN || decision === VOLKARE_ATTACK_FLEE;
+  }
+  if (variant === ACTION_RESOLVE_GHOSTLY_ATTACK) {
+    const decision = payload["decision"];
+    return decision === GHOSTLY_ATTACK_FULL_TURN || decision === GHOSTLY_ATTACK_LIMITED;
   }
   if (variant === ACTION_PROPOSE_COOPERATIVE_ASSAULT) {
     return isCooperativeProposePayload(payload);

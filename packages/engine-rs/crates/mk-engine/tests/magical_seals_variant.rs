@@ -36,6 +36,7 @@ fn setup_mp_with_seals(seed: u32, variant: MagicalSealsVariant) -> GameState {
     let mut cfg = first_reconnaissance_2p();
     cfg.variants = CompetitiveVariantsConfig {
         magical_seals: Some(variant),
+        ..Default::default()
     };
     let mut state = create_multiplayer_game(
         seed,
@@ -235,6 +236,7 @@ fn mild_and_heavy_setup_are_deterministic_and_match_level_thresholds() {
     let mut explicit_none_cfg = first_reconnaissance_2p();
     explicit_none_cfg.variants = CompetitiveVariantsConfig {
         magical_seals: None,
+        ..Default::default()
     };
     let explicit_none = create_multiplayer_game(
         123,
@@ -252,6 +254,7 @@ fn setup_clamps_starting_fame_to_lowest_seal_cap() {
     cfg.starting_fame = 12;
     cfg.variants = CompetitiveVariantsConfig {
         magical_seals: Some(MagicalSealsVariant::Mild),
+        ..Default::default()
     };
     let state =
         create_solo_game_with_scenario(7, Hero::Tovak, cfg, SCENARIO_FIRST_RECONNAISSANCE);
@@ -687,6 +690,7 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     let mut cfg = full_conquest_2p();
     cfg.variants = CompetitiveVariantsConfig {
         magical_seals: Some(MagicalSealsVariant::Mild),
+        ..Default::default()
     };
     let mut state = create_multiplayer_game(
         33,
@@ -811,6 +815,7 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     blitz_cfg.fame_per_level_crossed = 4;
     blitz_cfg.variants = CompetitiveVariantsConfig {
         magical_seals: Some(MagicalSealsVariant::Mild),
+        ..Default::default()
     };
     let mut blitz = create_multiplayer_game(
         55,

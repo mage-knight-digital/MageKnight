@@ -98,11 +98,15 @@ fn completed_combat(
         } else {
             combat.enemies.iter().all(|e| e.is_defeated)
         },
-        enemies_defeated: combat
-            .enemies
-            .iter()
-            .filter(|e| e.is_defeated && !e.is_volkare())
-            .count() as u32,
+        enemies_defeated: if combat.combat_context == CombatContext::GhostlyAttack {
+            0
+        } else {
+            combat
+                .enemies
+                .iter()
+                .filter(|e| e.is_defeated && !e.is_volkare())
+                .count() as u32
+        },
         fame_gained,
         wounds_taken: wounds.hand + wounds.discard,
         knocked_out: player.flags.contains(PlayerFlags::KNOCKED_OUT),
@@ -153,7 +157,10 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
     let site_conquered = if combat.is_volkare_combat()
         || matches!(
             combat.combat_context,
-            CombatContext::Pursuit | CombatContext::Incantation | CombatContext::VolkarePursuit
+            CombatContext::Pursuit
+                | CombatContext::Incantation
+                | CombatContext::VolkarePursuit
+                | CombatContext::GhostlyAttack
         )
         || !has_combat_hex_defender
     {
@@ -234,7 +241,10 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
                 };
             }
             CombatEnemyOrigin::EncounterOnly { token_id } => {
-                if combat.combat_context == CombatContext::VolkarePursuit {
+                if matches!(
+                    combat.combat_context,
+                    CombatContext::VolkarePursuit | CombatContext::GhostlyAttack
+                ) {
                     if let Some(tid) = token_id {
                         let enemy_id = enemy_id_from_token(tid);
                         if let Some(color) =
@@ -291,7 +301,9 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         is_at_fortified_site: combat.is_at_fortified_site
             && !matches!(
                 combat.combat_context,
-                CombatContext::Incantation | CombatContext::VolkarePursuit
+                CombatContext::Incantation
+                    | CombatContext::VolkarePursuit
+                    | CombatContext::GhostlyAttack
             ),
         assault_origin: combat.assault_origin,
         defeated_map_tokens_by_hex,
@@ -809,8 +821,8 @@ fn resolve_site_conquest(
                 }
             }
         }
-        CombatContext::Pursuit | CombatContext::Incantation => {
-            // Standalone Pursuit / Druid Nights Incantation combat never conquers a site or withdraws the Hero.
+        CombatContext::Pursuit | CombatContext::Incantation | CombatContext::GhostlyAttack => {
+            // Standalone Pursuit / Druid Nights Incantation / Ghostly Attack combat never conquers a site or withdraws the Hero.
         }
         CombatContext::MazeOrLabyrinth => {
             if summary.all_non_summoned_defeated {
@@ -1040,25 +1052,27 @@ pub(super) fn end_combat(
     });
 
     // Vampiric Chalice: discard up to min(enemies_defeated, 4) wounds strictly from hand.
-    if let Some(cc) = state.completed_combat.as_ref() {
-        let enemies_defeated = cc.enemies_defeated;
-        let chalice_player_ids: Vec<PlayerId> = state
-            .active_modifiers
-            .iter()
-            .filter(|m| {
-                matches!(
-                    m.effect,
-                    mk_types::modifier::ModifierEffect::VampiricChalicePending
-                )
-            })
-            .map(|m| m.created_by_player_id.clone())
-            .collect();
-        for chalice_pid in chalice_player_ids {
-            if let Some(p_idx) = state.players.iter().position(|p| p.id == chalice_pid) {
-                crate::faction_tokens::discard_wounds_from_hand_for_chalice(
-                    &mut state.players[p_idx],
-                    enemies_defeated,
-                );
+    if combat_context != Some(CombatContext::GhostlyAttack) {
+        if let Some(cc) = state.completed_combat.as_ref() {
+            let enemies_defeated = cc.enemies_defeated;
+            let chalice_player_ids: Vec<PlayerId> = state
+                .active_modifiers
+                .iter()
+                .filter(|m| {
+                    matches!(
+                        m.effect,
+                        mk_types::modifier::ModifierEffect::VampiricChalicePending
+                    )
+                })
+                .map(|m| m.created_by_player_id.clone())
+                .collect();
+            for chalice_pid in chalice_player_ids {
+                if let Some(p_idx) = state.players.iter().position(|p| p.id == chalice_pid) {
+                    crate::faction_tokens::discard_wounds_from_hand_for_chalice(
+                        &mut state.players[p_idx],
+                        enemies_defeated,
+                    );
+                }
             }
         }
     }
@@ -1181,6 +1195,43 @@ pub(super) fn end_combat(
             false,
             &[],
         );
+    }
+    if combat_context == Some(CombatContext::GhostlyAttack) {
+        if let Some(phase) = state.pending_ghostly_attack.as_ref().map(|a| a.phase) {
+            match phase {
+                GhostlyAttackPhase::InLimitedCombat => {
+                    crate::end_turn::cleanup_limited_combat_turn(state, player_idx);
+                    let attack = state
+                        .pending_ghostly_attack
+                        .take()
+                        .expect("validated pending ghostly attack");
+                    if state.players[player_idx].pending.active.is_none() {
+                        state.players[player_idx].pending.active = attack.stashed_turn_start_pending;
+                    }
+                    return Some(crate::end_turn::finish_ghostly_limited_combat(
+                        state,
+                        player_idx,
+                        attack.turn_slot_initialized,
+                    ));
+                }
+                GhostlyAttackPhase::InFullTurn => {
+                    if let Some(stashed) = state
+                        .pending_ghostly_attack
+                        .as_mut()
+                        .and_then(|a| a.stashed_turn_start_pending.take())
+                    {
+                        if state.players[player_idx].pending.active.is_none() {
+                            state.players[player_idx].pending.active = Some(stashed);
+                            crate::end_turn::refresh_or_clear_turn_start_tactic_pending(
+                                state, player_idx,
+                            );
+                        }
+                    }
+                    return None;
+                }
+                GhostlyAttackPhase::AwaitingResponse => return None,
+            }
+        }
     }
     None
 }

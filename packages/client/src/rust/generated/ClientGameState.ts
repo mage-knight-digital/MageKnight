@@ -5,6 +5,7 @@ import type { ClientCooperativeAssaultState } from "./ClientCooperativeAssaultSt
 import type { ClientDeckCounts } from "./ClientDeckCounts";
 import type { ClientDummyPlayer } from "./ClientDummyPlayer";
 import type { ClientFactionLeaderState } from "./ClientFactionLeaderState";
+import type { ClientGhostlyAttacksState } from "./ClientGhostlyAttacksState";
 import type { ClientManaSource } from "./ClientManaSource";
 import type { ClientMapState } from "./ClientMapState";
 import type { ClientOffers } from "./ClientOffers";
@@ -83,4 +84,8 @@ higherLevelDraft?: boolean, factionLeaders?: Array<ClientFactionLeaderState>,
 /**
  * Active Magical Seals on the Fame track, strictly ascending by `row`.
  */
-magicalSeals?: Array<MagicalSeal>, };
+magicalSeals?: Array<MagicalSeal>, 
+/**
+ * Client-visible Ghostly Attacks variant state (`#505`); hides face-down token IDs.
+ */
+ghostlyAttacks?: ClientGhostlyAttacksState, };

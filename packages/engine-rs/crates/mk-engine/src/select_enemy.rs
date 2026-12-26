@@ -442,6 +442,13 @@ pub(crate) fn compute_unit_combat_bonuses(
 }
 
 fn award_banner_glory_fame(state: &mut GameState, player_idx: usize, amount: u32) {
+    if state
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.combat_context == mk_types::enums::CombatContext::GhostlyAttack)
+    {
+        return;
+    }
     if amount > 0 {
         let gained = crate::fame::award_fame(state, player_idx, amount);
         if let Some(ref mut combat) = state.combat {
@@ -457,6 +464,15 @@ pub(crate) fn record_unit_attack_or_block(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) {
+    // Ghostly Attacks grant zero rewards, so never record units for retroactive
+    // Banner of Glory Fame or consume BannerGloryFameTracking eligibility.
+    if state
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.combat_context == mk_types::enums::CombatContext::GhostlyAttack)
+    {
+        return;
+    }
     let player = &mut state.players[player_idx];
     if !player
         .units_attacked_or_blocked_this_turn

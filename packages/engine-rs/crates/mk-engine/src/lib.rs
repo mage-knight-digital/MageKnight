@@ -24,6 +24,7 @@ pub mod end_turn;
 pub mod example_map;
 pub mod faction_tokens;
 pub mod fame;
+pub mod ghostly_attacks;
 pub mod higher_level_draft;
 pub mod legal_actions;
 pub mod liberation;

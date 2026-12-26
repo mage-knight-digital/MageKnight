@@ -42,6 +42,10 @@ pub fn option_action_identity(
             .decisions()
             .nth(index)
             .map(|decision| LegalAction::ResolveVolkareAttack { decision }),
+        ActivePending::GhostlyAttack(choice) => choice
+            .decisions()
+            .nth(index)
+            .map(|decision| LegalAction::ResolveGhostlyAttack { decision }),
         ActivePending::BannerProtectionChoice => match index {
             0 => Some(LegalAction::ResolveBannerProtection { remove_all: true }),
             1 => Some(LegalAction::ResolveBannerProtection { remove_all: false }),

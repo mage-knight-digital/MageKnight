@@ -9053,6 +9053,7 @@ mod tests {
     fn magical_seals_variant_propagates_in_multiplayer_and_rejects_solo() {
         let seals = mk_types::state::CompetitiveVariantsConfig {
             magical_seals: Some(mk_types::enums::MagicalSealsVariant::Heavy),
+            ..Default::default()
         };
 
         // Solo scenario rejects magical_seals.
@@ -9167,5 +9168,109 @@ mod tests {
             }),
             Err(LobbyError::InvalidScenario(_))
         ));
+    }
+
+    #[test]
+    fn ghostly_attacks_variant_propagates_and_enforces_exclusivity() {
+        let ghostly = mk_types::state::CompetitiveVariantsConfig {
+            ghostly_attacks: true,
+            ..Default::default()
+        };
+        let both = mk_types::state::CompetitiveVariantsConfig {
+            magical_seals: Some(mk_types::enums::MagicalSealsVariant::Mild),
+            ghostly_attacks: true,
+        };
+
+        // Solo scenario rejects ghostly_attacks.
+        assert!(matches!(
+            create_session_from_new_game(NewGameParams {
+                hero: Some(Hero::Arythea),
+                seed: Some(11),
+                launch_mode: Some(LaunchMode::Solo),
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+                variants: Some(ghostly),
+                ..NewGameParams::default()
+            }),
+            Err(LobbyError::InvalidScenario(_))
+        ));
+
+        // Training drill rejects ghostly_attacks.
+        assert!(matches!(
+            create_session_from_new_game(NewGameParams {
+                hero: Some(Hero::Arythea),
+                seed: Some(11),
+                scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+                launch_mode: Some(LaunchMode::Solo),
+                variants: Some(ghostly),
+                ..NewGameParams::default()
+            }),
+            Err(LobbyError::InvalidScenario(_))
+        ));
+
+        // Mutual exclusivity: magical_seals + ghostly_attacks rejected.
+        let mut registry = RoomRegistry::default();
+        assert!(matches!(
+            registry.create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                variants: Some(both),
+                ..Default::default()
+            }),
+            Err(LobbyError::InvalidScenario(_))
+        ));
+
+        // Co-op 2p scenario rejects ghostly_attacks.
+        assert!(matches!(
+            registry.create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P.to_string()),
+                variants: Some(ghostly),
+                ..Default::default()
+            }),
+            Err(LobbyError::InvalidScenario(_))
+        ));
+
+        // Hotseat 2p accepts ghostly_attacks and initializes both Fame-track tokens.
+        let session = create_session_from_new_game(NewGameParams {
+            seed: Some(17),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: "player_0".to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: "player_1".to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            variants: Some(ghostly),
+            ..NewGameParams::default()
+        })
+        .expect("hotseat 2p should accept ghostly_attacks");
+        assert_eq!(session.state.scenario_config.variants, ghostly);
+        let ga = session
+            .state
+            .ghostly_attacks
+            .as_ref()
+            .expect("ghostly_attacks initialized");
+        assert!(ga.brown_token.is_some());
+        assert!(ga.red_token.is_some());
+
+        // Online CreateRoom 2p accepts ghostly_attacks and propagates on LobbyState.
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(23),
+                hero_id: Some(Hero::Arythea),
+                variants: Some(ghostly),
+                ..Default::default()
+            })
+            .expect("online 2p room should accept ghostly_attacks");
+        assert_eq!(created.lobby.variants, Some(ghostly));
     }
 }
