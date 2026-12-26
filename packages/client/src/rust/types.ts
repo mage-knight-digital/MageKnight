@@ -62,6 +62,7 @@ export type {
   ElementalValues,
   Faction,
   FinalScoreResult,
+  FriendlyGameVariants,
   GameEvent,
   GhostlyAttackDecision,
   Hero,

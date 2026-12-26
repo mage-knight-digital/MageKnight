@@ -2,13 +2,14 @@
 import type { CompetitiveVariantsConfig } from "./CompetitiveVariantsConfig";
 import type { CustomMapConfig } from "./CustomMapConfig";
 import type { DayNightSequence } from "./DayNightSequence";
+import type { FriendlyGameVariants } from "./FriendlyGameVariants";
 import type { Hero } from "./Hero";
 import type { RampageVariant } from "./RampageVariant";
 import type { VolkareCampTileMode } from "./VolkareCampTileMode";
 import type { VolkareCombatLevel } from "./VolkareCombatLevel";
 import type { VolkareRaceLevel } from "./VolkareRaceLevel";
 
-export type CreateGameRequest = { playerCount: number, scenarioId?: string | null, seed?: number | null, heroId?: Hero | null, dayNightSequence?: DayNightSequence | null, balancedDevelopment?: boolean | null, randomCities?: boolean | null, ambushVariant?: boolean | null, randomTileOrientation?: boolean | null, pursuitVariant?: boolean | null, rampageVariant?: RampageVariant | null, volkareCampTile?: VolkareCampTileMode | null, cityLevel?: number | null, startingLevel?: number | null, higherLevelInfluencePerLevel?: number | null, volkareCombatLevel?: VolkareCombatLevel | null, volkareRaceLevel?: VolkareRaceLevel | null, variants?: CompetitiveVariantsConfig | null, randomizeTeams?: boolean | null, 
+export type CreateGameRequest = { playerCount: number, scenarioId?: string | null, seed?: number | null, heroId?: Hero | null, dayNightSequence?: DayNightSequence | null, balancedDevelopment?: boolean | null, randomCities?: boolean | null, ambushVariant?: boolean | null, randomTileOrientation?: boolean | null, pursuitVariant?: boolean | null, rampageVariant?: RampageVariant | null, volkareCampTile?: VolkareCampTileMode | null, cityLevel?: number | null, startingLevel?: number | null, higherLevelInfluencePerLevel?: number | null, volkareCombatLevel?: VolkareCombatLevel | null, volkareRaceLevel?: VolkareRaceLevel | null, variants?: CompetitiveVariantsConfig | null, randomizeTeams?: boolean | null, friendlyVariants?: FriendlyGameVariants | null, 
 /**
  * Optional map shape and per-type tile count overrides (rejected on predefined maps).
  */

@@ -204,6 +204,16 @@ function isTeam(value: unknown): boolean {
   return value === TEAM_A || value === TEAM_B;
 }
 
+function isFriendlyGameVariants(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value["noInteractiveSpells"] === "boolean" &&
+    typeof value["noInteractiveSkills"] === "boolean" &&
+    typeof value["noPvpCombat"] === "boolean" &&
+    typeof value["friendlyMana"] === "boolean"
+  );
+}
+
 function isRampageVariant(value: unknown): boolean {
   return (
     value === RAMPAGE_VARIANT_NONE ||
@@ -244,6 +254,8 @@ function isLobby(value: unknown): boolean {
       value["volkareRaceLevel"] === "tight" ||
       value["volkareRaceLevel"] === "thrilling") &&
     (value["variants"] === undefined || isCompetitiveVariantsConfig(value["variants"])) &&
+    (value["friendlyVariants"] === undefined ||
+      isFriendlyGameVariants(value["friendlyVariants"])) &&
     (value["customMap"] === undefined || isCustomMapConfig(value["customMap"])) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&

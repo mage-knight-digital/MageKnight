@@ -25,6 +25,7 @@ import {
   VARIANT_PURSUIT_LABEL,
   formatCustomMapSummary,
   formatDayNightSequenceSummary,
+  formatFriendlyVariantLabels,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   getScenarioExpansions,
@@ -145,6 +146,7 @@ export function LobbyScreen({
   const openSeats = lobby.slots.filter((slot) => slot.playerId === null).length;
   const isConnected = connectionStatus === "connected";
   const nonStandardDayNight = getNonStandardDayNightSequence(lobby.dayNightSequence);
+  const friendlyLabels = formatFriendlyVariantLabels(lobby.friendlyVariants);
   const customMapSummary = lobby.customMap ? formatCustomMapSummary(lobby.customMap) : "";
 
   return (
@@ -180,6 +182,7 @@ export function LobbyScreen({
               ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(lobby.variants.magicalSeals)})`
               : ""}
             {lobby.variants?.ghostlyAttacks ? ` · ${VARIANT_LABEL_GHOSTLY_ATTACKS}` : ""}
+            {friendlyLabels.length > 0 ? ` · ${friendlyLabels.join(" · ")}` : ""}
             {customMapSummary ? ` · ${customMapSummary}` : ""}
           </span>
           <span
