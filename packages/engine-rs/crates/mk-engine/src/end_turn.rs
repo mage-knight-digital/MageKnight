@@ -8627,6 +8627,15 @@ mod tests {
         let exit_result = crate::movement::evaluate_move_entry(&state, 0, HexCoord::new(0, 0));
         assert!(exit_result.cost.is_some());
         assert_eq!(exit_result.block_reason, None);
+        assert!(
+            crate::movement::find_provoked_rampaging_enemies(
+                &state,
+                0,
+                target,
+                HexCoord::new(0, 0),
+            )
+            .is_empty()
+        );
 
         // Final-round limit and final_turns_remaining skip respawn and consume 0 RNG.
         for trigger_final_turns in [false, true] {
@@ -8702,13 +8711,14 @@ mod tests {
         assert!(empty.map.hexes.get(&hex_two.key()).unwrap().rampaging_enemies.is_empty());
 
         // Numeric (q, r) ordering rolls (2, 0) before (10, 0), NOT lexicographical "10,0" before "2,0".
+        // Both hexes share green_draw so swapping order swaps which token each hex receives.
         let mut ordered = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
         ordered.scenario_config.rampage_variant = RampageVariant::MoreRampage;
         queue_defeated_hex(&mut ordered, hex_ten, RampagingEnemyType::OrcMarauder);
-        queue_defeated_hex(&mut ordered, hex_two, RampagingEnemyType::Draconum);
-        let first_tok = ordered.enemy_tokens.red_draw[0].clone();
-        let second_tok = ordered.enemy_tokens.green_draw[0].clone();
-        // Ensure first die does not add Brown (so second die consumes next RNG step predictably).
+        queue_defeated_hex(&mut ordered, hex_two, RampagingEnemyType::OrcMarauder);
+        let first_tok = ordered.enemy_tokens.green_draw[0].clone();
+        let second_tok = ordered.enemy_tokens.green_draw[1].clone();
+        // Blue at Day end adds no Brown token, so RNG advances identically by two die rolls.
         let seed = seed_for_mana_die(ManaColor::Blue);
         ordered.rng = mk_types::rng::RngState::new(seed);
         let mut mirror_rng = mk_types::rng::RngState::new(seed);
@@ -8718,5 +8728,26 @@ mod tests {
         assert_eq!(ordered.map.hexes.get(&hex_two.key()).unwrap().enemies[0].token_id, first_tok);
         assert_eq!(ordered.map.hexes.get(&hex_ten.key()).unwrap().enemies[0].token_id, second_tok);
         assert_eq!(ordered.rng, mirror_rng);
+
+        // Under base Rampage at Day end, a warm-then-cold seed must respawn (2, 0) and leave (10, 0) queued.
+        let warm_then_cold_seed = (0..10_000)
+            .find(|&s| {
+                let mut r = mk_types::rng::RngState::new(s);
+                let first = ManaColor::roll(&mut r);
+                let second = ManaColor::roll(&mut r);
+                matches!(first, ManaColor::Red | ManaColor::Green)
+                    && matches!(second, ManaColor::White | ManaColor::Blue | ManaColor::Black)
+            })
+            .expect("seed must roll warm then cold");
+        let mut ordered_rampage = setup_playing_game(vec![mk_data::cards::CARD_MARCH]);
+        ordered_rampage.scenario_config.rampage_variant = RampageVariant::Rampage;
+        queue_defeated_hex(&mut ordered_rampage, hex_ten, RampagingEnemyType::OrcMarauder);
+        queue_defeated_hex(&mut ordered_rampage, hex_two, RampagingEnemyType::OrcMarauder);
+        ordered_rampage.rng = mk_types::rng::RngState::new(warm_then_cold_seed);
+        respawn_rampaging_enemies(&mut ordered_rampage, TimeOfDay::Day);
+        assert_eq!(ordered_rampage.map.hexes.get(&hex_two.key()).unwrap().enemies.len(), 1);
+        assert!(!ordered_rampage.map.defeated_rampaging_hexes.contains_key(&hex_two.key()));
+        assert!(ordered_rampage.map.hexes.get(&hex_ten.key()).unwrap().enemies.is_empty());
+        assert!(ordered_rampage.map.defeated_rampaging_hexes.contains_key(&hex_ten.key()));
     }
 }

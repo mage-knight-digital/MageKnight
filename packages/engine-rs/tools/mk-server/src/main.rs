@@ -9500,6 +9500,7 @@ mod tests {
         assert_eq!(lobby_json["rampageVariant"], "more_rampage");
 
         let default_resp = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -9522,5 +9523,176 @@ mod tests {
         assert_eq!(default_bootstrap.lobby.rampage_variant, RampageVariant::None);
         let default_json = serde_json::to_value(&default_bootstrap.lobby).unwrap();
         assert!(default_json.get("rampageVariant").is_none());
+
+        // 5. Explicit null deserializes cleanly as None on HTTP DTO and WS messages.
+        let req_null: CreateGameRequest = serde_json::from_value(serde_json::json!({
+            "playerCount": 2,
+            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+            "rampageVariant": null
+        }))
+        .unwrap();
+        assert!(req_null.rampage_variant.is_none());
+        let new_game_null: ClientMessage = serde_json::from_value(serde_json::json!({
+            "type": "new_game",
+            "hero": "arythea",
+            "rampageVariant": null
+        }))
+        .unwrap();
+        assert!(matches!(
+            new_game_null,
+            ClientMessage::NewGame {
+                rampage_variant: None,
+                ..
+            }
+        ));
+        let create_room_null: ClientMessage = serde_json::from_value(serde_json::json!({
+            "type": "create_room",
+            "playerCount": 2,
+            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+            "rampageVariant": null
+        }))
+        .unwrap();
+        assert!(matches!(
+            create_room_null,
+            ClientMessage::CreateRoom {
+                rampage_variant: None,
+                ..
+            }
+        ));
+
+        let null_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/games")
+                    .header("content-type", "application/json")
+                    .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.to_string())
+                    .body(Body::from(
+                        serde_json::json!({
+                            "playerCount": 2,
+                            "scenarioId": SCENARIO_FULL_CONQUEST_2P,
+                            "rampageVariant": null
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(null_resp.status(), StatusCode::CREATED);
+        let null_body: serde_json::Value = read_json_body(null_resp).await;
+        assert!(null_body["lobby"].get("rampageVariant").is_none());
+
+        // 6. Live WS new_game and 2-player WS create_room -> join_game -> select_hero (start_game_if_ready).
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // 6a. WS new_game (solo) propagates rampageVariant: "rampage" and -2 reputation.
+        let (mut ws_solo, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws solo");
+        assert_eq!(ws_recv_json(&mut ws_solo).await["type"], "hello");
+        ws_send_json(
+            &mut ws_solo,
+            serde_json::json!({
+                "type": "new_game",
+                "hero": "arythea",
+                "seed": 42,
+                "launchMode": "solo",
+                "scenarioId": mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+                "rampageVariant": "rampage"
+            }),
+        )
+        .await;
+        let mut saw_solo_rampage = false;
+        for _ in 0..5 {
+            let msg = ws_recv_json(&mut ws_solo).await;
+            if msg["type"] == "state_update" {
+                assert_eq!(msg["state"]["rampageVariant"], serde_json::json!("rampage"));
+                assert_eq!(msg["state"]["players"][0]["reputation"], serde_json::json!(-2));
+                saw_solo_rampage = true;
+                break;
+            }
+        }
+        assert!(saw_solo_rampage, "expected solo state_update with rampageVariant: rampage");
+
+        // 6b. WS create_room -> join_game -> select_hero starts online room with more_rampage and -4 rep for both players.
+        let (mut ws1, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws 1");
+        assert_eq!(ws_recv_json(&mut ws1).await["type"], "hello");
+        ws_send_json(
+            &mut ws1,
+            serde_json::json!({
+                "type": "create_room",
+                "playerCount": 2,
+                "scenarioId": SCENARIO_BLITZ_CONQUEST_2P,
+                "heroId": "arythea",
+                "rampageVariant": "more_rampage"
+            }),
+        )
+        .await;
+        let joined = ws_recv_json(&mut ws1).await;
+        assert_eq!(joined["type"], "session_joined");
+        assert_eq!(
+            joined["lobby"]["rampageVariant"],
+            serde_json::json!("more_rampage")
+        );
+        let room_id = joined["gameId"].as_str().unwrap().to_string();
+
+        let (mut ws2, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}"
+        ))
+        .await
+        .expect("connect /ws 2");
+        assert_eq!(ws_recv_json(&mut ws2).await["type"], "hello");
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({
+                "type": "join_game",
+                "gameId": room_id
+            }),
+        )
+        .await;
+        let _ = ws_recv_json(&mut ws2).await;
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({
+                "type": "select_hero",
+                "heroId": "tovak"
+            }),
+        )
+        .await;
+        let mut saw_room_rampage = false;
+        for _ in 0..5 {
+            let msg = ws_recv_json(&mut ws2).await;
+            if msg["type"] == "state_update" {
+                assert_eq!(
+                    msg["state"]["rampageVariant"],
+                    serde_json::json!("more_rampage")
+                );
+                let players = msg["state"]["players"].as_array().unwrap();
+                assert_eq!(players.len(), 2);
+                assert!(players.iter().all(|p| p["reputation"] == serde_json::json!(-4)));
+                saw_room_rampage = true;
+                break;
+            }
+        }
+        assert!(
+            saw_room_rampage,
+            "expected started room state_update with rampageVariant: more_rampage and -4 rep"
+        );
+
+        server_task.abort();
     }
 }

@@ -34,10 +34,14 @@ import {
   PLAY_SIDEWAYS_AS_BLOCK,
   PLAY_SIDEWAYS_AS_INFLUENCE,
   PLAY_SIDEWAYS_AS_MOVE,
+  RAMPAGE_VARIANT_MORE_RAMPAGE,
+  RAMPAGE_VARIANT_NONE,
+  RAMPAGE_VARIANT_RAMPAGE,
   ROUND_PHASE_TACTICS_SELECTION,
   SCENARIO_FIRST_RECONNAISSANCE,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_COOPERATION_2P,
+  SCENARIO_SOLO_CONQUEST,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
   SCORING_MODULE_MINE,
@@ -3342,38 +3346,42 @@ test("sendNewGame forwards rampageVariant, typechecks against wire types, and de
   try {
     // Omitted when absent or "none".
     conn.connection.sendNewGame({
-      launchMode: "solo",
+      launchMode: GAME_LAUNCH_MODE_SOLO,
       playerIds: ["player_0"],
-      heroIds: ["arythea"],
-      seats: [{ playerId: "player_0", heroId: "arythea", controller: "local" }],
-      scenarioId: "solo_conquest",
-      rampageVariant: "none",
+      heroIds: [HERO_ARYTHEA],
+      seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      rampageVariant: RAMPAGE_VARIANT_NONE,
     });
     expect(JSON.parse(conn.sent[conn.sent.length - 1]!)).not.toHaveProperty("rampageVariant");
 
     // Forwarded for solo & hotseat when active.
     conn.connection.sendNewGame({
-      launchMode: "solo",
+      launchMode: GAME_LAUNCH_MODE_SOLO,
       playerIds: ["player_0"],
-      heroIds: ["arythea"],
-      seats: [{ playerId: "player_0", heroId: "arythea", controller: "local" }],
-      scenarioId: "solo_conquest",
-      rampageVariant: "rampage",
+      heroIds: [HERO_ARYTHEA],
+      seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      rampageVariant: RAMPAGE_VARIANT_RAMPAGE,
     });
-    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).rampageVariant).toBe("rampage");
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).rampageVariant).toBe(
+      RAMPAGE_VARIANT_RAMPAGE
+    );
 
     conn.connection.sendNewGame({
-      launchMode: "hotseat",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
       playerIds: ["player_0", "player_1"],
-      heroIds: ["arythea", "tovak"],
+      heroIds: [HERO_ARYTHEA, HERO_TOVAK],
       seats: [
-        { playerId: "player_0", heroId: "arythea", controller: "local" },
-        { playerId: "player_1", heroId: "tovak", controller: "local" },
+        { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
       ],
       scenarioId: SCENARIO_FULL_CONQUEST_2P,
-      rampageVariant: "more_rampage",
+      rampageVariant: RAMPAGE_VARIANT_MORE_RAMPAGE,
     });
-    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).rampageVariant).toBe("more_rampage");
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).rampageVariant).toBe(
+      RAMPAGE_VARIANT_MORE_RAMPAGE
+    );
 
     const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
     const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
@@ -3418,11 +3426,11 @@ test("sendNewGame forwards rampageVariant, typechecks against wire types, and de
     online.deliver(
       JSON.stringify({
         type: SERVER_MSG_LOBBY_UPDATE,
-        lobby: { ...baseLobby, rampageVariant: "more_rampage" },
+        lobby: { ...baseLobby, rampageVariant: RAMPAGE_VARIANT_MORE_RAMPAGE },
       })
     );
     expect(online.options.onLobbyUpdate.mock.calls[lobbyBefore]?.[0].rampageVariant).toBe(
-      "more_rampage"
+      RAMPAGE_VARIANT_MORE_RAMPAGE
     );
 
     const errBefore = online.options.onError.mock.calls.length;
@@ -3438,13 +3446,17 @@ test("sendNewGame forwards rampageVariant, typechecks against wire types, and de
     online.deliver(
       JSON.stringify({
         type: SERVER_MSG_STATE_UPDATE,
-        state: Object.assign({}, createMinimalState(), { rampageVariant: "rampage" }),
+        state: Object.assign({}, createMinimalState(), {
+          rampageVariant: RAMPAGE_VARIANT_RAMPAGE,
+        }),
         events: [],
         legal_actions: [],
         epoch: 1,
       })
     );
-    expect(online.options.onGameUpdate.mock.calls[stateBefore]?.[0].rampageVariant).toBe("rampage");
+    expect(online.options.onGameUpdate.mock.calls[stateBefore]?.[0].rampageVariant).toBe(
+      RAMPAGE_VARIANT_RAMPAGE
+    );
 
     const errBeforeState = online.options.onError.mock.calls.length;
     const stateBeforeInvalid = online.options.onGameUpdate.mock.calls.length;
