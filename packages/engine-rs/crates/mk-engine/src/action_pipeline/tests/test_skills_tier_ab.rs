@@ -5345,7 +5345,7 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
             if matches!(p.mode, mk_types::pending::TerrainCostReductionMode::Hex)
     ));
 
-    // 2. Cold Toughness powered -> Attack converts base Block 5 only, NOT bonus +3 Ice.
+    // 2. Cold Toughness powered -> Attack converts base Ice Block 5 to Ice Attack 5 and strips ColdToughnessBlock.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
@@ -5373,9 +5373,16 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     )
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 5);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 0);
-    assert_eq!(state.players[0].combat_accumulator.block_elements.ice, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 0);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.ice, 0);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::ColdToughnessBlock { .. }
+        )),
+        "Shapeshift converting Cold Toughness powered to Attack must not leave a ColdToughnessBlock modifier"
+    );
 
     // 3a. Direct element preservation check: Melee Fire Attack 3 -> Fire Block 3, and -> Move 3 (drops element).
     let fire_attack = CardEffect::GainAttack {
@@ -5598,6 +5605,45 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         mk_types::modifier::ShapeshiftTarget::Block,
     );
     assert!(!axe_powered_changed);
+
+    // Conditional where only the inactive branch (InPvpCombat == true) transforms
+    // must NOT transform or consume ShapeshiftActive.
+    let (mut cond_state, _) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    push_shapeshift_modifier(
+        &mut cond_state,
+        CARD_TOVAK_COLD_TOUGHNESS,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let cond_effect = CardEffect::Conditional {
+        condition: mk_types::effect::EffectCondition::InPvpCombat,
+        then_effect: Box::new(CardEffect::GainBlock {
+            amount: 5,
+            element: Element::Ice,
+        }),
+        else_effect: Some(Box::new(CardEffect::GainInfluence { amount: 2 })),
+    };
+    let unchanged = super::skills_complex::consume_shapeshift_for_card(
+        &mut cond_state,
+        0,
+        CARD_TOVAK_COLD_TOUGHNESS,
+        cond_effect,
+    );
+    assert!(matches!(
+        unchanged,
+        CardEffect::Conditional {
+            condition: mk_types::effect::EffectCondition::InPvpCombat,
+            then_effect,
+            else_effect: Some(else_effect),
+        } if matches!(*then_effect, CardEffect::GainBlock { amount: 5, element: Element::Ice })
+            && matches!(*else_effect, CardEffect::GainInfluence { amount: 2 })
+    ));
+    assert!(
+        cond_state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+        )),
+        "ShapeshiftActive must not be consumed when only an inactive Conditional branch changes"
+    );
 
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {

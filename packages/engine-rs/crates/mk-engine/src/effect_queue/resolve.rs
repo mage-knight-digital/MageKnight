@@ -109,9 +109,6 @@ pub(super) fn resolve_one(
             duration,
             scope,
         } => apply_modifier(state, player_idx, effect, duration, scope, source_card_id),
-        CardEffect::GainBlockElement { amount, element } => {
-            apply_gain_block(state, player_idx, *amount, *element, source_card_id)
-        }
         CardEffect::HandLimitBonus { bonus } => {
             state.players[player_idx].hand_limit += bonus;
             ResolveResult::Applied

@@ -35,9 +35,13 @@ pub(super) fn enumerate_block_declarations(
 
     let player = &state.players[player_idx];
     let block_elements = &player.combat_accumulator.block_elements;
+    let has_cold_toughness = combat_resolution::cold_toughness_block_modifier_count(
+        &state.active_modifiers,
+        &player.id,
+    ) > 0;
 
-    // No block accumulated → nothing to declare
-    if block_elements.total() == 0 {
+    // No block accumulated and no Cold Toughness bonus → nothing to declare
+    if block_elements.total() == 0 && !has_cold_toughness {
         return;
     }
 
@@ -48,6 +52,15 @@ pub(super) fn enumerate_block_declarations(
         let Some(def) = enemy_definition(enemy) else {
             continue;
         };
+        let effective_block = combat_resolution::effective_block_elements_for_enemy(
+            block_elements,
+            def,
+            &state.active_modifiers,
+            &player.id,
+        );
+        if effective_block.total() == 0 {
+            continue;
+        }
         for attack_index in 0..attack_count(def) {
             if attack_is_prevented(enemy, attack_index) {
                 continue;
@@ -61,7 +74,7 @@ pub(super) fn enumerate_block_declarations(
                 &player.id,
             );
             let block = combat_resolution::evaluate_block(
-                block_elements,
+                &effective_block,
                 attack.damage,
                 attack.element,
                 attack.is_swift,

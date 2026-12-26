@@ -820,7 +820,7 @@ enum EffectLeafClass {
     },
     /// Ranged/general attack spells (`ManaBolt`, `PureMagic`): useful in RangedSiege & Attack.
     RangedOrMeleeSpellAttack,
-    /// Block (`GainBlock`, `GainBlockElement`): useful in Block only.
+    /// Block (`GainBlock`, `ColdToughnessBlock`): useful in Block only.
     Block,
     /// Healing (`GainHealing`): useless in combat, non-influence/non-move outside combat.
     Healing,
@@ -1042,9 +1042,11 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         CardEffect::ManaBolt { .. } | CardEffect::PureMagic { .. } => {
             ClassifiedEffect::Leaf(EffectLeafClass::RangedOrMeleeSpellAttack)
         }
-        CardEffect::GainBlock { .. } | CardEffect::GainBlockElement { .. } => {
-            ClassifiedEffect::Leaf(EffectLeafClass::Block)
-        }
+        CardEffect::GainBlock { .. }
+        | CardEffect::ApplyModifier {
+            effect: ModifierEffect::ColdToughnessBlock { .. },
+            ..
+        } => ClassifiedEffect::Leaf(EffectLeafClass::Block),
         CardEffect::GainHealing { .. } | CardEffect::ThrowAwayWoundFromDiscard => {
             ClassifiedEffect::Leaf(EffectLeafClass::Healing)
         }

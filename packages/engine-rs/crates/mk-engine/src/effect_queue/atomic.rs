@@ -141,6 +141,31 @@ pub(super) fn apply_gain_influence(
     ResolveResult::Applied
 }
 
+/// Preview the combined element from all active `SingleCardElement` modifiers
+/// (*Fire Gem* / *Ice Shard*) for `player_idx` without consuming them.
+fn peek_single_card_elements(
+    state: &GameState,
+    player_idx: usize,
+    base_element: Element,
+    source_card_id: Option<&CardId>,
+) -> Element {
+    if !super::card_queries::is_eligible_single_action_card_source(state, player_idx, source_card_id)
+    {
+        return base_element;
+    }
+    let player_id = &state.players[player_idx].id;
+    crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .fold(base_element, |effective, m| match m.effect {
+        ModifierEffect::SingleCardElement { element } => {
+            crate::combat::combine_elements(effective, element)
+        }
+        _ => effective,
+    })
+}
+
 /// Consume all active `SingleCardElement` modifiers (*Fire Gem* / *Ice Shard*) for
 /// `player_idx` and combine them into `base_element`.
 fn consume_single_card_elements(
@@ -153,16 +178,11 @@ fn consume_single_card_elements(
     {
         return base_element;
     }
+    let effective = peek_single_card_elements(state, player_idx, base_element, source_card_id);
     let player_id = state.players[player_idx].id.clone();
-    let mut effective = base_element;
     state.active_modifiers.retain(|m| {
-        if crate::modifiers::modifier_applies_to_player(m, &player_id) {
-            if let ModifierEffect::SingleCardElement { element } = m.effect {
-                effective = crate::combat::combine_elements(effective, element);
-                return false;
-            }
-        }
-        true
+        !(crate::modifiers::modifier_applies_to_player(m, &player_id)
+            && matches!(m.effect, ModifierEffect::SingleCardElement { .. }))
     });
     effective
 }
@@ -523,6 +543,15 @@ pub(super) fn apply_modifier(
     scope: &ModifierScope,
     source_card_id: Option<&CardId>,
 ) -> ResolveResult {
+    if matches!(effect, ModifierEffect::ColdToughnessBlock { .. })
+        && !crate::pvp::is_in_any_combat(state)
+    {
+        return ResolveResult::Skipped;
+    }
+    let mut effect = effect.clone();
+    if let ModifierEffect::ColdToughnessBlock { ref mut element } = effect {
+        *element = peek_single_card_elements(state, player_idx, *element, source_card_id);
+    }
     let player_id = state.players[player_idx].id.clone();
     // In PvP combat, prefer explicit `source_card_id` so Red/Blue color restrictions stay
     // faithful under Tome of All Spells / Magic Talent / Maximal Effect / Blood of Ancients.
@@ -534,7 +563,6 @@ pub(super) fn apply_modifier(
         play_area_top()
     }
     .unwrap_or_else(|| CardId::from(super::UNKNOWN_SOURCE_CARD_ID));
-    let mut effect = effect.clone();
     if matches!(scope, ModifierScope::SelfScope | ModifierScope::AllPlayers) {
         if let ModifierEffect::BannerGloryFameTracking {
             ref mut unit_instance_ids_awarded,

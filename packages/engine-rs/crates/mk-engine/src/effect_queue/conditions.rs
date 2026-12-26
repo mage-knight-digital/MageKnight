@@ -70,7 +70,10 @@ pub(crate) fn is_resolvable_with_context(
         // Only in combat
         CardEffect::GainAttack { .. }
         | CardEffect::GainBlock { .. }
-        | CardEffect::GainBlockElement { .. }
+        | CardEffect::ApplyModifier {
+            effect: mk_types::modifier::ModifierEffect::ColdToughnessBlock { .. },
+            ..
+        }
         | CardEffect::AttackWithDefeatBonus { .. }
         | CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
             crate::pvp::is_in_any_combat(state)
@@ -109,12 +112,42 @@ pub(crate) fn is_resolvable_with_context(
             )
         }),
 
-        // Conditional: always resolvable (condition evaluated at resolve time)
-        CardEffect::Conditional { .. } => true,
+        // Conditional: evaluate condition and check resolvability of the active branch
+        CardEffect::Conditional {
+            condition,
+            then_effect,
+            else_effect,
+        } => {
+            if evaluate_condition(state, player_idx, condition) {
+                is_resolvable_with_context(
+                    state,
+                    player_idx,
+                    then_effect,
+                    excluded_hand_index,
+                    source_card_color,
+                )
+            } else {
+                else_effect.as_deref().is_some_and(|e| {
+                    is_resolvable_with_context(
+                        state,
+                        player_idx,
+                        e,
+                        excluded_hand_index,
+                        source_card_color,
+                    )
+                })
+            }
+        }
 
         // Scaling: resolvable if base effect is resolvable
         CardEffect::Scaling { base_effect, .. } => {
-            is_resolvable_excluding_hand_index(state, player_idx, base_effect, excluded_hand_index)
+            is_resolvable_with_context(
+                state,
+                player_idx,
+                base_effect,
+                excluded_hand_index,
+                source_card_color,
+            )
         }
 
         // Crystallize: a token or usable Source die of a basic color, or Gold standing in

@@ -636,6 +636,123 @@ pub(crate) fn evaluate_block(
     }
 }
 
+/// Count printed abilities, resistances, and distinct non-physical attack colors
+/// on `def` for powered Cold Toughness PvE scaling.
+///
+/// Returns `0` when the enemy has `ArcaneImmunity`. Reads the static token
+/// definition only so site/wall/city bonuses and Interactive Combat dice are
+/// excluded, and summoned monsters are evaluated from their own token.
+pub fn cold_toughness_bonus_for_enemy(def: &EnemyDefinition) -> u32 {
+    if def.abilities.contains(&EnemyAbilityType::ArcaneImmunity) {
+        return 0;
+    }
+
+    let is_printed_ability = |ability: EnemyAbilityType| -> bool {
+        match ability {
+            EnemyAbilityType::Fortified
+            | EnemyAbilityType::Unfortified
+            | EnemyAbilityType::Swift
+            | EnemyAbilityType::Brutal
+            | EnemyAbilityType::Poison
+            | EnemyAbilityType::Paralyze
+            | EnemyAbilityType::Summon
+            | EnemyAbilityType::SummonGreen
+            | EnemyAbilityType::Cumbersome
+            | EnemyAbilityType::Vampiric
+            | EnemyAbilityType::Elusive
+            | EnemyAbilityType::Assassination
+            | EnemyAbilityType::Defend
+            | EnemyAbilityType::Ambush
+            | EnemyAbilityType::Pursuit => true,
+            // Attack-element markers are counted via `attacks`/`attack_element` below;
+            // ArcaneImmunity already returned 0 above.
+            EnemyAbilityType::ColdFireAttack
+            | EnemyAbilityType::IceAttack
+            | EnemyAbilityType::FireAttack
+            | EnemyAbilityType::ArcaneImmunity => false,
+        }
+    };
+
+    let mut ability_count = def
+        .abilities
+        .iter()
+        .filter(|&&ability| is_printed_ability(ability))
+        .count() as u32;
+
+    let mut has_fire_attack = false;
+    let mut has_ice_attack = false;
+    let mut record_element = |element: Element| match element {
+        Element::Physical => {}
+        Element::Fire => has_fire_attack = true,
+        Element::Ice => has_ice_attack = true,
+        Element::ColdFire => {
+            has_fire_attack = true;
+            has_ice_attack = true;
+        }
+    };
+
+    if let Some(attacks) = def.attacks {
+        let mut seen_attack_abilities = Vec::new();
+        for atk in attacks {
+            record_element(atk.element);
+            if let Some(ability) = atk.ability {
+                if ability == EnemyAbilityType::ArcaneImmunity {
+                    return 0;
+                }
+                if is_printed_ability(ability)
+                    && !def.abilities.contains(&ability)
+                    && !seen_attack_abilities.contains(&ability)
+                {
+                    seen_attack_abilities.push(ability);
+                    ability_count += 1;
+                }
+            }
+        }
+    } else {
+        record_element(def.attack_element);
+    }
+
+    let resistance_count = def.resistances.len() as u32;
+    let attack_color_count = u32::from(has_fire_attack) + u32::from(has_ice_attack);
+
+    ability_count + resistance_count + attack_color_count
+}
+
+/// Count active `ColdToughnessBlock` modifiers applying to `player_id`.
+pub(crate) fn cold_toughness_block_modifier_count(
+    modifiers: &[ActiveModifier],
+    player_id: &PlayerId,
+) -> u32 {
+    crate::modifiers::modifiers_for(
+        modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .filter(|m| matches!(m.effect, ModifierEffect::ColdToughnessBlock { .. }))
+    .count() as u32
+}
+
+/// Compute effective block elements against `def`, adding active
+/// `ColdToughnessBlock` scaling bonuses to each modifier's element.
+pub fn effective_block_elements_for_enemy(
+    base: &ElementalValues,
+    def: &EnemyDefinition,
+    modifiers: &[ActiveModifier],
+    player_id: &PlayerId,
+) -> ElementalValues {
+    let mut effective = *base;
+    let mut enemy_bonus: Option<u32> = None;
+    for m in crate::modifiers::modifiers_for(
+        modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    ) {
+        if let ModifierEffect::ColdToughnessBlock { element } = m.effect {
+            let bonus = *enemy_bonus.get_or_insert_with(|| cold_toughness_bonus_for_enemy(def));
+            crate::combat::add_to_elemental(&mut effective, element, bonus);
+        }
+    }
+    effective
+}
+
 // =============================================================================
 // Attack resolution
 // =============================================================================

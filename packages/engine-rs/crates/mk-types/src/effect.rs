@@ -402,10 +402,6 @@ pub enum CardEffect {
         duration: ModifierDuration,
         scope: ModifierScope,
     },
-    GainBlockElement {
-        amount: u32,
-        element: Element,
-    },
     HandLimitBonus {
         bonus: u32,
     },
@@ -760,15 +756,6 @@ impl CardEffect {
             }
             CardEffect::CardBoost { bonus } => Some(format!("Card +{bonus}")),
             CardEffect::HandLimitBonus { bonus } => Some(format!("Hand Limit +{bonus}")),
-            CardEffect::GainBlockElement { amount, element } => {
-                let elem = match element {
-                    Element::Physical => "",
-                    Element::Fire => " Fire",
-                    Element::Ice => " Ice",
-                    Element::ColdFire => " ColdFire",
-                };
-                Some(format!("Block {amount}{elem}"))
-            }
             CardEffect::ConvertManaToCrystal => Some("Crystallize mana".to_string()),
             CardEffect::Training { .. } => Some("Train unit".to_string()),
             CardEffect::Decompose { .. } => Some("Decompose card".to_string()),

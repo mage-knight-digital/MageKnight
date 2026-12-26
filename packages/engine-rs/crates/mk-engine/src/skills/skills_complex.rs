@@ -407,8 +407,8 @@ fn classify_shapeshift_leaf(
 }
 
 /// Collect eligible fixed Move/Melee-Attack/Block leaves from `effect`, descending
-/// into `Choice` and `Compound` only (excluding `DiscardCost`, `Ranged`/`Siege`,
-/// `GainBlockElement`, and `TerrainBasedBlock`).
+/// into `Choice`, `Compound`, `Conditional`, and `Scaling` (excluding `DiscardCost`,
+/// `Ranged`/`Siege`, `ColdToughnessBlock`, and `TerrainBasedBlock`).
 fn collect_shapeshift_leaves(
     effect: &mk_types::effect::CardEffect,
     out: &mut Vec<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)>,
@@ -435,6 +435,9 @@ fn collect_shapeshift_leaves(
             if let Some(else_eff) = else_effect.as_deref() {
                 collect_shapeshift_leaves(else_eff, out);
             }
+        }
+        CardEffect::Scaling { base_effect, .. } => {
+            collect_shapeshift_leaves(base_effect, out);
         }
         _ => {
             if let Some(leaf) = classify_shapeshift_leaf(effect) {
@@ -558,12 +561,27 @@ pub(crate) fn transform_effect_for_shapeshift(
             let mut changed = false;
             let mut new_effects = Vec::with_capacity(effects.len());
             for sub in effects {
+                // Per FAQ, converting Cold Toughness powered to Move or Attack
+                // converts only the base Ice Block 5 and drops the block-scaling bonus.
+                if target_type != ShapeshiftTarget::Block
+                    && matches!(
+                        sub,
+                        CardEffect::ApplyModifier {
+                            effect: mk_types::modifier::ModifierEffect::ColdToughnessBlock { .. },
+                            ..
+                        }
+                    )
+                {
+                    continue;
+                }
                 let (transformed, sub_changed) = transform_effect_for_shapeshift(sub, target_type);
                 changed |= sub_changed;
                 new_effects.push(transformed);
             }
             if !changed {
                 (effect.clone(), false)
+            } else if new_effects.len() == 1 {
+                (new_effects.pop().unwrap(), true)
             } else {
                 (CardEffect::Compound { effects: new_effects }, true)
             }
@@ -592,6 +610,16 @@ pub(crate) fn transform_effect_for_shapeshift(
                     },
                     true,
                 )
+            }
+        }
+        CardEffect::Scaling { base_effect, .. } => {
+            // Converting a scaled base effect (e.g., Cold Toughness powered in PvP)
+            // transforms only the base effect and drops the block-scaling bonus.
+            let (transformed, changed) = transform_effect_for_shapeshift(base_effect, target_type);
+            if changed {
+                (transformed, true)
+            } else {
+                (effect.clone(), false)
             }
         }
         _ => (effect.clone(), false),
