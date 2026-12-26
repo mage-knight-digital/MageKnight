@@ -1531,7 +1531,7 @@ pub(super) fn apply_add_regular_unit_to_offer(
 
     state.players[player_idx].influence_points -= cost;
     let unit_id = state.decks.unit_deck.remove(0);
-    state.offers.units.push(unit_id);
+    crate::volkare::push_unit_offer(state, unit_id);
 
     // Free action — does NOT set HAS_TAKEN_ACTION_THIS_TURN
     Ok(ApplyResult {
