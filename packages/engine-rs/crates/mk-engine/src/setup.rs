@@ -1147,6 +1147,13 @@ pub fn place_initial_tiles(state: &mut GameState) {
                 rotation,
                 None,
             );
+            crate::faction_scenarios::apply_faction_tile_reveal_rules(
+                state,
+                tile_id,
+                center,
+                tile_hexes,
+                rotation,
+            );
             crate::movement::draw_ruins_tokens_on_tile(state, center, tile_hexes, rotation);
             crate::movement::draw_monastery_aas_on_tile(state, tile_hexes);
             if state.scenario_config.secret_dungeons_enabled {

@@ -1163,6 +1163,7 @@ fn finalize_cooperative_assault(state: &mut GameState, acting_player_idx: usize)
         CooperativeAssaultTarget::FactionLeader { faction } => {
             // Covers a last participant who skipped entry and never fought.
             crate::action_pipeline::settle_faction_leader(state, faction);
+            crate::faction_scenarios::check_faction_leader_scenario_end(state);
             let leader_defeated = state
                 .faction_leaders
                 .get(&faction)

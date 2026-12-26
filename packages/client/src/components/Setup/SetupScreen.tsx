@@ -100,6 +100,15 @@ import {
   normalizeCompetitiveVariants,
   type VolkareCombatLevel,
   type VolkareRaceLevel,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P,
+  SCENARIO_LIFE_AND_DEATH_COOP,
+  SCENARIO_LIFE_AND_DEATH_COOP_2P,
+  SCENARIO_LIFE_AND_DEATH_COOP_3P,
+  SCENARIO_LIFE_AND_DEATH_COOP_4P,
+  SCENARIO_LIFE_AND_DEATH_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
@@ -116,6 +125,7 @@ import {
   getNonStandardDayNightSequence,
   getScenarioExpansions,
   isHeroAvailable,
+  isLifeAndDeathScenario,
   isLostRelicScenario,
   isTeamScenario,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
@@ -192,6 +202,9 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_VOLKARES_RETURN
   | typeof SETUP_SCENARIO_VOLKARES_RETURN_BLITZ
   | typeof SETUP_SCENARIO_VOLKARES_QUEST
+  | typeof SCENARIO_LIFE_AND_DEATH_COMPETITIVE
+  | typeof SCENARIO_LIFE_AND_DEATH_COOP
+  | typeof SCENARIO_LIFE_AND_DEATH_SOLO
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -490,6 +503,58 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: 2,
     tableLength: "Short game",
     objective: "Recover both relic pieces",
+  },
+  {
+    key: SCENARIO_LIFE_AND_DEATH_COMPETITIVE,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LIFE_AND_DEATH_COMPETITIVE],
+    tagline: "Defeat both Avatars of Tezla in 6 rounds",
+    premise:
+      "The Elementalists and Dark Crusaders wage war across a divided realm. Battle into Hidden Valley and the Necropolis to defeat both Avatars of Tezla and claim the title of Greatest Enemy.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P },
+      3: { scenarioId: SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P },
+      4: { scenarioId: SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "About 2–3 hours",
+    objective: "Defeat both Faction Leaders",
+  },
+  {
+    key: SCENARIO_LIFE_AND_DEATH_COOP,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LIFE_AND_DEATH_COOP],
+    tagline: "Unite to defeat both Avatars of Tezla",
+    premise:
+      "Join forces across a fully open realm with a Dummy Player to liberate Magical Glades and Graveyards, then topple both the Elementalist and Dark Crusader Faction Leaders before Round 6 ends.",
+    launchVariants: {
+      2: { scenarioId: SCENARIO_LIFE_AND_DEATH_COOP_2P },
+      3: { scenarioId: SCENARIO_LIFE_AND_DEATH_COOP_3P },
+      4: { scenarioId: SCENARIO_LIFE_AND_DEATH_COOP_4P },
+    },
+    minPlayers: 2,
+    maxPlayers: 4,
+    rounds: 6,
+    tableLength: "About 2–3 hours",
+    objective: "Defeat both Faction Leaders together",
+  },
+  {
+    key: SCENARIO_LIFE_AND_DEATH_SOLO,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_LIFE_AND_DEATH_SOLO],
+    tagline: "Solo battle against both Avatars of Tezla",
+    premise:
+      "Venture alone against the warring factions of Shades of Tezla. Race the Dummy Player across six rounds to defeat both level 6 Faction Leaders in Hidden Valley and the Necropolis.",
+    launchConfig: {
+      scenarioId: SCENARIO_LIFE_AND_DEATH_SOLO,
+    },
+    minPlayers: 1,
+    maxPlayers: 1,
+    rounds: 6,
+    tableLength: "About 2 hours",
+    objective: "Defeat both Faction Leaders",
   },
   {
     key: SETUP_SCENARIO_MINE_LIBERATION,
@@ -1043,7 +1108,8 @@ export function SetupScreen({
   const scenarioId = launchConfig?.scenarioId;
   const isCurrentTeamScenario = isTeamScenario(scenarioId);
   const teamsBalanced = !isCurrentTeamScenario || isBalanced2v2(selectedTeams);
-  const supportsRandomCities = !isLostRelicScenario(selectedScenarioKey);
+  const supportsRandomCities =
+    !isLostRelicScenario(selectedScenarioKey) && !isLifeAndDeathScenario(selectedScenarioKey);
   const supportsVolkareCamp = supportsVolkareCampVariant(scenarioId);
   const effectiveVolkareCampTile = supportsVolkareCamp
     ? volkareCampTile

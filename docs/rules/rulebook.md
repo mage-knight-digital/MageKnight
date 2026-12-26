@@ -1554,6 +1554,15 @@ Share the Lost Relic quick start, destroyed city rules, exploration Fame, and gr
 
 After both relic pieces are claimed, the player gets one final turn (the Dummy player does not). If the round ends during that final turn, the game ends immediately. Failing to recover both pieces by the end of Round 2 is a defeat. Score uses individual Fame, Solo achievements (no titles), **Relic** scoring (5 per piece, +10 if all pieces were found), and **Time Efficiency** on victory (+30 per round finished early, +1 per remaining Dummy Deed card, +5 if End of Round was not announced).
 
+### Life and Death (Competitive, Cooperative, Solo)
+
+*Shades of Tezla.* 6 rounds (3 Days, 3 Nights) with faction-sorted enemy piles (`sort_enemies_by_faction: true`), exact Magical Glade countryside partitions (`3/4/5` glades in `7/9/11` countryside for 2–4p Competitive/Cooperative; `3` glades in `6` countryside for Solo), and `3` City tiles guaranteed to include the Green City (`Hidden Valley` overlay + Elementalist leader), Red City (`Necropolis` overlay + Dark Crusader leader), and one random Blue/White Friendly City (conquered, no owner/leader, `+1` hand limit, 1 Shield per human player).
+
+- **Zones:** Northern tiles spawn Dark Crusader rampagers and turn Magical Glades into Graveyards (1 Green + 1 Brown Dark Crusader); Southern tiles spawn Elementalist rampagers and guard Magical Glades (1 Green + 1 Brown Elementalist); Intermediate tiles roll a mana die per placement. Exhausted faction piles fall back to regular same-color tokens.
+- **Map & Southern City Restriction:** Competitive 2–3p and Solo use `Wedge` (`StartingA`); Competitive 4p uses `Open4` (`StartingB`, banning City tiles on the Southern column); Cooperative 2–4p uses `Open5` (`StartingB`).
+- **Leaders & End Trigger:** Leaders start at `players + 2` (Competitive: `4/5/6`), `2 × players + 4` (Cooperative: `8/10/12`), or `6` (Solo). Leader spaces are not safe spaces: moving in starts an unfortified assault (`0` Reputation penalty; withdrawal on leader survival). Defeating both leaders triggers `players + 1` final turns (Dummy skipped; round end terminates immediately).
+- **Scoring:** Competitive awards two `Faction` modules (*Elementalist's Greatest Enemy* and *Dark Crusader's Greatest Enemy*, `+5` sole / `+2` tied, excluding Friendly Cities, tie-broken by highest marked leader level). Cooperative (`LowestFame`, `CoopBestOnly`, `VoteOne` overridden to `None` at 4p) and Solo (`IndividualFame`, `Solo`, `AllUsed`) award `+10`/leader defeated, `+15` both defeated, Coop participation bonuses (`+10` every player marks ≥1 leader, `+10` every player marks both leaders), and `TimeEfficiency` (`+30`/early round, `+1`/Dummy card, `+5` EoR not announced). Failing to defeat both leaders is a defeat in Cooperative and Solo.
+
 ### Solo Conquest
 
 - **Players:** 1

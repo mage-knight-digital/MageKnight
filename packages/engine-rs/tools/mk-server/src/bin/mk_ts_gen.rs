@@ -17,7 +17,6 @@ use mk_data::scenarios::{get_scenario, ALL_SCENARIO_IDS};
 use mk_data::skills::{
     get_hero_skill_ids, get_skill, get_skill_description, SkillPhaseRestriction, SkillUsageType,
 };
-use mk_engine::example_map::example_map;
 use mk_engine::setup::{create_solo_game_with_scenario, place_initial_tiles};
 use mk_env::training_scenario::{create_training_game, TrainingScenario, ALL_PRESET_IDS};
 use mk_server::protocol::{
@@ -214,7 +213,7 @@ fn scenario_maps_file() -> Result<String, String> {
 
 fn push_scenario_map(body: &mut String, id: &str, state: &GameState) -> Result<(), String> {
     body.push_str(&format!("  {id}: [\n"));
-    for tile in example_map(&state.map, state.scenario_config.map_shape) {
+    for tile in mk_engine::example_map::example_map_for_state(&state.map, state) {
         let tile_id = serde_json::to_string(&tile.tile_id)
             .map_err(|err| format!("serialize {:?} failed: {err}", tile.tile_id))?;
         let (q, r) = (tile.center_coord.q, tile.center_coord.r);

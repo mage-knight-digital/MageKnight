@@ -15,7 +15,10 @@ import {
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
+  OBJECTIVE_FACTION_LEADERS_DEFEATED,
   SCORING_MODULE_CITY_CONQUEST,
+  SCORING_MODULE_FACTION,
+  SCORING_MODULE_OBJECTIVE_COMPLETION,
   SCORING_MODULE_RELIC,
   SCORING_MODULE_VICTORY_POINTS,
 } from "@mage-knight/shared";
@@ -857,6 +860,146 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
         expect(p0Row?.querySelector(".game-over-badge--winner")).toBeNull();
         expect(p1Row?.querySelector(".game-over-badge--winner")?.textContent).toBe("Winner");
         expect(p1Row?.querySelector(".game-over-badge--conceded")).toBeNull();
+      } finally {
+        dom.unmount();
+      }
+    }
+  });
+
+  it("renders dual Faction scoring modules distinctly with config titleName", () => {
+    const state = {
+      ...createTwoOrThreePlayerEndedState({ gameEnded: true, isTied: false }),
+      winningPlayerId: "player_0",
+      finalScoreResult: {
+        config: {
+          baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+          achievements: {
+            enabled: false,
+            mode: ACHIEVEMENT_MODE_COMPETITIVE,
+            overrides: {},
+          },
+          modules: [
+            {
+              type: SCORING_MODULE_FACTION,
+              factionName: "elementalist",
+              titleName: "Elementalist's Greatest Enemy",
+              titleBonus: 5,
+              titleTiedBonus: 2,
+            },
+            {
+              type: SCORING_MODULE_FACTION,
+              factionName: "dark_crusaders",
+              titleName: "Dark Crusader's Greatest Enemy",
+              titleBonus: 5,
+              titleTiedBonus: 2,
+            },
+          ],
+        },
+        playerResults: [
+          {
+            playerId: "player_0",
+            baseScore: 10,
+            moduleResults: [
+              {
+                moduleType: SCORING_MODULE_FACTION,
+                points: 5,
+                breakdown: [{ description: "Elementalist's Greatest Enemy", points: 5 }],
+                title: { name: "Elementalist's Greatest Enemy", bonus: 5, isTied: false },
+              },
+              {
+                moduleType: SCORING_MODULE_FACTION,
+                points: 0,
+                breakdown: [{ description: "No faction tokens", points: 0, quantity: 0 }],
+              },
+            ],
+            totalScore: 15,
+          },
+          {
+            playerId: "player_1",
+            baseScore: 8,
+            moduleResults: [
+              {
+                moduleType: SCORING_MODULE_FACTION,
+                points: 0,
+                breakdown: [{ description: "No faction tokens", points: 0, quantity: 0 }],
+              },
+              {
+                moduleType: SCORING_MODULE_FACTION,
+                points: 5,
+                breakdown: [{ description: "Dark Crusader's Greatest Enemy", points: 5 }],
+                title: { name: "Dark Crusader's Greatest Enemy", bonus: 5, isTied: false },
+              },
+            ],
+            totalScore: 13,
+          },
+        ],
+        rankings: ["player_0", "player_1"],
+        isTied: false,
+      },
+    };
+    const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+    const dom = mountInDom(
+      <GameContext.Provider value={ctx}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      const slot0 = dom.query('[data-testid="game-over-module-faction-0"]');
+      const slot1 = dom.query('[data-testid="game-over-module-faction-1"]');
+      expect(slot0?.textContent).toContain("Elementalist's Greatest Enemy");
+      expect(slot1?.textContent).toContain("Dark Crusader's Greatest Enemy");
+      expect(slot0?.querySelector('[data-testid="game-over-module-faction-0-player_0"]')?.textContent).toContain("+5");
+      expect(slot1?.querySelector('[data-testid="game-over-module-faction-1-player_1"]')?.textContent).toContain("+5");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders faction leaders victory and defeat banners", () => {
+    for (const [objectiveCompleted, expected] of [
+      [true, "Victory — All Faction Leaders Defeated!"],
+      [false, "Defeat — Faction Leaders Survived"],
+    ] as const) {
+      const state = {
+        ...createTwoOrThreePlayerEndedState({ gameEnded: true, isTied: false }),
+        winningPlayerId: objectiveCompleted ? "player_0" : null,
+        finalScoreResult: {
+          config: {
+            baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+            achievements: { enabled: false, mode: ACHIEVEMENT_MODE_COMPETITIVE, overrides: {} },
+            modules: [
+              {
+                type: SCORING_MODULE_OBJECTIVE_COMPLETION,
+                objectives: [
+                  {
+                    id: OBJECTIVE_FACTION_LEADERS_DEFEATED,
+                    description: "Avatars of Tezla defeated",
+                    pointsEach: 10,
+                  },
+                ],
+              },
+            ],
+          },
+          playerResults: [
+            { playerId: "player_0", baseScore: 10, moduleResults: [], totalScore: 10 },
+          ],
+          rankings: ["player_0"],
+          isTied: false,
+          objectiveCompleted,
+        },
+      };
+      const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+      const dom = mountInDom(
+        <GameContext.Provider value={ctx}>
+          <OverlayProvider>
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        expect(dom.container.textContent).toContain(expected);
       } finally {
         dom.unmount();
       }

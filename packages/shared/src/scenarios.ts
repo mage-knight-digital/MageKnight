@@ -32,6 +32,15 @@ export const SCENARIO_LOST_RELIC_COOP_2P = "lost_relic_coop_2p" as const;
 export const SCENARIO_LOST_RELIC_COOP_3P = "lost_relic_coop_3p" as const;
 export const SCENARIO_LOST_RELIC_COOP_4P = "lost_relic_coop_4p" as const;
 export const SCENARIO_LOST_RELIC_SOLO = "lost_relic_solo" as const;
+export const SCENARIO_LIFE_AND_DEATH_COMPETITIVE = "life_and_death_competitive" as const;
+export const SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P = "life_and_death_competitive_2p" as const;
+export const SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P = "life_and_death_competitive_3p" as const;
+export const SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P = "life_and_death_competitive_4p" as const;
+export const SCENARIO_LIFE_AND_DEATH_COOP = "life_and_death_coop" as const;
+export const SCENARIO_LIFE_AND_DEATH_COOP_2P = "life_and_death_coop_2p" as const;
+export const SCENARIO_LIFE_AND_DEATH_COOP_3P = "life_and_death_coop_3p" as const;
+export const SCENARIO_LIFE_AND_DEATH_COOP_4P = "life_and_death_coop_4p" as const;
+export const SCENARIO_LIFE_AND_DEATH_SOLO = "life_and_death_solo" as const;
 export const SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 export const SCENARIO_MINE_LIBERATION_2P = "mine_liberation_2p" as const;
 export const SCENARIO_MINE_LIBERATION_3P = "mine_liberation_3p" as const;
@@ -174,6 +183,15 @@ export type ScenarioId =
   | typeof SCENARIO_LOST_RELIC_COOP_3P
   | typeof SCENARIO_LOST_RELIC_COOP_4P
   | typeof SCENARIO_LOST_RELIC_SOLO
+  | typeof SCENARIO_LIFE_AND_DEATH_COMPETITIVE
+  | typeof SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P
+  | typeof SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P
+  | typeof SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P
+  | typeof SCENARIO_LIFE_AND_DEATH_COOP
+  | typeof SCENARIO_LIFE_AND_DEATH_COOP_2P
+  | typeof SCENARIO_LIFE_AND_DEATH_COOP_3P
+  | typeof SCENARIO_LIFE_AND_DEATH_COOP_4P
+  | typeof SCENARIO_LIFE_AND_DEATH_SOLO
   | typeof SCENARIO_MINE_LIBERATION
   | typeof SCENARIO_MINE_LIBERATION_2P
   | typeof SCENARIO_MINE_LIBERATION_3P
@@ -254,6 +272,15 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_LOST_RELIC_COOP_3P]: "The Lost Relic (Cooperative)",
   [SCENARIO_LOST_RELIC_COOP_4P]: "The Lost Relic (Cooperative)",
   [SCENARIO_LOST_RELIC_SOLO]: "The Lost Relic (Solo)",
+  [SCENARIO_LIFE_AND_DEATH_COMPETITIVE]: "Life and Death (Competitive)",
+  [SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P]: "Life and Death (Competitive)",
+  [SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P]: "Life and Death (Competitive)",
+  [SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P]: "Life and Death (Competitive)",
+  [SCENARIO_LIFE_AND_DEATH_COOP]: "Life and Death (Cooperative)",
+  [SCENARIO_LIFE_AND_DEATH_COOP_2P]: "Life and Death (Cooperative)",
+  [SCENARIO_LIFE_AND_DEATH_COOP_3P]: "Life and Death (Cooperative)",
+  [SCENARIO_LIFE_AND_DEATH_COOP_4P]: "Life and Death (Cooperative)",
+  [SCENARIO_LIFE_AND_DEATH_SOLO]: "Life and Death (Solo)",
   [SCENARIO_MINE_LIBERATION]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_2P]: "Mine Liberation",
   [SCENARIO_MINE_LIBERATION_3P]: "Mine Liberation",
@@ -386,6 +413,21 @@ export function isLostRelicScenario(scenarioId: string | undefined): boolean {
   );
 }
 
+/** Returns `true` for any Life and Death scenario ID (Competitive, Cooperative, or Solo). */
+export function isLifeAndDeathScenario(scenarioId: string | undefined): boolean {
+  return (
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COMPETITIVE ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COOP ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_2P ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_3P ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_4P ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_SOLO
+  );
+}
+
 /** Returns `true` for scenarios that support the Balanced Development scoring variant. */
 export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
   return (
@@ -394,7 +436,10 @@ export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
     scenarioId === SCENARIO_FULL_COOPERATION_4P ||
     scenarioId === SCENARIO_LOST_RELIC_COOP_2P ||
     scenarioId === SCENARIO_LOST_RELIC_COOP_3P ||
-    scenarioId === SCENARIO_LOST_RELIC_COOP_4P
+    scenarioId === SCENARIO_LOST_RELIC_COOP_4P ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_2P ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_3P ||
+    scenarioId === SCENARIO_LIFE_AND_DEATH_COOP_4P
   );
 }
 
@@ -420,7 +465,8 @@ export function getScenarioExpansions(
   selected: readonly ExpansionId[] = [],
 ): readonly ExpansionId[] {
   const withTezla =
-    isLostRelicScenario(scenarioId) && !selected.includes(EXPANSION_SHADES_OF_TEZLA)
+    (isLostRelicScenario(scenarioId) || isLifeAndDeathScenario(scenarioId)) &&
+    !selected.includes(EXPANSION_SHADES_OF_TEZLA)
       ? [...selected, EXPANSION_SHADES_OF_TEZLA]
       : selected;
   const needsLostLegion =

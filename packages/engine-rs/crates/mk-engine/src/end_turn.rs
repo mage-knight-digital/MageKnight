@@ -752,7 +752,11 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                             && !state.scenario_config.is_destroyed_city(site.site_type)
                             && hex_state.shield_tokens.contains(player_id) =>
                     {
-                        let city_bonus = if state.scenario_config.cities_friendly_no_leader {
+                        let city_bonus = if state.scenario_config.cities_friendly_no_leader
+                            || (state.scenario_config.faction_tile_rules
+                                != mk_types::enums::FactionTileRules::None
+                                && site.owner.is_none())
+                        {
                             1
                         } else {
                             city_leader_bonus(player_id, &hex_state.shield_tokens)
@@ -1869,12 +1873,14 @@ fn finalize_game_end(state: &mut GameState) {
     let result = crate::scoring::calculate_final_scores(state);
 
     // Determine winning player from rankings.
-    // In solo or cooperative conquest/Volkare scenarios, failing the scenario objective
-    // is a defeat even though the team score is still calculated and multiple players share it.
+    // In solo or cooperative conquest/Volkare/faction-leader scenarios, failing the scenario
+    // objective is a defeat even though the team score is still calculated and multiple players share it.
     let objective_failed = (!state.scenario_config.pvp_enabled || state.players.len() == 1)
         && matches!(
             state.scenario_config.end_trigger,
-            ScenarioEndTrigger::CityConquered | ScenarioEndTrigger::VolkareDefeated
+            ScenarioEndTrigger::CityConquered
+                | ScenarioEndTrigger::VolkareDefeated
+                | ScenarioEndTrigger::FactionLeadersDefeated
         )
         && result.objective_completed == Some(false);
     state.winning_player_id = if result.is_tied || objective_failed {

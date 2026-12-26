@@ -54,6 +54,15 @@ import {
   SCENARIO_LOST_RELIC_COOP_3P,
   SCENARIO_LOST_RELIC_COOP_4P,
   SCENARIO_LOST_RELIC_SOLO,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P,
+  SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P,
+  SCENARIO_LIFE_AND_DEATH_COOP,
+  SCENARIO_LIFE_AND_DEATH_COOP_2P,
+  SCENARIO_LIFE_AND_DEATH_COOP_3P,
+  SCENARIO_LIFE_AND_DEATH_COOP_4P,
+  SCENARIO_LIFE_AND_DEATH_SOLO,
   SCENARIO_MINE_LIBERATION_2P,
   VARIANT_PURSUIT_LABEL,
   SCENARIO_MINE_LIBERATION_3P,
@@ -512,6 +521,42 @@ describe("The Lost Relic (Cooperative & Solo)", () => {
       ]);
     } finally {
       onlineDom.unmount();
+    }
+  });
+
+  it("configures Life and Death launch mappings, map counts, and disables Random Cities", () => {
+    expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_COMPETITIVE, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P, 12],
+      [3, SCENARIO_LIFE_AND_DEATH_COMPETITIVE_3P, 15],
+      [4, SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P, 18],
+    ] as const) {
+      expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_COMPETITIVE, count)?.scenarioId).toBe(scenarioId);
+      expect(getSetupScenarioMap(SCENARIO_LIFE_AND_DEATH_COMPETITIVE, count)).toHaveLength(tileCount);
+    }
+    expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_COOP, 1)).toBeUndefined();
+    for (const [count, scenarioId, tileCount] of [
+      [2, SCENARIO_LIFE_AND_DEATH_COOP_2P, 13],
+      [3, SCENARIO_LIFE_AND_DEATH_COOP_3P, 16],
+      [4, SCENARIO_LIFE_AND_DEATH_COOP_4P, 19],
+    ] as const) {
+      expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_COOP, count)?.scenarioId).toBe(scenarioId);
+      expect(getSetupScenarioMap(SCENARIO_LIFE_AND_DEATH_COOP, count)).toHaveLength(tileCount);
+    }
+    expect(getSetupScenarioLaunchConfig(SCENARIO_LIFE_AND_DEATH_SOLO, 1)?.scenarioId).toBe(SCENARIO_LIFE_AND_DEATH_SOLO);
+    expect(getSetupScenarioMap(SCENARIO_LIFE_AND_DEATH_SOLO, 1)).toHaveLength(12);
+
+    const dom = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} onComplete={() => {}} />
+    );
+    const { click, button } = setupControls(dom);
+    try {
+      click("Life and Death (Competitive)");
+      expect(dom.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
+      expect(button("Shades of Tezla").disabled).toBe(true);
+      expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      dom.unmount();
     }
   });
 
