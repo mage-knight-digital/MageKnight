@@ -344,7 +344,8 @@ pub fn initiate_volkare_cooperative_defense(
         }
     }
 
-    let start_turn_idx = (state.current_player_index as usize + 1) % state.turn_order.len().max(1);
+    let start_turn_idx =
+        (crate::volkare::volkare_turn_order_idx(state) + 1) % state.turn_order.len().max(1);
     let defender_ids: BTreeSet<PlayerId> = options
         .defender_player_idxs
         .iter()
@@ -752,19 +753,28 @@ pub fn apply_decline_volkare_coop_defense(
             "VolkareCoop: only Defense coordinator can decline".into(),
         ));
     }
+    let eligible_defender_idxs = coop.eligible_defender_idxs.clone();
     state.pending_volkare_coop = None;
     let volkare_army_defeated = state
         .volkare
         .as_ref()
         .and_then(|v| v.army.as_ref())
         .is_some_and(VolkareArmyState::is_defeated);
+    let participants = eligible_defender_idxs
+        .into_iter()
+        .map(|player_idx| VolkareCoopParticipantOutcome {
+            player_idx,
+            took_full_turn: false,
+            combat_outcome: None,
+        })
+        .collect();
     let outcome = VolkareCoopOutcome {
         mode: VolkareCoopMode::Defense,
         agreement_reached: false,
         all_succeeded: false,
         volkare_army_defeated,
         troops_defeated: Vec::new(),
-        participants: Vec::new(),
+        participants,
     };
     Ok(crate::end_turn::finish_volkare_coop_turn_and_advance(
         state, outcome,

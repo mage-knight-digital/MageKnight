@@ -664,6 +664,26 @@ pub(crate) fn handle_volkare_coop_finished(
     outcome: VolkareCoopOutcome,
 ) -> VolkareTurnOutcome {
     state.last_volkare_coop_outcome = Some(outcome.clone());
+    if let Some(ref vq_cfg) = state.scenario_config.volkare_quest {
+        if !outcome.agreement_reached {
+            let flee_wounds = match state.round {
+                1..=2 => vq_cfg.retreat_wounds_by_round[0],
+                3..=4 => vq_cfg.retreat_wounds_by_round[1],
+                _ => vq_cfg.retreat_wounds_by_round[2],
+            };
+            for participant in &outcome.participants {
+                if let Some(player) = state.players.get_mut(participant.player_idx) {
+                    if !player.flags.contains(PlayerFlags::ELIMINATED) {
+                        crate::effect_queue::add_wounds_to_hand(player, flee_wounds);
+                        if let Some(count) = &mut state.wound_pile_count {
+                            *count = count.saturating_sub(flee_wounds);
+                        }
+                    }
+                }
+            }
+        }
+        return VolkareTurnOutcome::Completed;
+    }
     if state.scenario_config.volkare_return.is_none() {
         return VolkareTurnOutcome::Completed;
     }
@@ -803,13 +823,22 @@ fn active_heroes_at_coord(state: &GameState, coord: HexCoord) -> Vec<usize> {
         .collect()
 }
 
+/// Resolve Volkare's live slot in `state.turn_order` (falling back to `current_player_index`).
+pub(crate) fn volkare_turn_order_idx(state: &GameState) -> usize {
+    state
+        .turn_order
+        .iter()
+        .position(|id| is_volkare_actor(id.as_str()))
+        .unwrap_or(state.current_player_index as usize)
+}
+
 fn cyclic_order_after_volkare(state: &GameState, player_idx: usize) -> usize {
     let len = state.turn_order.len().max(1);
     let pid = &state.players[player_idx].id;
     let Some(pos) = state.turn_order.iter().position(|id| id == pid) else {
         return usize::MAX;
     };
-    let volkare_pos = state.current_player_index as usize % len;
+    let volkare_pos = volkare_turn_order_idx(state) % len;
     (pos + len - volkare_pos) % len
 }
 

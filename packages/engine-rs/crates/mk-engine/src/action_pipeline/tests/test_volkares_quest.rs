@@ -630,3 +630,185 @@ fn volkares_quest_client_state_mirrors_slowdown_and_portal_state() {
     assert_eq!(cq.fearful_unit_slots, vec![ManaColor::Red, ManaColor::Blue]);
     assert!(!cq.volkare_won);
 }
+
+#[test]
+fn volkares_quest_portal_close_via_advance_past_non_player_turns_no_panic() {
+    // Reproduces F1: turn_order = [P0, VOLKARE, P1]; P0 ends turn (current_player_index = 0,
+    // next_turn_idx = 1). Volkare closes the Portal and eliminates P0, shrinking turn_order to
+    // [VOLKARE, P1]. Must not panic on stale turn_order_len and must advance cleanly to P1.
+    let mut state = setup_coop_quest(
+        81,
+        &[Hero::Norowas, Hero::Tovak],
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Heroic,
+            race_level: VolkareRaceLevel::Tight,
+        },
+    );
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    state.turn_order = vec![p0_id.clone(), PlayerId::from(VOLKARE_ACTOR_ID), p1_id.clone()];
+    state.current_player_index = 0;
+    state.players[0].position = Some(HexCoord::new(0, 0));
+    state.players[1].position = Some(HexCoord::new(1, 0));
+    state.volkare.as_mut().unwrap().position = Some(HexCoord::new(4, 0));
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+
+    let mut next_turn_idx = 1;
+    crate::end_turn::advance_past_non_player_turns(&mut state, &mut next_turn_idx, None);
+
+    assert!(state.portal_closed);
+    assert!(state.players[0].flags.contains(PlayerFlags::ELIMINATED));
+    assert_eq!(
+        state.turn_order,
+        vec![PlayerId::from(VOLKARE_ACTOR_ID), p1_id.clone()]
+    );
+    assert_eq!(
+        state.turn_order[next_turn_idx], p1_id,
+        "next_turn_idx must advance cleanly to P1 after P0 is removed"
+    );
+}
+
+#[test]
+fn volkares_quest_red_tiebreak_uses_volkare_slot_not_stale_current_player_index() {
+    // Reproduces F4: turn_order = [P0, P1, VOLKARE]; P1 ends turn (current_player_index = 1,
+    // next_turn_idx = 2). Tied on distance (1) and fame (10), true cyclic order after VOLKARE (2)
+    // must pick P0 (index 0), not P1 (index 1).
+    let mut state = setup_coop_quest(
+        82,
+        &[Hero::Norowas, Hero::Tovak],
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Heroic,
+            race_level: VolkareRaceLevel::Tight,
+        },
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    let volkare_pos = HexCoord::new(5, -2);
+    state.volkare.as_mut().unwrap().position = Some(volkare_pos);
+    state.players[0].position = Some(HexCoord::new(5, -1));
+    state.players[0].fame = 10;
+    state.players[1].position = Some(HexCoord::new(6, -2));
+    state.players[1].fame = 10;
+    state.current_player_index = 1; // stale previous player P1
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_RAGE)];
+
+    let mut next_turn_idx = 2;
+    crate::end_turn::advance_past_non_player_turns(&mut state, &mut next_turn_idx, None);
+
+    let attack = state.pending_volkare_attack.as_ref().expect("Red attack must pause");
+    assert_eq!(attack.target_player_idx, 0, "cyclic tie-break after VOLKARE must select P0");
+}
+
+#[test]
+fn volkares_quest_coop_defense_decline_applies_retreat_wounds_to_all_defenders() {
+    // Reproduces F2: declining a cooperative defense against Volkare's Red attack in Quest
+    // applies the round's retreat wound penalty to every non-eliminated defender on the hex.
+    let mut state = setup_coop_quest(
+        83,
+        &[Hero::Norowas, Hero::Tovak],
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Heroic,
+            race_level: VolkareRaceLevel::Tight,
+        },
+    );
+    state.round = 3; // Round pair 3..=4 -> retreat penalty = 3 wounds.
+    state.wound_pile_count = Some(10);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let volkare_pos = HexCoord::new(5, -2);
+    let shared_hex = HexCoord::new(6, -2);
+    state.volkare.as_mut().unwrap().position = Some(volkare_pos);
+    state.players[0].position = Some(shared_hex);
+    state.players[1].position = Some(shared_hex);
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_RAGE)];
+
+    assert_eq!(execute_volkare_turn(&mut state), VolkareTurnOutcome::PausedForInteraction);
+    let coordinator_idx = state.pending_volkare_coop.as_ref().unwrap().proposer_idx;
+    let wounds_before_0 = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    let wounds_before_1 = state.players[1]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+
+    crate::volkare_coop::apply_decline_volkare_coop_defense(&mut state, coordinator_idx).unwrap();
+
+    assert!(state.pending_volkare_coop.is_none());
+    let wounds_after_0 = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    let wounds_after_1 = state.players[1]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(wounds_after_0, wounds_before_0 + 3);
+    assert_eq!(wounds_after_1, wounds_before_1 + 3);
+    assert_eq!(state.wound_pile_count, Some(4));
+}
+
+#[test]
+fn volkares_quest_end_combat_records_slowdown_kills_end_to_end() {
+    // Verifies real combat_end::end_combat wiring records Volkare troop kills in slowdown_kills
+    // without calling record_volkare_combat_result directly.
+    let mut state = setup_coop_quest(
+        84,
+        &[Hero::Norowas, Hero::Tovak],
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Heroic,
+            race_level: VolkareRaceLevel::Tight,
+        },
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    let volkare_pos = state.volkare.as_ref().unwrap().position.unwrap();
+    state.players[0].position = Some(volkare_pos);
+    let first_troop_id = state
+        .volkare
+        .as_ref()
+        .unwrap()
+        .army
+        .as_ref()
+        .unwrap()
+        .tokens[0]
+        .token_id
+        .clone();
+    let second_troop_id = state
+        .volkare
+        .as_ref()
+        .unwrap()
+        .army
+        .as_ref()
+        .unwrap()
+        .tokens[1]
+        .token_id
+        .clone();
+
+    crate::combat::execute_enter_volkare_combat(
+        &mut state,
+        0,
+        crate::combat::VolkareCombatOptions {
+            troop_token_ids: vec![first_troop_id.clone(), second_troop_id],
+            combat_hex_coord: Some(volkare_pos),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let enemy = state
+        .combat
+        .as_mut()
+        .unwrap()
+        .enemies
+        .iter_mut()
+        .find(|e| matches!(&e.origin, CombatEnemyOrigin::VolkareTroop { token_id } if *token_id == first_troop_id))
+        .unwrap();
+    enemy.is_defeated = true;
+
+    super::super::combat_end::end_combat(&mut state, 0);
+
+    assert_eq!(state.volkare.as_ref().unwrap().slowdown_kills, 1);
+    assert!(!state.volkare.as_ref().unwrap().round_order_token_flipped);
+}

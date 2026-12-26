@@ -1319,12 +1319,12 @@ pub(crate) fn advance_past_non_player_turns(
     next_turn_idx: &mut usize,
     mut finished_attack: Option<VolkareAttackOutcome>,
 ) {
-    let turn_order_len = state.turn_order.len();
-    if turn_order_len == 0 {
+    if state.turn_order.is_empty() {
         return;
     }
     let mut safety = 0;
-    while safety < turn_order_len {
+    while safety < state.turn_order.len() {
+        *next_turn_idx %= state.turn_order.len();
         let actor_id = state.turn_order[*next_turn_idx].as_str();
         if crate::dummy_player::is_dummy_player(actor_id) {
             // The Dummy player never takes final turns after the scenario end is
@@ -1342,9 +1342,12 @@ pub(crate) fn advance_past_non_player_turns(
                     }
                 }
             }
-            *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
+            *next_turn_idx = (*next_turn_idx + 1) % state.turn_order.len();
             safety += 1;
         } else if crate::volkare::is_volkare_actor(actor_id) {
+            // Sync current_player_index before Volkare executes so Portal-close elimination
+            // and cyclic tie-breaking operate against Volkare's live slot.
+            state.current_player_index = *next_turn_idx as u32;
             // Volkare neither announces End of Round nor takes turns after a player
             // announces End of Round or scenario end triggers (#506).
             let outcome = if let Some(attack) = finished_attack.take() {
@@ -1354,12 +1357,17 @@ pub(crate) fn advance_past_non_player_turns(
             } else {
                 crate::volkare::execute_volkare_turn(state)
             };
+            if state.turn_order.is_empty() {
+                return;
+            }
+            *next_turn_idx =
+                (state.current_player_index as usize).min(state.turn_order.len() - 1);
             if state.game_ended
                 || outcome == crate::volkare::VolkareTurnOutcome::PausedForInteraction
             {
                 return;
             }
-            *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
+            *next_turn_idx = (*next_turn_idx + 1) % state.turn_order.len();
             safety += 1;
         } else {
             break;
@@ -1582,9 +1590,8 @@ fn advance_from_turn_idx(
     mut next_turn_idx: usize,
     finished_attack: Option<VolkareAttackOutcome>,
 ) -> EndTurnResult {
-    let turn_order_len = state.turn_order.len();
     advance_past_non_player_turns(state, &mut next_turn_idx, finished_attack);
-    if state.game_ended {
+    if state.game_ended || state.turn_order.is_empty() {
         return EndTurnResult::GameEnded;
     }
     if state.pending_volkare_attack.is_some() || state.pending_volkare_coop.is_some() {
@@ -1595,7 +1602,8 @@ fn advance_from_turn_idx(
     // Auto-skip players with flipped round-order tokens (from cooperative assaults)
     {
         let mut safety = 0;
-        while safety < turn_order_len {
+        while safety < state.turn_order.len() {
+            next_turn_idx %= state.turn_order.len();
             let candidate_id = &state.turn_order[next_turn_idx];
             let candidate_idx = state
                 .players
@@ -1643,9 +1651,9 @@ fn advance_from_turn_idx(
                     }
 
                     // Advance past this player, skip any non-player actors
-                    next_turn_idx = (next_turn_idx + 1) % turn_order_len;
+                    next_turn_idx = (next_turn_idx + 1) % state.turn_order.len();
                     advance_past_non_player_turns(state, &mut next_turn_idx, None);
-                    if state.game_ended {
+                    if state.game_ended || state.turn_order.is_empty() {
                         return EndTurnResult::GameEnded;
                     }
                     if state.pending_volkare_attack.is_some()
