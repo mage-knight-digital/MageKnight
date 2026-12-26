@@ -550,12 +550,16 @@ struct GameRoom {
 
 impl GameRoom {
     fn lobby_state(&self) -> LobbyState {
+        let enabled_expansions = mk_data::scenarios::get_scenario(&self.scenario_id)
+            .map(|cfg| cfg.enabled_expansions)
+            .unwrap_or_default();
         LobbyState {
             game_id: self.game_id.clone(),
             scenario_id: self.scenario_id.clone(),
             player_count: self.player_count,
             status: self.status,
             slots: self.slots.iter().map(RoomSlot::to_lobby_slot).collect(),
+            enabled_expansions,
             day_night_sequence: self.day_night_sequence.as_non_standard(),
             balanced_development: self.balanced_development,
             random_cities: self.random_cities,
@@ -1481,12 +1485,13 @@ fn broadcast_state_updates(entry: &mut RoomEntry, events: &[GameEvent], clock: &
 mod tests {
     use super::*;
     use mk_data::scenarios::{
-        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_CONQUER_AND_HOLD_2P,
+        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_BLITZ_CONQUEST_5P, SCENARIO_CONQUER_AND_HOLD_2P,
         SCENARIO_CONQUER_AND_HOLD_2P_REVEALED, SCENARIO_CONQUER_AND_HOLD_3P,
         SCENARIO_CONQUER_AND_HOLD_3P_REVEALED, SCENARIO_CONQUER_AND_HOLD_4P,
         SCENARIO_CONQUER_AND_HOLD_4P_REVEALED, SCENARIO_FULL_CONQUEST_2P,
-        SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P, SCENARIO_MINE_LIBERATION_2P,
-        SCENARIO_MINE_LIBERATION_3P, SCENARIO_MINE_LIBERATION_4P,
+        SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P, SCENARIO_FULL_CONQUEST_5P,
+        SCENARIO_FULL_COOPERATION_4P, SCENARIO_MINE_LIBERATION_2P, SCENARIO_MINE_LIBERATION_3P,
+        SCENARIO_MINE_LIBERATION_4P,
     };
     use mk_types::ids::TacticId;
 
@@ -1563,14 +1568,15 @@ mod tests {
             LobbyError::InvalidPlayerCount(1)
         );
         assert_eq!(
-            reg.create_room_with_balanced(5, None, Some(42), None, None, false).unwrap_err(),
-            LobbyError::InvalidPlayerCount(5)
+            reg.create_room_with_balanced(6, None, Some(42), None, None, false).unwrap_err(),
+            LobbyError::InvalidPlayerCount(6)
         );
 
         for (count, expected_scenario) in [
             (2, SCENARIO_FULL_CONQUEST_2P),
             (3, SCENARIO_FULL_CONQUEST_3P),
             (4, SCENARIO_FULL_CONQUEST_4P),
+            (5, SCENARIO_FULL_CONQUEST_5P),
         ] {
             let boot = reg.create_room_with_balanced(count, None, Some(42), None, None, false).unwrap();
             assert_eq!(boot.player_id, DEFAULT_PLAYER_ID);
@@ -1583,6 +1589,33 @@ mod tests {
                 Some(DEFAULT_PLAYER_ID)
             );
             assert!(!boot.lobby.slots[0].ready);
+            let expected_expansions = if count == 5 {
+                vec![mk_types::scoring::ExpansionId::LostLegion]
+            } else {
+                vec![]
+            };
+            assert_eq!(boot.lobby.enabled_expansions, expected_expansions);
+        }
+
+        for (count, scenario_id) in [
+            (5, SCENARIO_BLITZ_CONQUEST_5P),
+            (4, SCENARIO_FULL_COOPERATION_4P),
+        ] {
+            let boot = reg
+                .create_room_with_balanced(
+                    count,
+                    Some(scenario_id.to_string()),
+                    Some(42),
+                    None,
+                    None,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(boot.lobby.scenario_id, scenario_id);
+            assert_eq!(
+                boot.lobby.enabled_expansions,
+                vec![mk_types::scoring::ExpansionId::LostLegion]
+            );
         }
 
         let blitz = reg
@@ -1643,6 +1676,60 @@ mod tests {
                 false,
             );
         assert!(matches!(mismatch, Err(LobbyError::InvalidScenario(_))));
+    }
+
+    #[test]
+    fn five_player_room_creation_wolfhawk_and_auto_start() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 5,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_5P.to_string()),
+                seed: Some(99),
+                hero_id: Some(Hero::Arythea),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(p0.lobby.player_count, 5);
+        assert_eq!(p0.lobby.scenario_id, SCENARIO_FULL_CONQUEST_5P);
+        assert_eq!(
+            p0.lobby.enabled_expansions,
+            vec![mk_types::scoring::ExpansionId::LostLegion]
+        );
+        let serialized_lobby = serde_json::to_value(&p0.lobby).unwrap();
+        assert_eq!(
+            serialized_lobby["enabledExpansions"],
+            serde_json::json!(["lost_legion"])
+        );
+
+        let game_id = p0.game_id.clone();
+        let (c0, mut rx0) = connect_player(&mut reg, &game_id, &p0.session_token);
+        let mut _players = vec![(p0.player_id, c0)];
+        let mut _rxs = Vec::new();
+        let remaining_heroes = [Hero::Tovak, Hero::Goldyx, Hero::Norowas, Hero::Wolfhawk];
+
+        for (idx, hero) in remaining_heroes.into_iter().enumerate() {
+            let (joined, is_new) = reg.join_or_rejoin_room(&game_id, None).unwrap();
+            assert!(is_new);
+            assert_eq!(joined.player_id, format!("{PLAYER_ID_PREFIX}{}", idx + 1));
+            let (conn, rx) = connect_player(&mut reg, &game_id, &joined.session_token);
+            let conn_id = conn.conn_id;
+            _players.push((joined.player_id.clone(), conn));
+            _rxs.push(rx);
+            reg.select_hero(&game_id, &joined.player_id, conn_id, hero)
+                .unwrap();
+        }
+
+        let msgs = drain_messages(&mut rx0);
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, ServerMessage::GameStarted { .. })),
+            "5th player picking Wolfhawk must auto-start the game"
+        );
+        let lobby = reg.get_lobby(&game_id).unwrap();
+        assert_eq!(lobby.status, LobbyStatus::Started);
+        assert_eq!(lobby.slots.len(), 5);
+        assert_eq!(lobby.slots[4].hero_id, Some(Hero::Wolfhawk));
     }
 
     #[test]

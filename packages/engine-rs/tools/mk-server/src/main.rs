@@ -2111,6 +2111,7 @@ mod tests {
                     ready: false,
                 },
             ],
+            enabled_expansions: Vec::new(),
             day_night_sequence: None,
             balanced_development: false,
             random_cities: false,

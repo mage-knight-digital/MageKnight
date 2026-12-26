@@ -21,7 +21,7 @@ use crate::rng::RngState;
 // =============================================================================
 
 /// Max players in a game.
-pub const MAX_PLAYERS: usize = 4;
+pub const MAX_PLAYERS: usize = 5;
 /// Max enemies in a single combat.
 pub const MAX_COMBAT_ENEMIES: usize = 12;
 /// Max cards in hand.

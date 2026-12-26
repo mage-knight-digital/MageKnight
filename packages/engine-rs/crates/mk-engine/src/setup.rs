@@ -558,7 +558,7 @@ fn build_solo_game(
     })
 }
 
-/// Create a multiplayer game (2-4 players), validating heroes and optional 2v2 teams.
+/// Create a multiplayer game (2-5 players), validating heroes and optional 2v2 teams.
 pub fn try_create_multiplayer_game_with_teams(
     seed: u32,
     heroes: &[Hero],
@@ -570,7 +570,7 @@ pub fn try_create_multiplayer_game_with_teams(
     build_multiplayer_game(seed, heroes, teams, scenario_config, scenario_id)
 }
 
-/// Create a multiplayer game (2-4 players), validating that all chosen heroes
+/// Create a multiplayer game (2-5 players), validating that all chosen heroes
 /// are unlocked by `scenario_config.enabled_expansions`.
 pub fn try_create_multiplayer_game(
     seed: u32,
@@ -581,14 +581,14 @@ pub fn try_create_multiplayer_game(
     try_create_multiplayer_game_with_teams(seed, heroes, None, scenario_config, scenario_id)
 }
 
-/// Create a multiplayer game (2-4 players) with the given seed, heroes, and scenario.
+/// Create a multiplayer game (2-5 players) with the given seed, heroes, and scenario.
 ///
 /// Key differences from solo:
-/// - `player_count = heroes.len()` (2-4)
+/// - `player_count = heroes.len()` (2-5)
 /// - Creates N PlayerState entries, all at the portal position
 /// - Mana dice = `player_count + 2`
-/// - No dummy player
-/// - Turn order: all human player IDs
+/// - No dummy player (unless cooperative with an unused hero available)
+/// - Turn order: all human player IDs (plus Dummy when active)
 /// - Tactic selection order: all players (reversed — last picks first)
 pub fn create_multiplayer_game(
     seed: u32,
@@ -644,9 +644,8 @@ fn build_multiplayer_game(
     let player_count = heroes.len();
     let resolved_teams = resolve_team_assignments(player_count, scenario_config.teams_enabled, teams)?;
     assert!(
-        (2..=4).contains(&player_count),
-        "Multiplayer requires 2-4 players, got {}",
-        player_count
+        (2..=MAX_PLAYERS).contains(&player_count),
+        "Multiplayer requires 2-{MAX_PLAYERS} players, got {player_count}",
     );
 
     scenario_config.tactic_removal_mode =
@@ -1828,22 +1827,107 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Multiplayer requires 2-4 players")]
+    #[should_panic(expected = "Multiplayer requires 2-5 players")]
     fn multiplayer_rejects_one_player() {
         let config = mk_data::scenarios::first_reconnaissance_2p();
         create_multiplayer_game(42, &[Hero::Arythea], config, "test");
     }
 
     #[test]
-    #[should_panic(expected = "Multiplayer requires 2-4 players")]
-    fn multiplayer_rejects_five_players() {
-        let config = mk_data::scenarios::first_reconnaissance_4p();
+    #[should_panic(expected = "Multiplayer requires 2-5 players")]
+    fn multiplayer_rejects_six_players() {
+        let config = mk_data::scenarios::first_reconnaissance_5p();
         create_multiplayer_game(
             42,
-            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas, Hero::Wolfhawk],
+            &[
+                Hero::Arythea,
+                Hero::Tovak,
+                Hero::Goldyx,
+                Hero::Norowas,
+                Hero::Wolfhawk,
+                Hero::Krang,
+            ],
             config,
             "test",
         );
+    }
+
+    #[test]
+    fn multiplayer_accepts_five_players() {
+        use mk_data::scenarios::{
+            first_reconnaissance_5p, SCENARIO_FIRST_RECONNAISSANCE_5P,
+        };
+        let heroes = [
+            Hero::Arythea,
+            Hero::Tovak,
+            Hero::Goldyx,
+            Hero::Norowas,
+            Hero::Wolfhawk,
+        ];
+        let state = try_create_multiplayer_game(
+            42,
+            &heroes,
+            first_reconnaissance_5p(),
+            SCENARIO_FIRST_RECONNAISSANCE_5P,
+        )
+        .expect("5p Lost Legion scenario should accept all 5 heroes including Wolfhawk");
+
+        assert_eq!(state.players.len(), 5);
+        assert_eq!(state.source.dice.len(), 7); // 5 + 2
+        assert_eq!(state.offers.units.len(), 7); // 5 + 2
+        assert_eq!(state.turn_order.len(), 5);
+        assert_eq!(state.tactics_selection_order.len(), 5);
+        assert_eq!(state.tactics_selection_order[0].as_str(), "player_4");
+        assert!(state.dummy_player.is_none());
+        assert_eq!(state.map.tile_deck.countryside.len(), 13);
+        assert_eq!(state.map.tile_deck.core.len(), 4); // 3 non-city + 1 city
+        assert_eq!(state.scenario_config.tactic_removal_mode, TacticRemovalMode::None);
+    }
+
+    #[test]
+    fn full_cooperation_4p_spawns_distinct_dummy_hero() {
+        use mk_data::scenarios::{full_cooperation_4p, SCENARIO_FULL_COOPERATION_4P};
+
+        let all_ll_heroes = [
+            Hero::Arythea,
+            Hero::Tovak,
+            Hero::Goldyx,
+            Hero::Norowas,
+            Hero::Wolfhawk,
+        ];
+        for excluded_idx in 0..all_ll_heroes.len() {
+            let humans: Vec<Hero> = all_ll_heroes
+                .iter()
+                .enumerate()
+                .filter(|&(idx, _)| idx != excluded_idx)
+                .map(|(_, &hero)| hero)
+                .collect();
+            let expected_dummy = all_ll_heroes[excluded_idx];
+
+            let state = try_create_multiplayer_game(
+                77 + excluded_idx as u32,
+                &humans,
+                full_cooperation_4p(),
+                SCENARIO_FULL_COOPERATION_4P,
+            )
+            .expect("4p full cooperation should accept any 4 Lost Legion heroes");
+
+            assert_eq!(state.players.len(), 4);
+            assert_eq!(state.source.dice.len(), 6); // 4 humans + 2 (Dummy excluded)
+            assert_eq!(state.offers.units.len(), 6);
+            assert_eq!(state.map.tile_deck.countryside.len(), 12);
+            assert_eq!(state.map.tile_deck.core.len(), 9); // 4 non-city + 5 city/Volkare
+            assert_eq!(state.scenario_config.tactic_removal_mode, TacticRemovalMode::None);
+            let dummy = state
+                .dummy_player
+                .as_ref()
+                .expect("4p full cooperation must spawn a Dummy player");
+            assert_eq!(dummy.hero, expected_dummy);
+            assert!(!humans.contains(&dummy.hero));
+            assert_eq!(state.turn_order.len(), 5);
+            assert!(state.dummy_player_tactic.is_some());
+            assert_eq!(state.available_tactics.len(), 5);
+        }
     }
 
     // =========================================================================

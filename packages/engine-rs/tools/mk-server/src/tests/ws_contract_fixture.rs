@@ -1532,6 +1532,7 @@ async fn websocket_contract_fixture() {
                 ready: false,
             },
         ],
+        enabled_expansions: Vec::new(),
         day_night_sequence: Some(DayNightSequence::Custom {
             pattern: vec![TimeOfDay::Day, TimeOfDay::Day, TimeOfDay::Night],
         }),

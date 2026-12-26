@@ -103,7 +103,7 @@ export function formatOnlineError(code: string | undefined, fallbackMessage?: st
     case ERR_SESSION_SUPERSEDED:
       return "This session was opened in another tab or window.";
     case ERR_INVALID_PLAYER_COUNT:
-      return "Online games require between 2 and 4 players.";
+      return "Online games require between 2 and 5 players.";
     case ERR_INVALID_SCENARIO:
       return "Selected scenario is not valid for that player count.";
     case ERR_NOT_IN_LOBBY:

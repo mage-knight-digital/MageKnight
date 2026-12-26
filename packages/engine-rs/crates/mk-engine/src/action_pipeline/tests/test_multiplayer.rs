@@ -2260,6 +2260,137 @@ fn full_cooperation_vote_one_rounds_1_to_4_and_skips_round_5() {
 }
 
 #[test]
+fn more_players_round_1_and_round_2_source_dice_and_unit_offer_counts() {
+    use mk_data::scenarios::{
+        blitz_conquest_5p, full_conquest_5p, full_cooperation_4p, SCENARIO_BLITZ_CONQUEST_5P,
+        SCENARIO_FULL_CONQUEST_5P, SCENARIO_FULL_COOPERATION_4P,
+    };
+
+    let five_heroes = [
+        Hero::Arythea,
+        Hero::Tovak,
+        Hero::Goldyx,
+        Hero::Norowas,
+        Hero::Wolfhawk,
+    ];
+    let four_heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+
+    let cases: [(&str, ScenarioConfig, &[Hero], usize, usize); 3] = [
+        (SCENARIO_FULL_CONQUEST_5P, full_conquest_5p(), &five_heroes, 7, 7),
+        (SCENARIO_BLITZ_CONQUEST_5P, blitz_conquest_5p(), &five_heroes, 8, 8),
+        (SCENARIO_FULL_COOPERATION_4P, full_cooperation_4p(), &four_heroes, 6, 6),
+    ];
+
+    for (scenario_id, config, heroes, expected_dice, expected_units) in cases {
+        let mut state = crate::setup::create_multiplayer_game(42, heroes, config, scenario_id);
+        crate::setup::place_initial_tiles(&mut state);
+        let mut undo = UndoStack::new();
+
+        assert_eq!(
+            state.source.dice.len(),
+            expected_dice,
+            "{scenario_id} Round 1 source dice count mismatch"
+        );
+        assert_eq!(
+            state.offers.units.len(),
+            expected_units,
+            "{scenario_id} Round 1 unit offer count mismatch"
+        );
+
+        // Advance cleanly through Round 1 into Round 2.
+        for (idx, player) in state.players.iter_mut().enumerate() {
+            player.selected_tactic = Some(state.available_tactics[idx].clone());
+        }
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 0;
+        state.end_of_round_announced_by = Some(PlayerId::from("player_0"));
+        state.players_with_final_turn = vec![PlayerId::from("player_0")];
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.round, 2, "{scenario_id} should advance to Round 2");
+        assert_eq!(
+            state.source.dice.len(),
+            expected_dice,
+            "{scenario_id} Round 2 source dice count mismatch"
+        );
+        assert_eq!(
+            state.offers.units.len(),
+            expected_units,
+            "{scenario_id} Round 2 unit offer count mismatch"
+        );
+    }
+}
+
+#[test]
+fn full_cooperation_4p_six_rounds_preserve_all_six_tactics() {
+    use mk_data::scenarios::{full_cooperation_4p, SCENARIO_FULL_COOPERATION_4P};
+
+    let humans = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+    let mut state = crate::setup::create_multiplayer_game(
+        101,
+        &humans,
+        full_cooperation_4p(),
+        SCENARIO_FULL_COOPERATION_4P,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    let mut undo = UndoStack::new();
+
+    assert_eq!(state.scenario_config.tactic_removal_mode, TacticRemovalMode::None);
+    assert_eq!(state.dummy_player.as_ref().unwrap().hero, Hero::Wolfhawk);
+
+    for round in 1..=6u32 {
+        assert_eq!(state.round, round);
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        let dummy_tactic = state
+            .dummy_player_tactic
+            .clone()
+            .expect("BeforeHumans must assign Dummy a tactic each round");
+        // Dummy picked 1 of 6 tactics; all 5 remaining must be available with zero removed.
+        assert_eq!(state.removed_tactics.len(), 0, "round {round} must not remove tactics");
+        assert_eq!(
+            state.available_tactics.len(),
+            5,
+            "round {round} must preserve all 6 tactics (1 dummy + 5 available)"
+        );
+        assert!(!state.available_tactics.contains(&dummy_tactic));
+
+        // All 4 humans select distinct tactics from the remaining 5 via the real pipeline.
+        let picked: Vec<String> = state
+            .available_tactics
+            .iter()
+            .take(4)
+            .map(|t| t.as_str().to_string())
+            .collect();
+        let picked_refs: Vec<&str> = picked.iter().map(String::as_str).collect();
+        select_tactics_for_all_players(&mut state, &mut undo, &picked_refs);
+        assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+
+        if round < 6 {
+            // Force EoR via player_0 announcing and finishing final turn -> must skip TacticRemoval.
+            let p0_pos = state
+                .turn_order
+                .iter()
+                .position(|id| id.as_str() == "player_0")
+                .unwrap();
+            state.current_player_index = p0_pos as u32;
+            state.end_of_round_announced_by = Some(PlayerId::from("player_0"));
+            state.players_with_final_turn = vec![PlayerId::from("player_0")];
+            state.players[0]
+                .flags
+                .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+            assert_eq!(state.round, round + 1);
+            assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        }
+    }
+}
+
+#[test]
 fn full_cooperation_team_rules_ally_keep_and_hex_sharing() {
     let mut state = create_full_coop_2p(42);
     state.round_phase = RoundPhase::PlayerTurns;

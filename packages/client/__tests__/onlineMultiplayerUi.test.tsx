@@ -6,11 +6,14 @@ import {
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
+  EXPANSION_LOST_LEGION,
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
+  HERO_WOLFHAWK,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
+  SCENARIO_FULL_CONQUEST_5P,
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   TIME_OF_DAY_DAY,
@@ -575,6 +578,104 @@ describe("online setup & lobby UI rendering", () => {
     expect(html).toContain("Player 3");
     expect(html).toContain("Choosing a hero");
     expect(html).toContain("Open seat");
+  });
+
+  it("offers Wolfhawk from lobby.enabledExpansions in LobbyScreen and JoinGame and handles 5-player wording", () => {
+    const lobby: LobbyState = {
+      gameId: "FIVE99",
+      scenarioId: SCENARIO_FULL_CONQUEST_5P,
+      playerCount: 5,
+      status: LOBBY_STATUS_LOBBY,
+      enabledExpansions: [EXPANSION_LOST_LEGION],
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: "player_1", heroId: HERO_TOVAK, ready: true },
+        { playerId: "player_2", heroId: HERO_GOLDYX, ready: true },
+        { playerId: "player_3", heroId: null, ready: false },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const lobbyHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={lobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(lobbyHtml).toContain("Wolfhawk");
+    expect(lobbyHtml).toContain("Player 5");
+
+    const allEmptyWaitingLobby: LobbyState = {
+      ...lobby,
+      slots: [
+        { playerId: "player_0", heroId: HERO_WOLFHAWK, ready: true },
+        { playerId: null, heroId: null, ready: false },
+        { playerId: null, heroId: null, ready: false },
+        { playerId: null, heroId: null, ready: false },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const waitingHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={allEmptyWaitingLobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(waitingHtml).toContain("Waiting for four more players");
+
+    const menuHtml = renderToStaticMarkup(
+      <MainMenu
+        onSelectSolo={() => {}}
+        onSelectCreate={() => {}}
+        onSelectJoin={() => {}}
+        onSelectHotseat={() => {}}
+      />
+    );
+    expect(menuHtml).toContain("2–5 players");
+    expect(menuHtml).toContain("2–5 on one device");
+
+    // Verify lobby.enabledExpansions directly unlocks Wolfhawk even without a 5p scenario ID.
+    const overrideLobby: LobbyState = {
+      gameId: "OVR123",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      enabledExpansions: [EXPANSION_LOST_LEGION],
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    expect(
+      renderToStaticMarkup(
+        <LobbyScreen
+          lobby={overrideLobby}
+          myPlayerId="player_0"
+          connectionStatus="connected"
+          errorMessage={null}
+          onSelectHero={() => {}}
+          onLeave={() => {}}
+        />
+      )
+    ).toContain("Wolfhawk");
+    expect(
+      renderToStaticMarkup(
+        <JoinGame
+          serverUrl="ws://localhost:3030/ws"
+          initialLobby={overrideLobby}
+          onJoined={() => {}}
+          onBackToMenu={() => {}}
+        />
+      )
+    ).toContain("Wolfhawk");
   });
 
   it("wires LobbyScreen Copy link through writeToClipboard on success, failure, and reset timer", async () => {

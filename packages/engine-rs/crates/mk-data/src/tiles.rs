@@ -1125,6 +1125,45 @@ mod tests {
     }
 
     #[test]
+    fn create_tile_deck_more_players_scenarios() {
+        // Base 1-4p countryside pool stays at 11 tiles.
+        assert_eq!(all_countryside_tiles().len(), 11);
+
+        let cases = [
+            (crate::scenarios::first_reconnaissance_5p(), 13usize, 3usize, 1usize, false),
+            (crate::scenarios::full_conquest_5p(), 13, 4, 5, true),
+            (crate::scenarios::blitz_conquest_5p(), 11, 4, 5, true),
+            (crate::scenarios::full_cooperation_4p(), 12, 4, 5, true),
+        ];
+        for (config, expected_cs, expected_non_city, expected_cities, expect_volkare) in cases {
+            let mut rng = mk_types::rng::RngState::new(42);
+            let deck = create_tile_deck(&config, &mut rng);
+            assert_eq!(deck.countryside.len(), expected_cs);
+            assert_eq!(deck.core.len(), expected_non_city + expected_cities);
+            let city_or_camp = deck.core[expected_non_city..].to_vec();
+            assert_eq!(city_or_camp.len(), expected_cities);
+            assert_eq!(
+                city_or_camp.contains(&TileId::CoreVolkare),
+                expect_volkare
+            );
+            assert_eq!(
+                deck.countryside.iter().filter(|&&t| !is_city_tile(t)).count(),
+                expected_cs
+            );
+            let mut cs_numbers: Vec<u8> = deck
+                .countryside
+                .iter()
+                .map(|&t| countryside_tile_number(t))
+                .collect();
+            let mut sorted = cs_numbers.clone();
+            sorted.sort_unstable();
+            assert_eq!(cs_numbers, sorted);
+            cs_numbers.dedup();
+            assert_eq!(cs_numbers.len(), expected_cs);
+        }
+    }
+
+    #[test]
     fn create_tile_deck_random_cities_pool_and_rng_parity() {
         let std_cfg = crate::scenarios::full_conquest_4p();
         let mut std_rng = mk_types::rng::RngState::new(12345);

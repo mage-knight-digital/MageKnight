@@ -22,6 +22,7 @@ import {
   HERO_TOVAK,
   HERO_WOLFHAWK,
   SCENARIO_BLITZ_CONQUEST_3P,
+  SCENARIO_BLITZ_CONQUEST_5P,
   SCENARIO_CONQUER_AND_HOLD_2P,
   SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
   SCENARIO_CONQUER_AND_HOLD_3P,
@@ -40,8 +41,10 @@ import {
   SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_FULL_CONQUEST_5P,
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_FULL_COOPERATION_3P,
+  SCENARIO_FULL_COOPERATION_4P,
   SCENARIO_LOST_RELIC_COMPETITIVE,
   SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   SCENARIO_LOST_RELIC_COMPETITIVE_3P,
@@ -114,8 +117,14 @@ describe("hotseat setup", () => {
     expect(getSetupScenarioLaunchConfig("full_conquest", 4)?.scenarioId).toBe(
       SCENARIO_FULL_CONQUEST_4P
     );
+    expect(getSetupScenarioLaunchConfig("full_conquest", 5)?.scenarioId).toBe(
+      SCENARIO_FULL_CONQUEST_5P
+    );
     expect(getSetupScenarioLaunchConfig("blitz_conquest", 3)?.scenarioId).toBe(
       SCENARIO_BLITZ_CONQUEST_3P
+    );
+    expect(getSetupScenarioLaunchConfig("blitz_conquest", 5)?.scenarioId).toBe(
+      SCENARIO_BLITZ_CONQUEST_5P
     );
     expect(getSetupScenarioLaunchConfig("mine_liberation", 2)?.scenarioId).toBe(
       SCENARIO_MINE_LIBERATION_2P
@@ -132,7 +141,10 @@ describe("hotseat setup", () => {
     expect(getSetupScenarioLaunchConfig("full_cooperation", 3)?.scenarioId).toBe(
       SCENARIO_FULL_COOPERATION_3P
     );
-    expect(getSetupScenarioLaunchConfig("full_cooperation", 4)).toBeUndefined();
+    expect(getSetupScenarioLaunchConfig("full_cooperation", 4)?.scenarioId).toBe(
+      SCENARIO_FULL_COOPERATION_4P
+    );
+    expect(getSetupScenarioLaunchConfig("full_cooperation", 5)).toBeUndefined();
     expect(getSetupScenarioLaunchConfig("conquer_and_hold", 2)?.scenarioId).toBe(
       SCENARIO_CONQUER_AND_HOLD_2P
     );
@@ -480,6 +492,79 @@ describe("The Lost Relic (Cooperative & Solo)", () => {
       expect(dom.container.textContent).not.toContain(VARIANT_LABEL_RANDOM_CITIES);
       expect(button("Shades of Tezla").disabled).toBe(true);
       expect(button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("More Players (5p competitive & 4p coop)", () => {
+  it("enables Lost Legion and Wolfhawk automatically for 5p Full Conquest and clears Wolfhawk on 5p -> 4p", () => {
+    const launches: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} onComplete={(config) => launches.push(config)} />
+    );
+    const { click, button } = setupControls(dom);
+    try {
+      click("Full Conquest");
+      click("5");
+      expect(button("The Lost Legion").disabled).toBe(true);
+      expect(button("The Lost Legion").getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Arythea");
+      click("Tovak");
+      click("Goldyx");
+      click("Norowas");
+      click("Wolfhawk");
+      click("Review the muster");
+      click("March out");
+      expect(launches[0]?.scenarioId).toBe(SCENARIO_FULL_CONQUEST_5P);
+      expect(launches[0]?.heroIds).toContain(HERO_WOLFHAWK);
+      expect(launches[0]?.enabledExpansions).toEqual([EXPANSION_LOST_LEGION]);
+
+      click("IAdventure");
+      click("4");
+      expect(button("The Lost Legion").disabled).toBe(false);
+      expect(button("The Lost Legion").getAttribute("aria-pressed")).toBe("false");
+      click("Take your seats");
+      expect(dom.container.textContent).not.toContain("Wolfhawk");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("exposes Wolfhawk without manual toggles in online-create for 5p Blitz and 4p Full Cooperation", () => {
+    const created: CreateOnlineRoomParams[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => void created.push(params)}
+      />
+    );
+    const { click } = setupControls(dom);
+    try {
+      click("Blitz Conquest");
+      click("5");
+      click("Choose your hero");
+      click("Wolfhawk");
+      click("Create room");
+      expect(created[0]).toEqual({
+        playerCount: 5,
+        scenarioId: SCENARIO_BLITZ_CONQUEST_5P,
+        heroId: HERO_WOLFHAWK,
+      });
+
+      click("IAdventure");
+      click("Full Cooperation");
+      click("4");
+      click("Choose your hero");
+      click("Wolfhawk");
+      click("Create room");
+      expect(created[1]).toEqual({
+        playerCount: 4,
+        scenarioId: SCENARIO_FULL_COOPERATION_4P,
+        heroId: HERO_WOLFHAWK,
+      });
     } finally {
       dom.unmount();
     }
