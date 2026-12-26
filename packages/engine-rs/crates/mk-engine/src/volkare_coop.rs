@@ -504,8 +504,8 @@ pub fn apply_propose_volkare_coop(
         coop_mut.distribution = distribution.to_vec();
         coop_mut.accepted_player_idxs.clear();
         if invited_player_idxs.is_empty() {
-            undo_stack.set_checkpoint();
             execute_agreement(state)?;
+            undo_stack.set_checkpoint();
         } else {
             coop_mut.phase = VolkareCoopPhase::AwaitingResponses;
         }
@@ -1107,7 +1107,7 @@ pub(crate) fn apply_pre_move_entry(
     let player = &mut state.players[player_idx];
     player.last_move_from = Some(assault_origin);
     player.position = Some(target);
-    player.turn_move_history.push(target);
+    crate::movement::record_move_step(player, assault_origin, target);
     player.move_points = 0;
     player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
     player.units_recruited_this_interaction.clear();

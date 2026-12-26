@@ -522,11 +522,13 @@ fn volkare_coop_assault_partial_success_withdraws_all_while_full_success_advance
     let p1_origin = HexCoord::new(2, 0);
 
     // Case A: P0 defeats their portion, P1 fails -> defeated tokens removed, BOTH withdraw!
+    // Leave BOTH players' turn_move_history empty (real invitee state after end_turn cleanup)
+    // to verify record_move_step records origin -> volkare_coord so withdrawal pops cleanly.
     let (mut partial, mut undo) = setup_coop_flat_map(&[Hero::Norowas, Hero::Tovak], volkare_coord);
     partial.players[0].position = Some(p0_origin);
     partial.players[1].position = Some(p1_origin);
-    partial.players[0].turn_move_history = vec![p0_origin];
-    partial.players[1].turn_move_history = vec![p1_origin];
+    partial.players[0].turn_move_history.clear();
+    partial.players[1].turn_move_history.clear();
     partial.volkare.as_mut().unwrap().army = Some(standard_four_troop_army());
 
     let dist = vec![
