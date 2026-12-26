@@ -209,13 +209,14 @@ function OfferTable({
   const dialogLabel = isRewardMode && rewardModel ? rewardModel.banner.title : "Offers";
 
   return (
-    <div
-      {...heldKeyboard}
-      className={`offer-view${isRewardMode ? " offer-view--reward" : ""}`}
-      role="dialog"
-      aria-label={dialogLabel}
-      aria-modal={isRewardMode || undefined}
-    >
+    <>
+      <div
+        {...heldKeyboard}
+        className={`offer-view${isRewardMode ? " offer-view--reward" : ""}`}
+        role="dialog"
+        aria-label={dialogLabel}
+        aria-modal={isRewardMode || undefined}
+      >
       <button
         type="button"
         className="offer-view__away"
@@ -342,6 +343,7 @@ function OfferTable({
           </button>
         </div>
       )}
+      </div>
       {activeRecruitSlotChoice && (
         <TableQuestion testId="bonds-recruit-slot-dialog">
           <ChoicePlates
@@ -371,7 +373,7 @@ function OfferTable({
           />
         </TableQuestion>
       )}
-    </div>
+    </>
   );
 }
 

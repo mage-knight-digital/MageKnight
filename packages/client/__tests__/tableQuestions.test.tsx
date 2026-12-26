@@ -1353,10 +1353,12 @@ describe("remaining legal-action workflows (#1230)", () => {
       expect(unitPiece).not.toBeNull();
       act(() => (unitPiece as HTMLButtonElement).click());
 
-      // Picker stays open without closing OfferView yet
+      // Picker stays open without closing OfferView yet and renders outside .offer-view's z-index: 155 stacking context
       expect(onClose).not.toHaveBeenCalled();
       expect(sent).toEqual([]);
-      expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).not.toBeNull();
+      const dialog = dom.query('[data-testid="bonds-recruit-slot-dialog"]');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.closest(".offer-view")).toBeNull();
 
       // Cancel closes the picker without sending an action
       const cancelBtn = Array.from(dom.queryAll("button")).find(
