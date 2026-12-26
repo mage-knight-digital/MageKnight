@@ -9,8 +9,8 @@ use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedAp
 use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::interactive_player_id;
 use mk_engine::setup::{
-    place_initial_tiles, try_create_multiplayer_game, try_create_multiplayer_game_with_teams,
-    try_create_solo_game_with_scenario,
+    apply_friendly_variants, place_initial_tiles, try_create_multiplayer_game,
+    try_create_multiplayer_game_with_teams, try_create_solo_game_with_scenario,
 };
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{try_create_training_game_with_options, TrainingScenario};
@@ -19,14 +19,14 @@ use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::ExpansionId;
-use mk_types::state::{CustomMapConfig, GameState};
+use mk_types::state::{CustomMapConfig, FriendlyGameVariants, GameState};
 
 use crate::lobby::{
     apply_balanced_development, apply_city_level_override, apply_competitive_variants,
-    apply_custom_map_override, apply_higher_level_variant_option, apply_volkare_camp_variant,
-    apply_volkare_difficulty_option, build_multiplayer_initial_events, constant_time_eq,
-    generate_opaque_token, make_player_state_update, resolve_seed, validate_multiplayer_scenario,
-    LobbyError,
+    apply_custom_map_override, apply_higher_level_variant_option, apply_megapolis_option,
+    apply_volkare_camp_variant, apply_volkare_difficulty_option, build_multiplayer_initial_events,
+    constant_time_eq, generate_opaque_token, make_player_state_update, resolve_seed,
+    validate_multiplayer_scenario, LobbyError,
 };
 use crate::protocol::{
     LaunchMode, NewGamePlayer, ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL,
@@ -99,6 +99,7 @@ impl GameSession {
             volkare_combat_level,
             volkare_race_level,
             variants,
+            megapolis,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -107,6 +108,7 @@ impl GameSession {
             draft_at_start,
             volkare_camp_tile: _,
             control_over_offers,
+            friendly_variants,
             custom_map,
         } = options;
         if starting_level.is_some() || higher_level_influence_per_level.is_some() {
@@ -123,6 +125,11 @@ impl GameSession {
             return Err(LobbyError::InvalidScenario(
                 "Competitive catch-up variants are only available for competitive multiplayer games (2-4 players)."
                     .to_string(),
+            ));
+        }
+        if megapolis.is_some() {
+            return Err(LobbyError::InvalidPayload(
+                "Megapolis variant is not supported on training drills.".to_string(),
             ));
         }
         if custom_map.is_some() {
@@ -163,6 +170,7 @@ impl GameSession {
             );
         }
         result.state.scenario_config.pursuit_variant |= pursuit_variant;
+        apply_friendly_variants(&mut result.state.scenario_config, friendly_variants);
         let events = initial_events(&result.state, seed, hero);
         Ok(Self {
             state: result.state,
@@ -199,6 +207,7 @@ impl GameSession {
                 volkare_combat_level: None,
                 volkare_race_level: None,
                 variants: None,
+                megapolis: None,
                 random_cities: false,
                 ambush_variant: false,
                 random_tile_orientation: false,
@@ -207,6 +216,7 @@ impl GameSession {
                 draft_at_start: false,
                 volkare_camp_tile: None,
                 control_over_offers: false,
+                friendly_variants: FriendlyGameVariants::default(),
                 custom_map: None,
             },
         )
@@ -229,6 +239,7 @@ impl GameSession {
             volkare_combat_level,
             volkare_race_level,
             variants,
+            megapolis,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -237,6 +248,7 @@ impl GameSession {
             draft_at_start,
             volkare_camp_tile,
             control_over_offers,
+            friendly_variants,
             custom_map,
         } = options;
         day_night_sequence
@@ -263,6 +275,7 @@ impl GameSession {
             mk_data::scenarios::apply_draft_at_start_variant(&mut scenario_config);
         }
         scenario_config.control_over_offers = control_over_offers;
+        apply_friendly_variants(&mut scenario_config, friendly_variants);
         apply_city_level_override(&mut scenario_config, city_level)?;
         apply_volkare_camp_variant(&mut scenario_config, volkare_camp_tile)?;
         apply_higher_level_variant_option(
@@ -277,6 +290,7 @@ impl GameSession {
             volkare_race_level,
         )?;
         apply_competitive_variants(&mut scenario_config, 1, variants)?;
+        apply_megapolis_option(&mut scenario_config, megapolis)?;
         apply_custom_map_override(&mut scenario_config, custom_map.as_ref())?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
@@ -319,6 +333,7 @@ impl GameSession {
                 volkare_combat_level: None,
                 volkare_race_level: None,
                 variants: None,
+                megapolis: None,
                 random_cities: false,
                 ambush_variant: false,
                 random_tile_orientation: false,
@@ -327,6 +342,7 @@ impl GameSession {
                 draft_at_start: false,
                 volkare_camp_tile: None,
                 control_over_offers: false,
+                friendly_variants: FriendlyGameVariants::default(),
                 custom_map: None,
             },
         )
@@ -349,6 +365,7 @@ impl GameSession {
             volkare_combat_level,
             volkare_race_level,
             variants,
+            megapolis,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -357,6 +374,7 @@ impl GameSession {
             draft_at_start,
             volkare_camp_tile,
             control_over_offers,
+            friendly_variants,
             custom_map,
         } = options;
         if control_over_offers {
@@ -399,6 +417,7 @@ impl GameSession {
         if draft_at_start {
             mk_data::scenarios::apply_draft_at_start_variant(&mut scenario_config);
         }
+        apply_friendly_variants(&mut scenario_config, friendly_variants);
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
         apply_volkare_camp_variant(&mut scenario_config, volkare_camp_tile)?;
@@ -414,6 +433,7 @@ impl GameSession {
             volkare_race_level,
         )?;
         apply_competitive_variants(&mut scenario_config, player_count, variants)?;
+        apply_megapolis_option(&mut scenario_config, megapolis)?;
         apply_custom_map_override(&mut scenario_config, custom_map.as_ref())?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let any_team = players.iter().any(|player| player.team.is_some());
@@ -593,6 +613,8 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub(crate) volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     pub(crate) variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+    pub(crate) friendly_variants: FriendlyGameVariants,
+    pub(crate) megapolis: Option<mk_types::state::MegapolisConfig>,
     pub(crate) custom_map: Option<CustomMapConfig>,
 }
 
@@ -623,6 +645,8 @@ pub(crate) struct NewGameParams {
     pub(crate) volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub(crate) volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     pub(crate) variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+    pub(crate) friendly_variants: Option<FriendlyGameVariants>,
+    pub(crate) megapolis: Option<mk_types::state::MegapolisConfig>,
     pub(crate) custom_map: Option<CustomMapConfig>,
 }
 
@@ -646,6 +670,7 @@ pub(crate) fn create_session_from_new_game(
         volkare_combat_level: params.volkare_combat_level,
         volkare_race_level: params.volkare_race_level,
         variants: params.variants,
+        megapolis: params.megapolis,
         random_cities: params.random_cities.unwrap_or(false),
         ambush_variant: params.ambush_variant.unwrap_or(false),
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),
@@ -654,6 +679,7 @@ pub(crate) fn create_session_from_new_game(
         draft_at_start: params.draft_at_start.unwrap_or(false),
         volkare_camp_tile: params.volkare_camp_tile,
         control_over_offers: params.control_over_offers.unwrap_or(false),
+        friendly_variants: params.friendly_variants.unwrap_or_default(),
         custom_map: params.custom_map,
     };
 

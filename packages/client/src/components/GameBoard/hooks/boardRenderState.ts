@@ -1,4 +1,5 @@
 import type { ClientMapState, ClientPlayer, ClientPursuingEnemy } from "../../../rust";
+import { hexKey } from "@mage-knight/shared";
 import { shouldRenderCityMarker } from "../pixi/rendering/cityMarkers";
 
 export interface MapRenderSignatures {
@@ -76,11 +77,15 @@ export function computeMapRenderSignatures(
 
   const hexKeys = Object.keys(map.hexes).sort();
 
+  const tileCenters = new Set(map.tiles.map((t) => hexKey(t.centerCoord)));
   const cityMarkers = hexKeys
     .map((k) => {
       const hex = map.hexes[k];
-      if (!hex || !shouldRenderCityMarker(hex)) return "";
-      return `${k}:${hex.tileId}:${hex.site.cityColor}`;
+      if (!hex || !shouldRenderCityMarker(hex, tileCenters)) return "";
+      const partner = hex.site.partnerCoord
+        ? `${hex.site.partnerCoord.q},${hex.site.partnerCoord.r}`
+        : "";
+      return `${k}:${hex.tileId}:${hex.site.cityColor}:${partner}`;
     })
     .filter(Boolean)
     .join("|");

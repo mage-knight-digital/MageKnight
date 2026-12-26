@@ -18,6 +18,7 @@ import {
   formatMagicalSealsLabel,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
+  formatFriendlyVariantLabels,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   getScenarioExpansions,
@@ -347,6 +348,7 @@ export function JoinGame({
   const dayNightSummary = nonStandardDayNight
     ? formatDayNightSequenceSummary(nonStandardDayNight)
     : null;
+  const friendlyLabels = formatFriendlyVariantLabels(lobby.friendlyVariants);
 
   return (
     <div className="setup-screen">
@@ -391,6 +393,16 @@ export function JoinGame({
               {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(lobby.variants.envyAndPity)})
             </span>
           )}
+          {lobby.megapolis && (
+            <span className="setup-spine__context-value">
+              {lobby.megapolis.count === 2 ? "Two Megapolises" : "Megapolis"} (L
+              {lobby.megapolis.level}
+              {lobby.megapolis.count === 2 && lobby.megapolis.secondLevel !== undefined
+                ? ` / L${lobby.megapolis.secondLevel}`
+                : ""}
+              )
+            </span>
+          )}
           {lobby.ambushVariant && (
             <span className="setup-spine__context-value">
               {VARIANT_LABEL_AMBUSH_FULL}
@@ -401,6 +413,11 @@ export function JoinGame({
               {VARIANT_PURSUIT_LABEL}
             </span>
           )}
+          {friendlyLabels.map((label) => (
+            <span key={label} className="setup-spine__context-value">
+              {label}
+            </span>
+          ))}
           {lobby.rampageVariant && lobby.rampageVariant !== RAMPAGE_VARIANT_NONE && (
             <span className="setup-spine__context-value">
               {RAMPAGE_VARIANT_DISPLAY_NAMES[lobby.rampageVariant]}

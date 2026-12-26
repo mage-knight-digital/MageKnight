@@ -3,14 +3,16 @@ import type { CompetitiveVariantsConfig } from "./CompetitiveVariantsConfig";
 import type { CustomMapConfig } from "./CustomMapConfig";
 import type { DayNightSequence } from "./DayNightSequence";
 import type { ExpansionId } from "./ExpansionId";
+import type { FriendlyGameVariants } from "./FriendlyGameVariants";
 import type { LobbySlot } from "./LobbySlot";
 import type { LobbyStatus } from "./LobbyStatus";
+import type { MegapolisConfig } from "./MegapolisConfig";
 import type { RampageVariant } from "./RampageVariant";
 import type { VolkareCampTileMode } from "./VolkareCampTileMode";
 import type { VolkareCombatLevel } from "./VolkareCombatLevel";
 import type { VolkareRaceLevel } from "./VolkareRaceLevel";
 
-export type LobbyState = { gameId: string, scenarioId: string, playerCount: number, status: LobbyStatus, slots: Array<LobbySlot>, dayNightSequence?: DayNightSequence, balancedDevelopment?: boolean, randomCities?: boolean, ambushVariant?: boolean, randomTileOrientation?: boolean, pursuitVariant?: boolean, rampageVariant?: RampageVariant, draftAtStart?: boolean, volkareCampTile?: VolkareCampTileMode, cityLevel?: number, startingLevel?: number, higherLevelInfluencePerLevel?: number, volkareCombatLevel?: VolkareCombatLevel, volkareRaceLevel?: VolkareRaceLevel, variants?: CompetitiveVariantsConfig, enabledExpansions?: Array<ExpansionId>, 
+export type LobbyState = { gameId: string, scenarioId: string, playerCount: number, status: LobbyStatus, slots: Array<LobbySlot>, dayNightSequence?: DayNightSequence, balancedDevelopment?: boolean, randomCities?: boolean, ambushVariant?: boolean, randomTileOrientation?: boolean, pursuitVariant?: boolean, rampageVariant?: RampageVariant, draftAtStart?: boolean, volkareCampTile?: VolkareCampTileMode, cityLevel?: number, startingLevel?: number, higherLevelInfluencePerLevel?: number, volkareCombatLevel?: VolkareCombatLevel, volkareRaceLevel?: VolkareRaceLevel, variants?: CompetitiveVariantsConfig, megapolis?: MegapolisConfig, enabledExpansions?: Array<ExpansionId>, friendlyVariants?: FriendlyGameVariants, 
 /**
  * Normalized custom map overrides differing from the scenario defaults (`None` if default).
  */

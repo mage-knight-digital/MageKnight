@@ -74,7 +74,7 @@ export function SiteScoutingSections({
                   <div key={i} className="site-panel__service">
                     <GameIcon type="block" size={20} className="site-panel__service-icon" />
                     <div className="site-panel__service-text">
-                      <strong>Recruit Units</strong>
+                      <strong>{service.includes("Add Elite") ? service : "Recruit Units"}</strong>
                       {recruitableUnits.length > 0 ? (
                         <>
                           <span>

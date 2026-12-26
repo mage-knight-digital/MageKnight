@@ -52,7 +52,7 @@ pub fn apply_propose(
     let proposer_pos = state.players[player_idx]
         .position
         .ok_or_else(|| ApplyError::InternalError("CoopAssault: proposer has no position".into()))?;
-    if !is_adjacent(proposer_pos, hex_coord) {
+    if !crate::movement::is_adjacent_to_city_or_megapolis(state, proposer_pos, hex_coord) {
         return Err(ApplyError::InternalError(
             "CoopAssault: proposer not adjacent to city".into(),
         ));
@@ -211,24 +211,28 @@ fn execute_agreement(
     }
 
     // 2. Ensure city defenders exist (drawn face-down when an explored city has none yet)
-    let (city_color, needs_city_draw) = {
+    let (city_color, secondary_city_color, needs_city_draw) = {
         let hex_state = state
             .map
             .hexes
             .get(&hex_key)
             .ok_or_else(|| ApplyError::InternalError("CoopAssault: city hex not found".into()))?;
-        (
-            hex_state
-                .site
-                .as_ref()
-                .and_then(|s| s.city_color)
-                .filter(|_| proposal.target == CooperativeAssaultTarget::City),
-            hex_state.enemies.is_empty(),
-        )
+        let (c0, c1) = if proposal.target == CooperativeAssaultTarget::City {
+            crate::movement::city_colors_at(state, proposal.hex_coord)
+        } else {
+            (None, None)
+        };
+        (c0, c1, hex_state.enemies.is_empty())
     };
     if needs_city_draw && proposal.target == CooperativeAssaultTarget::City {
         let city_level = crate::movement::city_level_at(state, proposal.hex_coord);
-        crate::movement::draw_city_defenders(state, proposal.hex_coord, city_color, city_level);
+        crate::movement::draw_city_defenders_for_colors(
+            state,
+            proposal.hex_coord,
+            city_color,
+            secondary_city_color,
+            city_level,
+        );
     }
 
     // 3. Collect garrison enemy tokens and shuffle via RNG
@@ -291,6 +295,7 @@ fn execute_agreement(
         proposer_idx: proposal.proposer_idx,
         city_coord: proposal.hex_coord,
         city_color,
+        secondary_city_color,
         participants,
         active_participant_idx: 0,
     });
@@ -331,22 +336,48 @@ pub fn apply_cancel(
 // Helpers
 // =============================================================================
 
+/// Which Megapolis hex a cooperative participant enters from `assault_origin`.
+/// Returns the partner (`right_coord`) only when adjacent to `right_coord` and not `left_coord`.
+pub(crate) fn entry_coord_for_participant(
+    state: &GameState,
+    city_coord: HexCoord,
+    assault_origin: HexCoord,
+) -> HexCoord {
+    match crate::movement::megapolis_hexes(state, city_coord) {
+        Some((left, right))
+            if assault_origin.distance(right) == 1 && assault_origin.distance(left) != 1 =>
+        {
+            right
+        }
+        _ => city_coord,
+    }
+}
+
 /// Check if a player is adjacent to a hex.
 pub(crate) fn is_adjacent(player_pos: HexCoord, target: HexCoord) -> bool {
     player_pos.neighbors().contains(&target)
 }
 
-/// Effective garrison size for a city hex, falling back to the city garrison table
+/// Effective garrison size for a city hex, falling back to the scaled city garrison table
 /// when an explored city has not yet had its defenders drawn.
 pub(crate) fn city_garrison_size(state: &GameState, hex_coord: HexCoord, hex_state: &HexState) -> u32 {
     if !hex_state.enemies.is_empty() {
         return hex_state.enemies.len() as u32;
     }
-    let Some(city_color) = hex_state.site.as_ref().and_then(|s| s.city_color) else {
+    let (Some(city_color), secondary_color) = crate::movement::city_colors_at(state, hex_coord)
+    else {
         return 0;
     };
     let city_level = crate::movement::city_level_at(state, hex_coord);
-    mk_data::city_garrison::get_scaled_city_garrison(city_color, city_level).len() as u32
+    match secondary_color {
+        Some(secondary) => {
+            (mk_data::city_garrison::get_scaled_city_garrison(city_color, city_level.div_ceil(2))
+                .len()
+                + mk_data::city_garrison::get_scaled_city_garrison(secondary, city_level / 2).len())
+                as u32
+        }
+        None => mk_data::city_garrison::get_scaled_city_garrison(city_color, city_level).len() as u32,
+    }
 }
 
 /// Get the garrison size (number of enemies) for a city hex.
@@ -378,6 +409,12 @@ fn get_garrison_size(state: &GameState, hex_coord: HexCoord) -> Result<u32, Appl
     if site.is_conquered {
         return Err(ApplyError::InternalError(
             "CoopAssault: city already conquered".into(),
+        ));
+    }
+
+    if crate::movement::city_anchor_coord(state, hex_coord) != hex_coord {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: must target city anchor hex".into(),
         ));
     }
 
@@ -514,7 +551,7 @@ pub(crate) fn validate_invitee(
     let inv_pos = invitee
         .position
         .ok_or_else(|| ApplyError::InternalError("CoopAssault: invitee has no position".into()))?;
-    if !is_adjacent(inv_pos, city_hex) {
+    if !crate::movement::is_adjacent_to_city_or_megapolis(state, inv_pos, city_hex) {
         return Err(ApplyError::InternalError(
             "CoopAssault: invitee not adjacent to city".into(),
         ));
@@ -605,7 +642,7 @@ pub fn find_eligible_invitees(
             None => continue,
         };
 
-        if !is_adjacent(pos, city_hex) {
+        if !crate::movement::is_adjacent_to_city_or_megapolis(state, pos, city_hex) {
             continue;
         }
 
@@ -774,12 +811,20 @@ pub fn apply_pre_move_challenge_rampaging(
             "CoopAssault: not in cooperative Pre-Move window".into(),
         ));
     }
-    let city_coord = state
-        .cooperative_assault
-        .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("CoopAssault: no active assault".into()))?
-        .city_coord;
-    if city_coord.distance(hex) != 1 {
+    let (city_coord, assault_origin) = {
+        let coop = state
+            .cooperative_assault
+            .as_ref()
+            .ok_or_else(|| ApplyError::InternalError("CoopAssault: no active assault".into()))?;
+        let origin = coop
+            .participants
+            .get(coop.active_participant_idx)
+            .ok_or_else(|| ApplyError::InternalError("CoopAssault: active participant missing".into()))?
+            .assault_origin;
+        (coop.city_coord, origin)
+    };
+    let entry_coord = entry_coord_for_participant(state, city_coord, assault_origin);
+    if entry_coord.distance(hex) != 1 {
         return Err(ApplyError::InternalError(
             "CoopAssault: challenged rampaging hex is not adjacent to city".into(),
         ));
@@ -828,6 +873,7 @@ pub fn apply_city_entry(
     let (
         city_coord,
         city_color,
+        secondary_city_color,
         active_idx,
         assault_origin,
         assigned_garrison_tokens,
@@ -858,6 +904,7 @@ pub fn apply_city_entry(
         (
             coop.city_coord,
             coop.city_color,
+            coop.secondary_city_color,
             coop.active_participant_idx,
             participant.assault_origin,
             participant.assigned_garrison_tokens.clone(),
@@ -887,9 +934,14 @@ pub fn apply_city_entry(
         )));
     }
 
+    let entry_coord = entry_coord_for_participant(state, city_coord, assault_origin);
     // Collect provoked rampaging hexes from the participant's origin before moving position.
-    let mut rampaging_hexes =
-        crate::movement::find_provoked_rampaging_enemies(state, player_idx, assault_origin, city_coord);
+    let mut rampaging_hexes = crate::movement::find_provoked_rampaging_enemies(
+        state,
+        player_idx,
+        assault_origin,
+        entry_coord,
+    );
     for hex in challenged_rampaging_hexes {
         if !rampaging_hexes.contains(&hex) {
             rampaging_hexes.push(hex);
@@ -913,7 +965,7 @@ pub fn apply_city_entry(
         );
     }
     for ramp_hex in &rampaging_hexes {
-        let walled = crate::movement::has_wall_between(&state.map, city_coord, *ramp_hex);
+        let walled = crate::movement::has_wall_between(&state.map, entry_coord, *ramp_hex);
         let ramp_entries = crate::movement::collect_rampaging_entries_at_hex(state, *ramp_hex)
             .into_iter()
             .map(move |entry| entry.with_wall_fortified(walled));
@@ -947,7 +999,7 @@ pub fn apply_city_entry(
     {
         let player = &mut state.players[player_idx];
         player.move_points = 0;
-        player.position = Some(city_coord);
+        player.position = Some(entry_coord);
         player.flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
         player.units_recruited_this_interaction.clear();
         if fortified {
@@ -984,7 +1036,7 @@ pub fn apply_city_entry(
     let night_mana_rules = matches!(target_kind, CooperativeAssaultTarget::FactionLeader { .. })
         && crate::movement::get_effective_site_type(state, city_coord)
             .is_some_and(mk_data::sites::is_dark_magic_site);
-    let is_wall_fortified = crate::movement::has_wall_between(&state.map, assault_origin, city_coord);
+    let is_wall_fortified = crate::movement::has_wall_between(&state.map, assault_origin, entry_coord);
     combat::execute_enter_combat_entries(
         state,
         player_idx,
@@ -996,6 +1048,7 @@ pub fn apply_city_entry(
             is_wall_fortified,
             assault_origin: Some(assault_origin),
             city_color,
+            secondary_city_color,
             combat_context: CombatContext::CooperativeAssault,
             enemy_assignments: Some(assignments),
             cooperative_participants,
@@ -1215,6 +1268,7 @@ fn finalize_cooperative_assault(state: &mut GameState, acting_player_idx: usize)
     }
 
     if conquered_city {
+        crate::action_pipeline::sync_megapolis_conquest_state(state, coop.city_coord);
         crate::action_pipeline::check_city_conquered_scenario_end(state);
     } else {
         // Withdraw every participant who entered back to their individual assault origin.
@@ -2223,6 +2277,7 @@ mod tests {
     fn install_shared_assignments_combat(state: &mut GameState, city_pos: HexCoord) {
         let coop = state.cooperative_assault.as_ref().expect("active coop state");
         let city_color = coop.city_color;
+        let secondary_city_color = coop.secondary_city_color;
         let participants: Vec<PlayerId> = coop.participants.iter().map(|p| p.player_id.clone()).collect();
         let mut entries = Vec::new();
         let mut assignments: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -2243,6 +2298,7 @@ mod tests {
                 combat_context: CombatContext::CooperativeAssault,
                 enemy_assignments: Some(assignments),
                 city_color,
+                secondary_city_color,
                 cooperative_participants: participants,
                 active_cooperative_participant_idx: Some(0),
                 ..Default::default()
@@ -5998,6 +6054,8 @@ mod tests {
                 color: BasicManaColor::Blue,
                 garrison: Vec::new(),
                 level: 2,
+                secondary_color: None,
+                partner_coord: None,
             },
         );
         place_players_adjacent(&mut state, city_pos);
@@ -6051,6 +6109,8 @@ mod tests {
                 color: BasicManaColor::Blue,
                 garrison: Vec::new(),
                 level: 14,
+                secondary_color: None,
+                partner_coord: None,
             },
         );
         place_players_adjacent(&mut state, city_pos);

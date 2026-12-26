@@ -343,6 +343,23 @@ fn apply_scenario_skill_removals(player: &mut PlayerState, config: &ScenarioConf
     }
 }
 
+/// Apply Friendly Game variant overrides onto `config`, preserving any stricter
+/// flags already set by the scenario preset.
+pub fn apply_friendly_variants(config: &mut ScenarioConfig, variants: FriendlyGameVariants) {
+    if variants.no_interactive_spells {
+        config.remove_competitive_spells = true;
+    }
+    if variants.no_interactive_skills {
+        config.remove_interactive_skills = true;
+    }
+    if variants.no_pvp_combat {
+        config.pvp_enabled = false;
+    }
+    if variants.friendly_mana {
+        config.friendly_mana = true;
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum SetupError {
     Hero(HeroSelectionError),

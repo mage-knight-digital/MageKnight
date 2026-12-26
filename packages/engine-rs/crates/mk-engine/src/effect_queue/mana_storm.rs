@@ -41,8 +41,14 @@ pub(super) fn apply_mana_storm_powered(
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     // Depleted dice are still in the Source. Dice already taken are not.
-    let die_ids: Vec<SourceDieId> = state.source.dice.iter()
-        .filter(|die| crate::mana::is_in_source(state, die))
+    let die_ids: Vec<SourceDieId> = state
+        .source
+        .dice
+        .iter()
+        .filter(|die| {
+            crate::mana::is_in_source(state, die)
+                && !crate::mana::is_gold_die_reroll_or_reset_blocked(state, die)
+        })
         .map(|die| die.id.clone())
         .collect();
     for die_id in &die_ids {

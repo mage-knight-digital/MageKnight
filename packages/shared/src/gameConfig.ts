@@ -79,6 +79,47 @@ export function normalizeCompetitiveVariants(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+export const VARIANT_LABEL_NO_INTERACTIVE_SPELLS = "No Interactive Spells" as const;
+export const VARIANT_LABEL_NO_INTERACTIVE_SKILLS = "No Interactive Skills" as const;
+export const VARIANT_LABEL_NO_PVP_COMBAT = "No PvP Combat" as const;
+export const VARIANT_LABEL_FRIENDLY_MANA = "Friendly Mana" as const;
+
+export interface FriendlyGameVariants {
+  readonly noInteractiveSpells: boolean;
+  readonly noInteractiveSkills: boolean;
+  readonly noPvpCombat: boolean;
+  readonly friendlyMana: boolean;
+}
+
+export type FriendlyGameVariantKey = keyof FriendlyGameVariants;
+
+export const DEFAULT_FRIENDLY_VARIANTS: FriendlyGameVariants = {
+  noInteractiveSpells: false,
+  noInteractiveSkills: false,
+  noPvpCombat: false,
+  friendlyMana: false,
+};
+
+export function hasAnyFriendlyVariant(variants?: FriendlyGameVariants): boolean {
+  if (!variants) return false;
+  return (
+    variants.noInteractiveSpells ||
+    variants.noInteractiveSkills ||
+    variants.noPvpCombat ||
+    variants.friendlyMana
+  );
+}
+
+export function formatFriendlyVariantLabels(variants?: FriendlyGameVariants): string[] {
+  if (!variants) return [];
+  const labels: string[] = [];
+  if (variants.noInteractiveSpells) labels.push(VARIANT_LABEL_NO_INTERACTIVE_SPELLS);
+  if (variants.noInteractiveSkills) labels.push(VARIANT_LABEL_NO_INTERACTIVE_SKILLS);
+  if (variants.noPvpCombat) labels.push(VARIANT_LABEL_NO_PVP_COMBAT);
+  if (variants.friendlyMana) labels.push(VARIANT_LABEL_FRIENDLY_MANA);
+  return labels;
+}
+
 export const MAP_SHAPE_WEDGE = "wedge" as const;
 export const MAP_SHAPE_OPEN3 = "open3" as const;
 export const MAP_SHAPE_OPEN4 = "open4" as const;
@@ -164,13 +205,39 @@ export function isValidHigherLevelInfluencePerLevel(value: number): boolean {
     value <= MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL
   );
 }
-/** Minimum valid standard city level (Megapolis 2-24 is out of scope). */
+/** Minimum valid standard city level (`Megapolis` uses `MIN_MEGAPOLIS_LEVEL..=MAX_MEGAPOLIS_LEVEL`). */
 export const MIN_CITY_LEVEL = 1 as const;
-/** Maximum valid standard city level (Megapolis 2-24 is out of scope). */
+/** Maximum valid standard city level (`Megapolis` uses `MIN_MEGAPOLIS_LEVEL..=MAX_MEGAPOLIS_LEVEL`). */
 export const MAX_CITY_LEVEL = 11 as const;
+
+export const VARIANT_LABEL_MEGAPOLIS = "Megapolis" as const;
+export const MIN_MEGAPOLIS_LEVEL = 2 as const;
+export const MAX_MEGAPOLIS_LEVEL = 24 as const;
+export const DEFAULT_MEGAPOLIS_LEVEL = 12 as const;
+
+export interface MegapolisConfig {
+  readonly count: number;
+  readonly level: number;
+  readonly secondLevel?: number;
+}
 
 export function isValidCityLevel(level: number): boolean {
   return Number.isInteger(level) && level >= MIN_CITY_LEVEL && level <= MAX_CITY_LEVEL;
+}
+
+export function isValidMegapolisLevel(level: number): boolean {
+  return Number.isInteger(level) && level >= MIN_MEGAPOLIS_LEVEL && level <= MAX_MEGAPOLIS_LEVEL;
+}
+
+export function isValidMegapolisConfig(megapolis: MegapolisConfig): boolean {
+  if (megapolis.count !== 1 && megapolis.count !== 2) return false;
+  if (!isValidMegapolisLevel(megapolis.level)) return false;
+  if (megapolis.secondLevel !== undefined) {
+    if (megapolis.count !== 2 || !isValidMegapolisLevel(megapolis.secondLevel)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export const DAY_NIGHT_MODE_STANDARD = "standard" as const;
@@ -373,6 +440,10 @@ export interface GameConfig {
   readonly volkareRaceLevel?: import("./scenarios").VolkareRaceLevel;
   /** Optional competitive catch-up variant settings (e.g. Magical Seals #503). */
   readonly variants?: CompetitiveVariantsConfig;
+  /** Optional Friendly Game variant toggles (rulebook p. 14). */
+  readonly friendlyVariants?: FriendlyGameVariants;
+  /** Optional Megapolis (Double City) or Two Megapolis variant configuration. */
+  readonly megapolis?: MegapolisConfig;
   /** Optional custom map shape and tile count overrides (ignored on training drills). */
   readonly customMap?: CustomMapConfig;
 }

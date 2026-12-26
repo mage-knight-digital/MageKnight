@@ -10,6 +10,7 @@ import type {
   DayNightSequenceConfig,
   EnvyAndPityVariant,
   ExpansionId,
+  FriendlyGameVariants,
   HeroId,
   MagicalSealsVariant,
   RampageVariant,
@@ -27,13 +28,16 @@ import {
   VARIANT_LABEL_DRAFT_AT_START,
   VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
+  VARIANT_LABEL_MEGAPOLIS,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
+  type MegapolisConfig,
   formatCustomMapSummary,
   formatDayNightSequenceSummary,
   formatEnvyAndPityLabel,
+  formatFriendlyVariantLabels,
   formatMagicalSealsLabel,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
@@ -68,6 +72,8 @@ interface MarchReviewProps {
   readonly magicalSeals?: MagicalSealsVariant;
   readonly ghostlyAttacks?: boolean;
   readonly envyAndPity?: EnvyAndPityVariant;
+  readonly friendlyVariants?: FriendlyGameVariants;
+  readonly megapolis?: MegapolisConfig;
   readonly cityLevel?: number;
   readonly customMap?: CustomMapConfig;
   readonly isLaunchable: boolean;
@@ -95,6 +101,8 @@ export function MarchReview({
   magicalSeals,
   ghostlyAttacks = false,
   envyAndPity,
+  friendlyVariants,
+  megapolis,
   cityLevel,
   customMap,
   isLaunchable,
@@ -103,6 +111,7 @@ export function MarchReview({
 }: MarchReviewProps) {
   const party = seats.filter((seat): seat is HeroId => seat !== null);
   const nonStandardDayNight = getNonStandardDayNightSequence(dayNightSequence);
+  const friendlyLabels = formatFriendlyVariantLabels(friendlyVariants);
 
   return (
     <div className="setup-beat setup-beat--enter setup-march">
@@ -213,6 +222,24 @@ export function MarchReview({
               <dd>
                 {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(envyAndPity)})
               </dd>
+            </div>
+          )}
+          {megapolis && (
+            <div>
+              <dt>{VARIANT_LABEL_MEGAPOLIS}</dt>
+              <dd>
+                {megapolis.count === 2 ? "Two Megapolises" : "1 Megapolis"} (Level {megapolis.level}
+                {megapolis.count === 2 && megapolis.secondLevel !== undefined
+                  ? ` / Level ${megapolis.secondLevel}`
+                  : ""}
+                )
+              </dd>
+            </div>
+          )}
+          {friendlyLabels.length > 0 && (
+            <div>
+              <dt>Friendly Rules</dt>
+              <dd>{friendlyLabels.join(", ")}</dd>
             </div>
           )}
           {cityLevel !== undefined && (

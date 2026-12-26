@@ -787,8 +787,14 @@ pub(crate) fn apply_source_opening(
     use mk_types::pending::ChoiceResolution;
 
     // Find available dice (including depleted dice, which can be rerolled to change color)
-    let die_ids: Vec<SourceDieId> = state.source.dice.iter()
-        .filter(|die| crate::mana::is_in_source(state, die))
+    let die_ids: Vec<SourceDieId> = state
+        .source
+        .dice
+        .iter()
+        .filter(|die| {
+            crate::mana::is_in_source(state, die)
+                && !crate::mana::is_gold_die_reroll_or_reset_blocked(state, die)
+        })
         .map(|d| d.id.clone())
         .collect();
 
@@ -832,7 +838,11 @@ pub(crate) fn execute_source_opening_die_select(
                 .source
                 .dice
                 .iter()
-                .any(|die| die.id == **id && crate::mana::is_in_source(state, die))
+                .any(|die| {
+                    die.id == **id
+                        && crate::mana::is_in_source(state, die)
+                        && !crate::mana::is_gold_die_reroll_or_reset_blocked(state, die)
+                })
         }) {
             crate::mana::reroll_die(&mut state.source, die_id, state.time_of_day, &mut state.rng);
             if let Some(stack) = undo {

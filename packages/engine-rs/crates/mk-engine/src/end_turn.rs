@@ -730,6 +730,7 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
     let mut adjacent_to_friendly_keep = false;
     let mut max_city_bonus = 0usize;
 
+    let mut visited_city_anchors = std::collections::BTreeSet::new();
     let mut bonus = 0usize;
     for coord in &hexes_to_check {
         let key = coord.key();
@@ -751,17 +752,29 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                     }
                     SiteType::City
                         if !site.is_burned
-                            && !state.scenario_config.is_destroyed_city(site.site_type)
-                            && hex_state.shield_tokens.contains(player_id) =>
+                            && !state.scenario_config.is_destroyed_city(site.site_type) =>
                     {
+                        let anchor = crate::movement::city_anchor_coord(state, *coord);
+                        if !visited_city_anchors.insert((anchor.q, anchor.r)) {
+                            continue;
+                        }
+                        let Some(anchor_hex) = state.map.hexes.get(&anchor.key()) else {
+                            continue;
+                        };
+                        let anchor_site = anchor_hex.site.as_ref();
+                        if anchor_site.is_some_and(|s| s.is_burned)
+                            || !anchor_hex.shield_tokens.contains(player_id)
+                        {
+                            continue;
+                        }
                         let city_bonus = if state.scenario_config.cities_friendly_no_leader
                             || (state.scenario_config.faction_tile_rules
                                 != mk_types::enums::FactionTileRules::None
-                                && site.owner.is_none())
+                                && anchor_site.is_some_and(|s| s.owner.is_none()))
                         {
                             1
                         } else {
-                            city_leader_bonus(player_id, &hex_state.shield_tokens)
+                            city_leader_bonus(player_id, &anchor_hex.shield_tokens)
                         };
                         if is_team_or_coop {
                             max_city_bonus = max_city_bonus.max(city_bonus);
@@ -1880,7 +1893,8 @@ fn finalize_game_end(state: &mut GameState) {
     // Determine winning player from rankings.
     // In solo or cooperative conquest/Volkare/faction-leader scenarios, failing the scenario
     // objective is a defeat even though the team score is still calculated and multiple players share it.
-    let objective_failed = (!state.scenario_config.pvp_enabled || state.players.len() == 1)
+    let objective_failed = (mk_data::scenarios::is_cooperative_scenario(&state.scenario_config)
+        || state.players.len() == 1)
         && matches!(
             state.scenario_config.end_trigger,
             ScenarioEndTrigger::CityConquered
@@ -2596,6 +2610,7 @@ fn reset_player_round(
     player.flags.remove(PlayerFlags::IS_TIME_BENT_TURN);
     player.flags.remove(PlayerFlags::SPARING_POWER_USED_THIS_TURN);
     player.last_move_from = None;
+    player.turn_move_history.clear();
     player.tactic_state = TacticState::default();
     if player
         .pending

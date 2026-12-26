@@ -6,7 +6,8 @@ use mk_engine::client_state::to_client_state;
 use mk_engine::end_turn::{concede_game, ConcedeError};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{
-    create_multiplayer_game, place_initial_tiles, try_create_multiplayer_game_with_teams,
+    apply_friendly_variants, create_multiplayer_game, place_initial_tiles,
+    try_create_multiplayer_game_with_teams,
 };
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{DayNightSequence, Hero, RampageVariant, Team, VolkareCampTileMode};
@@ -14,7 +15,7 @@ use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
 use mk_types::scoring::AchievementMode;
-use mk_types::state::{CustomMapConfig, GameState, ScenarioConfig};
+use mk_types::state::{CustomMapConfig, FriendlyGameVariants, GameState, ScenarioConfig};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -289,6 +290,18 @@ pub fn apply_competitive_variants(
         ));
     }
     config.variants = variants;
+    Ok(())
+}
+
+/// Validates and applies the optional Megapolis (Double City) variant configuration.
+pub fn apply_megapolis_option(
+    config: &mut ScenarioConfig,
+    megapolis: Option<mk_types::state::MegapolisConfig>,
+) -> Result<(), LobbyError> {
+    if let Some(megapolis) = megapolis {
+        mk_data::scenarios::apply_megapolis_config(config, megapolis)
+            .map_err(LobbyError::InvalidScenario)?;
+    }
     Ok(())
 }
 
@@ -671,6 +684,7 @@ pub struct CreateRoomOptions {
     pub volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     pub variants: Option<mk_types::state::CompetitiveVariantsConfig>,
+    pub megapolis: Option<mk_types::state::MegapolisConfig>,
     pub random_cities: bool,
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
@@ -678,6 +692,7 @@ pub struct CreateRoomOptions {
     pub rampage_variant: RampageVariant,
     pub draft_at_start: bool,
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
+    pub friendly_variants: FriendlyGameVariants,
     pub randomize_teams: bool,
     pub custom_map: Option<CustomMapConfig>,
 }
@@ -709,7 +724,9 @@ struct GameRoom {
     volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     variants: mk_types::state::CompetitiveVariantsConfig,
+    megapolis: Option<mk_types::state::MegapolisConfig>,
     enabled_expansions: Vec<mk_types::scoring::ExpansionId>,
+    friendly_variants: FriendlyGameVariants,
     custom_map: Option<CustomMapConfig>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
@@ -739,7 +756,10 @@ impl GameRoom {
             volkare_combat_level: self.volkare_combat_level,
             volkare_race_level: self.volkare_race_level,
             variants: (!self.variants.is_empty()).then_some(self.variants),
+            megapolis: self.megapolis,
             enabled_expansions: self.enabled_expansions.clone(),
+            friendly_variants: (!self.friendly_variants.is_empty())
+                .then_some(self.friendly_variants),
             custom_map: self.custom_map,
         }
     }
@@ -823,6 +843,7 @@ impl GameRoom {
         }
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
+        apply_friendly_variants(&mut scenario_config, self.friendly_variants);
         apply_balanced_development(&mut scenario_config, self.balanced_development)
             .expect("validated balanced_development must apply");
         apply_city_level_override(&mut scenario_config, self.city_level)
@@ -846,6 +867,8 @@ impl GameRoom {
             (!self.variants.is_empty()).then_some(self.variants),
         )
         .expect("validated competitive variants must apply");
+        apply_megapolis_option(&mut scenario_config, self.megapolis)
+            .expect("validated megapolis variant must apply");
         apply_custom_map_override(&mut scenario_config, self.custom_map.as_ref())
             .expect("validated custom_map must apply");
 
@@ -1031,6 +1054,7 @@ impl RoomRegistry {
             volkare_combat_level: None,
             volkare_race_level: None,
             variants: None,
+            megapolis: None,
             random_cities: false,
             ambush_variant: false,
             random_tile_orientation: false,
@@ -1038,6 +1062,7 @@ impl RoomRegistry {
             rampage_variant: RampageVariant::None,
             draft_at_start: false,
             volkare_camp_tile: None,
+            friendly_variants: FriendlyGameVariants::default(),
             randomize_teams: false,
             custom_map: None,
         })
@@ -1060,6 +1085,7 @@ impl RoomRegistry {
             volkare_combat_level,
             volkare_race_level,
             variants,
+            megapolis,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -1067,6 +1093,7 @@ impl RoomRegistry {
             rampage_variant,
             draft_at_start,
             volkare_camp_tile,
+            friendly_variants,
             randomize_teams,
             custom_map,
         } = options;
@@ -1095,6 +1122,7 @@ impl RoomRegistry {
             volkare_race_level,
         )?;
         apply_competitive_variants(&mut scenario_config, player_count, variants)?;
+        apply_megapolis_option(&mut scenario_config, megapolis)?;
         let normalized_custom_map =
             apply_custom_map_override(&mut scenario_config, custom_map.as_ref())?;
         if let Some(hero) = hero_id {
@@ -1158,7 +1186,9 @@ impl RoomRegistry {
             volkare_combat_level,
             volkare_race_level,
             variants: variants.unwrap_or_default(),
+            megapolis,
             enabled_expansions: scenario_config.enabled_expansions.clone(),
+            friendly_variants,
             custom_map: normalized_custom_map,
             slots,
             status: LobbyStatus::Lobby,
@@ -3996,5 +4026,69 @@ mod tests {
         assert_eq!(started.state.players[4].hero, Hero::Wolfhawk);
         assert_eq!(started.state.source.dice.len(), 7);
         assert_eq!(started.state.offers.units.len(), 7);
+    }
+
+    #[test]
+    fn friendly_variants_propagate_to_started_room_game() {
+        use mk_data::offers::COMPETITIVE_SPELL_IDS;
+        use mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P;
+        use mk_data::skills::is_interactive_skill;
+
+        let mut reg = RoomRegistry::new();
+        let all_friendly = FriendlyGameVariants {
+            no_interactive_spells: true,
+            no_interactive_skills: true,
+            no_pvp_combat: true,
+            friendly_mana: true,
+        };
+
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(7),
+                hero_id: Some(Hero::Arythea),
+                friendly_variants: all_friendly,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(p0.lobby.friendly_variants, Some(all_friendly));
+
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        assert_eq!(p1.lobby.friendly_variants, Some(all_friendly));
+        let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+
+        let entry = reg.rooms.get(&p0.game_id).unwrap();
+        assert_eq!(entry.room.status, LobbyStatus::Started);
+        let started = entry.room.started_game.as_ref().unwrap();
+        assert!(!started.state.scenario_config.pvp_enabled);
+        assert!(started.state.scenario_config.friendly_mana);
+        assert!(started.state.scenario_config.remove_competitive_spells);
+        assert!(started.state.scenario_config.remove_interactive_skills);
+        for id in COMPETITIVE_SPELL_IDS {
+            assert!(!started.state.decks.spell_deck.iter().any(|c| c.as_str() == id));
+            assert!(!started.state.offers.spells.iter().any(|c| c.as_str() == id));
+        }
+        for player in &started.state.players {
+            assert!(player
+                .remaining_hero_skills
+                .iter()
+                .all(|s| !is_interactive_skill(s.as_str())));
+        }
+
+        // Empty variants omit friendlyVariants on LobbyState.
+        let default_room = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(8),
+                hero_id: Some(Hero::Arythea),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(default_room.lobby.friendly_variants.is_none());
     }
 }
