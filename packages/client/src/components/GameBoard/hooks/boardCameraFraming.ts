@@ -11,7 +11,8 @@ import type { ClientMapState } from "../../../rust";
 import { applyCamera, clampCameraCenter } from "../pixi/camera";
 import { calculateBounds, hexToPixel } from "../pixi/hexMath";
 import type { ExploreTarget } from "../pixi/rendering";
-import { CAMERA_MAX_ZOOM, type CameraState } from "../pixi/types";
+import { CAMERA_MAX_ZOOM, HEX_SIZE, type CameraState } from "../pixi/types";
+import { getTableUnit } from "../../../utils/tableLayout";
 
 const GRID_PADDING = 400;
 const TILE_PADDING = 450;
@@ -55,12 +56,21 @@ export function initializeBoardCamera({
     height: currentBounds.height + GRID_PADDING * 2,
   };
 
+  // Account for hex silhouettes around centers and keep northern enemy hexes clear of top/bottom HUD plates.
+  const unit = getTableUnit({ width: app.screen.width, height: app.screen.height });
+  const topSafeInset = Math.round(Math.max(48, unit * 4.5));
+  const bottomSafeInset = Math.round(Math.max(128, app.screen.height * 0.22));
+  const usableWidth = Math.max(200, app.screen.width - 32);
+  const usableHeight = Math.max(200, app.screen.height - topSafeInset - bottomSafeInset);
+  const visualBoundsWidth = currentBounds.width + HEX_SIZE * Math.sqrt(3);
+  const visualBoundsHeight = currentBounds.height + HEX_SIZE * 2;
+
   const minZoomX = app.screen.width / paddedBounds.width;
   const minZoomY = app.screen.height / paddedBounds.height;
   const dynamicMinZoom = Math.max(minZoomX, minZoomY) * 0.6;
-  const scaleX = app.screen.width / currentBounds.width;
-  const scaleY = app.screen.height / currentBounds.height;
-  const fitZoom = Math.min(scaleX, scaleY) * 0.85;
+  const scaleX = usableWidth / visualBoundsWidth;
+  const scaleY = usableHeight / visualBoundsHeight;
+  const fitZoom = Math.min(scaleX, scaleY) * 0.92;
   const initialZoom = Math.max(
     dynamicMinZoom,
     Math.min(fitZoom, CAMERA_MAX_ZOOM)

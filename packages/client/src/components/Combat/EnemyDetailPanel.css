@@ -107,6 +107,13 @@
 
 .enemy-detail-stat { display: flex; align-items: center; gap: 0.6rem; }
 .enemy-detail-stat-icon { width: 2.4rem; height: 2.4rem; object-fit: contain; }
+.enemy-detail-stat-icon.game-icon--armor {
+  padding: 0.2rem;
+  border-radius: 50%;
+  background: rgb(255 244 214 / 0.1);
+  box-shadow: inset 0 0 0 1px var(--brass-subtle);
+  filter: brightness(2.05) contrast(1.06) drop-shadow(0 0 2px rgb(246 241 219 / 0.45));
+}
 .enemy-detail-stat-content { display: flex; flex-direction: column; }
 
 .enemy-detail-stat-value {

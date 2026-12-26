@@ -63,28 +63,28 @@
   outline: none;
   box-shadow: inset 0 0 0 4px var(--accent), 0 0 0 2px var(--accent-ink);
 }
-.card-stage__panel:disabled { background: rgb(27 36 56 / 0.42); box-shadow: none; cursor: not-allowed; }
+.card-stage__panel:disabled { background: rgb(18 23 34 / 0.58); box-shadow: none; cursor: not-allowed; }
 
-/* Sits cleanly inside the dimmed effect box so it never straddles the card border. */
+/* Centered inside the dimmed effect box so it never overlaps card borders or rules dividers. */
 .card-stage__reason {
   position: absolute;
-  bottom: 2px;
+  top: 50%;
   left: 50%;
-  max-width: calc(100% - 8px);
-  padding: 0.08rem 0.55rem 0.12rem;
+  max-width: calc(100% - 14px);
+  padding: 0.22rem 0.65rem 0.24rem;
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-ui);
-  font-size: max(11px, 0.72rem);
+  font-size: max(11px, 0.78rem);
   font-weight: 600;
-  line-height: 1.15;
+  line-height: 1.2;
   white-space: nowrap;
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--table-deep) 92%, transparent);
-  border: 1px solid var(--brass-subtle);
-  border-radius: var(--radius-xs);
-  box-shadow: var(--elev-1);
-  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--table-deep) 96%, transparent);
+  border: 1px solid var(--brass-rim);
+  border-radius: 999px;
+  box-shadow: var(--elev-2);
+  transform: translate(-50%, -50%);
 }
 
 .card-stage__payments {
@@ -92,28 +92,35 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  background: color-mix(in srgb, var(--table-deep) 56%, transparent);
-  border: 1px solid var(--brass-subtle);
+  gap: 0.5rem;
+  background: color-mix(in srgb, var(--table-deep) 64%, transparent);
+  border: 1px solid var(--brass-rim);
   border-radius: var(--radius-sm);
+  box-shadow: inset 0 1px 6px rgb(0 0 0 / 0.45);
 }
 .card-stage__payment {
   display: grid;
   place-items: center;
-  width: 3.2rem;
-  height: 3.2rem;
+  width: 3.15rem;
+  height: 3.15rem;
   font-family: var(--font-ui);
   font-size: 1rem;
+  font-weight: 600;
   color: var(--text-primary);
-  background: var(--table-ground);
-  border: 2px solid var(--brass-subtle);
+  background: var(--table-deep);
+  border: 2px solid var(--brass-trim);
   border-radius: 50%;
   box-shadow: var(--elev-2);
   cursor: pointer;
+  transition: transform var(--dur-fast), border-color var(--dur-fast);
 }
 .card-stage__payment .mana-piece { width: 100%; height: 100%; }
 .card-stage__payment:hover,
-.card-stage__payment:focus-visible { outline: none; border-color: var(--accent); }
+.card-stage__payment:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  transform: scale(1.08);
+}
 
 /* Starts level with the card, to stay clear of the turn plate below. */
 .card-stage__beside {
@@ -156,10 +163,20 @@
 .card-stage__beside--short .choice-plates { max-height: none; }
 .card-stage__beside--short .choice-plates__list { overflow-y: visible; }
 
-.card-stage__sideways { display: flex; flex-direction: column; gap: 0.8rem; }
+.card-stage__sideways {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.6rem 0.75rem 0.72rem;
+  background: color-mix(in srgb, var(--table-deep) 88%, transparent);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-2);
+}
 .card-stage__sideways-title {
+  margin: 0;
   font-family: var(--font-title);
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   line-height: 1.1;
   color: var(--text-primary);
   text-shadow: 0 1px 4px var(--table-deep), 0 0 12px var(--table-deep);
@@ -201,7 +218,7 @@
   gap: 0.45rem;
   padding: 0.3rem 0.5rem 0.38rem;
   font-family: var(--font-ui);
-  font-size: max(12px, 1.1rem);
+  font-size: max(12px, 1.05rem);
   font-weight: 600;
   color: var(--text-primary);
   background: color-mix(in srgb, var(--table-deep) 92%, transparent);

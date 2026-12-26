@@ -149,6 +149,9 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
   const isMyTurn = useIsMyTurn();
   // Must check player exists AND has a tactic (not null/undefined)
   const hasTactic = player != null && player.selectedTactic != null;
+  // Combat Drills start without a selected tactic; keep TurnPlate & combat seal visible whenever fighting.
+  const inCombat = state?.combat != null;
+  const shouldShowPlate = hasTactic || inCombat;
 
   // Derive turn options from legalActions
   const turnOptions: TurnOptions = useMemo(
@@ -164,12 +167,12 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
     isMyTurn &&
     (siteActions.canHealAtSite || siteActions.spendHealingUnitActions.length > 0);
 
-  // End turn seal should only appear after a tactic is selected
+  // End turn seal should only appear after a tactic is selected (or during combat drills)
   // - "hidden": No tactic selected yet, or intro is running
   // - "revealing": Tactic just selected, animating in
   // - "visible": Fully visible
-  // If intro is already complete and tactic selected (replay mode), start visible
-  const skipIntroAnim = isIntroComplete && hasTactic;
+  // If intro is already complete and tactic selected (replay mode), or in combat, start visible
+  const skipIntroAnim = (isIntroComplete && hasTactic) || inCombat;
   const [sealAnimState, setSealAnimState] = useState<
     "hidden" | "revealing" | "visible"
   >(skipIntroAnim ? "visible" : "hidden");
@@ -179,6 +182,11 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
 
   // Reveal with animation when tactic is selected (after intro)
   useEffect(() => {
+    // Combat drills derive visibility directly from inCombat without waiting for intro reveal.
+    if (inCombat) {
+      hasAnimatedRef.current = true;
+      return;
+    }
     // Don't animate if intro is still running
     if (!isIntroComplete) return;
     // Don't animate if no tactic selected
@@ -196,15 +204,15 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
     }, UI_REVEAL_TIMING.endTurnSeal.duration);
 
     return () => clearTimeout(visibleTimer);
-  }, [hasTactic, isIntroComplete]);
+  }, [hasTactic, inCombat, isIntroComplete]);
 
   // If tactic is already selected on mount (e.g., hot reload), show immediately
   useEffect(() => {
-    if (hasTactic && isIntroComplete && !hasAnimatedRef.current) {
+    if (shouldShowPlate && (isIntroComplete || inCombat) && !hasAnimatedRef.current) {
       hasAnimatedRef.current = true;
       setSealAnimState("visible");
     }
-  }, [hasTactic, isIntroComplete]);
+  }, [shouldShowPlate, inCombat, isIntroComplete]);
 
   const canUndo = turnOptions.canUndo;
   const canDeclareRest = turnOptions.canDeclareRest;
@@ -264,12 +272,12 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
     .filter(Boolean)
     .join(" ");
 
-  // Nothing to do here while tactics are being chosen, and the plate would lie
+  // Nothing to do here while tactics are being chosen outside combat, and the plate would lie
   // over the last of them.
-  if (!hasTactic) return null;
+  if (!shouldShowPlate) return null;
 
-  // Don't render the seal at all until we're ready to show it
-  const showSeal = sealAnimState !== "hidden";
+  // Don't render the seal at all until we're ready to show it (always show during combat).
+  const showSeal = inCombat || sealAnimState !== "hidden";
 
   return (
     <section className="turn-plate" aria-label="Your turn">

@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
@@ -10,6 +11,7 @@ import {
   TableGlyph,
   TABLE_GLYPH_ATTACK,
   TABLE_GLYPH_BLOCK,
+  TABLE_GLYPH_FORTIFIED,
   TABLE_GLYPH_RANGED,
   TABLE_GLYPH_WOUND,
   type TableGlyphName,
@@ -26,7 +28,7 @@ const PHASE_STEPS: readonly PhaseStep[] = [
   {
     phase: COMBAT_PHASE_RANGED_SIEGE,
     glyph: TABLE_GLYPH_RANGED,
-    instruction: "Strike before they reach you. Siege gets past one fortification; double fortification stops both.",
+    instruction: "Strike before they reach you. Siege breaks one fortification; double stops both.",
   },
   {
     phase: COMBAT_PHASE_BLOCK,
@@ -59,6 +61,8 @@ interface CombatPhaseTrackProps {
   readonly isWallFortified?: boolean;
   /** True during a Ghostly Attack (#505): Ranged/Siege -> Block -> Assign Damage only. */
   readonly isGhostlyAttack?: boolean;
+  /** Optional ref for measuring the rendered bottom edge so enemy rows always clear it. */
+  readonly trackRef?: Ref<HTMLElement>;
 }
 
 export function getFortificationBadgeLabel(
@@ -85,6 +89,7 @@ export function CombatPhaseTrack({
   isAtFortifiedSite = false,
   isWallFortified = false,
   isGhostlyAttack = false,
+  trackRef,
 }: CombatPhaseTrackProps) {
   const steps = isGhostlyAttack
     ? PHASE_STEPS.filter((step) => step.phase !== COMBAT_PHASE_ATTACK)
@@ -95,32 +100,42 @@ export function CombatPhaseTrack({
     : null;
 
   return (
-    <section className="phase-track" aria-label="Combat phase">
+    <section className="phase-track" aria-label="Combat phase" ref={trackRef}>
       <ol className="phase-track__steps">
         {steps.map((step, index) => {
           const isCurrent = index === currentIndex;
-          const state = isCurrent ? "now" : index < currentIndex ? "done" : "next";
+          const isDone = index < currentIndex;
+          const state = isCurrent ? "now" : isDone ? "done" : "next";
           return (
             <li
               key={step.phase}
               className={`phase-track__step phase-track__step--${state}`}
               aria-current={isCurrent ? "step" : undefined}
             >
+              {index > 0 && (
+                <span
+                  className={isDone || isCurrent ? "phase-track__connector phase-track__connector--lit" : "phase-track__connector"}
+                  aria-hidden="true"
+                />
+              )}
               <span className="phase-track__hex"><TableGlyph name={step.glyph} /></span>
-              {formatCombatPhase(step.phase)}
+              <span className="phase-track__label">{formatCombatPhase(step.phase)}</span>
             </li>
           );
         })}
       </ol>
-      <p className="phase-track__instruction" aria-live="polite">
-        {activeFighterLabel ? `${activeFighterLabel} — ` : ""}
-        {isWon ? FIGHT_WON : steps[currentIndex]?.instruction}
-      </p>
-      {fortificationLabel && (
-        <p className="phase-track__fortification" data-testid="combat-fortification-badge">
-          {fortificationLabel}
+      <div className="phase-track__sub">
+        <p className="phase-track__instruction" aria-live="polite">
+          {activeFighterLabel ? `${activeFighterLabel} — ` : ""}
+          {isWon ? FIGHT_WON : steps[currentIndex]?.instruction}
         </p>
-      )}
+        {fortificationLabel && (
+          <span className="phase-track__fortification" data-testid="combat-fortification-badge" role="status">
+            <TableGlyph name={TABLE_GLYPH_FORTIFIED} />
+            {fortificationLabel}
+          </span>
+        )}
+      </div>
     </section>
   );
 }

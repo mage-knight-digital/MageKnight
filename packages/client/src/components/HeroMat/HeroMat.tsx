@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import {
   formatEntityName,
   HERO_NAMES,
@@ -36,6 +36,14 @@ const TACTIC_CLOSE_UP_SCALE = 2.6;
 const FAME_BANNER_URL = assetUrl("icons/fame.png");
 const ARMOR_URL = assetUrl("icons/armor.png");
 
+function getSkillMonogram(skillName: string): string {
+  const words = skillName.trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0]?.[0] ?? ""}${words[1]?.[0] ?? ""}`.toUpperCase();
+  }
+  return skillName.trim().slice(0, 2).toUpperCase();
+}
+
 interface SkillTokenProps {
   readonly skillId: string;
   readonly action: LegalAction | undefined;
@@ -46,16 +54,27 @@ interface SkillTokenProps {
 /** The token can always be pointed at to read what it does, even when it can't be used. */
 function SkillToken({ skillId, action, label, onUse }: SkillTokenProps) {
   const textId = useId();
+  const src = skillImagePath(skillId);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const shortName = formatEntityName(skillId);
   return (
     <span>
       <button
         type="button"
         className="hero-mat__skill"
+        aria-label={failedSrc === src ? label : undefined}
         aria-disabled={!action}
         aria-describedby={textId}
         onClick={() => action && onUse(action)}
       >
-        <img src={skillImagePath(skillId)} alt={label} />
+        {failedSrc === src ? (
+          <span className="hero-mat__skill-fallback" aria-hidden="true" title={label}>
+            <span className="hero-mat__skill-monogram">{getSkillMonogram(shortName)}</span>
+            <span className="hero-mat__skill-fallback-name">{shortName}</span>
+          </span>
+        ) : (
+          <img src={src} alt={label} onError={() => setFailedSrc(src)} />
+        )}
       </button>
       <span className="hero-mat__closer" role="tooltip" id={textId}>
         <strong className="hero-mat__closer-name">{label}</strong>

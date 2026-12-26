@@ -13,11 +13,12 @@ import {
 /** Width over height of the card scans. */
 export const CARD_ASPECT = 1000 / 1400;
 
-/** Leaves an enemy's token and name in view above the card. */
-const STAGE_HEIGHT_SHARE = 0.525;
-const STAGE_MAX_HEIGHT = 720;
-/** Gap under the card, as a share of the viewport height. */
-const STAGE_BOTTOM_SHARE = 0.03;
+/** Leaves an enemy's token, traits, and action buttons clearly in view above the card. */
+const STAGE_HEIGHT_SHARE = 0.49;
+const STAGE_MAX_HEIGHT = 680;
+/** Gap under the card, as a share of the viewport height (floored at 24px on real screens). */
+const STAGE_BOTTOM_SHARE = 0.032;
+const STAGE_MIN_BOTTOM_MARGIN = 24;
 const STAGE_EDGE_MARGIN = 12;
 /** Matches .card-stage__beside padding-left (1.5rem at 16px). */
 const ASIDE_GAP = 24;
@@ -52,14 +53,18 @@ export interface CardStageAsideLayout {
   readonly isShort: boolean;
 }
 
-/** The card is held low and central, so the board or the enemy stays in view. */
+/** The card is held low and central, so the board or the enemy stays in view with >=24px bottom margin. */
 export function getCardStageRect(viewport: Viewport): CardStageRect {
+  const bottomMargin = Math.min(
+    Math.max(STAGE_MIN_BOTTOM_MARGIN, Math.round(viewport.height * STAGE_BOTTOM_SHARE)),
+    Math.max(STAGE_EDGE_MARGIN, Math.floor(viewport.height * 0.12)),
+  );
   const maxHeightForWidth = Math.max(1, (viewport.width - STAGE_EDGE_MARGIN * 2) / CARD_ASPECT);
   const height = Math.round(Math.min(viewport.height * STAGE_HEIGHT_SHARE, STAGE_MAX_HEIGHT, maxHeightForWidth));
   const width = Math.round(height * CARD_ASPECT);
   return {
     left: Math.round((viewport.width - width) / 2),
-    top: Math.round(viewport.height * (1 - STAGE_BOTTOM_SHARE) - height),
+    top: Math.max(STAGE_EDGE_MARGIN, Math.round(viewport.height - bottomMargin - height)),
     width,
     height,
   };

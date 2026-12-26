@@ -5,6 +5,7 @@ import { RUST_EVENT_ROUND_ENDED, RUST_EVENT_TURN_STARTED, type CardId } from "..
 import type { GameEvent } from "../../rust/generated/GameEvent";
 import { CARD_ASPECT, type Viewport } from "../CardInteraction/cardStageGeometry";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
+import { STANDARD_VIEW_MODE_OFFSETS } from "../../utils/carouselViewModes";
 import { getTableMiddle, getTableUnit } from "../../utils/tableLayout";
 
 const EVENT_CARD_PLAYED = "cardPlayed" as const;
@@ -173,7 +174,8 @@ export function getPlayedCardSlots(
   const baseHeight = getPlayedCardHeight(viewport);
   const baseWidth = baseHeight * CARD_ASPECT;
   const middle = getTableMiddle(viewport);
-  const handHeight = viewMode === "ready" ? viewport.height * CARD_FAN_BASE_SCALE : 0;
+  const readyLift = Math.max(0, -STANDARD_VIEW_MODE_OFFSETS.ready.yOffset) * viewport.height;
+  const handHeight = viewMode === "ready" ? viewport.height * CARD_FAN_BASE_SCALE + readyLift + 10 : 0;
 
   // When the corner plates meet (leaving no usable middle width), lift the row
   // into a visible band above the corner plates across the viewport width.

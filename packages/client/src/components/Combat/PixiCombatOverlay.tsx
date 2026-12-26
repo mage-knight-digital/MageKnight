@@ -5,7 +5,7 @@
  * enemies, the hand and the played cards stay crisp and un-tinted above it.
  */
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Assets, Sprite, Texture } from "pixi.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "@mage-knight/shared";
 import { UI_ART } from "../../assets/ui";
@@ -16,6 +16,13 @@ import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import type { Viewport } from "../CardInteraction/cardStageGeometry";
 import { Easing } from "../GameBoard/pixi/animations";
+
+const TIME_OF_DAY_ATTR = "data-time-of-day";
+
+function readDomIsNight(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.documentElement.getAttribute(TIME_OF_DAY_ATTR) === TIME_OF_DAY_NIGHT;
+}
 
 /** The table colour the battleground fades into, as "r g b". */
 const BATTLEGROUND_SHADES: Record<TimeOfDay, string> = {
@@ -84,8 +91,21 @@ export function PixiCombatOverlay() {
   });
   const { state } = useGame();
   const viewport = useViewport();
+  const [domIsNight, setDomIsNight] = useState<boolean>(readDomIsNight);
+
+  useEffect(() => {
+    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
+    const sync = () => setDomIsNight(readDomIsNight());
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: [TIME_OF_DAY_ATTR],
+    });
+    return () => observer.disconnect();
+  }, []);
+
   const timeOfDay: TimeOfDay =
-    state?.timeOfDay === TIME_OF_DAY_NIGHT ? TIME_OF_DAY_NIGHT : TIME_OF_DAY_DAY;
+    state?.timeOfDay === TIME_OF_DAY_NIGHT || domIsNight ? TIME_OF_DAY_NIGHT : TIME_OF_DAY_DAY;
 
   useEffect(() => {
     const root = rootContainerRef.current;
