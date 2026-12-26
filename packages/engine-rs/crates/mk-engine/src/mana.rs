@@ -909,10 +909,11 @@ pub(crate) fn mana_payment_options(
 
 /// Select the highest-priority mana source to pay a single `color`, short-circuiting
 /// on the first eligible source with zero heap allocations.
-fn select_borrowed_mana_payment(
+fn select_borrowed_mana_payment_with_gold_wild(
     state: &GameState,
     player_idx: usize,
     color: ManaColor,
+    allow_gold_wild: bool,
 ) -> Option<BorrowedManaPayment<'_>> {
     let gold_allowed = is_gold_mana_allowed(state, player_idx);
     if !is_color_spendable(color, gold_allowed, is_black_mana_allowed(state, player_idx)) {
@@ -920,9 +921,15 @@ fn select_borrowed_mana_payment(
     }
     // Capacity 0: no heap allocation.
     let search = PaymentSearchState::new(state, player_idx, 0);
-    let best = payment_candidates(state, player_idx, color, gold_allowed, &search)
-        .next()
-        .map(|(payment, _)| payment);
+    let best = payment_candidates(
+        state,
+        player_idx,
+        color,
+        allow_gold_wild && gold_allowed,
+        &search,
+    )
+    .next()
+    .map(|(payment, _)| payment);
     best
 }
 
@@ -932,12 +939,33 @@ pub(crate) fn select_mana_payment(
     player_idx: usize,
     color: ManaColor,
 ) -> Option<ManaPaymentSource> {
-    select_borrowed_mana_payment(state, player_idx, color).map(BorrowedManaPayment::into_owned)
+    select_borrowed_mana_payment_with_gold_wild(state, player_idx, color, true)
+        .map(BorrowedManaPayment::into_owned)
+}
+
+/// Select the highest-priority direct mana source matching `color` exactly
+/// (no Gold-as-wild substitution for basic colors), honoring day/night rules.
+pub(crate) fn select_direct_mana_payment(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> Option<ManaPaymentSource> {
+    select_borrowed_mana_payment_with_gold_wild(state, player_idx, color, false)
+        .map(BorrowedManaPayment::into_owned)
+}
+
+/// Whether the player has a direct mana source matching `color` exactly (zero allocations).
+pub(crate) fn has_direct_mana_source(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> bool {
+    select_borrowed_mana_payment_with_gold_wild(state, player_idx, color, false).is_some()
 }
 
 /// Check if a player can afford a single mana cost of `color` (zero heap allocations).
 pub(crate) fn can_afford_mana_cost(state: &GameState, player_idx: usize, color: ManaColor) -> bool {
-    select_borrowed_mana_payment(state, player_idx, color).is_some()
+    select_borrowed_mana_payment_with_gold_wild(state, player_idx, color, true).is_some()
 }
 
 /// Check if a player can afford all `costs` simultaneously.

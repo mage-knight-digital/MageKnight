@@ -98,6 +98,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             pursuing_enemies: Vec::new(),
             turn_number: 0,
             night_incantation_players: Default::default(),
+            magical_seals: Vec::new(),
+            combat_garrison_fame_gained: 0,
             event_buffer: Vec::new(),
             completed_combat: None,
         }

@@ -22,8 +22,9 @@ use mk_types::scoring::ExpansionId;
 use mk_types::state::GameState;
 
 use crate::lobby::{
-    apply_balanced_development, apply_city_level_override, apply_higher_level_variant_option,
-    apply_volkare_camp_variant, apply_volkare_difficulty_option, build_multiplayer_initial_events,
+    apply_balanced_development, apply_city_level_override, apply_competitive_variants,
+    apply_higher_level_variant_option, apply_volkare_camp_variant, apply_volkare_difficulty_option,
+    build_multiplayer_initial_events,
     constant_time_eq, generate_opaque_token, make_player_state_update, resolve_seed,
     validate_multiplayer_scenario, LobbyError,
 };
@@ -97,6 +98,7 @@ impl GameSession {
             higher_level_influence_per_level,
             volkare_combat_level,
             volkare_race_level,
+            variants,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -112,6 +114,12 @@ impl GameSession {
         if volkare_combat_level.is_some() || volkare_race_level.is_some() {
             return Err(LobbyError::InvalidPayload(
                 "Volkare difficulty options are not supported on training drills.".to_string(),
+            ));
+        }
+        if variants.as_ref().is_some_and(|v| v.magical_seals.is_some()) {
+            return Err(LobbyError::InvalidScenario(
+                "Magical Seals variant is only available for competitive multiplayer games (2-4 players)."
+                    .to_string(),
             ));
         }
         let mut result = try_create_training_game_with_options(
@@ -172,6 +180,7 @@ impl GameSession {
                 higher_level_influence_per_level: None,
                 volkare_combat_level: None,
                 volkare_race_level: None,
+                variants: None,
                 random_cities: false,
                 ambush_variant: false,
                 random_tile_orientation: false,
@@ -198,6 +207,7 @@ impl GameSession {
             higher_level_influence_per_level,
             volkare_combat_level,
             volkare_race_level,
+            variants,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -238,6 +248,7 @@ impl GameSession {
             volkare_combat_level,
             volkare_race_level,
         )?;
+        apply_competitive_variants(&mut scenario_config, 1, variants)?;
         let mut state =
             try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
                 .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
@@ -278,6 +289,7 @@ impl GameSession {
                 higher_level_influence_per_level: None,
                 volkare_combat_level: None,
                 volkare_race_level: None,
+                variants: None,
                 random_cities: false,
                 ambush_variant: false,
                 random_tile_orientation: false,
@@ -304,6 +316,7 @@ impl GameSession {
             higher_level_influence_per_level,
             volkare_combat_level,
             volkare_race_level,
+            variants,
             random_cities,
             ambush_variant,
             random_tile_orientation,
@@ -361,6 +374,7 @@ impl GameSession {
             volkare_combat_level,
             volkare_race_level,
         )?;
+        apply_competitive_variants(&mut scenario_config, player_count, variants)?;
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let any_team = players.iter().any(|player| player.team.is_some());
         let all_teams = players.iter().all(|player| player.team.is_some());
@@ -536,6 +550,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) higher_level_influence_per_level: Option<u32>,
     pub(crate) volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub(crate) volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
+    pub(crate) variants: Option<mk_types::state::CompetitiveVariantsConfig>,
 }
 
 #[derive(Debug, Default)]
@@ -562,6 +577,7 @@ pub(crate) struct NewGameParams {
     pub(crate) higher_level_influence_per_level: Option<u32>,
     pub(crate) volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     pub(crate) volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
+    pub(crate) variants: Option<mk_types::state::CompetitiveVariantsConfig>,
 }
 
 pub(crate) fn create_session_from_new_game(
@@ -583,6 +599,7 @@ pub(crate) fn create_session_from_new_game(
         higher_level_influence_per_level: params.higher_level_influence_per_level,
         volkare_combat_level: params.volkare_combat_level,
         volkare_race_level: params.volkare_race_level,
+        variants: params.variants,
         random_cities: params.random_cities.unwrap_or(false),
         ambush_variant: params.ambush_variant.unwrap_or(false),
         random_tile_orientation: params.random_tile_orientation.unwrap_or(false),

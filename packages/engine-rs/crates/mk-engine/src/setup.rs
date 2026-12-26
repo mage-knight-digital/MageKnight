@@ -103,12 +103,19 @@ fn create_player(
     hero: Hero,
     position: HexCoord,
     config: &ScenarioConfig,
+    fame_cap: Option<u32>,
     rng: &mut RngState,
 ) -> PlayerState {
     use mk_data::levels::{get_level_from_fame, get_level_stats, LEVEL_THRESHOLDS, MAX_LEVEL};
 
     let starting_level = config.starting_level.clamp(1, MAX_LEVEL);
-    let fame = config.starting_fame.max(LEVEL_THRESHOLDS[(starting_level - 1) as usize]);
+    let raw_fame = config
+        .starting_fame
+        .max(LEVEL_THRESHOLDS[(starting_level - 1) as usize]);
+    let fame = match fame_cap {
+        Some(cap) => raw_fame.min(cap),
+        None => raw_fame,
+    };
     let level = get_level_from_fame(fame);
     let stats = get_level_stats(level);
     let mut deck = build_starting_deck_for_expansions(hero, &config.enabled_expansions);
@@ -195,7 +202,7 @@ fn create_player(
         pending: mk_types::pending::PendingQueue::new(),
     };
     apply_scenario_skill_removals(&mut player, config);
-    if starting_level > 1 {
+    if starting_level > 1 && level > 1 {
         for color in hero_higher_level_crystals(hero) {
             crate::mana::gain_crystal(&mut player, color);
         }
@@ -421,9 +428,20 @@ fn build_solo_game(
     let portal_local = find_portal(hexes_def_for_portal).expect("Starting tile must have portal");
     let player_pos = HexCoord::new(portal_local.q, portal_local.r);
 
+    // Initialize magical seals before creating players so starting fame respects the cap.
+    let magical_seals = crate::fame::init_magical_seals(scenario_config.variants.magical_seals, &mut rng);
+    let initial_fame_cap = crate::fame::fame_cap_for_seals(&magical_seals);
+
     // Create player
     let player_id = "player_0";
-    let mut player = create_player(player_id, hero, player_pos, &scenario_config, &mut rng);
+    let mut player = create_player(
+        player_id,
+        hero,
+        player_pos,
+        &scenario_config,
+        initial_fame_cap,
+        &mut rng,
+    );
     crate::end_turn::promote_level_up_reward(&mut player);
 
     let initial_time = scenario_config.day_night_sequence.time_of_day_for_round(1);
@@ -563,6 +581,8 @@ fn build_solo_game(
 
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
+        magical_seals,
+        combat_garrison_fame_gained: 0,
 
         event_buffer: Vec::new(),
 
@@ -728,12 +748,23 @@ fn build_multiplayer_game(
     let portal_local = find_portal(hexes_def_for_portal).expect("Starting tile must have portal");
     let player_pos = HexCoord::new(portal_local.q, portal_local.r);
 
+    // Initialize magical seals before creating players so starting fame respects the cap.
+    let magical_seals = crate::fame::init_magical_seals(scenario_config.variants.magical_seals, &mut rng);
+    let initial_fame_cap = crate::fame::fame_cap_for_seals(&magical_seals);
+
     // Create players
     let mut players = Vec::with_capacity(player_count);
     let mut player_ids = Vec::with_capacity(player_count);
     for (i, &hero) in heroes.iter().enumerate() {
         let pid = format!("player_{}", i);
-        let mut player = create_player(&pid, hero, player_pos, &scenario_config, &mut rng);
+        let mut player = create_player(
+            &pid,
+            hero,
+            player_pos,
+            &scenario_config,
+            initial_fame_cap,
+            &mut rng,
+        );
         if let Some(team_arr) = resolved_teams {
             player.team = Some(team_arr[i]);
         }
@@ -902,6 +933,8 @@ fn build_multiplayer_game(
 
         turn_number: 0,
         night_incantation_players: BTreeSet::new(),
+        magical_seals,
+        combat_garrison_fame_gained: 0,
 
         event_buffer: Vec::new(),
 

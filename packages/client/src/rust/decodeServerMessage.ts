@@ -1,4 +1,5 @@
 import {
+  ALL_MANA_COLORS,
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
@@ -12,6 +13,8 @@ import {
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
+  isMagicalSealsVariant,
+  type ManaColor,
 } from "@mage-knight/shared";
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
@@ -21,6 +24,7 @@ import {
   ACTION_INITIATE_PVP,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_PROPOSE_VOLKARE_COOP,
+  ACTION_REMOVE_MAGICAL_SEAL,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_RESPOND_TO_VOLKARE_COOP,
@@ -119,6 +123,26 @@ function isDayNightSequence(value: unknown): boolean {
   }
 }
 
+function isCompetitiveVariantsConfig(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const seals = value["magicalSeals"];
+  return seals === undefined || seals === null || isMagicalSealsVariant(seals);
+}
+
+function isManaColorValue(value: unknown): value is ManaColor {
+  return typeof value === "string" && (ALL_MANA_COLORS as readonly string[]).includes(value);
+}
+
+function isMagicalSeal(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isCounter(value["row"]) &&
+    value["row"] >= 1 &&
+    isCounter(value["threshold"]) &&
+    isManaColorValue(value["color"])
+  );
+}
+
 function isTeam(value: unknown): boolean {
   return value === TEAM_A || value === TEAM_B;
 }
@@ -153,6 +177,7 @@ function isLobby(value: unknown): boolean {
       value["volkareRaceLevel"] === "fair" ||
       value["volkareRaceLevel"] === "tight" ||
       value["volkareRaceLevel"] === "thrilling") &&
+    (value["variants"] === undefined || isCompetitiveVariantsConfig(value["variants"])) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&
@@ -293,7 +318,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft,
+    higherLevelDraft, magicalSeals,
     pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
@@ -323,6 +348,8 @@ function isSnapshot(value: unknown): boolean {
     (concedeAllowed === undefined || typeof concedeAllowed === "boolean") &&
     (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
     (higherLevelDraft === undefined || typeof higherLevelDraft === "boolean") &&
+    (magicalSeals === undefined ||
+      (Array.isArray(magicalSeals) && magicalSeals.every(isMagicalSeal))) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault)) &&
     (pendingVolkareCoop === undefined || isVolkareCoopState(pendingVolkareCoop));
@@ -425,6 +452,9 @@ export function isActionToken(value: unknown): value is LegalAction {
   }
   if (variant === ACTION_FORCE_PVP_RETREAT) {
     return isHexCoord(payload["destination"]) && isCounter(payload["cost"]);
+  }
+  if (variant === ACTION_REMOVE_MAGICAL_SEAL) {
+    return isCounter(payload["row"]) && payload["row"] >= 1 && isManaColorValue(payload["mana_color"]);
   }
   return true;
 }

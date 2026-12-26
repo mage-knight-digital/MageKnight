@@ -173,6 +173,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::AssignPvpDamageToUnit { .. } => "AssignPvpDamageToUnit",
         LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact",
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat",
+        LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal",
         LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft",
         LegalAction::ProposeVolkareCoop { .. } => "ProposeVolkareCoop",
         LegalAction::RespondToVolkareCoop { .. } => "RespondToVolkareCoop",
@@ -286,6 +287,10 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         LegalAction::ForcePvpRetreat {
             destination: coord,
             cost: 2,
+        },
+        LegalAction::RemoveMagicalSeal {
+            row: 3,
+            mana_color: ManaColor::Red,
         },
         LegalAction::ResolveHigherLevelDraft {
             action: mk_types::legal_action::HigherLevelDraftAction::Finish,
@@ -529,7 +534,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 106);
+    assert_eq!(unique_tags.len(), 107);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -598,6 +603,7 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::PvpForcedRetreat { .. } => "pvpForcedRetreat",
         GameEvent::PvpAttackCancelled { .. } => "pvpAttackCancelled",
         GameEvent::PvpCombatEnded { .. } => "pvpCombatEnded",
+        GameEvent::MagicalSealRemoved { .. } => "magicalSealRemoved",
         GameEvent::GameEnded { .. } => "gameEnded",
     }
 }
@@ -1002,12 +1008,17 @@ fn all_game_event_samples() -> Vec<GameEvent> {
         },
         GameEvent::GameEnded {
             reason: SAMPLE_REASON.to_string(),
-            winning_player_id: Some(player_id),
+            winning_player_id: Some(player_id.clone()),
+        },
+        GameEvent::MagicalSealRemoved {
+            player_id,
+            row: 3,
+            mana_color: ManaColor::Red,
         },
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
-    assert_eq!(unique_tags.len(), 56);
+    assert_eq!(unique_tags.len(), 57);
 
     for event in &samples {
         let serialized = serde_json::to_value(event).unwrap();
@@ -1573,6 +1584,7 @@ async fn websocket_contract_fixture() {
         higher_level_influence_per_level: None,
         volkare_combat_level: None,
         volkare_race_level: None,
+        variants: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,

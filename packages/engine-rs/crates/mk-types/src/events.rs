@@ -489,6 +489,13 @@ pub enum GameEvent {
         aggressor_withdrew_to: Option<HexCoord>,
     },
 
+    /// A player permanently removed the lowest remaining Magical Seal (`#503`).
+    MagicalSealRemoved {
+        player_id: PlayerId,
+        row: u32,
+        mana_color: ManaColor,
+    },
+
     /// The game has ended.
     GameEnded {
         reason: String,

@@ -389,6 +389,7 @@ fn compute_wall_fortified_enemy_ids<'a>(
 fn install_combat_state(state: &mut GameState, player_idx: usize, combat: CombatState) {
     state.players[player_idx].healing_points = 0;
     state.completed_combat = None;
+    state.combat_garrison_fame_gained = 0;
     state.combat = Some(Box::new(combat));
 }
 
@@ -783,6 +784,7 @@ pub(crate) fn settle_defeated_enemies(
     }
 
     let mut base_fame = 0u32;
+    let mut garrison_base_fame = 0u32;
     let mut rep_delta = 0i32;
     let mut non_summoned_count = 0u32;
     let mut defeated_summoned_flags = Vec::with_capacity(enemy_indices.len());
@@ -804,12 +806,16 @@ pub(crate) fn settle_defeated_enemies(
                 defeated_token_ids.push(token_id.clone());
             }
             if let Some(def) = crate::combat_resolution::enemy_definition(enemy) {
-                base_fame += combat_enemy_defeat_fame(
+                let enemy_fame = combat_enemy_defeat_fame(
                     enemy,
                     def,
                     scenario_config,
                     combat.fame_multiplier,
                 );
+                base_fame += enemy_fame;
+                if enemy.is_required_for_conquest && !enemy.is_volkare() {
+                    garrison_base_fame += enemy_fame;
+                }
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
                 if let Some(faction) = def.faction.filter(|_| !enemy.is_faction_leader()) {
@@ -860,10 +866,20 @@ pub(crate) fn settle_defeated_enemies(
         &defeated_token_ids,
     );
     let total_fame_gained = base_fame + bonus_fame + scout_bonus;
-
-    if total_fame_gained > 0 {
-        player.fame += total_fame_gained;
-        combat.fame_gained += total_fame_gained;
+    let actual_fame_gained = crate::fame::award_fame_to_player(
+        player,
+        total_fame_gained,
+        crate::fame::fame_cap_for_seals(&state.magical_seals),
+    );
+    if actual_fame_gained > 0 {
+        combat.fame_gained += actual_fame_gained;
+        let (_non_garrison_actual, garrison_actual) =
+            crate::fame::split_capped_fame_non_garrison_first(
+                total_fame_gained,
+                garrison_base_fame,
+                actual_fame_gained,
+            );
+        state.combat_garrison_fame_gained += garrison_actual;
     }
     if non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;
@@ -899,7 +915,7 @@ pub(crate) fn settle_defeated_enemies(
     }
 
     Ok(DefeatSettlement {
-        total_fame_gained,
+        total_fame_gained: actual_fame_gained,
         non_summoned_count,
         defeated_summoned_flags,
         faction_tokens_drawn,

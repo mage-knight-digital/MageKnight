@@ -716,6 +716,10 @@ function extractSharedLaunchFields(
     startingLevel !== undefined ? config.higherLevelStart?.influencePerLevel : undefined;
   const volkareCombatLevel = config.volkareCombatLevel;
   const volkareRaceLevel = config.volkareRaceLevel;
+  const variants =
+    config.launchMode === GAME_LAUNCH_MODE_HOTSEAT && config.variants?.magicalSeals
+      ? { magicalSeals: config.variants.magicalSeals }
+      : undefined;
   const abandonFields = abandonCredentials
     ? {
         abandonSessionId: abandonCredentials.sessionId,
@@ -738,6 +742,7 @@ function extractSharedLaunchFields(
     higherLevelInfluencePerLevel,
     volkareCombatLevel,
     volkareRaceLevel,
+    variants,
     abandonFields,
   };
 }
@@ -810,6 +815,7 @@ function buildNewGameMessage(
     higherLevelInfluencePerLevel,
     volkareCombatLevel,
     volkareRaceLevel,
+    variants,
     abandonFields,
   } = extractSharedLaunchFields(config, abandonCredentials);
 
@@ -838,6 +844,7 @@ function buildNewGameMessage(
       ...(higherLevelInfluencePerLevel !== undefined ? { higherLevelInfluencePerLevel } : {}),
       ...(volkareCombatLevel !== undefined ? { volkareCombatLevel } : {}),
       ...(volkareRaceLevel !== undefined ? { volkareRaceLevel } : {}),
+      ...(variants ? { variants } : {}),
       ...abandonFields,
     };
   }

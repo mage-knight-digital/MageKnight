@@ -160,13 +160,12 @@ pub(crate) fn apply_discard_faction_token_for_bonus(
     };
 
     consume_faction_token(state, player_idx, owned_idx, faction, token_id);
-    let player = &mut state.players[player_idx];
     match bonus {
         FactionTokenDiscardBonus::Fame => {
-            player.fame += FACTION_TOKEN_INTERACTION_FAME;
+            crate::fame::award_fame(state, player_idx, FACTION_TOKEN_INTERACTION_FAME);
         }
         FactionTokenDiscardBonus::Influence => {
-            player.influence_points += FACTION_TOKEN_INTERACTION_INFLUENCE;
+            state.players[player_idx].influence_points += FACTION_TOKEN_INTERACTION_INFLUENCE;
         }
     }
 

@@ -464,7 +464,7 @@ fn apply_ring_fame_bonus(state: &mut GameState, player_idx: usize) {
     }
 
     if total_fame > 0 {
-        state.players[player_idx].fame += total_fame;
+        crate::fame::award_fame(state, player_idx, total_fame);
     }
 }
 
@@ -596,7 +596,7 @@ fn process_level_ups(state: &mut GameState, player_idx: usize) {
 
         // Blitz: grant bonus fame per line crossed, then loop to catch cascading level-ups
         if bonus_per_line > 0 {
-            state.players[player_idx].fame += bonus_per_line * lines_crossed;
+            crate::fame::award_fame(state, player_idx, bonus_per_line * lines_crossed);
         } else {
             break;
         }

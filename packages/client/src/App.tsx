@@ -200,6 +200,9 @@ export function App() {
         ...(params.volkareRaceLevel !== undefined
           ? { volkareRaceLevel: params.volkareRaceLevel }
           : {}),
+        ...(params.variants?.magicalSeals
+          ? { variants: { magicalSeals: params.variants.magicalSeals } }
+          : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

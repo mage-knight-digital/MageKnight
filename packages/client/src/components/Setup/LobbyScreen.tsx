@@ -13,6 +13,8 @@ import {
   TEAM_B,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_MAGICAL_SEALS,
+  formatMagicalSealsLabel,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
@@ -164,6 +166,9 @@ export function LobbyScreen({
                     : ""
                 })`
               : ""}
+            {lobby.variants?.magicalSeals
+              ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(lobby.variants.magicalSeals)})`
+              : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}
@@ -229,12 +234,22 @@ export function LobbyScreen({
               )}
             </div>
           )}
-          {nonStandardDayNight && (
+          {(nonStandardDayNight || lobby.variants?.magicalSeals) && (
             <dl className="setup-feature__facts">
-              <div>
-                <dt>Cycle</dt>
-                <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
-              </div>
+              {lobby.variants?.magicalSeals && (
+                <div>
+                  <dt>Variant</dt>
+                  <dd>
+                    {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(lobby.variants.magicalSeals)})
+                  </dd>
+                </div>
+              )}
+              {nonStandardDayNight && (
+                <div>
+                  <dt>Cycle</dt>
+                  <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
+                </div>
+              )}
             </dl>
           )}
           {openSeats > 0 && (

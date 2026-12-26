@@ -1425,6 +1425,15 @@ pub enum Team {
     TeamB,
 }
 
+/// Magical Seals competitive catch-up variant (Lost Legion, `#503`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MagicalSealsVariant {
+    Mild,
+    Heavy,
+}
+
 impl Team {
     /// Return the opposing team.
     pub const fn opponent(self) -> Self {

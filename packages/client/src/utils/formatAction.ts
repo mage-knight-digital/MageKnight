@@ -7,6 +7,7 @@ import {
   ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_PROPOSE_VOLKARE_COOP,
+  ACTION_REMOVE_MAGICAL_SEAL,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_RESPOND_TO_VOLKARE_COOP,
@@ -79,6 +80,10 @@ export function formatAction(action: LegalAction): string {
       : "Decline Volkare cooperative combat";
   }
 
+  if (ACTION_REMOVE_MAGICAL_SEAL in action) {
+    const { row, mana_color } = action.RemoveMagicalSeal;
+    return `Break row ${row} seal (${formatEntityName(mana_color)} mana)`;
+  }
   if ("PlayCardBasic" in action) {
     return `Play ${formatEntityName(action.PlayCardBasic.card_id)} (basic)`;
   }

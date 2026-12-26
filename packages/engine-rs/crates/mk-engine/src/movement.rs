@@ -2515,7 +2515,7 @@ pub(crate) fn execute_explore_with_params(
         fame += state.scenario_config.fame_per_city_tile_explored;
     }
     if fame > 0 {
-        state.players[player_idx].fame += fame;
+        crate::fame::award_fame(state, player_idx, fame);
         crate::end_turn::process_level_ups_pub(state, player_idx);
     }
 

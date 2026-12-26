@@ -50,10 +50,12 @@ from .vocabularies import (
 # - vocabulary v18 (#457): added PvP Melee artifact stealing & forced retreat actions and sources.
 # - vocabulary v19 (#546): added Shades of Tezla Starting at a Higher Level draft action, mode, and sources.
 # - vocabulary v20 (#491): added Volkare Cooperative Combat (Assault & Defense) actions, mode, and sources.
+# - vocabulary v21 (#499): added Volkare's Camp variant actions and sources (AddRegularUnitToOffer, PursueStragglers).
+# - vocabulary v22 (#503): added Lost Legion Magical Seals RemoveMagicalSeal action and sources.
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 21
+CHECKPOINT_VOCABULARY_VERSION = 22
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (

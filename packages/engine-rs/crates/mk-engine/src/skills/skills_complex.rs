@@ -1551,8 +1551,7 @@ pub(crate) fn resolve_dueling_fame_bonus(
         }
     }
 
-    state.players[player_idx].fame += fame_gained;
-    fame_gained
+    crate::fame::award_fame(state, player_idx, fame_gained)
 }
 
 

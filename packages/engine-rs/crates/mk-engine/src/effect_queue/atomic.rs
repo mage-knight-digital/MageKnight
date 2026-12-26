@@ -348,7 +348,7 @@ pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amoun
         // GoldenGrailFameTracking: +1 fame per wound healed (up to remaining limit)
         let fame_bonus = consume_golden_grail_fame(&mut state.active_modifiers, healed);
         if fame_bonus > 0 {
-            state.players[player_idx].fame += fame_bonus;
+            crate::fame::award_fame(state, player_idx, fame_bonus);
         }
 
         // GoldenGrailDrawOnHeal: draw 1 card per wound healed

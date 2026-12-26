@@ -3162,3 +3162,133 @@ test("sendNewGame forwards higherLevelStart and decodeServerMessage validates lo
     online.connection.disconnect();
   }
 });
+
+test("sendNewGame forwards variants only on hotseat and decodeServerMessage validates lobby variants and magicalSeals", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame({
+      launchMode: "solo",
+      playerIds: ["player_0"],
+      heroIds: ["arythea"],
+      seats: [{ playerId: "player_0", heroId: "arythea", controller: "local" }],
+      scenarioId: "solo_conquest",
+      variants: { magicalSeals: "heavy" },
+    });
+    const soloMsg = JSON.parse(conn.sent[0]!) as Record<string, unknown>;
+    expect(soloMsg["variants"]).toBeUndefined();
+
+    conn.connection.sendNewGame({
+      launchMode: "hotseat",
+      playerIds: ["player_0", "player_1"],
+      heroIds: ["arythea", "tovak"],
+      seats: [
+        { playerId: "player_0", heroId: "arythea", controller: "local" },
+        { playerId: "player_1", heroId: "tovak", controller: "local" },
+      ],
+      scenarioId: "full_conquest_2p",
+      variants: { magicalSeals: "heavy" },
+    });
+    const hotseatMsg = JSON.parse(conn.sent[1]!) as Record<string, unknown>;
+    expect(hotseatMsg["variants"]).toEqual({ magicalSeals: "heavy" });
+
+    // Snapshot magicalSeals validation
+    const updateBefore = conn.options.onGameUpdate.mock.calls.length;
+    const errBefore = conn.options.onError.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...createMinimalState(),
+          magicalSeals: [{ row: 2, threshold: 3, color: "gold" }],
+        },
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls.length).toBe(updateBefore + 1);
+    expect(conn.options.onGameUpdate.mock.calls[updateBefore]?.[0].magicalSeals).toEqual([
+      { row: 2, threshold: 3, color: "gold" },
+    ]);
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...createMinimalState(),
+          magicalSeals: [{ row: 2.5, threshold: 3, color: "gold" }],
+        },
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(conn.options.onError.mock.calls.length).toBe(errBefore + 1);
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const baseLobby = {
+      gameId: "SEAL99",
+      scenarioId: "full_conquest_2p",
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: "arythea", ready: false },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const validBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, variants: { magicalSeals: "mild" } },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].variants).toEqual({
+      magicalSeals: "mild",
+    });
+
+    const errBefore = online.options.onError.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, variants: { magicalSeals: "extreme" } },
+      })
+    );
+    expect(online.options.onError.mock.calls.length).toBe(errBefore + 1);
+  } finally {
+    online.connection.disconnect();
+  }
+
+  const actionConn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    const validBefore = actionConn.options.onGameUpdate.mock.calls.length;
+    actionConn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        events: [],
+        legal_actions: [{ RemoveMagicalSeal: { row: 3, mana_color: "blue" } }],
+        epoch: 3,
+      })
+    );
+    expect(actionConn.options.onGameUpdate.mock.calls.length).toBe(validBefore + 1);
+
+    const errBefore = actionConn.options.onError.mock.calls.length;
+    actionConn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        events: [],
+        legal_actions: [{ RemoveMagicalSeal: {} }],
+        epoch: 4,
+      })
+    );
+    expect(actionConn.options.onError.mock.calls.length).toBe(errBefore + 1);
+  } finally {
+    actionConn.connection.disconnect();
+  }
+});
