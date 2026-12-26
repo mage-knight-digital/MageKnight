@@ -443,7 +443,7 @@ pub struct PlayerState {
     pub turn_move_history: Vec<HexCoord>,
 
     // Fame & Level
-    pub fame: u32,
+    pub fame: i32,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub relic_pieces: u32,
     pub level: u32,
@@ -2097,6 +2097,9 @@ pub struct ScenarioConfig {
     /// Volkare's Quest (#508) scenario configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volkare_quest: Option<VolkareQuestConfig>,
+    /// Auctioning the Heroes variant (#475): resolve hero selection via bidding in `GamePhase::Setup`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auction_heroes: bool,
     /// Exact number of countryside tiles containing a Magical Glade to include in the deck.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub countryside_glade_tile_count: Option<u32>,
@@ -2228,6 +2231,45 @@ pub struct InitialAaDraftState {
     /// Set when `place_initial_tiles()` is called before initial draft completes.
     #[serde(default)]
     pub place_initial_tiles_on_finish: bool,
+}
+
+/// Sub-phase within `GamePhase::Setup` when Auctioning the Heroes (#475) is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum HeroAuctionSubPhase {
+    Picking,
+    ChallengeCheck,
+    Bidding,
+}
+
+/// Persistent state for the Auctioning the Heroes variant (#475) during `GamePhase::Setup`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeroAuctionState {
+    pub selection_order: Vec<PlayerId>,
+    pub available_heroes: Vec<Hero>,
+    pub assigned_heroes: BTreeMap<PlayerId, Hero>,
+    pub bids_paid: BTreeMap<PlayerId, u32>,
+    pub sub_phase: HeroAuctionSubPhase,
+    pub picker_id: PlayerId,
+    pub nominated_hero: Option<Hero>,
+    pub highest_bidder: Option<PlayerId>,
+    pub highest_bid: u32,
+    pub folded: Vec<PlayerId>,
+    /// Front element is the sole active responder during `ChallengeCheck` / `Bidding`.
+    pub awaiting_response: Vec<PlayerId>,
+}
+
+impl HeroAuctionState {
+    /// Player ID that must act next during the auction.
+    pub fn current_actor_id(&self) -> Option<&PlayerId> {
+        match self.sub_phase {
+            HeroAuctionSubPhase::Picking => Some(&self.picker_id),
+            HeroAuctionSubPhase::ChallengeCheck | HeroAuctionSubPhase::Bidding => {
+                self.awaiting_response.first()
+            }
+        }
+    }
 }
 
 /// Full game state.
@@ -2369,6 +2411,10 @@ pub struct GameState {
     /// Active pre-game AA draft state for the Drafting at the Start variant (#493).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_aa_draft: Option<InitialAaDraftState>,
+
+    /// Active Auctioning the Heroes state during `GamePhase::Setup` (#475).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hero_auction: Option<HeroAuctionState>,
 
     /// Transient buffer for events emitted during effect queue resolution (e.g. auto-resolved choices).
     /// Drained by the action pipeline after each action. Not persisted or serialized.

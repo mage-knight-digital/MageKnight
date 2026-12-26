@@ -80,7 +80,7 @@ mod tests {
 // =============================================================================
 
 struct PreCombatSnapshot {
-    fame: u32,
+    fame: i32,
     hand_size: usize,
     crystals_total: u8,
     units_wounded: usize,
@@ -113,7 +113,7 @@ struct CombatScore {
 impl CombatScore {
     fn evaluate(pre: &PreCombatSnapshot, state: &GameState) -> Self {
         let player = &state.players[0];
-        let fame_gained = player.fame.saturating_sub(pre.fame);
+        let fame_gained = player.fame.saturating_sub(pre.fame).max(0) as u32;
         let wounds_taken = player.wounds_received_this_turn.hand
             + player.wounds_received_this_turn.discard;
         // Only count non-wound cards remaining (wounds in hand shouldn't be a bonus)

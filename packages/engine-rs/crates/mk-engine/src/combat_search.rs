@@ -506,7 +506,7 @@ pub fn search_combat_greedy(
 
 #[derive(Clone)]
 struct PreCombatSnapshot {
-    fame: u32,
+    fame: i32,
     crystals_total: u8,
     units_wounded: usize,
 }
@@ -561,7 +561,7 @@ struct CombatScore {
 impl CombatScore {
     fn evaluate(pre: &PreCombatSnapshot, state: &GameState, w: &CombatEvalWeights) -> Self {
         let player = &state.players[0];
-        let fame_gained = player.fame.saturating_sub(pre.fame);
+        let fame_gained = player.fame.saturating_sub(pre.fame).max(0) as u32;
         let wounds = player.wounds_received_this_turn;
         let wounds_taken = state.completed_combat.as_ref()
             .map_or(wounds.hand + wounds.discard, |end| end.wounds_taken);
@@ -2242,6 +2242,7 @@ fn build_combat_transposition_key(
         ghostly_attacks: _,
         pending_ghostly_attack,
         combat_garrison_fame_gained,
+        hero_auction: _,
         volkare_quest: _,
         initial_aa_draft: _,
     } = state;
@@ -2386,7 +2387,7 @@ fn build_combat_transposition_key(
     enc.write_if_changed(root_player.is_some_and(|rp| *id == rp.id), |e| {
         e.write_str(id.as_str());
     });
-    enc.write_u32(*fame);
+    enc.write_u32(((*fame << 1) ^ (*fame >> 31)) as u32);
     enc.write_u32(*relic_pieces);
     enc.write_u32(*level);
     enc.write_i8(*reputation);
@@ -3774,7 +3775,7 @@ fn upper_bound(
 
     let max_attack = max_remaining_attack(state);
 
-    let fame_gained_so_far = player.fame.saturating_sub(pre.fame);
+    let fame_gained_so_far = player.fame.saturating_sub(pre.fame).max(0) as u32;
     let max_fame = if let Some(ref combat) = state.combat {
         let remaining: Vec<(u32, u32)> = combat
             .enemies

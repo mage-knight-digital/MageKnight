@@ -59,9 +59,10 @@ pub fn get_level_stats(level: u32) -> LevelStats {
 }
 
 /// Calculate level from fame. Scans thresholds from highest to lowest.
-pub fn get_level_from_fame(fame: u32) -> u32 {
+/// Negative fame values (from Hero Auction debt) always resolve to Level 1.
+pub fn get_level_from_fame(fame: i32) -> u32 {
     for level in (1..=MAX_LEVEL).rev() {
-        if fame >= LEVEL_THRESHOLDS[(level - 1) as usize] {
+        if fame >= LEVEL_THRESHOLDS[(level - 1) as usize] as i32 {
             return level;
         }
     }
@@ -69,8 +70,8 @@ pub fn get_level_from_fame(fame: u32) -> u32 {
 }
 
 /// Get levels crossed when gaining fame (old_fame -> new_fame).
-/// Returns empty vec if no level-ups occurred.
-pub fn get_levels_crossed(old_fame: u32, new_fame: u32) -> Vec<u32> {
+/// Returns empty vec if no level-ups occurred (including crossing from negative fame to 0..=2).
+pub fn get_levels_crossed(old_fame: i32, new_fame: i32) -> Vec<u32> {
     let old_level = get_level_from_fame(old_fame);
     let new_level = get_level_from_fame(new_fame);
 
@@ -135,6 +136,19 @@ mod tests {
     #[test]
     fn levels_crossed_decrease_returns_empty() {
         assert!(get_levels_crossed(10, 5).is_empty());
+    }
+
+    #[test]
+    fn negative_fame_stays_level_1_and_crossing_zero_grants_no_level_up() {
+        assert_eq!(get_level_from_fame(-1), 1);
+        assert_eq!(get_level_from_fame(-2), 1);
+        assert_eq!(get_level_from_fame(-119), 1);
+        assert_eq!(get_level_from_fame(i32::MIN), 1);
+        assert!(get_levels_crossed(-4, 0).is_empty());
+        assert!(get_levels_crossed(-4, 1).is_empty());
+        assert!(get_levels_crossed(-2, 2).is_empty());
+        assert_eq!(get_levels_crossed(-4, 3), vec![2]);
+        assert_eq!(get_levels_crossed(-4, 8), vec![2, 3]);
     }
 
     #[test]

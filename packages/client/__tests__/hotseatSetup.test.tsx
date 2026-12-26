@@ -2396,6 +2396,7 @@ describe("The Hidden Valley", () => {
       undefined,
       undefined,
       undefined,
+      undefined,
       true
     );
     expect(enabled?.draftAtStart).toBe(true);
@@ -2423,6 +2424,7 @@ describe("The Hidden Valley", () => {
       false,
       undefined,
       RAMPAGE_VARIANT_NONE,
+      undefined,
       undefined,
       undefined,
       undefined,

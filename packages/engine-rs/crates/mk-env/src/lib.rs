@@ -374,7 +374,7 @@ impl SingleEnv {
         self.action_history.clear();
     }
 
-    fn fame(&self) -> u32 {
+    fn fame(&self) -> i32 {
         self.state.players[0].fame
     }
 
@@ -1076,7 +1076,7 @@ impl VecEnv {
                 let step = mk_features::encode_step(
                     &search_state.state, 0, &search_state.action_set,
                 );
-                Ok((step, search_state.state.players[0].fame as i32))
+                Ok((step, search_state.state.players[0].fame))
             })
             .collect();
         let encoded: Vec<(EncodedStep, i32)> = encoded.into_iter().collect::<Result<_, _>>()?;
@@ -1102,7 +1102,7 @@ impl VecEnv {
         let encoded: Vec<(EncodedStep, i32)> = self
             .envs
             .par_iter()
-            .map(|env| (env.encode(), env.fame() as i32))
+            .map(|env| (env.encode(), env.fame()))
             .collect();
 
         let steps: Vec<EncodedStep> = encoded.iter().map(|(s, _)| s.clone()).collect();
@@ -1120,7 +1120,7 @@ impl VecEnv {
 
         // Capture fames, wounds, hex counts, positions, move points, combat, and achievements before stepping
         let in_combat_before: Vec<bool> = self.envs.iter().map(|e| e.state.combat.is_some()).collect();
-        let fames_before: Vec<i32> = self.envs.iter().map(|e| e.fame() as i32).collect();
+        let fames_before: Vec<i32> = self.envs.iter().map(|e| e.fame()).collect();
         let wounds_before: Vec<i32> = self.envs.iter().map(|e| e.wound_count()).collect();
         let achievements_before: Vec<i32> = self.envs.iter().map(|e| achievement_score_no_wounds(&e.state)).collect();
         let hexes_before: Vec<usize> = self.envs.iter().map(|e| e.state.map.hexes.len()).collect();
@@ -1209,7 +1209,7 @@ impl VecEnv {
             applied_actions.push(*clamped_idx as i32);
             let env = &self.envs[i];
             let done = *game_ended || env.is_done();
-            let fame_now = env.fame() as i32;
+            let fame_now = env.fame();
             fame_deltas.push(fame_now - fames_before[i]);
             dones.push(done);
             fames_after.push(fame_now);
@@ -1320,7 +1320,7 @@ impl VecEnv {
                 .par_iter()
                 .map(|&index| {
                     let env = &self.envs[index];
-                    (env.encode(), env.fame() as i32)
+                    (env.encode(), env.fame())
                 })
                 .collect();
             let steps: Vec<EncodedStep> = encoded.iter().map(|(step, _)| step.clone()).collect();

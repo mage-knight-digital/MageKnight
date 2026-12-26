@@ -377,7 +377,7 @@ fn hidden_red_and_blue_defer_fame_until_reveal_and_checkpoint_undo() {
     let pre_fame = state.players[0].fame;
     let defeat_events = declare_and_resolve_siege(&mut state, &mut undo, 0, 0, 10);
 
-    assert_eq!(state.players[0].fame, pre_fame + base_fame);
+    assert_eq!(state.players[0].fame, pre_fame + base_fame as i32);
     assert_eq!(state.combat.as_ref().unwrap().fame_gained, base_fame);
     let view = to_client_state(&state, &p0);
     let combat_view = view.combat.unwrap();
@@ -391,7 +391,7 @@ fn hidden_red_and_blue_defer_fame_until_reveal_and_checkpoint_undo() {
 
     let block_res = apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase);
     assert!(!undo.can_undo(), "reveal at Block must checkpoint undo");
-    assert_eq!(state.players[0].fame, pre_fame + base_fame + 1);
+    assert_eq!(state.players[0].fame, pre_fame + base_fame as i32 + 1);
     assert_eq!(state.combat.as_ref().unwrap().fame_gained, base_fame + 1);
     assert!(block_res.events.iter().any(|e| matches!(
         e,
@@ -422,10 +422,10 @@ fn hidden_red_and_blue_defer_fame_until_reveal_and_checkpoint_undo() {
     );
     let pre_fame2 = state2.players[0].fame;
     declare_and_resolve_siege(&mut state2, &mut undo2, 0, 0, 10);
-    assert_eq!(state2.players[0].fame, pre_fame2 + base_fame);
+    assert_eq!(state2.players[0].fame, pre_fame2 + base_fame as i32);
     let end_res = apply(&mut state2, &mut undo2, 0, &LegalAction::EndCombatPhase);
     assert!(!undo2.can_undo());
-    assert_eq!(state2.players[0].fame, pre_fame2 + base_fame + 1);
+    assert_eq!(state2.players[0].fame, pre_fame2 + base_fame as i32 + 1);
     assert!(end_res.events.iter().any(|e| matches!(
         e,
         GameEvent::FameGained { amount: 1, .. }
@@ -619,10 +619,10 @@ fn other_player_fortified_site_half_fame_includes_settled_interactive_bonus() {
     let base_fame = get_enemy(ENEMY_PROWLERS).unwrap().fame;
     let pre_fame = state.players[0].fame;
     declare_and_resolve_siege(&mut state, &mut undo, 0, 0, 10);
-    assert_eq!(state.players[0].fame, pre_fame + base_fame + 1);
+    assert_eq!(state.players[0].fame, pre_fame + base_fame as i32 + 1);
 
     apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase);
-    assert_eq!(state.players[0].fame, pre_fame + (base_fame + 1).div_ceil(2));
+    assert_eq!(state.players[0].fame, pre_fame + (base_fame + 1).div_ceil(2) as i32);
 }
 
 #[test]
@@ -789,7 +789,7 @@ fn blue_deferred_on_block_defeat_and_rival_keep_garrison_settlement() {
     );
     // Block -> AssignDamage triggers DefeatIfBlocked; Blue is still hidden (RuledOutRed).
     apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase);
-    assert_eq!(state.players[0].fame, pre_fame + base_fame);
+    assert_eq!(state.players[0].fame, pre_fame + base_fame as i32);
     assert_eq!(
         to_client_state(&state, &p0).combat.unwrap().enemies[0].fame,
         base_fame
@@ -799,7 +799,7 @@ fn blue_deferred_on_block_defeat_and_rival_keep_garrison_settlement() {
     // AssignDamage -> Attack reveals Blue, awards deferred +1 Fame, emits FameGained, checkpoints undo.
     let attack_res = apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase);
     assert!(!undo.can_undo());
-    assert_eq!(state.players[0].fame, pre_fame + base_fame + 1);
+    assert_eq!(state.players[0].fame, pre_fame + base_fame as i32 + 1);
     assert!(attack_res.events.iter().any(|e| matches!(
         e,
         GameEvent::InteractiveCombatDieRevealed {
@@ -855,10 +855,10 @@ fn blue_deferred_on_block_defeat_and_rival_keep_garrison_settlement() {
     );
     let keep_pre_fame = keep_state.players[0].fame;
     declare_and_resolve_siege(&mut keep_state, &mut keep_undo, 0, 0, 10);
-    assert_eq!(keep_state.players[0].fame, keep_pre_fame + base_fame);
+    assert_eq!(keep_state.players[0].fame, keep_pre_fame + base_fame as i32);
     apply(&mut keep_state, &mut keep_undo, 0, &LegalAction::EndCombatPhase);
     assert_eq!(
         keep_state.players[0].fame,
-        keep_pre_fame + (base_fame + 1).div_ceil(2)
+        keep_pre_fame + (base_fame + 1).div_ceil(2) as i32
     );
 }

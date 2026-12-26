@@ -57,7 +57,7 @@ enum PostActionEvent {
 pub(super) struct EventContext {
     player_id: PlayerId,
     pre_position: Option<HexCoord>,
-    pre_fame: u32,
+    pre_fame: i32,
     pre_combat: bool,
     pre_pvp_combat: bool,
     pre_level: u32,
@@ -268,7 +268,7 @@ impl EventContext {
         if post_fame > self.pre_fame {
             delta_events.push(GameEvent::FameGained {
                 player_id: self.player_id.clone(),
-                amount: post_fame - self.pre_fame,
+                amount: post_fame.abs_diff(self.pre_fame),
             });
         }
 
@@ -344,12 +344,12 @@ impl EventContext {
                 .filter_map(|(_, _, n)| *n)
                 .sum();
             let mut capped_budgets = crate::fame::fame_cap(state)
-                .filter(|&cap| post_fame == cap)
+                .filter(|&cap| post_fame == i32::try_from(cap).unwrap_or(i32::MAX))
                 .map(|_| {
                     crate::fame::split_capped_fame_non_garrison_first(
                         total_base,
                         garrison_base,
-                        post_fame.saturating_sub(self.pre_fame),
+                        post_fame.saturating_sub(self.pre_fame).max(0) as u32,
                     )
                 });
             for (enemy_id, is_garrison, nominal) in defeated {
@@ -917,6 +917,9 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::ResolvePityWound { .. } => "ResolvePityWound".to_string(),
         LegalAction::ResolveInitialAaDraft { .. } => "ResolveInitialAaDraft".to_string(),
         LegalAction::ResolveDraftedAaInsert { .. } => "ResolveDraftedAaInsert".to_string(),
+        LegalAction::PickAuctionHero { .. } => "PickAuctionHero".to_string(),
+        LegalAction::BidHeroAuction { .. } => "BidHeroAuction".to_string(),
+        LegalAction::PassHeroAuction => "PassHeroAuction".to_string(),
         LegalAction::SelectInteractiveCombatColor { .. } => {
             "SelectInteractiveCombatColor".to_string()
         }
@@ -1016,6 +1019,9 @@ fn action_detail(action: &LegalAction) -> Option<String> {
         } else {
             "keep wounds".to_string()
         }),
+        LegalAction::PickAuctionHero { hero } => Some(format!("{hero:?}")),
+        LegalAction::BidHeroAuction { fame } => Some(format!("{fame} fame")),
+        LegalAction::PassHeroAuction => None,
         LegalAction::SelectInteractiveCombatColor { .. } => None,
         LegalAction::ResolveBannerProtection { remove_all } => Some(if *remove_all {
             "remove wounds".to_string()

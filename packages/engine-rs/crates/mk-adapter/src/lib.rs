@@ -388,7 +388,7 @@ impl GameAdapter for MkAdapter {
                 .contains(PlayerFlags::HAS_RESTED_THIS_TURN);
 
         MkSnapshot {
-            fame_before: state.players[0].fame as i32,
+            fame_before: state.players[0].fame,
             wounds_before: wound_count_in_hand(state),
             achievements_before: achievement_score_no_wounds(state),
             hexes_before: state.map.hexes.len(),
@@ -411,7 +411,7 @@ impl GameAdapter for MkAdapter {
         _config: &MkConfig,
     ) -> MkStepSignals {
         let state = &env_state.state;
-        let fame_now = state.players[0].fame as i32;
+        let fame_now = state.players[0].fame;
 
         // New hex = visited_hexes grew (hex tracking updated during step)
         let new_hex = if env_state.visited_hexes.len() > snapshot.visited_hexes_before {
@@ -521,7 +521,7 @@ impl GameAdapter for MkAdapter {
     }
 
     fn primary_signal(env_state: &MkEnvState) -> i32 {
-        env_state.state.players[0].fame as i32
+        env_state.state.players[0].fame
     }
 }
 

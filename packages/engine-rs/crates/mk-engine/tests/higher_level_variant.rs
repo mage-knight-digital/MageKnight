@@ -89,7 +89,7 @@ fn apply_higher_level_variant_validates_bounds_and_sets_flags() {
     apply_higher_level_variant(&mut relic_l2, 2, None).unwrap();
     assert_eq!(relic_l2.starting_level, 2);
     assert_eq!(relic_l2.starting_fame, LEVEL_THRESHOLDS[1]);
-    assert_eq!(mk_data::levels::get_level_from_fame(relic_l2.starting_fame), 2);
+    assert_eq!(mk_data::levels::get_level_from_fame(relic_l2.starting_fame as i32), 2);
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn level_3_rulebook_example_and_leftover_influence_gives_plus_1_fame_total() {
     let mut undo = UndoStack::new();
 
     let initial_fame = state.players[0].fame;
-    assert_eq!(initial_fame, LEVEL_THRESHOLDS[2]);
+    assert_eq!(initial_fame, LEVEL_THRESHOLDS[2] as i32);
     let initial_offer_aas = state.offers.advanced_actions.clone();
     let initial_aa_deck_len = state.decks.advanced_action_deck.len();
     let initial_unit_deck_len = state.decks.unit_deck.len();

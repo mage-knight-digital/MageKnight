@@ -806,8 +806,7 @@ fn resolve_site_conquest(
             };
             let reduction = garrison_awarded.saturating_sub(target_half_fame);
             if reduction > 0 {
-                state.players[player_idx].fame =
-                    state.players[player_idx].fame.saturating_sub(reduction);
+                state.players[player_idx].fame -= reduction as i32;
             }
             if site_conquered {
                 if let Some(hex_coord) = summary.combat_hex_coord {

@@ -25,6 +25,7 @@
 .player-entry__team--team_a { background: rgba(68, 138, 255, 0.22); color: #90caf9; }
 .player-entry__team--team_b { background: rgba(255, 112, 67, 0.22); color: #ffab91; }
 .player-entry__standing { font-size: 0.95em; }
+.player-entry__fame--negative { color: #ffab91; }
 .player-entry__skip { font-size: 0.95em; color: var(--resist-fire); }
 .player-entry--eliminated { opacity: 0.55; }
 .player-entry__eliminated { font-size: 0.95em; color: var(--resist-fire); font-weight: 600; }

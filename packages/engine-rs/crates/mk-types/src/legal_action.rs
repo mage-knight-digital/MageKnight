@@ -6,8 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::{
-    BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, ManaColor, ManaSourceType,
-    MazePath, PvpArtifactLocation, PvpDefenderAttendance, SidewaysAs, Terrain,
+    BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, Hero, ManaColor,
+    ManaSourceType, MazePath, PvpArtifactLocation, PvpDefenderAttendance, SidewaysAs, Terrain,
 };
 use crate::hex::HexCoord;
 use crate::ids::{
@@ -531,6 +531,16 @@ pub enum LegalAction {
     ResolveDraftedAaInsert {
         selection_index: usize,
     },
+    /// Nominate an available Hero during the Auctioning the Heroes setup phase (`#475`).
+    PickAuctionHero {
+        hero: Hero,
+    },
+    /// Challenge or raise/match during Auctioning the Heroes (`#475`).
+    BidHeroAuction {
+        fame: u32,
+    },
+    /// Agree with the pick or fold from the current Hero auction (`#475`).
+    PassHeroAuction,
     /// Interactive Combat (`#488`): overseer secretly selects a spare mana die color.
     SelectInteractiveCombatColor {
         color: ManaColor,

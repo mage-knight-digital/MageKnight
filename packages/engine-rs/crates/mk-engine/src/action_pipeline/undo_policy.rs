@@ -232,7 +232,10 @@ impl UndoPolicy {
             | LegalAction::ChoosePvpAttendance { .. }
             | LegalAction::ForcePvpRetreat { .. }
             | LegalAction::ResolveInitialAaDraft { .. }
-            | LegalAction::ResolveDraftedAaInsert { .. } => Self::Checkpoint,
+            | LegalAction::ResolveDraftedAaInsert { .. }
+            | LegalAction::PickAuctionHero { .. }
+            | LegalAction::BidHeroAuction { .. }
+            | LegalAction::PassHeroAuction => Self::Checkpoint,
         };
 
         if is_cross_player {

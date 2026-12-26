@@ -183,12 +183,20 @@ export function HeroMat({ tabs }: HeroMatProps) {
               {player.armor}
             </span>
             <span
-              className="hero-mat__piece hero-mat__piece--fame"
+              className={[
+                "hero-mat__piece",
+                "hero-mat__piece--fame",
+                player.fame < 0 && "hero-mat__piece--negative",
+              ]
+                .filter(Boolean)
+                .join(" ")}
               style={{ backgroundImage: `url("${FAME_BANNER_URL}")` }}
               title={
-                nextLevelFame === null
-                  ? `Fame ${player.fame}`
-                  : `Fame ${player.fame}. Level up at ${nextLevelFame}.`
+                player.fame < 0
+                  ? `Fame ${player.fame} (track space ${120 + player.fame}). Level up at ${nextLevelFame ?? 3}.`
+                  : nextLevelFame === null
+                    ? `Fame ${player.fame}`
+                    : `Fame ${player.fame}. Level up at ${nextLevelFame}.`
               }
             >
               <span className="visually-hidden">Fame </span>
