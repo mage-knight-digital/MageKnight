@@ -280,7 +280,12 @@ pub(super) fn apply_tactic_on_pick_effects(
         }
         TACTIC_RETHINK | TACTIC_MANA_STEAL | TACTIC_PREPARATION => {
             if let Some(pending) = build_turn_start_tactic_pending(state, player_idx, tid) {
-                state.players[player_idx].pending.active = Some(pending);
+                let queue = &mut state.players[player_idx].pending;
+                if queue.active.is_some() {
+                    queue.stashed_turn_start_pending = Some(Box::new(pending));
+                } else {
+                    queue.active = Some(pending);
+                }
             }
         }
         _ => {} // Other tactics: no on-pick effect

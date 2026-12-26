@@ -6001,7 +6001,7 @@ mod tests {
         );
         place_players_adjacent(&mut state, city_pos);
         let expected_len =
-            mk_data::city_garrison::get_city_garrison(BasicManaColor::Blue, 2).len();
+            mk_data::city_garrison::get_scaled_city_garrison(BasicManaColor::Blue, 2).len();
         assert!(expected_len >= 2);
 
         let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);

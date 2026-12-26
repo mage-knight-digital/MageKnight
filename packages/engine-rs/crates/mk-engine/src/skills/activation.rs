@@ -664,6 +664,15 @@ pub(crate) fn apply_borrowed_skill(
             skill_id.as_str()
         )));
     }
+    if matches!(def.usage_type, SkillUsageType::OncePerTurn)
+        && state.players[player_idx]
+            .flags
+            .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+    {
+        return Err(ApplyError::InternalError(
+            "Once-per-turn skills cannot be borrowed in limited combat".into(),
+        ));
+    }
 
     // Compendium special cases for Krang's flip-capable and wheel skills:
     match skill_id.as_str() {

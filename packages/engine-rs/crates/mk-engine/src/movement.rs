@@ -2558,7 +2558,7 @@ pub(crate) fn execute_explore_with_params(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use mk_data::city_garrison::get_city_garrison;
+    use mk_data::city_garrison::get_scaled_city_garrison;
     use mk_data::cards::{CARD_CRYSTAL_MASTERY, CARD_POWER_OF_CRYSTALS};
     use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_PROWLERS, ENEMY_SORCERERS};
     use mk_data::enemy_piles::format_enemy_token_id;
@@ -3550,8 +3550,8 @@ pub(crate) mod tests {
         let result = execute_move(&mut state, 0, HexCoord::new(1, 0)).unwrap();
         assert!(result.assault);
 
-        let expected = get_city_garrison(BasicManaColor::Blue, 8).len();
-        assert!(expected > get_city_garrison(BasicManaColor::Blue, 1).len());
+        let expected = get_scaled_city_garrison(BasicManaColor::Blue, 8).len();
+        assert!(expected > get_scaled_city_garrison(BasicManaColor::Blue, 1).len());
         assert_eq!(state.combat.as_ref().unwrap().enemies.len(), expected);
     }
 
@@ -5970,13 +5970,13 @@ pub(crate) mod tests {
         // 2. Assault via execute_move draws the Red garrison at level 5 and sets combat city_color=Red.
         let result = execute_move(&mut state, 0, center).unwrap();
         assert!(result.assault);
-        let expected_garrison = get_city_garrison(BasicManaColor::Red, 5);
+        let expected_garrison = get_scaled_city_garrison(BasicManaColor::Red, 5);
         let actual_garrison: Vec<EnemyColor> = state.map.hexes[&center.key()]
             .enemies
             .iter()
             .map(|e| e.color)
             .collect();
-        assert_eq!(actual_garrison.as_slice(), expected_garrison);
+        assert_eq!(actual_garrison, expected_garrison);
         let combat_city_color = state.combat.as_ref().unwrap().city_color;
         assert_eq!(combat_city_color, Some(BasicManaColor::Red));
 

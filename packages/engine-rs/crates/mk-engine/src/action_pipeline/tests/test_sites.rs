@@ -4457,6 +4457,38 @@ fn white_city_add_elite_executes() {
 }
 
 #[test]
+fn white_city_add_elite_draws_from_front_of_unit_deck() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_player_on_conquered_city(&mut state, BasicManaColor::White);
+    state.players[0].influence_points = 5;
+    state.offers.units.clear();
+    state.decks.unit_deck = vec![
+        mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES),
+        mk_types::ids::UnitId::from(UNIT_PEASANTS),
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AddEliteToOffer,
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(
+        state.offers.units,
+        vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)]
+    );
+    assert_eq!(
+        state.decks.unit_deck,
+        vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)]
+    );
+}
+
+#[test]
 fn white_city_recruit_all_types() {
     // White city should allow recruiting units that normally require Village-only
     let mut state = setup_playing_game(vec![CARD_MARCH]);

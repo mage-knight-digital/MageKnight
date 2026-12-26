@@ -7644,7 +7644,7 @@ mod tests {
     async fn city_level_validates_and_overrides_solo_conquest_garrisons_over_http_ws_and_local() {
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
-        use mk_data::city_garrison::get_city_garrison;
+        use mk_data::city_garrison::get_scaled_city_garrison;
         use mk_data::scenarios::{SCENARIO_FULL_CONQUEST_2P, SCENARIO_SOLO_CONQUEST};
         use mk_types::enums::{BasicManaColor, SiteType, TileId};
         use mk_types::hex::HexCoord;
@@ -7869,7 +7869,7 @@ mod tests {
                 .map(|e| e.color)
                 .collect(),
         );
-        let expected_green = sorted_colors(get_city_garrison(BasicManaColor::Green, 9).to_vec());
+        let expected_green = sorted_colors(get_scaled_city_garrison(BasicManaColor::Green, 9));
         assert_eq!(actual_green, expected_green);
 
         state.combat = None;
@@ -7883,8 +7883,8 @@ mod tests {
                 .map(|e| e.color)
                 .collect(),
         );
-        let expected_blue = sorted_colors(get_city_garrison(BasicManaColor::Blue, 9).to_vec());
-        let blue_level_8 = sorted_colors(get_city_garrison(BasicManaColor::Blue, 8).to_vec());
+        let expected_blue = sorted_colors(get_scaled_city_garrison(BasicManaColor::Blue, 9));
+        let blue_level_8 = sorted_colors(get_scaled_city_garrison(BasicManaColor::Blue, 8));
         assert_eq!(actual_blue, expected_blue);
         assert_ne!(actual_blue, blue_level_8);
 
