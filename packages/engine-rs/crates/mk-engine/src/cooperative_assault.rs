@@ -346,7 +346,7 @@ pub(crate) fn city_garrison_size(state: &GameState, hex_coord: HexCoord, hex_sta
         return 0;
     };
     let city_level = crate::movement::city_level_at(state, hex_coord);
-    mk_data::city_garrison::get_city_garrison(city_color, city_level).len() as u32
+    mk_data::city_garrison::get_scaled_city_garrison(city_color, city_level).len() as u32
 }
 
 /// Get the garrison size (number of enemies) for a city hex.
@@ -6037,6 +6037,36 @@ mod tests {
         assert!(
             city_hex.enemies.iter().all(|e| !e.is_revealed),
             "Drawn city defenders must start face-down until each participant enters"
+        );
+    }
+
+    #[test]
+    fn full_cooperation_4p_level_14_undrawn_city_enumerates_without_panic() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 0);
+        state.cities.insert(
+            city_pos.key(),
+            CityState {
+                color: BasicManaColor::Blue,
+                garrison: Vec::new(),
+                level: 14,
+            },
+        );
+        place_players_adjacent(&mut state, city_pos);
+        let expected_len =
+            mk_data::city_garrison::get_scaled_city_garrison(BasicManaColor::Blue, 14).len() as u32;
+        assert_eq!(
+            city_garrison_size(&state, city_pos, state.map.hexes.get(&city_pos.key()).unwrap()),
+            expected_len
+        );
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::ProposeCooperativeAssault { hex_coord, .. } if *hex_coord == city_pos
+            )),
+            "ProposeCooperativeAssault must enumerate for an undrawn level-14 city without panicking"
         );
     }
 

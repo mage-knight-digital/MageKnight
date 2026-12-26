@@ -36,6 +36,7 @@ import {
   SCENARIO_BLITZ_CONQUEST_2P,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_BLITZ_CONQUEST_4P,
+  SCENARIO_BLITZ_CONQUEST_5P,
   SCENARIO_CONQUER_AND_HOLD_2P,
   SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
   SCENARIO_CONQUER_AND_HOLD_3P,
@@ -60,12 +61,14 @@ import {
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_FULL_CONQUEST_5P,
   SCENARIO_FULL_CONQUEST_4P_TEAMS,
   VOLKARE_CAMP_TILE_EXCLUDED,
   supportsVolkareCampVariant,
   SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES,
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_FULL_COOPERATION_3P,
+  SCENARIO_FULL_COOPERATION_4P,
   SCENARIO_LOST_RELIC_COMPETITIVE,
   SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   SCENARIO_LOST_RELIC_COMPETITIVE_3P,
@@ -133,7 +136,7 @@ import { MarchReview } from "./MarchReview";
 import { SCENARIO_MAPS, type ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import "./SetupScreen.css";
 
-const SETUP_MAX_PLAYERS = 4;
+const SETUP_MAX_PLAYERS = 5;
 const SETUP_PLAYER_ID_PREFIX = "player_" as const;
 const SETUP_SCENARIO_STANDARD = "standard" as const;
 const SETUP_SCENARIO_SOLO_CONQUEST = "solo_conquest" as const;
@@ -201,7 +204,7 @@ type SetupScenarioCategory =
   | typeof SETUP_CATEGORY_CONQUEST
   | typeof SETUP_CATEGORY_DRILLS;
 
-type SetupPlayerCount = 1 | 2 | 3 | 4;
+type SetupPlayerCount = 1 | 2 | 3 | 4 | 5;
 
 /** Scenarios and drills the engine can set up. */
 type EngineScenarioId = keyof typeof SCENARIO_MAPS;
@@ -289,15 +292,16 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     title: "Full Conquest",
     tagline: "Conquer every city in 6 rounds",
     premise:
-      "The Council's full campaign. Two to four Mage Knights race across a sprawling map, building strength to storm and hold every city on the board before their rivals do.",
+      "The Council's full campaign. Two to five Mage Knights race across a sprawling map, building strength to storm and hold every city on the board before their rivals do. At 5 players, Volkare's Camp joins as a fifth city.",
     launchVariants: {
       2: { scenarioId: SCENARIO_FULL_CONQUEST_2P },
       3: { scenarioId: SCENARIO_FULL_CONQUEST_3P },
       4: { scenarioId: SCENARIO_FULL_CONQUEST_4P },
+      5: { scenarioId: SCENARIO_FULL_CONQUEST_5P },
     },
     cityLevelInfo: { defaultLevel: 4, defaultLabel: "4" },
     minPlayers: 2,
-    maxPlayers: 4,
+    maxPlayers: 5,
     rounds: 6,
     tableLength: "2 to 3 hours",
     objective: "Conquer every city",
@@ -338,17 +342,19 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     title: "Full Cooperation",
     tagline: "Conquer every city together in 6 rounds",
     premise:
-      "Two or three Mage Knights unite as a single team against the realm. Coordinate around the Dummy player's clock, vote out spent Tactics, and storm every city together to claim a shared score.",
+      "Two to four Mage Knights unite as a single team against the realm. Coordinate around the Dummy player's clock and storm every city together to claim a shared score. At 4 players, all 6 Tactics stay in play and Volkare's Camp joins as a fifth city.",
     launchVariants: {
       2: { scenarioId: SCENARIO_FULL_COOPERATION_2P },
       3: { scenarioId: SCENARIO_FULL_COOPERATION_3P },
+      4: { scenarioId: SCENARIO_FULL_COOPERATION_4P },
     },
     cityLevelVariants: {
       2: { defaultLevel: 5, defaultLabel: "5 / 5 / 8" },
       3: { defaultLevel: 5, defaultLabel: "5 / 5 / 5 / 11" },
+      4: { defaultLevel: 5, defaultLabel: "5 / 5 / 5 / 5 / 14" },
     },
     minPlayers: 2,
-    maxPlayers: 3,
+    maxPlayers: 4,
     rounds: 6,
     tableLength: "2 to 3 hours",
     objective: "Conquer every city together",
@@ -364,10 +370,11 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
       2: { scenarioId: SCENARIO_BLITZ_CONQUEST_2P },
       3: { scenarioId: SCENARIO_BLITZ_CONQUEST_3P },
       4: { scenarioId: SCENARIO_BLITZ_CONQUEST_4P },
+      5: { scenarioId: SCENARIO_BLITZ_CONQUEST_5P },
     },
     cityLevelInfo: { defaultLevel: 3, defaultLabel: "3" },
     minPlayers: 2,
-    maxPlayers: 4,
+    maxPlayers: 5,
     rounds: 4,
     tableLength: "60 to 90 minutes",
     objective: "First to conquer",

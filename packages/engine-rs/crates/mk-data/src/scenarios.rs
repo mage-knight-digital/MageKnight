@@ -36,19 +36,23 @@ define_scenarios!(
     SCENARIO_FIRST_RECONNAISSANCE_2P => ("first_reconnaissance_2p", first_reconnaissance_2p),
     SCENARIO_FIRST_RECONNAISSANCE_3P => ("first_reconnaissance_3p", first_reconnaissance_3p),
     SCENARIO_FIRST_RECONNAISSANCE_4P => ("first_reconnaissance_4p", first_reconnaissance_4p),
+    SCENARIO_FIRST_RECONNAISSANCE_5P => ("first_reconnaissance_5p", first_reconnaissance_5p),
     SCENARIO_FULL_CONQUEST_2P => ("full_conquest_2p", full_conquest_2p),
     SCENARIO_FULL_CONQUEST_3P => ("full_conquest_3p", full_conquest_3p),
     SCENARIO_FULL_CONQUEST_4P => ("full_conquest_4p", full_conquest_4p),
+    SCENARIO_FULL_CONQUEST_5P => ("full_conquest_5p", full_conquest_5p),
     SCENARIO_FULL_CONQUEST_4P_TEAMS => ("full_conquest_4p_teams", full_conquest_4p_teams),
     SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES => ("full_conquest_4p_teams_2cities", full_conquest_4p_teams_2cities),
     SCENARIO_BLITZ_CONQUEST_2P => ("blitz_conquest_2p", blitz_conquest_2p),
     SCENARIO_BLITZ_CONQUEST_3P => ("blitz_conquest_3p", blitz_conquest_3p),
     SCENARIO_BLITZ_CONQUEST_4P => ("blitz_conquest_4p", blitz_conquest_4p),
+    SCENARIO_BLITZ_CONQUEST_5P => ("blitz_conquest_5p", blitz_conquest_5p),
     SCENARIO_MINE_LIBERATION_2P => ("mine_liberation_2p", mine_liberation_2p),
     SCENARIO_MINE_LIBERATION_3P => ("mine_liberation_3p", mine_liberation_3p),
     SCENARIO_MINE_LIBERATION_4P => ("mine_liberation_4p", mine_liberation_4p),
     SCENARIO_FULL_COOPERATION_2P => ("full_cooperation_2p", full_cooperation_2p),
     SCENARIO_FULL_COOPERATION_3P => ("full_cooperation_3p", full_cooperation_3p),
+    SCENARIO_FULL_COOPERATION_4P => ("full_cooperation_4p", full_cooperation_4p),
     SCENARIO_CONQUER_AND_HOLD_2P => ("conquer_and_hold_2p", conquer_and_hold_2p),
     SCENARIO_CONQUER_AND_HOLD_3P => ("conquer_and_hold_3p", conquer_and_hold_3p),
     SCENARIO_CONQUER_AND_HOLD_4P => ("conquer_and_hold_4p", conquer_and_hold_4p),
@@ -525,6 +529,21 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
     }
 }
 
+/// First Reconnaissance — 5-player Lost Legion "More Players" variant.
+///
+/// Scales 4p settings by +2 countryside, +1 non-city core, unchanged city count (1).
+/// Requires Lost Legion for Wolfhawk and expansion tiles (Countryside 12-14, Core 9-10).
+pub fn first_reconnaissance_5p() -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count: 13,
+        core_tile_count: 3,
+        min_players: 5,
+        max_players: 5,
+        enabled_expansions: vec![ExpansionId::LostLegion],
+        ..first_reconnaissance_4p()
+    }
+}
+
 fn portal_return_scoring() -> ScenarioScoringConfig {
     ScenarioScoringConfig {
         base_score_mode: BaseScoreMode::None,
@@ -943,6 +962,23 @@ pub fn full_conquest_4p() -> ScenarioConfig {
     }
 }
 
+/// Full Conquest — 5-player Lost Legion "More Players" variant.
+///
+/// Scales 4p settings by +2 countryside, +1 non-city core, and +1 city slot filled by
+/// Volkare's Camp (`CityReplacementGuaranteed`) alongside the 4 base City tiles.
+pub fn full_conquest_5p() -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count: 13,
+        core_tile_count: 4,
+        city_tile_count: 5,
+        min_players: 5,
+        max_players: 5,
+        enabled_expansions: vec![ExpansionId::LostLegion],
+        volkare_camp_tile: VolkareCampTileMode::CityReplacementGuaranteed,
+        ..full_conquest_4p()
+    }
+}
+
 fn full_conquest_team_scoring() -> ScenarioScoringConfig {
     ScenarioScoringConfig {
         base_score_mode: BaseScoreMode::LowestFame,
@@ -1265,6 +1301,24 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
         scoring_config: Some(blitz_conquest_scoring()),
+    }
+}
+
+/// Blitz Conquest — 5-player Lost Legion "More Players" variant.
+///
+/// Keeps Blitz's `Open4` shape, 1 extra Source die (8 total), and 1 extra Unit offer slot
+/// (8 total), scaling 4p tiles by +2 countryside, +1 non-city core, and +1 city slot
+/// filled by Volkare's Camp (`CityReplacementGuaranteed`).
+pub fn blitz_conquest_5p() -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count: 11,
+        core_tile_count: 4,
+        city_tile_count: 5,
+        min_players: 5,
+        max_players: 5,
+        enabled_expansions: vec![ExpansionId::LostLegion],
+        volkare_camp_tile: VolkareCampTileMode::CityReplacementGuaranteed,
+        ..blitz_conquest_4p()
     }
 }
 
@@ -1860,6 +1914,20 @@ pub fn full_cooperation_2p() -> ScenarioConfig {
 /// Dummy Player active (picks tactic before humans). Competitive spells and interactive skills removed.
 pub fn full_cooperation_3p() -> ScenarioConfig {
     full_cooperation_base(3, 10, 3, 4, vec![5, 5, 5, 11])
+}
+
+/// Full Cooperation — 4-player Lost Legion "More Players" variant.
+///
+/// Scales 3p settings by +2 countryside, +1 non-city core, and +1 city slot filled by
+/// Volkare's Camp (`CityReplacementGuaranteed`). Declares `VoteOne` like `lost_relic_coop_4p`,
+/// which `effective_tactic_removal_mode(4, config)` overrides to `None` per Lost Legion rules
+/// so all 6 Tactics remain available every round for 4 humans + Dummy.
+pub fn full_cooperation_4p() -> ScenarioConfig {
+    ScenarioConfig {
+        enabled_expansions: vec![ExpansionId::LostLegion],
+        volkare_camp_tile: VolkareCampTileMode::CityReplacementGuaranteed,
+        ..full_cooperation_base(4, 12, 4, 5, vec![5, 5, 5, 5, 14])
+    }
 }
 
 /// Predefined Conquer and Hold map layout on Chiral-A flower lattice around `StartingB` at `(0,0)`.
@@ -3080,19 +3148,23 @@ mod tests {
             (SCENARIO_FIRST_RECONNAISSANCE_2P, "first_reconnaissance_2p", first_reconnaissance_2p),
             (SCENARIO_FIRST_RECONNAISSANCE_3P, "first_reconnaissance_3p", first_reconnaissance_3p),
             (SCENARIO_FIRST_RECONNAISSANCE_4P, "first_reconnaissance_4p", first_reconnaissance_4p),
+            (SCENARIO_FIRST_RECONNAISSANCE_5P, "first_reconnaissance_5p", first_reconnaissance_5p),
             (SCENARIO_FULL_CONQUEST_2P, "full_conquest_2p", full_conquest_2p),
             (SCENARIO_FULL_CONQUEST_3P, "full_conquest_3p", full_conquest_3p),
             (SCENARIO_FULL_CONQUEST_4P, "full_conquest_4p", full_conquest_4p),
+            (SCENARIO_FULL_CONQUEST_5P, "full_conquest_5p", full_conquest_5p),
             (SCENARIO_FULL_CONQUEST_4P_TEAMS, "full_conquest_4p_teams", full_conquest_4p_teams),
             (SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES, "full_conquest_4p_teams_2cities", full_conquest_4p_teams_2cities),
             (SCENARIO_BLITZ_CONQUEST_2P, "blitz_conquest_2p", blitz_conquest_2p),
             (SCENARIO_BLITZ_CONQUEST_3P, "blitz_conquest_3p", blitz_conquest_3p),
             (SCENARIO_BLITZ_CONQUEST_4P, "blitz_conquest_4p", blitz_conquest_4p),
+            (SCENARIO_BLITZ_CONQUEST_5P, "blitz_conquest_5p", blitz_conquest_5p),
             (SCENARIO_MINE_LIBERATION_2P, "mine_liberation_2p", mine_liberation_2p),
             (SCENARIO_MINE_LIBERATION_3P, "mine_liberation_3p", mine_liberation_3p),
             (SCENARIO_MINE_LIBERATION_4P, "mine_liberation_4p", mine_liberation_4p),
             (SCENARIO_FULL_COOPERATION_2P, "full_cooperation_2p", full_cooperation_2p),
             (SCENARIO_FULL_COOPERATION_3P, "full_cooperation_3p", full_cooperation_3p),
+            (SCENARIO_FULL_COOPERATION_4P, "full_cooperation_4p", full_cooperation_4p),
             (SCENARIO_CONQUER_AND_HOLD_2P, "conquer_and_hold_2p", conquer_and_hold_2p),
             (SCENARIO_CONQUER_AND_HOLD_3P, "conquer_and_hold_3p", conquer_and_hold_3p),
             (SCENARIO_CONQUER_AND_HOLD_4P, "conquer_and_hold_4p", conquer_and_hold_4p),
@@ -3346,6 +3418,7 @@ mod tests {
                 id,
                 SCENARIO_FULL_COOPERATION_2P
                     | SCENARIO_FULL_COOPERATION_3P
+                    | SCENARIO_FULL_COOPERATION_4P
                     | SCENARIO_LOST_RELIC_COOP_2P
                     | SCENARIO_LOST_RELIC_COOP_3P
                     | SCENARIO_LOST_RELIC_COOP_4P
@@ -3569,10 +3642,42 @@ mod tests {
     fn full_cooperation_2p_and_3p_config_values() {
         assert!(ALL_SCENARIO_IDS.contains(&SCENARIO_FULL_COOPERATION_2P));
         assert!(ALL_SCENARIO_IDS.contains(&SCENARIO_FULL_COOPERATION_3P));
+        assert!(ALL_SCENARIO_IDS.contains(&SCENARIO_FULL_COOPERATION_4P));
 
-        for (id, players, countryside, core, cities, levels) in [
-            (SCENARIO_FULL_COOPERATION_2P, 2, 8, 2, 3, vec![5, 5, 8]),
-            (SCENARIO_FULL_COOPERATION_3P, 3, 10, 3, 4, vec![5, 5, 5, 11]),
+        for (id, players, countryside, core, cities, levels, expected_eff_removal, expected_expansions, expected_camp_mode) in [
+            (
+                SCENARIO_FULL_COOPERATION_2P,
+                2,
+                8,
+                2,
+                3,
+                vec![5, 5, 8],
+                TacticRemovalMode::VoteOne,
+                &[][..],
+                VolkareCampTileMode::Excluded,
+            ),
+            (
+                SCENARIO_FULL_COOPERATION_3P,
+                3,
+                10,
+                3,
+                4,
+                vec![5, 5, 5, 11],
+                TacticRemovalMode::VoteOne,
+                &[][..],
+                VolkareCampTileMode::Excluded,
+            ),
+            (
+                SCENARIO_FULL_COOPERATION_4P,
+                4,
+                12,
+                4,
+                5,
+                vec![5, 5, 5, 5, 14],
+                TacticRemovalMode::None,
+                &[ExpansionId::LostLegion][..],
+                VolkareCampTileMode::CityReplacementGuaranteed,
+            ),
         ] {
             let config = get_scenario(id).expect("full cooperation scenario must exist");
             assert_eq!(config.min_players, players);
@@ -3581,6 +3686,8 @@ mod tests {
             assert_eq!(config.core_tile_count, core);
             assert_eq!(config.city_tile_count, cities);
             assert_eq!(config.city_levels, levels);
+            assert_eq!(config.enabled_expansions, expected_expansions);
+            assert_eq!(config.volkare_camp_tile, expected_camp_mode);
             assert_eq!(config.map_shape, MapShape::Open5);
             assert_eq!(config.day_rounds, 3);
             assert_eq!(config.night_rounds, 3);
@@ -3597,7 +3704,7 @@ mod tests {
             assert!(is_cooperative_scenario(&config));
             assert_eq!(
                 effective_tactic_removal_mode(players as usize, &config),
-                TacticRemovalMode::VoteOne
+                expected_eff_removal
             );
 
             let scoring = config.scoring_config.expect("must have scoring config");

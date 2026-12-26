@@ -22,6 +22,7 @@ import {
   HERO_TOVAK,
   HERO_WOLFHAWK,
   SCENARIO_BLITZ_CONQUEST_3P,
+  SCENARIO_BLITZ_CONQUEST_5P,
   SCENARIO_CONQUER_AND_HOLD_2P,
   SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
   SCENARIO_CONQUER_AND_HOLD_3P,
@@ -40,8 +41,10 @@ import {
   SCENARIO_DRUID_NIGHTS_EPIC_COMPETITIVE_3P,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_FULL_CONQUEST_5P,
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_FULL_COOPERATION_3P,
+  SCENARIO_FULL_COOPERATION_4P,
   SCENARIO_LOST_RELIC_COMPETITIVE,
   SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   SCENARIO_LOST_RELIC_COMPETITIVE_3P,
@@ -122,8 +125,14 @@ describe("hotseat setup", () => {
     expect(getSetupScenarioLaunchConfig("full_conquest", 4)?.scenarioId).toBe(
       SCENARIO_FULL_CONQUEST_4P
     );
+    expect(getSetupScenarioLaunchConfig("full_conquest", 5)?.scenarioId).toBe(
+      SCENARIO_FULL_CONQUEST_5P
+    );
     expect(getSetupScenarioLaunchConfig("blitz_conquest", 3)?.scenarioId).toBe(
       SCENARIO_BLITZ_CONQUEST_3P
+    );
+    expect(getSetupScenarioLaunchConfig("blitz_conquest", 5)?.scenarioId).toBe(
+      SCENARIO_BLITZ_CONQUEST_5P
     );
     expect(getSetupScenarioLaunchConfig("mine_liberation", 2)?.scenarioId).toBe(
       SCENARIO_MINE_LIBERATION_2P
@@ -140,7 +149,9 @@ describe("hotseat setup", () => {
     expect(getSetupScenarioLaunchConfig("full_cooperation", 3)?.scenarioId).toBe(
       SCENARIO_FULL_COOPERATION_3P
     );
-    expect(getSetupScenarioLaunchConfig("full_cooperation", 4)).toBeUndefined();
+    expect(getSetupScenarioLaunchConfig("full_cooperation", 4)?.scenarioId).toBe(
+      SCENARIO_FULL_COOPERATION_4P
+    );
     expect(getSetupScenarioLaunchConfig("conquer_and_hold", 2)?.scenarioId).toBe(
       SCENARIO_CONQUER_AND_HOLD_2P
     );
@@ -448,6 +459,60 @@ describe("The Lost Relic (Cooperative & Solo)", () => {
     }
     expect(getSetupScenarioLaunchConfig(SCENARIO_LOST_RELIC_SOLO, 1)?.scenarioId).toBe(SCENARIO_LOST_RELIC_SOLO);
     expect(getSetupScenarioMap(SCENARIO_LOST_RELIC_SOLO, 1)).toHaveLength(10);
+  });
+
+  it("maps 5p competitive and 4p coop scenarios and auto-enables Lost Legion / Wolfhawk", () => {
+    expect(getSetupScenarioMap("full_conquest", 5)).toHaveLength(23);
+    expect(getSetupScenarioMap("blitz_conquest", 5)).toHaveLength(21);
+    expect(getSetupScenarioMap("full_cooperation", 4)).toHaveLength(22);
+
+    const dom = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} onComplete={() => {}} />
+    );
+    const { click, button } = setupControls(dom);
+    try {
+      click("Full Conquest");
+      expect(button("The Lost Legion").disabled).toBe(false);
+      click("5");
+      expect(button("The Lost Legion").disabled).toBe(true);
+      expect(button("The Lost Legion").getAttribute("aria-pressed")).toBe("true");
+      click("Take your seats");
+      click("Wolfhawk");
+      expect(dom.container.textContent).toContain("Wolfhawk");
+      click("IAdventure");
+      click("4");
+      expect(button("The Lost Legion").disabled).toBe(false);
+      expect(button("The Lost Legion").getAttribute("aria-pressed")).toBe("false");
+      click("Take your seats");
+      expect(dom.container.textContent).not.toContain("Wolfhawk");
+    } finally {
+      dom.unmount();
+    }
+
+    const created: CreateOnlineRoomParams[] = [];
+    const onlineDom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onCreateOnlineRoom={(params) => void created.push(params)}
+      />
+    );
+    const onlineControls = setupControls(onlineDom);
+    try {
+      onlineControls.click("Full Conquest");
+      onlineControls.click("5");
+      onlineControls.click("Choose your hero");
+      onlineControls.click("Wolfhawk");
+      onlineControls.click("Create room");
+      expect(created).toEqual([
+        {
+          playerCount: 5,
+          scenarioId: SCENARIO_FULL_CONQUEST_5P,
+          heroId: HERO_WOLFHAWK,
+        },
+      ]);
+    } finally {
+      onlineDom.unmount();
+    }
   });
 
   it("enables Lost Legion only at 4p coop and clears Wolfhawk when switching 4p -> 3p", () => {

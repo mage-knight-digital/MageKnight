@@ -6,11 +6,14 @@ import {
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
+  EXPANSION_LOST_LEGION,
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
+  HERO_WOLFHAWK,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
+  SCENARIO_FULL_CONQUEST_5P,
   SCENARIO_FULL_COOPERATION_2P,
   SCENARIO_LOST_RELIC_COMPETITIVE_2P,
   TIME_OF_DAY_DAY,
@@ -29,6 +32,7 @@ import {
   ERR_GAME_NOT_FOUND,
   ERR_HERO_ALREADY_TAKEN,
   ERR_HERO_NOT_AVAILABLE,
+  ERR_INVALID_PLAYER_COUNT,
   ERR_PROTOCOL_MISMATCH,
   LOBBY_STATUS_LOBBY,
   LOBBY_STATUS_STARTED,
@@ -1578,5 +1582,98 @@ describe("online setup & lobby UI rendering", () => {
         happyDom.restore();
       }
     }
+  });
+
+  it("propagates lobby.enabledExpansions to LobbyScreen and JoinGame and supports 5p copy", () => {
+    expect(formatOnlineError(ERR_INVALID_PLAYER_COUNT)).toBe(
+      "Online games require between 2 and 5 players."
+    );
+    const menuHtml = renderToStaticMarkup(
+      <MainMenu
+        onSelectSolo={() => {}}
+        onSelectCreate={() => {}}
+        onSelectJoin={() => {}}
+        onSelectHotseat={() => {}}
+      />
+    );
+    expect(menuHtml).toContain("2–5 players");
+    expect(menuHtml).toContain("2–5 on one device");
+
+    // A 2p room whose Volkare's Camp variant enabled Lost Legion must show Wolfhawk
+    // even though full_conquest_2p alone does not require Lost Legion.
+    const dynamicExpansionLobby: LobbyState = {
+      gameId: "VLC002",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      enabledExpansions: [EXPANSION_LOST_LEGION],
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+    const joinHtml = renderToStaticMarkup(
+      <JoinGame
+        serverUrl="http://localhost:3000"
+        initialLobby={dynamicExpansionLobby}
+        onJoined={() => {}}
+        onBackToMenu={() => {}}
+      />
+    );
+    expect(joinHtml).toContain("Wolfhawk");
+
+    const fivePlayerLobby: LobbyState = {
+      gameId: "FIVE55",
+      scenarioId: SCENARIO_FULL_CONQUEST_5P,
+      playerCount: 5,
+      status: LOBBY_STATUS_LOBBY,
+      enabledExpansions: [EXPANSION_LOST_LEGION],
+      slots: Array.from({ length: 5 }, (_, i) => ({
+        playerId: `player_${i}`,
+        heroId: i === 0 ? HERO_WOLFHAWK : null,
+        ready: i === 0,
+      })),
+    };
+    const lobbyHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={fivePlayerLobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(lobbyHtml).toContain("Waiting for four players to pick a hero");
+    expect(lobbyHtml).toContain("Wolfhawk");
+
+    const allChoosingLobby: LobbyState = {
+      ...fivePlayerLobby,
+      slots: fivePlayerLobby.slots.map((slot) => ({ ...slot, heroId: null, ready: false })),
+    };
+    const allChoosingHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={allChoosingLobby}
+        myPlayerId="player_1"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(allChoosingHtml).toContain("Pick your hero");
+    expect(allChoosingHtml).toContain("Wolfhawk");
+
+    const dynamicLobbyHtml = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={dynamicExpansionLobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+    expect(dynamicLobbyHtml).toContain("Wolfhawk");
   });
 });

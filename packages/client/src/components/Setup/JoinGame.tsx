@@ -67,8 +67,11 @@ export function JoinGame({
   const mountedRef = useRef(true);
 
   const availableHeroes = useMemo(
-    () => getAvailableHeroes(getScenarioExpansions(lobby?.scenarioId)),
-    [lobby?.scenarioId]
+    () =>
+      getAvailableHeroes(
+        getScenarioExpansions(lobby?.scenarioId, lobby?.enabledExpansions)
+      ),
+    [lobby?.scenarioId, lobby?.enabledExpansions]
   );
   const mySeatIndex = lobby?.slots.findIndex((slot) => slot.playerId === null) ?? -1;
   /** The room as it will look once this player has joined with the hero they picked. */
