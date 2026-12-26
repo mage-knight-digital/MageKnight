@@ -911,7 +911,7 @@ fn sword_of_justice_block_phase_retroactive_fame_and_summoned_exclusion() {
         assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
 
         play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
-        assert_eq!(state.players[0].fame, expected_fame);
+        assert_eq!(state.players[0].fame, expected_fame as i32);
         assert_eq!(state.combat.as_ref().unwrap().fame_gained, expected_fame);
     }
 }

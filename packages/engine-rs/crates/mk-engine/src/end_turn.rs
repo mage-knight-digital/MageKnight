@@ -7177,7 +7177,7 @@ mod tests {
         state.turn_order = vec![p0_id.clone(), p1_id];
         state.current_player_index = 0;
 
-        state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+        state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
         state.players[0].flags.insert(
             PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN | PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED,
         );

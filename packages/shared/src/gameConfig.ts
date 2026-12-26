@@ -39,6 +39,7 @@ export const MAGICAL_SEALS_HEAVY = "heavy" as const;
 export const VARIANT_LABEL_ENVY_AND_PITY = "Envy & Pity" as const;
 export const ENVY_AND_PITY_NORMAL = "normal" as const;
 export const ENVY_AND_PITY_INTENSE = "intense" as const;
+export const VARIANT_LABEL_AUCTION_HEROES = "Auctioning the Heroes" as const;
 
 export type MagicalSealsVariant = typeof MAGICAL_SEALS_MILD | typeof MAGICAL_SEALS_HEAVY;
 export type EnvyAndPityVariant = typeof ENVY_AND_PITY_NORMAL | typeof ENVY_AND_PITY_INTENSE;
@@ -444,6 +445,8 @@ export interface GameConfig {
   readonly volkareRaceLevel?: import("./scenarios").VolkareRaceLevel;
   /** Optional competitive catch-up variant settings (e.g. Magical Seals #503). */
   readonly variants?: CompetitiveVariantsConfig;
+  /** Optional Auctioning the Heroes setup variant (#475). */
+  readonly auctionHeroes?: boolean;
   /** Optional Friendly Game variant toggles (rulebook p. 14). */
   readonly friendlyVariants?: FriendlyGameVariants;
   /** Optional Megapolis (Double City) or Two Megapolis variant configuration. */

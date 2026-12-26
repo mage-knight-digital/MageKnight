@@ -287,7 +287,7 @@ fn count_owned_keeps_and_towers(state: &GameState) -> Vec<(u32, u32)> {
 
 /// Effective Fame score for a player (Fame + faction tokens).
 fn effective_fame(player: &PlayerState) -> i32 {
-    player.fame as i32 + player.faction_tokens.len() as i32
+    player.fame + player.faction_tokens.len() as i32
 }
 
 /// Calculate base scores for each player group (singletons for solo/FFA/coop, teams for 2v2).

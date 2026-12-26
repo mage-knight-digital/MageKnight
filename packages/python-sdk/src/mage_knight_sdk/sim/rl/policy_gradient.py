@@ -58,10 +58,12 @@ from .vocabularies import (
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
+# - vocabulary v25 (#538): added Shades of Tezla Realm of the Dead SealGraveyard action and source.
 # - vocabulary v26 (#542): added Shades of Tezla The Hidden Valley FreeExplore mode, SkipFreeExplore action and source.
 # - vocabulary v27 (#488): added Interactive Combat variant SelectInteractiveCombatColor action, mode, and source.
-# - vocabulary v28 (#492): added Action Upgrades deck-building variant action, mode, and sources.
-CHECKPOINT_VOCABULARY_VERSION = 28
+# - vocabulary v28 (#475): added Auctioning the Heroes PickAuctionHero, BidHeroAuction, PassHeroAuction, mode, and sources.
+# - vocabulary v29 (#492): added Action Upgrades deck-building variant action, mode, and sources.
+CHECKPOINT_VOCABULARY_VERSION = 29
 CHECKPOINT_ENCODING_VERSION = 4
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (

@@ -3431,6 +3431,121 @@ test("sendNewGame forwards variants only on hotseat and decodeServerMessage vali
   }
 });
 
+test("sendNewGame forwards auctionHeroes on hotseat and decodeServerMessage validates auction fields", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame({
+      launchMode: "hotseat",
+      playerIds: ["player_0", "player_1"],
+      heroIds: ["arythea", "tovak"],
+      seats: [
+        { playerId: "player_0", heroId: "arythea", controller: "local" },
+        { playerId: "player_1", heroId: "tovak", controller: "local" },
+      ],
+      scenarioId: "full_conquest_2p",
+      auctionHeroes: true,
+    });
+    const sent = JSON.parse(conn.sent[0]!) as Record<string, unknown>;
+    expect(sent["auctionHeroes"]).toBe(true);
+    expect(sent["playerCount"]).toBe(2);
+    expect(sent["players"]).toBeUndefined();
+
+    const updateBefore = conn.options.onGameUpdate.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...createMinimalState(),
+          phase: "setup",
+          heroAuction: {
+            selectionOrder: ["player_1", "player_0"],
+            availableHeroes: ["arythea", "tovak", "goldyx", "norowas"],
+            assignments: [],
+            subPhase: "bidding",
+            pickerId: "player_1",
+            nominatedHero: "arythea",
+            highestBidder: "player_0",
+            highestBid: 2,
+            currentActorId: "player_1",
+            minBid: 2,
+            canMatch: true,
+          },
+        },
+        events: [],
+        legal_actions: [{ BidHeroAuction: { fame: 2 } }, "PassHeroAuction"],
+        epoch: 1,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls.length).toBe(updateBefore + 1);
+    expect(conn.options.onGameUpdate.mock.calls[updateBefore]?.[0].heroAuction?.canMatch).toBe(true);
+
+    const errBefore = conn.options.onError.mock.calls.length;
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...createMinimalState(),
+          phase: "setup",
+          heroAuction: {
+            selectionOrder: ["player_1", "player_0"],
+            availableHeroes: ["arythea"],
+            assignments: [],
+            subPhase: "invalid_phase",
+            pickerId: "player_1",
+            nominatedHero: null,
+            highestBidder: null,
+            highestBid: 0,
+            currentActorId: "player_1",
+            minBid: null,
+            canMatch: false,
+          },
+        },
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(conn.options.onError.mock.calls.length).toBe(errBefore + 1);
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: createMinimalState(),
+        events: [],
+        legal_actions: [{ BidHeroAuction: { fame: 0 } }],
+        epoch: 3,
+      })
+    );
+    expect(conn.options.onError.mock.calls.length).toBe(errBefore + 2);
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const validBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: {
+          gameId: "AUC999",
+          scenarioId: "full_conquest_2p",
+          playerCount: 2,
+          status: "lobby",
+          auctionHeroes: true,
+          slots: [
+            { playerId: "player_0", heroId: null, ready: false },
+            { playerId: null, heroId: null, ready: false },
+          ],
+        },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls[validBefore]?.[0].auctionHeroes).toBe(true);
+  } finally {
+    online.connection.disconnect();
+  }
+});
+
 test("sendNewGame forwards friendlyVariants when active and decodeServerMessage validates lobby.friendlyVariants", () => {
   const conn = openConnection(SESSION_MODE_LOCAL);
   try {

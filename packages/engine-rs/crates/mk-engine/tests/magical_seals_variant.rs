@@ -725,7 +725,7 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
         });
     }
     state.players[0].position = Some(keep_coord);
-    state.players[0].fame = 7u32.saturating_sub(expected_half);
+    state.players[0].fame = 7i32 - expected_half as i32;
     state.players[0].combat_accumulator.attack.normal = 20;
     state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
     state.combat = Some(make_combat_state(
@@ -766,7 +766,7 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
     let expected_awarded: u32 = 7 - 2;
     let expected_final = 7 - expected_awarded.saturating_sub(high_half);
-    assert_eq!(state.players[0].fame, expected_final);
+    assert_eq!(state.players[0].fame, expected_final as i32);
 
     // 3. Provoked rampaging enemy + Keep garrison sequentially under seal cap:
     // Start at fame 1, cap 7. Kill rampaging enemy first (fills fame to 7, +6 non-garrison),
@@ -775,7 +775,7 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     let rampager_id = mk_data::enemies::ENEMY_PROWLERS;
     let rampager_fame = mk_data::enemies::get_enemy(rampager_id).unwrap().fame;
     let garrison_id = mk_data::enemies::ENEMY_IRONCLADS;
-    state.players[0].fame = 7u32.saturating_sub(rampager_fame);
+    state.players[0].fame = 7i32 - rampager_fame as i32;
     state.combat_garrison_fame_gained = 0;
     state.combat = Some(make_combat_state(
         CombatPhase::Attack,

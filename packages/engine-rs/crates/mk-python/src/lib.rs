@@ -387,7 +387,7 @@ impl GameEngine {
     }
 
     /// Current player fame.
-    fn fame(&self) -> u32 {
+    fn fame(&self) -> i32 {
         self.state.players[self.player_idx].fame
     }
 

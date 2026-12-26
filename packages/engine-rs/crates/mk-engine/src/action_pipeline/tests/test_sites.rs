@@ -1763,7 +1763,7 @@ fn conquest_reward_crystal_roll_grants_crystal_or_fame() {
         + state.players[0].crystals.blue as u32
         + state.players[0].crystals.green as u32
         + state.players[0].crystals.white as u32;
-    let total_gain = (crystals_after - crystals_before) + (state.players[0].fame - fame_before);
+    let total_gain = (crystals_after - crystals_before) as i32 + (state.players[0].fame - fame_before);
     assert!(total_gain >= 3, "3 crystal rolls should grant at least 3 rewards");
 }
 
@@ -6754,7 +6754,7 @@ fn spawning_grounds_conquered_cannot_reenter_and_grants_three_crystals_plus_arti
         + state.players[0].crystals.blue as u32
         + state.players[0].crystals.green as u32
         + state.players[0].crystals.white as u32;
-    let total_roll_gains = (crystals_after - crystals_before) + (state.players[0].fame - fame_before);
+    let total_roll_gains = (crystals_after - crystals_before) as i32 + (state.players[0].fame - fame_before);
     assert_eq!(total_roll_gains, 3, "3 crystal rolls should grant 3 crystals/fame");
 
     let hex_after = state.map.hexes.get(&coord.key()).unwrap();

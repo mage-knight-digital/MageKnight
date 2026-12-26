@@ -1853,7 +1853,7 @@ fn long_night_mid_draw_after_scheduled_effect_and_level_up() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic = Some(TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
-    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
     state.players[0].deck = vec![CardId::from(CARD_STAMINA)];
     state.players[0].discard = vec![
         CardId::from(CARD_STAMINA),

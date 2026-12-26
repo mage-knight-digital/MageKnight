@@ -5,6 +5,7 @@ import {
   ACTION_CANCEL_VOLKARE_COOP,
   ACTION_CONFIRM_RAMPAGING_CHALLENGE,
   ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
+  ACTION_PASS_HERO_AUCTION,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_PROPOSE_VOLKARE_COOP,
   ACTION_REMOVE_MAGICAL_SEAL,
@@ -47,6 +48,8 @@ export function formatAction(action: LegalAction): string {
         return "Cancel Volkare cooperative proposal";
       case ACTION_DECLINE_VOLKARE_COOP_DEFENSE:
         return "Decline Volkare cooperative defense";
+      case ACTION_PASS_HERO_AUCTION:
+        return "Pass / Agree";
       default:
         return splitPascalCase(action);
     }
@@ -195,6 +198,12 @@ export function formatAction(action: LegalAction): string {
       case "finish":
         return "Finish draft";
     }
+  }
+  if ("PickAuctionHero" in action) {
+    return `Pick ${formatEntityName(action.PickAuctionHero.hero)}`;
+  }
+  if ("BidHeroAuction" in action) {
+    return `Bid ${action.BidHeroAuction.fame} Fame`;
   }
 
   // Fallback: humanize variant name + first string field value

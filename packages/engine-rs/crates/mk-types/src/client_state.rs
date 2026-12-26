@@ -15,7 +15,8 @@ use crate::enums::*;
 use crate::hex::{HexCoord, HexEdge};
 use crate::ids::*;
 use crate::state::{
-    AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, InteractiveCombatRevealStatus,
+    AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, HeroAuctionSubPhase,
+    InteractiveCombatRevealStatus,
     KeptEnemyToken, MagicalSeal, MazeEntryState, PvpPendingAttack, VolkareCoopDistributionEntry,
     VolkareCoopMode, VolkareCoopPhase, VolkareMovementMode,
 };
@@ -144,6 +145,10 @@ pub struct ClientGameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub action_upgrades: Option<ClientActionUpgradesState>,
+    /// Client-visible Auctioning the Heroes state during `GamePhase::Setup` (`#475`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub hero_auction: Option<ClientHeroAuctionState>,
 }
 
 /// Table-visible Action Upgrades state (#492).
@@ -154,6 +159,34 @@ pub struct ClientActionUpgradesState {
     pub displayed_aas: Vec<CardId>,
     pub remaining_pick_order: Vec<PlayerId>,
     pub scores: Vec<crate::state::ActionUpgradePlayerScore>,
+}
+
+/// Finalized hero assignment entry inside `ClientHeroAuctionState`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientHeroAuctionAssignment {
+    pub player_id: PlayerId,
+    pub hero: Hero,
+    pub fame_paid: u32,
+}
+
+/// Client-visible state for the Auctioning the Heroes variant (`#475`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientHeroAuctionState {
+    pub selection_order: Vec<PlayerId>,
+    pub available_heroes: Vec<Hero>,
+    pub assignments: Vec<ClientHeroAuctionAssignment>,
+    pub sub_phase: HeroAuctionSubPhase,
+    pub picker_id: PlayerId,
+    pub nominated_hero: Option<Hero>,
+    pub highest_bidder: Option<PlayerId>,
+    pub highest_bid: u32,
+    pub current_actor_id: Option<PlayerId>,
+    pub min_bid: Option<u32>,
+    pub can_match: bool,
 }
 
 /// Client-visible state for the Ghostly Attacks catch-up variant (`#505`).
@@ -257,7 +290,7 @@ pub struct ClientPlayer {
     pub position: Option<HexCoord>,
 
     // Fame & level
-    pub fame: u32,
+    pub fame: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub relic_pieces: Option<u32>,

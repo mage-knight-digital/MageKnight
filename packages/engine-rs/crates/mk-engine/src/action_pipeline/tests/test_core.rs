@@ -708,7 +708,7 @@ fn time_bending_extra_turn_survives_end_turn_level_up() {
         let mut state = initial.clone();
         let mut undo = UndoStack::new();
         if level_up {
-            state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+            state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
         }
         apply_enumerated(
             &mut state,
@@ -764,7 +764,7 @@ fn mountain_lore_draw_bonus_survives_end_turn_level_up() {
         let mut state = initial.clone();
         let mut undo = UndoStack::new();
         if level_up {
-            state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+            state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
         }
         apply_enumerated(
             &mut state,
@@ -813,7 +813,7 @@ fn final_level_up_reward_precedes_round_transition_events() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     let player_id = state.players[0].id.clone();
     let round = state.round;
-    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[3];
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[3] as i32;
     state.offers.common_skills.push(SkillId::from(SKILL_ARYTHEA_DARK_PATHS));
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
@@ -864,7 +864,7 @@ fn final_level_up_reward_precedes_round_transition_events() {
 #[test]
 fn resuming_a_legacy_level_up_does_not_reset_the_turn_twice() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
-    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::PlayCardBasic { .. })

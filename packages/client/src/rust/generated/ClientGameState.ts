@@ -7,6 +7,7 @@ import type { ClientDeckCounts } from "./ClientDeckCounts";
 import type { ClientDummyPlayer } from "./ClientDummyPlayer";
 import type { ClientFactionLeaderState } from "./ClientFactionLeaderState";
 import type { ClientGhostlyAttacksState } from "./ClientGhostlyAttacksState";
+import type { ClientHeroAuctionState } from "./ClientHeroAuctionState";
 import type { ClientManaSource } from "./ClientManaSource";
 import type { ClientMapState } from "./ClientMapState";
 import type { ClientOffers } from "./ClientOffers";
@@ -103,4 +104,8 @@ envyAndPity?: EnvyAndPityVariant,
 /**
  * Active end-of-Night Action Upgrades variant state (`#492`).
  */
-actionUpgrades?: ClientActionUpgradesState, };
+actionUpgrades?: ClientActionUpgradesState, 
+/**
+ * Client-visible Auctioning the Heroes state during `GamePhase::Setup` (`#475`).
+ */
+heroAuction?: ClientHeroAuctionState, };
