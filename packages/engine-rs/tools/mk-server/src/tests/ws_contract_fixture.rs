@@ -15,8 +15,8 @@ use mk_server::protocol::{
 };
 use mk_types::enums::{
     BasicManaColor, CombatPhase, CombatType, DayNightSequence, Element, EnemyColor, Faction,
-    FactionTokenDiscardBonus, GladeWoundChoice, Hero, ManaColor, ManaSourceType, RoundPhase,
-    SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
+    FactionTokenDiscardBonus, GladeWoundChoice, Hero, ManaColor, ManaSourceType, RampageVariant,
+    RoundPhase, SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
 };
 use mk_types::events::{CardPlayMode, GameEvent};
 use mk_types::hex::HexCoord;
@@ -1582,6 +1582,7 @@ async fn websocket_contract_fixture() {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        rampage_variant: RampageVariant::None,
         volkare_camp_tile: None,
         city_level: None,
         starting_level: None,

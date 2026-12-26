@@ -82,6 +82,7 @@ export type {
   PvpCombatPhase,
   PvpDefenderAttendance,
   PvpSubPhase,
+  RampageVariant,
   RoomBootstrapResponse,
   RoomStateResponse,
   RuinsTokenId,

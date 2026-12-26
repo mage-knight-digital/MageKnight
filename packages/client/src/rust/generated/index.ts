@@ -117,6 +117,7 @@ export type { PvpDefenderAttendance } from "./PvpDefenderAttendance";
 export type { PvpPendingAttack } from "./PvpPendingAttack";
 export type { PvpSubPhase } from "./PvpSubPhase";
 export type { PvpUnitContribution } from "./PvpUnitContribution";
+export type { RampageVariant } from "./RampageVariant";
 export type { RampagingEnemyType } from "./RampagingEnemyType";
 export type { RelicModuleConfig } from "./RelicModuleConfig";
 export type { ResistanceElement } from "./ResistanceElement";

@@ -11,10 +11,13 @@ import type {
   ExpansionId,
   HeroId,
   MagicalSealsVariant,
+  RampageVariant,
   TeamId,
 } from "@mage-knight/shared";
 import {
   EXPANSION_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_DISPLAY_NAMES,
+  RAMPAGE_VARIANT_NONE,
   TEAM_LABELS,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
@@ -51,6 +54,7 @@ interface MarchReviewProps {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly rampageVariant?: RampageVariant;
   readonly controlOverOffers?: boolean;
   readonly higherLevelStart?: {
     readonly startingLevel: number;
@@ -78,6 +82,7 @@ export function MarchReview({
   randomTileOrientation = false,
   ambushVariant = false,
   pursuitVariant = false,
+  rampageVariant = RAMPAGE_VARIANT_NONE,
   controlOverOffers = false,
   higherLevelStart,
   magicalSeals,
@@ -150,6 +155,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_PURSUIT_LABEL}</dd>
+            </div>
+          )}
+          {rampageVariant !== RAMPAGE_VARIANT_NONE && (
+            <div>
+              <dt>Side Quest</dt>
+              <dd>{RAMPAGE_VARIANT_DISPLAY_NAMES[rampageVariant]}</dd>
             </div>
           )}
           {controlOverOffers && (

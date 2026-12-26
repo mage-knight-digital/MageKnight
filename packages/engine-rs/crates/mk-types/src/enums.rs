@@ -1062,6 +1062,27 @@ pub enum TacticRemovalMode {
 }
 
 // =============================================================================
+// Rampage! Side-Quest Variant
+// =============================================================================
+
+/// Optional Rampage! / More Rampage! side-quest variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RampageVariant {
+    #[default]
+    None,
+    Rampage,
+    MoreRampage,
+}
+
+impl RampageVariant {
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
+// =============================================================================
 // Discard for Bonus Filter
 // =============================================================================
 

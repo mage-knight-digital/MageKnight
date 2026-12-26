@@ -190,6 +190,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
             }
         }),
         envy_and_pity: state.scenario_config.variants.envy_and_pity,
+        rampage_variant: state.scenario_config.rampage_variant,
     }
 }
 

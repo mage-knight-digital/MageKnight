@@ -97,6 +97,15 @@ pub fn create_mana_source(
 // Player creation
 // =============================================================================
 
+/// Effective starting reputation, overriding scenario defaults under Rampage! variants.
+pub fn effective_starting_reputation(config: &ScenarioConfig) -> i8 {
+    match config.rampage_variant {
+        RampageVariant::None => config.starting_reputation,
+        RampageVariant::Rampage => -2,
+        RampageVariant::MoreRampage => -4,
+    }
+}
+
 /// Create a player with shuffled deck and drawn hand.
 fn create_player(
     id: &str,
@@ -133,7 +142,7 @@ fn create_player(
         fame,
         relic_pieces: 0,
         level,
-        reputation: config.starting_reputation,
+        reputation: effective_starting_reputation(config),
 
         armor: stats.armor,
         hand_limit: stats.hand_limit,
@@ -266,6 +275,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         overlay_tiles: BTreeMap::new(),
         liberation_sites: BTreeMap::new(),
         maze_path_shields: BTreeMap::new(),
+        defeated_rampaging_hexes: BTreeMap::new(),
     }
 }
 
@@ -3250,5 +3260,54 @@ mod tests {
             crate::movement::get_effective_site_type(&state, neighbor),
             Some(SiteType::Graveyard)
         );
+    }
+
+    #[test]
+    fn rampage_variant_overrides_starting_reputation_including_blitz_conquest() {
+        use crate::commerce::reputation_cost_modifier;
+        use mk_data::scenarios::{
+            blitz_conquest_2p, first_reconnaissance, SCENARIO_BLITZ_CONQUEST_2P,
+            SCENARIO_FIRST_RECONNAISSANCE,
+        };
+
+        for (variant, expected_rep, expected_penalty) in [
+            (RampageVariant::None, 0, 0),
+            (RampageVariant::Rampage, -2, 1),
+            (RampageVariant::MoreRampage, -4, 2),
+        ] {
+            let mut solo_cfg = first_reconnaissance();
+            solo_cfg.rampage_variant = variant;
+            assert_eq!(effective_starting_reputation(&solo_cfg), expected_rep);
+            let solo = create_solo_game_with_scenario(
+                7,
+                Hero::Arythea,
+                solo_cfg,
+                SCENARIO_FIRST_RECONNAISSANCE,
+            );
+            assert_eq!(solo.players[0].reputation, expected_rep);
+            assert_eq!(reputation_cost_modifier(solo.players[0].reputation), expected_penalty);
+        }
+
+        // Blitz Conquest defaults to +2 Reputation; Rampage! variants MUST override to -2 / -4
+        // rather than subtracting from +2.
+        for (variant, expected_rep, expected_penalty) in [
+            (RampageVariant::None, 2, -1),
+            (RampageVariant::Rampage, -2, 1),
+            (RampageVariant::MoreRampage, -4, 2),
+        ] {
+            let mut blitz_cfg = blitz_conquest_2p();
+            blitz_cfg.rampage_variant = variant;
+            assert_eq!(effective_starting_reputation(&blitz_cfg), expected_rep);
+            let mp = create_multiplayer_game(
+                7,
+                &[Hero::Arythea, Hero::Tovak],
+                blitz_cfg,
+                SCENARIO_BLITZ_CONQUEST_2P,
+            );
+            for player in &mp.players {
+                assert_eq!(player.reputation, expected_rep);
+                assert_eq!(reputation_cost_modifier(player.reputation), expected_penalty);
+            }
+        }
     }
 }

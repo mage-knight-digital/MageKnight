@@ -3336,3 +3336,130 @@ test("sendNewGame forwards variants only on hotseat and decodeServerMessage vali
     actionConn.connection.disconnect();
   }
 });
+
+test("sendNewGame forwards rampageVariant, typechecks against wire types, and decodeServerMessage validates lobby & state", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    // Omitted when absent or "none".
+    conn.connection.sendNewGame({
+      launchMode: "solo",
+      playerIds: ["player_0"],
+      heroIds: ["arythea"],
+      seats: [{ playerId: "player_0", heroId: "arythea", controller: "local" }],
+      scenarioId: "solo_conquest",
+      rampageVariant: "none",
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!)).not.toHaveProperty("rampageVariant");
+
+    // Forwarded for solo & hotseat when active.
+    conn.connection.sendNewGame({
+      launchMode: "solo",
+      playerIds: ["player_0"],
+      heroIds: ["arythea"],
+      seats: [{ playerId: "player_0", heroId: "arythea", controller: "local" }],
+      scenarioId: "solo_conquest",
+      rampageVariant: "rampage",
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).rampageVariant).toBe("rampage");
+
+    conn.connection.sendNewGame({
+      launchMode: "hotseat",
+      playerIds: ["player_0", "player_1"],
+      heroIds: ["arythea", "tovak"],
+      seats: [
+        { playerId: "player_0", heroId: "arythea", controller: "local" },
+        { playerId: "player_1", heroId: "tovak", controller: "local" },
+      ],
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      rampageVariant: "more_rampage",
+    });
+    expect(JSON.parse(conn.sent[conn.sent.length - 1]!).rampageVariant).toBe("more_rampage");
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientGameState, ClientMessage, CreateGameRequest, LobbyState, RampageVariant } from "${importPath}";
+      export const v1: RampageVariant = "none";
+      export const v2: RampageVariant = "rampage";
+      export const v3: RampageVariant = "more_rampage";
+      export const msg: ClientMessage = { type: "new_game", rampageVariant: "rampage" };
+      export const msgNull: ClientMessage = { type: "new_game", rampageVariant: null };
+      export const room: ClientMessage = { type: "create_room", playerCount: 2, rampageVariant: "more_rampage" };
+      export const req: CreateGameRequest = { playerCount: 2, rampageVariant: "rampage" };
+      export const lobbyVal: LobbyState["rampageVariant"] = "more_rampage";
+      export const lobbyOmitted: LobbyState["rampageVariant"] = undefined;
+      export const stateVal: ClientGameState["rampageVariant"] = "rampage";
+      export const stateOmitted: ClientGameState["rampageVariant"] = undefined;
+    `);
+    expect(validDiagnostics).toEqual([]);
+
+    const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientMessage } from "${importPath}";
+      export const bad: ClientMessage = { type: "new_game", rampageVariant: "ultra_rampage" };
+    `);
+    expect(badDiagnostics.length).toBeGreaterThanOrEqual(1);
+  } finally {
+    conn.connection.disconnect();
+  }
+
+  const online = openConnection(SESSION_MODE_ONLINE);
+  try {
+    const baseLobby = {
+      gameId: "RAMP01",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: "lobby",
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const lobbyBefore = online.options.onLobbyUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, rampageVariant: "more_rampage" },
+      })
+    );
+    expect(online.options.onLobbyUpdate.mock.calls[lobbyBefore]?.[0].rampageVariant).toBe(
+      "more_rampage"
+    );
+
+    const errBefore = online.options.onError.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_LOBBY_UPDATE,
+        lobby: { ...baseLobby, rampageVariant: "invalid" },
+      })
+    );
+    expect(online.options.onError.mock.calls.length).toBe(errBefore + 1);
+
+    const stateBefore = online.options.onGameUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { rampageVariant: "rampage" }),
+        events: [],
+        legal_actions: [],
+        epoch: 1,
+      })
+    );
+    expect(online.options.onGameUpdate.mock.calls[stateBefore]?.[0].rampageVariant).toBe("rampage");
+
+    const errBeforeState = online.options.onError.mock.calls.length;
+    const stateBeforeInvalid = online.options.onGameUpdate.mock.calls.length;
+    online.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: Object.assign({}, createMinimalState(), { rampageVariant: "bad_value" }),
+        events: [],
+        legal_actions: [],
+        epoch: 2,
+      })
+    );
+    expect(online.options.onGameUpdate.mock.calls.length).toBe(stateBeforeInvalid);
+    expect(online.options.onError.mock.calls.length).toBe(errBeforeState + 1);
+  } finally {
+    online.connection.disconnect();
+  }
+});

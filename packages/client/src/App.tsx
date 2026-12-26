@@ -35,7 +35,11 @@ import {
   toWireDayNightSequence,
 } from "./rust";
 import { getRuntimeRustServerUrl } from "./runtime/rustServerUrl";
-import { normalizeCompetitiveVariants, type GameConfig } from "@mage-knight/shared";
+import {
+  normalizeCompetitiveVariants,
+  RAMPAGE_VARIANT_NONE,
+  type GameConfig,
+} from "@mage-knight/shared";
 
 const MODE_PARAM = "mode" as const;
 const PLAYER_ID_PARAM = "playerId" as const;
@@ -185,6 +189,9 @@ export function App() {
         ...(params.randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(params.ambushVariant ? { ambushVariant: true } : {}),
         ...(params.pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(params.rampageVariant && params.rampageVariant !== RAMPAGE_VARIANT_NONE
+          ? { rampageVariant: params.rampageVariant }
+          : {}),
         ...(params.volkareCampTile && params.volkareCampTile !== "excluded"
           ? { volkareCampTile: params.volkareCampTile }
           : {}),

@@ -9,7 +9,7 @@ use mk_engine::setup::{
     create_multiplayer_game, place_initial_tiles, try_create_multiplayer_game_with_teams,
 };
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{DayNightSequence, Hero, Team, VolkareCampTileMode};
+use mk_types::enums::{DayNightSequence, Hero, RampageVariant, Team, VolkareCampTileMode};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -652,6 +652,7 @@ pub struct CreateRoomOptions {
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
+    pub rampage_variant: RampageVariant,
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
     pub randomize_teams: bool,
 }
@@ -674,6 +675,7 @@ struct GameRoom {
     ambush_variant: bool,
     random_tile_orientation: bool,
     pursuit_variant: bool,
+    rampage_variant: RampageVariant,
     volkare_camp_tile: Option<VolkareCampTileMode>,
     city_level: Option<u32>,
     starting_level: Option<u32>,
@@ -701,6 +703,7 @@ impl GameRoom {
             ambush_variant: self.ambush_variant,
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
+            rampage_variant: self.rampage_variant,
             volkare_camp_tile: self.volkare_camp_tile,
             city_level: self.city_level,
             starting_level: self.starting_level,
@@ -785,6 +788,7 @@ impl GameRoom {
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         scenario_config.pursuit_variant = self.pursuit_variant;
+        scenario_config.rampage_variant = self.rampage_variant;
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
         apply_balanced_development(&mut scenario_config, self.balanced_development)
@@ -997,6 +1001,7 @@ impl RoomRegistry {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            rampage_variant: RampageVariant::None,
             volkare_camp_tile: None,
             randomize_teams: false,
         })
@@ -1023,6 +1028,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             randomize_teams,
         } = options;
@@ -1103,6 +1109,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            rampage_variant,
             volkare_camp_tile,
             city_level,
             starting_level,
