@@ -1708,6 +1708,7 @@ async fn websocket_contract_fixture() {
         variants: None,
         megapolis: None,
         enabled_expansions: Vec::new(),
+        friendly_variants: None,
         custom_map: None,
     };
     let http_bootstrap = RoomBootstrapResponse {

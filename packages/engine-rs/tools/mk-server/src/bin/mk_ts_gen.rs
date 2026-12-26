@@ -883,8 +883,19 @@ mod tests {
                 && create_req.contains("pursuitVariant?: boolean | null")
                 && create_req.contains("rampageVariant?: RampageVariant | null")
                 && create_req.contains("cityLevel?: number | null")
+                && create_req.contains("friendlyVariants?: FriendlyGameVariants | null")
                 && create_req.contains("megapolis?: MegapolisConfig | null"),
             "CreateGameRequest optional fields must accept omission or null:\n{create_req}"
+        );
+        let friendly_variants = files
+            .get("FriendlyGameVariants.ts")
+            .expect("FriendlyGameVariants.ts must be exported");
+        assert!(
+            friendly_variants.contains("noInteractiveSpells: boolean,")
+                && friendly_variants.contains("noInteractiveSkills: boolean,")
+                && friendly_variants.contains("noPvpCombat: boolean,")
+                && friendly_variants.contains("friendlyMana: boolean,"),
+            "FriendlyGameVariants.ts must export all four camelCase booleans:\n{friendly_variants}"
         );
         let rampage_variant = &files["RampageVariant.ts"];
         assert!(
@@ -910,6 +921,8 @@ mod tests {
                 && !lobby_state.contains("randomTileOrientation?: boolean | null")
                 && lobby_state.contains("pursuitVariant?: boolean,")
                 && !lobby_state.contains("pursuitVariant?: boolean | null")
+                && lobby_state.contains("friendlyVariants?: FriendlyGameVariants,")
+                && !lobby_state.contains("friendlyVariants?: FriendlyGameVariants | null")
                 && lobby_state.contains("rampageVariant?: RampageVariant,")
                 && !lobby_state.contains("rampageVariant?: RampageVariant | null")
                 && lobby_state.contains("megapolis?: MegapolisConfig,")
@@ -938,10 +951,11 @@ mod tests {
                 && client_msg.contains("ambushVariant?: boolean | null")
                 && client_msg.contains("randomTileOrientation?: boolean | null")
                 && client_msg.contains("pursuitVariant?: boolean | null")
+                && client_msg.contains("friendlyVariants?: FriendlyGameVariants | null")
                 && client_msg.contains("customMap?: CustomMapConfig | null")
                 && client_msg.contains("rampageVariant?: RampageVariant | null")
                 && client_msg.contains("megapolis?: MegapolisConfig | null"),
-            "ClientMessage must export optional variant fields including customMap, rampageVariant, and megapolis with null:\n{client_msg}"
+            "ClientMessage must export variant fields including friendlyVariants, customMap, rampageVariant, and megapolis with null:\n{client_msg}"
         );
         assert!(
             files.contains_key("MapShape.ts"),

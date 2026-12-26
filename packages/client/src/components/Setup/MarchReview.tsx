@@ -10,6 +10,7 @@ import type {
   DayNightSequenceConfig,
   EnvyAndPityVariant,
   ExpansionId,
+  FriendlyGameVariants,
   HeroId,
   MagicalSealsVariant,
   RampageVariant,
@@ -35,6 +36,7 @@ import {
   formatCustomMapSummary,
   formatDayNightSequenceSummary,
   formatEnvyAndPityLabel,
+  formatFriendlyVariantLabels,
   formatMagicalSealsLabel,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
@@ -68,6 +70,7 @@ interface MarchReviewProps {
   readonly magicalSeals?: MagicalSealsVariant;
   readonly ghostlyAttacks?: boolean;
   readonly envyAndPity?: EnvyAndPityVariant;
+  readonly friendlyVariants?: FriendlyGameVariants;
   readonly megapolis?: MegapolisConfig;
   readonly cityLevel?: number;
   readonly customMap?: CustomMapConfig;
@@ -95,6 +98,7 @@ export function MarchReview({
   magicalSeals,
   ghostlyAttacks = false,
   envyAndPity,
+  friendlyVariants,
   megapolis,
   cityLevel,
   customMap,
@@ -104,6 +108,7 @@ export function MarchReview({
 }: MarchReviewProps) {
   const party = seats.filter((seat): seat is HeroId => seat !== null);
   const nonStandardDayNight = getNonStandardDayNightSequence(dayNightSequence);
+  const friendlyLabels = formatFriendlyVariantLabels(friendlyVariants);
 
   return (
     <div className="setup-beat setup-beat--enter setup-march">
@@ -220,6 +225,12 @@ export function MarchReview({
                   : ""}
                 )
               </dd>
+            </div>
+          )}
+          {friendlyLabels.length > 0 && (
+            <div>
+              <dt>Friendly Rules</dt>
+              <dd>{friendlyLabels.join(", ")}</dd>
             </div>
           )}
           {cityLevel !== undefined && (

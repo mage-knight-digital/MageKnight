@@ -19,6 +19,8 @@ import type {
   DayNightSequenceConfig,
   EnvyAndPityVariant,
   ExpansionId,
+  FriendlyGameVariantKey,
+  FriendlyGameVariants,
   GameConfig,
   HeroId,
   MagicalSealsVariant,
@@ -34,6 +36,7 @@ import {
   DAY_NIGHT_MODE_CUSTOM,
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
+  DEFAULT_FRIENDLY_VARIANTS,
   EXPANSION_SHADES_OF_TEZLA,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
@@ -147,6 +150,7 @@ import {
   getAvailableHeroes,
   getNonStandardDayNightSequence,
   getScenarioExpansions,
+  hasAnyFriendlyVariant,
   hasCustomMapOverride,
   isHeroAvailable,
   isHiddenValleyScenario,
@@ -1036,6 +1040,7 @@ export function createGameConfigForSetup(
   envyAndPity?: EnvyAndPityVariant,
   rampageVariant: RampageVariant = RAMPAGE_VARIANT_NONE,
   customMap?: CustomMapConfig,
+  friendlyVariants?: FriendlyGameVariants,
   megapolis?: MegapolisConfig
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
@@ -1139,6 +1144,17 @@ export function createGameConfigForSetup(
     ghostlyAttacks: effectiveGhostlyAttacks,
     envyAndPity: effectiveEnvyAndPity,
   });
+  const normalizedFriendlyVariants: FriendlyGameVariants | undefined = friendlyVariants
+    ? {
+        noInteractiveSpells: playerCount > 1 && friendlyVariants.noInteractiveSpells,
+        noInteractiveSkills: playerCount > 1 && friendlyVariants.noInteractiveSkills,
+        noPvpCombat: playerCount > 1 && friendlyVariants.noPvpCombat,
+        friendlyMana: friendlyVariants.friendlyMana,
+      }
+    : undefined;
+  const effectiveFriendlyVariants = hasAnyFriendlyVariant(normalizedFriendlyVariants)
+    ? normalizedFriendlyVariants
+    : undefined;
   const effectiveRandomCities =
     randomCities &&
     !isLifeAndDeathScenario(launchConfig.scenarioId) &&
@@ -1175,6 +1191,7 @@ export function createGameConfigForSetup(
       ? { volkareRaceLevel }
       : {}),
     ...(variants ? { variants } : {}),
+    ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
     ...(megapolis ? { megapolis } : {}),
     ...(hasCustomMap ? { customMap } : {}),
   };
@@ -1199,6 +1216,7 @@ export interface CreateOnlineRoomParams {
   readonly volkareCombatLevel?: VolkareCombatLevel;
   readonly volkareRaceLevel?: VolkareRaceLevel;
   readonly variants?: CompetitiveVariantsConfig;
+  readonly friendlyVariants?: FriendlyGameVariants;
   readonly megapolis?: MegapolisConfig;
   readonly customMap?: CustomMapConfig;
 }
@@ -1303,6 +1321,9 @@ export function SetupScreen({
   const [magicalSeals, setMagicalSeals] = useState<MagicalSealsVariant | undefined>(undefined);
   const [ghostlyAttacks, setGhostlyAttacks] = useState(false);
   const [envyAndPity, setEnvyAndPity] = useState<EnvyAndPityVariant | undefined>(undefined);
+  const [friendlyVariants, setFriendlyVariants] = useState<FriendlyGameVariants>(
+    DEFAULT_FRIENDLY_VARIANTS
+  );
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
@@ -1419,6 +1440,15 @@ export function SetupScreen({
     !isOnlineCreate &&
     effectiveExpansions.includes(EXPANSION_SHADES_OF_TEZLA) &&
     justFameVariant;
+  const effectiveFriendlyVariants = useMemo<FriendlyGameVariants | undefined>(() => {
+    const candidate: FriendlyGameVariants = {
+      noInteractiveSpells: playerCount > 1 && friendlyVariants.noInteractiveSpells,
+      noInteractiveSkills: playerCount > 1 && friendlyVariants.noInteractiveSkills,
+      noPvpCombat: playerCount > 1 && friendlyVariants.noPvpCombat,
+      friendlyMana: friendlyVariants.friendlyMana,
+    };
+    return hasAnyFriendlyVariant(candidate) ? candidate : undefined;
+  }, [friendlyVariants, playerCount]);
   const cityLevelInfo = getSetupScenarioCityLevelInfo(scenario, playerCount);
   const effectiveCityLevel = cityLevelInfo ? cityLevelOverride : undefined;
   const megapolisCityCount =
@@ -1510,6 +1540,12 @@ export function SetupScreen({
       } else if (nextMegapolisCities !== 2 && megapolisMode === 2) {
         setMegapolisMode(1);
       }
+      if (nextCount <= 1) {
+        setFriendlyVariants((prev) => ({
+          ...DEFAULT_FRIENDLY_VARIANTS,
+          friendlyMana: prev.friendlyMana,
+        }));
+      }
       setCityLevelOverride(undefined);
       setCustomMapDraft(null);
     },
@@ -1590,6 +1626,10 @@ export function SetupScreen({
       setMagicalSeals(undefined);
       setGhostlyAttacks(false);
     }
+  }, []);
+
+  const handleToggleFriendlyVariant = useCallback((key: FriendlyGameVariantKey) => {
+    setFriendlyVariants((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
   const handlePlayerCountChange = useCallback(
@@ -1731,6 +1771,7 @@ export function SetupScreen({
           ? { volkareCombatLevel, volkareRaceLevel }
           : {}),
         ...(competitiveVariants ? { variants: competitiveVariants } : {}),
+        ...(effectiveFriendlyVariants ? { friendlyVariants: effectiveFriendlyVariants } : {}),
         ...(effectiveMegapolis ? { megapolis: effectiveMegapolis } : {}),
         ...(effectiveCustomMapOverride ? { customMap: effectiveCustomMapOverride } : {}),
       });
@@ -1745,6 +1786,7 @@ export function SetupScreen({
     effectiveCityLevel,
     effectiveCustomMapOverride,
     effectiveDayNightSequence,
+    effectiveFriendlyVariants,
     effectiveGhostlyAttacks,
     effectiveHigherLevelStart,
     effectiveMagicalSeals,
@@ -1831,6 +1873,7 @@ export function SetupScreen({
       effectiveEnvyAndPity,
       effectiveRampageVariant,
       effectiveCustomMapOverride,
+      effectiveFriendlyVariants,
       effectiveMegapolis
     );
     if (config) onComplete(config);
@@ -1840,6 +1883,7 @@ export function SetupScreen({
     effectiveBalanced,
     effectiveCityLevel,
     effectiveControlOverOffers,
+    effectiveFriendlyVariants,
     effectiveGhostlyAttacks,
     effectiveCustomMapOverride,
     effectiveHigherLevelStart,
@@ -1959,6 +2003,8 @@ export function SetupScreen({
           onGhostlyAttacksChange={supportsMagicalSeals ? handleGhostlyAttacksChange : undefined}
           envyAndPity={effectiveEnvyAndPity}
           onEnvyAndPityChange={supportsEnvyAndPity ? handleEnvyAndPityChange : undefined}
+          friendlyVariants={friendlyVariants}
+          onToggleFriendlyVariant={handleToggleFriendlyVariant}
           megapolisCityCount={megapolisCityCount ?? undefined}
           megapolisMode={megapolisCityCount !== null ? megapolisMode : undefined}
           megapolisLevel={megapolisCityCount !== null ? megapolisLevel : undefined}
@@ -2023,6 +2069,7 @@ export function SetupScreen({
           magicalSeals={effectiveMagicalSeals}
           ghostlyAttacks={effectiveGhostlyAttacks}
           envyAndPity={effectiveEnvyAndPity}
+          friendlyVariants={effectiveFriendlyVariants}
           megapolis={effectiveMegapolis}
           cityLevel={effectiveCityLevel}
           customMap={effectiveCustomMapOverride}

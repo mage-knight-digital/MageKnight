@@ -36,6 +36,7 @@ import {
 } from "./rust";
 import { getRuntimeRustServerUrl } from "./runtime/rustServerUrl";
 import {
+  hasAnyFriendlyVariant,
   normalizeCompetitiveVariants,
   RAMPAGE_VARIANT_NONE,
   type GameConfig,
@@ -209,6 +210,9 @@ export function App() {
           : {}),
         ...(normalizeCompetitiveVariants(params.variants)
           ? { variants: normalizeCompetitiveVariants(params.variants) }
+          : {}),
+        ...(hasAnyFriendlyVariant(params.friendlyVariants)
+          ? { friendlyVariants: params.friendlyVariants }
           : {}),
         ...(params.megapolis ? { megapolis: params.megapolis } : {}),
         ...(params.customMap ? { customMap: params.customMap } : {}),

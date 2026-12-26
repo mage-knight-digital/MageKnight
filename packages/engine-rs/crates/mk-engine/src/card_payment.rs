@@ -268,7 +268,10 @@ fn sources(
     ];
     let dice = mana::spendable_source_dice(state, player_idx, budget)
         .filter(move |die| {
-            is_matching(die.color) && mana::is_die_usable_for_payment(die, state, player_idx)
+            is_matching(die.color)
+                && mana::is_die_usable_for_payment(die, state, player_idx)
+                && !(die.color == ManaColor::Gold
+                    && mana::is_gold_die_blocked_for_color(state, color, &[]))
         })
         .map(|die| {
             CardManaSource::Spend(ManaSourceInfo {
