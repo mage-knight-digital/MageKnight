@@ -649,6 +649,7 @@ struct GameRoom {
     volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
     volkare_race_level: Option<mk_types::enums::VolkareRaceLevel>,
     variants: mk_types::state::CompetitiveVariantsConfig,
+    enabled_expansions: Vec<mk_types::scoring::ExpansionId>,
     slots: Vec<RoomSlot>,
     status: LobbyStatus,
     started_game: Option<StartedRoomGame>,
@@ -675,6 +676,7 @@ impl GameRoom {
             volkare_combat_level: self.volkare_combat_level,
             volkare_race_level: self.volkare_race_level,
             variants: (!self.variants.is_empty()).then_some(self.variants),
+            enabled_expansions: self.enabled_expansions.clone(),
         }
     }
 
@@ -1076,6 +1078,7 @@ impl RoomRegistry {
             volkare_combat_level,
             volkare_race_level,
             variants: variants.unwrap_or_default(),
+            enabled_expansions: scenario_config.enabled_expansions.clone(),
             slots,
             status: LobbyStatus::Lobby,
             started_game: None,
@@ -1630,7 +1633,8 @@ mod tests {
         SCENARIO_CONQUER_AND_HOLD_2P_REVEALED, SCENARIO_CONQUER_AND_HOLD_3P,
         SCENARIO_CONQUER_AND_HOLD_3P_REVEALED, SCENARIO_CONQUER_AND_HOLD_4P,
         SCENARIO_CONQUER_AND_HOLD_4P_REVEALED, SCENARIO_FULL_CONQUEST_2P,
-        SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P, SCENARIO_MINE_LIBERATION_2P,
+        SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P, SCENARIO_FULL_CONQUEST_5P,
+        SCENARIO_MINE_LIBERATION_2P,
         SCENARIO_MINE_LIBERATION_3P, SCENARIO_MINE_LIBERATION_4P,
     };
     use mk_types::ids::TacticId;
@@ -1708,14 +1712,15 @@ mod tests {
             LobbyError::InvalidPlayerCount(1)
         );
         assert_eq!(
-            reg.create_room_with_balanced(5, None, Some(42), None, None, false).unwrap_err(),
-            LobbyError::InvalidPlayerCount(5)
+            reg.create_room_with_balanced(6, None, Some(42), None, None, false).unwrap_err(),
+            LobbyError::InvalidPlayerCount(6)
         );
 
         for (count, expected_scenario) in [
             (2, SCENARIO_FULL_CONQUEST_2P),
             (3, SCENARIO_FULL_CONQUEST_3P),
             (4, SCENARIO_FULL_CONQUEST_4P),
+            (5, SCENARIO_FULL_CONQUEST_5P),
         ] {
             let boot = reg.create_room_with_balanced(count, None, Some(42), None, None, false).unwrap();
             assert_eq!(boot.player_id, DEFAULT_PLAYER_ID);
@@ -3711,9 +3716,17 @@ mod tests {
                 })
                 .expect("create room with volkare_camp_tile");
             assert_eq!(p0.lobby.volkare_camp_tile, Some(mode));
+            assert!(p0
+                .lobby
+                .enabled_expansions
+                .contains(&mk_types::scoring::ExpansionId::LostLegion));
 
             let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
             assert_eq!(p1.lobby.volkare_camp_tile, Some(mode));
+            assert!(p1
+                .lobby
+                .enabled_expansions
+                .contains(&mk_types::scoring::ExpansionId::LostLegion));
             let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
             let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
             reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
@@ -3728,5 +3741,52 @@ mod tests {
                 .enabled_expansions
                 .contains(&mk_types::scoring::ExpansionId::LostLegion));
         }
+    }
+
+    #[test]
+    fn five_player_room_exposes_lost_legion_and_auto_starts_with_wolfhawk() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 5,
+                scenario_id: None,
+                seed: Some(42),
+                hero_id: Some(Hero::Arythea),
+                ..Default::default()
+            })
+            .expect("create 5p room");
+        assert_eq!(p0.lobby.scenario_id, SCENARIO_FULL_CONQUEST_5P);
+        assert_eq!(
+            p0.lobby.enabled_expansions,
+            vec![mk_types::scoring::ExpansionId::LostLegion]
+        );
+        assert_eq!(p0.lobby.slots.len(), 5);
+
+        let (_c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let joining_heroes = [Hero::Tovak, Hero::Goldyx, Hero::Norowas, Hero::Wolfhawk];
+        for (idx, hero) in joining_heroes.into_iter().enumerate() {
+            let (boot, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+            assert_eq!(boot.player_id, format!("player_{}", idx + 1));
+            assert_eq!(
+                boot.lobby.enabled_expansions,
+                vec![mk_types::scoring::ExpansionId::LostLegion]
+            );
+            let (conn, _rx) = connect_player(&mut reg, &p0.game_id, &boot.session_token);
+            reg.select_hero(&p0.game_id, &boot.player_id, conn.conn_id, hero)
+                .expect("hero selection succeeds");
+            let status = reg.rooms.get(&p0.game_id).unwrap().room.status;
+            if idx < 3 {
+                assert_eq!(status, LobbyStatus::Lobby);
+            } else {
+                assert_eq!(status, LobbyStatus::Started);
+            }
+        }
+
+        let entry = reg.rooms.get(&p0.game_id).unwrap();
+        let started = entry.room.started_game.as_ref().unwrap();
+        assert_eq!(started.state.players.len(), 5);
+        assert_eq!(started.state.players[4].hero, Hero::Wolfhawk);
+        assert_eq!(started.state.source.dice.len(), 7);
+        assert_eq!(started.state.offers.units.len(), 7);
     }
 }

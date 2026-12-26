@@ -2156,6 +2156,7 @@ mod tests {
             volkare_combat_level: None,
             volkare_race_level: None,
             variants: None,
+            enabled_expansions: Vec::new(),
         };
 
         let joined_json = serde_json::to_value(ServerMessage::SessionJoined {

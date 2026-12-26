@@ -2,6 +2,7 @@
 
 use mk_data::scenarios::{
     SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
+    SCENARIO_FULL_CONQUEST_5P,
 };
 use mk_types::state::CompetitiveVariantsConfig;
 use mk_types::client_state::ClientGameState;
@@ -27,7 +28,7 @@ pub const ERR_PROTOCOL_MISMATCH: &str = "protocol_mismatch";
 pub const MSG_PROTOCOL_MISMATCH: &str = "Client version mismatch. Please refresh the page.";
 
 pub const MIN_ONLINE_PLAYERS: usize = 2;
-pub const MAX_ONLINE_PLAYERS: usize = 4;
+pub const MAX_ONLINE_PLAYERS: usize = mk_types::state::MAX_PLAYERS;
 pub const REDACTED_ONLINE_SEED: u32 = 0;
 
 pub const WS_CLOSE_POLICY_VIOLATION: u16 = 1008;
@@ -63,6 +64,7 @@ pub fn default_multiplayer_scenario_id(player_count: usize) -> Option<&'static s
         2 => Some(SCENARIO_FULL_CONQUEST_2P),
         3 => Some(SCENARIO_FULL_CONQUEST_3P),
         4 => Some(SCENARIO_FULL_CONQUEST_4P),
+        5 => Some(SCENARIO_FULL_CONQUEST_5P),
         _ => None,
     }
 }
@@ -137,6 +139,8 @@ pub struct LobbyState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub variants: Option<CompetitiveVariantsConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enabled_expansions: Vec<ExpansionId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

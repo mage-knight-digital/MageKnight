@@ -59,7 +59,7 @@ function connectionLabel(status: ConnectionStatus | null): string {
 }
 
 /** In words, because the title typeface draws the figure 1 like a capital I. */
-const COUNT_WORDS = ["no", "one", "two", "three", "four"] as const;
+const COUNT_WORDS = ["no", "one", "two", "three", "four", "five"] as const;
 
 function isLobbyTeamsBalanced(lobby: LobbyState): boolean {
   const assigned = lobby.slots.map((slot) => slot.team).filter((t): t is TeamId => t !== undefined);
@@ -276,7 +276,9 @@ export function LobbyScreen({
         </section>
 
         <HeroChoices
-          heroes={getAvailableHeroes(getScenarioExpansions(lobby.scenarioId))}
+          heroes={getAvailableHeroes(
+            getScenarioExpansions(lobby.scenarioId, lobby.enabledExpansions)
+          )}
           seats={lobby.slots.map((slot) => slot.heroId)}
           mySeatIndex={mySlotIndex}
           seatNote={(seat) => onlineSeatNote(seat, mySlotIndex)}

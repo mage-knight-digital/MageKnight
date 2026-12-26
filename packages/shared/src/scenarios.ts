@@ -9,17 +9,20 @@ export const SCENARIO_FIRST_RECONNAISSANCE = "first_reconnaissance" as const;
 export const SCENARIO_FIRST_RECONNAISSANCE_2P = "first_reconnaissance_2p" as const;
 export const SCENARIO_FIRST_RECONNAISSANCE_3P = "first_reconnaissance_3p" as const;
 export const SCENARIO_FIRST_RECONNAISSANCE_4P = "first_reconnaissance_4p" as const;
+export const SCENARIO_FIRST_RECONNAISSANCE_5P = "first_reconnaissance_5p" as const;
 export const SCENARIO_SOLO_CONQUEST = "solo_conquest" as const;
 export const SCENARIO_FULL_CONQUEST = "full_conquest" as const;
 export const SCENARIO_FULL_CONQUEST_2P = "full_conquest_2p" as const;
 export const SCENARIO_FULL_CONQUEST_3P = "full_conquest_3p" as const;
 export const SCENARIO_FULL_CONQUEST_4P = "full_conquest_4p" as const;
+export const SCENARIO_FULL_CONQUEST_5P = "full_conquest_5p" as const;
 export const SCENARIO_FULL_CONQUEST_4P_TEAMS = "full_conquest_4p_teams" as const;
 export const SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES = "full_conquest_4p_teams_2cities" as const;
 export const SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 export const SCENARIO_BLITZ_CONQUEST_2P = "blitz_conquest_2p" as const;
 export const SCENARIO_BLITZ_CONQUEST_3P = "blitz_conquest_3p" as const;
 export const SCENARIO_BLITZ_CONQUEST_4P = "blitz_conquest_4p" as const;
+export const SCENARIO_BLITZ_CONQUEST_5P = "blitz_conquest_5p" as const;
 export const SCENARIO_LOST_RELIC_COMPETITIVE = "lost_relic_competitive" as const;
 export const SCENARIO_LOST_RELIC_COMPETITIVE_2P = "lost_relic_competitive_2p" as const;
 export const SCENARIO_LOST_RELIC_COMPETITIVE_3P = "lost_relic_competitive_3p" as const;
@@ -36,6 +39,7 @@ export const SCENARIO_MINE_LIBERATION_4P = "mine_liberation_4p" as const;
 export const SCENARIO_FULL_COOPERATION = "full_cooperation" as const;
 export const SCENARIO_FULL_COOPERATION_2P = "full_cooperation_2p" as const;
 export const SCENARIO_FULL_COOPERATION_3P = "full_cooperation_3p" as const;
+export const SCENARIO_FULL_COOPERATION_4P = "full_cooperation_4p" as const;
 export const SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
 export const SCENARIO_CONQUER_AND_HOLD_2P = "conquer_and_hold_2p" as const;
 export const SCENARIO_CONQUER_AND_HOLD_3P = "conquer_and_hold_3p" as const;
@@ -147,17 +151,20 @@ export type ScenarioId =
   | typeof SCENARIO_FIRST_RECONNAISSANCE_2P
   | typeof SCENARIO_FIRST_RECONNAISSANCE_3P
   | typeof SCENARIO_FIRST_RECONNAISSANCE_4P
+  | typeof SCENARIO_FIRST_RECONNAISSANCE_5P
   | typeof SCENARIO_SOLO_CONQUEST
   | typeof SCENARIO_FULL_CONQUEST
   | typeof SCENARIO_FULL_CONQUEST_2P
   | typeof SCENARIO_FULL_CONQUEST_3P
   | typeof SCENARIO_FULL_CONQUEST_4P
+  | typeof SCENARIO_FULL_CONQUEST_5P
   | typeof SCENARIO_FULL_CONQUEST_4P_TEAMS
   | typeof SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES
   | typeof SCENARIO_BLITZ_CONQUEST
   | typeof SCENARIO_BLITZ_CONQUEST_2P
   | typeof SCENARIO_BLITZ_CONQUEST_3P
   | typeof SCENARIO_BLITZ_CONQUEST_4P
+  | typeof SCENARIO_BLITZ_CONQUEST_5P
   | typeof SCENARIO_LOST_RELIC_COMPETITIVE
   | typeof SCENARIO_LOST_RELIC_COMPETITIVE_2P
   | typeof SCENARIO_LOST_RELIC_COMPETITIVE_3P
@@ -174,6 +181,7 @@ export type ScenarioId =
   | typeof SCENARIO_FULL_COOPERATION
   | typeof SCENARIO_FULL_COOPERATION_2P
   | typeof SCENARIO_FULL_COOPERATION_3P
+  | typeof SCENARIO_FULL_COOPERATION_4P
   | typeof SCENARIO_CONQUER_AND_HOLD
   | typeof SCENARIO_CONQUER_AND_HOLD_2P
   | typeof SCENARIO_CONQUER_AND_HOLD_3P
@@ -223,17 +231,20 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_FIRST_RECONNAISSANCE_2P]: "First Reconnaissance",
   [SCENARIO_FIRST_RECONNAISSANCE_3P]: "First Reconnaissance",
   [SCENARIO_FIRST_RECONNAISSANCE_4P]: "First Reconnaissance",
+  [SCENARIO_FIRST_RECONNAISSANCE_5P]: "First Reconnaissance",
   [SCENARIO_SOLO_CONQUEST]: "Solo Conquest",
   [SCENARIO_FULL_CONQUEST]: "Full Conquest",
   [SCENARIO_FULL_CONQUEST_2P]: "Full Conquest",
   [SCENARIO_FULL_CONQUEST_3P]: "Full Conquest",
   [SCENARIO_FULL_CONQUEST_4P]: "Full Conquest",
+  [SCENARIO_FULL_CONQUEST_5P]: "Full Conquest",
   [SCENARIO_FULL_CONQUEST_4P_TEAMS]: "Full Conquest (2v2 Teams)",
   [SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES]: "Full Conquest — 2 Cities (2v2 Teams)",
   [SCENARIO_BLITZ_CONQUEST]: "Blitz Conquest",
   [SCENARIO_BLITZ_CONQUEST_2P]: "Blitz Conquest",
   [SCENARIO_BLITZ_CONQUEST_3P]: "Blitz Conquest",
   [SCENARIO_BLITZ_CONQUEST_4P]: "Blitz Conquest",
+  [SCENARIO_BLITZ_CONQUEST_5P]: "Blitz Conquest",
   [SCENARIO_LOST_RELIC_COMPETITIVE]: "The Lost Relic (Competitive)",
   [SCENARIO_LOST_RELIC_COMPETITIVE_2P]: "The Lost Relic (Competitive)",
   [SCENARIO_LOST_RELIC_COMPETITIVE_3P]: "The Lost Relic (Competitive)",
@@ -250,6 +261,7 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_FULL_COOPERATION]: "Full Cooperation",
   [SCENARIO_FULL_COOPERATION_2P]: "Full Cooperation",
   [SCENARIO_FULL_COOPERATION_3P]: "Full Cooperation",
+  [SCENARIO_FULL_COOPERATION_4P]: "Full Cooperation",
   [SCENARIO_CONQUER_AND_HOLD]: "Conquer and Hold",
   [SCENARIO_CONQUER_AND_HOLD_2P]: "Conquer and Hold",
   [SCENARIO_CONQUER_AND_HOLD_3P]: "Conquer and Hold",
@@ -379,6 +391,7 @@ export function supportsBalancedDevelopment(scenarioId: ScenarioId): boolean {
   return (
     scenarioId === SCENARIO_FULL_COOPERATION_2P ||
     scenarioId === SCENARIO_FULL_COOPERATION_3P ||
+    scenarioId === SCENARIO_FULL_COOPERATION_4P ||
     scenarioId === SCENARIO_LOST_RELIC_COOP_2P ||
     scenarioId === SCENARIO_LOST_RELIC_COOP_3P ||
     scenarioId === SCENARIO_LOST_RELIC_COOP_4P
@@ -411,7 +424,13 @@ export function getScenarioExpansions(
       ? [...selected, EXPANSION_SHADES_OF_TEZLA]
       : selected;
   const needsLostLegion =
-    scenarioId === SCENARIO_LOST_RELIC_COOP_4P || isVolkareScenario(scenarioId);
+  const needsLostLegion =
+    scenarioId === SCENARIO_FIRST_RECONNAISSANCE_5P ||
+    scenarioId === SCENARIO_FULL_CONQUEST_5P ||
+    scenarioId === SCENARIO_BLITZ_CONQUEST_5P ||
+    scenarioId === SCENARIO_FULL_COOPERATION_4P ||
+    scenarioId === SCENARIO_LOST_RELIC_COOP_4P ||
+    isVolkareScenario(scenarioId);
   return needsLostLegion && !withTezla.includes(EXPANSION_LOST_LEGION)
     ? [...withTezla, EXPANSION_LOST_LEGION]
     : withTezla;

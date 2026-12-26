@@ -687,7 +687,7 @@ pub fn try_create_multiplayer_game(
 /// Create a multiplayer game (2-4 players) with the given seed, heroes, and scenario.
 ///
 /// Key differences from solo:
-/// - `player_count = heroes.len()` (2-4)
+/// - `player_count = heroes.len()` (2-5)
 /// - Creates N PlayerState entries, all at the portal position
 /// - Mana dice = `player_count + 2`
 /// - No dummy player
@@ -747,9 +747,8 @@ fn build_multiplayer_game(
     let player_count = heroes.len();
     let resolved_teams = resolve_team_assignments(player_count, scenario_config.teams_enabled, teams)?;
     assert!(
-        (2..=4).contains(&player_count),
-        "Multiplayer requires 2-4 players, got {}",
-        player_count
+        (2..=MAX_PLAYERS).contains(&player_count),
+        "Multiplayer requires 2-{MAX_PLAYERS} players, got {player_count}"
     );
 
     scenario_config.tactic_removal_mode =
@@ -1964,22 +1963,226 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Multiplayer requires 2-4 players")]
+    #[should_panic(expected = "Multiplayer requires 2-5 players")]
     fn multiplayer_rejects_one_player() {
         let config = mk_data::scenarios::first_reconnaissance_2p();
         create_multiplayer_game(42, &[Hero::Arythea], config, "test");
     }
 
     #[test]
-    #[should_panic(expected = "Multiplayer requires 2-4 players")]
-    fn multiplayer_rejects_five_players() {
-        let config = mk_data::scenarios::first_reconnaissance_4p();
+    #[should_panic(expected = "Multiplayer requires 2-5 players")]
+    fn multiplayer_rejects_six_players() {
+        let config = mk_data::scenarios::first_reconnaissance_5p();
         create_multiplayer_game(
             42,
-            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas, Hero::Wolfhawk],
+            &[
+                Hero::Arythea,
+                Hero::Tovak,
+                Hero::Goldyx,
+                Hero::Norowas,
+                Hero::Wolfhawk,
+                Hero::Krang,
+            ],
             config,
-            "test",
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_5P,
         );
+    }
+
+    #[test]
+    fn more_players_scenarios_setup_and_round_refresh() {
+        use mk_data::scenarios::{
+            blitz_conquest_5p, first_reconnaissance_5p, full_conquest_5p, full_cooperation_4p,
+            SCENARIO_BLITZ_CONQUEST_5P, SCENARIO_FIRST_RECONNAISSANCE_5P,
+            SCENARIO_FULL_CONQUEST_5P, SCENARIO_FULL_COOPERATION_4P,
+        };
+        use mk_data::tiles::{is_city_tile, is_core_tile};
+        use mk_types::enums::VolkareCampTileMode;
+
+        let five_heroes = [
+            Hero::Arythea,
+            Hero::Tovak,
+            Hero::Goldyx,
+            Hero::Norowas,
+            Hero::Wolfhawk,
+        ];
+        let four_heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+
+        // 1. Tile counts, 5th-city CoreVolkare slot, and Round 1 vs Round 2 Source dice / Unit offer.
+        for (id, config, heroes, exp_cs, exp_non_city, exp_city, exp_dice_units, exp_shape, exp_dummy) in [
+            (
+                SCENARIO_FIRST_RECONNAISSANCE_5P,
+                first_reconnaissance_5p(),
+                &five_heroes[..],
+                13usize,
+                3usize,
+                1usize,
+                7usize,
+                MapShape::Open5,
+                false,
+            ),
+            (
+                SCENARIO_FULL_CONQUEST_5P,
+                full_conquest_5p(),
+                &five_heroes[..],
+                13,
+                4,
+                5,
+                7,
+                MapShape::Open5,
+                false,
+            ),
+            (
+                SCENARIO_BLITZ_CONQUEST_5P,
+                blitz_conquest_5p(),
+                &five_heroes[..],
+                11,
+                4,
+                5,
+                8,
+                MapShape::Open4,
+                false,
+            ),
+            (
+                SCENARIO_FULL_COOPERATION_4P,
+                full_cooperation_4p(),
+                &four_heroes[..],
+                12,
+                4,
+                5,
+                6,
+                MapShape::Open5,
+                true,
+            ),
+        ] {
+            let mut state = create_multiplayer_game(42, heroes, config, id);
+            assert_eq!(state.players.len(), heroes.len(), "{id}");
+            assert_eq!(state.scenario_config.map_shape, exp_shape, "{id}");
+            assert_eq!(state.map.tile_deck.countryside.len(), exp_cs, "{id}");
+            assert_eq!(state.map.tile_deck.core.len(), exp_non_city + exp_city, "{id}");
+            assert_eq!(state.dummy_player.is_some(), exp_dummy, "{id}");
+            assert_eq!(state.source.dice.len(), exp_dice_units, "{id} round 1 dice");
+            assert_eq!(state.offers.units.len(), exp_dice_units, "{id} round 1 unit offer");
+
+            let non_city = &state.map.tile_deck.core[..exp_non_city];
+            assert!(
+                non_city.iter().all(|&t| is_core_tile(t) && !is_city_tile(t) && t != TileId::CoreVolkare),
+                "{id} non-city core slots invalid: {non_city:?}"
+            );
+
+            let bottom = &state.map.tile_deck.core[exp_non_city..];
+            if exp_city == 5 {
+                assert_eq!(state.scenario_config.volkare_camp_tile, VolkareCampTileMode::CityReplacementGuaranteed, "{id}");
+                assert_eq!(bottom.iter().filter(|&&t| is_city_tile(t)).count(), 4, "{id}");
+                assert_eq!(bottom.iter().filter(|&&t| t == TileId::CoreVolkare).count(), 1, "{id}");
+            } else {
+                assert_eq!(bottom.len(), 1, "{id}");
+                assert!(is_city_tile(bottom[0]), "{id}");
+            }
+
+            if exp_dummy {
+                let dummy = state.dummy_player.as_ref().expect("4p coop dummy");
+                assert!(
+                    !heroes.contains(&dummy.hero),
+                    "{id} dummy hero {:?} must differ from human heroes",
+                    dummy.hero
+                );
+                assert_eq!(
+                    dummy.hero,
+                    Hero::Wolfhawk,
+                    "{id} with Lost Legion enabled and 4 base heroes taken, dummy must pick Wolfhawk"
+                );
+                assert_eq!(
+                    state.scenario_config.tactic_removal_mode,
+                    TacticRemovalMode::None,
+                    "{id} 4p cooperative preserves all 6 tactics per Lost Legion rules"
+                );
+            }
+
+            // Round 1 -> Round 2 refresh preserves player_count + 2 + extra_source_dice / extra_unit_offer_slots.
+            crate::end_turn::end_round(&mut state);
+            assert_eq!(state.round, 2, "{id}");
+            assert_eq!(state.source.dice.len(), exp_dice_units, "{id} round 2 dice");
+            assert_eq!(state.offers.units.len(), exp_dice_units, "{id} round 2 unit offer");
+        }
+    }
+
+    #[test]
+    fn full_cooperation_4p_all_five_actors_pick_distinct_tactics_across_six_rounds() {
+        use mk_data::scenarios::{full_cooperation_4p, SCENARIO_FULL_COOPERATION_4P};
+        use mk_data::tactics::{DAY_TACTIC_IDS, NIGHT_TACTIC_IDS};
+        use mk_types::legal_action::LegalAction;
+
+        let four_heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+        let mut state = create_multiplayer_game(
+            42,
+            &four_heroes,
+            full_cooperation_4p(),
+            SCENARIO_FULL_COOPERATION_4P,
+        );
+        let mut undo = crate::undo::UndoStack::new();
+
+        for expected_round in 1..=6u32 {
+            assert_eq!(state.round, expected_round);
+            assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+            let expected_pool_size = if expected_round % 2 == 1 {
+                DAY_TACTIC_IDS.len()
+            } else {
+                NIGHT_TACTIC_IDS.len()
+            };
+            assert_eq!(expected_pool_size, 6);
+            assert!(state.removed_tactics.is_empty());
+
+            // Dummy already picked 1 tactic before humans, leaving 5 for 4 humans.
+            let dummy_tactic = state
+                .dummy_player_tactic
+                .clone()
+                .expect("dummy must pick before humans in every round");
+            assert_eq!(state.available_tactics.len(), 5);
+            assert!(!state.available_tactics.contains(&dummy_tactic));
+
+            let mut picked = vec![dummy_tactic];
+            for _ in 0..four_heroes.len() {
+                let selector = state
+                    .current_tactic_selector
+                    .clone()
+                    .expect("human selector expected");
+                let selector_idx = state
+                    .players
+                    .iter()
+                    .position(|p| p.id == selector)
+                    .expect("selector player exists");
+                let legal = crate::legal_actions::enumerate_legal_actions_with_undo(
+                    &state,
+                    selector_idx,
+                    &undo,
+                );
+                let chosen = legal
+                    .actions
+                    .into_iter()
+                    .find_map(|a| match a {
+                        LegalAction::SelectTactic { tactic_id } => Some(tactic_id),
+                        _ => None,
+                    })
+                    .expect("human must have a selectable tactic");
+                assert!(!picked.contains(&chosen), "tactic {chosen:?} picked twice");
+                picked.push(chosen.clone());
+                crate::action_pipeline::apply_legal_action(
+                    &mut state,
+                    &mut undo,
+                    selector_idx,
+                    &LegalAction::SelectTactic { tactic_id: chosen },
+                    legal.epoch,
+                )
+                .expect("select tactic succeeds");
+            }
+            assert_eq!(picked.len(), 5);
+            assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+
+            if expected_round < 6 {
+                let res = crate::end_turn::finish_round_after_tactic_removal(&mut state);
+                assert!(matches!(res, crate::end_turn::EndTurnResult::RoundEnded { .. }));
+            }
+        }
     }
 
     // =========================================================================

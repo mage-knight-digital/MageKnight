@@ -26,7 +26,7 @@ export function MainMenu({
     },
     {
       title: "Create Game",
-      description: "Open an online room for 2–4 players.",
+      description: "Open an online room for 2–5 players.",
       onSelect: onSelectCreate,
     },
     {
@@ -36,7 +36,7 @@ export function MainMenu({
     },
     {
       title: "Local Hotseat",
-      description: "Pass and play for 2–4 on one device.",
+      description: "Pass and play for 2–5 on one device.",
       onSelect: onSelectHotseat,
     },
   ];
