@@ -513,6 +513,10 @@ pub enum LegalAction {
         row: u32,
         mana_color: ManaColor,
     },
+    /// Resolve the Lost Legion Envy & Pity optional wound removal before round draw (`#504`).
+    ResolvePityWound {
+        remove_wound: bool,
+    },
     Undo,
 }
 

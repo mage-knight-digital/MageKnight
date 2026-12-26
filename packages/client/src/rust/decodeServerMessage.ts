@@ -13,6 +13,7 @@ import {
   isValidCityLevel,
   isValidHigherLevel,
   isValidHigherLevelInfluencePerLevel,
+  isEnvyAndPityVariant,
   isMagicalSealsVariant,
   type ManaColor,
 } from "@mage-knight/shared";
@@ -26,6 +27,7 @@ import {
   ACTION_PROPOSE_VOLKARE_COOP,
   ACTION_REMOVE_MAGICAL_SEAL,
   ACTION_RESOLVE_GHOSTLY_ATTACK,
+  ACTION_RESOLVE_PITY_WOUND,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_RESPOND_TO_VOLKARE_COOP,
@@ -130,9 +132,11 @@ function isCompetitiveVariantsConfig(value: unknown): boolean {
   if (!isRecord(value)) return false;
   const seals = value["magicalSeals"];
   const ghostly = value["ghostlyAttacks"];
+  const envyAndPity = value["envyAndPity"];
   return (
     (seals === undefined || seals === null || isMagicalSealsVariant(seals)) &&
-    (ghostly === undefined || typeof ghostly === "boolean")
+    (ghostly === undefined || typeof ghostly === "boolean") &&
+    (envyAndPity === undefined || envyAndPity === null || isEnvyAndPityVariant(envyAndPity))
   );
 }
 
@@ -344,7 +348,7 @@ function isSnapshot(value: unknown): boolean {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
-    higherLevelDraft, magicalSeals, ghostlyAttacks,
+    higherLevelDraft, magicalSeals, ghostlyAttacks, envyAndPity,
     pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
@@ -377,6 +381,7 @@ function isSnapshot(value: unknown): boolean {
     (magicalSeals === undefined ||
       (Array.isArray(magicalSeals) && magicalSeals.every(isMagicalSeal))) &&
     (ghostlyAttacks === undefined || isGhostlyAttacksState(ghostlyAttacks)) &&
+    (envyAndPity === undefined || isEnvyAndPityVariant(envyAndPity)) &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
     (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault)) &&
     (pendingVolkareCoop === undefined || isVolkareCoopState(pendingVolkareCoop));
@@ -486,6 +491,9 @@ export function isActionToken(value: unknown): value is LegalAction {
   }
   if (variant === ACTION_REMOVE_MAGICAL_SEAL) {
     return isCounter(payload["row"]) && payload["row"] >= 1 && isManaColorValue(payload["mana_color"]);
+  }
+  if (variant === ACTION_RESOLVE_PITY_WOUND) {
+    return typeof payload["remove_wound"] === "boolean";
   }
   return true;
 }

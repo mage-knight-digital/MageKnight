@@ -381,6 +381,7 @@ pub(crate) fn public_choice_description(
         | ActivePending::TacticDecision(_)
         | ActivePending::LevelUpReward(_)
         | ActivePending::GladeWoundChoice
+        | ActivePending::PityWoundChoice
         | ActivePending::BannerProtectionChoice
         | ActivePending::SourceOpeningReroll { .. }
         | ActivePending::Meditation(_)

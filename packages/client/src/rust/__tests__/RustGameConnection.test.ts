@@ -3224,6 +3224,50 @@ test("sendNewGame forwards variants only on hotseat and decodeServerMessage vali
       })
     );
     expect(conn.options.onError.mock.calls.length).toBe(errBefore + 1);
+
+    // Hotseat forwards envyAndPity and snapshot validates envyAndPity & ResolvePityWound.
+    conn.connection.sendNewGame({
+      launchMode: "hotseat",
+      playerIds: ["player_0", "player_1"],
+      heroIds: ["arythea", "tovak"],
+      seats: [
+        { playerId: "player_0", heroId: "arythea", controller: "local" },
+        { playerId: "player_1", heroId: "tovak", controller: "local" },
+      ],
+      scenarioId: "full_conquest_2p",
+      variants: { envyAndPity: "intense" },
+    });
+    const envyMsg = JSON.parse(conn.sent[2]!) as Record<string, unknown>;
+    expect(envyMsg["variants"]).toEqual({ envyAndPity: "intense" });
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...createMinimalState(),
+          envyAndPity: "normal",
+        },
+        events: [],
+        legal_actions: [{ ResolvePityWound: { remove_wound: true } }],
+        epoch: 3,
+      })
+    );
+    expect(conn.options.onGameUpdate.mock.calls.length).toBe(updateBefore + 2);
+    expect(conn.options.onGameUpdate.mock.calls[updateBefore + 1]?.[0].envyAndPity).toBe("normal");
+
+    conn.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: {
+          ...createMinimalState(),
+          envyAndPity: "bogus",
+        },
+        events: [],
+        legal_actions: [],
+        epoch: 4,
+      })
+    );
+    expect(conn.options.onError.mock.calls.length).toBe(errBefore + 2);
   } finally {
     conn.connection.disconnect();
   }

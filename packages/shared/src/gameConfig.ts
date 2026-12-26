@@ -33,13 +33,18 @@ export const VARIANT_LABEL_MAGICAL_SEALS = "Magical Seals" as const;
 export const VARIANT_LABEL_GHOSTLY_ATTACKS = "Ghostly Attacks" as const;
 export const MAGICAL_SEALS_MILD = "mild" as const;
 export const MAGICAL_SEALS_HEAVY = "heavy" as const;
+export const VARIANT_LABEL_ENVY_AND_PITY = "Envy & Pity" as const;
+export const ENVY_AND_PITY_NORMAL = "normal" as const;
+export const ENVY_AND_PITY_INTENSE = "intense" as const;
 
 export type MagicalSealsVariant = typeof MAGICAL_SEALS_MILD | typeof MAGICAL_SEALS_HEAVY;
+export type EnvyAndPityVariant = typeof ENVY_AND_PITY_NORMAL | typeof ENVY_AND_PITY_INTENSE;
 
 /** Shared configuration for competitive catch-up variants (#503, #504, #505). */
 export interface CompetitiveVariantsConfig {
   readonly magicalSeals?: MagicalSealsVariant | null;
   readonly ghostlyAttacks?: boolean;
+  readonly envyAndPity?: EnvyAndPityVariant | null;
 }
 
 export function isMagicalSealsVariant(value: unknown): value is MagicalSealsVariant {
@@ -48,6 +53,29 @@ export function isMagicalSealsVariant(value: unknown): value is MagicalSealsVari
 
 export function formatMagicalSealsLabel(variant: MagicalSealsVariant): string {
   return variant === MAGICAL_SEALS_HEAVY ? "Heavy" : "Mild";
+}
+
+export function isEnvyAndPityVariant(value: unknown): value is EnvyAndPityVariant {
+  return value === ENVY_AND_PITY_NORMAL || value === ENVY_AND_PITY_INTENSE;
+}
+
+export function formatEnvyAndPityLabel(variant: EnvyAndPityVariant): string {
+  return variant === ENVY_AND_PITY_INTENSE ? "Intense" : "Normal";
+}
+
+export function normalizeCompetitiveVariants(
+  variants?: CompetitiveVariantsConfig | null
+): CompetitiveVariantsConfig | undefined {
+  if (!variants) return undefined;
+  const out: {
+    magicalSeals?: MagicalSealsVariant;
+    ghostlyAttacks?: boolean;
+    envyAndPity?: EnvyAndPityVariant;
+  } = {};
+  if (variants.magicalSeals) out.magicalSeals = variants.magicalSeals;
+  if (variants.ghostlyAttacks) out.ghostlyAttacks = true;
+  if (variants.envyAndPity) out.envyAndPity = variants.envyAndPity;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 /** Minimum valid starting level for the Higher-Level Start variant. */
 export const MIN_HIGHER_LEVEL = 2 as const;

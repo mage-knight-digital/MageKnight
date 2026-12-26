@@ -995,6 +995,13 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ResolveGladeWound { choice } => {
             format!("Remove wound from {:?}", choice)
         }
+        LegalAction::ResolvePityWound { remove_wound } => {
+            if *remove_wound {
+                "Envy & Pity: remove 1 Wound from deck".into()
+            } else {
+                "Envy & Pity: keep all Wounds".into()
+            }
+        }
         LegalAction::RecruitUnit {
             unit_id,
             influence_cost,

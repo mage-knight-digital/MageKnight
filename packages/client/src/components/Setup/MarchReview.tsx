@@ -7,6 +7,7 @@
 
 import type {
   DayNightSequenceConfig,
+  EnvyAndPityVariant,
   ExpansionId,
   HeroId,
   MagicalSealsVariant,
@@ -19,12 +20,14 @@ import {
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
+  VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
   DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
+  formatEnvyAndPityLabel,
   formatMagicalSealsLabel,
   formatScenarioRounds,
   getNonStandardDayNightSequence,
@@ -55,6 +58,7 @@ interface MarchReviewProps {
   };
   readonly magicalSeals?: MagicalSealsVariant;
   readonly ghostlyAttacks?: boolean;
+  readonly envyAndPity?: EnvyAndPityVariant;
   readonly cityLevel?: number;
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
@@ -78,6 +82,7 @@ export function MarchReview({
   higherLevelStart,
   magicalSeals,
   ghostlyAttacks = false,
+  envyAndPity,
   cityLevel,
   isLaunchable,
   onBack,
@@ -175,6 +180,14 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_LABEL_GHOSTLY_ATTACKS}</dd>
+            </div>
+          )}
+          {envyAndPity && (
+            <div>
+              <dt>Variant</dt>
+              <dd>
+                {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(envyAndPity)})
+              </dd>
             </div>
           )}
           {cityLevel !== undefined && (

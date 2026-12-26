@@ -415,6 +415,15 @@ describe("narrateRustEvent", () => {
     expect(paid("Attack 3")).toBe("Krang chose Attack 3 (Rage)");
   });
 
+  it("narrates ResolvePityWound", () => {
+    expect(
+      narrateRustEvent(
+        { type: "actionTaken", player_id: "player_0", action_type: "ResolvePityWound" },
+        PLAYERS,
+      )?.text,
+    ).toBe("Krang resolved pity wound");
+  });
+
   it("never shows the engine's own names for actions", () => {
     const took = (action_type: string) =>
       narrateRustEvent({ type: "actionTaken", player_id: "player_0", action_type }, PLAYERS);

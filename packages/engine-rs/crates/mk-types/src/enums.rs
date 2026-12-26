@@ -1436,6 +1436,15 @@ pub enum MagicalSealsVariant {
     Heavy,
 }
 
+/// Slowing Down the Leader: Envy and Pity variant (Lost Legion, `#504`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum EnvyAndPityVariant {
+    Normal,
+    Intense,
+}
+
 impl Team {
     /// Return the opposing team.
     pub const fn opponent(self) -> Self {

@@ -10,6 +10,7 @@
 import type {
   DayNightMode,
   DayNightSequenceConfig,
+  EnvyAndPityVariant,
   ExpansionId,
   MagicalSealsVariant,
   TimeOfDay,
@@ -31,6 +32,8 @@ import {
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   EXPANSION_DISPLAY_NAMES,
   EXPANSION_SHADES_OF_TEZLA,
+  ENVY_AND_PITY_INTENSE,
+  ENVY_AND_PITY_NORMAL,
   MAGICAL_SEALS_HEAVY,
   MAGICAL_SEALS_MILD,
   MAX_CITY_LEVEL,
@@ -43,6 +46,7 @@ import {
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
+  VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_RANDOM_CITIES,
@@ -124,6 +128,8 @@ interface AdventureStepProps {
   readonly onMagicalSealsChange?: (variant: MagicalSealsVariant | undefined) => void;
   readonly ghostlyAttacks?: boolean;
   readonly onGhostlyAttacksChange?: (enabled: boolean) => void;
+  readonly envyAndPity?: EnvyAndPityVariant;
+  readonly onEnvyAndPityChange?: (variant: EnvyAndPityVariant | undefined) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -183,6 +189,8 @@ export function AdventureStep({
   onMagicalSealsChange,
   ghostlyAttacks = false,
   onGhostlyAttacksChange,
+  envyAndPity,
+  onEnvyAndPityChange,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -663,6 +671,33 @@ export function AdventureStep({
             >
               {ghostlyAttacks ? "On" : "Off"}
             </button>
+          </div>
+        )}
+
+        {onEnvyAndPityChange && (
+          <div className="setup-feature__option" role="group" aria-label={VARIANT_LABEL_ENVY_AND_PITY}>
+            <span className="setup-feature__option-label">{VARIANT_LABEL_ENVY_AND_PITY}</span>
+            {(
+              [
+                { value: undefined, label: "Off" },
+                { value: ENVY_AND_PITY_NORMAL, label: "Normal" },
+                { value: ENVY_AND_PITY_INTENSE, label: "Intense" },
+              ] as const
+            ).map(({ value, label }) => {
+              const active = envyAndPity === value;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className={`setup-toggle ${active ? "is-on" : ""}`}
+                  aria-pressed={active}
+                  data-testid={`envy-and-pity-option-${label.toLowerCase()}`}
+                  onClick={() => onEnvyAndPityChange(value)}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
         )}
 

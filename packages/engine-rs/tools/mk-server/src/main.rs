@@ -9179,6 +9179,7 @@ mod tests {
         let both = mk_types::state::CompetitiveVariantsConfig {
             magical_seals: Some(mk_types::enums::MagicalSealsVariant::Mild),
             ghostly_attacks: true,
+            ..Default::default()
         };
 
         // Solo scenario rejects ghostly_attacks.
@@ -9272,5 +9273,107 @@ mod tests {
             })
             .expect("online 2p room should accept ghostly_attacks");
         assert_eq!(created.lobby.variants, Some(ghostly));
+    }
+
+    #[test]
+    fn envy_and_pity_variant_validates_exclusivity_and_propagates() {
+        let envy_normal = mk_types::state::CompetitiveVariantsConfig {
+            envy_and_pity: Some(mk_types::enums::EnvyAndPityVariant::Normal),
+            ..Default::default()
+        };
+        let seals_and_envy = mk_types::state::CompetitiveVariantsConfig {
+            magical_seals: Some(mk_types::enums::MagicalSealsVariant::Mild),
+            envy_and_pity: Some(mk_types::enums::EnvyAndPityVariant::Intense),
+            ..Default::default()
+        };
+        let ghostly_and_envy = mk_types::state::CompetitiveVariantsConfig {
+            ghostly_attacks: true,
+            envy_and_pity: Some(mk_types::enums::EnvyAndPityVariant::Normal),
+            ..Default::default()
+        };
+
+        // Solo scenario rejects envy_and_pity.
+        let solo_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(11),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+            variants: Some(envy_normal),
+            ..NewGameParams::default()
+        });
+        assert!(matches!(solo_err, Err(LobbyError::InvalidScenario(_))));
+
+        // Training drill rejects envy_and_pity.
+        let drill_err = create_session_from_new_game(NewGameParams {
+            hero: Some(Hero::Arythea),
+            seed: Some(13),
+            launch_mode: Some(LaunchMode::Solo),
+            scenario: Some(mk_env::training_scenario::PRESET_EXPLORATION_TINY.to_string()),
+            variants: Some(envy_normal),
+            ..NewGameParams::default()
+        });
+        assert!(matches!(drill_err, Err(LobbyError::InvalidScenario(_))));
+
+        // Hotseat 2p accepts envy_and_pity (including with Higher-Level Start).
+        let session = create_session_from_new_game(NewGameParams {
+            seed: Some(17),
+            launch_mode: Some(LaunchMode::Hotseat),
+            scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            starting_level: Some(3),
+            players: Some(vec![
+                NewGamePlayer {
+                    player_id: "player_0".to_string(),
+                    hero: Hero::Arythea,
+                    team: None,
+                },
+                NewGamePlayer {
+                    player_id: "player_1".to_string(),
+                    hero: Hero::Tovak,
+                    team: None,
+                },
+            ]),
+            variants: Some(envy_normal),
+            ..NewGameParams::default()
+        })
+        .expect("hotseat 2p should accept envy_and_pity with Higher-Level Start");
+        assert_eq!(
+            session.state.scenario_config.variants.envy_and_pity,
+            Some(mk_types::enums::EnvyAndPityVariant::Normal)
+        );
+
+        // Online CreateRoom rejects co-op and rejects combining Magical Seals / Ghostly Attacks + Envy & Pity.
+        let mut registry = RoomRegistry::new();
+        assert!(matches!(
+            registry.create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FULL_COOPERATION_2P.to_string()),
+                variants: Some(envy_normal),
+                ..Default::default()
+            }),
+            Err(LobbyError::InvalidScenario(_))
+        ));
+        for conflict in [seals_and_envy, ghostly_and_envy] {
+            assert!(matches!(
+                registry.create_room_with_options(CreateRoomOptions {
+                    player_count: 2,
+                    scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                    variants: Some(conflict),
+                    ..Default::default()
+                }),
+                Err(LobbyError::InvalidScenario(_))
+            ));
+        }
+
+        let created = registry
+            .create_room_with_options(CreateRoomOptions {
+                player_count: 2,
+                scenario_id: Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                seed: Some(23),
+                hero_id: Some(Hero::Arythea),
+                variants: Some(envy_normal),
+                ..Default::default()
+            })
+            .expect("online 2p room should accept envy_and_pity");
+        assert_eq!(created.lobby.variants, Some(envy_normal));
     }
 }

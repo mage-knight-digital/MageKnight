@@ -102,6 +102,8 @@ impl UndoPolicy {
                     Self::Save
                 }
             }
+            // WHY: Shuffles player.deck with state.rng and deals hidden cards to hand.
+            LegalAction::ResolvePityWound { .. } => Self::Checkpoint,
 
             // Reversible actions (handlers/effect-queue may still call set_checkpoint
             // dynamically when revealing hidden information or consuming RNG).

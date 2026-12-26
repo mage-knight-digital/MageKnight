@@ -20,6 +20,7 @@ import { SparingPowerDecision } from "./Overlays/SparingPowerDecision";
 import { LongNightDecision } from "./Overlays/LongNightDecision";
 import { ManaSearchReroll } from "./Overlays/ManaSearchReroll";
 import { GladeWoundDecision } from "./Overlays/GladeWoundDecision";
+import { PityWoundDecision } from "./Overlays/PityWoundDecision";
 import { BannerProtectionDecision } from "./Overlays/BannerProtectionDecision";
 import { ControlOverOffersDecision } from "./Overlays/ControlOverOffersDecision";
 import { TrainingDecision } from "./Overlays/TrainingDecision";
@@ -155,6 +156,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <TomeOfAllSpellsDecision />
       <CircletOfProficiencyDecision />
       <GladeWoundDecision />
+      <PityWoundDecision />
       <CrystalJoyReclaimDecision />
       <MeditationDecision />
       <RestCompletionOverlay

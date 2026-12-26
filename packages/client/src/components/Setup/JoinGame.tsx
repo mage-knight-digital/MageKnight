@@ -9,7 +9,9 @@ import type { HeroId } from "@mage-knight/shared";
 import {
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
+  VARIANT_LABEL_ENVY_AND_PITY,
   VARIANT_LABEL_MAGICAL_SEALS,
+  formatEnvyAndPityLabel,
   formatMagicalSealsLabel,
   VARIANT_PURSUIT_LABEL,
   formatDayNightSequenceSummary,
@@ -378,6 +380,11 @@ export function JoinGame({
               {VARIANT_LABEL_GHOSTLY_ATTACKS}
             </span>
           )}
+          {lobby.variants?.envyAndPity && (
+            <span className="setup-spine__context-value">
+              {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(lobby.variants.envyAndPity)})
+            </span>
+          )}
           {lobby.ambushVariant && (
             <span className="setup-spine__context-value">
               {VARIANT_LABEL_AMBUSH_FULL}
@@ -425,7 +432,7 @@ export function JoinGame({
         />
 
         <div className="setup-party__next">
-          {(lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks) && (
+          {(lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
             <dl className="setup-feature__facts">
               {lobby.variants?.magicalSeals && (
                 <div>
@@ -439,6 +446,14 @@ export function JoinGame({
                 <div>
                   <dt>Variant</dt>
                   <dd>{VARIANT_LABEL_GHOSTLY_ATTACKS}</dd>
+                </div>
+              )}
+              {lobby.variants?.envyAndPity && (
+                <div>
+                  <dt>Variant</dt>
+                  <dd>
+                    {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(lobby.variants.envyAndPity)})
+                  </dd>
                 </div>
               )}
             </dl>

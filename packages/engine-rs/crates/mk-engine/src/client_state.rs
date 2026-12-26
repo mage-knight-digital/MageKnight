@@ -189,6 +189,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
                 queued_attacks,
             }
         }),
+        envy_and_pity: state.scenario_config.variants.envy_and_pity,
     }
 }
 
@@ -642,6 +643,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::LevelUpReward(_) => "level_up_reward",
         ActivePending::DeepMineChoice { .. } => "deep_mine_choice",
         ActivePending::GladeWoundChoice => "glade_wound_choice",
+        ActivePending::PityWoundChoice => "pity_wound_choice",
         ActivePending::BannerProtectionChoice => "banner_protection",
         ActivePending::SourceOpeningReroll { .. } => "source_opening_reroll",
         ActivePending::Meditation(_) => "meditation",

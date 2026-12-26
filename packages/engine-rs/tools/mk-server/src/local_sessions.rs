@@ -116,9 +116,9 @@ impl GameSession {
                 "Volkare difficulty options are not supported on training drills.".to_string(),
             ));
         }
-        if variants.as_ref().is_some_and(|v| v.magical_seals.is_some()) {
+        if variants.as_ref().is_some_and(|v| !v.is_empty()) {
             return Err(LobbyError::InvalidScenario(
-                "Magical Seals variant is only available for competitive multiplayer games (2-4 players)."
+                "Competitive catch-up variants are only available for competitive multiplayer games (2-4 players)."
                     .to_string(),
             ));
         }
