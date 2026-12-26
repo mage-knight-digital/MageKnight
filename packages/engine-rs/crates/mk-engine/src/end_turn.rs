@@ -155,6 +155,7 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 player.end_turn_step = EndTurnStage::ScheduledEffects;
                 // Any unanswered cooperative assault proposal expires when the proposer ends turn.
                 state.pending_cooperative_assault = None;
+                clear_unanswered_volkare_coop_assault(state);
                 if apply_magical_glade_wound(state, player_idx) {
                     return Ok(EndTurnResult::AwaitingEndTurnChoice);
                 }
@@ -528,6 +529,7 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
 
     // Clear any unanswered cooperative assault proposal or lingering PvP state before forfeiting turn.
     state.pending_cooperative_assault = None;
+    clear_unanswered_volkare_coop_assault(state);
     state.pvp_combat = None;
 
     // Rulebook "End of the Turn" step 2 (Forced Withdrawal) still applies when a turn
@@ -1177,6 +1179,14 @@ fn complete_player_end_turn(
         let mut all_participants = step8.completed_participants;
         all_participants.extend(step8.participant_order);
 
+        if let Some(defense_outcome) = step8.volkare_defense_outcome {
+            if check_round_end_for_participants(state, player_idx, &all_participants) {
+                crate::volkare_coop::on_volkare_coop_finished(state, defense_outcome);
+                return finish_round(state);
+            }
+            return finish_volkare_coop_turn_and_advance(state, defense_outcome);
+        }
+
         return advance_turn_with_round_end_candidates(
             state,
             step8.proposer_idx,
@@ -1479,10 +1489,30 @@ fn advance_turn_with_round_end_candidates(
     advance_from_turn_slot(state, None)
 }
 
+fn clear_unanswered_volkare_coop_assault(state: &mut GameState) {
+    if state.pending_volkare_coop.as_ref().is_some_and(|coop| {
+        coop.mode == VolkareCoopMode::Assault
+            && coop.phase == VolkareCoopPhase::AwaitingResponses
+    }) {
+        state.pending_volkare_coop = None;
+    }
+}
+
 /// Resume after Volkare without charging a player for an additional turn.
 pub(crate) fn finish_volkare_turn_and_advance(state: &mut GameState) -> EndTurnResult {
     let outcome = take_volkare_attack_outcome(state);
     advance_from_turn_slot(state, Some(outcome))
+}
+
+/// Resume after a Volkare Cooperative Defense without re-running Volkare's Deed.
+pub(crate) fn finish_volkare_coop_turn_and_advance(
+    state: &mut GameState,
+    outcome: VolkareCoopOutcome,
+) -> EndTurnResult {
+    crate::volkare_coop::on_volkare_coop_finished(state, outcome);
+    let turn_order_len = state.turn_order.len();
+    let next_turn_idx = (state.current_player_index as usize + 1) % turn_order_len.max(1);
+    advance_from_turn_idx(state, next_turn_idx, None)
 }
 
 fn take_volkare_attack_outcome(state: &mut GameState) -> VolkareAttackOutcome {
@@ -1507,11 +1537,20 @@ fn advance_from_turn_slot(
 ) -> EndTurnResult {
     let turn_order_len = state.turn_order.len();
     let current = state.current_player_index as usize;
-    let mut next_turn_idx = if finished_attack.is_some() {
+    let next_turn_idx = if finished_attack.is_some() {
         current
     } else {
         (current + 1) % turn_order_len
     };
+    advance_from_turn_idx(state, next_turn_idx, finished_attack)
+}
+
+fn advance_from_turn_idx(
+    state: &mut GameState,
+    mut next_turn_idx: usize,
+    finished_attack: Option<VolkareAttackOutcome>,
+) -> EndTurnResult {
+    let turn_order_len = state.turn_order.len();
     advance_past_non_player_turns(state, &mut next_turn_idx, finished_attack);
 
     // Auto-skip players with flipped round-order tokens (from cooperative assaults)
@@ -1837,6 +1876,7 @@ pub fn concede_game(
     undo_stack.clear();
     state.pending_cooperative_assault = None;
     state.cooperative_assault = None;
+    state.pending_volkare_coop = None;
     state.pending_cooperative_assault_end_turn = None;
     for player in &mut state.players {
         player.pending = PendingQueue::new();
@@ -2147,6 +2187,7 @@ pub(crate) fn end_round_with_offer_choices(
     state.pending_cooperative_assault = None;
     state.cooperative_assault = None;
     state.pending_volkare_attack = None;
+    state.pending_volkare_coop = None;
     state.pending_cooperative_assault_end_turn = None;
     state.pvp_combat = None;
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);

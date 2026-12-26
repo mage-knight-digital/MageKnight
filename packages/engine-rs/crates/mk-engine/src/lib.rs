@@ -42,6 +42,7 @@ mod unit_abilities;
 mod unit_eligibility;
 pub mod volkare;
 pub mod volkare_army;
+pub mod volkare_coop;
 
 #[cfg(test)]
 pub(crate) fn make_unit(

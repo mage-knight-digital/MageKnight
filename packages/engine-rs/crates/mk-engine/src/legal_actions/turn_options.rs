@@ -173,7 +173,7 @@ pub(crate) fn can_rotate_master_of_chaos_free(state: &GameState, player_idx: usi
         && player.skill_cooldowns.used_this_turn.is_empty()
 }
 
-fn can_activate_tactic(state: &GameState, player_idx: usize) -> bool {
+pub(super) fn can_activate_tactic(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
     if player.flags.contains(PlayerFlags::TACTIC_FLIPPED) {
         return false;

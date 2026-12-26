@@ -145,6 +145,8 @@ impl UndoPolicy {
             | LegalAction::MeditationDoneSelecting
             | LegalAction::ProposeCooperativeAssault { .. }
             | LegalAction::CancelCooperativeProposal
+            | LegalAction::ProposeVolkareCoop { .. }
+            | LegalAction::CancelVolkareCoop
             | LegalAction::LearnAdvancedAction { .. }
             | LegalAction::AssignBanner { .. }
             | LegalAction::UseBannerCourage { .. }
@@ -193,6 +195,8 @@ impl UndoPolicy {
             | LegalAction::ForfeitTurn
             | LegalAction::ResolveSourceOpeningReroll { .. }
             | LegalAction::RespondToCooperativeProposal { .. }
+            | LegalAction::RespondToVolkareCoop { .. }
+            | LegalAction::DeclineVolkareCoopDefense
             | LegalAction::BuyArtifact
             | LegalAction::BuyCityAdvancedAction { .. }
             | LegalAction::BuyCityAdvancedActionFromDeck

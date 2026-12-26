@@ -540,6 +540,8 @@ fn build_solo_game(
         pursuing_enemies: Vec::new(),
         pending_volkare_attack: None,
         last_volkare_attack_outcome: None,
+        pending_volkare_coop: None,
+        last_volkare_coop_outcome: None,
         final_score_result: None,
 
         interactive_skill_center: Vec::new(),
@@ -831,6 +833,8 @@ fn build_multiplayer_game(
         pursuing_enemies: Vec::new(),
         pending_volkare_attack: None,
         last_volkare_attack_outcome: None,
+        pending_volkare_coop: None,
+        last_volkare_coop_outcome: None,
         final_score_result: None,
 
         interactive_skill_center: Vec::new(),

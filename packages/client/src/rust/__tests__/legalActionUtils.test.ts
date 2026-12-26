@@ -43,6 +43,7 @@ import {
   getSiteHealingCost,
   groupCardActions,
   isCooperativeAssaultResponder,
+  isVolkareCoopActiveParticipant,
   pickNextHealingAction,
   reputationInfluenceBonus,
 } from "../legalActionUtils";
@@ -803,5 +804,58 @@ describe("Control Over the Offers legal action helpers", () => {
       { removeMiddleAa: true, removeMiddleSpell: false, action: aaOnly },
     ]);
     expect(PENDING_KIND_CONTROL_OVER_OFFERS).toBe("control_over_offers");
+  });
+});
+
+describe("Volkare cooperative combat active participant selector", () => {
+  const baseCoop = (): NonNullable<ClientGameState["pendingVolkareCoop"]> => ({
+    mode: "assault",
+    phase: "proposing",
+    volkareCoord: { q: 1, r: 0 },
+    proposerId: "player_0",
+    proposerIdx: 0,
+    eligibleDefenderIds: ["player_0", "player_1"],
+    invitedPlayerIds: ["player_1"],
+    distribution: [],
+    acceptedPlayerIds: [],
+    participants: [],
+    activeParticipantId: "player_1",
+  });
+
+  it("identifies active participants across proposing, awaiting_responses, pre_move, awaiting_attention, and in_combat", () => {
+    const proposingState = createMinimalState({
+      viewerPlayerId: "player_0",
+      pendingVolkareCoop: { ...baseCoop(), phase: "proposing" },
+    });
+    expect(isVolkareCoopActiveParticipant(proposingState, "player_0", ["DeclineVolkareCoopDefense"])).toBe(true);
+    expect(isVolkareCoopActiveParticipant(proposingState, "player_1", ["DeclineVolkareCoopDefense"])).toBe(false);
+
+    const awaitingState = createMinimalState({
+      viewerPlayerId: "player_1",
+      pendingVolkareCoop: { ...baseCoop(), phase: "awaiting_responses" },
+    });
+    expect(isVolkareCoopActiveParticipant(awaitingState, "player_1", [{ RespondToVolkareCoop: { accept: true } }])).toBe(true);
+    expect(isVolkareCoopActiveParticipant(awaitingState, "player_1", ["Undo"])).toBe(false);
+
+    const preMoveState = createMinimalState({
+      viewerPlayerId: "player_1",
+      pendingVolkareCoop: { ...baseCoop(), phase: "pre_move" },
+    });
+    expect(isVolkareCoopActiveParticipant(preMoveState, "player_1", [{ Move: { target: { q: 1, r: 0 }, cost: 2 } }])).toBe(true);
+    expect(isVolkareCoopActiveParticipant(preMoveState, "player_0", [{ Move: { target: { q: 1, r: 0 }, cost: 2 } }])).toBe(false);
+
+    const attentionState = createMinimalState({
+      viewerPlayerId: "player_1",
+      pendingVolkareCoop: { ...baseCoop(), mode: "defense", phase: "awaiting_attention" },
+    });
+    expect(isVolkareCoopActiveParticipant(attentionState, "player_1", [{ ResolveVolkareAttack: { decision: "face_volkare_limited" } }])).toBe(true);
+
+    const inCombatState = createMinimalState({
+      viewerPlayerId: "player_1",
+      combat: {} as ClientCombatState,
+      pendingVolkareCoop: { ...baseCoop(), mode: "defense", phase: "in_combat" },
+    });
+    expect(isVolkareCoopActiveParticipant(inCombatState, "player_1", ["EndCombatPhase"])).toBe(true);
+    expect(isVolkareCoopActiveParticipant(inCombatState, "player_0", ["EndCombatPhase"])).toBe(false);
   });
 });

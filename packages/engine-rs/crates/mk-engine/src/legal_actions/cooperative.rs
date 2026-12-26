@@ -70,22 +70,7 @@ pub(super) fn enumerate_cooperative_pre_move(
         return;
     };
 
-    super::cards::enumerate_normal_cards(state, player_idx, actions);
-    super::units::enumerate_unit_activations(state, player_idx, actions);
-    super::units::enumerate_healing_pool_actions(state, player_idx, actions);
-    super::skills::enumerate_skill_activations(state, player_idx, actions);
-    super::returnable_skills::enumerate_returnable_skills(state, player_idx, actions);
-    super::skills::enumerate_skill_flip_backs(state, player_idx, actions);
-    super::faction_tokens::enumerate_faction_token_actions(state, player_idx, actions);
-    super::turn_options::enumerate_banner_assignments(state, player_idx, actions);
-    super::turn_options::enumerate_banner_courage(state, player_idx, actions);
-    if state.players[player_idx]
-        .flags
-        .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING)
-        && !state.players[player_idx].pending.has_active()
-    {
-        actions.push(LegalAction::BeginPeacefulMomentHealing);
-    }
+    enumerate_pre_move_common(state, player_idx, actions);
 
     // Deadlock safeguard: emit EndTurn before optional voluntary challenges when unable
     // to afford entry and zero other non-Undo actions exist.
@@ -105,6 +90,136 @@ pub(super) fn enumerate_cooperative_pre_move(
     if move_points >= entry_cost && !participant.entered {
         actions.push(LegalAction::Move {
             target: coop.city_coord,
+            cost: entry_cost,
+        });
+    }
+
+    if can_skip_unaffordable {
+        actions.push(LegalAction::EndTurn);
+    }
+
+    if undo.can_undo() {
+        actions.push(LegalAction::Undo);
+    }
+}
+
+fn enumerate_pre_move_common(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    super::cards::enumerate_normal_cards(state, player_idx, actions);
+    super::units::enumerate_unit_activations(state, player_idx, actions);
+    super::units::enumerate_healing_pool_actions(state, player_idx, actions);
+    super::skills::enumerate_skill_activations(state, player_idx, actions);
+    super::returnable_skills::enumerate_returnable_skills(state, player_idx, actions);
+    super::skills::enumerate_skill_flip_backs(state, player_idx, actions);
+    super::faction_tokens::enumerate_faction_token_actions(state, player_idx, actions);
+    super::turn_options::enumerate_banner_assignments(state, player_idx, actions);
+    super::turn_options::enumerate_banner_courage(state, player_idx, actions);
+    if state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING)
+        && !state.players[player_idx].pending.has_active()
+    {
+        actions.push(LegalAction::BeginPeacefulMomentHealing);
+    }
+}
+
+/// Modal gate for Volkare cooperative Defense `Proposing` and Assault/Defense `AwaitingResponses`.
+pub(super) fn enumerate_pending_volkare_coop(
+    state: &GameState,
+    player_idx: usize,
+    undo: &UndoStack,
+) -> Option<Vec<LegalAction>> {
+    if state.round_phase != RoundPhase::PlayerTurns {
+        return None;
+    }
+    let coop = state.pending_volkare_coop.as_ref()?;
+    match coop.phase {
+        VolkareCoopPhase::Proposing => {
+            if player_idx != coop.proposer_idx {
+                return Some(Vec::new());
+            }
+            let mut actions = Vec::new();
+            if let Ok((elite_total, common_total)) =
+                crate::volkare_coop::volkare_army_group_totals(state)
+            {
+                let distributions = crate::volkare_coop::generate_volkare_distributions(
+                    &coop.eligible_defender_idxs,
+                    elite_total,
+                    common_total,
+                    true,
+                );
+                for distribution in distributions {
+                    let invited_player_idxs: Vec<usize> = distribution
+                        .iter()
+                        .filter(|e| {
+                            e.player_idx != player_idx && e.elite_count + e.common_count >= 1
+                        })
+                        .map(|e| e.player_idx)
+                        .collect();
+                    actions.push(LegalAction::ProposeVolkareCoop {
+                        invited_player_idxs,
+                        distribution,
+                    });
+                }
+            }
+            actions.push(LegalAction::DeclineVolkareCoopDefense);
+            Some(actions)
+        }
+        VolkareCoopPhase::AwaitingResponses => {
+            if crate::volkare_coop::is_pending_responder(coop, player_idx) {
+                return Some(vec![
+                    LegalAction::RespondToVolkareCoop { accept: true },
+                    LegalAction::RespondToVolkareCoop { accept: false },
+                ]);
+            }
+            if coop.mode == VolkareCoopMode::Assault && coop.proposer_idx == player_idx {
+                let mut actions = vec![LegalAction::CancelVolkareCoop];
+                if super::is_active_player(state, player_idx) && undo.can_undo() {
+                    actions.push(LegalAction::Undo);
+                }
+                return Some(actions);
+            }
+            Some(Vec::new())
+        }
+        VolkareCoopPhase::AwaitingAttention
+        | VolkareCoopPhase::PreMove
+        | VolkareCoopPhase::InCombat => None,
+    }
+}
+
+/// Enumerate legal actions during the active participant's Volkare cooperative
+/// Pre-Move window (`state.pending_volkare_coop` in `PreMove`).
+pub(super) fn enumerate_volkare_coop_pre_move(
+    state: &GameState,
+    player_idx: usize,
+    undo: &UndoStack,
+    actions: &mut Vec<LegalAction>,
+) {
+    let Some(coop) = state.pending_volkare_coop.as_ref() else {
+        return;
+    };
+    let Some(participant) = coop.participants.get(coop.active_participant_idx) else {
+        return;
+    };
+
+    enumerate_pre_move_common(state, player_idx, actions);
+    if super::turn_options::can_activate_tactic(state, player_idx) {
+        actions.push(LegalAction::ActivateTactic);
+    }
+    if super::turn_options::can_initiate_mana_search(state, player_idx) {
+        actions.push(LegalAction::InitiateManaSearch);
+    }
+
+    let move_points = state.players[player_idx].move_points;
+    let entry_cost = crate::volkare_coop::entry_move_cost(state, player_idx, coop);
+    let can_skip_unaffordable = move_points < entry_cost && actions.is_empty();
+
+    if move_points >= entry_cost && !participant.entered {
+        actions.push(LegalAction::Move {
+            target: coop.volkare_coord,
             cost: entry_cost,
         });
     }
@@ -188,6 +303,47 @@ pub(super) fn enumerate_cooperative_actions(
                 invited_player_idxs: invitees.clone(),
                 distribution: dist,
             });
+        }
+    }
+
+    // Volkare Cooperative Assault proposals (when adjacent to active Volkare).
+    if state.pending_volkare_coop.is_none()
+        && state.pending_cooperative_assault.is_none()
+        && state.cooperative_assault.is_none()
+        && state.pending_volkare_attack.is_none()
+    {
+        if let Some(volkare_coord) = state
+            .volkare
+            .as_ref()
+            .and_then(|v| v.position)
+            .filter(|&coord| crate::volkare::is_volkare_at(state, coord))
+        {
+            if cooperative_assault::is_adjacent(player_pos, volkare_coord) {
+                let invitees = crate::volkare_coop::find_eligible_assault_invitees(
+                    state,
+                    player_idx,
+                    volkare_coord,
+                );
+                if !invitees.is_empty() {
+                    if let Ok((elite_total, common_total)) =
+                        crate::volkare_coop::volkare_army_group_totals(state)
+                    {
+                        let mut participants = vec![player_idx];
+                        participants.extend_from_slice(&invitees);
+                        for distribution in crate::volkare_coop::generate_volkare_distributions(
+                            &participants,
+                            elite_total,
+                            common_total,
+                            false,
+                        ) {
+                            actions.push(LegalAction::ProposeVolkareCoop {
+                                invited_player_idxs: invitees.clone(),
+                                distribution,
+                            });
+                        }
+                    }
+                }
+            }
         }
     }
 }

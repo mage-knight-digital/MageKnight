@@ -2207,6 +2207,8 @@ fn build_combat_transposition_key(
         pursuing_enemies: _,
         pending_volkare_attack: _,
         last_volkare_attack_outcome: _,
+        pending_volkare_coop: _,
+        last_volkare_coop_outcome: _,
         final_score_result: _,
         dummy_player,
         volkare: _,

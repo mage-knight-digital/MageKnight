@@ -2,10 +2,14 @@ import { formatEntityName, splitPascalCase } from "@mage-knight/shared";
 import {
   ACTION_ADD_RAMPAGING_HEX,
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
+  ACTION_CANCEL_VOLKARE_COOP,
   ACTION_CONFIRM_RAMPAGING_CHALLENGE,
+  ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_PROPOSE_VOLKARE_COOP,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  ACTION_RESPOND_TO_VOLKARE_COOP,
   VOLKARE_ATTACK_FLEE,
   VOLKARE_ATTACK_FULL_TURN,
   VOLKARE_ATTACK_LIMITED,
@@ -33,6 +37,10 @@ export function formatAction(action: LegalAction): string {
         return "Master of Chaos (free advance)";
       case ACTION_CANCEL_COOPERATIVE_PROPOSAL:
         return "Cancel cooperative assault";
+      case ACTION_CANCEL_VOLKARE_COOP:
+        return "Cancel Volkare cooperative proposal";
+      case ACTION_DECLINE_VOLKARE_COOP_DEFENSE:
+        return "Decline Volkare cooperative defense";
       default:
         return splitPascalCase(action);
     }
@@ -56,6 +64,17 @@ export function formatAction(action: LegalAction): string {
     return action.RespondToCooperativeProposal.accept
       ? "Accept cooperative assault"
       : "Decline cooperative assault";
+  }
+  if (ACTION_PROPOSE_VOLKARE_COOP in action) {
+    const split = action.ProposeVolkareCoop.distribution
+      .map((entry) => `P${entry.playerIdx + 1}: ${entry.eliteCount}E/${entry.commonCount}C`)
+      .join(" · ");
+    return `Propose Volkare coop (${split})`;
+  }
+  if (ACTION_RESPOND_TO_VOLKARE_COOP in action) {
+    return action.RespondToVolkareCoop.accept
+      ? "Accept Volkare cooperative combat"
+      : "Decline Volkare cooperative combat";
   }
 
   if ("PlayCardBasic" in action) {

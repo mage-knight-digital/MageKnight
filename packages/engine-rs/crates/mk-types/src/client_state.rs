@@ -16,7 +16,8 @@ use crate::hex::{HexCoord, HexEdge};
 use crate::ids::*;
 use crate::state::{
     AccumulatedAttack, BannerAttachment, Crystals, ElementalValues, KeptEnemyToken,
-    MazeEntryState, PvpPendingAttack, VolkareMovementMode,
+    MazeEntryState, PvpPendingAttack, VolkareCoopDistributionEntry, VolkareCoopMode,
+    VolkareCoopPhase, VolkareMovementMode,
 };
 
 // =============================================================================
@@ -92,6 +93,10 @@ pub struct ClientGameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub cooperative_assault: Option<ClientCooperativeAssaultState>,
+    /// Active Volkare cooperative assault or defense state (#491).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pending_volkare_coop: Option<ClientVolkareCoopState>,
     /// Active pursuing enemies on the map (Shades of Tezla).
     #[serde(default)]
     pub pursuing_enemies: Vec<ClientPursuingEnemy>,
@@ -732,6 +737,52 @@ pub struct ClientVolkareState {
     pub deed_deck_count: usize,
     #[serde(default)]
     pub deed_discard: Vec<CardId>,
+}
+
+/// Client-visible participant status in a Volkare cooperative combat (#491).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientVolkareCoopParticipant {
+    pub player_id: PlayerId,
+    pub player_idx: usize,
+    pub elite_count: u32,
+    pub common_count: u32,
+    #[serde(default)]
+    pub assigned_troop_token_ids: Vec<EnemyTokenId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub took_full_turn: Option<bool>,
+    pub completed: bool,
+    pub succeeded: bool,
+}
+
+/// Client-visible Volkare cooperative assault/defense state (#491).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientVolkareCoopState {
+    pub mode: VolkareCoopMode,
+    pub phase: VolkareCoopPhase,
+    pub volkare_coord: HexCoord,
+    pub proposer_id: PlayerId,
+    pub proposer_idx: usize,
+    #[serde(default)]
+    pub eligible_defender_ids: Vec<PlayerId>,
+    #[serde(default)]
+    pub invited_player_ids: Vec<PlayerId>,
+    #[serde(default)]
+    pub distribution: Vec<VolkareCoopDistributionEntry>,
+    #[serde(default)]
+    pub accepted_player_ids: Vec<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub shared_die_color: Option<ManaColor>,
+    #[serde(default)]
+    pub participants: Vec<ClientVolkareCoopParticipant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub active_participant_id: Option<PlayerId>,
 }
 
 /// Filtered Player vs. Player combat state sent to clients.

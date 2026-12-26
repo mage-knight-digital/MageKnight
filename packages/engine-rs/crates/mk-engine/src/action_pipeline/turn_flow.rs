@@ -82,6 +82,14 @@ pub(super) fn apply_move(
             events: Vec::new(),
         });
     }
+    if crate::volkare_coop::is_in_pre_move(state, player_idx) {
+        crate::volkare_coop::apply_pre_move_entry(state, player_idx, target, undo_stack)?;
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
     movement::execute_move(state, player_idx, target)
         .map(|move_result| {
             if move_result.revealed_information || state.pvp_combat.is_some() {
@@ -522,6 +530,14 @@ pub(super) fn apply_announce_end_of_round(
 pub(super) fn apply_end_turn(state: &mut GameState, player_idx: usize) -> Result<ApplyResult, ApplyError> {
     if crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx) {
         crate::cooperative_assault::skip_unaffordable_entry(state, player_idx)?;
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        });
+    }
+    if crate::volkare_coop::is_in_pre_move(state, player_idx) {
+        crate::volkare_coop::skip_unaffordable_entry(state, player_idx)?;
         return Ok(ApplyResult {
             needs_reenumeration: true,
             game_ended: false,

@@ -20,8 +20,10 @@ import {
   ACTION_FORCE_PVP_RETREAT,
   ACTION_INITIATE_PVP,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_PROPOSE_VOLKARE_COOP,
   ACTION_RESOLVE_VOLKARE_ATTACK,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  ACTION_RESPOND_TO_VOLKARE_COOP,
   ACTION_STEAL_PVP_ARTIFACT,
   PVP_ARTIFACT_LOCATION_DISCARD,
   PVP_ARTIFACT_LOCATION_PLAY_AREA,
@@ -284,7 +286,7 @@ function isSnapshot(value: unknown): boolean {
     turnOrder, players, map, source, offers, deckCounts, combat, pvpCombat,
     dayNightSequence, roundSchedule, darknessFallen, portalClosed, concedeAllowed, ambushVariant,
     higherLevelDraft,
-    pendingCooperativeAssault, cooperativeAssault,
+    pendingCooperativeAssault, cooperativeAssault, pendingVolkareCoop,
   } = value;
   return isId(phase) &&
     isId(roundPhase) &&
@@ -314,7 +316,8 @@ function isSnapshot(value: unknown): boolean {
     (ambushVariant === undefined || typeof ambushVariant === "boolean") &&
     (higherLevelDraft === undefined || typeof higherLevelDraft === "boolean") &&
     (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault)) &&
-    (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault));
+    (cooperativeAssault === undefined || isCooperativeAssaultState(cooperativeAssault)) &&
+    (pendingVolkareCoop === undefined || isVolkareCoopState(pendingVolkareCoop));
 }
 
 function isCooperativeProposePayload(payload: Record<string, unknown>): boolean {
@@ -335,6 +338,32 @@ function isCooperativeRespondPayload(payload: Record<string, unknown>): boolean 
   return typeof payload["accept"] === "boolean";
 }
 
+function isVolkareCoopDistributionEntry(value: unknown): boolean {
+  return isRecord(value) &&
+    isCounter(value["playerIdx"]) &&
+    isCounter(value["eliteCount"]) &&
+    isCounter(value["commonCount"]);
+}
+
+function isVolkareCoopState(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { mode, phase, volkareCoord, proposerId, proposerIdx, distribution, participants } = value;
+  return (mode === "assault" || mode === "defense") &&
+    isId(phase) &&
+    isHexCoord(volkareCoord) &&
+    isId(proposerId) &&
+    isCounter(proposerIdx) &&
+    Array.isArray(distribution) && distribution.every(isVolkareCoopDistributionEntry) &&
+    Array.isArray(participants);
+}
+
+function isVolkareCoopProposePayload(payload: Record<string, unknown>): boolean {
+  const invited = payload["invited_player_idxs"];
+  const dist = payload["distribution"];
+  return Array.isArray(invited) && invited.every(isCounter) &&
+    Array.isArray(dist) && dist.every(isVolkareCoopDistributionEntry);
+}
+
 // Action tokens stay opaque so the exact value can be sent back to Rust,
 // while structured UI actions validate the payload fields consumed on render.
 export function isActionToken(value: unknown): value is LegalAction {
@@ -353,6 +382,12 @@ export function isActionToken(value: unknown): value is LegalAction {
     return isCooperativeProposePayload(payload);
   }
   if (variant === ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL) {
+    return isCooperativeRespondPayload(payload);
+  }
+  if (variant === ACTION_PROPOSE_VOLKARE_COOP) {
+    return isVolkareCoopProposePayload(payload);
+  }
+  if (variant === ACTION_RESPOND_TO_VOLKARE_COOP) {
     return isCooperativeRespondPayload(payload);
   }
   if (variant === ACTION_INITIATE_PVP) {

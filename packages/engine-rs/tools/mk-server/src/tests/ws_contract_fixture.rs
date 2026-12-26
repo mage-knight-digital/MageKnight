@@ -172,6 +172,10 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact",
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat",
         LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft",
+        LegalAction::ProposeVolkareCoop { .. } => "ProposeVolkareCoop",
+        LegalAction::RespondToVolkareCoop { .. } => "RespondToVolkareCoop",
+        LegalAction::CancelVolkareCoop => "CancelVolkareCoop",
+        LegalAction::DeclineVolkareCoopDefense => "DeclineVolkareCoopDefense",
         LegalAction::Undo => "Undo",
     }
 }
@@ -302,6 +306,17 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         LegalAction::ResolveVolkareAttack {
             decision: VolkareAttackDecision::Flee,
         },
+        LegalAction::ProposeVolkareCoop {
+            invited_player_idxs: vec![1],
+            distribution: vec![mk_types::state::VolkareCoopDistributionEntry {
+                player_idx: 0,
+                elite_count: 1,
+                common_count: 1,
+            }],
+        },
+        LegalAction::RespondToVolkareCoop { accept: true },
+        LegalAction::CancelVolkareCoop,
+        LegalAction::DeclineVolkareCoopDefense,
         LegalAction::ResolveGladeWound {
             choice: GladeWoundChoice::Hand,
         },
@@ -502,7 +517,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 100);
+    assert_eq!(unique_tags.len(), 104);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

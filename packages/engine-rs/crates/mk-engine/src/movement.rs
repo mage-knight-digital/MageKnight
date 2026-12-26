@@ -671,7 +671,8 @@ pub fn evaluate_move_step(
         {
             result.cost = Some(cost + 1);
         }
-        if !crate::pvp::other_players_on_hex(state, player_idx, to).is_empty()
+        if !crate::volkare_coop::is_in_pre_move(state, player_idx)
+            && !crate::pvp::other_players_on_hex(state, player_idx, to).is_empty()
             && !find_provoked_rampaging_enemies(state, player_idx, from, to).is_empty()
         {
             return MoveEntryResult::blocked(MoveBlockReason::ProvokesRampagingIntoOccupiedHex);

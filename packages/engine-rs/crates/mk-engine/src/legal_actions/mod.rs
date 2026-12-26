@@ -135,6 +135,17 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
+    // Modal Volkare cooperative gate (Defense Proposing & Assault/Defense AwaitingResponses).
+    if let Some(volkare_coop_actions) =
+        cooperative::enumerate_pending_volkare_coop(state, player_idx, undo)
+    {
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions: volkare_coop_actions,
+        };
+    }
+
     // Active PvP combat gates normal turn and out-of-turn actions.
     if let Some(ref pvp) = state.pvp_combat {
         match pvp.phase {
@@ -325,6 +336,16 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
+    // Volkare cooperative assault Pre-Move window (sequential combat, before entering Volkare's hex).
+    if crate::volkare_coop::is_in_pre_move(state, player_idx) {
+        cooperative::enumerate_volkare_coop_pre_move(state, player_idx, undo, &mut actions);
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions,
+        };
+    }
+
     // Must-forfeit / must-announce: hand AND deck both empty, not resting, not in combat.
     // Rulebook rules 3b/3d:
     //   - Solo: forfeit immediately (advance_turn → check_round_end auto-announces → round ends)
@@ -506,6 +527,9 @@ pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::
             if let Some(idx) = crate::volkare::volkare_attack_active_player(state) {
                 return state.players.get(idx).map(|p| &p.id);
             }
+            if let Some(idx) = crate::volkare_coop::volkare_coop_active_player_idx(state) {
+                return state.players.get(idx).map(|p| &p.id);
+            }
             if let Some(coop_id) =
                 crate::cooperative_assault::active_cooperative_participant_id(state)
             {
@@ -542,6 +566,9 @@ pub fn interactive_player_id(state: &GameState) -> Option<&mk_types::ids::Player
     {
         return state.players.get(responder_idx).map(|player| &player.id);
     }
+    if let Some(responder_idx) = crate::volkare_coop::next_volkare_coop_responder_idx(state) {
+        return state.players.get(responder_idx).map(|player| &player.id);
+    }
     active_player_id(state)
 }
 
@@ -554,6 +581,15 @@ pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx
         || player_idx >= state.players.len()
         || immediate_blocking_pending_player_idx(state).is_some()
         || state.pending_cooperative_assault.is_some()
+        || state
+            .pending_volkare_coop
+            .as_ref()
+            .is_some_and(|c| {
+                matches!(
+                    c.phase,
+                    VolkareCoopPhase::Proposing | VolkareCoopPhase::AwaitingResponses
+                )
+            })
         || state
             .combat
             .as_ref()
@@ -581,6 +617,7 @@ pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx
     player.pending.active.is_none()
         && (state.combat.is_some()
             || crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx)
+            || crate::volkare_coop::is_in_pre_move(state, player_idx)
             || (!utils::must_forfeit_or_announce(state, player)
                 && !utils::all_wounds_blocks_turn(state, player)))
 }

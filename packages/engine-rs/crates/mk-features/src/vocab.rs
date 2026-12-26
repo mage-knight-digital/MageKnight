@@ -35,7 +35,18 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v17: PvP initiation & Defender Attendance actions, mode, and sources (`#452`, `#453`)
 /// - v18: PvP Melee artifact stealing & forced retreat actions and sources (`#457`)
 /// - v19: Shades of Tezla Starting at a Higher Level draft action, mode, and sources (`#546`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 19;
+/// - v20: Volkare Cooperative Combat (Assault & Defense) actions, mode, and sources (`#491`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 20;
+
+pub(crate) const ACTION_CANCEL_VOLKARE_COOP: &str = "CANCEL_VOLKARE_COOP";
+pub(crate) const ACTION_DECLINE_VOLKARE_COOP_DEFENSE: &str = "DECLINE_VOLKARE_COOP_DEFENSE";
+pub(crate) const ACTION_PROPOSE_VOLKARE_COOP: &str = "PROPOSE_VOLKARE_COOP";
+pub(crate) const ACTION_RESPOND_TO_VOLKARE_COOP: &str = "RESPOND_TO_VOLKARE_COOP";
+pub(crate) const MODE_PENDING_VOLKARE_COOP: &str = "pending_volkare_coop";
+pub(crate) const SOURCE_VOLKARE_COOP_CANCEL: &str = "volkare_coop.cancel";
+pub(crate) const SOURCE_VOLKARE_COOP_DECLINE_DEFENSE: &str = "volkare_coop.decline_defense";
+pub(crate) const SOURCE_VOLKARE_COOP_PROPOSE: &str = "volkare_coop.propose";
+pub(crate) const SOURCE_VOLKARE_COOP_RESPOND: &str = "volkare_coop.respond";
 
 pub(crate) const ACTION_RESOLVE_HIGHER_LEVEL_DRAFT: &str = "RESOLVE_HIGHER_LEVEL_DRAFT";
 pub(crate) const MODE_PENDING_HIGHER_LEVEL_DRAFT: &str = "pending_higher_level_draft";
@@ -339,6 +350,10 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "PLAY_CARD", "PLAY_CARD_SIDEWAYS", "PLUNDER_VILLAGE",
     ACTION_STEAL_PVP_ARTIFACT,
     "PROPOSE_COOPERATIVE_ASSAULT", "RECRUIT_UNIT",
+    ACTION_CANCEL_VOLKARE_COOP,
+    ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
+    ACTION_PROPOSE_VOLKARE_COOP,
+    ACTION_RESPOND_TO_VOLKARE_COOP,
     "REROLL_SOURCE_DICE",
     "RESOLVE_ATTACK",
     "RESOLVE_BANNER_PROTECTION",
@@ -388,6 +403,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_source_opening_reroll", "pending_steady_tempo",
     "pending_tactic_decision", "pending_terrain_cost_reduction",
     "pending_training", "pending_unit_maintenance", MODE_PENDING_VOLKARE_ATTACK,
+    MODE_PENDING_VOLKARE_COOP,
     MODE_PVP_DEFENDER_ATTENDANCE,
     "tactics_selection",
 ]);
@@ -413,6 +429,10 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "combat.thugs_payment",
     "combat.use_banner_courage",
     "cooperative.cancel", "cooperative.propose", "cooperative.respond",
+    SOURCE_VOLKARE_COOP_CANCEL,
+    SOURCE_VOLKARE_COOP_DECLINE_DEFENSE,
+    SOURCE_VOLKARE_COOP_PROPOSE,
+    SOURCE_VOLKARE_COOP_RESPOND,
     "crystal_roll.color",
     "decompose.card",
     "discard_for_bonus.choice",
@@ -536,15 +556,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v19() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 19);
+    fn golden_vocab_fingerprints_match_v20() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 20);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 95, 0x1692_99a3_23c7_b981),
-            (MODE_VOCAB_NAME, 33, 0x16a8_916a_89fd_90eb),
-            (SOURCE_VOCAB_NAME, 164, 0x7921_9dac_f8b3_55f7),
+            (ACTION_TYPE_VOCAB_NAME, 99, 0x6a8c_401e_b5d6_a28f),
+            (MODE_VOCAB_NAME, 34, 0x6dca_c9e6_70f6_dce1),
+            (SOURCE_VOCAB_NAME, 168, 0x44d9_d891_594f_c051),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -662,7 +682,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 19);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 20);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

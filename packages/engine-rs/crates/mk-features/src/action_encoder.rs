@@ -25,10 +25,11 @@ use mk_types::state::GameState;
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{
-    ACTION_ABANDON_MAZE_ENTRY, ACTION_ACTIVATE_MAGICAL_GLADE, ACTION_ENTER_MAZE_PATH,
-    ACTION_FLIP_SKILL_BACK, ACTION_PERFORM_INCANTATION, ACTION_RESOLVE_VOLKARE_ATTACK,
-    ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB,
-    UNIT_VOCAB,
+    ACTION_ABANDON_MAZE_ENTRY, ACTION_ACTIVATE_MAGICAL_GLADE, ACTION_CANCEL_VOLKARE_COOP,
+    ACTION_DECLINE_VOLKARE_COOP_DEFENSE, ACTION_ENTER_MAZE_PATH, ACTION_FLIP_SKILL_BACK,
+    ACTION_PERFORM_INCANTATION, ACTION_PROPOSE_VOLKARE_COOP, ACTION_RESOLVE_VOLKARE_ATTACK,
+    ACTION_RESPOND_TO_VOLKARE_COOP, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB,
+    CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
 };
 
 // =============================================================================
@@ -240,6 +241,10 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ProposeCooperativeAssault { .. } => "PROPOSE_COOPERATIVE_ASSAULT",
         LegalAction::RespondToCooperativeProposal { .. } => "RESPOND_TO_COOPERATIVE_PROPOSAL",
         LegalAction::CancelCooperativeProposal => "CANCEL_COOPERATIVE_PROPOSAL",
+        LegalAction::ProposeVolkareCoop { .. } => ACTION_PROPOSE_VOLKARE_COOP,
+        LegalAction::RespondToVolkareCoop { .. } => ACTION_RESPOND_TO_VOLKARE_COOP,
+        LegalAction::CancelVolkareCoop => ACTION_CANCEL_VOLKARE_COOP,
+        LegalAction::DeclineVolkareCoopDefense => ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
         LegalAction::BuySpell { .. } => "BUY_SPELL",
         LegalAction::LearnAdvancedAction { .. } => "LEARN_ADVANCED_ACTION",
         LegalAction::BuyArtifact => "BUY_ARTIFACT",
@@ -846,6 +851,10 @@ fn populate_action_features(
         | LegalAction::ProposeCooperativeAssault { .. }
         | LegalAction::RespondToCooperativeProposal { .. }
         | LegalAction::CancelCooperativeProposal
+        | LegalAction::ProposeVolkareCoop { .. }
+        | LegalAction::RespondToVolkareCoop { .. }
+        | LegalAction::CancelVolkareCoop
+        | LegalAction::DeclineVolkareCoopDefense
         | LegalAction::BurnMonastery
         | LegalAction::PerformIncantation
         | LegalAction::AltarTribute { .. }
@@ -1696,6 +1705,10 @@ mod tests {
             LegalAction::ProposeCooperativeAssault { hex_coord: hex, invited_player_idxs: vec![], distribution: vec![] },
             LegalAction::RespondToCooperativeProposal { accept: true },
             LegalAction::CancelCooperativeProposal,
+            LegalAction::ProposeVolkareCoop { invited_player_idxs: vec![], distribution: vec![] },
+            LegalAction::RespondToVolkareCoop { accept: true },
+            LegalAction::CancelVolkareCoop,
+            LegalAction::DeclineVolkareCoopDefense,
             LegalAction::BuySpell { card_id: card.clone(), offer_index: 0, mana_color: BasicManaColor::Red },
             LegalAction::LearnAdvancedAction { card_id: card.clone(), offer_index: 0 },
             LegalAction::BuyArtifact,

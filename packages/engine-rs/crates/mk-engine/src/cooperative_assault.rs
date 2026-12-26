@@ -497,7 +497,7 @@ fn target_is_fortified(state: &GameState, coop: &CooperativeAssaultState) -> boo
 }
 
 /// Validate an invitee for a cooperative assault.
-fn validate_invitee(
+pub(crate) fn validate_invitee(
     state: &GameState,
     inv_idx: usize,
     city_hex: HexCoord,
@@ -680,7 +680,7 @@ fn distribute_remaining(
 
 /// Yield player indices in cyclic Round Order starting from `start_turn_idx`,
 /// filtered by `include(player_id)`.
-fn round_order_participants<'a>(
+pub(crate) fn round_order_participants<'a>(
     state: &'a GameState,
     start_turn_idx: usize,
     mut include: impl FnMut(&PlayerId) -> bool + 'a,
@@ -749,6 +749,7 @@ pub(crate) fn is_turn_start_pending_deferred(state: &GameState, player_idx: usiz
         .pending_volkare_attack
         .as_ref()
         .is_some_and(|a| a.target_player_idx == player_idx)
+        || crate::volkare_coop::volkare_coop_active_player_idx(state) == Some(player_idx)
         || cooperative_end_turn_participant(state) == Some(player_idx)
         || active_cooperative_participant_idx(state) == Some(player_idx)
 }
@@ -1286,6 +1287,47 @@ pub fn begin_post_assault_end_turn(
         participant_order,
         completed_participants: Vec::new(),
         proposer_time_bending: false,
+        volkare_defense_outcome: None,
+    });
+}
+
+/// Start post-combat Step 8 for Full-Turn defenders of a Volkare Cooperative Defense (#491).
+/// Allows a single Full-Turn defender (`len == 1`) and stores `outcome` so
+/// `complete_player_end_turn` resumes from Volkare's turn slot without double-counting
+/// final turns.
+pub(crate) fn begin_volkare_defense_end_turn(
+    state: &mut GameState,
+    full_turn_player_ids: &[PlayerId],
+    outcome: VolkareCoopOutcome,
+) {
+    if full_turn_player_ids.is_empty() {
+        return;
+    }
+    let start_turn_idx = (state.current_player_index as usize + 1) % state.turn_order.len().max(1);
+    let mut participant_order = Vec::new();
+    for idx in round_order_participants(state, start_turn_idx, |id| {
+        full_turn_player_ids.contains(id)
+    }) {
+        let pid = state.players[idx].id.clone();
+        if !participant_order.contains(&pid) {
+            participant_order.push(pid);
+        }
+    }
+    let Some(first_id) = participant_order.first() else {
+        return;
+    };
+    let Some(first_idx) = state.players.iter().position(|p| p.id == *first_id) else {
+        return;
+    };
+    state.players[first_idx].flags.insert(
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN,
+    );
+    state.pending_cooperative_assault_end_turn = Some(CooperativeAssaultEndTurn {
+        proposer_idx: first_idx,
+        participant_order,
+        completed_participants: Vec::new(),
+        proposer_time_bending: false,
+        volkare_defense_outcome: Some(outcome),
     });
 }
 
