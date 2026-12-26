@@ -6,6 +6,10 @@ import {
   isCooperativeAssaultResponder,
   isVolkareCoopActiveParticipant,
 } from "../../rust/legalActionUtils";
+import {
+  VOLKARE_COOP_PHASE_AWAITING_RESPONSES,
+  VOLKARE_COOP_PHASE_PROPOSING,
+} from "../../rust/types";
 import "./WaitingOverlay.css";
 
 /**
@@ -57,9 +61,9 @@ export function WaitingOverlay() {
           : state.pendingCooperativeAssault
             ? "Waiting for cooperative assault responses..."
             : state.pendingVolkareCoop
-              ? state.pendingVolkareCoop.phase === "proposing"
+              ? state.pendingVolkareCoop.phase === VOLKARE_COOP_PHASE_PROPOSING
                 ? "Waiting for Volkare defense split proposal..."
-                : state.pendingVolkareCoop.phase === "awaiting_responses"
+                : state.pendingVolkareCoop.phase === VOLKARE_COOP_PHASE_AWAITING_RESPONSES
                   ? "Waiting for Volkare cooperative responses..."
                   : `Waiting for ${playerName}'s Volkare cooperative battle...`
               : state.cooperativeAssault

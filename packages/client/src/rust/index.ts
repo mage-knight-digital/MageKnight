@@ -38,9 +38,13 @@ export {
 export { extractUnitActions, type UnitActivation } from "./selectors/combat";
 export {
   extractCooperativeAssaultActions,
+  extractVolkareCoopActions,
   isCooperativeAssaultResponder,
+  isVolkareCoopActiveParticipant,
   type CooperativeProposalOption,
   type CooperativeAssaultActions,
+  type VolkareCoopProposalOption,
+  type VolkareCoopActions,
 } from "./selectors/cooperative";
 export { hasAction, findAction } from "./selectors/common";
 export {

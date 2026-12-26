@@ -41,7 +41,7 @@ export interface TurnActionsProps {
   areOffersOpen?: boolean;
   /** The chronicle, which hangs on the plate's top edge */
   chronicle?: ReactNode;
-  /** Receives the slot where CooperativeAssaultOverlay puts its button */
+  /** Receives the slot where CooperativeAssaultOverlay and VolkareCoopOverlay put their buttons */
   assaultLauncherRef?: Ref<HTMLDivElement>;
 }
 
