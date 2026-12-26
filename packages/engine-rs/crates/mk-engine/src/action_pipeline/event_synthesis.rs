@@ -872,6 +872,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::SelectSecretSiteHex { .. } => "SelectSecretSiteHex".to_string(),
         LegalAction::ResolveControlOverOffers { .. } => "ResolveControlOverOffers".to_string(),
         LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft".to_string(),
+        LegalAction::ResolveActionUpgrades { .. } => "ResolveActionUpgrades".to_string(),
         LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction".to_string(),
         LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction".to_string(),
         LegalAction::ResolveCrystalRollColor { .. } => "ResolveCrystalRollColor".to_string(),
@@ -946,6 +947,15 @@ fn action_detail(action: &LegalAction) -> Option<String> {
                 format!("buy {color:?} crystal")
             }
             mk_types::legal_action::HigherLevelDraftAction::Finish => "finish draft".to_string(),
+        }),
+        LegalAction::ResolveActionUpgrades { action } => Some(match action {
+            mk_types::legal_action::ActionUpgradesAction::PickAdvancedAction { aa_index } => {
+                format!("pick AA #{aa_index}")
+            }
+            mk_types::legal_action::ActionUpgradesAction::ThrowAwayCard { card_index } => {
+                format!("throw away card #{card_index}")
+            }
+            mk_types::legal_action::ActionUpgradesAction::Skip => "skip".to_string(),
         }),
         LegalAction::ResolveControlOverOffers {
             remove_middle_aa,

@@ -189,6 +189,7 @@ export function App() {
         ...(params.randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(params.ambushVariant ? { ambushVariant: true } : {}),
         ...(params.pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(params.actionUpgrades ? { actionUpgrades: true } : {}),
         ...(params.rampageVariant && params.rampageVariant !== RAMPAGE_VARIANT_NONE
           ? { rampageVariant: params.rampageVariant }
           : {}),

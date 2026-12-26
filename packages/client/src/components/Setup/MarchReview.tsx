@@ -20,6 +20,7 @@ import {
   RAMPAGE_VARIANT_DISPLAY_NAMES,
   RAMPAGE_VARIANT_NONE,
   TEAM_LABELS,
+  VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
@@ -57,6 +58,7 @@ interface MarchReviewProps {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly actionUpgrades?: boolean;
   readonly rampageVariant?: RampageVariant;
   readonly controlOverOffers?: boolean;
   readonly higherLevelStart?: {
@@ -86,6 +88,7 @@ export function MarchReview({
   randomTileOrientation = false,
   ambushVariant = false,
   pursuitVariant = false,
+  actionUpgrades = false,
   rampageVariant = RAMPAGE_VARIANT_NONE,
   controlOverOffers = false,
   higherLevelStart,
@@ -160,6 +163,12 @@ export function MarchReview({
             <div>
               <dt>Variant</dt>
               <dd>{VARIANT_PURSUIT_LABEL}</dd>
+            </div>
+          )}
+          {actionUpgrades && (
+            <div>
+              <dt>Variant</dt>
+              <dd>{VARIANT_LABEL_ACTION_UPGRADES}</dd>
             </div>
           )}
           {rampageVariant !== RAMPAGE_VARIANT_NONE && (

@@ -65,6 +65,17 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
                 crate::vocab::SOURCE_HIGHER_LEVEL_DRAFT_FINISH
             }
         },
+        LegalAction::ResolveActionUpgrades { action } => match action {
+            mk_types::legal_action::ActionUpgradesAction::PickAdvancedAction { .. } => {
+                crate::vocab::SOURCE_ACTION_UPGRADES_PICK_AA
+            }
+            mk_types::legal_action::ActionUpgradesAction::ThrowAwayCard { .. } => {
+                crate::vocab::SOURCE_ACTION_UPGRADES_THROW_AWAY
+            }
+            mk_types::legal_action::ActionUpgradesAction::Skip => {
+                crate::vocab::SOURCE_ACTION_UPGRADES_SKIP
+            }
+        },
         LegalAction::AddRampagingHex { .. } => SOURCE_RAMPAGING_CHALLENGE_ADD,
         LegalAction::ConfirmRampagingChallenge => SOURCE_RAMPAGING_CHALLENGE_CONFIRM,
 
@@ -750,6 +761,19 @@ mod tests {
             },
             LegalAction::ResolveHigherLevelDraft {
                 action: mk_types::legal_action::HigherLevelDraftAction::Finish,
+            },
+            LegalAction::ResolveActionUpgrades {
+                action: mk_types::legal_action::ActionUpgradesAction::PickAdvancedAction {
+                    aa_index: 0,
+                },
+            },
+            LegalAction::ResolveActionUpgrades {
+                action: mk_types::legal_action::ActionUpgradesAction::ThrowAwayCard {
+                    card_index: 0,
+                },
+            },
+            LegalAction::ResolveActionUpgrades {
+                action: mk_types::legal_action::ActionUpgradesAction::Skip,
             },
             LegalAction::ResolveControlOverOffers {
                 remove_middle_aa: false,

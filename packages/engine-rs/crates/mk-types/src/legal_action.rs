@@ -89,6 +89,16 @@ pub enum HigherLevelDraftAction {
     Finish,
 }
 
+/// Sub-action for the Action Upgrades end-of-Night deck-building variant (#492).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ActionUpgradesAction {
+    PickAdvancedAction { aa_index: usize },
+    ThrowAwayCard { card_index: usize },
+    Skip,
+}
+
 /// A fully parameterized, executable action.
 ///
 /// Every variant carries all data needed for execution — no further
@@ -484,6 +494,10 @@ pub enum LegalAction {
     /// Shades of Tezla: take one action in the Higher-Level Start pre-game draft.
     ResolveHigherLevelDraft {
         action: HigherLevelDraftAction,
+    },
+    /// Variant: take one action in the end-of-Night Action Upgrades choice (#492).
+    ResolveActionUpgrades {
+        action: ActionUpgradesAction,
     },
     /// Initiate Player vs. Player combat against a rival sharing the same non-exempt hex.
     InitiatePvp {

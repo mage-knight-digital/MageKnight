@@ -966,10 +966,14 @@ export function createGameConfigForSetup(
   ghostlyAttacks = false,
   envyAndPity?: EnvyAndPityVariant,
   rampageVariant: RampageVariant = RAMPAGE_VARIANT_NONE,
-  customMap?: CustomMapConfig
+  customMap?: CustomMapConfig,
+  actionUpgrades = false
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
+    return null;
+  }
+  if (actionUpgrades && launchConfig.serverScenario) {
     return null;
   }
   if (rampageVariant !== RAMPAGE_VARIANT_NONE && launchConfig.serverScenario) {
@@ -1078,6 +1082,7 @@ export function createGameConfigForSetup(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(actionUpgrades ? { actionUpgrades: true } : {}),
     ...(volkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED &&
     supportsVolkareCampVariant(launchConfig.scenarioId)
       ? { volkareCampTile }
@@ -1107,6 +1112,7 @@ export interface CreateOnlineRoomParams {
   readonly randomTileOrientation?: boolean;
   readonly ambushVariant?: boolean;
   readonly pursuitVariant?: boolean;
+  readonly actionUpgrades?: boolean;
   readonly rampageVariant?: RampageVariant;
   readonly volkareCampTile?: VolkareCampVariantMode;
   readonly randomizeTeams?: boolean;
@@ -1204,6 +1210,7 @@ export function SetupScreen({
   const [randomTileOrientation, setRandomTileOrientation] = useState(false);
   const [ambushVariant, setAmbushVariant] = useState(false);
   const [pursuitVariant, setPursuitVariant] = useState(false);
+  const [actionUpgrades, setActionUpgrades] = useState(false);
   const [rampageVariant, setRampageVariant] = useState<RampageVariant>(RAMPAGE_VARIANT_NONE);
   const [volkareCampTile, setVolkareCampTile] = useState<VolkareCampVariantMode>(
     VOLKARE_CAMP_TILE_EXCLUDED
@@ -1263,6 +1270,7 @@ export function SetupScreen({
       ? envyAndPity
       : undefined;
   const supportsRampageVariant = supportsHigherLevelStart;
+  const effectiveActionUpgrades = supportsHigherLevelStart && actionUpgrades;
   const effectiveRampageVariant = supportsRampageVariant ? rampageVariant : RAMPAGE_VARIANT_NONE;
   const effectiveHigherLevelStart = useMemo(
     () =>
@@ -1453,6 +1461,10 @@ export function SetupScreen({
     setPursuitVariant((prev) => !prev);
   }, []);
 
+  const handleToggleActionUpgrades = useCallback(() => {
+    setActionUpgrades((prev) => !prev);
+  }, []);
+
   const handleToggleControlOverOffers = useCallback(() => {
     setControlOverOffers((prev) => !prev);
   }, []);
@@ -1604,6 +1616,7 @@ export function SetupScreen({
         ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
         ...(ambushVariant ? { ambushVariant: true } : {}),
         ...(pursuitVariant ? { pursuitVariant: true } : {}),
+        ...(effectiveActionUpgrades ? { actionUpgrades: true } : {}),
         ...(effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED
           ? { volkareCampTile: effectiveVolkareCampTile }
           : {}),
@@ -1651,6 +1664,7 @@ export function SetupScreen({
     randomizeTeams,
     ambushVariant,
     pursuitVariant,
+    effectiveActionUpgrades,
     effectiveVolkareCampTile,
     selectedHeroes,
     teamsBalanced,
@@ -1719,7 +1733,8 @@ export function SetupScreen({
       effectiveGhostlyAttacks,
       effectiveEnvyAndPity,
       effectiveRampageVariant,
-      effectiveCustomMapOverride
+      effectiveCustomMapOverride,
+      effectiveActionUpgrades
     );
     if (config) onComplete(config);
   }, [
@@ -1744,6 +1759,7 @@ export function SetupScreen({
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    effectiveActionUpgrades,
     selectedHeroes,
     selectedTeams,
     volkareCombatLevel,
@@ -1806,6 +1822,10 @@ export function SetupScreen({
           onToggleAmbushVariant={handleToggleAmbushVariant}
           pursuitVariant={pursuitVariant}
           onTogglePursuitVariant={handleTogglePursuitVariant}
+          actionUpgrades={supportsHigherLevelStart ? actionUpgrades : undefined}
+          onToggleActionUpgrades={
+            supportsHigherLevelStart ? handleToggleActionUpgrades : undefined
+          }
           volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
           onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
           rampageVariant={supportsRampageVariant ? rampageVariant : undefined}
@@ -1899,6 +1919,7 @@ export function SetupScreen({
           randomTileOrientation={randomTileOrientation}
           ambushVariant={ambushVariant}
           pursuitVariant={pursuitVariant}
+          actionUpgrades={effectiveActionUpgrades}
           rampageVariant={effectiveRampageVariant}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}

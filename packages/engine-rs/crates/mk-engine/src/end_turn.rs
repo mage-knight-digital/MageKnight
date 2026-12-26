@@ -2396,81 +2396,22 @@ pub(crate) fn end_round_with_offer_choices(
     );
     crate::volkare::refresh_indecisive_unit_marks(state);
 
-    // Monastery AA offer refresh: return old → draw new per unburned monastery
-    let unburned_monastery_count = count_unburned_monasteries(&state.map.hexes);
+    // Monastery AA offer refresh: return old cards now; deal new cards after
+    // main AA offer top-up and (on non-final Night with Action Upgrades) after
+    // unpicked upgrade cards return to the bottom of the deck.
     let old_monastery_aas: Vec<CardId> = std::mem::take(&mut state.offers.monastery_advanced_actions);
     for card in old_monastery_aas {
         state.decks.advanced_action_deck.push(card);
     }
-    for _ in 0..unburned_monastery_count {
-        if let Some(card) = state.decks.advanced_action_deck.first().cloned() {
-            state.decks.advanced_action_deck.remove(0);
-            state.offers.monastery_advanced_actions.push(card);
-        }
-    }
-
-    // 5. Envy & Pity (Lost Legion competitive catch-up variant, #504)
-    let active_indices: Vec<usize> = (0..state.players.len())
-        .filter(|&i| !state.players[i].flags.contains(PlayerFlags::ELIMINATED))
-        .collect();
-    let is_competitive_multiplayer = state.players.len() >= 2
-        && state.dummy_player.is_none()
-        && !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
-    let (apply_envy, apply_pity) = if is_competitive_multiplayer && active_indices.len() >= 2 {
-        match state.scenario_config.variants.envy_and_pity {
-            None => (false, false),
-            Some(EnvyAndPityVariant::Normal) => (
-                previous_time == TimeOfDay::Day,
-                previous_time == TimeOfDay::Night,
-            ),
-            Some(EnvyAndPityVariant::Intense) => (true, true),
-        }
-    } else {
-        (false, false)
-    };
-    if apply_envy {
-        if let Some(max_fame) = active_indices.iter().map(|&i| state.players[i].fame).max() {
-            let leaders: Vec<usize> = active_indices
-                .iter()
-                .copied()
-                .filter(|&i| state.players[i].fame == max_fame)
-                .collect();
-            if leaders.len() == 1 {
-                let leader_idx = leaders[0];
-                let leader_id = state.players[leader_idx].id.clone();
-                state.players[leader_idx]
-                    .discard
-                    .push(CardId::from(CARD_WOUND));
-                if let Some(ref mut count) = state.wound_pile_count {
-                    *count = count.saturating_sub(1);
-                }
-                // WHY: Record Envy wound explicitly so EndTurn + Magical Glade auto-heal
-                // (net wound change == 0) still emits WoundTaken.
-                state.event_buffer.push(GameEvent::WoundTaken {
-                    player_id: leader_id,
-                });
-            }
-        }
-    }
-    let min_fame = apply_pity
-        .then(|| active_indices.iter().map(|&i| state.players[i].fame).min())
-        .flatten();
-
-    // 5a. Player round reset (reshuffle + draw) — skip eliminated players
-    for player_idx in 0..state.players.len() {
-        if !state.players[player_idx]
-            .flags
-            .contains(PlayerFlags::ELIMINATED)
+    if state.scenario_config.action_upgrades_enabled {
+        // Under More Deckbuilding shortage rules, keep the main AA offer full
+        // before dealing to Action Upgrades or Monasteries.
+        while state.offers.advanced_actions.len() < mk_data::offers::AA_OFFER_SIZE
+            && !state.decks.advanced_action_deck.is_empty()
         {
-            let eligible_for_pity =
-                min_fame.is_some_and(|min| state.players[player_idx].fame == min);
-            reset_player_round(state, player_idx, eligible_for_pity);
+            let card = state.decks.advanced_action_deck.remove(0);
+            state.offers.advanced_actions.push(card);
         }
-    }
-
-    // 5a. Dummy player reset for new round
-    if let Some(ref mut dummy) = state.dummy_player {
-        crate::dummy_player::reset_dummy_for_new_round(dummy, &mut state.rng);
     }
 
     // 6. Increment round
@@ -2559,7 +2500,94 @@ pub(crate) fn end_round_with_offer_choices(
     // Expire round-duration modifiers
     crate::modifiers::expire_modifiers_round_end(&mut state.active_modifiers);
 
+    // 9. Action Upgrades (#492) runs at the end of every non-final Night round
+    // before Monastery AA replenishment, Envy/Pity, and deck reshuffle.
+    if previous_time == TimeOfDay::Night && crate::action_upgrades::start_action_upgrades(state) {
+        return darkness_check;
+    }
+
+    finalize_post_action_upgrades_round_transition(state, previous_time);
     darkness_check
+}
+
+/// Complete the deferred tail of `end_round_with_offer_choices`: deal Monastery
+/// AAs (starved first under AA shortage), apply Envy & Pity (#504), reshuffle
+/// player decks, and reset the solo dummy player.
+pub(crate) fn finalize_post_action_upgrades_round_transition(
+    state: &mut GameState,
+    previous_time: TimeOfDay,
+) {
+    let unburned_monastery_count = count_unburned_monasteries(&state.map.hexes);
+    for _ in 0..unburned_monastery_count {
+        mk_data::offers::draw_monastery_aa(
+            &mut state.offers.monastery_advanced_actions,
+            &mut state.decks.advanced_action_deck,
+        );
+    }
+
+    // Envy & Pity (Lost Legion competitive catch-up variant, #504)
+    let active_indices: Vec<usize> = (0..state.players.len())
+        .filter(|&i| !state.players[i].flags.contains(PlayerFlags::ELIMINATED))
+        .collect();
+    let is_competitive_multiplayer = state.players.len() >= 2
+        && state.dummy_player.is_none()
+        && !mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
+    let (apply_envy, apply_pity) = if is_competitive_multiplayer && active_indices.len() >= 2 {
+        match state.scenario_config.variants.envy_and_pity {
+            None => (false, false),
+            Some(EnvyAndPityVariant::Normal) => (
+                previous_time == TimeOfDay::Day,
+                previous_time == TimeOfDay::Night,
+            ),
+            Some(EnvyAndPityVariant::Intense) => (true, true),
+        }
+    } else {
+        (false, false)
+    };
+    if apply_envy {
+        if let Some(max_fame) = active_indices.iter().map(|&i| state.players[i].fame).max() {
+            let leaders: Vec<usize> = active_indices
+                .iter()
+                .copied()
+                .filter(|&i| state.players[i].fame == max_fame)
+                .collect();
+            if leaders.len() == 1 {
+                let leader_idx = leaders[0];
+                let leader_id = state.players[leader_idx].id.clone();
+                state.players[leader_idx]
+                    .discard
+                    .push(CardId::from(CARD_WOUND));
+                if let Some(ref mut count) = state.wound_pile_count {
+                    *count = count.saturating_sub(1);
+                }
+                // WHY: Record Envy wound explicitly so EndTurn + Magical Glade auto-heal
+                // (net wound change == 0) still emits WoundTaken.
+                state.event_buffer.push(GameEvent::WoundTaken {
+                    player_id: leader_id,
+                });
+            }
+        }
+    }
+    let min_fame = apply_pity
+        .then(|| active_indices.iter().map(|&i| state.players[i].fame).min())
+        .flatten();
+
+    // Player round reset (reshuffle + draw) — skip eliminated players
+    for player_idx in 0..state.players.len() {
+        if !state.players[player_idx]
+            .flags
+            .contains(PlayerFlags::ELIMINATED)
+        {
+            let eligible_for_pity =
+                min_fame.is_some_and(|min| state.players[player_idx].fame == min);
+            reset_player_round(state, player_idx, eligible_for_pity);
+        }
+    }
+
+    // Dummy player reset for new round
+    if let Some(ref mut dummy) = state.dummy_player {
+        crate::dummy_player::reset_dummy_for_new_round(dummy, &mut state.rng);
+    }
 }
 
 /// Reset a single player for a new round: gather all cards, reset round-scoped state,

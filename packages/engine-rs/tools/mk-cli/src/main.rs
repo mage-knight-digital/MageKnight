@@ -1333,6 +1333,15 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
                 "Draft: finish higher-level draft".into()
             }
         },
+        LegalAction::ResolveActionUpgrades { action } => match action {
+            mk_types::legal_action::ActionUpgradesAction::PickAdvancedAction { aa_index } => {
+                format!("Action Upgrades: pick AA #{aa_index}")
+            }
+            mk_types::legal_action::ActionUpgradesAction::ThrowAwayCard { card_index } => {
+                format!("Action Upgrades: throw away card #{card_index}")
+            }
+            mk_types::legal_action::ActionUpgradesAction::Skip => "Action Upgrades: skip".into(),
+        },
         LegalAction::ProposeVolkareCoop { distribution, .. } => {
             let summary = distribution
                 .iter()

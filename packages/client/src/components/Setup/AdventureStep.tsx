@@ -49,6 +49,8 @@ import {
   RAMPAGE_VARIANT_LABEL,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_ACTION_UPGRADES_HINT,
+  VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
@@ -120,6 +122,8 @@ interface AdventureStepProps {
   readonly onToggleAmbushVariant?: () => void;
   readonly pursuitVariant?: boolean;
   readonly onTogglePursuitVariant?: () => void;
+  readonly actionUpgrades?: boolean;
+  readonly onToggleActionUpgrades?: () => void;
   readonly rampageVariant?: RampageVariant;
   readonly onRampageVariantChange?: (variant: RampageVariant) => void;
   readonly volkareCampTile?: VolkareCampVariantMode;
@@ -190,6 +194,8 @@ export function AdventureStep({
   onToggleAmbushVariant,
   pursuitVariant,
   onTogglePursuitVariant,
+  actionUpgrades,
+  onToggleActionUpgrades,
   rampageVariant,
   onRampageVariantChange,
   volkareCampTile,
@@ -472,6 +478,7 @@ export function AdventureStep({
           (randomTileOrientation !== undefined && onToggleRandomTileOrientation) ||
           (ambushVariant !== undefined && onToggleAmbushVariant) ||
           (pursuitVariant !== undefined && onTogglePursuitVariant) ||
+          (actionUpgrades !== undefined && onToggleActionUpgrades) ||
           (volkareCampTile !== undefined && onVolkareCampTileChange) ||
           (controlOverOffers !== undefined && onToggleControlOverOffers) ||
           (higherLevelStartEnabled !== undefined && onToggleHigherLevelStart)) && (
@@ -518,6 +525,17 @@ export function AdventureStep({
                 {VARIANT_PURSUIT_LABEL}
               </button>
             )}
+            {actionUpgrades !== undefined && onToggleActionUpgrades && (
+              <button
+                type="button"
+                className={`setup-toggle ${actionUpgrades ? "is-on" : ""}`}
+                onClick={onToggleActionUpgrades}
+                aria-pressed={actionUpgrades}
+                title={VARIANT_ACTION_UPGRADES_HINT}
+              >
+                {VARIANT_LABEL_ACTION_UPGRADES}
+              </button>
+            )}
             {volkareCampTile !== undefined && onVolkareCampTileChange && (
               <div className="setup-feature__option" role="group" aria-label={VARIANT_VOLKARE_CAMP_LABEL}>
                 <span className="setup-feature__option-label">{VARIANT_VOLKARE_CAMP_LABEL}</span>
@@ -556,6 +574,11 @@ export function AdventureStep({
               </button>
             )}
           </div>
+        )}
+        {actionUpgrades && (
+          <p className="setup-feature__premise" role="note" data-testid="action-upgrades-hint">
+            {VARIANT_ACTION_UPGRADES_HINT}
+          </p>
         )}
 
         {isVolkareScenario(selectedScenarioKey) &&

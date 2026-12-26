@@ -117,6 +117,17 @@ export function formatAction(action: LegalAction): string {
       ? "Envy & Pity: Remove 1 Wound"
       : "Envy & Pity: Keep all Wounds";
   }
+  if ("ResolveActionUpgrades" in action) {
+    const sub = action.ResolveActionUpgrades.action;
+    switch (sub.type) {
+      case "pick_advanced_action":
+        return `Action Upgrades: Pick AA #${sub.aa_index + 1}`;
+      case "throw_away_card":
+        return `Action Upgrades: Throw away card #${sub.card_index + 1}`;
+      case "skip":
+        return "Action Upgrades: Skip";
+    }
+  }
   if ("Move" in action) {
     const t = action.Move.target;
     return `Move to (${t.q},${t.r})`;

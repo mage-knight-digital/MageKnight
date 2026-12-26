@@ -357,6 +357,9 @@ pub(super) fn enumerate_pending(
                 state, player_idx, draft, actions,
             );
         }
+        ActivePending::ActionUpgrades(ref pending) => {
+            crate::action_upgrades::enumerate_action_upgrades(pending, state, actions);
+        }
         ActivePending::ControlOverOffers {
             can_remove_middle_aa,
             can_remove_middle_spell,

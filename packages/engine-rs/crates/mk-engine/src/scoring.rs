@@ -31,7 +31,7 @@ pub fn calculate_category_base_points(
 }
 
 /// Greatest Knowledge: +2 per Spell, +1 per Advanced Action.
-fn calculate_greatest_knowledge(player: &PlayerState) -> i32 {
+pub(crate) fn calculate_greatest_knowledge(player: &PlayerState) -> i32 {
     let mut spells = 0i32;
     let mut advanced_actions = 0i32;
 
@@ -49,7 +49,7 @@ fn calculate_greatest_knowledge(player: &PlayerState) -> i32 {
 }
 
 /// Greatest Loot: +2 per Artifact, +1 per 2 crystals.
-fn calculate_greatest_loot(player: &PlayerState) -> i32 {
+pub(crate) fn calculate_greatest_loot(player: &PlayerState) -> i32 {
     let mut artifacts = 0i32;
 
     for card_id in owned_player_cards(player) {
@@ -71,7 +71,7 @@ fn calculate_greatest_loot(player: &PlayerState) -> i32 {
 }
 
 /// Greatest Leader: +1 per unit level (wounded = half, floor).
-fn calculate_greatest_leader(player: &PlayerState) -> i32 {
+pub(crate) fn calculate_greatest_leader(player: &PlayerState) -> i32 {
     let mut total = 0i32;
     for unit in &player.units {
         let level = unit.level as i32;

@@ -214,6 +214,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ResolveHigherLevelDraft { .. } => {
             crate::vocab::ACTION_RESOLVE_HIGHER_LEVEL_DRAFT
         }
+        LegalAction::ResolveActionUpgrades { .. } => {
+            crate::vocab::ACTION_RESOLVE_ACTION_UPGRADES
+        }
         LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
         LegalAction::ResolveGhostlyAttack { .. } => ACTION_RESOLVE_GHOSTLY_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
@@ -644,6 +647,35 @@ fn populate_action_features(
                     set_mana_color_one_hot(scalars, (*color).into());
                 }
                 HigherLevelDraftAction::Finish => {
+                    scalars[SLOT_IS_END] = 1.0;
+                }
+            }
+        }
+        LegalAction::ResolveActionUpgrades { action } => {
+            use mk_types::legal_action::ActionUpgradesAction;
+            match action {
+                ActionUpgradesAction::PickAdvancedAction { aa_index } => {
+                    scalars[SLOT_CHOICE_INDEX] = scale(*aa_index as f32, 5.0);
+                    if let Some(cid) = state
+                        .pending_action_upgrades
+                        .as_ref()
+                        .and_then(|au| au.displayed_aas.get(*aa_index))
+                    {
+                        entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                        scalars[SLOT_HAS_CARD] = 1.0;
+                    }
+                }
+                ActionUpgradesAction::ThrowAwayCard { card_index } => {
+                    scalars[SLOT_CHOICE_INDEX] = scale(*card_index as f32, 20.0);
+                    if let Some(ActivePending::ActionUpgrades(ref pending)) = player.pending.active
+                    {
+                        if let Some(cid) = pending.throwable_cards.get(*card_index) {
+                            entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                            scalars[SLOT_HAS_CARD] = 1.0;
+                        }
+                    }
+                }
+                ActionUpgradesAction::Skip => {
                     scalars[SLOT_IS_END] = 1.0;
                 }
             }
@@ -1683,6 +1715,9 @@ mod tests {
             LegalAction::SelectSecretSiteHex { coord: hex },
             LegalAction::ResolveHigherLevelDraft {
                 action: mk_types::legal_action::HigherLevelDraftAction::Finish,
+            },
+            LegalAction::ResolveActionUpgrades {
+                action: mk_types::legal_action::ActionUpgradesAction::Skip,
             },
             LegalAction::Explore { target_center: hex },
             LegalAction::ResolveChoice { choice_index: 0 },

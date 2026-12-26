@@ -599,6 +599,7 @@ fn build_solo_game(
         magical_seals,
         ghostly_attacks,
         pending_ghostly_attack: None,
+        pending_action_upgrades: None,
         combat_garrison_fame_gained: 0,
 
         event_buffer: Vec::new(),
@@ -985,6 +986,7 @@ fn build_multiplayer_game(
         magical_seals,
         ghostly_attacks,
         pending_ghostly_attack: None,
+        pending_action_upgrades: None,
         combat_garrison_fame_gained: 0,
 
         event_buffer: Vec::new(),

@@ -179,6 +179,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal",
         LegalAction::ResolveGhostlyAttack { .. } => "ResolveGhostlyAttack",
         LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft",
+        LegalAction::ResolveActionUpgrades { .. } => "ResolveActionUpgrades",
         LegalAction::ProposeVolkareCoop { .. } => "ProposeVolkareCoop",
         LegalAction::RespondToVolkareCoop { .. } => "RespondToVolkareCoop",
         LegalAction::CancelVolkareCoop => "CancelVolkareCoop",
@@ -298,6 +299,9 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::ResolveHigherLevelDraft {
             action: mk_types::legal_action::HigherLevelDraftAction::Finish,
+        },
+        LegalAction::ResolveActionUpgrades {
+            action: mk_types::legal_action::ActionUpgradesAction::Skip,
         },
         LegalAction::InteractSite { healing: 1 },
         LegalAction::HealUnitAtSite {
@@ -547,7 +551,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 109);
+    assert_eq!(unique_tags.len(), 110);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -1696,6 +1700,7 @@ async fn websocket_contract_fixture() {
         ambush_variant: false,
         random_tile_orientation: false,
         pursuit_variant: false,
+        action_upgrades: false,
         rampage_variant: RampageVariant::None,
         volkare_camp_tile: None,
         city_level: None,

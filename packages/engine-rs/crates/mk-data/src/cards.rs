@@ -151,6 +151,58 @@ pub fn get_spell_color(id: &str) -> Option<BasicManaColor> {
     get_spell_card(id).and_then(|c| c.color.to_basic_mana_color())
 }
 
+/// Normalized bitmask of upper-left card type icons for a Basic or Advanced Action card.
+///
+/// Takes the union of `basic_categories` and `powered_categories`, mapping
+/// `CardCategory::Action` to `CardCategory::Special` (matching `state_encoder`).
+/// Returns `0` for unknown cards, Wounds, Spells, or Artifacts.
+pub fn action_card_category_mask(id: &str) -> u8 {
+    let Some(def) = get_card(id) else {
+        return 0;
+    };
+    if !matches!(
+        def.card_type,
+        DeedCardType::BasicAction | DeedCardType::AdvancedAction
+    ) {
+        return 0;
+    }
+    let mut mask = 0u8;
+    for &cat in def.basic_categories.iter().chain(def.powered_categories.iter()) {
+        mask |= match cat {
+            CardCategory::Movement => 1 << 0,
+            CardCategory::Combat => 1 << 1,
+            CardCategory::Influence => 1 << 2,
+            CardCategory::Healing => 1 << 3,
+            CardCategory::Special | CardCategory::Action => 1 << 4,
+            CardCategory::Banner => 0,
+        };
+    }
+    mask
+}
+
+/// Whether `new_aa_id` can replace `old_card_id` under the Action Upgrades variant (#492):
+/// `new_aa_id` must be an Advanced Action, `old_card_id` must be a Basic or Advanced Action,
+/// and they must share either the same color or at least one normalized card type icon.
+pub fn action_cards_match_for_upgrade(new_aa_id: &str, old_card_id: &str) -> bool {
+    let (Some(new_def), Some(old_def)) = (get_card(new_aa_id), get_card(old_card_id)) else {
+        return false;
+    };
+    if new_def.card_type != DeedCardType::AdvancedAction
+        || !matches!(
+            old_def.card_type,
+            DeedCardType::BasicAction | DeedCardType::AdvancedAction
+        )
+    {
+        return false;
+    }
+    let same_color =
+        get_card_color(new_aa_id).is_some() && get_card_color(new_aa_id) == get_card_color(old_card_id);
+    if same_color {
+        return true;
+    }
+    (action_card_category_mask(new_aa_id) & action_card_category_mask(old_card_id)) != 0
+}
+
 define_card_group!(
     /// Look up a basic action card by ID.
     pub fn get_basic_action_card,
@@ -6834,5 +6886,28 @@ mod tests {
         for id in ids {
             assert!(get_card(id).is_some(), "all_card_ids() entry '{id}' failed get_card()");
         }
+    }
+
+    #[test]
+    fn action_cards_match_for_upgrade_color_dual_category_special_and_exclusions() {
+        // Same color matches even if categories differ (e.g. both Red or both Green).
+        assert!(action_cards_match_for_upgrade(CARD_INTIMIDATE, CARD_RAGE));
+        assert!(action_cards_match_for_upgrade(CARD_IN_NEED, CARD_MARCH));
+        // Dual-category union: Swiftness (White, [Movement] / [Combat]) matches Rage (Red, Combat) and March (Green, Movement).
+        assert!(action_cards_match_for_upgrade(CARD_PATH_FINDING, CARD_SWIFTNESS));
+        // Cross-color category match: Diplomacy (White, Influence) matches Promise (White) and Threaten (Red, Influence).
+        assert!(action_cards_match_for_upgrade(CARD_DIPLOMACY, CARD_THREATEN));
+        // Non-matching color and category (e.g. Red Combat vs Green Movement).
+        assert!(!action_cards_match_for_upgrade(CARD_BLOOD_RAGE, CARD_MARCH));
+        // Action -> Special normalization: Temporal Portal (Blue, Action) matches Mana Draw (White, Special).
+        assert!(action_cards_match_for_upgrade(CARD_TEMPORAL_PORTAL, CARD_MANA_DRAW));
+        // Wounds, Spells, Artifacts, and non-AA targets are excluded.
+        assert!(!action_cards_match_for_upgrade(CARD_DIPLOMACY, CARD_WOUND));
+        assert!(!action_cards_match_for_upgrade(CARD_DIPLOMACY, CARD_FIREBALL));
+        assert!(!action_cards_match_for_upgrade(CARD_DIPLOMACY, CARD_AMULET_OF_THE_SUN));
+        assert!(!action_cards_match_for_upgrade(CARD_MARCH, CARD_RAGE));
+        assert!(!action_cards_match_for_upgrade(CARD_FIREBALL, CARD_RAGE));
+        assert_eq!(action_card_category_mask(CARD_WOUND), 0);
+        assert_eq!(action_card_category_mask(CARD_FIREBALL), 0);
     }
 }

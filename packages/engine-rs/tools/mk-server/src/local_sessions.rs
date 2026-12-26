@@ -106,6 +106,7 @@ impl GameSession {
             rampage_variant,
             volkare_camp_tile: _,
             control_over_offers,
+            action_upgrades,
             custom_map,
         } = options;
         if starting_level.is_some() || higher_level_influence_per_level.is_some() {
@@ -145,6 +146,9 @@ impl GameSession {
         .map_err(LobbyError::InvalidPayload)?;
         result.state.scenario_config.ambush_variant |= ambush_variant;
         result.state.scenario_config.control_over_offers = control_over_offers;
+        if action_upgrades {
+            mk_data::scenarios::apply_action_upgrades_variant(&mut result.state.scenario_config);
+        }
         if let Some(level) = city_level {
             apply_city_level_override(&mut result.state.scenario_config, Some(level))?;
             result.state.city_level = level;
@@ -200,6 +204,7 @@ impl GameSession {
                 rampage_variant: RampageVariant::None,
                 volkare_camp_tile: None,
                 control_over_offers: false,
+                action_upgrades: false,
                 custom_map: None,
             },
         )
@@ -229,6 +234,7 @@ impl GameSession {
             rampage_variant,
             volkare_camp_tile,
             control_over_offers,
+            action_upgrades,
             custom_map,
         } = options;
         day_night_sequence
@@ -252,6 +258,9 @@ impl GameSession {
         scenario_config.pursuit_variant |= pursuit_variant;
         scenario_config.rampage_variant = rampage_variant;
         scenario_config.control_over_offers = control_over_offers;
+        if action_upgrades {
+            mk_data::scenarios::apply_action_upgrades_variant(&mut scenario_config);
+        }
         apply_city_level_override(&mut scenario_config, city_level)?;
         apply_volkare_camp_variant(&mut scenario_config, volkare_camp_tile)?;
         apply_higher_level_variant_option(
@@ -315,6 +324,7 @@ impl GameSession {
                 rampage_variant: RampageVariant::None,
                 volkare_camp_tile: None,
                 control_over_offers: false,
+                action_upgrades: false,
                 custom_map: None,
             },
         )
@@ -344,6 +354,7 @@ impl GameSession {
             rampage_variant,
             volkare_camp_tile,
             control_over_offers,
+            action_upgrades,
             custom_map,
         } = options;
         if control_over_offers {
@@ -382,6 +393,9 @@ impl GameSession {
         scenario_config.ambush_variant |= ambush_variant;
         scenario_config.random_tile_orientation = random_tile_orientation;
         scenario_config.pursuit_variant |= pursuit_variant;
+        if action_upgrades {
+            mk_data::scenarios::apply_action_upgrades_variant(&mut scenario_config);
+        }
         scenario_config.rampage_variant = rampage_variant;
         apply_balanced_development(&mut scenario_config, balanced_development.unwrap_or(false))?;
         apply_city_level_override(&mut scenario_config, city_level)?;
@@ -571,6 +585,7 @@ pub(crate) struct LocalSessionOptions {
     pub(crate) rampage_variant: RampageVariant,
     pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: bool,
+    pub(crate) action_upgrades: bool,
     pub(crate) starting_level: Option<u32>,
     pub(crate) higher_level_influence_per_level: Option<u32>,
     pub(crate) volkare_combat_level: Option<mk_types::enums::VolkareCombatLevel>,
@@ -599,6 +614,7 @@ pub(crate) struct NewGameParams {
     pub(crate) rampage_variant: Option<RampageVariant>,
     pub(crate) volkare_camp_tile: Option<VolkareCampTileMode>,
     pub(crate) control_over_offers: Option<bool>,
+    pub(crate) action_upgrades: Option<bool>,
     pub(crate) city_level: Option<u32>,
     pub(crate) starting_level: Option<u32>,
     pub(crate) higher_level_influence_per_level: Option<u32>,
@@ -635,6 +651,7 @@ pub(crate) fn create_session_from_new_game(
         rampage_variant: params.rampage_variant.unwrap_or_default(),
         volkare_camp_tile: params.volkare_camp_tile,
         control_over_offers: params.control_over_offers.unwrap_or(false),
+        action_upgrades: params.action_upgrades.unwrap_or(false),
         custom_map: params.custom_map,
     };
 
@@ -653,6 +670,11 @@ pub(crate) fn create_session_from_new_game(
             // engine scenario; otherwise the default full game.
             match (params.scenario.as_deref(), params.scenario_id.as_deref()) {
                 (Some(s), _) if !s.is_empty() => {
+                    if options.action_upgrades {
+                        return Err(LobbyError::InvalidPayload(
+                            "Action Upgrades is not supported for training drills.".to_string(),
+                        ));
+                    }
                     validate_hero_available(hero, &enabled_expansions)
                         .map_err(|e| LobbyError::InvalidPayload(e.to_string()))?;
                     let training_scenario =

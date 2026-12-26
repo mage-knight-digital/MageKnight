@@ -102,6 +102,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             magical_seals: Vec::new(),
             ghostly_attacks: None,
             pending_ghostly_attack: None,
+            pending_action_upgrades: None,
             combat_garrison_fame_gained: 0,
             event_buffer: Vec::new(),
             completed_combat: None,

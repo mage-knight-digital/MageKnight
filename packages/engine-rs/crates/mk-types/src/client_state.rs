@@ -140,6 +140,20 @@ pub struct ClientGameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub envy_and_pity: Option<EnvyAndPityVariant>,
+    /// Active end-of-Night Action Upgrades variant state (`#492`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub action_upgrades: Option<ClientActionUpgradesState>,
+}
+
+/// Table-visible Action Upgrades state (#492).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientActionUpgradesState {
+    pub displayed_aas: Vec<CardId>,
+    pub remaining_pick_order: Vec<PlayerId>,
+    pub scores: Vec<crate::state::ActionUpgradePlayerScore>,
 }
 
 /// Client-visible state for the Ghostly Attacks catch-up variant (`#505`).
@@ -388,6 +402,10 @@ pub struct ClientPendingInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub higher_level_draft_data: Option<ClientHigherLevelDraftData>,
+    /// Owner-only data for the Action Upgrades end-of-Night choice (#492).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub action_upgrades_data: Option<ClientActionUpgradesData>,
     /// Card IDs for pendings that need to display cards (meditation, crystal joy reclaim, preparation).
     /// For meditation/crystal joy: discard pile card IDs. For preparation: deck card IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -426,6 +444,18 @@ pub struct ClientHigherLevelDraftData {
     pub drawn_unit_costs: Vec<u32>,
     pub drawn_spells: Vec<CardId>,
     pub drawn_artifacts: Vec<CardId>,
+}
+
+/// Owner-only prompt data for the Action Upgrades variant (#492).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientActionUpgradesData {
+    pub phase: crate::pending::ActionUpgradesPhase,
+    pub throwable_cards: Vec<CardId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub selected_aa_index: Option<usize>,
 }
 
 // =============================================================================

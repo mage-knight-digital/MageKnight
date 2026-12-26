@@ -707,6 +707,7 @@ function extractSharedLaunchFields(
   const randomTileOrientation = config.randomTileOrientation === true;
   const ambushVariant = config.ambushVariant === true;
   const pursuitVariant = config.pursuitVariant === true;
+  const actionUpgrades = !config.serverScenario && config.actionUpgrades === true;
   const volkareCampTile =
     config.volkareCampTile && config.volkareCampTile !== "excluded"
       ? config.volkareCampTile
@@ -746,6 +747,7 @@ function extractSharedLaunchFields(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    actionUpgrades,
     rampageVariant,
     volkareCampTile,
     controlOverOffers,
@@ -821,6 +823,7 @@ function buildNewGameMessage(
     randomTileOrientation,
     ambushVariant,
     pursuitVariant,
+    actionUpgrades,
     rampageVariant,
     volkareCampTile,
     controlOverOffers,
@@ -853,6 +856,7 @@ function buildNewGameMessage(
       ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
       ...(ambushVariant ? { ambushVariant: true } : {}),
       ...(pursuitVariant ? { pursuitVariant: true } : {}),
+      ...(actionUpgrades ? { actionUpgrades: true } : {}),
       ...(rampageVariant ? { rampageVariant } : {}),
       ...(volkareCampTile ? { volkareCampTile } : {}),
       ...(cityLevel !== undefined ? { cityLevel } : {}),
@@ -879,6 +883,7 @@ function buildNewGameMessage(
     ...(randomTileOrientation ? { randomTileOrientation: true } : {}),
     ...(ambushVariant ? { ambushVariant: true } : {}),
     ...(pursuitVariant ? { pursuitVariant: true } : {}),
+    ...(actionUpgrades ? { actionUpgrades: true } : {}),
     ...(rampageVariant ? { rampageVariant } : {}),
     ...(volkareCampTile ? { volkareCampTile } : {}),
     ...(controlOverOffers ? { controlOverOffers: true } : {}),

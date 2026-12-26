@@ -14,6 +14,7 @@ import {
   TEAM_A,
   TEAM_B,
   TEAM_LABELS,
+  VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_ENVY_AND_PITY,
@@ -165,6 +166,7 @@ export function LobbyScreen({
             {lobby.randomTileOrientation ? ` · ${VARIANT_LABEL_RANDOM_TILE_ORIENTATION}` : ""}
             {lobby.ambushVariant ? ` · ${VARIANT_LABEL_AMBUSH_FULL}` : ""}
             {lobby.pursuitVariant ? ` · ${VARIANT_PURSUIT_LABEL}` : ""}
+            {lobby.actionUpgrades ? ` · ${VARIANT_LABEL_ACTION_UPGRADES}` : ""}
             {lobby.rampageVariant && lobby.rampageVariant !== RAMPAGE_VARIANT_NONE
               ? ` · ${RAMPAGE_VARIANT_DISPLAY_NAMES[lobby.rampageVariant]}`
               : ""}

@@ -99,6 +99,8 @@ import {
   isVolkareReturnScenario,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
+  VARIANT_ACTION_UPGRADES_HINT,
+  VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
@@ -2276,6 +2278,83 @@ describe("Realm of the Dead", () => {
       expect(soloControls.button("Shades of Tezla").getAttribute("aria-pressed")).toBe("true");
     } finally {
       solo.unmount();
+    }
+  });
+
+  it("toggles Action Upgrades, displays city-level hint, forwards config, and rejects drills", () => {
+    const soloLaunch = getSetupScenarioLaunchConfig(SCENARIO_SOLO_CONQUEST, 1)!;
+    const enabled = createGameConfigForSetup(
+      1,
+      [HERO_ARYTHEA],
+      soloLaunch,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      true
+    );
+    expect(enabled?.actionUpgrades).toBe(true);
+
+    const drillLaunch = {
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      serverScenario: "exploration_tiny",
+    } as const;
+    expect(
+      createGameConfigForSetup(
+        1,
+        [HERO_ARYTHEA],
+        drillLaunch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        true
+      )
+    ).toBeNull();
+
+    const screen = mountInDom(
+      <SetupScreen scenarioFilter={SETUP_FILTER_SOLO} onComplete={() => {}} />
+    );
+    const { click, button } = setupControls(screen);
+    try {
+      expect(screen.container.textContent).not.toContain(VARIANT_ACTION_UPGRADES_HINT);
+      click(VARIANT_LABEL_ACTION_UPGRADES);
+      expect(button(VARIANT_LABEL_ACTION_UPGRADES).getAttribute("aria-pressed")).toBe("true");
+      expect(screen.container.textContent).toContain(VARIANT_ACTION_UPGRADES_HINT);
+    } finally {
+      screen.unmount();
     }
   });
 });

@@ -121,6 +121,8 @@ pub struct LobbyState {
     pub random_tile_orientation: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pursuit_variant: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub action_upgrades: bool,
     #[serde(default, skip_serializing_if = "RampageVariant::is_none")]
     pub rampage_variant: RampageVariant,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +204,9 @@ pub struct CreateGameRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub pursuit_variant: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub action_upgrades: Option<bool>,
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub rampage_variant: Option<RampageVariant>,
@@ -324,6 +329,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "pursuitVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pursuit_variant: Option<bool>,
+        #[serde(default, rename = "actionUpgrades")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        action_upgrades: Option<bool>,
         #[serde(default, rename = "rampageVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         rampage_variant: Option<RampageVariant>,
@@ -436,6 +444,9 @@ pub enum ClientMessage {
         #[serde(default, rename = "pursuitVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pursuit_variant: Option<bool>,
+        #[serde(default, rename = "actionUpgrades")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        action_upgrades: Option<bool>,
         #[serde(default, rename = "rampageVariant")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         rampage_variant: Option<RampageVariant>,

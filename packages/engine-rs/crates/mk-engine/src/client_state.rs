@@ -24,6 +24,7 @@ const PENDING_KIND_CHALLENGE_RAMPAGING_SELECTION: &str = "challenge_rampaging_se
 pub const PENDING_KIND_CONTROL_OVER_OFFERS: &str = "control_over_offers";
 pub const PENDING_KIND_SELECT_SECRET_SITE_HEX: &str = "select_secret_site_hex";
 pub const PENDING_KIND_HIGHER_LEVEL_DRAFT: &str = "higher_level_draft";
+pub const PENDING_KIND_ACTION_UPGRADES: &str = "action_upgrades";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -191,6 +192,13 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         }),
         envy_and_pity: state.scenario_config.variants.envy_and_pity,
         rampage_variant: state.scenario_config.rampage_variant,
+        action_upgrades: state.pending_action_upgrades.as_ref().map(|au| {
+            ClientActionUpgradesState {
+                displayed_aas: au.displayed_aas.clone(),
+                remaining_pick_order: au.remaining_pick_order.clone(),
+                scores: au.scores.clone(),
+            }
+        }),
     }
 }
 
@@ -525,6 +533,18 @@ fn to_client_pending(
     } else {
         None
     };
+    let action_upgrades_data = if is_self {
+        match active {
+            ActivePending::ActionUpgrades(pending) => Some(ClientActionUpgradesData {
+                phase: pending.phase,
+                throwable_cards: pending.throwable_cards.clone(),
+                selected_aa_index: pending.selected_aa_index,
+            }),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let card_ids = pending_card_ids(active, player, is_self);
     let skill_ids = pending_skill_ids(active, is_self);
     let phase = pending_phase(active, is_self);
@@ -535,6 +555,7 @@ fn to_client_pending(
         selected,
         level_up_data,
         higher_level_draft_data,
+        action_upgrades_data,
         card_ids,
         skill_ids,
         phase,
@@ -673,6 +694,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::ControlOverOffers { .. } => PENDING_KIND_CONTROL_OVER_OFFERS,
         ActivePending::SelectSecretSiteHex(_) => PENDING_KIND_SELECT_SECRET_SITE_HEX,
         ActivePending::HigherLevelDraft(_) => PENDING_KIND_HIGHER_LEVEL_DRAFT,
+        ActivePending::ActionUpgrades(_) => PENDING_KIND_ACTION_UPGRADES,
     }
 }
 

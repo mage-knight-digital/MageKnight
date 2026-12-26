@@ -2743,6 +2743,92 @@ test("sendNewGame forwards pursuitVariant for solo and hotseat and typechecks ag
   }
 });
 
+test("sendNewGame forwards actionUpgrades for solo and hotseat and typechecks against generated wire types", () => {
+  const conn = openConnection(SESSION_MODE_LOCAL);
+  try {
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[0]!)).not.toHaveProperty("actionUpgrades");
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        actionUpgrades: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[1]!)).toMatchObject({
+      type: "new_game",
+      actionUpgrades: true,
+    });
+
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+        playerIds: ["player_0", "player_1"],
+        heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+        seats: [
+          { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+          { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+        ],
+        scenarioId: SCENARIO_FULL_CONQUEST_2P,
+        actionUpgrades: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[2]!)).toMatchObject({
+      type: "new_game",
+      launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+      actionUpgrades: true,
+    });
+
+    // Never forward actionUpgrades for training drills.
+    conn.connection.sendNewGame(
+      {
+        launchMode: GAME_LAUNCH_MODE_SOLO,
+        playerIds: ["player_0"],
+        heroIds: [HERO_ARYTHEA],
+        seats: [{ playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL }],
+        scenarioId: SCENARIO_FIRST_RECONNAISSANCE,
+        serverScenario: "exploration_tiny",
+        actionUpgrades: true,
+      },
+      42
+    );
+    expect(JSON.parse(conn.sent[3]!)).not.toHaveProperty("actionUpgrades");
+
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+      import type { ClientGameState, ClientMessage, CreateGameRequest, LobbyState } from "${importPath}";
+      export const msgTrue: ClientMessage = { type: "new_game", actionUpgrades: true };
+      export const msgNull: ClientMessage = { type: "new_game", actionUpgrades: null };
+      export const roomTrue: ClientMessage = { type: "create_room", playerCount: 2, actionUpgrades: true };
+      export const reqTrue: CreateGameRequest = { playerCount: 2, actionUpgrades: true };
+      export const lobbyFlag: LobbyState["actionUpgrades"] = true;
+      export const auState: ClientGameState["actionUpgrades"] = {
+        displayedAas: ["intimidate"],
+        remainingPickOrder: ["player_0"],
+        scores: [{ playerId: "player_0", score: 5, fame: 10, level: 1, levelBonus: 0 }],
+      };
+    `);
+    expect(validDiagnostics).toEqual([]);
+  } finally {
+    conn.connection.disconnect();
+  }
+});
+
 test("sendNewGame forwards controlOverOffers only for solo launches", () => {
   const conn = openConnection(SESSION_MODE_LOCAL);
   try {

@@ -675,6 +675,7 @@ pub struct CreateRoomOptions {
     pub ambush_variant: bool,
     pub random_tile_orientation: bool,
     pub pursuit_variant: bool,
+    pub action_upgrades: bool,
     pub rampage_variant: RampageVariant,
     pub volkare_camp_tile: Option<VolkareCampTileMode>,
     pub randomize_teams: bool,
@@ -699,6 +700,7 @@ struct GameRoom {
     ambush_variant: bool,
     random_tile_orientation: bool,
     pursuit_variant: bool,
+    action_upgrades: bool,
     rampage_variant: RampageVariant,
     volkare_camp_tile: Option<VolkareCampTileMode>,
     city_level: Option<u32>,
@@ -728,6 +730,7 @@ impl GameRoom {
             ambush_variant: self.ambush_variant,
             random_tile_orientation: self.random_tile_orientation,
             pursuit_variant: self.pursuit_variant,
+            action_upgrades: self.action_upgrades,
             rampage_variant: self.rampage_variant,
             volkare_camp_tile: self.volkare_camp_tile,
             city_level: self.city_level,
@@ -814,6 +817,9 @@ impl GameRoom {
         scenario_config.ambush_variant |= self.ambush_variant;
         scenario_config.random_tile_orientation = self.random_tile_orientation;
         scenario_config.pursuit_variant |= self.pursuit_variant;
+        if self.action_upgrades {
+            mk_data::scenarios::apply_action_upgrades_variant(&mut scenario_config);
+        }
         scenario_config.rampage_variant = self.rampage_variant;
         apply_volkare_camp_variant(&mut scenario_config, self.volkare_camp_tile)
             .expect("validated volkare_camp_tile must apply");
@@ -1029,6 +1035,7 @@ impl RoomRegistry {
             ambush_variant: false,
             random_tile_orientation: false,
             pursuit_variant: false,
+            action_upgrades: false,
             rampage_variant: RampageVariant::None,
             volkare_camp_tile: None,
             randomize_teams: false,
@@ -1057,6 +1064,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            action_upgrades,
             rampage_variant,
             volkare_camp_tile,
             randomize_teams,
@@ -1141,6 +1149,7 @@ impl RoomRegistry {
             ambush_variant,
             random_tile_orientation,
             pursuit_variant,
+            action_upgrades,
             rampage_variant,
             volkare_camp_tile,
             city_level,

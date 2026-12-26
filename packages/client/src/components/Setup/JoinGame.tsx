@@ -9,6 +9,7 @@ import type { HeroId } from "@mage-knight/shared";
 import {
   RAMPAGE_VARIANT_DISPLAY_NAMES,
   RAMPAGE_VARIANT_NONE,
+  VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_ENVY_AND_PITY,
@@ -398,6 +399,11 @@ export function JoinGame({
           {lobby.pursuitVariant && (
             <span className="setup-spine__context-value">
               {VARIANT_PURSUIT_LABEL}
+            </span>
+          )}
+          {lobby.actionUpgrades && (
+            <span className="setup-spine__context-value">
+              {VARIANT_LABEL_ACTION_UPGRADES}
             </span>
           )}
           {lobby.rampageVariant && lobby.rampageVariant !== RAMPAGE_VARIANT_NONE && (

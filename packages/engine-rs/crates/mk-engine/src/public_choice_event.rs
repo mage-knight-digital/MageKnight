@@ -402,7 +402,8 @@ pub(crate) fn public_choice_description(
         | ActivePending::PursuitMoveChoice(_)
         | ActivePending::ControlOverOffers { .. }
         | ActivePending::SelectSecretSiteHex(_)
-        | ActivePending::HigherLevelDraft(_) => None,
+        | ActivePending::HigherLevelDraft(_)
+        | ActivePending::ActionUpgrades(_) => None,
     }
 }
 
