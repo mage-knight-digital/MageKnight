@@ -128,6 +128,33 @@ describe("Envy & Pity setup UI", () => {
       ENVY_AND_PITY_NORMAL
     );
     expect(coopConfig?.variants).toBeUndefined();
+
+    // Cooperative Volkare's Return drops envyAndPity (rejected by mk-server).
+    const launchVolkare = getSetupScenarioLaunchConfig("volkares_return", 2)!;
+    const volkareConfig = createGameConfigForSetup(
+      2,
+      [HERO_ARYTHEA, HERO_TOVAK],
+      launchVolkare,
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      ENVY_AND_PITY_NORMAL
+    );
+    expect(volkareConfig?.variants).toBeUndefined();
   });
 
   it("renders Envy & Pity controls in AdventureStep, MarchReview, and LobbyScreen", () => {

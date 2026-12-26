@@ -9375,5 +9375,18 @@ mod tests {
             })
             .expect("online 2p room should accept envy_and_pity");
         assert_eq!(created.lobby.variants, Some(envy_normal));
+        let json = serde_json::to_value(&created.lobby).expect("serialize lobby");
+        assert_eq!(json["variants"], serde_json::json!({ "envyAndPity": "normal" }));
+
+        // Online CreateRoom rejects 1p envy_and_pity.
+        assert!(matches!(
+            registry.create_room_with_options(CreateRoomOptions {
+                player_count: 1,
+                scenario_id: Some(mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE.to_string()),
+                variants: Some(envy_normal),
+                ..Default::default()
+            }),
+            Err(LobbyError::InvalidPlayerCount(1))
+        ));
     }
 }

@@ -377,6 +377,7 @@ fn game_ending_round_and_solo_and_coop_skip_envy_and_pity() {
     solo.players[0].discard = vec![CardId::from(CARD_WOUND)];
     let mut solo_undo = UndoStack::new();
     forfeit_to_end_round(&mut solo, &mut solo_undo, 0);
+    assert_eq!(solo.round, 2, "solo round must actually advance");
     assert!(solo.players[0].pending.active.is_none());
     assert_eq!(count_all_wounds(&solo, 0), 1);
 
@@ -397,6 +398,7 @@ fn game_ending_round_and_solo_and_coop_skip_envy_and_pity() {
     coop.end_of_round_announced_by = Some(coop.players[0].id.clone());
     let mut coop_undo = UndoStack::new();
     forfeit_to_end_round(&mut coop, &mut coop_undo, 0);
+    assert_eq!(coop.round, 2, "coop round must actually advance");
     assert_eq!(count_all_wounds(&coop, 0), 0);
     assert!(coop.players[1].pending.active.is_none());
 }

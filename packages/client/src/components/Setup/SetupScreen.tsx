@@ -14,6 +14,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import type {
+  CompetitiveVariantsConfig,
   DayNightSequenceConfig,
   EnvyAndPityVariant,
   ExpansionId,
@@ -93,6 +94,7 @@ import {
   SCENARIO_VOLKARES_QUEST_4P,
   isVolkareQuestScenario,
   isVolkareScenario,
+  normalizeCompetitiveVariants,
   type VolkareCombatLevel,
   type VolkareRaceLevel,
   SCENARIO_MINE_LIBERATION_2P,
@@ -753,7 +755,8 @@ function supportsMagicalSealsForScenario(scenarioId: ScenarioId | undefined): bo
   return Boolean(
     scenarioId &&
       !supportsBalancedDevelopment(scenarioId) &&
-      !isLostRelicScenario(scenarioId)
+      !isLostRelicScenario(scenarioId) &&
+      !isVolkareScenario(scenarioId)
   );
 }
 
@@ -846,13 +849,11 @@ export function createGameConfigForSetup(
     !effectiveGhostlyAttacks
       ? envyAndPity
       : undefined;
-  const variants = effectiveMagicalSeals
-    ? { magicalSeals: effectiveMagicalSeals }
-    : effectiveGhostlyAttacks
-      ? { ghostlyAttacks: true }
-      : effectiveEnvyAndPity
-        ? { envyAndPity: effectiveEnvyAndPity }
-        : undefined;
+  const variants = normalizeCompetitiveVariants({
+    magicalSeals: effectiveMagicalSeals,
+    ghostlyAttacks: effectiveGhostlyAttacks,
+    envyAndPity: effectiveEnvyAndPity,
+  });
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -903,11 +904,7 @@ export interface CreateOnlineRoomParams {
   readonly higherLevelInfluencePerLevel?: number;
   readonly volkareCombatLevel?: VolkareCombatLevel;
   readonly volkareRaceLevel?: VolkareRaceLevel;
-  readonly variants?: {
-    readonly magicalSeals?: MagicalSealsVariant;
-    readonly ghostlyAttacks?: boolean;
-    readonly envyAndPity?: EnvyAndPityVariant;
-  };
+  readonly variants?: CompetitiveVariantsConfig;
 }
 
 interface SetupScreenProps {
@@ -1327,6 +1324,11 @@ export function SetupScreen({
     if (isOnlineCreate) {
       const heroId = selectedHeroes[0];
       if (!heroId || !launchConfig || !onCreateOnlineRoom) return;
+      const competitiveVariants = normalizeCompetitiveVariants({
+        magicalSeals: effectiveMagicalSeals,
+        ghostlyAttacks: effectiveGhostlyAttacks,
+        envyAndPity: effectiveEnvyAndPity,
+      });
       void onCreateOnlineRoom({
         playerCount,
         scenarioId: launchConfig.scenarioId,
@@ -1351,13 +1353,7 @@ export function SetupScreen({
         ...(isVolkareScenario(launchConfig.scenarioId)
           ? { volkareCombatLevel, volkareRaceLevel }
           : {}),
-        ...(effectiveMagicalSeals
-          ? { variants: { magicalSeals: effectiveMagicalSeals } }
-          : effectiveGhostlyAttacks
-            ? { variants: { ghostlyAttacks: true } }
-            : effectiveEnvyAndPity
-              ? { variants: { envyAndPity: effectiveEnvyAndPity } }
-            : {}),
+        ...(competitiveVariants ? { variants: competitiveVariants } : {}),
       });
       return;
     }
