@@ -444,6 +444,9 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     maxPlayers: 4,
     rounds: 4,
     tableLength: "Blitz game",
+    objective: "Defeat General Volkare's army",
+  },
+  {
     key: SETUP_SCENARIO_VOLKARES_QUEST,
     category: SETUP_CATEGORY_CONQUEST,
     title: SCENARIO_DISPLAY_NAMES[SCENARIO_VOLKARES_QUEST],
