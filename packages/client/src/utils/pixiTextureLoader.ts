@@ -393,9 +393,8 @@ export function isTextureCached(cacheKey: string): boolean {
 // ============================================================================
 
 // Accept self-updates to prevent full page reloads
-const hotMeta = (import.meta as ImportMeta & { hot?: { accept(): void } }).hot;
-if (hotMeta) {
-  hotMeta.accept();
+if (import.meta.hot) {
+  import.meta.hot.accept();
 
   // Debug log for HMR acceptance
   console.log("[HMR] pixiTextureLoader module accepted update");
