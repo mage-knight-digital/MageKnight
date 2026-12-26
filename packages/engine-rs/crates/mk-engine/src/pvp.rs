@@ -3540,15 +3540,25 @@ fn cleanup_partial_defender_on_combat_end(
         let extra_dice_used = (state.players[defender_idx].used_die_ids.len() as u32)
             .saturating_sub(required_baseline);
         if extra_dice_used > 0 {
-            if let Some(option) = mana::eligible_source_opening_dice(state, defender_idx).pop() {
+            // Partial PvP cleanup has no end-turn stage, so auto-settle the most recently
+            // spent eligible basic die without pausing for die-choice or reroll prompts.
+            if let Some((extra_die_id, basic)) = state.players[defender_idx]
+                .used_die_ids
+                .iter()
+                .rev()
+                .find_map(|die_id| {
+                    mana::source_opening_die_basic_color(state, defender_idx, die_id)
+                        .map(|color| (die_id.clone(), color))
+                })
+            {
                 if let Some(owner_idx) =
                     state.players.iter().position(|p| p.id == returned.owner_id)
                 {
-                    crate::effect_queue::gain_crystal_color(state, owner_idx, option.color);
+                    crate::effect_queue::gain_crystal_color(state, owner_idx, basic);
                 }
                 // Consume/reroll the matched die so a second Source Opening return
                 // cannot double-credit the same extra die.
-                mana::return_source_opening_die(state, defender_idx, &option.die_id, true);
+                mana::return_source_opening_die(state, defender_idx, &extra_die_id, true);
             }
         }
     }

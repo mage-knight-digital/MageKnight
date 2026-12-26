@@ -66,6 +66,9 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
             ActivePending::GladeWoundChoice => "pending_glade_wound",
             ActivePending::PityWoundChoice => MODE_PENDING_PITY_WOUND,
             ActivePending::BannerProtectionChoice => "pending_banner_protection",
+            // WHY: Reuse existing reroll mode token to avoid shifting FEATURE_VOCABULARY_VERSION;
+            // action_type (`RESOLVE_CHOICE` + color one-hot vs `RESOLVE_SOURCE_OPENING_REROLL`)
+            // distinguishes the two steps for the policy.
             ActivePending::SourceOpeningDieChoice { .. }
             | ActivePending::SourceOpeningReroll { .. } => "pending_source_opening_reroll",
             ActivePending::Meditation(_) => "pending_meditation",

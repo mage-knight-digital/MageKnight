@@ -3824,10 +3824,14 @@ fn source_opening_die_choice_offers_maxed_color_rejects_invalid_and_checkpoints_
         other => panic!("Expected SourceOpeningDieChoice, got {other:?}"),
     }
 
-    // Out-of-range index must fail without mutating state, pending, crystals, or undo stack.
+    // Out-of-range index must fail without mutating state, pending, crystals, or clearing undo.
+    // Seed a synthetic snapshot to prove DeferredCheckpoint does NOT clear undo on Err, while
+    // succeeding below DOES checkpoint it.
     let epoch = state.action_epoch;
     let crystals_before = state.players[0].crystals;
     let pure_mana_before = state.players[0].pure_mana.len();
+    undo.save(&state);
+    assert_eq!(undo.depth(), 1);
     let err = apply_legal_action(
         &mut state,
         &mut undo,
@@ -3838,7 +3842,7 @@ fn source_opening_die_choice_offers_maxed_color_rejects_invalid_and_checkpoints_
     assert!(err.is_err(), "out-of-range SourceOpeningDieChoice must fail");
     assert_eq!(state.players[0].crystals, crystals_before);
     assert_eq!(state.players[0].pure_mana.len(), pure_mana_before);
-    assert_eq!(undo.depth(), 0);
+    assert_eq!(undo.depth(), 1, "rejected SourceOpeningDieChoice must preserve undo stack");
     assert!(matches!(
         state.players[1].pending.active,
         Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { .. })
@@ -3847,6 +3851,7 @@ fn source_opening_die_choice_offers_maxed_color_rejects_invalid_and_checkpoints_
     // Stale/ineligible die must fail without mutating pending, crystals, or undo stack.
     let mut stale_state = state.clone();
     let mut stale_undo = UndoStack::new();
+    stale_undo.save(&stale_state);
     stale_state.players[1].used_die_ids.retain(|id| id.as_str() != DIE_1);
     let stale_err = apply_legal_action(
         &mut stale_state,
@@ -3858,6 +3863,7 @@ fn source_opening_die_choice_offers_maxed_color_rejects_invalid_and_checkpoints_
     assert!(stale_err.is_err(), "ineligible die in SourceOpeningDieChoice must fail");
     assert_eq!(stale_state.players[0].crystals, crystals_before);
     assert_eq!(stale_state.players[0].pure_mana.len(), pure_mana_before);
+    assert_eq!(stale_undo.depth(), 1, "stale die rejection must preserve undo stack");
     assert!(matches!(
         stale_state.players[1].pending.active,
         Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { .. })
