@@ -28,7 +28,8 @@ use crate::vocab::{
     ACTION_ABANDON_MAZE_ENTRY, ACTION_ACTIVATE_MAGICAL_GLADE, ACTION_ADD_REGULAR_UNIT_TO_OFFER,
     ACTION_CANCEL_VOLKARE_COOP, ACTION_DECLINE_VOLKARE_COOP_DEFENSE, ACTION_ENTER_MAZE_PATH,
     ACTION_FLIP_SKILL_BACK, ACTION_PERFORM_INCANTATION, ACTION_PROPOSE_VOLKARE_COOP,
-    ACTION_PURSUE_STRAGGLERS, ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_RESPOND_TO_VOLKARE_COOP,
+    ACTION_PURSUE_STRAGGLERS, ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_VOLKARE_ATTACK,
+    ACTION_RESPOND_TO_VOLKARE_COOP,
     ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB,
     UNIT_VOCAB,
 };
@@ -214,6 +215,7 @@ fn derive_action_type(action: &LegalAction) -> u16 {
             crate::vocab::ACTION_RESOLVE_HIGHER_LEVEL_DRAFT
         }
         LegalAction::ResolveVolkareAttack { .. } => ACTION_RESOLVE_VOLKARE_ATTACK,
+        LegalAction::ResolveGhostlyAttack { .. } => ACTION_RESOLVE_GHOSTLY_ATTACK,
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
         LegalAction::RecruitUnit { .. } => "RECRUIT_UNIT",
@@ -856,6 +858,7 @@ fn populate_action_features(
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
         | LegalAction::ResolveVolkareAttack { .. }
+        | LegalAction::ResolveGhostlyAttack { .. }
         | LegalAction::ResolveGladeWound { .. }
         | LegalAction::DeclareRest
         | LegalAction::CompleteRest {
@@ -1698,6 +1701,7 @@ mod tests {
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
+            LegalAction::ResolveGhostlyAttack { decision: mk_types::legal_action::GhostlyAttackDecision::LimitedCombat },
             LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Skip },
             LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3 },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },

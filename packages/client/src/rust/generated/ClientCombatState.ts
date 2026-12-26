@@ -40,6 +40,10 @@ eligibleAttackTargets?: Array<CombatInstanceId>,
  */
 isCombatWon: boolean, 
 /**
+ * True during a Ghostly Attack combat (`#505`): Ranged/Siege -> Block -> AssignDamage only.
+ */
+isGhostlyAttack: boolean, 
+/**
  * Participants in cyclic Round Order during sequential cooperative city assault.
  */
 cooperativeParticipants?: Array<PlayerId>, 

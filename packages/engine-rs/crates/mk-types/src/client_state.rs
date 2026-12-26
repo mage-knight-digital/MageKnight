@@ -125,6 +125,30 @@ pub struct ClientGameState {
     /// Active Magical Seals on the Fame track, strictly ascending by `row`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub magical_seals: Vec<MagicalSeal>,
+    /// Client-visible Ghostly Attacks variant state (`#505`); hides face-down token IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub ghostly_attacks: Option<ClientGhostlyAttacksState>,
+}
+
+/// Client-visible state for the Ghostly Attacks catch-up variant (`#505`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientGhostlyAttacksState {
+    pub has_brown_token: bool,
+    pub has_red_token: bool,
+    pub queued_attacks: Vec<ClientQueuedGhostlyAttack>,
+}
+
+/// Revealed ghostly enemy tokens waiting to attack a specific player before their next turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientQueuedGhostlyAttack {
+    pub player_id: PlayerId,
+    pub enemy_ids: Vec<EnemyId>,
+    pub token_ids: Vec<EnemyTokenId>,
 }
 
 /// Client-visible pursuing enemy token marked with a Hero's shield.
@@ -566,6 +590,9 @@ pub struct ClientCombatState {
     /// Volkare's personal attack has no remaining work in the current phase.
     #[serde(default)]
     pub is_combat_won: bool,
+    /// True during a Ghostly Attack combat (`#505`): Ranged/Siege -> Block -> AssignDamage only.
+    #[serde(default)]
+    pub is_ghostly_attack: bool,
     /// Participants in cyclic Round Order during sequential cooperative city assault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]

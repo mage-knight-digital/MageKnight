@@ -57,6 +57,8 @@ interface CombatPhaseTrackProps {
   readonly isAtFortifiedSite?: boolean;
   /** True when combat crosses a Lost Legion wall. */
   readonly isWallFortified?: boolean;
+  /** True during a Ghostly Attack (#505): Ranged/Siege -> Block -> Assign Damage only. */
+  readonly isGhostlyAttack?: boolean;
 }
 
 export function getFortificationBadgeLabel(
@@ -82,8 +84,12 @@ export function CombatPhaseTrack({
   activeFighterLabel,
   isAtFortifiedSite = false,
   isWallFortified = false,
+  isGhostlyAttack = false,
 }: CombatPhaseTrackProps) {
-  const currentIndex = PHASE_STEPS.findIndex((step) => step.phase === phase);
+  const steps = isGhostlyAttack
+    ? PHASE_STEPS.filter((step) => step.phase !== COMBAT_PHASE_ATTACK)
+    : PHASE_STEPS;
+  const currentIndex = steps.findIndex((step) => step.phase === phase);
   const fortificationLabel = !isWon
     ? getFortificationBadgeLabel(isAtFortifiedSite, isWallFortified)
     : null;
@@ -91,7 +97,7 @@ export function CombatPhaseTrack({
   return (
     <section className="phase-track" aria-label="Combat phase">
       <ol className="phase-track__steps">
-        {PHASE_STEPS.map((step, index) => {
+        {steps.map((step, index) => {
           const isCurrent = index === currentIndex;
           const state = isCurrent ? "now" : index < currentIndex ? "done" : "next";
           return (
@@ -108,7 +114,7 @@ export function CombatPhaseTrack({
       </ol>
       <p className="phase-track__instruction" aria-live="polite">
         {activeFighterLabel ? `${activeFighterLabel} — ` : ""}
-        {isWon ? FIGHT_WON : PHASE_STEPS[currentIndex]?.instruction}
+        {isWon ? FIGHT_WON : steps[currentIndex]?.instruction}
       </p>
       {fortificationLabel && (
         <p className="phase-track__fortification" data-testid="combat-fortification-badge">

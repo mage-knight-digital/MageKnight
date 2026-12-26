@@ -42,6 +42,7 @@ import {
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
+  VARIANT_LABEL_GHOSTLY_ATTACKS,
   VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_RANDOM_CITIES,
@@ -121,6 +122,8 @@ interface AdventureStepProps {
   readonly onVolkareRaceLevelChange?: (level: VolkareRaceLevel) => void;
   readonly magicalSeals?: MagicalSealsVariant;
   readonly onMagicalSealsChange?: (variant: MagicalSealsVariant | undefined) => void;
+  readonly ghostlyAttacks?: boolean;
+  readonly onGhostlyAttacksChange?: (enabled: boolean) => void;
   readonly cityLevelInfo?: SetupCityLevelInfo;
   readonly cityLevel?: number;
   readonly onCityLevelChange?: (level: number | undefined) => void;
@@ -178,6 +181,8 @@ export function AdventureStep({
   onVolkareRaceLevelChange,
   magicalSeals,
   onMagicalSealsChange,
+  ghostlyAttacks = false,
+  onGhostlyAttacksChange,
   cityLevelInfo,
   cityLevel,
   onCityLevelChange,
@@ -643,6 +648,21 @@ export function AdventureStep({
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {onGhostlyAttacksChange && (
+          <div className="setup-feature__option" role="group" aria-label={VARIANT_LABEL_GHOSTLY_ATTACKS}>
+            <span className="setup-feature__option-label">{VARIANT_LABEL_GHOSTLY_ATTACKS}</span>
+            <button
+              type="button"
+              className={`setup-toggle ${ghostlyAttacks ? "is-on" : ""}`}
+              aria-pressed={ghostlyAttacks}
+              data-testid="ghostly-attacks-toggle"
+              onClick={() => onGhostlyAttacksChange(!ghostlyAttacks)}
+            >
+              {ghostlyAttacks ? "On" : "Off"}
+            </button>
           </div>
         )}
 

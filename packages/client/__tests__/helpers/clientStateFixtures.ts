@@ -134,6 +134,7 @@ export function createCombatState(
     declaredAttackType: null,
     declaredAttackArmorNeeded: null,
     isCombatWon: false,
+    isGhostlyAttack: false,
     ...overrides,
   };
 }

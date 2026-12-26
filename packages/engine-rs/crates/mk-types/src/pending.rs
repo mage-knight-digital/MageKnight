@@ -983,6 +983,20 @@ impl PendingVolkareAttackChoice {
     }
 }
 
+/// Blocking pre-turn prompt for a revealed Ghostly Attack (`#505`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingGhostlyAttackChoice {
+    pub token_ids: Vec<EnemyTokenId>,
+    pub token_already_flipped: bool,
+}
+
+impl PendingGhostlyAttackChoice {
+    pub fn decisions(&self) -> impl Iterator<Item = crate::legal_action::GhostlyAttackDecision> {
+        use crate::legal_action::GhostlyAttackDecision::*;
+        std::iter::once(LimitedCombat).chain((!self.token_already_flipped).then_some(FullTurn))
+    }
+}
+
 /// The single blocking resolution the player must address right now.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1005,6 +1019,7 @@ pub enum ActivePending {
     },
     Meditation(PendingMeditation),
     VolkareAttack(PendingVolkareAttackChoice),
+    GhostlyAttack(PendingGhostlyAttackChoice),
     PlunderDecision,
     UnitMaintenance(ArrayVec<UnitMaintenanceEntry, MAX_UNIT_MAINTENANCE>),
     TerrainCostReduction(PendingTerrainCostReduction),

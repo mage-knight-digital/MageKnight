@@ -174,6 +174,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::StealPvpArtifact { .. } => "StealPvpArtifact",
         LegalAction::ForcePvpRetreat { .. } => "ForcePvpRetreat",
         LegalAction::RemoveMagicalSeal { .. } => "RemoveMagicalSeal",
+        LegalAction::ResolveGhostlyAttack { .. } => "ResolveGhostlyAttack",
         LegalAction::ResolveHigherLevelDraft { .. } => "ResolveHigherLevelDraft",
         LegalAction::ProposeVolkareCoop { .. } => "ProposeVolkareCoop",
         LegalAction::RespondToVolkareCoop { .. } => "RespondToVolkareCoop",

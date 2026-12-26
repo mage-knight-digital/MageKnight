@@ -122,6 +122,12 @@ impl GameSession {
                     .to_string(),
             ));
         }
+        if variants.as_ref().is_some_and(|v| v.ghostly_attacks) {
+            return Err(LobbyError::InvalidScenario(
+                "Ghostly Attacks variant is only available for competitive multiplayer games (2-4 players)."
+                    .to_string(),
+            ));
+        }
         let mut result = try_create_training_game_with_options(
             seed,
             hero,

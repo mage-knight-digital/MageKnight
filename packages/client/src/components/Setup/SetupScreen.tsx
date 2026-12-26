@@ -751,7 +751,8 @@ export function createGameConfigForSetup(
   volkareCombatLevel?: VolkareCombatLevel,
   volkareRaceLevel?: VolkareRaceLevel,
   volkareCampTile: VolkareCampVariantMode = VOLKARE_CAMP_TILE_EXCLUDED,
-  magicalSeals?: MagicalSealsVariant
+  magicalSeals?: MagicalSealsVariant,
+  ghostlyAttacks = false
 ): GameConfig | null {
   const enabledExpansions = getScenarioExpansions(launchConfig.scenarioId, selectedExpansions);
   if (cityLevel !== undefined && !isValidCityLevel(cityLevel)) {
@@ -804,6 +805,16 @@ export function createGameConfigForSetup(
     !higherLevelStart
       ? magicalSeals
       : undefined;
+  const effectiveGhostlyAttacks =
+    playerCount >= 2 &&
+    supportsMagicalSealsForScenario(launchConfig.scenarioId) &&
+    !effectiveMagicalSeals &&
+    ghostlyAttacks;
+  const variants = effectiveMagicalSeals
+    ? { magicalSeals: effectiveMagicalSeals }
+    : effectiveGhostlyAttacks
+      ? { ghostlyAttacks: true }
+      : undefined;
 
   return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
@@ -833,7 +844,7 @@ export function createGameConfigForSetup(
     ...(isVolkareReturnScenario(launchConfig.scenarioId) && volkareRaceLevel
       ? { volkareRaceLevel }
       : {}),
-    ...(effectiveMagicalSeals ? { variants: { magicalSeals: effectiveMagicalSeals } } : {}),
+    ...(variants ? { variants } : {}),
   };
 }
 
@@ -856,6 +867,7 @@ export interface CreateOnlineRoomParams {
   readonly volkareRaceLevel?: VolkareRaceLevel;
   readonly variants?: {
     readonly magicalSeals?: MagicalSealsVariant;
+    readonly ghostlyAttacks?: boolean;
   };
 }
 
@@ -956,6 +968,7 @@ export function SetupScreen({
   const [volkareCombatLevel, setVolkareCombatLevel] = useState<VolkareCombatLevel>("heroic");
   const [volkareRaceLevel, setVolkareRaceLevel] = useState<VolkareRaceLevel>("fair");
   const [magicalSeals, setMagicalSeals] = useState<MagicalSealsVariant | undefined>(undefined);
+  const [ghostlyAttacks, setGhostlyAttacks] = useState(false);
   const [selectedTeams, setSelectedTeams] = useState<TeamId[]>(() => [...DEFAULT_2V2_TEAMS]);
   const [randomizeTeams, setRandomizeTeams] = useState(false);
   const [cityLevelOverride, setCityLevelOverride] = useState<number | undefined>(undefined);
@@ -987,6 +1000,8 @@ export function SetupScreen({
     playerCount >= 2 && supportsMagicalSealsForScenario(launchConfig?.scenarioId);
   const supportsHigherLevelStart = Boolean(launchConfig && !launchConfig.serverScenario);
   const effectiveMagicalSeals = supportsMagicalSeals ? magicalSeals : undefined;
+  const effectiveGhostlyAttacks =
+    supportsMagicalSeals && !effectiveMagicalSeals && ghostlyAttacks;
   const effectiveHigherLevelStart = useMemo(
     () =>
       supportsHigherLevelStart && higherLevelStartEnabled && !effectiveMagicalSeals
@@ -1089,6 +1104,7 @@ export function SetupScreen({
       }
       if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
+        setGhostlyAttacks(false);
       }
       setCityLevelOverride(undefined);
     },
@@ -1145,7 +1161,15 @@ export function SetupScreen({
 
   const handleMagicalSealsChange = useCallback((variant: MagicalSealsVariant | undefined) => {
     setMagicalSeals(variant);
-    if (variant !== undefined) setHigherLevelStartEnabled(false);
+    if (variant !== undefined) {
+      setHigherLevelStartEnabled(false);
+      setGhostlyAttacks(false);
+    }
+  }, []);
+
+  const handleGhostlyAttacksChange = useCallback((enabled: boolean) => {
+    setGhostlyAttacks(enabled);
+    if (enabled) setMagicalSeals(undefined);
   }, []);
 
   const handlePlayerCountChange = useCallback(
@@ -1165,6 +1189,7 @@ export function SetupScreen({
       setPlayerCount(nextCount);
       if (nextCount < 2 || !supportsMagicalSealsForScenario(nextLaunch?.scenarioId)) {
         setMagicalSeals(undefined);
+        setGhostlyAttacks(false);
       }
       resizeSeats(nextCount, nextExpansions);
     },
@@ -1264,7 +1289,11 @@ export function SetupScreen({
         ...(isVolkareReturnScenario(launchConfig.scenarioId)
           ? { volkareCombatLevel, volkareRaceLevel }
           : {}),
-        ...(effectiveMagicalSeals ? { variants: { magicalSeals: effectiveMagicalSeals } } : {}),
+        ...(effectiveMagicalSeals
+          ? { variants: { magicalSeals: effectiveMagicalSeals } }
+          : effectiveGhostlyAttacks
+            ? { variants: { ghostlyAttacks: true } }
+            : {}),
       });
       return;
     }
@@ -1276,6 +1305,7 @@ export function SetupScreen({
     effectiveBalanced,
     effectiveCityLevel,
     effectiveDayNightSequence,
+    effectiveGhostlyAttacks,
     effectiveHigherLevelStart,
     effectiveMagicalSeals,
     isCurrentTeamScenario,
@@ -1352,7 +1382,8 @@ export function SetupScreen({
       volkareCombatLevel,
       volkareRaceLevel,
       effectiveVolkareCampTile,
-      effectiveMagicalSeals
+      effectiveMagicalSeals,
+      effectiveGhostlyAttacks
     );
     if (config) onComplete(config);
   }, [
@@ -1361,6 +1392,7 @@ export function SetupScreen({
     effectiveBalanced,
     effectiveCityLevel,
     effectiveControlOverOffers,
+    effectiveGhostlyAttacks,
     effectiveHigherLevelStart,
     effectiveJustFame,
     effectiveVolkareCampTile,
@@ -1469,6 +1501,8 @@ export function SetupScreen({
           }
           magicalSeals={effectiveMagicalSeals}
           onMagicalSealsChange={supportsMagicalSeals ? handleMagicalSealsChange : undefined}
+          ghostlyAttacks={effectiveGhostlyAttacks}
+          onGhostlyAttacksChange={supportsMagicalSeals ? handleGhostlyAttacksChange : undefined}
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -1519,6 +1553,7 @@ export function SetupScreen({
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
           magicalSeals={effectiveMagicalSeals}
+          ghostlyAttacks={effectiveGhostlyAttacks}
           cityLevel={effectiveCityLevel}
           isLaunchable={isLaunchable}
           onBack={enterParty}

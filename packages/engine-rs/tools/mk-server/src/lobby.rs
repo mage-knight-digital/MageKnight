@@ -231,6 +231,12 @@ pub fn apply_competitive_variants(
     let Some(variants) = variants else {
         return Ok(());
     };
+    if variants.magical_seals.is_some() && variants.ghostly_attacks {
+        return Err(LobbyError::InvalidScenario(
+            "Slowing Down the Leader variants (Magical Seals and Ghostly Attacks) are mutually exclusive."
+                .to_string(),
+        ));
+    }
     if variants.magical_seals.is_some() {
         if player_count < MIN_ONLINE_PLAYERS || mk_data::scenarios::is_cooperative_scenario(config) {
             return Err(LobbyError::InvalidScenario(
@@ -244,6 +250,14 @@ pub fn apply_competitive_variants(
                     .to_string(),
             ));
         }
+    }
+    if variants.ghostly_attacks
+        && (player_count < MIN_ONLINE_PLAYERS || mk_data::scenarios::is_cooperative_scenario(config))
+    {
+        return Err(LobbyError::InvalidScenario(
+            "Ghostly Attacks variant is only available for competitive multiplayer games (2-4 players)."
+                .to_string(),
+        ));
     }
     config.variants = variants;
     Ok(())

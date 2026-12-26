@@ -38,7 +38,13 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v20: Volkare Cooperative Combat (Assault & Defense) actions, mode, and sources (`#491`)
 /// - v21: Volkare's Camp variant actions & sources (`AddRegularUnitToOffer`, `PursueStragglers`, `#499`)
 /// - v22: Lost Legion Magical Seals `RemoveMagicalSeal` action and sources (`#503`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 22;
+/// - v23: Lost Legion Ghostly Attacks `ResolveGhostlyAttack` action, mode, and sources (`#505`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 23;
+
+pub(crate) const ACTION_RESOLVE_GHOSTLY_ATTACK: &str = "RESOLVE_GHOSTLY_ATTACK";
+pub(crate) const MODE_PENDING_GHOSTLY_ATTACK: &str = "pending_ghostly_attack";
+pub(crate) const SOURCE_GHOSTLY_ATTACK_FULL_TURN: &str = "ghostly_attack.full_turn";
+pub(crate) const SOURCE_GHOSTLY_ATTACK_LIMITED: &str = "ghostly_attack.limited";
 
 pub(crate) const ACTION_ADD_REGULAR_UNIT_TO_OFFER: &str = "ADD_REGULAR_UNIT_TO_OFFER";
 pub(crate) const ACTION_PURSUE_STRAGGLERS: &str = "PURSUE_STRAGGLERS";
@@ -378,7 +384,7 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     "RESOLVE_MEDITATION", "RESOLVE_SOURCE_OPENING_REROLL",
     "RESOLVE_CARD_END_TURN_EFFECT", "RESOLVE_TACTIC_DECISION",
     "RESOLVE_TERRAIN_COST_REDUCTION", "RESOLVE_TRAINING",
-    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_HIGHER_LEVEL_DRAFT, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
+    "RESOLVE_UNIT_MAINTENANCE", ACTION_RESOLVE_CONTROL_OVER_OFFERS, ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_HIGHER_LEVEL_DRAFT, ACTION_RESOLVE_PURSUIT_MOVE, ACTION_RESOLVE_VOLKARE_ATTACK,
     "RESPOND_TO_COOPERATIVE_PROPOSAL",
     "RETURN_INTERACTIVE_SKILL",
     ACTION_ROTATE_MASTER_OF_CHAOS_FREE,
@@ -415,7 +421,7 @@ define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME, [
     "pending_reward",
     "pending_source_opening_reroll", "pending_steady_tempo",
     "pending_tactic_decision", "pending_terrain_cost_reduction",
-    "pending_training", "pending_unit_maintenance", MODE_PENDING_VOLKARE_ATTACK,
+    "pending_training", "pending_unit_maintenance", MODE_PENDING_GHOSTLY_ATTACK, MODE_PENDING_VOLKARE_ATTACK,
     MODE_PENDING_VOLKARE_COOP,
     MODE_PVP_DEFENDER_ATTENDANCE,
     "tactics_selection",
@@ -450,6 +456,8 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "crystal_roll.color",
     "decompose.card",
     "discard_for_bonus.choice",
+    SOURCE_GHOSTLY_ATTACK_FULL_TURN,
+    SOURCE_GHOSTLY_ATTACK_LIMITED,
     "glade.discard", "glade.hand", "glade.skip",
     "hex_cost_reduction.coordinate",
     SOURCE_HIGHER_LEVEL_DRAFT_BUY_AA,
@@ -572,15 +580,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v22() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 22);
+    fn golden_vocab_fingerprints_match_v23() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 23);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 102, 0xc359_f385_587e_14d5),
-            (MODE_VOCAB_NAME, 34, 0x6dca_c9e6_70f6_dce1),
-            (SOURCE_VOCAB_NAME, 172, 0xf0cd_4f6d_0fc7_7629),
+            (ACTION_TYPE_VOCAB_NAME, 103, 0x2fe1_c26a_0982_00bf),
+            (MODE_VOCAB_NAME, 35, 0x1d4d_7768_54b7_74fc),
+            (SOURCE_VOCAB_NAME, 174, 0x8ecc_d2ce_a6bb_65ce),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -589,11 +597,12 @@ mod tests {
             ALL_VOCABS.into_iter().zip(expected)
         {
             assert_eq!(vocab.name, expected_name);
-            assert_eq!(vocab.size(), expected_size, "{}: size mismatch", vocab.name);
+            let actual_size = vocab.size();
+            let actual_hash = fnv1a_64_vocab(vocab.values());
             assert_eq!(
-                fnv1a_64_vocab(vocab.values()),
-                expected_hash,
-                "{}: FNV-1a-64 fingerprint changed — bump FEATURE_VOCABULARY_VERSION and update golden snapshot",
+                (actual_size, actual_hash),
+                (expected_size, expected_hash),
+                "{}: mismatch (actual size={actual_size}, hash={actual_hash:#018x})",
                 vocab.name,
             );
         }
@@ -698,7 +707,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 22);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 23);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

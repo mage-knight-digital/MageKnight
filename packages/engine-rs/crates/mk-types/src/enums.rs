@@ -430,6 +430,8 @@ pub enum CombatContext {
     DestroyedCity,
     /// Hunting Stragglers pursuit combat at or adjacent to a conquered Volkare's Camp.
     VolkarePursuit,
+    /// Slowing Down the Leader: Ghostly Attacks catch-up variant combat (`#505`).
+    GhostlyAttack,
 }
 
 /// Target enemy token selection for Hunting Stragglers at a conquered Volkare's Camp.

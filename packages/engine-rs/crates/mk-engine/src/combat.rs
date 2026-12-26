@@ -854,6 +854,16 @@ pub(crate) fn settle_defeated_enemies(
         return Ok(DefeatSettlement::default());
     }
 
+    // Ghostly Attacks grant zero Fame, reputation, keepable tokens, faction tokens, or defeat counts.
+    if combat.combat_context == CombatContext::GhostlyAttack {
+        return Ok(DefeatSettlement {
+            total_fame_gained: 0,
+            non_summoned_count,
+            defeated_summoned_flags,
+            faction_tokens_drawn: 0,
+        });
+    }
+
     let player = &mut state.players[player_idx];
     let bonus_fame = count_fame_per_enemy_bonus(
         &state.active_modifiers,

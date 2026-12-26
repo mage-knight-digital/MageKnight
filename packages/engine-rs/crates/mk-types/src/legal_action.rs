@@ -66,6 +66,15 @@ pub enum VolkareAttackDecision {
     FaceVolkareLimited,
 }
 
+/// Player decision for resolving a revealed Ghostly Attack before their turn (`#505`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum GhostlyAttackDecision {
+    FullTurn,
+    LimitedCombat,
+}
+
 /// Sub-action for the Shades of Tezla "Starting at a Higher Level" pre-game draft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -445,6 +454,10 @@ pub enum LegalAction {
     },
     ResolveVolkareAttack {
         decision: VolkareAttackDecision,
+    },
+    /// Choose Full Turn or Limited Combat when facing a revealed Ghostly Attack (`#505`).
+    ResolveGhostlyAttack {
+        decision: GhostlyAttackDecision,
     },
     /// Propose a Cooperative Assault or Cooperative Defense split against Volkare (#491).
     ProposeVolkareCoop {

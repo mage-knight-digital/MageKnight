@@ -253,6 +253,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
         declaredAttackType: null,
         declaredAttackArmorNeeded: null,
         isCombatWon: false,
+        isGhostlyAttack: false,
       },
     });
 

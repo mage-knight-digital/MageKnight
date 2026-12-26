@@ -2239,6 +2239,8 @@ fn build_combat_transposition_key(
         pending_source_opening_returns,
         night_incantation_players: _,
         magical_seals,
+        ghostly_attacks: _,
+        pending_ghostly_attack,
         combat_garrison_fame_gained,
     } = state;
 
@@ -2353,6 +2355,10 @@ fn build_combat_transposition_key(
         root.is_some_and(|r| {
             magical_seals == &r.magical_seals
                 && *combat_garrison_fame_gained == r.combat_garrison_fame_gained
+                && pending_ghostly_attack.as_ref().map(|p| (p.target_player_idx, p.phase))
+                    == r.pending_ghostly_attack
+                        .as_ref()
+                        .map(|p| (p.target_player_idx, p.phase))
         }),
         |e| {
             e.write_slice(magical_seals, |e, seal| {
@@ -2361,6 +2367,15 @@ fn build_combat_transposition_key(
                 e.write_mana_color(seal.color);
             });
             e.write_u32(*combat_garrison_fame_gained);
+            e.write_bool(pending_ghostly_attack.is_some());
+            if let Some(pending) = pending_ghostly_attack {
+                e.write_usize(pending.target_player_idx);
+                e.write_u8(match pending.phase {
+                    mk_types::state::GhostlyAttackPhase::AwaitingResponse => 0,
+                    mk_types::state::GhostlyAttackPhase::InLimitedCombat => 1,
+                    mk_types::state::GhostlyAttackPhase::InFullTurn => 2,
+                });
+            }
         },
     );
 
@@ -2801,6 +2816,7 @@ fn build_combat_transposition_key(
             CombatContext::Incantation => 9,
             CombatContext::DestroyedCity => 10,
             CombatContext::VolkarePursuit => 11,
+            CombatContext::GhostlyAttack => 12,
         });
         e.write_u32(*fame_multiplier);
 

@@ -30,6 +30,7 @@ export const VARIANT_LABEL_AMBUSH_FULL = "Ambush Variant" as const;
 export const VARIANT_LABEL_CONTROL_OVER_OFFERS = "Control Over the Offers" as const;
 export const VARIANT_LABEL_HIGHER_LEVEL_START = "Higher-Level Start" as const;
 export const VARIANT_LABEL_MAGICAL_SEALS = "Magical Seals" as const;
+export const VARIANT_LABEL_GHOSTLY_ATTACKS = "Ghostly Attacks" as const;
 export const MAGICAL_SEALS_MILD = "mild" as const;
 export const MAGICAL_SEALS_HEAVY = "heavy" as const;
 
@@ -38,6 +39,7 @@ export type MagicalSealsVariant = typeof MAGICAL_SEALS_MILD | typeof MAGICAL_SEA
 /** Shared configuration for competitive catch-up variants (#503, #504, #505). */
 export interface CompetitiveVariantsConfig {
   readonly magicalSeals?: MagicalSealsVariant | null;
+  readonly ghostlyAttacks?: boolean;
 }
 
 export function isMagicalSealsVariant(value: unknown): value is MagicalSealsVariant {

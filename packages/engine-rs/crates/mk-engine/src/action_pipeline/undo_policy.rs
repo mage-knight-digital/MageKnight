@@ -11,7 +11,7 @@
 //!   toggles; auto-confirm may still escalate dynamically).
 //! - `Restore`: handled by `LegalAction::Undo`.
 
-use mk_types::enums::CombatPhase;
+use mk_types::enums::{CombatContext, CombatPhase};
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, SubsetSelectionKind};
 use mk_types::state::GameState;
@@ -84,7 +84,10 @@ impl UndoPolicy {
             LegalAction::EndCombatPhase => {
                 if state.pvp_combat.is_some()
                     || state.combat.as_ref().is_some_and(|c| {
-                        c.phase == CombatPhase::Attack || c.is_won()
+                        c.phase == CombatPhase::Attack
+                            || (c.phase == CombatPhase::AssignDamage
+                                && c.combat_context == CombatContext::GhostlyAttack)
+                            || c.is_won()
                     })
                 {
                     Self::Checkpoint
@@ -177,6 +180,7 @@ impl UndoPolicy {
             // Unconditionally irreversible actions (RNG, hidden draws, offer/pool changes,
             // turn boundaries, or cross-player settlement).
             LegalAction::ResolveVolkareAttack { .. }
+            | LegalAction::ResolveGhostlyAttack { .. }
             | LegalAction::SelectTactic { .. }
             | LegalAction::RemoveTactic { .. }
             | LegalAction::Explore { .. }

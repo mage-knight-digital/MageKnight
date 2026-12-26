@@ -1340,6 +1340,9 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         }
         LegalAction::CancelVolkareCoop => "Cancel Volkare cooperative proposal".into(),
         LegalAction::DeclineVolkareCoopDefense => "Decline Volkare cooperative defense".into(),
+        LegalAction::ResolveGhostlyAttack { decision } => {
+            mk_engine::choice_description::ghostly_attack_label(*decision).into()
+        }
     }
 }
 
