@@ -68,6 +68,11 @@ export const SCENARIO_VOLKARES_RETURN_1P = "volkares_return_1p" as const;
 export const SCENARIO_VOLKARES_RETURN_2P = "volkares_return_2p" as const;
 export const SCENARIO_VOLKARES_RETURN_3P = "volkares_return_3p" as const;
 export const SCENARIO_VOLKARES_RETURN_4P = "volkares_return_4p" as const;
+export const SCENARIO_VOLKARES_RETURN_BLITZ = "volkares_return_blitz" as const;
+export const SCENARIO_VOLKARES_RETURN_BLITZ_1P = "volkares_return_blitz_1p" as const;
+export const SCENARIO_VOLKARES_RETURN_BLITZ_2P = "volkares_return_blitz_2p" as const;
+export const SCENARIO_VOLKARES_RETURN_BLITZ_3P = "volkares_return_blitz_3p" as const;
+export const SCENARIO_VOLKARES_RETURN_BLITZ_4P = "volkares_return_blitz_4p" as const;
 
 export const VOLKARE_COMBAT_LEVELS = ["daring", "heroic", "legendary"] as const;
 export type VolkareCombatLevel = (typeof VOLKARE_COMBAT_LEVELS)[number];
@@ -195,7 +200,12 @@ export type ScenarioId =
   | typeof SCENARIO_VOLKARES_RETURN_1P
   | typeof SCENARIO_VOLKARES_RETURN_2P
   | typeof SCENARIO_VOLKARES_RETURN_3P
-  | typeof SCENARIO_VOLKARES_RETURN_4P;
+  | typeof SCENARIO_VOLKARES_RETURN_4P
+  | typeof SCENARIO_VOLKARES_RETURN_BLITZ
+  | typeof SCENARIO_VOLKARES_RETURN_BLITZ_1P
+  | typeof SCENARIO_VOLKARES_RETURN_BLITZ_2P
+  | typeof SCENARIO_VOLKARES_RETURN_BLITZ_3P
+  | typeof SCENARIO_VOLKARES_RETURN_BLITZ_4P;
 
 /** Human-readable scenario titles for UI copy */
 export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
@@ -262,16 +272,26 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_VOLKARES_RETURN_2P]: "Volkare's Return",
   [SCENARIO_VOLKARES_RETURN_3P]: "Volkare's Return",
   [SCENARIO_VOLKARES_RETURN_4P]: "Volkare's Return",
+  [SCENARIO_VOLKARES_RETURN_BLITZ]: "Volkare's Return (Blitz)",
+  [SCENARIO_VOLKARES_RETURN_BLITZ_1P]: "Volkare's Return (Blitz)",
+  [SCENARIO_VOLKARES_RETURN_BLITZ_2P]: "Volkare's Return (Blitz)",
+  [SCENARIO_VOLKARES_RETURN_BLITZ_3P]: "Volkare's Return (Blitz)",
+  [SCENARIO_VOLKARES_RETURN_BLITZ_4P]: "Volkare's Return (Blitz)",
 };
 
-/** Returns `true` for Volkare's Return scenario IDs (1p-4p). */
+/** Returns `true` for Volkare's Return scenario IDs (Epic and Blitz, 1p-4p). */
 export function isVolkareReturnScenario(scenarioId: string | undefined): boolean {
   return (
     scenarioId === SCENARIO_VOLKARES_RETURN ||
     scenarioId === SCENARIO_VOLKARES_RETURN_1P ||
     scenarioId === SCENARIO_VOLKARES_RETURN_2P ||
     scenarioId === SCENARIO_VOLKARES_RETURN_3P ||
-    scenarioId === SCENARIO_VOLKARES_RETURN_4P
+    scenarioId === SCENARIO_VOLKARES_RETURN_4P ||
+    scenarioId === SCENARIO_VOLKARES_RETURN_BLITZ ||
+    scenarioId === SCENARIO_VOLKARES_RETURN_BLITZ_1P ||
+    scenarioId === SCENARIO_VOLKARES_RETURN_BLITZ_2P ||
+    scenarioId === SCENARIO_VOLKARES_RETURN_BLITZ_3P ||
+    scenarioId === SCENARIO_VOLKARES_RETURN_BLITZ_4P
   );
 }
 

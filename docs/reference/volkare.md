@@ -104,6 +104,35 @@ Registered as `SCENARIO_VOLKARES_RETURN_1P..4P` (`"volkares_return_1p"..="volkar
 - **Frenzy (empty Deed Deck)**: Executes 2 Blue Spell steps with no Source die reroll and no reshuffle.
 - **End & Scoring**: Destroying Volkare's army triggers final turns (`players.len() + 1` on player turn / `players.len()` on Limited/Defense) and skips Volkare thereafter. Victory scoring uses `LowestFame` + `CoopBestOnly` (no titles) + `20` per conquered City + `round((base_bonus + 2 * deed_deck.len()) * race_multiplier)`. All losses clear `winning_player_id = None` and `is_tied = false`.
 
+## Volkare's Return: Blitz Variant (`#507`)
+
+Registered as `SCENARIO_VOLKARES_RETURN_BLITZ_1P..4P` (`"volkares_return_blitz_1p"..="volkares_return_blitz_4p"`). Reuses `#506`'s `VolkareReturnConfig` with `is_blitz: true`, `VOLKARE_RETURN_DIRECTIONS`, `retreat_wounds_by_round: [2, 3, 4]` (index `2` unreachable in 4 rounds), `allow_city_plunder_and_fend_off: true`, and all Volkare AI/Phase/Indecisive/scoring code via `volkare_return_difficulty_params_for_variant`.
+
+| Aspect | Epic (`#506`) | Blitz (`#507`) |
+|---|---|---|
+| Rounds | `6` (3 Day, 3 Night) | `4` (2 Day, 2 Night) |
+| Countryside tiles (1p / 2p / 3p / 4p) | `7 / 8 / 10 / 12` | `5 / 6 / 8 / 10` |
+| Core non-city tiles (1p / 2p / 3p / 4p) | `1 / 2 / 3 / 4` | `1 / 1 / 2 / 3` |
+| City tiles | `1` | `1` |
+| Starting Fame / Reputation | `0 / 0` | `+1 / +2` |
+| Level-up Fame Bonus | `0` | `+1` per level line crossed |
+| Source Dice (`extra_source_dice`) | `players + 3` (`1`) | `players + 4` (`2`, 4p = `MAX_SOURCE_DICE = 8`) |
+| Unit Offer Slots (`extra_unit_offer_slots`) | `players + 3` (`1`) | `players + 4` (`2`) |
+
+### Blitz Difficulty Matrix (`volkare_return_blitz_difficulty_params`)
+
+| Combat Level | City Level (1p / 2p / 3p / 4p) | Volkare Army Level (1p / 2p / 3p / 4p) | Base Defeat Bonus |
+|---|---|---|---|
+| `Daring` | `3 / 4 / 5 / 6` | `4 / 8 / 12 / 16` | `+30` |
+| `Heroic` (default) | `4 / 6 / 8 / 10` | `6 / 12 / 18 / 26` | `+40` |
+| `Legendary` | `5 / 8 / 11 / 14` | `8 / 16 / 24 / 32` | `+50` |
+
+| Race Level | Wounds in Deed Deck | Indecisive Units (1p / 2p / 3p / 4p) | Race Multiplier |
+|---|---|---|---|
+| `Fair` (default) | `16` | `1 / 2 / 3 / 4` | `×1.0` |
+| `Tight` | `13` | `2 / 3 / 4 / 5` | `×1.5` |
+| `Thrilling` | `10` | `3 / 4 / 5 / 6` | `×2.0` |
+
 ## Variant: Volkare's Camp in Place of a City (`#499`)
 
 - **Setup options (`VolkareCampTileMode`)**: Conquest scenarios with assaultable unconquered cities may replace one city tile in the Core deck with `TileId::CoreVolkare` via `CityReplacementGuaranteed` (guaranteed shuffled into city section), `CityReplacementFinalChallenge` (placed at bottom of Core deck), or `CityReplacementRandom` (shuffled with the 4 city tiles). `mk-server` validates via `apply_volkare_camp_variant` and merges `ExpansionId::LostLegion`.

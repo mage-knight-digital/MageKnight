@@ -56,6 +56,12 @@ import {
   SCENARIO_MINE_LIBERATION_3P,
   SCENARIO_MINE_LIBERATION_4P,
   SCENARIO_SOLO_CONQUEST,
+  SCENARIO_VOLKARES_RETURN_BLITZ,
+  SCENARIO_VOLKARES_RETURN_BLITZ_1P,
+  SCENARIO_VOLKARES_RETURN_BLITZ_2P,
+  SCENARIO_VOLKARES_RETURN_BLITZ_3P,
+  SCENARIO_VOLKARES_RETURN_BLITZ_4P,
+  isVolkareReturnScenario,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
   VARIANT_LABEL_AMBUSH,
@@ -1514,5 +1520,45 @@ describe("day / night sequence setup", () => {
     } finally {
       dom.unmount();
     }
+  });
+
+  it("wires Volkare's Return (Blitz) launch variants, expansion, and difficulty selectors", () => {
+    expect(isVolkareReturnScenario(SCENARIO_VOLKARES_RETURN_BLITZ)).toBe(true);
+    expect(getSetupScenarioLaunchConfig(SCENARIO_VOLKARES_RETURN_BLITZ, 1)?.scenarioId).toBe(
+      SCENARIO_VOLKARES_RETURN_BLITZ_1P
+    );
+    expect(getSetupScenarioLaunchConfig(SCENARIO_VOLKARES_RETURN_BLITZ, 2)?.scenarioId).toBe(
+      SCENARIO_VOLKARES_RETURN_BLITZ_2P
+    );
+    expect(getSetupScenarioLaunchConfig(SCENARIO_VOLKARES_RETURN_BLITZ, 3)?.scenarioId).toBe(
+      SCENARIO_VOLKARES_RETURN_BLITZ_3P
+    );
+    expect(getSetupScenarioLaunchConfig(SCENARIO_VOLKARES_RETURN_BLITZ, 4)?.scenarioId).toBe(
+      SCENARIO_VOLKARES_RETURN_BLITZ_4P
+    );
+
+    const cfg = createGameConfigForSetup(
+      4,
+      [HERO_ARYTHEA, HERO_TOVAK, HERO_GOLDYX, HERO_WOLFHAWK],
+      { scenarioId: SCENARIO_VOLKARES_RETURN_BLITZ_4P },
+      [],
+      undefined,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      "legendary",
+      "thrilling"
+    );
+    expect(cfg).not.toBeNull();
+    expect(cfg?.enabledExpansions).toContain(EXPANSION_LOST_LEGION);
+    expect(cfg?.volkareCombatLevel).toBe("legendary");
+    expect(cfg?.volkareRaceLevel).toBe("thrilling");
   });
 });

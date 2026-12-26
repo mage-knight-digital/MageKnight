@@ -78,6 +78,11 @@ import {
   SCENARIO_VOLKARES_RETURN_2P,
   SCENARIO_VOLKARES_RETURN_3P,
   SCENARIO_VOLKARES_RETURN_4P,
+  SCENARIO_VOLKARES_RETURN_BLITZ,
+  SCENARIO_VOLKARES_RETURN_BLITZ_1P,
+  SCENARIO_VOLKARES_RETURN_BLITZ_2P,
+  SCENARIO_VOLKARES_RETURN_BLITZ_3P,
+  SCENARIO_VOLKARES_RETURN_BLITZ_4P,
   isVolkareReturnScenario,
   type VolkareCombatLevel,
   type VolkareRaceLevel,
@@ -132,6 +137,7 @@ const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 const SETUP_SCENARIO_LOST_RELIC_COOP = SCENARIO_LOST_RELIC_COOP;
 const SETUP_SCENARIO_LOST_RELIC_SOLO = SCENARIO_LOST_RELIC_SOLO;
 const SETUP_SCENARIO_VOLKARES_RETURN = SCENARIO_VOLKARES_RETURN;
+const SETUP_SCENARIO_VOLKARES_RETURN_BLITZ = SCENARIO_VOLKARES_RETURN_BLITZ;
 const SETUP_SCENARIO_MINE_LIBERATION = "mine_liberation" as const;
 const SETUP_SCENARIO_CONQUER_AND_HOLD = "conquer_and_hold" as const;
 const SETUP_SCENARIO_DRUID_NIGHTS = "druid_nights" as const;
@@ -169,6 +175,7 @@ export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_LOST_RELIC_COOP
   | typeof SETUP_SCENARIO_LOST_RELIC_SOLO
   | typeof SETUP_SCENARIO_VOLKARES_RETURN
+  | typeof SETUP_SCENARIO_VOLKARES_RETURN_BLITZ
   | typeof SETUP_SCENARIO_MINE_LIBERATION
   | typeof SETUP_SCENARIO_CONQUER_AND_HOLD
   | typeof SETUP_SCENARIO_DRUID_NIGHTS
@@ -408,6 +415,25 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     maxPlayers: 4,
     rounds: 6,
     tableLength: "Epic game",
+    objective: "Defeat General Volkare's army",
+  },
+  {
+    key: SETUP_SCENARIO_VOLKARES_RETURN_BLITZ,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_VOLKARES_RETURN_BLITZ],
+    tagline: "Blitz race against Volkare in 4 rounds",
+    premise:
+      "A faster, higher-tempo Volkare's Return over two Days and two Nights. Start with Blitz bonuses (1 Fame, +2 Reputation, extra Source die and Unit offer slot) and stop General Volkare before Round 4 ends.",
+    launchVariants: {
+      1: { scenarioId: SCENARIO_VOLKARES_RETURN_BLITZ_1P },
+      2: { scenarioId: SCENARIO_VOLKARES_RETURN_BLITZ_2P },
+      3: { scenarioId: SCENARIO_VOLKARES_RETURN_BLITZ_3P },
+      4: { scenarioId: SCENARIO_VOLKARES_RETURN_BLITZ_4P },
+    },
+    minPlayers: 1,
+    maxPlayers: 4,
+    rounds: 4,
+    tableLength: "Blitz game",
     objective: "Defeat General Volkare's army",
   },
   {
