@@ -203,6 +203,7 @@ export function App() {
         ...(normalizeCompetitiveVariants(params.variants)
           ? { variants: normalizeCompetitiveVariants(params.variants) }
           : {}),
+        ...(params.customMap ? { customMap: params.customMap } : {}),
       });
       if (opEpoch !== onlineOpEpochRef.current) return;
       saveOnlineSession({

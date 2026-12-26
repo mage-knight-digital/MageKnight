@@ -1,5 +1,6 @@
 import {
   ALL_MANA_COLORS,
+  CUSTOM_MAP_SHAPES,
   DAY_NIGHT_MODE_ALL_DAY,
   DAY_NIGHT_MODE_ALL_NIGHT,
   DAY_NIGHT_MODE_CUSTOM,
@@ -173,6 +174,25 @@ function isMagicalSeal(value: unknown): boolean {
   );
 }
 
+function isCustomMapConfig(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const shape = value["mapShape"];
+  if (
+    shape !== undefined &&
+    shape !== null &&
+    !(typeof shape === "string" && ((CUSTOM_MAP_SHAPES as readonly string[]).includes(shape) || shape === "open"))
+  ) {
+    return false;
+  }
+  for (const key of ["countrysideTileCount", "coreTileCount", "cityTileCount"] as const) {
+    const count = value[key];
+    if (count !== undefined && count !== null && !isCounter(count)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isTeam(value: unknown): boolean {
   return value === TEAM_A || value === TEAM_B;
 }
@@ -208,6 +228,7 @@ function isLobby(value: unknown): boolean {
       value["volkareRaceLevel"] === "tight" ||
       value["volkareRaceLevel"] === "thrilling") &&
     (value["variants"] === undefined || isCompetitiveVariantsConfig(value["variants"])) &&
+    (value["customMap"] === undefined || isCustomMapConfig(value["customMap"])) &&
     value["slots"].every((slot: unknown) =>
       isRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&

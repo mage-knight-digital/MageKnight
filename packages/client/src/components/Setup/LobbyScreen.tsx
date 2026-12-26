@@ -21,6 +21,7 @@ import {
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
   VARIANT_PURSUIT_LABEL,
+  formatCustomMapSummary,
   formatDayNightSequenceSummary,
   getAvailableHeroes,
   getNonStandardDayNightSequence,
@@ -173,6 +174,7 @@ export function LobbyScreen({
               ? ` · ${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(lobby.variants.magicalSeals)})`
               : ""}
             {lobby.variants?.ghostlyAttacks ? ` · ${VARIANT_LABEL_GHOSTLY_ATTACKS}` : ""}
+            {lobby.customMap ? ` · ${formatCustomMapSummary(lobby.customMap)}` : ""}
           </span>
           <span
             className={`setup-lobby__connection ${isConnected ? "is-connected" : ""}`}
@@ -238,7 +240,7 @@ export function LobbyScreen({
               )}
             </div>
           )}
-          {(nonStandardDayNight || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
+          {(nonStandardDayNight || lobby.customMap || lobby.variants?.magicalSeals || lobby.variants?.ghostlyAttacks || lobby.variants?.envyAndPity) && (
             <dl className="setup-feature__facts">
               {lobby.variants?.magicalSeals && (
                 <div>
@@ -266,6 +268,12 @@ export function LobbyScreen({
                 <div>
                   <dt>Cycle</dt>
                   <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
+                </div>
+              )}
+              {lobby.customMap && (
+                <div>
+                  <dt>Map</dt>
+                  <dd>{formatCustomMapSummary(lobby.customMap)}</dd>
                 </div>
               )}
             </dl>

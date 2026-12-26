@@ -4,19 +4,19 @@ use super::{
 use mk_data::cards::{CARD_BANNER_OF_COMMAND, CARD_FIREBALL, CARD_MARCH};
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::faction_tokens::FIRE_GEM;
-use mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P;
+use mk_data::scenarios::{SCENARIO_FULL_CONQUEST_2P, SCENARIO_SOLO_CONQUEST};
 use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
 use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_RETHINK};
 use mk_data::units::UNIT_PEASANTS;
 use mk_server::protocol::{
     ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, LobbySlot, LobbyState,
     LobbyStatus, RoomBootstrapResponse, RoomStateResponse, ERR_DEBUG_UNAVAILABLE,
-    ERR_INVALID_PAYLOAD, PROTOCOL_VERSION, PROTOCOL_VERSION_QUERY_PARAM,
+    ERR_INVALID_MAP_CONFIG, ERR_INVALID_PAYLOAD, PROTOCOL_VERSION, PROTOCOL_VERSION_QUERY_PARAM,
 };
 use mk_types::enums::{
     BasicManaColor, CombatPhase, CombatType, DayNightSequence, Element, EnemyColor, Faction,
-    FactionTokenDiscardBonus, GladeWoundChoice, Hero, ManaColor, ManaSourceType, RoundPhase,
-    SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
+    FactionTokenDiscardBonus, GladeWoundChoice, Hero, ManaColor, ManaSourceType, MapShape,
+    RoundPhase, SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
 };
 use mk_types::events::{CardPlayMode, GameEvent};
 use mk_types::hex::HexCoord;
@@ -28,7 +28,7 @@ use mk_types::legal_action::{
     CardEndTurnDecision, LegalAction, ManaSourceInfo, TacticDecisionData, VolkareAttackDecision,
 };
 use mk_types::modifier::CombatValueType;
-use mk_types::state::{HexEnemy, HexState, PlayerFlags, Site};
+use mk_types::state::{CustomMapConfig, HexEnemy, HexState, PlayerFlags, Site};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -1050,12 +1050,34 @@ fn verify_inbound_omission_and_null_deserialization() {
         "scenarioId": null,
         "seed": null,
         "heroId": null,
-        "dayNightSequence": null
+        "dayNightSequence": null,
+        "customMap": null
     }))
     .unwrap();
     assert_eq!(create_null.player_count, 2);
     assert!(create_null.hero_id.is_none());
     assert!(create_null.day_night_sequence.is_none());
+    assert!(create_null.custom_map.is_none());
+
+    let create_custom_map: CreateGameRequest = serde_json::from_value(json!({
+        "playerCount": 2,
+        "customMap": {
+            "mapShape": "open3",
+            "countrysideTileCount": null,
+            "coreTileCount": 2,
+            "cityTileCount": 1
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        create_custom_map.custom_map,
+        Some(CustomMapConfig {
+            map_shape: Some(MapShape::Open3),
+            countryside_tile_count: None,
+            core_tile_count: Some(2),
+            city_tile_count: Some(1),
+        })
+    );
 
     let create_custom: CreateGameRequest = serde_json::from_value(json!({
         "playerCount": 2,
@@ -1130,11 +1152,45 @@ fn verify_inbound_omission_and_null_deserialization() {
         "justFameVariant": null,
         "randomCities": null,
         "pursuitVariant": null,
+        "customMap": null,
         "abandonSessionId": null,
         "abandonSessionToken": null
     }))
     .unwrap();
-    assert!(matches!(new_game_null, ClientMessage::NewGame { .. }));
+    assert!(matches!(
+        new_game_null,
+        ClientMessage::NewGame {
+            custom_map: None,
+            ..
+        }
+    ));
+
+    let create_room_null_map: ClientMessage = serde_json::from_value(json!({
+        "type": "create_room",
+        "playerCount": 2,
+        "customMap": null
+    }))
+    .unwrap();
+    assert!(matches!(
+        create_room_null_map,
+        ClientMessage::CreateRoom {
+            custom_map: None,
+            ..
+        }
+    ));
+
+    let create_room_omitted_map: ClientMessage = serde_json::from_value(json!({
+        "type": "create_room",
+        "playerCount": 2
+    }))
+    .unwrap();
+    assert!(matches!(
+        create_room_omitted_map,
+        ClientMessage::CreateRoom {
+            custom_map: None,
+            ..
+        }
+    ));
 
     let create_room_custom: ClientMessage = serde_json::from_value(json!({
         "type": "create_room",
@@ -1551,6 +1607,55 @@ async fn websocket_contract_fixture() {
     let plain_error = ws_recv_json(&mut idle).await;
     assert_eq!(plain_error["type"], "error");
     assert!(plain_error.get("errorCode").is_none());
+
+    // Verify WS rejects out-of-range customMap counts and training drills with ERR_INVALID_MAP_CONFIG.
+    ws_send_json(
+        &mut idle,
+        json!({
+            "type": "new_game",
+            "hero": "arythea",
+            "scenarioId": SCENARIO_SOLO_CONQUEST,
+            "customMap": { "countrysideTileCount": 12 }
+        }),
+    )
+    .await;
+    let err_cs = ws_recv_json(&mut idle).await;
+    assert_eq!(err_cs["type"], "error");
+    assert_eq!(err_cs["errorCode"], ERR_INVALID_MAP_CONFIG);
+
+    for bad_map in [
+        json!({ "coreTileCount": 5 }),
+        json!({ "cityTileCount": 5 }),
+    ] {
+        ws_send_json(
+            &mut idle,
+            json!({
+                "type": "new_game",
+                "hero": "arythea",
+                "scenarioId": SCENARIO_SOLO_CONQUEST,
+                "customMap": bad_map
+            }),
+        )
+        .await;
+        let err_msg = ws_recv_json(&mut idle).await;
+        assert_eq!(err_msg["type"], "error");
+        assert_eq!(err_msg["errorCode"], ERR_INVALID_MAP_CONFIG);
+    }
+
+    ws_send_json(
+        &mut idle,
+        json!({
+            "type": "new_game",
+            "hero": "arythea",
+            "scenario": mk_env::training_scenario::PRESET_EXPLORATION_TINY,
+            "customMap": { "mapShape": "open3" }
+        }),
+    )
+    .await;
+    let err_drill = ws_recv_json(&mut idle).await;
+    assert_eq!(err_drill["type"], "error");
+    assert_eq!(err_drill["errorCode"], ERR_INVALID_MAP_CONFIG);
+
     server.abort();
 
     let sample_lobby = LobbyState {
@@ -1590,6 +1695,7 @@ async fn websocket_contract_fixture() {
         volkare_race_level: None,
         variants: None,
         enabled_expansions: Vec::new(),
+        custom_map: None,
     };
     let http_bootstrap = RoomBootstrapResponse {
         protocol_version: PROTOCOL_VERSION,
