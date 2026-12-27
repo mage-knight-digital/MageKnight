@@ -264,9 +264,21 @@ pub(crate) fn execute_unit_ability(
         }
         UnitAbility::AttackWithRepCost { rep_change, .. }
         | UnitAbility::InfluenceWithRepCost { rep_change, .. } => {
-            let new_rep = (state.players[player_idx].reputation as i16 + rep_change as i16)
-                .clamp(-7, 7) as i8;
-            state.players[player_idx].reputation = new_rep;
+            crate::effect_queue::change_reputation(
+                &mut state.players[player_idx],
+                i32::from(rep_change),
+            );
+        }
+        UnitAbility::InfluenceWithInteractionRep { rep_change, .. } => {
+            if state.players[player_idx]
+                .flags
+                .contains(PlayerFlags::IS_INTERACTING)
+            {
+                crate::effect_queue::change_reputation(
+                    &mut state.players[player_idx],
+                    i32::from(rep_change),
+                );
+            }
         }
         UnitAbility::MoveOrInfluence { value } => {
             use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
@@ -286,7 +298,7 @@ pub(crate) fn execute_unit_ability(
             let option = match crate::pvp::combat_phase_for_state(state) {
                 Some(CombatPhase::Attack) => UnitAbilityChoiceOption::GainAttack { value, element },
                 Some(CombatPhase::RangedSiege)
-                    if crate::pvp::pvp_ranged_siege_allows_melee_unit_attack(state, player_idx) =>
+                    if crate::combat::has_add_siege_to_attacks(state, player_idx) =>
                 {
                     UnitAbilityChoiceOption::GainAttack { value, element }
                 }

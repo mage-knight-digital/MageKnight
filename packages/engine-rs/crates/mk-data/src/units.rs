@@ -33,6 +33,8 @@ pub enum UnitAbility {
     AttackWithRepCost { value: u32, element: Element, rep_change: i8 },
     /// Influence with a reputation cost (Thugs).
     InfluenceWithRepCost { value: u32, rep_change: i8 },
+    /// Influence with a reputation change when used during site interaction (Heroes).
+    InfluenceWithInteractionRep { value: u32, rep_change: i8 },
     /// Choose: gain move or influence (Magic Familiars). Creates pending choice.
     MoveOrInfluence { value: u32 },
     /// Attack (in Attack phase) or Block (in Block phase), then wound self (Utem Swordsmen). Creates pending choice.
@@ -143,7 +145,9 @@ impl UnitAbility {
             | Self::MoveWithExtendedExplore { move_value: value } => {
                 UnitAbilityStatEffect::Move { value }
             }
-            Self::Influence { value } | Self::InfluenceWithRepCost { value, .. } => {
+            Self::Influence { value }
+            | Self::InfluenceWithRepCost { value, .. }
+            | Self::InfluenceWithInteractionRep { value, .. } => {
                 UnitAbilityStatEffect::Influence { value }
             }
             Self::Heal { value } => UnitAbilityStatEffect::Heal { value },
@@ -212,6 +216,9 @@ impl UnitAbility {
             }
             Self::InfluenceWithRepCost { value, rep_change } => {
                 format!("Influence {} (Rep {})", value, rep_change)
+            }
+            Self::InfluenceWithInteractionRep { value, rep_change } => {
+                format!("Influence {} (Rep {:+} in interaction)", value, rep_change)
             }
             Self::MoveOrInfluence { value } => format!("Move or Influence {}", value),
             Self::AttackOrBlockWoundSelf { value, element } => {
@@ -291,6 +298,9 @@ const fn rng(value: u32, element: Element) -> UnitAbility { UnitAbility::RangedA
 const fn siege(value: u32, element: Element) -> UnitAbility { UnitAbility::SiegeAttack { value, element } }
 const fn mov(value: u32) -> UnitAbility { UnitAbility::Move { value } }
 const fn inf(value: u32) -> UnitAbility { UnitAbility::Influence { value } }
+const fn inf_interaction_rep(value: u32, rep_change: i8) -> UnitAbility {
+    UnitAbility::InfluenceWithInteractionRep { value, rep_change }
+}
 const fn heal(value: u32) -> UnitAbility { UnitAbility::Heal { value } }
 
 
@@ -730,7 +740,7 @@ static HEROES: UnitDefinition = UnitDefinition {
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
-        UnitAbilitySlot::free(inf(5)),
+        UnitAbilitySlot::free(inf_interaction_rep(5, 1)),
     ],
 };
 
@@ -741,7 +751,7 @@ static HERO_BLUE: UnitDefinition = UnitDefinition {
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
-        UnitAbilitySlot::free(inf(5)),
+        UnitAbilitySlot::free(inf_interaction_rep(5, 1)),
         UnitAbilitySlot::costed(blk(8, CF), BasicManaColor::Blue),
     ],
 };
@@ -753,7 +763,7 @@ static HERO_RED: UnitDefinition = UnitDefinition {
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
-        UnitAbilitySlot::free(inf(5)),
+        UnitAbilitySlot::free(inf_interaction_rep(5, 1)),
         UnitAbilitySlot::costed(atk(6, CF), BasicManaColor::Red),
     ],
 };
@@ -765,7 +775,7 @@ static HERO_GREEN: UnitDefinition = UnitDefinition {
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
-        UnitAbilitySlot::free(inf(5)),
+        UnitAbilitySlot::free(inf_interaction_rep(5, 1)),
         UnitAbilitySlot::costed(heal(4), BasicManaColor::Green),
     ],
 };
@@ -777,7 +787,7 @@ static HERO_WHITE: UnitDefinition = UnitDefinition {
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
-        UnitAbilitySlot::free(inf(5)),
+        UnitAbilitySlot::free(inf_interaction_rep(5, 1)),
         UnitAbilitySlot::costed(rng(7, P), BasicManaColor::White),
     ],
 };
@@ -964,6 +974,7 @@ pub fn is_noncombat_ability(ability: &UnitAbility) -> bool {
             | UnitAbility::GainCrystal { .. }
             | UnitAbility::GainManaAndCrystal { .. }
             | UnitAbility::InfluenceWithRepCost { .. }
+            | UnitAbility::InfluenceWithInteractionRep { .. }
             | UnitAbility::MoveOrInfluence { .. }
             | UnitAbility::ReadyUnit { .. }
             | UnitAbility::GrantAllResistances
@@ -1174,6 +1185,8 @@ mod tests {
         assert!(is_noncombat_ability(&UnitAbility::GainCrystal { color: BasicManaColor::White }));
         assert!(is_noncombat_ability(&UnitAbility::GainManaAndCrystal { color: BasicManaColor::Red }));
         assert!(is_noncombat_ability(&UnitAbility::InfluenceWithRepCost { value: 4, rep_change: -1 }));
+        assert!(is_noncombat_ability(&UnitAbility::InfluenceWithInteractionRep { value: 5, rep_change: 1 }));
+        assert!(!is_combat_ability(&UnitAbility::InfluenceWithInteractionRep { value: 5, rep_change: 1 }));
         assert!(is_noncombat_ability(&UnitAbility::MoveOrInfluence { value: 3 }));
         assert!(is_noncombat_ability(&UnitAbility::ReadyUnit { max_level: 2 }));
         assert!(is_noncombat_ability(&UnitAbility::GrantAllResistances));
@@ -1433,14 +1446,18 @@ mod tests {
             ),
             (
                 UNIT_HEROES,
-                &["Attack 5 Physical", "Block 5 Physical", "Influence 5"],
+                &[
+                    "Attack 5 Physical",
+                    "Block 5 Physical",
+                    "Influence 5 (Rep +1 in interaction)",
+                ],
             ),
             (
                 UNIT_HERO_BLUE,
                 &[
                     "Attack 5 Physical",
                     "Block 5 Physical",
-                    "Influence 5",
+                    "Influence 5 (Rep +1 in interaction)",
                     "Block 8 ColdFire",
                 ],
             ),
@@ -1449,20 +1466,25 @@ mod tests {
                 &[
                     "Attack 5 Physical",
                     "Block 5 Physical",
-                    "Influence 5",
+                    "Influence 5 (Rep +1 in interaction)",
                     "Attack 6 ColdFire",
                 ],
             ),
             (
                 UNIT_HERO_GREEN,
-                &["Attack 5 Physical", "Block 5 Physical", "Influence 5", "Heal 4"],
+                &[
+                    "Attack 5 Physical",
+                    "Block 5 Physical",
+                    "Influence 5 (Rep +1 in interaction)",
+                    "Heal 4",
+                ],
             ),
             (
                 UNIT_HERO_WHITE,
                 &[
                     "Attack 5 Physical",
                     "Block 5 Physical",
-                    "Influence 5",
+                    "Influence 5 (Rep +1 in interaction)",
                     "Ranged Attack 7 Physical",
                 ],
             ),
