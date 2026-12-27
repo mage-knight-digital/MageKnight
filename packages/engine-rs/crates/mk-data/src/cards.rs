@@ -2994,13 +2994,15 @@ fn chilling_stare() -> CardDefinition {
 define_card_group!(
     /// Look up a spell card by ID.
     pub fn get_spell_card,
-    /// All 24 spell card IDs in canonical offer-deck shuffle order.
+    /// All 24 spell card IDs in canonical offer-deck shuffle order (6 per color:
+    /// Red, Blue, Green, White). Preserve index order so seeded offer-deck shuffles
+    /// stay deterministic across replays and baseline fixtures.
     pub const SPELL_IDS,
     [
-        // Red (7)
+        // Red (6; CARD_TREMOR is Green, kept in place for canonical shuffle order)
         CARD_FIREBALL => ("fireball", fireball),
         CARD_FLAME_WALL => ("flame_wall", flame_wall),
-        CARD_TREMOR => ("tremor", tremor),
+        CARD_TREMOR => ("tremor", tremor), // Green
         CARD_MANA_MELTDOWN => ("mana_meltdown", mana_meltdown),
         CARD_DEMOLISH => ("demolish", demolish),
         CARD_BURNING_SHIELD => ("burning_shield", burning_shield),
@@ -3012,15 +3014,15 @@ define_card_group!(
         CARD_MANA_CLAIM => ("mana_claim", mana_claim),
         CARD_SPACE_BENDING => ("space_bending", space_bending),
         CARD_MANA_BOLT => ("mana_bolt", mana_bolt),
-        // Green (4)
+        // Green (6 total: Restoration, Energy Flow, Underground Travel, Meditation, Tremor, Cure)
         CARD_RESTORATION => ("restoration", restoration),
         CARD_ENERGY_FLOW => ("energy_flow", energy_flow),
         CARD_UNDERGROUND_TRAVEL => ("underground_travel", underground_travel),
         CARD_MEDITATION => ("meditation", meditation),
-        // White (7)
+        // White (6; CARD_CURE is Green, kept in place for canonical shuffle order)
         CARD_WHIRLWIND => ("whirlwind", whirlwind),
         CARD_EXPOSE => ("expose", expose),
-        CARD_CURE => ("cure", cure),
+        CARD_CURE => ("cure", cure), // Green
         CARD_CALL_TO_ARMS => ("call_to_arms", call_to_arms),
         CARD_MIND_READ => ("mind_read", mind_read),
         CARD_WINGS_OF_WIND => ("wings_of_wind", wings_of_wind),
@@ -3091,72 +3093,6 @@ fn flame_wall() -> CardDefinition {
                 CardEffect::GainBlock {
                     amount: 9,
                     element: Element::Fire,
-                },
-            ],
-        },
-        sideways_value: 1,
-        destroy_on_powered: false,
-        basic_categories: &[CardCategory::Combat],
-        powered_categories: &[CardCategory::Combat],
-    }
-}
-
-/// Tremor: Armor reduction (complex targeting)
-fn tremor() -> CardDefinition {
-    CardDefinition {
-        id: CARD_TREMOR,
-        name: "Tremor",
-        color: CardColor::Red,
-        card_type: DeedCardType::Spell,
-        powered_by: PoweredBy::Single(BasicManaColor::Red),
-        // Basic: one enemy −3 armor (min 1) OR all enemies −2 armor (min 1)
-        basic_effect: CardEffect::Choice {
-            options: vec![
-                CardEffect::SelectCombatEnemy {
-                    template: SelectEnemyTemplate {
-                        armor_change: -3,
-                        armor_minimum: 1,
-                        ..SelectEnemyTemplate::new()
-                    },
-                },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::EnemyStat {
-                        stat: ModEnemyStat::Armor,
-                        amount: -2,
-                        minimum: 1,
-                        attack_index: None,
-                        per_resistance: false,
-                        fortified_amount: None,
-                        exclude_resistance: None,
-                    },
-                    duration: ModifierDuration::Combat,
-                    scope: ModifierScope::AllEnemies,
-                },
-            ],
-        },
-        // Powered: one enemy −3/−6 armor (min 1) OR all enemies −2/−4 armor (min 1)
-        powered_effect: CardEffect::Choice {
-            options: vec![
-                CardEffect::SelectCombatEnemy {
-                    template: SelectEnemyTemplate {
-                        armor_change: -3,
-                        armor_minimum: 1,
-                        fortified_armor_change: Some(-6),
-                        ..SelectEnemyTemplate::new()
-                    },
-                },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::EnemyStat {
-                        stat: ModEnemyStat::Armor,
-                        amount: -2,
-                        minimum: 1,
-                        attack_index: None,
-                        per_resistance: false,
-                        fortified_amount: Some(-4),
-                        exclude_resistance: None,
-                    },
-                    duration: ModifierDuration::Combat,
-                    scope: ModifierScope::AllEnemies,
                 },
             ],
         },
@@ -3705,6 +3641,91 @@ fn meditation() -> CardDefinition {
     }
 }
 
+/// Tremor: Armor reduction (complex targeting)
+fn tremor() -> CardDefinition {
+    CardDefinition {
+        id: CARD_TREMOR,
+        name: "Tremor",
+        color: CardColor::Green,
+        card_type: DeedCardType::Spell,
+        powered_by: PoweredBy::Single(BasicManaColor::Green),
+        // Basic: one enemy −3 armor (min 1) OR all enemies −2 armor (min 1)
+        basic_effect: CardEffect::Choice {
+            options: vec![
+                CardEffect::SelectCombatEnemy {
+                    template: SelectEnemyTemplate {
+                        armor_change: -3,
+                        armor_minimum: 1,
+                        ..SelectEnemyTemplate::new()
+                    },
+                },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::EnemyStat {
+                        stat: ModEnemyStat::Armor,
+                        amount: -2,
+                        minimum: 1,
+                        attack_index: None,
+                        per_resistance: false,
+                        fortified_amount: None,
+                        exclude_resistance: None,
+                    },
+                    duration: ModifierDuration::Combat,
+                    scope: ModifierScope::AllEnemies,
+                },
+            ],
+        },
+        // Powered: one enemy −3/−6 armor (min 1) OR all enemies −2/−4 armor (min 1)
+        powered_effect: CardEffect::Choice {
+            options: vec![
+                CardEffect::SelectCombatEnemy {
+                    template: SelectEnemyTemplate {
+                        armor_change: -3,
+                        armor_minimum: 1,
+                        fortified_armor_change: Some(-6),
+                        ..SelectEnemyTemplate::new()
+                    },
+                },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::EnemyStat {
+                        stat: ModEnemyStat::Armor,
+                        amount: -2,
+                        minimum: 1,
+                        attack_index: None,
+                        per_resistance: false,
+                        fortified_amount: Some(-4),
+                        exclude_resistance: None,
+                    },
+                    duration: ModifierDuration::Combat,
+                    scope: ModifierScope::AllEnemies,
+                },
+            ],
+        },
+        sideways_value: 1,
+        destroy_on_powered: false,
+        basic_categories: &[CardCategory::Combat],
+        powered_categories: &[CardCategory::Combat],
+    }
+}
+
+/// Cure: Heal 2, draw a card per Wound healed from hand this turn, and ready each Unit healed this turn.
+fn cure() -> CardDefinition {
+    CardDefinition {
+        id: CARD_CURE,
+        name: "Cure",
+        color: CardColor::Green,
+        card_type: DeedCardType::Spell,
+        powered_by: PoweredBy::Single(BasicManaColor::Green),
+        // Basic (Cure): Heal 2 + draw per hand wound healed this turn + ready each unit healed this turn
+        basic_effect: CardEffect::Cure { amount: 2 },
+        // Powered (Disease): set armor to 1 for all fully-blocked enemies
+        powered_effect: CardEffect::Disease,
+        sideways_value: 1,
+        destroy_on_powered: false,
+        basic_categories: &[CardCategory::Healing],
+        powered_categories: &[CardCategory::Combat],
+    }
+}
+
 // --- White Spells ---
 
 /// Whirlwind: Target enemy doesn't attack this combat
@@ -3791,25 +3812,6 @@ fn expose() -> CardDefinition {
         sideways_value: 1,
         destroy_on_powered: false,
         basic_categories: &[CardCategory::Combat],
-        powered_categories: &[CardCategory::Combat],
-    }
-}
-
-/// Cure: Heal wounds and draw cards
-fn cure() -> CardDefinition {
-    CardDefinition {
-        id: CARD_CURE,
-        name: "Cure",
-        color: CardColor::White,
-        card_type: DeedCardType::Spell,
-        powered_by: PoweredBy::Single(BasicManaColor::White),
-        // Basic (Cure): heal up to 2 wounds from hand, draw 1 card per wound healed
-        basic_effect: CardEffect::Cure { amount: 2 },
-        // Powered (Disease): set armor to 1 for all fully-blocked enemies
-        powered_effect: CardEffect::Disease,
-        sideways_value: 1,
-        destroy_on_powered: false,
-        basic_categories: &[CardCategory::Healing],
         powered_categories: &[CardCategory::Combat],
     }
 }
@@ -6914,5 +6916,42 @@ mod tests {
         assert!(!action_cards_match_for_upgrade(CARD_FIREBALL, CARD_RAGE));
         assert_eq!(action_card_category_mask(CARD_WOUND), 0);
         assert_eq!(action_card_category_mask(CARD_FIREBALL), 0);
+    }
+
+    #[test]
+    fn spell_colors_are_six_per_color_with_tremor_and_cure_green() {
+        let tremor = get_spell_card(CARD_TREMOR).expect("tremor spell must exist");
+        assert_eq!(tremor.color, CardColor::Green);
+        assert_eq!(tremor.powered_by, PoweredBy::Single(BasicManaColor::Green));
+
+        let cure = get_spell_card(CARD_CURE).expect("cure spell must exist");
+        assert_eq!(cure.color, CardColor::Green);
+        assert_eq!(cure.powered_by, PoweredBy::Single(BasicManaColor::Green));
+
+        let mut counts = [0usize; 4]; // R, B, G, W
+        for &id in SPELL_IDS {
+            let def = get_spell_card(id).expect("spell id must resolve");
+            let idx = match def.color {
+                CardColor::Red => 0,
+                CardColor::Blue => 1,
+                CardColor::Green => 2,
+                CardColor::White => 3,
+                other => panic!("unexpected spell color {other:?} for {id}"),
+            };
+            let expected_mana = match def.color {
+                CardColor::Red => BasicManaColor::Red,
+                CardColor::Blue => BasicManaColor::Blue,
+                CardColor::Green => BasicManaColor::Green,
+                CardColor::White => BasicManaColor::White,
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                def.powered_by,
+                PoweredBy::Single(expected_mana),
+                "spell {id} powered_by must match its color"
+            );
+            counts[idx] += 1;
+        }
+        assert_eq!(counts, [6, 6, 6, 6], "each color must have exactly 6 spells");
     }
 }

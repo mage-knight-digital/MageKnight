@@ -205,7 +205,7 @@ fn cure_and_rush_of_adrenaline_draws_clear_undo_stack() {
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![CardId::from(CARD_CURE), CardId::from(CARD_WOUND)];
     state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::White,
+        color: ManaColor::Green,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
@@ -1049,7 +1049,7 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
     state.players[0].deck.clear();
     state.players[0].hand = vec![CardId::from(CARD_CURE), CardId::from(CARD_WOUND)];
     state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::White,
+        color: ManaColor::Green,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });

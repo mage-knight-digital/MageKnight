@@ -209,8 +209,23 @@ pub(crate) fn is_resolvable_with_context(
             }
         }
 
-        // Cure: need wounds in hand
-        CardEffect::Cure { .. } => player.hand.iter().any(|c| c.as_str() == CARD_WOUND),
+        // Cure: Heal 2, draw a card per hand wound healed this turn, and ready each unit healed this turn.
+        // Healing effects are not usable during combat (MK rules).
+        CardEffect::Cure { .. } => {
+            !crate::pvp::is_in_any_combat(state)
+                && (player.hand.iter().any(|c| c.as_str() == CARD_WOUND)
+                    || has_allowed_wounded_unit(state, player_idx)
+                    || (player.wounds_healed_from_hand_this_turn > 0 && !player.deck.is_empty())
+                    || player.units.iter().any(|u| {
+                        u.state == UnitState::Spent
+                            && player.units_healed_this_turn.contains(&u.instance_id)
+                            && crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                                state,
+                                player_idx,
+                                u.instance_id.as_str(),
+                            )
+                    }))
+        }
 
         // Disease: only in combat (sets armor for blocked enemies / opponent units)
         CardEffect::Disease => {

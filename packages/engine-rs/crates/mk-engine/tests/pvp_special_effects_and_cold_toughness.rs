@@ -296,45 +296,37 @@ fn red_and_blue_restrictions_and_resistance_strip_unlock_chain() {
     let base_fm_armor = pvp_effective_unit_armor(&state, 1, 0).unwrap();
     assert_eq!(base_fm_armor, 4);
 
-    // Direct Tremor (Red) on Fire Mages alone must NOT affect Fire-resistant Fire Mages.
+    // Direct Demolish (Red) on Fire Mages alone must NOT affect Fire-resistant Fire Mages.
     state.players[1].units[1].wounded = true; // Only Fire Mages unwounded
-    let tremor_tpl = match mk_data::cards::get_card(CARD_TREMOR).unwrap().basic_effect {
-        CardEffect::Choice { ref options } => options[0].clone(),
-        _ => unreachable!(),
-    };
     give_mana(&mut state, 0, ManaColor::Red);
-    let actions = legal_actions(&state, 0, &undo);
-    state.players[0].hand.push(CardId::from(CARD_TREMOR));
+    state.players[0].hand.push(CardId::from(CARD_DEMOLISH));
     let hand_idx = state.players[0].hand.len() - 1;
-    // Tremor Choice[0] (single enemy -3) is filtered out using Red context against Fire-resistant
-    // Fire Mages, so Choice[1] (AllEnemies -2) auto-applies without prompting a dead option.
     apply(
         &mut state,
         &mut undo,
         0,
         LegalAction::PlayCardBasic {
             hand_index: hand_idx,
-            card_id: CardId::from(CARD_TREMOR),
+            card_id: CardId::from(CARD_DEMOLISH),
         },
     );
     assert!(
         state.players[0].pending.active.is_none(),
-        "Invalid Red single-target Tremor option must be filtered out using source card color"
+        "Demolish basic applies without prompting"
     );
     assert_eq!(
         pvp_effective_unit_armor(&state, 1, 0).unwrap(),
         4,
-        "Red Tremor AllEnemies must not reduce Fire-resistant Fire Mages"
+        "Red Demolish AllEnemies must not reduce Fire-resistant Fire Mages"
     );
     // Now strip Fire resistance via Expose basic (White spell).
-    let _ = (actions, tremor_tpl);
     give_mana(&mut state, 0, ManaColor::White);
     play_card_basic(&mut state, &mut undo, 0, CARD_EXPOSE);
-    // After Expose removes Fire resistance, Tremor's existing modifier dynamically unlocks!
+    // After Expose removes Fire resistance, Demolish's existing modifier dynamically unlocks!
     assert_eq!(
         pvp_effective_unit_armor(&state, 1, 0).unwrap(),
-        2,
-        "Removing Fire resistance must unlock existing Red Tremor armor modifier (4 - 2 = 2)"
+        3,
+        "Removing Fire resistance must unlock existing Red Demolish armor modifier (4 - 1 = 3)"
     );
     // Unwound Ice Mages to verify Blue Chill is excluded by Ice resistance.
     state.players[1].units[1].wounded = false;
@@ -403,7 +395,7 @@ fn tome_and_magic_talent_preserve_true_source_card_color() {
     let (mut state, mut undo) = setup_pvp(3, (Hero::Goldyx, Hero::Tovak), PvpDefenderAttendance::Full, false);
     pass_to_melee(&mut state, &mut undo);
     give_unit(&mut state, 1, U_A, UNIT_FIRE_MAGES, UnitState::Ready, false);
-    // Simulate playing Red Tremor via Tome of All Spells / Magic Talent (top of play_area is artifact/AA, NOT Red).
+    // Simulate playing Red Demolish via Tome of All Spells / Magic Talent (top of play_area is artifact/AA, NOT Red).
     state.players[0].play_area.push(CardId::from(CARD_TOME_OF_ALL_SPELLS));
     let effect = CardEffect::ApplyModifier {
         effect: ModifierEffect::EnemyStat {
@@ -418,14 +410,14 @@ fn tome_and_magic_talent_preserve_true_source_card_color() {
         duration: ModifierDuration::Combat,
         scope: ModifierScope::AllEnemies,
     };
-    apply_effect_with_source(&mut state, 0, &effect, Some(&CardId::from(CARD_TREMOR)), Some(&mut undo));
+    apply_effect_with_source(&mut state, 0, &effect, Some(&CardId::from(CARD_DEMOLISH)), Some(&mut undo));
     assert_eq!(
         pvp_effective_unit_armor(&state, 1, 0).unwrap(),
         4,
-        "source_card_id = CARD_TREMOR must keep Red restriction even when play_area top is Tome of All Spells"
+        "source_card_id = CARD_DEMOLISH must keep Red restriction even when play_area top is Tome of All Spells"
     );
     state.players[0].play_area.push(CardId::from(CARD_MAGIC_TALENT));
-    apply_effect_with_source(&mut state, 0, &effect, Some(&CardId::from(CARD_TREMOR)), Some(&mut undo));
+    apply_effect_with_source(&mut state, 0, &effect, Some(&CardId::from(CARD_DEMOLISH)), Some(&mut undo));
     assert_eq!(pvp_effective_unit_armor(&state, 1, 0).unwrap(), 4);
 }
 
@@ -494,7 +486,7 @@ fn fortified_zero_units_allows_sorcerers_strip_and_dynamic_tremor_reverts() {
     pass_defender_ranged_to_aggressor(&mut state, &mut undo);
     give_unit(&mut state, 0, U_A, UNIT_SORCERERS, UnitState::Ready, false);
     give_unit(&mut state, 1, U_B, UNIT_AMOTEP_FREEZERS, UnitState::Ready, false); // Armor 6
-    give_mana(&mut state, 0, ManaColor::Red);
+    give_mana(&mut state, 0, ManaColor::Green);
     give_mana(&mut state, 0, ManaColor::Black);
     play_card_powered(&mut state, &mut undo, 0, CARD_TREMOR);
     apply(&mut state, &mut undo, 0, LegalAction::ResolveChoice { choice_index: 0 });
@@ -520,7 +512,7 @@ fn hero_is_never_targetable_by_unit_effects_when_defender_has_zero_units() {
     state.players[0].skills.push(SkillId::from(SKILL_TOVAK_RESISTANCE_BREAK));
     state.players[0].skills.push(SkillId::from(SKILL_WOLFHAWK_TAUNT));
     state.players[0].hand.push(CardId::from(CARD_TREMOR));
-    give_mana(&mut state, 0, ManaColor::Red);
+    give_mana(&mut state, 0, ManaColor::Green);
     let legal_p0 = legal_actions(&state, 0, &undo);
     assert!(!legal_p0.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_RESISTANCE_BREAK)));
     assert!(!legal_p0.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_TAUNT)));
@@ -788,7 +780,7 @@ fn partial_block_suppresses_block_specials_and_full_block_chains_burning_shield_
     // Disease (Cure powered) sets blocked units' armor to 1.
     give_unit(&mut s2, 0, U_C, UNIT_AMOTEP_FREEZERS, UnitState::Ready, false); // unblocked: armor stays 6
     s2.players[0].units[0].wounded = false; // re-unwound U_A temporarily to verify Disease on blocked units
-    give_mana(&mut s2, 1, ManaColor::White);
+    give_mana(&mut s2, 1, ManaColor::Green);
     give_mana(&mut s2, 1, ManaColor::Black);
     play_card_powered(&mut s2, &mut u2, 1, CARD_CURE);
     assert_eq!(pvp_effective_unit_armor(&s2, 0, 0), Some(1), "Disease sets blocked U_A armor to 1");
@@ -1502,7 +1494,7 @@ fn know_your_prey_convert_preserves_banner_of_fear_deduction() {
 }
 
 #[test]
-fn know_your_prey_ice_strip_unlocks_chill_fire_strip_and_red_tremor() {
+fn know_your_prey_ice_strip_unlocks_chill_fire_strip_and_red_demolish() {
     let (mut state, mut undo) = setup_pvp(64, (Hero::Tovak, Hero::Wolfhawk), PvpDefenderAttendance::Full, false);
     pass_to_melee(&mut state, &mut undo);
     give_unit(&mut state, 0, U_A, UNIT_SORCERERS, UnitState::Ready, false); // Armor 4, Fire + Ice resist
@@ -1536,13 +1528,10 @@ fn know_your_prey_ice_strip_unlocks_chill_fire_strip_and_red_tremor() {
     play_card_basic(&mut state, &mut undo, 1, CARD_CHILL);
     assert_eq!(state.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().total_attack, 0);
 
-    // Removing Fire resistance must unlock Red Tremor against Sorcerers (armor 4 -> 2).
+    // Removing Fire resistance must unlock Red Demolish against Sorcerers (armor 4 -> 3).
     give_mana(&mut state, 1, ManaColor::Red);
-    play_card_basic(&mut state, &mut undo, 1, CARD_TREMOR);
-    if state.players[1].pending.has_active() {
-        apply(&mut state, &mut undo, 1, LegalAction::ResolveChoice { choice_index: 1 });
-    }
-    assert_eq!(pvp_effective_unit_armor(&state, 0, 0), Some(2));
+    play_card_basic(&mut state, &mut undo, 1, CARD_DEMOLISH);
+    assert_eq!(pvp_effective_unit_armor(&state, 0, 0), Some(3));
 }
 
 #[test]

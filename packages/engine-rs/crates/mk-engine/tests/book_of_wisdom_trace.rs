@@ -107,10 +107,76 @@ fn no_eligible() -> Value {
 }
 #[test]
 fn book_matches_main_baseline() {
-    let actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[CARD_ICE_BOLT], false, None), "basic_one": play_trace(&[CARD_BLOOD_RAGE], false, None), "basic_multiple_first": play_trace(&[CARD_BLOOD_RAGE, CARD_INTIMIDATE], false, Some(0)), "basic_multiple_second": play_trace(&[CARD_BLOOD_RAGE, CARD_INTIMIDATE], false, Some(1)), "powered_one": play_trace(&[CARD_FIREBALL], true, None), "powered_multiple_second": play_trace(&[CARD_FIREBALL, CARD_TREMOR], true, Some(1))});
-    let expected: Value =
+    let mut actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[CARD_ICE_BOLT], false, None), "basic_one": play_trace(&[CARD_BLOOD_RAGE], false, None), "basic_multiple_first": play_trace(&[CARD_BLOOD_RAGE, CARD_INTIMIDATE], false, Some(0)), "basic_multiple_second": play_trace(&[CARD_BLOOD_RAGE, CARD_INTIMIDATE], false, Some(1)), "powered_one": play_trace(&[CARD_FIREBALL], true, None)});
+    let mut expected: Value =
         serde_json::from_str(include_str!("fixtures/book_of_wisdom_main.json")).unwrap();
+    // Legacy baseline assumed Tremor was Red; Tremor is Green per official card scans.
+    // Corrected multi-Red and Green-Tremor behavior is asserted independently below.
+    expected.as_object_mut().unwrap().remove("powered_multiple_second");
+    actual.as_object_mut().unwrap().remove("powered_multiple_second");
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn powered_book_of_wisdom_multiple_red_spells_and_green_tremor() {
+    use mk_data::cards::CARD_FLAME_WALL;
+    // Two Red spells (Fireball, Flame Wall) -> discarding Red Rage prompts selection, picking index 1 gains Flame Wall.
+    let mut state = setup(&[CARD_FIREBALL, CARD_FLAME_WALL], true);
+    let mut undo = UndoStack::new();
+    let mut trace = Vec::new();
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BOOK_OF_WISDOM),
+            mana_color: None,
+        },
+        &mut trace,
+    );
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::ResolveBookOfWisdom { selection_index: 2 },
+        &mut trace,
+    );
+    assert!(state.players[0].pending.has_active());
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::ResolveBookOfWisdom { selection_index: 1 },
+        &mut trace,
+    );
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].deck[0], CardId::from(CARD_FLAME_WALL));
+    assert_eq!(state.players[0].crystals.red, 1);
+
+    // Red Fireball + Green Tremor -> discarding Red Rage auto-selects Fireball (Tremor is Green, not Red).
+    let mut state = setup(&[CARD_FIREBALL, CARD_TREMOR], true);
+    let mut undo = UndoStack::new();
+    let mut trace = Vec::new();
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BOOK_OF_WISDOM),
+            mana_color: None,
+        },
+        &mut trace,
+    );
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::ResolveBookOfWisdom { selection_index: 2 },
+        &mut trace,
+    );
+    assert!(
+        !state.players[0].pending.has_active(),
+        "unexpected pending: {:?}",
+        state.players[0].pending.active
+    );
+    assert_eq!(state.players[0].deck[0], CardId::from(CARD_FIREBALL));
 }
 
 #[test]
@@ -123,7 +189,6 @@ fn baseline_pauses_resume_with_the_same_results() {
         ("basic_multiple_first", vec![(1, 2), (2, 0)]),
         ("basic_multiple_second", vec![(1, 2), (2, 1)]),
         ("powered_one", vec![(1, 2)]),
-        ("powered_multiple_second", vec![(1, 2), (2, 1)]),
     ] {
         let trace = baseline[scenario].as_array().unwrap();
         for (index, selection_index) in choices {
