@@ -1,4 +1,4 @@
-export { OfferView, type OfferViewProps } from "./OfferView";
+export { OfferView, warmOfferPaneSheets, type OfferViewProps } from "./OfferView";
 export {
   buildOfferPaneCards,
   buildUnitRewardViewModel,

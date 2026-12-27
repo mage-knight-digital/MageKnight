@@ -21,8 +21,11 @@ import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { useViewport } from "../../hooks/useViewport";
 import type { RecruitActionInfo } from "../../rust/legalActionUtils";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
+import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
+import type { ClientGameState } from "../../rust/types";
 import { ChoicePlates } from "../ChoicePlates";
-import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT } from "../PiecePicker";
+import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT, type PieceKind } from "../PiecePicker";
+import { getPieceSpriteData } from "../PiecePicker/pieceFace";
 import { TableQuestion } from "../TableQuestion";
 import {
   buildOfferPaneCards,
@@ -35,6 +38,33 @@ import {
   type OfferPane,
 } from "./offerViewModel";
 import "./OfferView.css";
+
+/**
+ * Softly pre-warm sprite sheets for one offer tab on hover/focus so opening
+ * OfferView or switching tabs avoids waiting on a cold sheet decode.
+ */
+export function warmOfferPaneSheets(
+  pane: OfferPane,
+  offers: ClientGameState["offers"] | null | undefined,
+): void {
+  if (!offers) return;
+  const srcs = new Set<string>();
+  const collect = (kind: PieceKind, id: string) => {
+    const sprite = getPieceSpriteData(kind, id);
+    if (sprite?.src) srcs.add(sprite.src);
+  };
+  if (pane === OFFER_PANE_UNITS) {
+    for (const id of offers.units) collect(PIECE_UNIT, id);
+    for (const id of offers.monasteryAdvancedActions) collect(PIECE_CARD, id);
+  } else if (pane === OFFER_PANE_SPELLS) {
+    for (const id of offers.spells) collect(PIECE_CARD, id);
+  } else {
+    for (const id of offers.advancedActions) collect(PIECE_CARD, id);
+  }
+  for (const src of srcs) {
+    void loadWarmedSheetSource(src);
+  }
+}
 
 const OFFER_TOP_SAFE_MIN = 12;
 const OFFER_EDGE_CLEARANCE = 10;
@@ -304,6 +334,8 @@ function OfferTable({
               className="offer-view__tab"
               aria-pressed={offer.pane === pane}
               onClick={() => setPane(offer.pane)}
+              onMouseEnter={() => warmOfferPaneSheets(offer.pane, state?.offers)}
+              onFocus={() => warmOfferPaneSheets(offer.pane, state?.offers)}
             >
               {offer.name}
             </button>

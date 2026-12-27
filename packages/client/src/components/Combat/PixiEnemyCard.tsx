@@ -29,6 +29,7 @@ import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { enemyCardBadgeLayout, enemyCardRootLayout } from "../../utils/pixiLayout";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { Easing } from "../GameBoard/pixi/animations";
+import type { EnemyMovePreviewTone } from "./combatMathPreview";
 import type { EnemyMove } from "./enemyMoves";
 
 const COLORS = {
@@ -45,6 +46,15 @@ const COLORS = {
   MOVE_QUIET_HOVER: 0x45536b,
   MOVE_TEXT: 0x191f2b,
   MOVE_FOCUS: 0xfffdf0,
+  PREVIEW_PASS_BG: 0x163829,
+  PREVIEW_PASS_EDGE: 0x67d18c,
+  PREVIEW_PASS_TEXT: 0xe6fff0,
+  PREVIEW_WARN_BG: 0x4d271c,
+  PREVIEW_WARN_EDGE: 0xe89c54,
+  PREVIEW_WARN_TEXT: 0xfff0df,
+  PREVIEW_MUTED_BG: 0x273144,
+  PREVIEW_MUTED_EDGE: 0x8c9cb8,
+  PREVIEW_MUTED_TEXT: 0xeaf0fa,
   TAG_FORTIFIED_BG: 0x2d2821,
   TAG_FORTIFIED_EDGE: 0x9a8150,
   TAG_SIEGE_BG: 0x5a2228,
@@ -57,6 +67,15 @@ const COLORS = {
   TAG_COLD_FIRE_EDGE: 0xc9b2f0,
   TAG_PHYS_BG: 0x252b36,
   TAG_PHYS_EDGE: 0x8d97a8,
+};
+
+const PREVIEW_PALETTES: Record<
+  EnemyMovePreviewTone,
+  { readonly bg: number; readonly edge: number; readonly text: number }
+> = {
+  pass: { bg: COLORS.PREVIEW_PASS_BG, edge: COLORS.PREVIEW_PASS_EDGE, text: COLORS.PREVIEW_PASS_TEXT },
+  warn: { bg: COLORS.PREVIEW_WARN_BG, edge: COLORS.PREVIEW_WARN_EDGE, text: COLORS.PREVIEW_WARN_TEXT },
+  muted: { bg: COLORS.PREVIEW_MUTED_BG, edge: COLORS.PREVIEW_MUTED_EDGE, text: COLORS.PREVIEW_MUTED_TEXT },
 };
 
 const PLATE_RADIUS = 3;
@@ -87,6 +106,12 @@ export interface EnemyTraitTag {
   readonly textColor: number;
 }
 
+export interface HoveredEnemyMove {
+  readonly instanceId: string;
+  readonly moveId: string;
+  readonly tone?: EnemyMovePreviewTone;
+}
+
 export interface EnemyCardData {
   readonly enemy: ClientCombatEnemy;
   readonly position: { readonly x: number; readonly y: number };
@@ -109,6 +134,7 @@ interface PixiEnemyCardProps {
   enemies: readonly EnemyCardData[];
   onEnemyClick?: (instanceId: string) => void;
   onMove?: (enemy: ClientCombatEnemy, move: EnemyMove) => void;
+  onMoveHover?: (hovered: HoveredEnemyMove | null) => void;
 }
 
 function createText(text: string, style: TextStyleOptions): Text {
@@ -336,25 +362,110 @@ function createStandingBadge({ label, text }: EnemyStanding, maxWidth: number, h
   return badge;
 }
 
-function createMoveButton(move: EnemyMove, width: number, height: number, isFocused: boolean, onClick: () => void): Container {
+function createMoveButton(
+  instanceId: string,
+  move: EnemyMove,
+  width: number,
+  height: number,
+  isFocused: boolean,
+  onClick: () => void,
+  onHover?: (hovered: HoveredEnemyMove | null) => void,
+): Container {
   const button = new Container();
   button.label = `move-${move.id}`;
   button.layout = { width, height };
 
+  const preview = move.preview;
+  const labelFontSize = height <= MOVE_HEIGHT_COMPACT ? 13 : 15;
   const restColor = move.isQuiet ? COLORS.MOVE_QUIET : COLORS.MOVE;
-  const rest = createPlate(width, height, isFocused ? COLORS.MOVE_FOCUS : restColor);
-  const hover = createPlate(width, height, move.isQuiet ? COLORS.MOVE_QUIET_HOVER : COLORS.MOVE_HOVER);
-  hover.visible = false;
-  button.addChild(rest, hover);
 
-  const text = createText(move.label, {
-    fontSize: height <= MOVE_HEIGHT_COMPACT ? 13 : 15,
-    fill: move.isQuiet && !isFocused ? COLORS.TEXT : COLORS.MOVE_TEXT,
+  if (!preview) {
+    const rest = createPlate(width, height, isFocused ? COLORS.MOVE_FOCUS : restColor);
+    const hover = createPlate(width, height, move.isQuiet ? COLORS.MOVE_QUIET_HOVER : COLORS.MOVE_HOVER);
+    hover.visible = false;
+    const text = createText(move.label, {
+      fontSize: labelFontSize,
+      fill: move.isQuiet && !isFocused ? COLORS.TEXT : COLORS.MOVE_TEXT,
+    });
+    text.anchor.set(0.5);
+    text.scale.set(Math.min(1, (width - BADGE_PADDING) / Math.max(text.width, 1)));
+    text.position.set(width / 2, height / 2);
+    button.addChild(rest, hover, text);
+
+    button.eventMode = "static";
+    button.cursor = "pointer";
+    button.on("pointertap", (event) => {
+      event.stopPropagation();
+      onClick();
+    });
+    button.on("pointerenter", () => {
+      hover.visible = true;
+      onHover?.({ instanceId, moveId: move.id });
+    });
+    button.on("pointerleave", () => {
+      hover.visible = false;
+      onHover?.(null);
+    });
+    return button;
+  }
+
+  const previewPalette = PREVIEW_PALETTES[preview.tone];
+  const showRestBadge = preview.tone === "pass" || preview.tone === "warn";
+
+  const restLayer = new Container();
+  restLayer.addChild(createPlate(width, height, restColor));
+  if (showRestBadge) {
+    const accentBar = new Graphics();
+    accentBar.roundRect(0, 0, 4, height, 2);
+    accentBar.fill({ color: previewPalette.edge });
+    restLayer.addChild(accentBar);
+  }
+
+  const textColor = move.isQuiet ? COLORS.TEXT : COLORS.MOVE_TEXT;
+  const restText = createText(move.label, { fontSize: labelFontSize, fill: textColor });
+  restText.anchor.set(0.5);
+
+  if (showRestBadge && width >= 156) {
+    const badgeLabel = createText(preview.shortBadge, {
+      fontSize: 11,
+      fontWeight: "700",
+      fill: previewPalette.text,
+    });
+    const badgeWidth = Math.min(Math.round(width * 0.44), Math.ceil(badgeLabel.width + 12));
+    const badgeHeight = Math.max(18, height - 10);
+    const badgeX = width - badgeWidth - 6;
+    const badgeY = (height - badgeHeight) / 2;
+    const badgePill = createPlate(badgeWidth, badgeHeight, previewPalette.bg, previewPalette.edge, 1);
+    badgePill.position.set(badgeX, badgeY);
+    badgeLabel.anchor.set(0.5);
+    badgeLabel.scale.set(Math.min(1, (badgeWidth - 8) / Math.max(badgeLabel.width, 1)));
+    badgeLabel.position.set(badgeX + badgeWidth / 2, badgeY + badgeHeight / 2);
+
+    const textBudget = Math.max(40, badgeX - 16);
+    restText.scale.set(Math.min(1, textBudget / Math.max(restText.width, 1)));
+    restText.position.set(10 + textBudget / 2, height / 2);
+    restLayer.addChild(restText, badgePill, badgeLabel);
+  } else {
+    restText.scale.set(Math.min(1, (width - BADGE_PADDING) / Math.max(restText.width, 1)));
+    restText.position.set(width / 2, height / 2);
+    restLayer.addChild(restText);
+  }
+
+  const hoverLayer = new Container();
+  hoverLayer.addChild(createPlate(width, height, previewPalette.bg, previewPalette.edge, 2));
+  const previewText = createText(preview.label, {
+    fontSize: height <= MOVE_HEIGHT_COMPACT ? 12 : 13,
+    fontWeight: "700",
+    fill: previewPalette.text,
   });
-  text.anchor.set(0.5);
-  text.scale.set(Math.min(1, (width - BADGE_PADDING) / Math.max(text.width, 1)));
-  text.position.set(width / 2, height / 2);
-  button.addChild(text);
+  previewText.anchor.set(0.5);
+  previewText.scale.set(Math.min(1, (width - 14) / Math.max(previewText.width, 1)));
+  previewText.position.set(width / 2, height / 2);
+  hoverLayer.addChild(previewText);
+
+  restLayer.visible = !isFocused;
+  hoverLayer.visible = isFocused;
+  button.addChild(restLayer, hoverLayer);
 
   button.eventMode = "static";
   button.cursor = "pointer";
@@ -362,12 +473,22 @@ function createMoveButton(move: EnemyMove, width: number, height: number, isFocu
     event.stopPropagation();
     onClick();
   });
-  button.on("pointerenter", () => { hover.visible = true; });
-  button.on("pointerleave", () => { hover.visible = false; });
+  button.on("pointerenter", () => {
+    restLayer.visible = false;
+    hoverLayer.visible = true;
+    onHover?.({ instanceId, moveId: move.id, tone: preview.tone });
+  });
+  button.on("pointerleave", () => {
+    if (!isFocused) {
+      restLayer.visible = true;
+      hoverLayer.visible = false;
+    }
+    onHover?.(null);
+  });
   return button;
 }
 
-export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardProps) {
+export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: PixiEnemyCardProps) {
   const uniqueId = useId();
   const {
     app,
@@ -387,9 +508,11 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardPr
   const arrivedRef = useRef<Set<string>>(new Set());
   const onEnemyClickRef = useRef(onEnemyClick);
   const onMoveRef = useRef(onMove);
+  const onMoveHoverRef = useRef(onMoveHover);
   useEffect(() => {
     onEnemyClickRef.current = onEnemyClick;
     onMoveRef.current = onMove;
+    onMoveHoverRef.current = onMoveHover;
   });
 
   const buildEnemyCard = useCallback((data: EnemyCardData): Container => {
@@ -418,7 +541,17 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardPr
     const standing = getStanding(data);
     if (standing) card.addChild(createStandingBadge(standing, width, badgeHeight));
     for (const move of moves) {
-      card.addChild(createMoveButton(move, width, moveHeight, move.id === focusedMoveId, () => onMoveRef.current?.(enemy, move)));
+      card.addChild(
+        createMoveButton(
+          enemy.instanceId,
+          move,
+          width,
+          moveHeight,
+          move.id === focusedMoveId,
+          () => onMoveRef.current?.(enemy, move),
+          (hovered) => onMoveHoverRef.current?.(hovered),
+        ),
+      );
     }
     return card;
   }, []);
@@ -458,6 +591,7 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardPr
     return () => {
       clearScheduledTimeouts();
       animationManager.cancelAll();
+      onMoveHoverRef.current?.(null);
       if (!root.destroyed) {
         for (const child of root.removeChildren()) {
           child.destroy({ children: true });

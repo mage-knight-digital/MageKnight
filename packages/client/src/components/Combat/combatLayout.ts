@@ -15,7 +15,7 @@ export const PHASE_TRACK_TO_TOKEN_GAP = 24;
 /** Extra radius accounted for by the active/targeted stroke around enemy tokens. */
 export const ENEMY_TOKEN_RIM_OFFSET = 6;
 /** Default gap kept clear between bottom of enemy controls and CardStage/hand top. */
-export const ENEMY_CONTROLS_BOTTOM_GAP = 16;
+export const ENEMY_CONTROLS_BOTTOM_GAP = 20;
 
 const PLATE_MAX_WIDTH = 216;
 const PLATE_GAP = 8;

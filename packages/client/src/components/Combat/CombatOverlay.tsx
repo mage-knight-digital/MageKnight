@@ -13,6 +13,7 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { CARD_FAN_BASE_SCALE } from "../../utils/cardFanLayout";
+import { getPlayedCardTrayTopY } from "../Hand/playedCards";
 import { getCardStageRect } from "../CardInteraction/cardStageGeometry";
 import { CardInteractionContext } from "../CardInteraction/CardInteractionContext";
 import {
@@ -33,7 +34,7 @@ import {
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
 import { getAttackDamage, getAttackTargets, getEnemyDamage, getEnemyMoves, getUnmatchedDamage, type EnemyMove } from "./enemyMoves";
-import { estimateEnemyPlateHeight, PixiEnemyCard, type EnemyCardData } from "./PixiEnemyCard";
+import { estimateEnemyPlateHeight, PixiEnemyCard, type EnemyCardData, type HoveredEnemyMove } from "./PixiEnemyCard";
 import { PixiEnemyTokens } from "./PixiEnemyTokens";
 import { PixiScreenEffects } from "./PixiScreenEffects";
 import { useCombatEffects } from "./useCombatEffects";
@@ -107,11 +108,12 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
   );
   const interactiveCombat = combat.interactiveCombat;
   const viewport = useViewport();
-  const { effect, count } = useCombatEffects(combat);
+  const { effect, count, justDefeatedIds, justBlockedIds, fameDelta } = useCombatEffects(combat);
 
   const [detailEnemyId, setDetailEnemyId] = useState<string | null>(null);
   const [focusedDetailEnemyId, setFocusedDetailEnemyId] = useState<string | null>(null);
   const [focusedMove, setFocusedMove] = useState<FocusedMove | null>(null);
+  const [hoveredMove, setHoveredMove] = useState<HoveredEnemyMove | null>(null);
   const [measuredPhaseBottom, setMeasuredPhaseBottom] = useState<number | null>(null);
   const phaseTrackRef = useRef<HTMLElement | null>(null);
   const detailEnemy = enemies.find((enemy) => enemy.instanceId === detailEnemyId);
@@ -181,17 +183,22 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
   // Targets still being picked are numbered; declared ones are named.
   const selectedTargets = combatActions.isSelectingTargets ? player?.pending?.selected : undefined;
 
-  const attack = player?.combatAccumulator.attack;
+  const combatAccumulator = player?.combatAccumulator;
+  const attack = combatAccumulator?.attack;
   const hasAttack = !attack || attack.ranged + attack.siege + attack.normal > 0;
   const isCardStageOpen = cardInteractionState.type !== CARD_INTERACTION_STATE_IDLE;
+  const hasPlayedCards = (player?.playArea?.length ?? 0) > 0;
 
   const { row, cards, enemyControlsBottomY } = useMemo(() => {
     const targets = getAttackTargets(combat);
     const eligibleSet = new Set(combat.eligibleAttackTargets ?? []);
     const phaseTrackBottom = measuredPhaseBottom ?? estimatePhaseTrackBottom(viewport);
+    const readyHandTop = viewport.height - Math.round(viewport.height * CARD_FAN_BASE_SCALE);
     const lowerObstacleTop = isCardStageOpen
       ? getCardStageRect(viewport, { inCombat: true }).top
-      : viewport.height - Math.round(viewport.height * CARD_FAN_BASE_SCALE);
+      : hasPlayedCards
+        ? Math.min(readyHandTop, getPlayedCardTrayTopY(viewport, "ready"))
+        : readyHandTop;
     const bottomLimit = Math.max(phaseTrackBottom + 120, lowerObstacleTop - ENEMY_CONTROLS_BOTTOM_GAP);
 
     const prepared = enemies.map((enemy) => ({
@@ -200,7 +207,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         combatActions.declaredAttackTargets.includes(enemy.instanceId) ||
         (selectedTargets?.some((target) => targets[target] === enemy) ?? false),
       isEligibleTarget: combat.eligibleAttackTargets ? eligibleSet.has(enemy.instanceId) : undefined,
-      moves: getEnemyMoves(enemy, combat, combatActions, hasAttack),
+      moves: getEnemyMoves(enemy, combat, combatActions, hasAttack, combatAccumulator, selectedTargets),
     }));
     const fullReserve = Math.max(
       96,
@@ -219,7 +226,10 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
       bottomLimit,
       plateReserveHeight: fullReserve,
     });
-    const finalReserve = initialRow.isCompact
+    // Lock compact mode once triggered by fullReserve so shrinking plateReserveHeight
+    // on the second pass never flips plates back to tall height (1024x768 kiss bug).
+    const useCompact = initialRow.isCompact;
+    const finalReserve = useCompact
       ? Math.max(
           84,
           ...prepared.map((item) =>
@@ -233,7 +243,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
           ),
         )
       : fullReserve;
-    const finalRow = initialRow.isCompact
+    const finalRow = useCompact
       ? getEnemyRow(viewport, enemies.length, {
           phaseTrackBottom,
           bottomLimit,
@@ -250,7 +260,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         phase,
         isAtFortifiedSite: combat.isAtFortifiedSite,
         isWallFortified: combat.isWallFortified,
-        isCompact: finalRow.isCompact,
+        isCompact: useCompact,
       });
       maxControlsBottom = Math.max(
         maxControlsBottom,
@@ -262,7 +272,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         tokenRadius: finalRow.tokenRadius,
         width: finalRow.plateWidth,
         isTargeted: item.isTargeted,
-        isCompact: finalRow.isCompact,
+        isCompact: useCompact,
         phase,
         isAtFortifiedSite: combat.isAtFortifiedSite,
         isWallFortified: combat.isWallFortified,
@@ -273,9 +283,18 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
       }];
     });
     return { row: finalRow, cards: cardList, enemyControlsBottomY: maxControlsBottom };
-  }, [combat, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, isCardStageOpen, measuredPhaseBottom, phase, selectedTargets, viewport]);
+  }, [combat, combatAccumulator, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, hasPlayedCards, isCardStageOpen, measuredPhaseBottom, phase, selectedTargets, viewport]);
 
   const tokens = useMemo(() => cards.map(({ enemy, isTargeted }) => ({ enemy, isTargeted })), [cards]);
+  const hoveredTokenPreview = useMemo(() => {
+    if (isCardStageOpen) return null;
+    const active = hoveredMove ?? focusedMove;
+    if (!active) return null;
+    const card = cards.find((c) => c.enemy.instanceId === active.instanceId);
+    const move = card?.moves.find((m) => m.id === active.moveId);
+    if (!move) return null;
+    return { instanceId: active.instanceId, tone: move.preview?.tone };
+  }, [isCardStageOpen, hoveredMove, focusedMove, cards]);
 
   const handleMove = useCallback((enemy: ClientCombatEnemy, move: EnemyMove) => {
     if (move.action) {
@@ -359,8 +378,22 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
             )}
         </div>
       )}
-      <PixiEnemyTokens enemies={tokens} row={row} onEnemyClick={handleOpenEnemyDetail} />
-      <PixiEnemyCard enemies={cards} onEnemyClick={handleOpenEnemyDetail} onMove={handleMove} />
+      <PixiEnemyTokens
+        enemies={tokens}
+        row={row}
+        onEnemyClick={handleOpenEnemyDetail}
+        justDefeatedIds={justDefeatedIds}
+        justBlockedIds={justBlockedIds}
+        fameDelta={fameDelta}
+        effectKey={count}
+        hoveredTarget={hoveredTokenPreview}
+      />
+      <PixiEnemyCard
+        enemies={cards}
+        onEnemyClick={handleOpenEnemyDetail}
+        onMove={handleMove}
+        onMoveHover={setHoveredMove}
+      />
 
       {/* The enemies are drawn on the canvas. This is the same row for keyboards and screen readers. */}
       <ul className="visually-hidden" aria-label="Enemies">
@@ -382,7 +415,9 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
                 onFocus={() => setFocusedMove({ instanceId: enemy.instanceId, moveId: move.id })}
                 onBlur={() => setFocusedMove(null)}
               >
-                {`${move.label}: ${enemy.name}`}
+                {move.preview
+                  ? `${move.label}: ${enemy.name} (${move.preview.label})`
+                  : `${move.label}: ${enemy.name}`}
               </button>
             ))}
           </li>

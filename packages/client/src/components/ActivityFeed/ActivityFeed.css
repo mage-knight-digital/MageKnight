@@ -89,4 +89,26 @@
 
 .activity-feed__msg--progression { color: var(--stat-fame); }
 
+.activity-feed__latest--pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  max-width: 100%;
+  font-style: italic;
+  color: var(--text-primary);
+}
+.activity-feed__latest--pending::before {
+  content: "";
+  flex: none;
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: var(--brass-trim);
+}
+
+.activity-feed__msg--pending {
+  font-style: italic;
+  color: var(--brass-trim);
+}
+
 .activity-feed__empty { color: var(--text-muted); }

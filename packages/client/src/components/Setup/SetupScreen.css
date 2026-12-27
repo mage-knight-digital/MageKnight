@@ -677,7 +677,7 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
 }
 .setup-menu__title {
   margin: 0;
-  padding: 0.04em 0 0.08em;
+  padding: 0.04em 0 0.14em;
   font-family: var(--day-font-title);
   font-weight: 400;
   font-size: clamp(3rem, min(8vw, 12.2vh), 7.4rem);

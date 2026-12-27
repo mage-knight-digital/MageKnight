@@ -2,7 +2,7 @@
  * Piece - a card, unit or skill token on the table, with its terms under it.
  */
 
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { getPieceSpriteData, getPieceStyle, getSkillArt, type PieceKind } from "./pieceFace";
 import "./Piece.css";
@@ -39,6 +39,10 @@ export function Piece({ kind, artId, name, height, caption, detail, isPicked, on
     false,
     preferCanvasBlit,
   );
+  const [hasWaitedForSheet, setHasWaitedForSheet] = useState(false);
+  if (isAwaitingSheet && !hasWaitedForSheet) {
+    setHasWaitedForSheet(true);
+  }
 
   const faceStyle: CSSProperties = useWarmedCanvas || isAwaitingSheet
     ? { width: `${displayWidth}px`, height: `${height}px` }
@@ -46,13 +50,19 @@ export function Piece({ kind, artId, name, height, caption, detail, isPicked, on
 
   const face = (
     <span
-      className={`piece__face piece__face--${kind}`}
+      className={`piece__face piece__face--${kind}${isAwaitingSheet ? " piece__face--loading" : ""}`}
       style={faceStyle}
       role="img"
       aria-label={name}
+      aria-busy={isAwaitingSheet || undefined}
       data-sprite-src={spriteSrc}
     >
-      {useWarmedCanvas && <canvas ref={canvasRef} className="piece__canvas" />}
+      {useWarmedCanvas && (
+        <canvas
+          ref={canvasRef}
+          className={`piece__canvas${hasWaitedForSheet ? " piece__canvas--revealed" : ""}`}
+        />
+      )}
       {!useWarmedCanvas && !isAwaitingSheet && art && <img src={art} alt="" />}
     </span>
   );
