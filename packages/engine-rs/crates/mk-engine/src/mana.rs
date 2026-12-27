@@ -371,6 +371,60 @@ pub fn return_player_dice(state: &mut GameState, player_idx: usize) {
     }
 }
 
+/// Return the basic color of `die_id` if `player_idx` currently holds it in `used_die_ids`
+/// as a returnable non-Mana-Steal, non-Mana-Draw basic Source die.
+pub(crate) fn source_opening_die_basic_color(
+    state: &GameState,
+    player_idx: usize,
+    die_id: &SourceDieId,
+) -> Option<BasicManaColor> {
+    let player = &state.players[player_idx];
+    if !player.used_die_ids.contains(die_id)
+        || is_stored_mana_steal(player, die_id.as_str())
+        || player.mana_draw_die_ids.contains(die_id)
+        || !can_return_die(state, die_id, &player.id)
+    {
+        return None;
+    }
+    state
+        .source
+        .dice
+        .iter()
+        .find(|die| die.id == *die_id)
+        .and_then(|die| to_basic_mana_color(die.color))
+}
+
+/// Eligible basic-color Source dice held by `player_idx` for Source Opening settlement,
+/// deduplicated by `BasicManaColor` in deterministic `used_die_ids` spend order.
+///
+/// WHY: Scans all of `used_die_ids` rather than slicing after `used_die_count_at_return`
+/// so eligibility matches `source_dice_budget`'s order-independent basic-only allowance
+/// (including `Mana Draw` / `Mana Pull` basic, while excluding `mana_draw_die_ids`).
+pub(crate) fn eligible_source_opening_dice(
+    state: &GameState,
+    player_idx: usize,
+) -> arrayvec::ArrayVec<
+    mk_types::pending::SourceOpeningDieOption,
+    { mk_types::pending::MAX_SOURCE_OPENING_DIE_OPTIONS },
+> {
+    let mut options = arrayvec::ArrayVec::new();
+    for die_id in &state.players[player_idx].used_die_ids {
+        let Some(color) = source_opening_die_basic_color(state, player_idx, die_id) else {
+            continue;
+        };
+        if !options
+            .iter()
+            .any(|opt: &mk_types::pending::SourceOpeningDieOption| opt.color == color)
+        {
+            options.push(mk_types::pending::SourceOpeningDieOption {
+                die_id: die_id.clone(),
+                color,
+            });
+        }
+    }
+    options
+}
+
 /// Complete a Source Opening return before general end-turn dice cleanup.
 pub(crate) fn return_source_opening_die(
     state: &mut GameState,
@@ -393,7 +447,7 @@ pub(crate) fn return_source_opening_die(
     true
 }
 
-fn can_return_die(
+pub(crate) fn can_return_die(
     state: &GameState,
     die_id: &SourceDieId,
     player_id: &mk_types::ids::PlayerId,

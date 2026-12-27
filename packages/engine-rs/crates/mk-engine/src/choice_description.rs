@@ -217,6 +217,7 @@ pub enum ChoiceResolutionOptionSemantics {
 pub enum PendingChoiceOptionSemantics {
     ChoiceResolution(ChoiceResolutionOptionSemantics),
     DeepMineCrystal(BasicManaColor),
+    SourceOpeningDie(BasicManaColor),
     UnitAbility {
         unit_id: Option<UnitId>,
         option: UnitAbilityChoiceOption,
@@ -316,6 +317,9 @@ pub fn describe_choice_option(
         ActivePending::DeepMineChoice { colors } => colors
             .get(index)
             .map(|color| format!("{:?} crystal", color)),
+        ActivePending::SourceOpeningDieChoice { options, .. } => options
+            .get(index)
+            .map(|option| format!("{:?} Source die", option.color)),
         // All other pending kinds use different legal action types.
         _ => None,
     }
@@ -385,6 +389,9 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
         ActivePending::GladeWoundChoice => Cow::Borrowed("Glade wound location"),
         ActivePending::PityWoundChoice => Cow::Borrowed("Envy & Pity: remove a Wound"),
         ActivePending::BannerProtectionChoice => Cow::Borrowed("Banner of Protection"),
+        ActivePending::SourceOpeningDieChoice { .. } => {
+            Cow::Borrowed("Source Opening: choose extra die")
+        }
         ActivePending::SourceOpeningReroll { .. } => Cow::Borrowed("Source opening reroll"),
         ActivePending::Meditation(_) => Cow::Borrowed("Meditation"),
         ActivePending::PlunderDecision => Cow::Borrowed("Plunder decision"),
@@ -540,6 +547,12 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
             })
             .collect(),
         ActivePending::DeepMineChoice { colors } => (0..colors.len())
+            .map(|index| {
+                describe_choice_option(active, player, state, index)
+                    .unwrap_or_else(|| format!("Choose option {}", index + 1))
+            })
+            .collect(),
+        ActivePending::SourceOpeningDieChoice { options, .. } => (0..options.len())
             .map(|index| {
                 describe_choice_option(active, player, state, index)
                     .unwrap_or_else(|| format!("Choose option {}", index + 1))
@@ -909,6 +922,9 @@ pub fn describe_pending_choice_option_semantics(
             .get(choice_index)
             .copied()
             .map(PendingChoiceOptionSemantics::DeepMineCrystal),
+        ActivePending::SourceOpeningDieChoice { options, .. } => options
+            .get(choice_index)
+            .map(|option| PendingChoiceOptionSemantics::SourceOpeningDie(option.color)),
         ActivePending::UnitAbilityChoice {
             unit_instance_id,
             options,

@@ -2316,20 +2316,23 @@ fn source_opening_no_crystal_when_only_normal_die_used() {
 
 #[test]
 fn source_opening_crystal_capped_at_max() {
-    // If Goldyx is at max crystals for the die color, no extra crystal gained
+    const DIE_0: &str = "die_0";
+    const DIE_1: &str = "die_1";
+    const PLAYER_1: &str = "player_1";
+
+    // If Goldyx is at max crystals for the chosen die color, crystal stays capped at 3
+    // and overflows into a mana token.
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
-    // Set Goldyx to max red crystals
     state.players[0].crystals.red = 3;
-    // Ensure source has a red die
     state.source.dice = vec![
         mk_types::state::SourceDie {
-            id: mk_types::ids::SourceDieId::from("die_0"),
+            id: mk_types::ids::SourceDieId::from(DIE_0),
             color: ManaColor::Blue,
             is_depleted: false,
             taken_by_player_id: None,
         },
         mk_types::state::SourceDie {
-            id: mk_types::ids::SourceDieId::from("die_1"),
+            id: mk_types::ids::SourceDieId::from(DIE_1),
             color: ManaColor::Red,
             is_depleted: false,
             taken_by_player_id: None,
@@ -2348,17 +2351,40 @@ fn source_opening_crystal_capped_at_max() {
             skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         }, epoch).unwrap();
 
-    // Player 1 uses 2 dice: die_0 (normal) + die_1 (red, extra)
-    state.players[1].used_die_ids.push(mk_types::ids::SourceDieId::from("die_0"));
-    state.players[1].used_die_ids.push(mk_types::ids::SourceDieId::from("die_1"));
-    state.source.dice[0].taken_by_player_id = Some(mk_types::ids::PlayerId::from("player_1"));
-    state.source.dice[1].taken_by_player_id = Some(mk_types::ids::PlayerId::from("player_1"));
+    // Player 1 uses 2 dice of distinct basic colors: die_0 (Blue) + die_1 (Red).
+    state.players[1].used_die_ids.push(mk_types::ids::SourceDieId::from(DIE_0));
+    state.players[1].used_die_ids.push(mk_types::ids::SourceDieId::from(DIE_1));
+    state.source.dice[0].taken_by_player_id = Some(mk_types::ids::PlayerId::from(PLAYER_1));
+    state.source.dice[1].taken_by_player_id = Some(mk_types::ids::PlayerId::from(PLAYER_1));
 
-    let got_crystal = crate::end_turn::check_source_opening_crystal(&mut state, 1);
-    // Crystal was granted but capped at 3 (gain_crystal handles overflow)
-    if got_crystal {
-        assert_eq!(state.players[0].crystals.red, 3); // Still 3 (capped)
-    }
+    let paused = crate::end_turn::check_source_opening_crystal(&mut state, 1);
+    assert!(paused);
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningDieChoice { ref options, .. })
+            if options.len() == 2 && options[1].color == BasicManaColor::Red
+    ));
+
+    // Choose Red (index 1): Goldyx's Red crystals stay capped at 3 and overflow to a Red token.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].crystals.red, 3);
+    assert!(state.players[0]
+        .pure_mana
+        .iter()
+        .any(|t| t.color == ManaColor::Red));
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_1
+    ));
 }
 
 #[test]

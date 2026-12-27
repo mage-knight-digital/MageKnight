@@ -928,6 +928,61 @@ pub(crate) fn apply_rotate_master_of_chaos_free(
 }
 
 
+/// Grant the skill owner a crystal for the settled basic Source die and open
+/// the returner's `SourceOpeningReroll` prompt for that die.
+pub(crate) fn settle_source_opening_die(
+    state: &mut GameState,
+    player_idx: usize,
+    owner_id: &PlayerId,
+    die_id: SourceDieId,
+    color: BasicManaColor,
+) {
+    if let Some(owner_idx) = state.players.iter().position(|p| p.id == *owner_id) {
+        effect_queue::gain_crystal_color(state, owner_idx, color);
+    }
+    state.players[player_idx].pending.active =
+        Some(ActivePending::SourceOpeningReroll { die_id });
+}
+
+/// Resolve Source Opening extra-die choice at end-of-turn when 2+ distinct
+/// basic-color Source dice were spent.
+pub(crate) fn apply_resolve_source_opening_die_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+) -> Result<ApplyResult, ApplyError> {
+    let (owner_id, chosen) = match &state.players[player_idx].pending.active {
+        Some(ActivePending::SourceOpeningDieChoice { owner_id, options }) => {
+            let Some(option) = options.get(choice_index) else {
+                return Err(ApplyError::InternalError(
+                    "SourceOpeningDieChoice: invalid choice index".into(),
+                ));
+            };
+            if crate::mana::source_opening_die_basic_color(state, player_idx, &option.die_id)
+                != Some(option.color)
+            {
+                return Err(ApplyError::InternalError(
+                    "SourceOpeningDieChoice: selected die is no longer eligible".into(),
+                ));
+            }
+            (owner_id.clone(), option.clone())
+        }
+        _ => {
+            return Err(ApplyError::InternalError(
+                "No SourceOpeningDieChoice pending".into(),
+            ));
+        }
+    };
+
+    settle_source_opening_die(state, player_idx, &owner_id, chosen.die_id, chosen.color);
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
 /// Resolve Source Opening reroll choice at end-of-turn.
 pub(crate) fn apply_resolve_source_opening_reroll(
     state: &mut GameState,

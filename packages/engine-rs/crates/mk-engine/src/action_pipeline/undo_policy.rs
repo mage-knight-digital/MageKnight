@@ -107,6 +107,19 @@ impl UndoPolicy {
             // WHY: Secret overseer die selection; fighter must never undo out of combat after learning info.
             LegalAction::SelectInteractiveCombatColor { .. } => Self::Checkpoint,
 
+            // WHY: Selecting the settled Source Opening die runs during end-of-turn and
+            // immediately grants the skill owner a crystal (cross-player settlement).
+            LegalAction::ResolveChoice { .. } => {
+                if matches!(
+                    state.players[player_idx].pending.active,
+                    Some(ActivePending::SourceOpeningDieChoice { .. })
+                ) {
+                    Self::Checkpoint
+                } else {
+                    Self::Save
+                }
+            }
+
             // Reversible actions (handlers/effect-queue may still call set_checkpoint
             // dynamically when revealing hidden information or consuming RNG).
             LegalAction::PlayCardBasic { .. }
@@ -118,7 +131,6 @@ impl UndoPolicy {
             | LegalAction::AddRampagingHex { .. }
             | LegalAction::ConfirmRampagingChallenge
             | LegalAction::DeclareBlock { .. }
-            | LegalAction::ResolveChoice { .. }
             | LegalAction::ResolveDiscardForBonus { .. }
             | LegalAction::ResolveDecompose { .. }
             | LegalAction::SpendMoveOnCumbersome { .. }

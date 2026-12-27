@@ -1465,6 +1465,29 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
     assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_BLUE], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_MANA_COLOR_GREEN], 1.0);
 
+    // SourceOpeningDieChoice
+    const SO_DIE_RED: &str = "so_die_red";
+    const SO_DIE_WHITE: &str = "so_die_white";
+    state.players[0].pending.active = Some(ActivePending::SourceOpeningDieChoice {
+        owner_id: state.players[0].id.clone(),
+        options: [
+            mk_types::pending::SourceOpeningDieOption {
+                die_id: SourceDieId::from(SO_DIE_RED),
+                color: BasicManaColor::Red,
+            },
+            mk_types::pending::SourceOpeningDieOption {
+                die_id: SourceDieId::from(SO_DIE_WHITE),
+                color: BasicManaColor::White,
+            },
+        ]
+        .into_iter()
+        .collect(),
+    });
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let encoded = encode_actions(&state, 0, &legal.actions);
+    assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_MANA_COLOR_WHITE], 1.0);
+
     // SelectCombatEnemy
     state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
         unit_instance_id: None,

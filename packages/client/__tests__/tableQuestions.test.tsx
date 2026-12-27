@@ -48,6 +48,7 @@ import {
   PENDING_KIND_DISCARD_FOR_BONUS,
   PENDING_KIND_REST_WOUND_DISCARD,
   PENDING_KIND_SITE_REWARD_CHOICE,
+  PENDING_KIND_SOURCE_OPENING_DIE_CHOICE,
   PENDING_KIND_SOURCE_OPENING_REROLL,
   PENDING_KIND_UNIT_MAINTENANCE,
   type ClientPendingInfo,
@@ -1073,6 +1074,49 @@ describe("remaining legal-action workflows (#1230)", () => {
       "Move 2 (+2 per wound)",
       "Influence 2 (+2 per wound) Made stronger by discarding 2 cards",
     ]);
+  });
+
+  it("shows SourceOpeningDieChoice via ChoiceSelection without rewriting heading to Pay with", () => {
+    const pickGreen: LegalAction = { ResolveChoice: { choice_index: 0 } };
+    const pickBlue: LegalAction = { ResolveChoice: { choice_index: 1 } };
+    const sendAction = mock((_action: LegalAction, _epoch?: number) => true);
+    const epoch = 4;
+    const context = createMockGameContext(
+      createMinimalState({
+        players: [
+          createMinimalPlayer({
+            pending: pendingOf(PENDING_KIND_SOURCE_OPENING_DIE_CHOICE, {
+              label: "Source Opening: choose extra die",
+              options: ["Green Source die", "Blue Source die"],
+            }),
+          }),
+        ],
+      }),
+      [pickGreen, pickBlue],
+      sendAction,
+      { epoch },
+    );
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={context}>
+          <CardInteractionProvider>
+            <ChoiceSelection />
+          </CardInteractionProvider>
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      expect(dom.container.textContent).toContain("Source Opening: choose extra die");
+      expect(dom.container.textContent).not.toContain("Pay with");
+      const buttons = dom.queryAll("button");
+      expect(buttons.map((b) => b.textContent)).toEqual(["Green Source die", "Blue Source die"]);
+      act(() => buttons[0]?.click());
+      expect(sendAction).toHaveBeenCalledWith(pickGreen, epoch);
+      act(() => buttons[1]?.click());
+      expect(sendAction).toHaveBeenLastCalledWith(pickBlue, epoch);
+    } finally {
+      dom.unmount();
+    }
   });
 
   it("shows SourceOpeningReroll die-color note from pending.options and dispatches both choices", () => {
