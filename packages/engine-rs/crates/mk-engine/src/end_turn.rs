@@ -1544,6 +1544,7 @@ fn advance_turn_with_round_end_candidates(
         player.skill_cooldowns.used_this_combat.clear();
         if !crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true) {
             apply_turn_start_site_mana(state, current_player_idx);
+            maybe_offer_sparing_power(state, current_player_idx);
         }
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
@@ -1767,6 +1768,7 @@ pub(crate) fn finish_ghostly_limited_combat(
     } else {
         refresh_or_clear_turn_start_tactic_pending(state, player_idx);
         apply_turn_start_site_mana(state, player_idx);
+        maybe_offer_sparing_power(state, player_idx);
     }
     EndTurnResult::NextPlayer {
         next_player_idx: player_idx,

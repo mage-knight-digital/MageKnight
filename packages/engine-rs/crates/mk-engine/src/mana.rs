@@ -74,6 +74,70 @@ pub(crate) fn is_gold_die_reroll_or_reset_blocked(state: &GameState, die: &Sourc
             .any(|other| is_in_source(state, other) && other.color != ManaColor::Gold)
 }
 
+/// Mana Search priority die: gold or depleted dice must be picked before other Source dice.
+pub(crate) fn is_mana_search_priority_die(die: &SourceDie) -> bool {
+    die.color == ManaColor::Gold || die.is_depleted
+}
+
+/// Whether `pool_index` within `rerollable_die_indices` is currently selectable for Mana Search,
+/// enforcing that all unselected gold/depleted dice in the pool must be picked before any other die.
+pub(crate) fn is_mana_search_pool_index_selectable(
+    state: &GameState,
+    rerollable_die_indices: &[usize],
+    selected: &[usize],
+    pool_index: usize,
+) -> bool {
+    let Some(&die_idx) = rerollable_die_indices.get(pool_index) else {
+        return false;
+    };
+    let Some(die) = state.source.dice.get(die_idx) else {
+        return false;
+    };
+    if is_mana_search_priority_die(die) {
+        return true;
+    }
+    !rerollable_die_indices
+        .iter()
+        .enumerate()
+        .any(|(other_pool_idx, &other_die_idx)| {
+            !selected.contains(&other_pool_idx)
+                && state
+                    .source
+                    .dice
+                    .get(other_die_idx)
+                    .is_some_and(is_mana_search_priority_die)
+        })
+}
+
+/// Defense-in-depth validation on Mana Search confirmation: if any non-priority die was selected,
+/// no priority (gold/depleted) die may remain unselected in the rerollable pool.
+pub(crate) fn validate_mana_search_selection(
+    state: &GameState,
+    rerollable_die_indices: &[usize],
+    selected: &[usize],
+) -> bool {
+    let selected_non_priority = selected.iter().any(|&pool_idx| {
+        rerollable_die_indices
+            .get(pool_idx)
+            .and_then(|&die_idx| state.source.dice.get(die_idx))
+            .is_some_and(|die| !is_mana_search_priority_die(die))
+    });
+    if !selected_non_priority {
+        return true;
+    }
+    !rerollable_die_indices
+        .iter()
+        .enumerate()
+        .any(|(pool_idx, &die_idx)| {
+            !selected.contains(&pool_idx)
+                && state
+                    .source
+                    .dice
+                    .get(die_idx)
+                    .is_some_and(is_mana_search_priority_die)
+        })
+}
+
 fn is_round_claim(state: &GameState, die_id: &SourceDieId) -> bool {
     state.active_modifiers.iter().any(|modifier| {
         matches!(

@@ -208,6 +208,12 @@ pub(super) fn can_initiate_mana_search(state: &GameState, player_idx: usize) -> 
     if player.flags.contains(PlayerFlags::TACTIC_FLIPPED) {
         return false;
     }
+    // Rule: "Once per turn, before you use mana from the Source, ..."
+    if player.flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE)
+        || !player.used_die_ids.is_empty()
+    {
+        return false;
+    }
 
     // At least one rerollable die must exist
     state.source.dice.iter().any(|die| {

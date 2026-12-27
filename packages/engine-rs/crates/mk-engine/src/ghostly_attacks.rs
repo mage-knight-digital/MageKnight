@@ -272,6 +272,7 @@ pub(crate) fn apply_resolve_ghostly_attack(
             } else {
                 crate::end_turn::apply_turn_start_site_mana(state, player_idx);
             }
+            crate::end_turn::maybe_offer_sparing_power(state, player_idx);
             state
                 .pending_ghostly_attack
                 .as_mut()
