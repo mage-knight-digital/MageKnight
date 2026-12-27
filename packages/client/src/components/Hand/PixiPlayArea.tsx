@@ -21,8 +21,16 @@ import { getPlayedCardHeight, getPlayedCardSlots, type PlayedCard } from "./play
 const LAY_DOWN_DURATION_MS = 380;
 const SHIFT_DURATION_MS = 220;
 
-const EDGE_COLOR = 0x1b2438;
-const TOKEN_RIM_COLOR = 0xf6f4d6;
+const EDGE_COLOR = 0x1b212e;
+const TRAY_BG_DAY = 0x151b28;
+const TRAY_BG_NIGHT = 0x0e1222;
+const TRAY_BORDER_DAY = 0x9a8150;
+const TRAY_BORDER_NIGHT = 0x7b728e;
+const TRAY_PAD_X = 12;
+const TRAY_PAD_Y = 8;
+const TRAY_RADIUS = 6;
+const CARD_SHADOW_COLOR = 0x050810;
+const TOKEN_RIM_COLOR = 0xf6f1db;
 const FREE_POWER_COLOR = 0xefc337;
 const MANA_TOKEN_COLORS: Record<BasicManaColor, number> = {
   [MANA_RED]: 0xb5352b,
@@ -31,10 +39,15 @@ const MANA_TOKEN_COLORS: Record<BasicManaColor, number> = {
   [MANA_WHITE]: 0xe8e9e4,
 };
 
+function isDomNight(): boolean {
+  return typeof document !== "undefined" && document.documentElement.getAttribute("data-time-of-day") === "night";
+}
+
 interface PixiPlayAreaProps {
   cards: readonly PlayedCard[];
   viewMode: CardFanViewMode;
   isVisible: boolean;
+  inCombat?: boolean;
 }
 
 function describeCard(card: PlayedCard): string {
@@ -48,6 +61,11 @@ function drawCard(card: PlayedCard, height: number, texture: Sprite["texture"]):
   const width = height * CARD_ASPECT;
   const container = new Container();
   container.eventMode = "none";
+
+  const shadow = new Graphics();
+  shadow.roundRect(-width / 2 + 2, -height / 2 + 4, width + 2, height + 2, width * 0.05);
+  shadow.fill({ color: CARD_SHADOW_COLOR, alpha: 0.42 });
+  container.addChild(shadow);
 
   const edge = new Graphics();
   edge.roundRect(-width / 2 - 2, -height / 2 - 2, width + 4, height + 4, width * 0.05);
@@ -65,7 +83,7 @@ function drawCard(card: PlayedCard, height: number, texture: Sprite["texture"]):
     const token = new Graphics();
     token.circle(width / 2 - radius * 0.7, -height / 2 + radius * 0.7, radius);
     token.fill({ color: card.manaColor ? MANA_TOKEN_COLORS[card.manaColor] : FREE_POWER_COLOR });
-    token.stroke({ color: TOKEN_RIM_COLOR, width: Math.max(2, radius * 0.22) });
+    token.stroke({ color: TOKEN_RIM_COLOR, width: Math.max(2, radius * 0.24) });
     container.addChild(token);
   }
   return container;
@@ -78,16 +96,33 @@ interface DrawnPlayedCard {
   readonly manaColor?: BasicManaColor;
 }
 
-export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) {
+export function PixiPlayArea({ cards, viewMode, isVisible, inCombat = false }: PixiPlayAreaProps) {
   const viewport = useViewport();
 
   const drawnCardsRef = useRef<Map<string, DrawnPlayedCard>>(new Map());
+  const trayRef = useRef<Graphics | null>(null);
   const isFirstDrawRef = useRef(true);
 
   const handleTeardown = useCallback(() => {
     drawnCardsRef.current.clear();
     isFirstDrawRef.current = true;
   }, []);
+
+  const handleTrayTeardown = useCallback(() => {
+    trayRef.current = null;
+  }, []);
+
+  const {
+    app: trayApp,
+    overlayLayer: trayOverlayLayer,
+    isReady: isTrayReady,
+    rootContainerRef: trayRootRef,
+  } = usePixiOverlay({
+    label: "play-area-tray",
+    zIndex: PIXI_Z_INDEX.PLAY_AREA_TRAY,
+    interactive: false,
+    onTeardown: handleTrayTeardown,
+  });
 
   const {
     app,
@@ -107,7 +142,10 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
     if (rowRef.current && !rowRef.current.destroyed) {
       rowRef.current.visible = isVisible;
     }
-  }, [isVisible, app, overlayLayer, isReady, rowRef]);
+    if (trayRootRef.current && !trayRootRef.current.destroyed) {
+      trayRootRef.current.visible = isVisible;
+    }
+  }, [isVisible, app, overlayLayer, isReady, rowRef, trayApp, trayOverlayLayer, isTrayReady, trayRootRef]);
 
   useEffect(() => {
     if (!isReady || !rowRef.current) return;
@@ -131,9 +169,57 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
 
       const height = getPlayedCardHeight(viewport);
       const slots = getPlayedCardSlots(cards, viewport, viewMode);
-      const stage = getCardStageRect(viewport);
+      const stage = getCardStageRect(viewport, { inCombat });
       const skipsMotion = isFirstDrawRef.current || prefersReducedMotion();
       isFirstDrawRef.current = false;
+
+      // Ground played cards on a recessed slate tray with tarnished brass hairline on the sibling tray layer.
+      const trayRoot = trayRootRef.current;
+      if (trayRoot && !trayRoot.destroyed) {
+        let tray = trayRef.current;
+        if (cards.length === 0 || slots.length === 0) {
+          if (tray) {
+            tray.parent?.removeChild(tray);
+            tray.destroy();
+            trayRef.current = null;
+          }
+        } else {
+          if (!tray || tray.destroyed) {
+            tray = new Graphics();
+            tray.label = "play-area-tray-bg";
+            tray.eventMode = "none";
+            trayRef.current = tray;
+            trayRoot.addChild(tray);
+          }
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minY = Infinity;
+          let maxY = -Infinity;
+          cards.forEach((card, index) => {
+            const slot = slots[index];
+            if (!slot) return;
+            const cardH = height * slot.scale;
+            const cardW = cardH * CARD_ASPECT;
+            const halfW = (card.isSideways ? cardH : cardW) / 2;
+            const halfH = (card.isSideways ? cardW : cardH) / 2;
+            minX = Math.min(minX, slot.x - halfW);
+            maxX = Math.max(maxX, slot.x + halfW);
+            minY = Math.min(minY, slot.y - halfH);
+            maxY = Math.max(maxY, slot.y + halfH);
+          });
+          const night = isDomNight();
+          const tx = Math.max(4, minX - TRAY_PAD_X);
+          const ty = Math.max(4, minY - TRAY_PAD_Y);
+          const tw = Math.min(viewport.width - tx - 4, maxX - minX + TRAY_PAD_X * 2);
+          const th = maxY - minY + TRAY_PAD_Y * 2;
+          tray.clear();
+          tray.roundRect(tx, ty, tw, th, TRAY_RADIUS);
+          tray.fill({ color: night ? TRAY_BG_NIGHT : TRAY_BG_DAY, alpha: 0.78 });
+          tray.stroke({ color: night ? TRAY_BORDER_NIGHT : TRAY_BORDER_DAY, width: 1, alpha: 0.62 });
+          tray.roundRect(tx + 2, ty + 1, Math.max(0, tw - 4), 2, 1);
+          tray.fill({ color: 0x05070e, alpha: 0.45 });
+        }
+      }
 
       cards.forEach((card, index) => {
         const slot = slots[index];
@@ -195,7 +281,7 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
     return () => {
       isStale = true;
     };
-  }, [cards, viewport, viewMode, app, overlayLayer, isReady, rowRef, animationManagerRef, isDestroyedRef]);
+  }, [cards, viewport, viewMode, inCombat, app, overlayLayer, isReady, isTrayReady, rowRef, trayRootRef, animationManagerRef, isDestroyedRef]);
 
   if (cards.length === 0) return null;
 

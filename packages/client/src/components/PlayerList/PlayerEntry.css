@@ -6,26 +6,29 @@
   padding: 0.4em 0.8em 0.5em;
   line-height: 1.25;
   color: var(--text-secondary);
-  background: var(--table-deep);
+  background: var(--plate-surface);
+  border-right: 1px solid var(--brass-subtle);
+  border-bottom: 1px solid var(--brass-subtle);
+  box-shadow: var(--bevel-highlight);
 }
 
 .player-entry--active { color: var(--text-primary); background: var(--table-lit); box-shadow: inset 0 0.2em 0 var(--accent); }
 
 .player-entry__hero { font-family: var(--font-title); font-size: 1.25em; color: var(--text-primary); }
-.player-entry__you { margin-left: 0.5em; font-family: var(--font-ui); font-size: 0.72em; color: var(--text-secondary); }
+.player-entry__you { margin-left: 0.5em; font-family: var(--font-ui); font-size: max(11px, 0.72em); color: var(--text-secondary); }
 .player-entry__team {
   margin-left: 0.45em;
   padding: 0.05em 0.4em;
   border-radius: 3px;
   font-family: var(--font-ui);
-  font-size: 0.65em;
+  font-size: max(11px, 0.65em);
   font-weight: 600;
   vertical-align: middle;
 }
 .player-entry__team--team_a { background: rgba(68, 138, 255, 0.22); color: #90caf9; }
 .player-entry__team--team_b { background: rgba(255, 112, 67, 0.22); color: #ffab91; }
-.player-entry__standing { font-size: 0.95em; }
+.player-entry__standing { font-size: max(11px, 0.95em); font-variant-numeric: tabular-nums lining-nums; }
 .player-entry__fame--negative { color: #ffab91; }
-.player-entry__skip { font-size: 0.95em; color: var(--resist-fire); }
+.player-entry__skip { font-size: max(11px, 0.95em); color: var(--resist-fire); }
 .player-entry--eliminated { opacity: 0.55; }
-.player-entry__eliminated { font-size: 0.95em; color: var(--resist-fire); font-weight: 600; }
+.player-entry__eliminated { font-size: max(11px, 0.95em); color: var(--resist-fire); font-weight: 600; }

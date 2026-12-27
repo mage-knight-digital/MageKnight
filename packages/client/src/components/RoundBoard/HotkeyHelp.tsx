@@ -2,7 +2,7 @@
  * HotkeyHelp - every key the table listens for.
  */
 
-import { Fragment, useEffect, useId } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import "./HotkeyHelp.css";
 
@@ -59,6 +59,8 @@ interface HotkeyHelpProps {
 function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
   const titleId = useId();
   const heldKeyboard = useHeldKeyboard();
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollDown, setCanScrollDown] = useState(false);
 
   // Close on Escape and block table shortcuts (Ctrl+Z, W, 1-4, L, etc.) behind the modal.
   useEffect(() => {
@@ -91,6 +93,26 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
     };
   }, [onClose, heldKeyboard.ref]);
 
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const update = () => {
+      const scrollable = el.scrollHeight - el.clientHeight - el.scrollTop > 4;
+      setCanScrollDown((prev) => (prev === scrollable ? prev : scrollable));
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(update);
+      observer.observe(el);
+    }
+    return () => {
+      el.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, []);
+
   return (
     <div className="hotkey-help__overlay" onClick={onClose}>
       <div
@@ -108,7 +130,11 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
           </button>
         </div>
 
-        <div className="hotkey-help__content">
+        <div
+          className="hotkey-help__content"
+          ref={contentRef}
+          data-can-scroll-down={canScrollDown ? "true" : undefined}
+        >
           {KEY_GROUPS.map(({ title, keys }) => (
             <section key={title} className="hotkey-help__section">
               <h3 className="hotkey-help__section-title">{title}</h3>
@@ -120,6 +146,11 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
                   </Fragment>
                 ))}
               </dl>
+              {title === "Offers" && (
+                <p className="hotkey-help__note">
+                  While Offers is open, Q / W / E switch offer tabs instead of your side of the table.
+                </p>
+              )}
             </section>
           ))}
         </div>

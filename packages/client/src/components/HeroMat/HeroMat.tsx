@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from "react";
+import { memo, useId, useMemo, useState, type ReactNode } from "react";
 import {
   formatEntityName,
   HERO_NAMES,
@@ -9,15 +9,18 @@ import {
   type HeroId,
 } from "@mage-knight/shared";
 import { assetUrl, getHeroTokenUrl } from "../../assets/assetPaths";
+import { UI_ART } from "../../assets/ui";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
 import { useGame } from "../../hooks/useGame";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
+import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractTurnOptions } from "../../rust/legalActionUtils";
 import type { LegalAction, TacticId } from "../../rust/types";
-import { getCrystalSpriteStyle, getTacticSpriteStyle } from "../../utils/cardAtlas";
+import { getCrystalSpriteStyle, getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
+import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { skillImagePath } from "../../utils/skillImagePath";
 import { getSkillDescription } from "../../rust/generated/skillDescriptions";
 import { getTableUnit } from "../../utils/tableLayout";
@@ -35,6 +38,14 @@ const TACTIC_CLOSE_UP_SCALE = 2.6;
 const FAME_BANNER_URL = assetUrl("icons/fame.png");
 const ARMOR_URL = assetUrl("icons/armor.png");
 
+function getSkillMonogram(skillName: string): string {
+  const words = skillName.trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0]?.[0] ?? ""}${words[1]?.[0] ?? ""}`.toUpperCase();
+  }
+  return skillName.trim().slice(0, 2).toUpperCase();
+}
+
 interface SkillTokenProps {
   readonly skillId: string;
   readonly action: LegalAction | undefined;
@@ -45,16 +56,26 @@ interface SkillTokenProps {
 /** The token can always be pointed at to read what it does, even when it can't be used. */
 function SkillToken({ skillId, action, label, onUse }: SkillTokenProps) {
   const textId = useId();
+  const src = skillImagePath(skillId);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const shortName = formatEntityName(skillId);
   return (
     <span>
       <button
         type="button"
         className="hero-mat__skill"
+        aria-label={failedSrc === src ? label : undefined}
         aria-disabled={!action}
         aria-describedby={textId}
         onClick={() => action && onUse(action)}
       >
-        <img src={skillImagePath(skillId)} alt={label} />
+        {failedSrc === src ? (
+          <span className="hero-mat__skill-fallback" aria-hidden="true" title={label}>
+            <span className="hero-mat__skill-monogram">{getSkillMonogram(shortName)}</span>
+          </span>
+        ) : (
+          <img src={src} alt={label} onError={() => setFailedSrc(src)} />
+        )}
       </button>
       <span className="hero-mat__closer" role="tooltip" id={textId}>
         <strong className="hero-mat__closer-name">{label}</strong>
@@ -74,8 +95,23 @@ interface TacticCardProps {
 
 function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardProps) {
   const name = formatEntityName(tacticId);
-  const sprite = getTacticSpriteStyle(tacticId, height);
-  const closeUp = getTacticSpriteStyle(tacticId, height * TACTIC_CLOSE_UP_SCALE);
+  const spriteData = getTacticSpriteData(tacticId);
+  const closeUpHeight = height * TACTIC_CLOSE_UP_SCALE;
+  const thumb = useWarmedSpriteCanvas(spriteData, `tactic:${tacticId}`, height, CARD_ASPECT, true, false);
+  const closeUp = useWarmedSpriteCanvas(
+    spriteData,
+    `tactic-close:${tacticId}`,
+    closeUpHeight,
+    CARD_ASPECT,
+    true,
+    false,
+  );
+  const spriteStyle = thumb.useWarmedCanvas || thumb.isAwaitingSheet
+    ? { width: `${thumb.displayWidth}px`, height: `${height}px` }
+    : getTacticSpriteStyle(tacticId, height);
+  const closeUpStyle = closeUp.useWarmedCanvas || closeUp.isAwaitingSheet
+    ? { width: `${closeUp.displayWidth}px`, height: `${closeUpHeight}px` }
+    : getTacticSpriteStyle(tacticId, closeUpHeight);
   const className = isFlipped ? "hero-mat__tactic hero-mat__tactic--spent" : "hero-mat__tactic";
   return (
     <>
@@ -86,12 +122,22 @@ function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardPr
         aria-label={action ? `Use ${name}` : `Your tactic: ${name}`}
         onClick={() => action && onUse(action)}
       >
-        {sprite && <span className="hero-mat__tactic-art" style={sprite} />}
+        {spriteStyle && (
+          <span className="hero-mat__tactic-art" style={spriteStyle} data-sprite-src={thumb.spriteSrc}>
+            {thumb.useWarmedCanvas && (
+              <canvas ref={thumb.canvasRef} style={{ display: "block", width: "100%", height: "100%" }} />
+            )}
+          </span>
+        )}
         {action && <span className="hero-mat__tactic-use">Use</span>}
       </button>
-      {closeUp && (
+      {closeUpStyle && (
         <span className="hero-mat__closer hero-mat__closer--card" aria-hidden="true">
-          <span className="hero-mat__tactic-art" style={closeUp} />
+          <span className="hero-mat__tactic-art" style={closeUpStyle} data-sprite-src={closeUp.spriteSrc}>
+            {closeUp.useWarmedCanvas && (
+              <canvas ref={closeUp.canvasRef} style={{ display: "block", width: "100%", height: "100%" }} />
+            )}
+          </span>
         </span>
       )}
     </>
@@ -104,7 +150,7 @@ interface HeroMatProps {
 }
 
 /** Your own pieces: hero, armor, fame, crystals, skills and the round's tactic. */
-export function HeroMat({ tabs }: HeroMatProps) {
+export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const { state, legalActions, sendAction, epoch } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
@@ -177,6 +223,7 @@ export function HeroMat({ tabs }: HeroMatProps) {
       <div className="hero-mat__body">
         <div className="hero-mat__portrait">
           <img src={getHeroTokenUrl(player.hero as HeroId)} alt="" />
+          <img className="hero-mat__bezel" src={UI_ART.heroHexBezel} alt="" aria-hidden="true" />
         </div>
 
         <div className="hero-mat__facts">
@@ -252,4 +299,4 @@ export function HeroMat({ tabs }: HeroMatProps) {
       </ul>
     </section>
   );
-}
+});

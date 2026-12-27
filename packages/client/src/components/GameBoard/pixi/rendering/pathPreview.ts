@@ -30,7 +30,9 @@ export function renderPathPreview(
   path: HexCoord[],
   isTerminal: boolean
 ): void {
-  layers.pathPreview.removeChildren();
+  for (const child of layers.pathPreview.removeChildren()) {
+    child.destroy({ children: true });
+  }
 
   if (path.length < 2) return;
 

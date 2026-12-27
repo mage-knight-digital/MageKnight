@@ -5,8 +5,19 @@
 import { COMBAT_PHASE_RANGED_SIEGE, ENEMIES } from "@mage-knight/shared";
 import type { CombatActions } from "../../hooks/useCombatActions";
 import { getEnemyDamageAssignment } from "../../rust/legalActionUtils";
-import type { ClientCombatEnemy, ClientCombatState, ClientEnemyAttackDamage, LegalAction } from "../../rust/types";
+import type {
+  ClientCombatAccumulator,
+  ClientCombatEnemy,
+  ClientCombatState,
+  ClientEnemyAttackDamage,
+  LegalAction,
+} from "../../rust/types";
 import { formatDamageAmount, getEnemyAttacks } from "../../utils/enemyAttacks";
+import {
+  getAttackMovePreview,
+  getBlockMovePreview,
+  type EnemyMovePreview,
+} from "./combatMathPreview";
 
 export interface EnemyMove {
   readonly id: string;
@@ -15,6 +26,8 @@ export interface EnemyMove {
   readonly action?: LegalAction;
   /** Allowed, but nothing you hold out yet would come of it. */
   readonly isQuiet?: boolean;
+  /** Live threshold preview derived from the current combat accumulator. */
+  readonly preview?: EnemyMovePreview;
 }
 
 /** Enemies that summoned others leave the client's list but keep their place in the engine's. */
@@ -64,6 +77,8 @@ export function getEnemyMoves(
   combat: ClientCombatState,
   actions: CombatActions,
   hasAttack = true,
+  accumulator?: ClientCombatAccumulator,
+  selectedTargets?: readonly number[],
 ): readonly EnemyMove[] {
   if (enemy.isDefeated) return [];
 
@@ -72,7 +87,13 @@ export function getEnemyMoves(
   const moves: EnemyMove[] = [];
 
   for (const { attackIndex, action } of actions.blockActions.filter(isThisEnemy)) {
-    moves.push({ id: `block-${attackIndex}`, label: nameAttack("Block", attackIndex, attackCount), action });
+    const preview = getBlockMovePreview(enemy, attackIndex, accumulator);
+    moves.push({
+      id: `block-${attackIndex}`,
+      label: nameAttack("Block", attackIndex, attackCount),
+      action,
+      preview,
+    });
   }
   for (const { action } of actions.cumbersomeActions.filter(isThisEnemy)) {
     moves.push({ id: "cumbersome", label: "Spend 1 Move to weaken it", action });
@@ -90,12 +111,14 @@ export function getEnemyMoves(
     moves.push({ id: "damage", label: nameDamageMove(getAttackDamage(enemy, damage.attackIndex)) });
   }
 
-  const targetIndex = getAttackTargets(combat).indexOf(enemy);
+  const attackTargets = getAttackTargets(combat);
+  const targetIndex = attackTargets.indexOf(enemy);
   const target = actions.subsetSelectOptions.find((option) => option.index === targetIndex);
   if (target) {
     // With no ranged or siege attack out, moving on to the block is the likely move.
     const isQuiet = combat.phase === COMBAT_PHASE_RANGED_SIEGE && !hasAttack;
-    moves.push({ id: "target", label: "Attack this enemy", action: target.action, isQuiet });
+    const preview = getAttackMovePreview(enemy, combat, accumulator, selectedTargets, attackTargets);
+    moves.push({ id: "target", label: "Attack this enemy", action: target.action, isQuiet, preview });
   }
 
   return moves;

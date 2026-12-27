@@ -45,3 +45,39 @@ describe("pixiTextureLoader placeholder fallback counter", () => {
     }
   });
 });
+
+describe("pixiTextureLoader Bun HMR transform", () => {
+  it("compiles self-accepting HMR via direct hmr.accept() so Bun dev server never throws indirect-access errors", async () => {
+    const clientDir = new URL("..", import.meta.url).pathname;
+    const probe = [
+      'import homepage from "./index.html";',
+      "const server = Bun.serve({ port: 0, development: { hmr: true }, routes: { '/': homepage } });",
+      "try {",
+      "  const html = await fetch(server.url).then((r) => r.text());",
+      '  const match = html.match(/src="(\\/_bun\\/client\\/[^"]+\\.js)"/);',
+      '  if (!match) throw new Error("Missing HMR client chunk in HTML");',
+      "  const js = await fetch(new URL(match[1], server.url)).then((r) => r.text());",
+      '  const idx = js.indexOf("[HMR] pixiTextureLoader");',
+      '  if (idx === -1) throw new Error("Missing pixiTextureLoader HMR block");',
+      "  console.log(js.slice(Math.max(0, idx - 140), idx + 60));",
+      "} finally {",
+      "  server.stop(true);",
+      "}",
+    ].join("\n");
+
+    const proc = Bun.spawn([process.execPath, "-e", probe], {
+      cwd: clientDir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stdout).toContain("hmr.accept()");
+    expect(stdout).not.toContain("indirectHot.accept");
+    expect(stdout).not.toContain("hotMeta");
+  }, 15_000);
+});

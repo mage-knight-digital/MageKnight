@@ -167,10 +167,10 @@ export const ENEMY_CARD_CONSTANTS = {
  * Root layout for an enemy card - vertical stack centered
  * Children are stacked vertically with consistent gap
  */
-export function enemyCardRootLayout(): Partial<LayoutStyles> {
+export function enemyCardRootLayout(gap: number = ENEMY_CARD_CONSTANTS.ROW_GAP): Partial<LayoutStyles> {
   return {
     flexDirection: "column",
-    gap: ENEMY_CARD_CONSTANTS.ROW_GAP,
+    gap,
     alignItems: "center",
   };
 }

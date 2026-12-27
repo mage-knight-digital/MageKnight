@@ -1,0 +1,273 @@
+/**
+ * Canonical client-side attack & block threshold preview derived strictly from
+ * ClientCombatState and ClientPlayer.combatAccumulator, mirroring mk-engine's
+ * `combat_resolution.rs` (`efficient + Math.floor(inefficient / 2)`).
+ */
+
+import {
+  ABILITY_DEFEND,
+  ABILITY_FORTIFIED,
+  ABILITY_SWIFT,
+  COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_RANGED_SIEGE,
+  ELEMENT_COLD_FIRE,
+  ELEMENT_FIRE,
+  ELEMENT_ICE,
+  ELEMENT_PHYSICAL,
+  RESIST_FIRE,
+  RESIST_ICE,
+  RESIST_PHYSICAL,
+  type Element,
+  type ResistanceType,
+} from "@mage-knight/shared";
+import type {
+  ClientCombatAccumulator,
+  ClientCombatEnemy,
+  ClientCombatState,
+  ElementalValues,
+} from "../../rust/types";
+import { getEnemyAttacks } from "../../utils/enemyAttacks";
+
+export type EnemyMovePreviewTone = "pass" | "warn" | "muted";
+
+export interface EnemyMovePreview {
+  /** Full readout displayed on button hover or keyboard focus. */
+  readonly label: string;
+  /** Compact chip displayed inline on the resting move button when points are accumulated. */
+  readonly shortBadge: string;
+  readonly tone: EnemyMovePreviewTone;
+}
+
+function addElements(...parts: readonly ElementalValues[]): ElementalValues {
+  return {
+    physical: parts.reduce((sum, p) => sum + p.physical, 0),
+    fire: parts.reduce((sum, p) => sum + p.fire, 0),
+    ice: parts.reduce((sum, p) => sum + p.ice, 0),
+    coldFire: parts.reduce((sum, p) => sum + p.coldFire, 0),
+  };
+}
+
+function unionResistances(enemies: readonly ClientCombatEnemy[]): readonly ResistanceType[] {
+  const seen = new Set<ResistanceType>();
+  for (const enemy of enemies) {
+    const res = enemy.effectiveResistances ?? enemy.resistances;
+    for (const r of res) seen.add(r);
+  }
+  return [...seen];
+}
+
+function isBlockElementEfficient(blockElement: Element, attackElement: Element): boolean {
+  switch (attackElement) {
+    case ELEMENT_PHYSICAL:
+      return true;
+    case ELEMENT_FIRE:
+      return blockElement === ELEMENT_ICE || blockElement === ELEMENT_COLD_FIRE;
+    case ELEMENT_ICE:
+      return blockElement === ELEMENT_FIRE || blockElement === ELEMENT_COLD_FIRE;
+    case ELEMENT_COLD_FIRE:
+      return blockElement === ELEMENT_COLD_FIRE;
+  }
+}
+
+export function calculateEffectiveAttackPower(
+  elements: ElementalValues,
+  resistances: readonly ResistanceType[],
+): { readonly effective: number; readonly wasHalved: boolean } {
+  const hasPhys = resistances.includes(RESIST_PHYSICAL);
+  const hasFire = resistances.includes(RESIST_FIRE);
+  const hasIce = resistances.includes(RESIST_ICE);
+  const hasColdFire = hasFire && hasIce;
+
+  let efficient = 0;
+  let inefficient = 0;
+  const pairs: readonly (readonly [number, boolean])[] = [
+    [elements.physical, hasPhys],
+    [elements.fire, hasFire],
+    [elements.ice, hasIce],
+    [elements.coldFire, hasColdFire],
+  ];
+  for (const [value, resisted] of pairs) {
+    if (resisted) inefficient += value;
+    else efficient += value;
+  }
+  return {
+    effective: efficient + Math.floor(inefficient / 2),
+    wasHalved: inefficient > 0,
+  };
+}
+
+export function calculateEffectiveBlockPower(
+  blockElements: ElementalValues,
+  attackElement: Element,
+): { readonly effective: number; readonly wasHalved: boolean } {
+  let efficient = 0;
+  let inefficient = 0;
+  const pairs: readonly (readonly [Element, number])[] = [
+    [ELEMENT_PHYSICAL, blockElements.physical],
+    [ELEMENT_FIRE, blockElements.fire],
+    [ELEMENT_ICE, blockElements.ice],
+    [ELEMENT_COLD_FIRE, blockElements.coldFire],
+  ];
+  for (const [element, value] of pairs) {
+    if (isBlockElementEfficient(element, attackElement)) efficient += value;
+    else inefficient += value;
+  }
+  return {
+    effective: efficient + Math.floor(inefficient / 2),
+    wasHalved: inefficient > 0,
+  };
+}
+
+export function getAttackMovePreview(
+  enemy: ClientCombatEnemy,
+  combat: ClientCombatState,
+  accumulator: ClientCombatAccumulator | undefined,
+  selectedTargets: readonly number[] | undefined,
+  attackTargets: readonly (ClientCombatEnemy | undefined)[],
+): EnemyMovePreview | undefined {
+  if (!accumulator || enemy.isDefeated) return undefined;
+  if (combat.phase !== COMBAT_PHASE_RANGED_SIEGE && combat.phase !== COMBAT_PHASE_ATTACK) {
+    return undefined;
+  }
+
+  const { attack } = accumulator;
+  const isRangedPhase = combat.phase === COMBAT_PHASE_RANGED_SIEGE;
+  const isFortified =
+    enemy.abilities.includes(ABILITY_FORTIFIED) ||
+    combat.isAtFortifiedSite ||
+    combat.isWallFortified;
+
+  if (isRangedPhase && isFortified && attack.siege === 0 && attack.ranged > 0) {
+    return {
+      label: "Needs Siege",
+      shortBadge: "Siege",
+      tone: "warn",
+    };
+  }
+
+  const usableElements = isRangedPhase
+    ? isFortified
+      ? attack.siegeElements
+      : addElements(attack.rangedElements, attack.siegeElements)
+    : addElements(attack.normalElements, attack.rangedElements, attack.siegeElements);
+
+  const selectedEnemies = new Set<ClientCombatEnemy>();
+  if (combat.declaredAttackTargets && combat.declaredAttackTargets.length > 0) {
+    for (const id of combat.declaredAttackTargets) {
+      const match = combat.enemies.find((e) => e.instanceId === id && !e.isDefeated);
+      if (match) selectedEnemies.add(match);
+    }
+  } else if (selectedTargets && selectedTargets.length > 0) {
+    for (const idx of selectedTargets) {
+      const match = attackTargets[idx];
+      if (match && !match.isDefeated) selectedEnemies.add(match);
+    }
+  }
+  const includesThisEnemy = selectedEnemies.has(enemy);
+  const group = includesThisEnemy ? [...selectedEnemies] : [...selectedEnemies, enemy];
+  const groupIds = new Set(group.map((e) => e.instanceId));
+  const useDeclaredArmor =
+    includesThisEnemy &&
+    combat.declaredAttackArmorNeeded !== null &&
+    combat.declaredAttackTargets?.includes(enemy.instanceId) === true;
+
+  const baseArmorNeeded = useDeclaredArmor
+    ? (combat.declaredAttackArmorNeeded ?? enemy.effectiveArmor)
+    : group.reduce((sum, e) => sum + e.effectiveArmor, 0);
+
+  // If another living enemy has Defend and isn't already accounted for by declaredAttackArmorNeeded,
+  // avoid promising "Defeats" when Defend could add armor.
+  const hasUncountedDefend =
+    !useDeclaredArmor &&
+    combat.enemies.some(
+      (other) =>
+        !other.isDefeated &&
+        !groupIds.has(other.instanceId) &&
+        other.abilities.includes(ABILITY_DEFEND),
+    );
+
+  const resistances = unionResistances(group);
+  const { effective, wasHalved } = calculateEffectiveAttackPower(usableElements, resistances);
+  const rawTotal =
+    usableElements.physical + usableElements.fire + usableElements.ice + usableElements.coldFire;
+
+  if (rawTotal === 0) {
+    return {
+      label: hasUncountedDefend ? `Needs ${baseArmorNeeded}+ atk` : `Needs ${baseArmorNeeded} atk`,
+      shortBadge: `0/${baseArmorNeeded}`,
+      tone: "muted",
+    };
+  }
+
+  if (effective >= baseArmorNeeded) {
+    if (enemy.isFactionLeader && group.length === 1 && !hasUncountedDefend && baseArmorNeeded > 0) {
+      const levels = Math.floor(effective / baseArmorNeeded);
+      return {
+        label: `✓ Marks ${levels} Lv`,
+        shortBadge: `-${levels}Lv`,
+        tone: "pass",
+      };
+    }
+    if (hasUncountedDefend) {
+      return {
+        label: `${effective} vs ${baseArmorNeeded}+ (Defend)`,
+        shortBadge: `${effective}/${baseArmorNeeded}+`,
+        tone: "muted",
+      };
+    }
+    return {
+      label: `✓ Defeats (${effective}/${baseArmorNeeded})`,
+      shortBadge: "✓ Defeats",
+      tone: "pass",
+    };
+  }
+
+  const short = baseArmorNeeded - effective;
+  const resTag = wasHalved ? " ½" : "";
+  return {
+    label: `${short} short (${effective}/${baseArmorNeeded}${resTag})`,
+    shortBadge: `-${short}`,
+    tone: "warn",
+  };
+}
+
+export function getBlockMovePreview(
+  enemy: ClientCombatEnemy,
+  attackIndex: number,
+  accumulator: ClientCombatAccumulator | undefined,
+): EnemyMovePreview | undefined {
+  if (!accumulator || enemy.isDefeated) return undefined;
+  const entry = getEnemyAttacks(enemy)[attackIndex];
+  if (!entry) return undefined;
+
+  const isSwift = enemy.abilities.includes(ABILITY_SWIFT);
+  const required = isSwift ? entry.damage * 2 : entry.damage;
+  const { effective, wasHalved } = calculateEffectiveBlockPower(
+    accumulator.blockElements,
+    entry.element,
+  );
+
+  if (accumulator.block === 0) {
+    return {
+      label: `Needs ${required} blk`,
+      shortBadge: `0/${required}`,
+      tone: "muted",
+    };
+  }
+
+  if (effective >= required) {
+    return {
+      label: `✓ Blocks (${effective}/${required})`,
+      shortBadge: "✓ Blocks",
+      tone: "pass",
+    };
+  }
+
+  const short = required - effective;
+  const halfTag = wasHalved ? " ½" : "";
+  return {
+    label: `${short} short (${effective}/${required}${halfTag})`,
+    shortBadge: `-${short}`,
+    tone: "warn",
+  };
+}

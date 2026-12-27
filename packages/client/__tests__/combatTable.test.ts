@@ -20,7 +20,7 @@ import {
   getEnemyMoves,
   getUnmatchedDamage,
 } from "../src/components/Combat/enemyMoves";
-import { fitBadgeWidth } from "../src/components/Combat/PixiEnemyCard";
+import { fitBadgeWidth, getEnemyTraitTags } from "../src/components/Combat/PixiEnemyCard";
 import { EFFECT_ATTACK, EFFECT_BLOCK, EFFECT_DAMAGE } from "../src/components/Combat/PixiScreenEffects";
 import { getNewEffect } from "../src/components/Combat/useCombatEffects";
 import { resolveCombatSealState } from "../src/components/TurnActions/TurnActions";
@@ -403,5 +403,62 @@ describe("cooperative assault target scoping", () => {
       eligibleAttackTargets: ["enemy_0", "enemy_1"],
     });
     expect(getAttackTargets(combat)).toEqual([enemy0, enemy1]);
+  });
+});
+
+describe("Wave 3 dynamic combat vertical budget and enemy trait badges", () => {
+  it("keeps enemy tokens >=24px below CombatPhaseTrack and controls above CardStage across all 6 viewports", () => {
+    const phaseTrackBottom = 108;
+    const plateReserve = 128;
+    for (const viewport of [
+      { width: 1920, height: 1080 },
+      { width: 1440, height: 900 },
+      { width: 1280, height: 720 },
+      { width: 1024, height: 768 },
+      { width: 960, height: 640 },
+      { width: 1280, height: 600 },
+    ]) {
+      const stageTop = Math.round(viewport.height * 0.49);
+      const bottomLimit = Math.max(phaseTrackBottom + 120, stageTop - 16);
+      const row = getEnemyRow(viewport, 3, {
+        phaseTrackBottom,
+        bottomLimit,
+        plateReserveHeight: plateReserve,
+      });
+      const tokenTop = row.centers[0]!.y - row.tokenRadius - 6;
+      expect(tokenTop - phaseTrackBottom).toBeGreaterThanOrEqual(24);
+      expect(row.centers[0]!.y + row.tokenRadius).toBeLessThan(bottomLimit);
+    }
+  });
+
+  it("derives Fortified, Needs Siege, and resistance trait pills without duplicates", () => {
+    const diggers = createCombatEnemy({
+      name: "Diggers",
+      abilities: [ABILITY_FORTIFIED],
+      resistances: [RESIST_FIRE],
+    });
+    const singleLabels = getEnemyTraitTags({
+      enemy: diggers,
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      isAtFortifiedSite: false,
+      isEligibleTarget: false,
+    }).map((t) => t.label);
+    expect(singleLabels).toEqual(["Fortified", "Needs Siege", "Fire Res"]);
+
+    const doubleLabels = getEnemyTraitTags({
+      enemy: diggers,
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      isAtFortifiedSite: true,
+      isEligibleTarget: false,
+    }).map((t) => t.label);
+    expect(doubleLabels).toEqual(["Fortified ×2", "No Ranged/Siege", "Fire Res"]);
+
+    const defeatedLabels = getEnemyTraitTags({
+      enemy: { ...diggers, isDefeated: true },
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      isAtFortifiedSite: true,
+      isEligibleTarget: false,
+    });
+    expect(defeatedLabels).toEqual([]);
   });
 });

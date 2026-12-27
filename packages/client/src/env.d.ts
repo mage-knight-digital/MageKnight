@@ -1,4 +1,6 @@
 declare module "*.css";
+declare module "*.webp";
+declare module "*.png";
 declare const __MK_E2E__: boolean;
 
 interface ImportMetaEnv {
