@@ -249,8 +249,8 @@ pub(super) fn enumerate_cooperative_actions(
 ) {
     let player = &state.players[player_idx];
 
-    // Can't propose if end of round announced
-    if state.end_of_round_announced_by.is_some() {
+    // Can't propose if end of round announced or scenario end triggered (rulebook §2a)
+    if state.end_of_round_announced_by.is_some() || state.scenario_end_triggered {
         return;
     }
 
@@ -300,19 +300,22 @@ pub(super) fn enumerate_cooperative_actions(
             continue;
         }
 
-        // Generate all valid distributions and emit a Propose action for each
-        let distributions = cooperative_assault::generate_distributions(
-            target,
-            player_idx,
-            &invitees,
-            garrison_size,
-        );
-        for dist in distributions {
-            actions.push(LegalAction::ProposeCooperativeAssault {
-                hex_coord: anchor,
-                invited_player_idxs: invitees.clone(),
-                distribution: dist,
-            });
+        // Rulebook §3a: the proposer invites one or more suitable Heroes and may exclude
+        // any suitable Hero. Enumerate all non-empty subsets in deterministic order.
+        for subset in non_empty_subsets(&invitees) {
+            let distributions = cooperative_assault::generate_distributions(
+                target,
+                player_idx,
+                &subset,
+                garrison_size,
+            );
+            for dist in distributions {
+                actions.push(LegalAction::ProposeCooperativeAssault {
+                    hex_coord: anchor,
+                    invited_player_idxs: subset.clone(),
+                    distribution: dist,
+                });
+            }
         }
     }
 
@@ -338,22 +341,58 @@ pub(super) fn enumerate_cooperative_actions(
                     if let Ok((elite_total, common_total)) =
                         crate::volkare_coop::volkare_army_group_totals(state)
                     {
-                        let mut participants = vec![player_idx];
-                        participants.extend_from_slice(&invitees);
-                        for distribution in crate::volkare_coop::generate_volkare_distributions(
-                            &participants,
-                            elite_total,
-                            common_total,
-                            false,
-                        ) {
-                            actions.push(LegalAction::ProposeVolkareCoop {
-                                invited_player_idxs: invitees.clone(),
-                                distribution,
-                            });
+                        for subset in non_empty_subsets(&invitees) {
+                            let mut participants = Vec::with_capacity(1 + subset.len());
+                            participants.push(player_idx);
+                            participants.extend_from_slice(&subset);
+                            for distribution in crate::volkare_coop::generate_volkare_distributions(
+                                &participants,
+                                elite_total,
+                                common_total,
+                                false,
+                            ) {
+                                actions.push(LegalAction::ProposeVolkareCoop {
+                                    invited_player_idxs: subset.clone(),
+                                    distribution,
+                                });
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/// Generate all non-empty subsets of `items` in deterministic order (by ascending size,
+/// preserving the relative order of `items`).
+fn non_empty_subsets(items: &[usize]) -> Vec<Vec<usize>> {
+    fn combinations(
+        items: &[usize],
+        start: usize,
+        remaining: usize,
+        current: &mut Vec<usize>,
+        out: &mut Vec<Vec<usize>>,
+    ) {
+        if remaining == 0 {
+            out.push(current.clone());
+            return;
+        }
+        let max_start = items.len().saturating_sub(remaining);
+        let Some(candidates) = items.get(start..=max_start) else {
+            return;
+        };
+        for (offset, &item) in candidates.iter().enumerate() {
+            current.push(item);
+            combinations(items, start + offset + 1, remaining - 1, current, out);
+            current.pop();
+        }
+    }
+
+    let mut subsets = Vec::new();
+    let mut current = Vec::with_capacity(items.len());
+    for size in 1..=items.len() {
+        combinations(items, 0, size, &mut current, &mut subsets);
+    }
+    subsets
 }
