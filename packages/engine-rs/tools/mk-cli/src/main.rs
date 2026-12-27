@@ -1586,6 +1586,9 @@ fn unit_ability_str(ability: &mk_data::units::UnitAbility) -> String {
         UnitAbility::InfluenceWithRepCost { value, rep_change } => {
             format!("Influence {} (rep {:+})", value, rep_change)
         }
+        UnitAbility::InfluenceWithInteractionRep { value, rep_change } => {
+            format!("Influence {} (rep {:+} in interaction)", value, rep_change)
+        }
         UnitAbility::MoveOrInfluence { value } => format!("Move or Influence {}", value),
         UnitAbility::AttackOrBlockWoundSelf { value, element } => {
             format!("Attack/Block {} {} (wound self)", value, element_str(*element))

@@ -1970,17 +1970,26 @@ fn shocktroops_coordinated_fire_adds_ranged_and_modifier() {
 }
 
 #[test]
-fn coordinated_fire_only_in_ranged_phase() {
+fn coordinated_fire_allowed_in_ranged_and_attack_not_block() {
     let (mut state, undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_PROWLERS]);
-    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
-    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    // CoordinatedFire (index 0) should NOT be available in Attack phase
-    let action = legal.actions.iter().find(|a| matches!(a,
-        LegalAction::ActivateUnit { unit_instance_id, ability_index: 0, .. }
-        if unit_instance_id.as_str() == "unit_st"
-    ));
-    assert!(action.is_none(), "CoordinatedFire should NOT be available in Attack phase");
+    for (phase, expected) in [
+        (CombatPhase::RangedSiege, true),
+        (CombatPhase::Attack, true),
+        (CombatPhase::Block, false),
+    ] {
+        state.combat.as_mut().unwrap().phase = phase;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let available = legal.actions.iter().any(|a| matches!(a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index: 0, .. }
+            if unit_instance_id.as_str() == "unit_st"
+        ));
+        assert_eq!(
+            available, expected,
+            "CoordinatedFire availability mismatch in {:?}",
+            phase
+        );
+    }
 }
 
 #[test]
@@ -3708,15 +3717,19 @@ fn altem_mages_gain_mana_two_sequential_choices() {
 // --- Ability 2: AltemMagesColdFire ---
 
 #[test]
-fn altem_mages_coldfire_enumerated_in_all_combat_phases() {
-    for phase in [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack] {
+fn altem_mages_coldfire_enumerated_in_block_and_attack_only() {
+    for (phase, expected) in [
+        (CombatPhase::RangedSiege, false),
+        (CombatPhase::Block, true),
+        (CombatPhase::Attack, true),
+    ] {
         let (state, undo) = setup_altem_mages_combat(phase);
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-        let action = legal.actions.iter().find(|a| matches!(a,
+        let available = legal.actions.iter().any(|a| matches!(a,
             LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
             if unit_instance_id.as_str() == "unit_am"
         ));
-        assert!(action.is_some(), "ColdFire should be available in {:?}", phase);
+        assert_eq!(available, expected, "ColdFire availability mismatch in {:?}", phase);
     }
 }
 
@@ -7512,3 +7525,443 @@ fn issue_1262_block_to_assign_damage_enters_interactive_for_payable_thugs() {
         assert!(!state.players[0].units[0].wounded);
     }
 }
+
+// =========================================================================
+// Regression tests: CAND-K4, CAND-K5, CAND-K6
+// =========================================================================
+
+#[test]
+fn coordinated_fire_allowed_in_attack_phase_and_boosts_other_unit() {
+    const SHOCKTROOPS_ID: &str = "unit_st";
+    const PEASANTS_ID: &str = "unit_peasants";
+    const COORDINATED_FIRE_ABILITY: usize = 0;
+    const PEASANTS_ATTACK_ABILITY: usize = 0;
+
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, SHOCKTROOPS_ID, &[ENEMY_PROWLERS]);
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_PEASANTS, PEASANTS_ID));
+
+    // Block phase: CoordinatedFire must NOT be allowed
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let legal_block = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_block.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index: COORDINATED_FIRE_ABILITY }
+            if unit_instance_id.as_str() == SHOCKTROOPS_ID
+        )),
+        "CoordinatedFire must NOT be allowed in Block phase"
+    );
+
+    // Attack phase: CoordinatedFire MUST be allowed (Ranged Attacks are usable in Attack phase)
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let legal_atk = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let fire_action = legal_atk
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index: COORDINATED_FIRE_ABILITY }
+            if unit_instance_id.as_str() == SHOCKTROOPS_ID
+        ))
+        .expect("CoordinatedFire must be enumerated in Attack phase")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &fire_action, legal_atk.epoch).unwrap();
+
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1);
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.ranged_elements.physical,
+        1
+    );
+
+    // Peasants melee Attack 2 should receive +1 CoordinatedFire bonus -> 3
+    activate_unit_ability(&mut state, &mut undo, 0, PEASANTS_ID, PEASANTS_ATTACK_ABILITY);
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.normal, 3,
+        "Peasants Attack 2 should gain +1 from CoordinatedFire activated in Attack phase"
+    );
+}
+
+#[test]
+fn heroes_influence_grants_reputation_only_during_interaction_with_bounds_and_events() {
+    use mk_data::units::UNIT_HEROES;
+    use mk_types::events::GameEvent;
+
+    const HERO_UNIT_ID: &str = "unit_hero";
+    const HERO_INFLUENCE_ABILITY: usize = 2;
+
+    for hero_unit in [
+        UNIT_HERO_BLUE,
+        UNIT_HERO_RED,
+        UNIT_HERO_GREEN,
+        UNIT_HERO_WHITE,
+        UNIT_HEROES,
+    ] {
+        // 1. During interaction (IS_INTERACTING set): Influence +5 AND Reputation +1 + event.
+        {
+            let (mut state, mut undo) = setup_complex_unit(hero_unit, HERO_UNIT_ID);
+            state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+            state.players[0].reputation = 0;
+            state.players[0].influence_points = 0;
+
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            let action = legal
+                .actions
+                .iter()
+                .find(|a| matches!(
+                    a,
+                    LegalAction::ActivateUnit { unit_instance_id, ability_index: HERO_INFLUENCE_ABILITY }
+                    if unit_instance_id.as_str() == HERO_UNIT_ID
+                ))
+                .expect("Heroes Influence ability should be enumerated")
+                .clone();
+            let res = apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+
+            assert_eq!(state.players[0].influence_points, 5, "{hero_unit}: expected +5 influence");
+            assert_eq!(
+                state.players[0].reputation, 1,
+                "{hero_unit}: expected +1 reputation during interaction"
+            );
+            assert!(
+                res.events.iter().any(|e| matches!(
+                    e,
+                    GameEvent::ReputationChanged { old_value: 0, new_value: 1, .. }
+                )),
+                "{hero_unit}: expected ReputationChanged(0 -> 1) event, got {:?}",
+                res.events
+            );
+
+            // Undo must restore both influence and reputation cleanly.
+            let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            assert!(
+                legal_after.actions.iter().any(|a| matches!(a, LegalAction::Undo)),
+                "{hero_unit}: expected Undo to be available after activating Heroes Influence"
+            );
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal_after.epoch)
+                .unwrap();
+            assert_eq!(state.players[0].reputation, 0, "{hero_unit}: Undo should restore reputation");
+            assert_eq!(
+                state.players[0].influence_points, 0,
+                "{hero_unit}: Undo should restore influence"
+            );
+        }
+
+        // 2. Outside interaction (IS_INTERACTING NOT set): Influence +5, Reputation unchanged, no event.
+        {
+            let (mut state, mut undo) = setup_complex_unit(hero_unit, HERO_UNIT_ID);
+            state.players[0].flags.remove(PlayerFlags::IS_INTERACTING);
+            state.players[0].reputation = 0;
+            state.players[0].influence_points = 0;
+
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            let action = legal
+                .actions
+                .iter()
+                .find(|a| matches!(
+                    a,
+                    LegalAction::ActivateUnit { unit_instance_id, ability_index: HERO_INFLUENCE_ABILITY }
+                    if unit_instance_id.as_str() == HERO_UNIT_ID
+                ))
+                .expect("Heroes Influence ability should be enumerated outside interaction")
+                .clone();
+            let res = apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+
+            assert_eq!(state.players[0].influence_points, 5, "{hero_unit}: expected +5 influence");
+            assert_eq!(
+                state.players[0].reputation, 0,
+                "{hero_unit}: must NOT grant reputation outside interaction"
+            );
+            assert!(
+                !res.events
+                    .iter()
+                    .any(|e| matches!(e, GameEvent::ReputationChanged { .. })),
+                "{hero_unit}: must NOT emit ReputationChanged outside interaction"
+            );
+        }
+
+        // 3. During interaction at max reputation (+7): clamped at 7, no ReputationChanged event.
+        {
+            let (mut state, mut undo) = setup_complex_unit(hero_unit, HERO_UNIT_ID);
+            state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+            state.players[0].reputation = 7;
+            state.players[0].influence_points = 0;
+
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            let action = legal
+                .actions
+                .iter()
+                .find(|a| matches!(
+                    a,
+                    LegalAction::ActivateUnit { unit_instance_id, ability_index: HERO_INFLUENCE_ABILITY }
+                    if unit_instance_id.as_str() == HERO_UNIT_ID
+                ))
+                .unwrap()
+                .clone();
+            let res = apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+
+            assert_eq!(state.players[0].influence_points, 5);
+            assert_eq!(state.players[0].reputation, 7, "{hero_unit}: reputation must clamp at +7");
+            assert!(
+                !res.events
+                    .iter()
+                    .any(|e| matches!(e, GameEvent::ReputationChanged { .. })),
+                "{hero_unit}: must NOT emit ReputationChanged when already at max reputation"
+            );
+        }
+    }
+}
+
+#[test]
+fn altem_mages_coldfire_phase_gating_and_choice_filtering() {
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+
+    const ALTEM_ID: &str = "unit_am";
+    const COLDFIRE_ABILITY: usize = 1;
+
+    // 1. RangedSiege WITHOUT AddSiegeToAttacks: ability must NOT be enumerated or accepted.
+    {
+        let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::RangedSiege);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index: COLDFIRE_ABILITY }
+                if unit_instance_id.as_str() == ALTEM_ID
+            )),
+            "AltemMagesColdFire must NOT be enumerated in RangedSiege without AddSiegeToAttacks"
+        );
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from(ALTEM_ID),
+                ability_index: COLDFIRE_ABILITY,
+            },
+            legal.epoch,
+        );
+        assert!(
+            err.is_err(),
+            "AltemMagesColdFire must be rejected in RangedSiege without AddSiegeToAttacks"
+        );
+    }
+
+    // 2. RangedSiege WITH AddSiegeToAttacks: ability IS enumerated, ONLY Attack options allowed,
+    //    Block options rejected, and Attack mirrors into ColdFire Siege.
+    {
+        let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::RangedSiege);
+        state.players[0].pure_mana.clear();
+        state.players[0].crystals = mk_types::state::Crystals::default();
+        state.source.dice.clear();
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("add_siege_test"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(UNIT_ALTEM_MAGES),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::AddSiegeToAttacks,
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let activate = legal
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index: COLDFIRE_ABILITY }
+                if unit_instance_id.as_str() == ALTEM_ID
+            ))
+            .expect("AltemMagesColdFire should be enumerated in RangedSiege with AddSiegeToAttacks")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &activate, legal.epoch).unwrap();
+
+        let legal2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal2
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 0 })),
+            "GainColdFireAttack (index 0) should be allowed in RangedSiege with AddSiegeToAttacks"
+        );
+        assert!(
+            !legal2
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 1 })),
+            "GainColdFireBlock (index 1) must NOT be enumerated in RangedSiege"
+        );
+        assert!(
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 1 },
+                legal2.epoch,
+            )
+            .is_err(),
+            "GainColdFireBlock (index 1) must be rejected in RangedSiege"
+        );
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            legal2.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].combat_accumulator.attack.siege, 5);
+        assert_eq!(
+            state.players[0].combat_accumulator.attack.siege_elements.cold_fire,
+            5
+        );
+    }
+
+    // 3. Block phase: ONLY GainColdFireBlock choices allowed; GainColdFireAttack rejected (no smuggle).
+    {
+        let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Block);
+        state.players[0].pure_mana.clear();
+        state.players[0].crystals = mk_types::state::Crystals::default();
+        state.source.dice.clear();
+        push_mana_token(&mut state, 0, ManaColor::Blue);
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let activate = legal
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index: COLDFIRE_ABILITY }
+                if unit_instance_id.as_str() == ALTEM_ID
+            ))
+            .expect("AltemMagesColdFire should be enumerated in Block phase")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &activate, legal.epoch).unwrap();
+
+        let legal2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        // Options are: 0=FreeAtk, 1=FreeBlk, 2=BlueAtk, 3=BlueBlk -> only 1 and 3 allowed
+        assert!(
+            !legal2.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::ResolveChoice { choice_index: 0 | 2 }
+            )),
+            "GainColdFireAttack options must NOT be enumerated in Block phase"
+        );
+        assert!(
+            legal2
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 1 }))
+                && legal2
+                    .actions
+                    .iter()
+                    .any(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 3 })),
+            "GainColdFireBlock options (1, 3) should be enumerated in Block phase"
+        );
+        assert!(
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                legal2.epoch,
+            )
+            .is_err(),
+            "GainColdFireAttack must be rejected in Block phase"
+        );
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 1 },
+            legal2.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].combat_accumulator.block, 5);
+        assert_eq!(
+            state.players[0].combat_accumulator.block_elements.cold_fire,
+            5
+        );
+    }
+
+    // 4. Attack phase: ONLY GainColdFireAttack choices allowed; GainColdFireBlock rejected.
+    {
+        let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
+        state.players[0].pure_mana.clear();
+        state.players[0].crystals = mk_types::state::Crystals::default();
+        state.source.dice.clear();
+        push_mana_token(&mut state, 0, ManaColor::Red);
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let activate = legal
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index: COLDFIRE_ABILITY }
+                if unit_instance_id.as_str() == ALTEM_ID
+            ))
+            .expect("AltemMagesColdFire should be enumerated in Attack phase")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &activate, legal.epoch).unwrap();
+
+        let legal2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        // Options are: 0=FreeAtk, 1=FreeBlk, 2=RedAtk, 3=RedBlk -> only 0 and 2 allowed
+        assert!(
+            !legal2.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::ResolveChoice { choice_index: 1 | 3 }
+            )),
+            "GainColdFireBlock options must NOT be enumerated in Attack phase"
+        );
+        assert!(
+            legal2
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 0 }))
+                && legal2
+                    .actions
+                    .iter()
+                    .any(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 2 })),
+            "GainColdFireAttack options (0, 2) should be enumerated in Attack phase"
+        );
+        assert!(
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 1 },
+                legal2.epoch,
+            )
+            .is_err(),
+            "GainColdFireBlock must be rejected in Attack phase"
+        );
+        assert_eq!(state.players[0].combat_accumulator.block, 0);
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            legal2.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+        assert_eq!(
+            state.players[0].combat_accumulator.attack.normal_elements.cold_fire,
+            5
+        );
+    }
+}
+

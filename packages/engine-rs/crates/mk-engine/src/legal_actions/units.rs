@@ -193,12 +193,14 @@ pub(crate) fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is
             true
         }
         UnitAbility::CoordinatedFire { .. } => {
-            // Grants ranged attack — only in RangedSiege phase
-            phase == CombatPhase::RangedSiege
+            // Ranged Attack + unit attack bonus: usable in RangedSiege and Attack phases
+            // (not blocked by fortification in RangedSiege since the +1 bonus also applies to Siege attacks).
+            matches!(phase, CombatPhase::RangedSiege | CombatPhase::Attack)
         }
         UnitAbility::AltemMagesColdFire { .. } => {
-            // ColdFire attack or block — all combat phases
-            matches!(phase, CombatPhase::RangedSiege | CombatPhase::Block | CombatPhase::Attack)
+            // ColdFire melee Attack (Attack phase) or ColdFire Block (Block phase).
+            // RangedSiege is allowed only when AddSiegeToAttacks is active (checked by callers).
+            matches!(phase, CombatPhase::Attack | CombatPhase::Block)
         }
         UnitAbility::AltemMagesAttackModifier => {
             // Modifier applies to future attacks — all combat phases
@@ -208,6 +210,18 @@ pub(crate) fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is
     }
 }
 
+/// Whether a unit combat ability produces a melee attack that `AddSiegeToAttacks`
+/// promotes to a Siege attack usable during `CombatPhase::RangedSiege`.
+fn is_melee_unit_attack_ability(ability: &UnitAbility) -> bool {
+    matches!(
+        ability,
+        UnitAbility::Attack { .. }
+            | UnitAbility::AttackWithRepCost { .. }
+            | UnitAbility::AttackOrBlockWoundSelf { .. }
+            | UnitAbility::AltemMagesColdFire { .. }
+    )
+}
+
 /// Whether a `UnitAbilityChoiceOption` is legal in the current combat phase.
 ///
 /// Shared between `legal_actions::pending` enumeration and
@@ -215,14 +229,18 @@ pub(crate) fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is
 pub(crate) fn unit_ability_choice_option_allowed(
     option: &UnitAbilityChoiceOption,
     combat_phase: Option<CombatPhase>,
-    allow_pvp_ranged_siege_melee: bool,
+    allow_ranged_siege_melee: bool,
 ) -> bool {
     match option {
-        UnitAbilityChoiceOption::GainAttack { .. } => {
+        UnitAbilityChoiceOption::GainAttack { .. }
+        | UnitAbilityChoiceOption::GainColdFireAttack { .. } => {
             combat_phase == Some(CombatPhase::Attack)
-                || (allow_pvp_ranged_siege_melee && combat_phase == Some(CombatPhase::RangedSiege))
+                || (allow_ranged_siege_melee && combat_phase == Some(CombatPhase::RangedSiege))
         }
-        UnitAbilityChoiceOption::GainBlock { .. } => combat_phase == Some(CombatPhase::Block),
+        UnitAbilityChoiceOption::GainBlock { .. }
+        | UnitAbilityChoiceOption::GainColdFireBlock { .. } => {
+            combat_phase == Some(CombatPhase::Block)
+        }
         _ => true,
     }
 }
@@ -297,7 +315,10 @@ fn ability_is_playable_in_combat_with(
         return false;
     }
     let ranged_blocked = ranged_attack_blocked_by_fortification(state, player_idx, combat);
-    if !phase_allows_ability(&slot.ability, combat.phase, ranged_blocked) {
+    let melee_as_siege = combat.phase == CombatPhase::RangedSiege
+        && crate::combat::has_add_siege_to_attacks(state, player_idx)
+        && is_melee_unit_attack_ability(&slot.ability);
+    if !melee_as_siege && !phase_allows_ability(&slot.ability, combat.phase, ranged_blocked) {
         return false;
     }
     if let UnitAbility::SelectCombatEnemy(template) = &slot.ability {
@@ -403,12 +424,7 @@ fn ability_is_playable_in_pvp_combat_with(
     };
     let ranged_blocked = crate::pvp::is_pvp_ranged_blocked(state, player_idx);
     let melee_as_siege = crate::pvp::pvp_ranged_siege_allows_melee_unit_attack(state, player_idx)
-        && matches!(
-            slot.ability,
-            UnitAbility::Attack { .. }
-                | UnitAbility::AttackWithRepCost { .. }
-                | UnitAbility::AttackOrBlockWoundSelf { .. }
-        );
+        && is_melee_unit_attack_ability(&slot.ability);
     if !melee_as_siege && !phase_allows_ability(&slot.ability, combat_phase, ranged_blocked) {
         return false;
     }
@@ -771,5 +787,56 @@ mod tests {
         assert!(phase_allows_ability(&siege, CombatPhase::RangedSiege, true),
             "siege should work at fortified site");
         assert!(phase_allows_ability(&siege, CombatPhase::Attack, true));
+    }
+
+    #[test]
+    fn phase_coordinated_fire_in_rangedsiege_and_attack() {
+        let cf = UnitAbility::CoordinatedFire {
+            ranged_value: 1,
+            element: mk_types::enums::Element::Physical,
+            unit_attack_bonus: 1,
+        };
+        assert!(phase_allows_ability(&cf, CombatPhase::RangedSiege, false));
+        assert!(phase_allows_ability(&cf, CombatPhase::RangedSiege, true));
+        assert!(phase_allows_ability(&cf, CombatPhase::Attack, false));
+        assert!(phase_allows_ability(&cf, CombatPhase::Attack, true));
+        assert!(!phase_allows_ability(&cf, CombatPhase::Block, false));
+    }
+
+    #[test]
+    fn phase_altem_mages_coldfire_in_attack_and_block_only() {
+        let cf = UnitAbility::AltemMagesColdFire {
+            base: 5,
+            blue_value: 7,
+            red_value: 7,
+            both_value: 9,
+        };
+        assert!(phase_allows_ability(&cf, CombatPhase::Attack, false));
+        assert!(phase_allows_ability(&cf, CombatPhase::Block, false));
+        assert!(!phase_allows_ability(&cf, CombatPhase::RangedSiege, false));
+        assert!(!phase_allows_ability(&cf, CombatPhase::AssignDamage, false));
+    }
+
+    #[test]
+    fn choice_option_coldfire_attack_and_block_phase_gated() {
+        use mk_types::pending::AltemMagesManaScaling;
+        let atk = UnitAbilityChoiceOption::GainColdFireAttack {
+            value: 5,
+            mana_cost: AltemMagesManaScaling::Free,
+        };
+        let blk = UnitAbilityChoiceOption::GainColdFireBlock {
+            value: 5,
+            mana_cost: AltemMagesManaScaling::Free,
+        };
+
+        assert!(unit_ability_choice_option_allowed(&atk, Some(CombatPhase::Attack), false));
+        assert!(!unit_ability_choice_option_allowed(&atk, Some(CombatPhase::Block), false));
+        assert!(!unit_ability_choice_option_allowed(&atk, Some(CombatPhase::RangedSiege), false));
+        assert!(unit_ability_choice_option_allowed(&atk, Some(CombatPhase::RangedSiege), true));
+
+        assert!(unit_ability_choice_option_allowed(&blk, Some(CombatPhase::Block), false));
+        assert!(!unit_ability_choice_option_allowed(&blk, Some(CombatPhase::Attack), false));
+        assert!(!unit_ability_choice_option_allowed(&blk, Some(CombatPhase::RangedSiege), false));
+        assert!(!unit_ability_choice_option_allowed(&blk, Some(CombatPhase::RangedSiege), true));
     }
 }

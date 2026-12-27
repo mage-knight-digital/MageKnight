@@ -233,12 +233,12 @@ fn resolve_unit_ability_choice_option(
                     options.len()
                 ))
             })?;
-            let allow_pvp_ranged_siege_melee =
-                crate::pvp::pvp_ranged_siege_allows_melee_unit_attack(state, player_idx);
+            let allow_ranged_siege_melee = combat_phase == Some(CombatPhase::RangedSiege)
+                && crate::combat::has_add_siege_to_attacks(state, player_idx);
             if !crate::legal_actions::units::unit_ability_choice_option_allowed(
                 &option,
                 combat_phase,
-                allow_pvp_ranged_siege_melee,
+                allow_ranged_siege_melee,
             ) {
                 return Err(ApplyError::InternalError(format!(
                     "UnitAbilityChoice: option {:?} is not allowed in combat phase {:?}",
