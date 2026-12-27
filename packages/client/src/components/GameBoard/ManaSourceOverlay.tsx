@@ -6,7 +6,7 @@
  * land one by one when the game opens.
  */
 
-import { useState, useEffect, useRef } from "react";
+import { memo, useState, useEffect, useRef } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import {
@@ -24,7 +24,7 @@ const TAKEN_ANIMATION_MS = 400;
 // Stagger delay between dice
 const STAGGER_DELAY_MS = 80;
 
-export function ManaSourceOverlay() {
+export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
   const { state } = useGame();
   const player = useMyPlayer();
   const { shouldRevealManaSource, isIntroComplete } = useGameIntro();
@@ -176,4 +176,4 @@ export function ManaSourceOverlay() {
       </div>
     </div>
   );
-}
+});

@@ -117,14 +117,31 @@ export function useCameraControl({
     keysDownRef.current.delete(key);
   }, []);
 
+  const lastAppliedRef = useRef({ x: NaN, y: NaN, zoom: NaN, width: 0, height: 0 });
+
   // Ticker callback for camera updates
   const updateCameraTick = useCallback((deltaMS: number) => {
     const app = appRef.current;
     const world = worldRef.current;
     if (!app || !world || !cameraReadyRef.current) return;
-    
-    updateCamera(cameraRef.current, keysDownRef.current, deltaMS);
-    applyCamera(app, world, cameraRef.current);
+
+    const camera = cameraRef.current;
+    updateCamera(camera, keysDownRef.current, deltaMS);
+    const last = lastAppliedRef.current;
+    if (
+      camera.center.x !== last.x ||
+      camera.center.y !== last.y ||
+      camera.zoom !== last.zoom ||
+      app.screen.width !== last.width ||
+      app.screen.height !== last.height
+    ) {
+      applyCamera(app, world, camera);
+      last.x = camera.center.x;
+      last.y = camera.center.y;
+      last.zoom = camera.zoom;
+      last.width = app.screen.width;
+      last.height = app.screen.height;
+    }
   }, [appRef, worldRef]);
 
   return {

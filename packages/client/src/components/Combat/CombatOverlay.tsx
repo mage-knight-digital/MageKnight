@@ -6,7 +6,7 @@
  * stay on the turn plate where they are the rest of the game.
  */
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ClientCombatEnemy, ClientCombatState, ClientFactionLeaderState } from "../../rust/types";
 import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
@@ -85,7 +85,7 @@ function describeEnemy(enemy: ClientCombatEnemy, isTargeted: boolean): string {
   return enemy.isBlocked ? `${enemy.name}, blocked` : enemy.name;
 }
 
-export function CombatOverlay({ combat }: CombatOverlayProps) {
+export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverlayProps) {
   const { enemies, phase } = combat;
   const { state, sendAction, legalActions } = useGame();
   const cardInteraction = useContext(CardInteractionContext);
@@ -426,4 +426,4 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
       )}
     </div>
   );
-}
+});

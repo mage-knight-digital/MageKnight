@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { memo, useId, useMemo, useState, type ReactNode } from "react";
 import {
   formatEntityName,
   HERO_NAMES,
@@ -16,9 +16,11 @@ import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/use
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
+import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractTurnOptions } from "../../rust/legalActionUtils";
 import type { LegalAction, TacticId } from "../../rust/types";
-import { getCrystalSpriteStyle, getTacticSpriteStyle } from "../../utils/cardAtlas";
+import { getCrystalSpriteStyle, getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
+import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { skillImagePath } from "../../utils/skillImagePath";
 import { getSkillDescription } from "../../rust/generated/skillDescriptions";
 import { getTableUnit } from "../../utils/tableLayout";
@@ -93,8 +95,23 @@ interface TacticCardProps {
 
 function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardProps) {
   const name = formatEntityName(tacticId);
-  const sprite = getTacticSpriteStyle(tacticId, height);
-  const closeUp = getTacticSpriteStyle(tacticId, height * TACTIC_CLOSE_UP_SCALE);
+  const spriteData = getTacticSpriteData(tacticId);
+  const closeUpHeight = height * TACTIC_CLOSE_UP_SCALE;
+  const thumb = useWarmedSpriteCanvas(spriteData, `tactic:${tacticId}`, height, CARD_ASPECT, true, false);
+  const closeUp = useWarmedSpriteCanvas(
+    spriteData,
+    `tactic-close:${tacticId}`,
+    closeUpHeight,
+    CARD_ASPECT,
+    true,
+    false,
+  );
+  const spriteStyle = thumb.useWarmedCanvas || thumb.isAwaitingSheet
+    ? { width: `${thumb.displayWidth}px`, height: `${height}px` }
+    : getTacticSpriteStyle(tacticId, height);
+  const closeUpStyle = closeUp.useWarmedCanvas || closeUp.isAwaitingSheet
+    ? { width: `${closeUp.displayWidth}px`, height: `${closeUpHeight}px` }
+    : getTacticSpriteStyle(tacticId, closeUpHeight);
   const className = isFlipped ? "hero-mat__tactic hero-mat__tactic--spent" : "hero-mat__tactic";
   return (
     <>
@@ -105,12 +122,22 @@ function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardPr
         aria-label={action ? `Use ${name}` : `Your tactic: ${name}`}
         onClick={() => action && onUse(action)}
       >
-        {sprite && <span className="hero-mat__tactic-art" style={sprite} />}
+        {spriteStyle && (
+          <span className="hero-mat__tactic-art" style={spriteStyle} data-sprite-src={thumb.spriteSrc}>
+            {thumb.useWarmedCanvas && (
+              <canvas ref={thumb.canvasRef} style={{ display: "block", width: "100%", height: "100%" }} />
+            )}
+          </span>
+        )}
         {action && <span className="hero-mat__tactic-use">Use</span>}
       </button>
-      {closeUp && (
+      {closeUpStyle && (
         <span className="hero-mat__closer hero-mat__closer--card" aria-hidden="true">
-          <span className="hero-mat__tactic-art" style={closeUp} />
+          <span className="hero-mat__tactic-art" style={closeUpStyle} data-sprite-src={closeUp.spriteSrc}>
+            {closeUp.useWarmedCanvas && (
+              <canvas ref={closeUp.canvasRef} style={{ display: "block", width: "100%", height: "100%" }} />
+            )}
+          </span>
         </span>
       )}
     </>
@@ -123,7 +150,7 @@ interface HeroMatProps {
 }
 
 /** Your own pieces: hero, armor, fame, crystals, skills and the round's tactic. */
-export function HeroMat({ tabs }: HeroMatProps) {
+export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const { state, legalActions, sendAction, epoch } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
@@ -272,4 +299,4 @@ export function HeroMat({ tabs }: HeroMatProps) {
       </ul>
     </section>
   );
-}
+});

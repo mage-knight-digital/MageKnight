@@ -301,6 +301,8 @@ export function disposeAllTextures(): void {
 
   // Clear loading promises
   loadingTextures.clear();
+  inFlightSheetLoads.clear();
+  failedSheetLoads.clear();
 
   // Dispose placeholder texture and canvas
   if (placeholderTexture) {
@@ -379,6 +381,35 @@ export function getWarmedSheetSource(sheetUrl: string): CanvasImageSource | null
     return resource.width > 0 && resource.height > 0 ? resource : null;
   }
   return null;
+}
+
+const inFlightSheetLoads = new Map<string, Promise<CanvasImageSource | null>>();
+const failedSheetLoads = new Set<string>();
+
+/**
+ * Load and decode a sprite sheet on demand via PixiJS Assets so DOM components
+ * (OfferView, HeroMat) can blit cropped canvases instead of forcing CSS
+ * backgroundImage to decode multi-MB sheets on the main thread.
+ */
+export function loadWarmedSheetSource(sheetUrl: string): Promise<CanvasImageSource | null> {
+  const existing = getWarmedSheetSource(sheetUrl);
+  if (existing) return Promise.resolve(existing);
+  if (failedSheetLoads.has(sheetUrl)) return Promise.resolve(null);
+
+  const pending = inFlightSheetLoads.get(sheetUrl);
+  if (pending) return pending;
+
+  const promise = Assets.load(sheetUrl)
+    .then(() => getWarmedSheetSource(sheetUrl))
+    .catch(() => {
+      failedSheetLoads.add(sheetUrl);
+      return null;
+    })
+    .finally(() => {
+      inFlightSheetLoads.delete(sheetUrl);
+    });
+  inFlightSheetLoads.set(sheetUrl, promise);
+  return promise;
 }
 
 /**

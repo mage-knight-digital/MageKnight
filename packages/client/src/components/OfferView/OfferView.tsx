@@ -328,6 +328,7 @@ function OfferTable({
                     artId={unit.unitId}
                     name={name}
                     height={height}
+                    preferCanvasBlit
                     caption={
                       unit.isDisbandable
                         ? unit.isSelected
@@ -372,6 +373,7 @@ function OfferTable({
               artId={card.id}
               name={formatEntityName(card.id)}
               height={height}
+              preferCanvasBlit
               caption={
                 card.indecisiveColor
                   ? card.acquireLabel

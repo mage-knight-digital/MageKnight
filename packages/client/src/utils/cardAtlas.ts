@@ -113,6 +113,25 @@ const CRYSTAL_DEFAULT_HEIGHT = 24;
 // Track if atlas has been loaded and processed, and invalidate stale in-flight loads on reset
 let atlasLoaded = false;
 let atlasLoadGeneration = 0;
+let atlasLoadPromise: Promise<void> | null = null;
+const atlasLoadedListeners = new Set<() => void>();
+
+function notifyAtlasListeners(): void {
+  for (const listener of atlasLoadedListeners) {
+    listener();
+  }
+}
+
+export function isAtlasLoaded(): boolean {
+  return atlasLoaded;
+}
+
+export function subscribeAtlasLoaded(listener: () => void): () => void {
+  atlasLoadedListeners.add(listener);
+  return () => {
+    atlasLoadedListeners.delete(listener);
+  };
+}
 
 // Store raw atlas data for sprite info lookups (used by SpriteImage component)
 let storedAtlasData: AtlasData | null = null;
@@ -482,33 +501,45 @@ function precomputeCrystalStyles(atlasData: RawAtlasData, displayHeight: number)
  */
 export async function loadAtlas(): Promise<void> {
   if (atlasLoaded) return;
+  if (atlasLoadPromise) return atlasLoadPromise;
   const generation = atlasLoadGeneration;
 
-  const response = await fetch(assetUrl("atlas.json"));
-  const rawData = (await response.json()) as RawAtlasData;
+  atlasLoadPromise = (async () => {
+    try {
+      const response = await fetch(assetUrl("atlas.json"));
+      const rawData = (await response.json()) as RawAtlasData;
 
-  if (generation !== atlasLoadGeneration || atlasLoaded) return;
+      if (generation !== atlasLoadGeneration || atlasLoaded) return;
 
-  // Cast to AtlasData for card/unit/tactic functions (they only access SheetInfo sheets)
-  const atlasData = rawData as unknown as AtlasData;
+      // Cast to AtlasData for card/unit/tactic functions (they only access SheetInfo sheets)
+      const atlasData = rawData as unknown as AtlasData;
 
-  // Precompute all styles at the default display height used by FloatingHand
-  // Additional heights can be computed on-demand if needed
-  precomputeAllStyles(atlasData, 180);
+      // Precompute all styles at the default display height used by FloatingHand
+      // Additional heights can be computed on-demand if needed
+      precomputeAllStyles(atlasData, 180);
 
-  // Precompute unit styles at their default height
-  precomputeUnitStyles(atlasData, UNIT_DEFAULT_HEIGHT);
+      // Precompute unit styles at their default height
+      precomputeUnitStyles(atlasData, UNIT_DEFAULT_HEIGHT);
 
-  // Precompute tactic styles at their default height
-  precomputeTacticStyles(atlasData, TACTIC_DEFAULT_HEIGHT);
+      // Precompute tactic styles at their default height
+      precomputeTacticStyles(atlasData, TACTIC_DEFAULT_HEIGHT);
 
-  // Precompute crystal icon styles at their default height (uses raw data for icon sheets)
-  precomputeCrystalStyles(rawData, CRYSTAL_DEFAULT_HEIGHT);
+      // Precompute crystal icon styles at their default height (uses raw data for icon sheets)
+      precomputeCrystalStyles(rawData, CRYSTAL_DEFAULT_HEIGHT);
 
-  // Store the atlas data for sprite info lookups
-  storedAtlasData = atlasData;
+      // Store the atlas data for sprite info lookups
+      storedAtlasData = atlasData;
 
-  atlasLoaded = true;
+      atlasLoaded = true;
+      notifyAtlasListeners();
+    } finally {
+      if (generation === atlasLoadGeneration) {
+        atlasLoadPromise = null;
+      }
+    }
+  })();
+
+  return atlasLoadPromise;
 }
 
 /**
@@ -517,12 +548,14 @@ export async function loadAtlas(): Promise<void> {
  */
 export function resetAtlasCache(): void {
   atlasLoadGeneration += 1;
+  atlasLoadPromise = null;
   spriteStyleCache.clear();
   unitSpriteStyleCache.clear();
   tacticSpriteStyleCache.clear();
   crystalSpriteStyleCache.clear();
   storedAtlasData = null;
   atlasLoaded = false;
+  notifyAtlasListeners();
 }
 
 function collectAtlasSheetFiles(includeSheet?: (sheetKey: string) => boolean): string[] {

@@ -1,6 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getInsetSpriteSourceRect, type SpriteData } from "../utils/cardAtlas";
-import { getWarmedSheetSource } from "../utils/pixiTextureLoader";
+import { getWarmedSheetSource, loadWarmedSheetSource } from "../utils/pixiTextureLoader";
 import { drawWarmedSprite } from "../utils/warmedSpriteCanvas";
 
 interface FailedCanvasDraw {
@@ -10,6 +10,8 @@ interface FailedCanvasDraw {
 
 export interface WarmedSpriteCanvasState {
   readonly useWarmedCanvas: boolean;
+  /** True while an on-demand sheet decode is in flight so callers skip CSS backgroundImage. */
+  readonly isAwaitingSheet: boolean;
   readonly spriteSrc: string | undefined;
   readonly displayWidth: number;
   readonly canvasRef: (canvas: HTMLCanvasElement | null) => void;
@@ -17,9 +19,11 @@ export interface WarmedSpriteCanvasState {
 
 /**
  * Shared warmed-canvas state machine for DOM sprite components (`Piece`,
- * `TacticRow`, `UnifiedCardMenu`). Draws from an already-warmed PixiJS atlas
- * sheet when available and transparently falls back to CSS background-image
- * artwork if canvas context creation or `drawImage` fails.
+ * `TacticRow`, `HeroMat`, `UnifiedCardMenu`). Draws from an already-warmed
+ * PixiJS atlas sheet when available and falls back to CSS background-image
+ * artwork if canvas context creation or `drawImage` fails. When
+ * `preferCanvasBlit` is true, unwarmed sheets decode off-main-thread via
+ * `loadWarmedSheetSource` instead of triggering a CSS multi-MB sheet decode.
  */
 export function useWarmedSpriteCanvas(
   spriteData: SpriteData | null,
@@ -27,8 +31,32 @@ export function useWarmedSpriteCanvas(
   height: number,
   fallbackAspect: number,
   roundWidth: boolean = true,
+  preferCanvasBlit: boolean = false,
 ): WarmedSpriteCanvasState {
-  const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
+  const sheetSrc = spriteData?.src ?? null;
+  const cachedSource = sheetSrc ? getWarmedSheetSource(sheetSrc) : null;
+  const [loadedSheet, setLoadedSheet] = useState<{ src: string; source: CanvasImageSource } | null>(null);
+  const [failedSheetSrc, setFailedSheetSrc] = useState<string | null>(null);
+  const warmedSource =
+    cachedSource ?? (loadedSheet && loadedSheet.src === sheetSrc ? loadedSheet.source : null);
+  const isSheetFailed = sheetSrc !== null && failedSheetSrc === sheetSrc;
+
+  useEffect(() => {
+    if (!preferCanvasBlit || !sheetSrc || cachedSource || isSheetFailed) return;
+    let cancelled = false;
+    void loadWarmedSheetSource(sheetSrc).then((source) => {
+      if (cancelled) return;
+      if (source) {
+        setLoadedSheet({ src: sheetSrc, source });
+      } else {
+        setFailedSheetSrc(sheetSrc);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [preferCanvasBlit, sheetSrc, cachedSource, isSheetFailed]);
+
   const insetRect = spriteData ? getInsetSpriteSourceRect(spriteData) : null;
   const drawKey = spriteData ? `${keyPrefix}:${spriteData.src}` : null;
   const [failedDraw, setFailedDraw] = useState<FailedCanvasDraw | null>(null);
@@ -40,6 +68,8 @@ export function useWarmedSpriteCanvas(
     failedDraw.source === warmedSource;
   const useWarmedCanvas =
     spriteData !== null && warmedSource !== null && insetRect !== null && !hasDrawFailure;
+  const isAwaitingSheet =
+    preferCanvasBlit && sheetSrc !== null && warmedSource === null && !isSheetFailed;
 
   const sx = insetRect?.sx ?? 0;
   const sy = insetRect?.sy ?? 0;
@@ -70,6 +100,7 @@ export function useWarmedSpriteCanvas(
 
   return {
     useWarmedCanvas,
+    isAwaitingSheet,
     spriteSrc: useWarmedCanvas && spriteData ? spriteData.src : undefined,
     displayWidth,
     canvasRef,

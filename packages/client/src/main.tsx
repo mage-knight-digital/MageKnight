@@ -4,11 +4,18 @@ import { App } from "./App";
 import { installUiArtCssVars } from "./assets/ui";
 import { loadAtlas } from "./utils/cardAtlas";
 import { armBackgroundSpriteWarming } from "./utils/pixiTextureLoader";
-import "./styles/fonts.css";
 import "./styles/index.css";
 import "./styles/animations/tile-reveal.css";
 
 installUiArtCssVars();
+
+if (!document.querySelector('link[data-mk-fonts="true"]')) {
+  const fontStylesheet = document.createElement("link");
+  fontStylesheet.rel = "stylesheet";
+  fontStylesheet.href = "/fonts.css";
+  fontStylesheet.dataset["mkFonts"] = "true";
+  document.head.appendChild(fontStylesheet);
+}
 
 if (import.meta.env.DEV) {
   const originalRAF = window.requestAnimationFrame;
@@ -29,15 +36,14 @@ if (!rootElement) {
   throw new Error("Root element not found");
 }
 
-// Atlas metadata is small and needed for sprite lookups. Large sprite sheets
-// are warmed politely one-by-one only after a game's board intro finishes so
-// landing/lobby screens and the intro sequence are never starved by 185MB of decodes.
-loadAtlas().then(() => {
-  createRoot(rootElement).render(
-    <StrictMode>
-      <App />
-    </StrictMode>
-  );
+// Render Menu immediately without gating FCP on atlas.json; load atlas metadata
+// in parallel and arm polite post-intro sprite warming once metadata is ready.
+createRoot(rootElement).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);
 
+void loadAtlas().then(() => {
   armBackgroundSpriteWarming();
 });

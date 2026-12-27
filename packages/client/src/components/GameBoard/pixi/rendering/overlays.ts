@@ -8,7 +8,7 @@
  * - Click/hover event handling
  */
 
-import { Graphics, Polygon, Text, TextStyle } from "pixi.js";
+import { Container, Graphics, Polygon, Text, TextStyle } from "pixi.js";
 import type { HexCoord } from "@mage-knight/shared";
 import { hexKey } from "@mage-knight/shared";
 import type { ClientHexState } from "../../../../rust";
@@ -54,6 +54,18 @@ const HIGHLIGHT_COLORS: Record<MoveHighlightType | "hover", number> = {
   none: 0x000000,        // Black - no highlight
 };
 
+const HOVER_BADGE_LABEL = "hex-hover-badge";
+const REACHABILITY_BOUNDARY_LABEL = "reachability-boundary";
+
+interface CachedHexOverlay {
+  readonly graphics: Graphics;
+  readonly points: readonly PixelPosition[];
+  readonly center: PixelPosition;
+  readonly highlight: MoveHighlight;
+}
+
+const overlayCacheByLayer = new WeakMap<Container, Map<string, CachedHexOverlay>>();
+
 function getHexPolygonPoints(center: PixelPosition, size: number): PixelPosition[] {
   return getHexVertices(size).map((v) => {
     const r = rotatePoint(v.x, v.y);
@@ -79,6 +91,83 @@ function drawHexPolygon(
     .stroke({ color: strokeColor, width: strokeWidth, alpha: strokeAlpha });
 }
 
+function drawHexOverlayVisual(
+  graphics: Graphics,
+  points: readonly PixelPosition[],
+  highlight: MoveHighlight,
+  isHovered: boolean
+): void {
+  let fillColor = 0x000000;
+  let fillAlpha = 0.01;
+  let strokeColor = 0x666666;
+  let strokeWidth = 1;
+  let strokeAlpha = 0.3;
+
+  if (
+    highlight.type === "cost_reduction" ||
+    highlight.type === "pursuit_move" ||
+    highlight.type === "underground_travel" ||
+    highlight.type === "secret_site"
+  ) {
+    // Per-hex fill and border so individually selectable targets stand out
+    // without merging around excluded interior hexes (e.g. player hex, lakes).
+    const color = HIGHLIGHT_COLORS[highlight.type];
+    fillColor = color;
+    fillAlpha = isHovered ? 0.32 : 0.18;
+    strokeColor = color;
+    strokeWidth = isHovered ? 3 : 2;
+    strokeAlpha = isHovered ? 0.95 : 0.75;
+  } else if (highlight.type !== "none") {
+    fillColor = HIGHLIGHT_COLORS[highlight.type];
+    // Subtle fill - boundary outline handles the main visual
+    fillAlpha = isHovered ? 0.15 : 0.05;
+    // No per-hex stroke - boundary outline handles this
+    strokeColor = 0x000000;
+    strokeAlpha = 0;
+  } else if (isHovered) {
+    fillAlpha = 0.1;
+    strokeColor = HIGHLIGHT_COLORS.hover;
+    strokeAlpha = 0.5;
+  }
+
+  graphics.clear();
+  drawHexPolygon(graphics, points, fillColor, fillAlpha, strokeColor, strokeWidth, strokeAlpha);
+}
+
+function clearHoverBadges(layer: Container): void {
+  for (const child of [...layer.children]) {
+    if (child.label === HOVER_BADGE_LABEL) {
+      layer.removeChild(child);
+      child.destroy({ children: true });
+    }
+  }
+}
+
+function appendHoverBadge(layer: Container, center: PixelPosition, highlight: MoveHighlight): void {
+  if (highlight.cost === undefined || highlight.cost <= 0) return;
+
+  const badgeX = center.x;
+  const badgeY = center.y + HEX_SIZE * 0.5;
+
+  const badge = new Graphics();
+  badge.label = HOVER_BADGE_LABEL;
+  badge.circle(badgeX, badgeY, 12);
+  badge.fill({ color: HIGHLIGHT_COLORS[highlight.type], alpha: 0.9 });
+  badge.stroke({ color: 0x000000, width: 1, alpha: 0.5 });
+  layer.addChild(badge);
+
+  const style = new TextStyle({
+    fontSize: 14,
+    fontWeight: "bold",
+    fill: 0x000000,
+  });
+  const costText = new Text({ text: String(highlight.cost), style });
+  costText.label = HOVER_BADGE_LABEL;
+  costText.anchor.set(0.5, 0.5);
+  costText.position.set(badgeX, badgeY);
+  layer.addChild(costText);
+}
+
 /**
  * Hover event with screen position for tooltip positioning
  */
@@ -87,6 +176,41 @@ export interface HexHoverEvent {
   screenPos: { x: number; y: number };
   /** Hex radius in screen pixels (accounts for zoom) */
   screenHexRadius: number;
+}
+
+/**
+ * Lightweight hover update: redraws only the previously and newly hovered hex
+ * polygons plus the single hovered cost badge without rebuilding listeners,
+ * hitAreas, or unaffected hexes.
+ */
+export function updateHexOverlayHover(
+  layers: WorldLayers,
+  prevHoveredHex: HexCoord | null,
+  nextHoveredHex: HexCoord | null
+): void {
+  const prevKey = prevHoveredHex ? hexKey(prevHoveredHex) : null;
+  const nextKey = nextHoveredHex ? hexKey(nextHoveredHex) : null;
+  if (prevKey === nextKey) return;
+
+  const cache = overlayCacheByLayer.get(layers.hexOverlays);
+  if (!cache) return;
+
+  if (prevKey) {
+    const prev = cache.get(prevKey);
+    if (prev && !prev.graphics.destroyed) {
+      drawHexOverlayVisual(prev.graphics, prev.points, prev.highlight, false);
+    }
+  }
+
+  clearHoverBadges(layers.hexOverlays);
+
+  if (nextKey) {
+    const next = cache.get(nextKey);
+    if (next && !next.graphics.destroyed) {
+      drawHexOverlayVisual(next.graphics, next.points, next.highlight, true);
+      appendHoverBadge(layers.hexOverlays, next.center, next.highlight);
+    }
+  }
 }
 
 /**
@@ -130,27 +254,33 @@ export function renderHexOverlays(
   for (const child of [...layers.hexOverlays.children]) {
     if (child instanceof Graphics && activeHexLabels.has(child.label)) {
       existingHexGraphics.set(child.label, child);
+    } else if (child.label === REACHABILITY_BOUNDARY_LABEL) {
+      // Owned and disposed by renderReachabilityBoundary.
+      continue;
     } else {
       layers.hexOverlays.removeChild(child);
+      child.destroy({ children: true });
     }
   }
 
   const decorations: Array<Graphics | Text> = [];
+  const nextCache = new Map<string, CachedHexOverlay>();
+  let hoveredEntry: CachedHexOverlay | null = null;
 
   for (const hex of Object.values(hexes)) {
+    const key = hexKey(hex.coord);
     // Skip hexes that are being revealed (animation in progress)
-    if (excludeHexKeys && excludeHexKeys.has(hexKey(hex.coord))) {
+    if (excludeHexKeys && excludeHexKeys.has(key)) {
       continue;
     }
     const { x, y } = hexToPixel(hex.coord);
     const highlight = getHighlight(hex.coord);
-    const isHovered = hoveredHex && hoveredHex.q === hex.coord.q && hoveredHex.r === hex.coord.r;
+    const isHovered = Boolean(hoveredHex && hoveredHex.q === hex.coord.q && hoveredHex.r === hex.coord.r);
 
-    const label = `hex-${hexKey(hex.coord)}`;
+    const label = `hex-${key}`;
     const existing = existingHexGraphics.get(label);
     const graphics = existing ?? new Graphics();
     if (existing) {
-      graphics.clear();
       graphics.removeAllListeners("pointerdown");
       graphics.removeAllListeners("rightclick");
       graphics.removeAllListeners("pointerenter");
@@ -159,42 +289,8 @@ export function renderHexOverlays(
       graphics.label = label;
     }
 
-    // Determine fill based on highlight type
-    let fillColor = 0x000000;
-    let fillAlpha = 0.01;
-    let strokeColor = 0x666666;
-    let strokeWidth = 1;
-    let strokeAlpha = 0.3;
-
-    if (
-      highlight.type === "cost_reduction" ||
-      highlight.type === "pursuit_move" ||
-      highlight.type === "underground_travel" ||
-      highlight.type === "secret_site"
-    ) {
-      // Per-hex fill and border so individually selectable targets stand out
-      // without merging around excluded interior hexes (e.g. player hex, lakes).
-      const color = HIGHLIGHT_COLORS[highlight.type];
-      fillColor = color;
-      fillAlpha = isHovered ? 0.32 : 0.18;
-      strokeColor = color;
-      strokeWidth = isHovered ? 3 : 2;
-      strokeAlpha = isHovered ? 0.95 : 0.75;
-    } else if (highlight.type !== "none") {
-      fillColor = HIGHLIGHT_COLORS[highlight.type];
-      // Subtle fill - boundary outline handles the main visual
-      fillAlpha = isHovered ? 0.15 : 0.05;
-      // No per-hex stroke - boundary outline handles this
-      strokeColor = 0x000000;
-      strokeAlpha = 0;
-    } else if (isHovered) {
-      fillAlpha = 0.1;
-      strokeColor = HIGHLIGHT_COLORS.hover;
-      strokeAlpha = 0.5;
-    }
-
     const hexPoints = getHexPolygonPoints({ x, y }, HEX_SIZE);
-    drawHexPolygon(graphics, hexPoints, fillColor, fillAlpha, strokeColor, strokeWidth, strokeAlpha);
+    drawHexOverlayVisual(graphics, hexPoints, highlight, isHovered);
 
     // Constrain hit-testing strictly to the hex fill boundary so thicker strokes
     // (e.g. cost_reduction) cannot bleed across shared edges into adjacent hexes.
@@ -250,28 +346,15 @@ export function renderHexOverlays(
       }
     }
 
-    // Add cost badge only for hovered hex
-    if (isHovered && highlight.cost !== undefined && highlight.cost > 0) {
-      const badgeX = x;
-      const badgeY = y + HEX_SIZE * 0.5;
-
-      // Badge background
-      const badge = new Graphics();
-      badge.circle(badgeX, badgeY, 12);
-      badge.fill({ color: HIGHLIGHT_COLORS[highlight.type], alpha: 0.9 });
-      badge.stroke({ color: 0x000000, width: 1, alpha: 0.5 });
-      decorations.push(badge);
-
-      // Cost text
-      const style = new TextStyle({
-        fontSize: 14,
-        fontWeight: "bold",
-        fill: 0x000000,
-      });
-      const costText = new Text({ text: String(highlight.cost), style });
-      costText.anchor.set(0.5, 0.5);
-      costText.position.set(badgeX, badgeY);
-      decorations.push(costText);
+    const entry: CachedHexOverlay = {
+      graphics,
+      points: hexPoints,
+      center: hexWorldPos,
+      highlight,
+    };
+    nextCache.set(key, entry);
+    if (isHovered) {
+      hoveredEntry = entry;
     }
 
     // Add coordinate label if debug option is enabled
@@ -313,7 +396,12 @@ export function renderHexOverlays(
     }
   }
 
+  overlayCacheByLayer.set(layers.hexOverlays, nextCache);
+
   for (const decoration of decorations) {
     layers.hexOverlays.addChild(decoration);
+  }
+  if (hoveredEntry) {
+    appendHoverBadge(layers.hexOverlays, hoveredEntry.center, hoveredEntry.highlight);
   }
 }

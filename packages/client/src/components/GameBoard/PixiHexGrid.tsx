@@ -69,6 +69,7 @@ import {
 // Rendering modules
 import {
   renderHexOverlays,
+  updateHexOverlayHover,
   renderPathPreview,
   renderGhostHexes,
   renderReachabilityBoundary,
@@ -511,13 +512,23 @@ export function PixiHexGrid({
     boardSnapshotRef.current = { mapHexes, playerPosition: playerPosition ?? null, getMoveHighlight };
   }, [mapHexes, playerPosition, getMoveHighlight]);
 
+  const hoveredHexRef = useRef<HexCoord | null>(hoveredHex);
+  const prevHoveredHexRef = useRef<HexCoord | null>(null);
+  useEffect(() => {
+    hoveredHexRef.current = hoveredHex;
+  }, [hoveredHex]);
+
+  // Heavy topology/legal-action layer rebuild (does NOT rerun on hex hover changes)
   useEffect(() => {
     if (!isInitialized || !mapHexes || !layersRef.current) return;
 
     const layers = layersRef.current;
 
     if (!isIntroComplete) {
-      layers.hexOverlays.removeChildren();
+      for (const child of layers.hexOverlays.removeChildren()) {
+        child.destroy({ children: true });
+      }
+      prevHoveredHexRef.current = null;
       return;
     }
 
@@ -530,7 +541,7 @@ export function PixiHexGrid({
       layers,
       mapHexes,
       getMoveHighlight,
-      hoveredHex,
+      hoveredHexRef.current,
       handleHexClick,
       setHoveredHex,
       handleHexHoverWithPos,
@@ -539,19 +550,16 @@ export function PixiHexGrid({
       handleOpenSitePanel,
       debugDisplaySettings.showTileNames
     );
+    prevHoveredHexRef.current = hoveredHexRef.current;
 
     renderGhostHexes(layers, exploreTargets, handleExploreClick);
     renderReachabilityBoundary(layers, reachableHexes, validMoveTargets, player?.position ?? null, debugDisplaySettings.showBoundaryEdges);
-    renderPathPreview(layers, pathPreview, isPathTerminal);
     renderedEpochRef.current = epoch;
   }, [
     isInitialized,
     isIntroComplete,
     mapHexes,
     epoch,
-    hoveredHex,
-    pathPreview,
-    isPathTerminal,
     getMoveHighlight,
     handleHexClick,
     handleExploreClick,
@@ -567,6 +575,16 @@ export function PixiHexGrid({
     revealingUpdateCounter, // Force re-run when revealing state changes
     handleOpenSitePanel,
   ]);
+
+  // Lightweight hover highlight + path preview update
+  useEffect(() => {
+    if (!isInitialized || !isIntroComplete || !layersRef.current) return;
+
+    const layers = layersRef.current;
+    updateHexOverlayHover(layers, prevHoveredHexRef.current, hoveredHex);
+    prevHoveredHexRef.current = hoveredHex;
+    renderPathPreview(layers, pathPreview, isPathTerminal);
+  }, [isInitialized, isIntroComplete, hoveredHex, pathPreview, isPathTerminal]);
 
   useEffect(() => {
     if (!IS_E2E_BRIDGE_ENABLED) return;

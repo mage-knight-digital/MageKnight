@@ -93,15 +93,87 @@ const CLIENT_DEV_PORT_TRIES = 64;
 
 const ASSET_PATH_PREFIX = "/assets/";
 const ATLAS_MANIFEST_PATH = "/assets/atlas.json";
-const ASSET_CACHE_CONTROL = "no-cache";
+const ATLAS_CACHE_CONTROL = "no-cache";
+const IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=3600";
+const FONT_CACHE_CONTROL = "public, max-age=86400";
+const FONT_PATH_PREFIX = "/fonts/";
 
-function assetResponse(file: ReturnType<typeof Bun.file>, pathname: string): Response {
-  const normalizedPath = pathname.replace(/\/{2,}/g, "/");
-  if (normalizedPath === ATLAS_MANIFEST_PATH || normalizedPath.startsWith(ASSET_PATH_PREFIX)) {
-    return new Response(file, {
-      headers: { "Cache-Control": ASSET_CACHE_CONTROL },
-    });
+const LOCAL_FONT_FILES: Readonly<Record<string, string>> = {
+  "im-fell-english-sc-latin-400-normal.woff2":
+    "@fontsource/im-fell-english-sc/files/im-fell-english-sc-latin-400-normal.woff2",
+  "jetbrains-mono-latin-400-normal.woff2":
+    "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2",
+  "jetbrains-mono-latin-700-normal.woff2":
+    "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-700-normal.woff2",
+  "spectral-latin-400-normal.woff2":
+    "@fontsource/spectral/files/spectral-latin-400-normal.woff2",
+  "spectral-latin-400-italic.woff2":
+    "@fontsource/spectral/files/spectral-latin-400-italic.woff2",
+  "spectral-latin-600-normal.woff2":
+    "@fontsource/spectral/files/spectral-latin-600-normal.woff2",
+  "spectral-latin-700-normal.woff2":
+    "@fontsource/spectral/files/spectral-latin-700-normal.woff2",
+  "spectral-latin-800-normal.woff2":
+    "@fontsource/spectral/files/spectral-latin-800-normal.woff2",
+};
+
+function matchesIfNoneMatch(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  if (header.trim() === "*") return true;
+  return header
+    .split(",")
+    .map((candidate) => candidate.trim())
+    .some((candidate) => candidate === etag || candidate === etag.replace(/^W\//, ""));
+}
+
+async function cachedFileResponse(
+  req: Request,
+  filePath: string,
+  cacheControl: string,
+  contentType?: string,
+): Promise<Response | null> {
+  const file = Bun.file(filePath);
+  if (!(await file.exists())) return null;
+
+  const fileStat = await stat(filePath);
+  const etag = `W/"${fileStat.size}-${Math.floor(fileStat.mtimeMs)}"`;
+  const lastModified = fileStat.mtime.toUTCString();
+  const headers: Record<string, string> = {
+    "Cache-Control": cacheControl,
+    ETag: etag,
+    "Last-Modified": lastModified,
+    "Content-Length": String(fileStat.size),
+  };
+  if (contentType) {
+    headers["Content-Type"] = contentType;
+  } else if (file.type) {
+    headers["Content-Type"] = file.type;
   }
+
+  const ifNoneMatch = req.headers.get("if-none-match");
+  if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  if (!ifNoneMatch) {
+    const ifModifiedSince = req.headers.get("if-modified-since");
+    if (ifModifiedSince && Date.parse(ifModifiedSince) >= Math.floor(fileStat.mtimeMs / 1000) * 1000) {
+      return new Response(null, { status: 304, headers });
+    }
+  }
+
+  return new Response(file, { headers });
+}
+
+async function assetResponse(req: Request, filePath: string, pathname: string): Promise<Response | null> {
+  const normalizedPath = pathname.replace(/\/{2,}/g, "/");
+  if (normalizedPath === ATLAS_MANIFEST_PATH) {
+    return cachedFileResponse(req, filePath, ATLAS_CACHE_CONTROL);
+  }
+  if (normalizedPath.startsWith(ASSET_PATH_PREFIX)) {
+    return cachedFileResponse(req, filePath, IMMUTABLE_ASSET_CACHE_CONTROL);
+  }
+  const file = Bun.file(filePath);
+  if (!(await file.exists())) return null;
   return new Response(file);
 }
 
@@ -152,21 +224,34 @@ for (let offset = 0; offset < CLIENT_DEV_PORT_TRIES; offset++) {
         const artifactResponse = await handleArtifactRequest(url);
         if (artifactResponse) return artifactResponse;
 
+        // Serve standalone local @fontsource stylesheet and .woff2 files
+        if (url.pathname === "/fonts.css") {
+          const cssPath = join(import.meta.dir, "src/styles/fonts.css");
+          const res = await cachedFileResponse(req, cssPath, ATLAS_CACHE_CONTROL, "text/css; charset=utf-8");
+          if (res) return res;
+        }
+        if (url.pathname.startsWith(FONT_PATH_PREFIX)) {
+          const fontName = url.pathname.slice(FONT_PATH_PREFIX.length);
+          const modulePath = LOCAL_FONT_FILES[fontName];
+          if (modulePath) {
+            const fontFilePath = join(import.meta.dir, "node_modules", modulePath);
+            const res = await cachedFileResponse(req, fontFilePath, FONT_CACHE_CONTROL, "font/woff2");
+            if (res) return res;
+          }
+          return new Response("Not Found", { status: 404 });
+        }
+
         // Serve static files from public folder
         if (url.pathname.startsWith("/public/")) {
           const publicPath = url.pathname.slice(7);
           const filePath = `./public${publicPath}`;
-          const file = Bun.file(filePath);
-          if (await file.exists()) {
-            return assetResponse(file, publicPath);
-          }
+          const res = await assetResponse(req, filePath, publicPath);
+          if (res) return res;
         }
 
         // Serve files directly from public without /public prefix
-        const publicFile = Bun.file(`./public${url.pathname}`);
-        if (await publicFile.exists()) {
-          return assetResponse(publicFile, url.pathname);
-        }
+        const res = await assetResponse(req, `./public${url.pathname}`, url.pathname);
+        if (res) return res;
 
         // 404 for unhandled routes
         return new Response("Not Found", { status: 404 });
