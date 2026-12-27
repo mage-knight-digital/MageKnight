@@ -1636,3 +1636,80 @@ fn defender_attendance_mana_spend_does_not_leak_into_attack_mana_spent() {
         "Mana spent during DefenderAttendance must never count toward current_attack_mana_spent"
     );
 }
+
+#[test]
+fn banner_fear_wounded_ready_unit_rejected_in_pvp() {
+    let (mut state, mut undo) =
+        setup_pvp(91, (Hero::Arythea, Hero::Tovak), PvpDefenderAttendance::Full, false);
+    pass_to_melee(&mut state, &mut undo);
+    give_unit(&mut state, 0, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+    // Wounded but Ready unit (e.g. after round reset) must not be usable for Banner of Fear.
+    give_unit(&mut state, 1, U_B, UNIT_PEASANTS, UnitState::Ready, true);
+    state.players[1].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: UnitInstanceId::from(U_B),
+        is_used_this_round: false,
+    });
+    let fame_before = state.players[1].fame;
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(U_A),
+            ability_index: 0,
+        },
+    );
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveAttack);
+    let attack_before = state
+        .pvp_combat
+        .as_ref()
+        .unwrap()
+        .pending_attack
+        .as_ref()
+        .unwrap()
+        .total_attack;
+    assert!(attack_before > 0);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::UseBannerFear { .. })),
+        "Wounded Ready unit must not enumerate UseBannerFear in PvP"
+    );
+
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: UnitInstanceId::from(U_B),
+            enemy_instance_id: CombatInstanceId::from(U_A),
+            attack_index: 0,
+        },
+        epoch,
+    );
+    assert!(
+        res.is_err(),
+        "Direct UseBannerFear with wounded Ready unit must return Err in PvP"
+    );
+    assert_eq!(state.players[1].units[0].state, UnitState::Ready);
+    assert!(!state.players[1].attached_banners[0].is_used_this_round);
+    assert_eq!(state.players[1].fame, fame_before);
+    assert_eq!(
+        state
+            .pvp_combat
+            .as_ref()
+            .unwrap()
+            .pending_attack
+            .as_ref()
+            .unwrap()
+            .total_attack,
+        attack_before
+    );
+}
+

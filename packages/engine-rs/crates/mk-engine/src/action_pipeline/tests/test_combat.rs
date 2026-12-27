@@ -2060,6 +2060,202 @@ fn burning_shield_destroy_blocked_by_arcane_immunity() {
     ));
 }
 
+#[test]
+fn exploding_shield_multi_attack_requires_all_attacks_blocked() {
+    const ENEMY_0: &str = "enemy_0";
+    const ENEMY_1: &str = "enemy_1";
+
+    // Case 1: Exploding Shield on attack 0 of Hydra (3x2 Physical, Ice resist, 5 Fame)
+    // must NOT destroy Hydra yet; blocking attacks 1 and 2 later DOES destroy it.
+    let mut state = setup_combat_game(&[ENEMY_HYDRA]);
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].fame = 0;
+    state.players[0].enemies_defeated_this_turn = 0;
+    state.players[0].hand = vec![CardId::from(CARD_BURNING_SHIELD)];
+    state.players[0].pure_mana.clear();
+    state.players[0].crystals = Default::default();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Black,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered { card_id, .. }
+            if card_id.as_str() == CARD_BURNING_SHIELD
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+            if enemy_instance_id.as_str() == ENEMY_0
+        )
+    });
+
+    // BurningShieldActive was consumed on attack 0, but Hydra is NOT defeated yet.
+    assert!(!state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::BurningShieldActive { .. }
+        )
+    }));
+    {
+        let hydra = &state.combat.as_ref().unwrap().enemies[0];
+        assert!(
+            !hydra.is_defeated,
+            "Exploding Shield on 1 of 3 Hydra attacks must NOT destroy Hydra"
+        );
+        assert_eq!(hydra.attacks_blocked, vec![true, false, false]);
+        assert!(!hydra.is_blocked);
+    }
+    assert_eq!(state.players[0].fame, 0);
+    assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
+
+    // Branch A: Ending Block without blocking attacks 1 & 2 leaves Hydra alive into AssignDamage.
+    {
+        let mut partial_state = state.clone();
+        let mut partial_undo = UndoStack::new();
+        let epoch = partial_state.action_epoch;
+        apply_legal_action(
+            &mut partial_state,
+            &mut partial_undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            epoch,
+        )
+        .unwrap();
+        let combat = partial_state.combat.as_ref().unwrap();
+        assert_eq!(combat.phase, CombatPhase::AssignDamage);
+        assert!(
+            !combat.enemies[0].is_defeated,
+            "Partially blocked Hydra must not be destroyed on EndCombatPhase"
+        );
+        assert_eq!(partial_state.players[0].fame, 0);
+    }
+
+    // Branch B: Blocking attack 1 still leaves Hydra alive; blocking attack 2 destroys Hydra.
+    state.players[0].combat_accumulator.block_elements.physical = 2;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock { enemy_instance_id, attack_index: 1 }
+            if enemy_instance_id.as_str() == ENEMY_0
+        )
+    });
+    assert!(
+        !state.combat.as_ref().unwrap().enemies[0].is_defeated,
+        "Hydra with 2 of 3 attacks blocked must still be alive"
+    );
+    assert_eq!(state.players[0].fame, 0);
+
+    state.players[0].combat_accumulator.block_elements.physical = 2;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock { enemy_instance_id, attack_index: 2 }
+            if enemy_instance_id.as_str() == ENEMY_0
+        )
+    });
+    {
+        let hydra = &state.combat.as_ref().unwrap().enemies[0];
+        assert!(
+            hydra.is_defeated,
+            "Hydra must be destroyed once all 3 attacks are blocked after Exploding Shield"
+        );
+        assert!(hydra.is_blocked);
+        assert_eq!(hydra.attacks_blocked, vec![true, true, true]);
+    }
+    assert_eq!(state.players[0].fame, 5);
+    assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+    assert!(
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(&m.effect, mk_types::modifier::ModifierEffect::DefeatIfBlocked)),
+        "Pending Exploding Shield DefeatIfBlocked modifier must be cleaned up on destruction"
+    );
+
+    // Case 2: Blocking attacks 0 & 1 normally, then Exploding Shield on attack 2 destroys Hydra.
+    let mut state2 = setup_combat_game(&[ENEMY_HYDRA]);
+    state2.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state2.players[0].fame = 0;
+    let mut undo2 = UndoStack::new();
+    for attack_index in [0usize, 1] {
+        state2.players[0].combat_accumulator.block_elements.physical = 2;
+        apply_enumerated(&mut state2, &mut undo2, |action| {
+            matches!(
+                action,
+                LegalAction::DeclareBlock { enemy_instance_id, attack_index: idx }
+                if enemy_instance_id.as_str() == ENEMY_0 && *idx == attack_index
+            )
+        });
+        assert!(!state2.combat.as_ref().unwrap().enemies[0].is_defeated);
+    }
+    push_burning_shield_modifier(
+        &mut state2,
+        0,
+        mk_types::modifier::BurningShieldMode::Destroy,
+        0,
+    );
+    state2.players[0].combat_accumulator.block_elements.fire = 4;
+    apply_enumerated(&mut state2, &mut undo2, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock { enemy_instance_id, attack_index: 2 }
+            if enemy_instance_id.as_str() == ENEMY_0
+        )
+    });
+    assert!(state2.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_eq!(state2.players[0].fame, 5);
+
+    // Case 3: Exploding Shield used on attack 0 of Hydra does NOT spill over to destroy a
+    // different enemy (Prowlers) blocked afterwards.
+    let mut state3 = setup_combat_game(&[ENEMY_HYDRA, ENEMY_PROWLERS]);
+    state3.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state3.players[0].fame = 0;
+    let mut undo3 = UndoStack::new();
+    push_burning_shield_modifier(
+        &mut state3,
+        0,
+        mk_types::modifier::BurningShieldMode::Destroy,
+        0,
+    );
+    state3.players[0].combat_accumulator.block_elements.fire = 4;
+    apply_enumerated(&mut state3, &mut undo3, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+            if enemy_instance_id.as_str() == ENEMY_0
+        )
+    });
+    state3.players[0].combat_accumulator.block_elements.physical = 4;
+    apply_enumerated(&mut state3, &mut undo3, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+            if enemy_instance_id.as_str() == ENEMY_1
+        )
+    });
+    let combat3 = state3.combat.as_ref().unwrap();
+    assert!(!combat3.enemies[0].is_defeated, "Hydra only had 1/3 attacks blocked");
+    assert!(
+        !combat3.enemies[1].is_defeated,
+        "Exploding Shield consumed on Hydra must NOT destroy Prowlers"
+    );
+    assert_eq!(state3.players[0].fame, 0);
+}
+
 // =========================================================================
 // Rampaging enemy defeat: reputation bonus + type slot cleanup
 // =========================================================================
@@ -6882,12 +7078,13 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
         });
     };
 
-    // 1. BurningShieldMode::Destroy vs thugs_gray (+1 rep) and heroes (-1 rep, including -7 clamp).
-    for (enemy_id, start_rep, expected_rep, expected_fame) in [
-        (ENEMY_THUGS_GRAY, 0, 1, 2 + 2),
-        (ENEMY_THUGS_GRAY, 7, 7, 2 + 2),
-        (ENEMY_HEROES, 0, -1, 5 + 2),
-        (ENEMY_HEROES, -7, -7, 5 + 2),
+    // 1. BurningShieldMode::Destroy vs thugs_gray (+1 rep, 1 attack) and heroes (-1 rep, 2 attacks,
+    //    including -7 clamp). Multi-attack enemies require all attacks blocked before destruction.
+    for (enemy_id, num_attacks, start_rep, expected_rep, expected_fame) in [
+        (ENEMY_THUGS_GRAY, 1usize, 0, 1, 2 + 2),
+        (ENEMY_THUGS_GRAY, 1usize, 7, 7, 2 + 2),
+        (ENEMY_HEROES, 2usize, 0, -1, 5 + 2),
+        (ENEMY_HEROES, 2usize, -7, -7, 5 + 2),
     ] {
         let mut state = setup_combat_game(&[enemy_id]);
         state.combat.as_mut().unwrap().phase = CombatPhase::Block;
@@ -6901,16 +7098,24 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
             0,
         );
         push_scout_bonus(&mut state, enemy_id);
-        state.players[0].combat_accumulator.block_elements.physical = 10;
 
         let mut undo = UndoStack::new();
-        apply_enumerated(&mut state, &mut undo, |action| {
-            matches!(
-                action,
-                LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
-                if enemy_instance_id.as_str() == ENEMY_0
-            )
-        });
+        for attack_index in 0..num_attacks {
+            state.players[0].combat_accumulator.block_elements.physical = 10;
+            apply_enumerated(&mut state, &mut undo, |action| {
+                matches!(
+                    action,
+                    LegalAction::DeclareBlock { enemy_instance_id, attack_index: idx }
+                    if enemy_instance_id.as_str() == ENEMY_0 && *idx == attack_index
+                )
+            });
+            if attack_index + 1 < num_attacks {
+                assert!(
+                    !state.combat.as_ref().unwrap().enemies[0].is_defeated,
+                    "Multi-attack enemy must not be defeated before all attacks are blocked"
+                );
+            }
+        }
 
         let combat = state.combat.as_ref().unwrap();
         assert!(combat.enemies[0].is_defeated);

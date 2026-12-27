@@ -4,7 +4,10 @@ use mk_data::cards::{
     CARD_BANNER_OF_PROTECTION, CARD_CALL_TO_ARMS, CARD_INTO_THE_HEAT, CARD_MARCH,
     CARD_SWORD_OF_JUSTICE,
 };
-use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_MEDUSA, ENEMY_MUMMY, ENEMY_PROWLERS};
+use mk_data::enemies::{
+    ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_MEDUSA, ENEMY_MINOTAUR, ENEMY_MUMMY, ENEMY_ORC_SUMMONERS,
+    ENEMY_PROWLERS,
+};
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::units::{
     UNIT_ALTEM_GUARDIANS, UNIT_CATAPULTS, UNIT_FORESTERS, UNIT_HERBALIST, UNIT_ILLUSIONISTS,
@@ -936,6 +939,242 @@ fn banner_fear_enumerated_in_block_phase() {
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let has_fear = actions.actions.iter().any(|a| matches!(a, LegalAction::UseBannerFear { .. }));
     assert!(has_fear, "UseBannerFear should be available during Block phase");
+}
+
+#[test]
+fn banner_fear_wounded_ready_unit_rejected_in_pve() {
+    const UNIT_0: &str = "unit_0";
+    const ENEMY_0: &str = "enemy_0";
+
+    let unit_iid = mk_types::ids::UnitInstanceId::from(UNIT_0);
+    let enemy_iid = CombatInstanceId::from(ENEMY_0);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    let mut undo = UndoStack::new();
+
+    // Wounded Ready unit (e.g. after round reset) must not be usable for Banner of Fear.
+    state.players[0].units.push(PlayerUnit {
+        instance_id: unit_iid.clone(),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].fame = 0;
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::UseBannerFear { .. })),
+        "Wounded Ready unit must not enumerate UseBannerFear in PvE"
+    );
+
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid.clone(),
+            enemy_instance_id: enemy_iid.clone(),
+            attack_index: 0,
+        },
+        epoch,
+    );
+    assert!(
+        res.is_err(),
+        "Direct UseBannerFear with wounded Ready unit must return Err in PvE"
+    );
+    assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
+    assert!(!state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
+    assert_eq!(state.players[0].fame, 0);
+
+    // Spent unwounded unit must also be rejected by apply_legal_action.
+    state.players[0].units[0].wounded = false;
+    state.players[0].units[0].state = UnitState::Spent;
+    let epoch2 = state.action_epoch;
+    let spent_res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid,
+            enemy_instance_id: enemy_iid,
+            attack_index: 0,
+        },
+        epoch2,
+    );
+    assert!(
+        spent_res.is_err(),
+        "Direct UseBannerFear with Spent unit must return Err in PvE"
+    );
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
+    assert!(!state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
+    assert_eq!(state.players[0].fame, 0);
+}
+
+#[test]
+fn banner_fear_hidden_summoner_not_targetable_in_block_phase() {
+    const UNIT_0: &str = "unit_0";
+    const ENEMY_0: &str = "enemy_0";
+
+    let unit_iid = mk_types::ids::UnitInstanceId::from(UNIT_0);
+    let mut state = setup_combat_game(&[ENEMY_ORC_SUMMONERS]);
+    let mut undo = UndoStack::new();
+
+    state.players[0].units.push(PlayerUnit {
+        instance_id: unit_iid.clone(),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.players[0].fame = 0;
+
+    // Seed brown pile deterministically with a non-Arcane-Immune enemy (Minotaur).
+    state.enemy_tokens.brown_draw = vec![mk_types::ids::EnemyTokenId::from(
+        format_enemy_token_id(ENEMY_MINOTAUR, 1),
+    )];
+
+    // Advance RangedSiege -> Block so resolve_summons hides Orc Summoners and spawns the summoned enemy.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let summoned_id = {
+        let combat = state.combat.as_ref().unwrap();
+        assert_eq!(combat.phase, CombatPhase::Block);
+        assert_eq!(combat.enemies.len(), 2);
+        assert!(combat.enemies[0].is_summoner_hidden);
+        assert_eq!(combat.enemies[0].instance_id.as_str(), ENEMY_0);
+        assert_eq!(combat.enemies[1].enemy_id.as_str(), ENEMY_MINOTAUR);
+        combat.enemies[1].instance_id.clone()
+    };
+
+    // Legal actions must NOT target the hidden summoner (enemy_0), only the summoned enemy.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseBannerFear { enemy_instance_id, .. }
+            if enemy_instance_id.as_str() == ENEMY_0
+        )),
+        "Banner of Fear must not enumerate hidden summoner enemy_0 during Block phase"
+    );
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseBannerFear { enemy_instance_id, .. }
+            if *enemy_instance_id == summoned_id
+        )),
+        "Banner of Fear should still enumerate the summoned monster"
+    );
+
+    // Direct apply_legal_action on the hidden summoner must return Err and leave state untouched.
+    let epoch2 = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid.clone(),
+            enemy_instance_id: CombatInstanceId::from(ENEMY_0),
+            attack_index: 0,
+        },
+        epoch2,
+    );
+    assert!(
+        res.is_err(),
+        "Direct UseBannerFear on hidden summoner must return Err"
+    );
+    assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
+    assert!(!state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
+    assert_eq!(state.players[0].fame, 0);
+
+    // Enemy whose attacks are already skipped (e.g. Chill/Whirlwind) must not be targetable.
+    {
+        let mut skipped_state = state.clone();
+        let mut skipped_undo = UndoStack::new();
+        let pid = skipped_state.players[0].id.clone();
+        skipped_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("test_skip_attack"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from(CARD_BANNER_OF_FEAR),
+                player_id: pid.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope: mk_types::modifier::ModifierScope::OneEnemy {
+                enemy_id: summoned_id.as_str().to_string(),
+            },
+            effect: mk_types::modifier::ModifierEffect::EnemySkipAttack,
+            created_at_round: skipped_state.round,
+            created_by_player_id: pid,
+        });
+        let skipped_legal = enumerate_legal_actions_with_undo(&skipped_state, 0, &skipped_undo);
+        assert!(
+            !skipped_legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::UseBannerFear { .. })),
+            "Banner of Fear must not enumerate enemies with EnemySkipAttack"
+        );
+        let epoch_skip = skipped_state.action_epoch;
+        let skip_res = apply_legal_action(
+            &mut skipped_state,
+            &mut skipped_undo,
+            0,
+            &LegalAction::UseBannerFear {
+                unit_instance_id: unit_iid.clone(),
+                enemy_instance_id: summoned_id.clone(),
+                attack_index: 0,
+            },
+            epoch_skip,
+        );
+        assert!(
+            skip_res.is_err(),
+            "Direct UseBannerFear on attack-skipped enemy must return Err"
+        );
+    }
+
+    // Defeated enemy must also be rejected by apply_legal_action.
+    state.combat.as_mut().unwrap().enemies[1].is_defeated = true;
+    let epoch3 = state.action_epoch;
+    let defeated_res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid,
+            enemy_instance_id: summoned_id,
+            attack_index: 0,
+        },
+        epoch3,
+    );
+    assert!(
+        defeated_res.is_err(),
+        "Direct UseBannerFear on defeated enemy must return Err"
+    );
+    assert_eq!(state.players[0].fame, 0);
 }
 
 // =========================================================================
