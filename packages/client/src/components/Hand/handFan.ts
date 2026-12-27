@@ -204,6 +204,55 @@ export function isPointOnCard(
 }
 
 /**
+ * Hit-test cards for pointer hover. Keeps the raised card active across its
+ * upper raised area (including its center, even where outer arch cards sit
+ * higher) and over empty space outside resting cards, while allowing horizontal
+ * scrubbing across resting cards inside the lower fan.
+ */
+export function findHoveredCardIndex(
+  point: { readonly x: number; readonly y: number },
+  restPoses: readonly CardPose[],
+  raisedPoses: readonly CardPose[],
+  hoveredIndex: number | null,
+  zOrder: readonly number[],
+  card: { readonly width: number; readonly height: number },
+): number | null {
+  if (restPoses.length === 0) return null;
+
+  const currentRest = hoveredIndex === null ? undefined : restPoses[hoveredIndex];
+  const raised = hoveredIndex === null ? undefined : raisedPoses[hoveredIndex];
+  if (hoveredIndex !== null && currentRest && raised && isPointOnCard(point, raised, card)) {
+    // Above the hovered card's own resting top edge (or at/above its raised midpoint
+    // when narrow viewports cap raised scale below 2x), the raised card keeps focus.
+    const raisedMidY = raised.y - (card.height * raised.scale) / 2;
+    const keepRaisedAboveY = Math.max(currentRest.y - card.height, raisedMidY) + 1;
+    if (point.y <= keepRaisedAboveY) {
+      return hoveredIndex;
+    }
+  }
+
+  // Inside the resting fan, pick the topmost resting card so horizontal scrubbing works.
+  let bestIndex: number | null = null;
+  let bestZ = -Infinity;
+  for (let i = 0; i < restPoses.length; i++) {
+    const pose = restPoses[i];
+    const z = zOrder[i] ?? i;
+    if (pose && z > bestZ && isPointOnCard(point, pose, card)) {
+      bestZ = z;
+      bestIndex = i;
+    }
+  }
+  if (bestIndex !== null) return bestIndex;
+
+  // Outside every resting card (e.g. the raised card's wider side wings), keep hover on the raised card.
+  if (hoveredIndex !== null && raised && isPointOnCard(point, raised, card)) {
+    return hoveredIndex;
+  }
+
+  return null;
+}
+
+/**
  * Hit-test cards for a click in visual depth order using each card's rendered
  * pose (the raised pose for the hovered card, rest pose for the rest).
  */

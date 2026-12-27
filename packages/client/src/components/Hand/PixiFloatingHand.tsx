@@ -37,11 +37,11 @@ import { VIEW_MODE_TRANSITION_MS } from "../../utils/carouselViewModes";
 import { shouldIgnoreHandClick } from "./handPointerGuards";
 import {
   findClickedCardIndex,
+  findHoveredCardIndex,
   getHandPlacement,
   getHandWidth,
   getRaisedPose,
   getRestPoses,
-  isPointOnCard,
   type CardPose,
   type HandPlacement,
 } from "./handFan";
@@ -480,10 +480,10 @@ export function PixiFloatingHand({
   }, [viewport, inCombat, placement, card.height, cardInteractionState.type, animationManagerRef]);
 
   const canvasRectRef = useRef<DOMRect | null>(null);
-  const sortedRestPosesCacheRef = useRef<{
-    restPoses: readonly CardPose[];
+  const zOrderCacheRef = useRef<{
+    cardCount: number;
     topIndex: number | null;
-    entries: Array<{ pose: CardPose; index: number; zIndex: number }>;
+    zOrder: number[];
   } | null>(null);
 
   useEffect(() => {
@@ -507,10 +507,19 @@ export function PixiFloatingHand({
     };
   }, [app]);
 
-  const fanTop = useMemo(
-    () => (restPoses.length > 0 ? Math.min(...restPoses.map((pose) => pose.y)) - card.height : 0),
-    [restPoses, card.height],
-  );
+  const getZOrder = useCallback((): readonly number[] => {
+    const topIndex = topIndexRef.current;
+    let cached = zOrderCacheRef.current;
+    if (!cached || cached.cardCount !== restPoses.length || cached.topIndex !== topIndex) {
+      cached = {
+        cardCount: restPoses.length,
+        topIndex,
+        zOrder: restPoses.map((_, index) => calculateZIndex(index, restPoses.length, topIndex)),
+      };
+      zOrderCacheRef.current = cached;
+    }
+    return cached.zOrder;
+  }, [restPoses]);
 
   const toCanvasPoint = useCallback((clientX: number, clientY: number) => {
     const canvas = app?.canvas;
@@ -522,38 +531,20 @@ export function PixiFloatingHand({
     return viewportPointToCanvasPoint(rect, app.screen, clientX, clientY);
   }, [app]);
 
-  /** The card under a screen position, or null. The raised card keeps the pointer while it is over it. */
+  /** The card under a screen position, or null. Keeps the raised card hovered over its upper face and wings. */
   const findCardAt = useCallback((clientX: number, clientY: number): number | null => {
     if (restPoses.length === 0) return null;
     const canvasPoint = toCanvasPoint(clientX, clientY);
     const point = { x: (canvasPoint.x - placement.x) / placement.scale, y: (canvasPoint.y - placement.y) / placement.scale };
-
-    const current = hoveredIndexRef.current;
-    const raised = current === null ? undefined : raisedPoses[current];
-    if (raised && point.y < fanTop && isPointOnCard(point, raised, card)) return current;
-
-    const topIndex = topIndexRef.current;
-    let cached = sortedRestPosesCacheRef.current;
-    if (!cached || cached.restPoses !== restPoses || cached.topIndex !== topIndex) {
-      cached = {
-        restPoses,
-        topIndex,
-        entries: restPoses
-          .map((pose, index) => ({ pose, index, zIndex: calculateZIndex(index, restPoses.length, topIndex) }))
-          .sort((a, b) => b.zIndex - a.zIndex),
-      };
-      sortedRestPosesCacheRef.current = cached;
-    }
-    return cached.entries.find(({ pose }) => isPointOnCard(point, pose, card))?.index ?? null;
-  }, [toCanvasPoint, placement, restPoses, raisedPoses, fanTop, card]);
+    return findHoveredCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, getZOrder(), card);
+  }, [toCanvasPoint, placement, restPoses, raisedPoses, getZOrder, card]);
 
   /** The card visibly under a click, testing each card's rendered pose in depth order. */
   const findClickedCardAt = useCallback((clientX: number, clientY: number): number | null => {
     const canvasPoint = toCanvasPoint(clientX, clientY);
     const point = { x: (canvasPoint.x - placement.x) / placement.scale, y: (canvasPoint.y - placement.y) / placement.scale };
-    const zOrder = restPoses.map((_, index) => calculateZIndex(index, restPoses.length, topIndexRef.current));
-    return findClickedCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, zOrder, card);
-  }, [toCanvasPoint, placement, restPoses, raisedPoses, card]);
+    return findClickedCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, getZOrder(), card);
+  }, [toCanvasPoint, placement, restPoses, raisedPoses, getZOrder, card]);
 
   useEffect(() => {
     if (!IS_E2E_BRIDGE_ENABLED) return;
