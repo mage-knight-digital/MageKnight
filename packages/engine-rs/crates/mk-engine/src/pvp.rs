@@ -1237,22 +1237,30 @@ fn transfer_pvp_keep_if_captured(
     victor_id: &PlayerId,
     loser_id: &PlayerId,
 ) -> bool {
-    if let Some(hex) = state.map.hexes.get_mut(&combat_hex_coord.key()) {
-        if let Some(ref mut site) = hex.site {
-            if site.site_type == SiteType::Keep
+    let should_transfer = state
+        .map
+        .hexes
+        .get(&combat_hex_coord.key())
+        .and_then(|hex| hex.site.as_ref())
+        .is_some_and(|site| {
+            movement::is_ownable_fortified_site(state, site)
                 && site.is_conquered
                 && site.owner.as_ref() == Some(loser_id)
-            {
-                site.owner = Some(victor_id.clone());
-                hex.shield_tokens = vec![victor_id.clone()];
-                return true;
-            }
+        });
+    if !should_transfer {
+        return false;
+    }
+    if let Some(hex) = state.map.hexes.get_mut(&combat_hex_coord.key()) {
+        if let Some(ref mut site) = hex.site {
+            site.owner = Some(victor_id.clone());
+            hex.shield_tokens = vec![victor_id.clone()];
+            return true;
         }
     }
     false
 }
 
-/// Finalize PvP combat on Forced Retreat: award Fame, transfer captured Keep, clean up, emit outcome.
+/// Finalize PvP combat on Forced Retreat: award Fame, transfer captured Keep or ownable Mage Tower, clean up, emit outcome.
 pub(crate) fn end_pvp_by_forced_retreat(
     state: &mut GameState,
     victor_idx: usize,

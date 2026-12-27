@@ -1165,3 +1165,159 @@ fn draw_withdrawal_both_pass_orders_event_dedup_and_unsafe_origin_forced_withdra
         );
     }
 }
+
+#[test]
+fn pvp_forced_retreat_transfers_ownable_mage_tower_in_conquer_and_hold_only() {
+    // 1. Conquer and Hold (mage_towers_are_ownable == true): entering an opponent's occupied
+    // Mage Tower triggers PvP, and forcing the owner to retreat transfers site.owner and
+    // hex.shield_tokens to the victor (making the tower a safe space for the victor).
+    let mut ch_state = create_multiplayer_game(
+        17,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::conquer_and_hold_2p(),
+        mk_data::scenarios::SCENARIO_CONQUER_AND_HOLD_2P,
+    );
+    place_initial_tiles(&mut ch_state);
+    ch_state.round_phase = RoundPhase::PlayerTurns;
+    let p0_id = ch_state.players[0].id.clone();
+    let p1_id = ch_state.players[1].id.clone();
+    ch_state.current_player_index = ch_state
+        .turn_order
+        .iter()
+        .position(|id| *id == p0_id)
+        .unwrap() as u32;
+    for p in &mut ch_state.players {
+        p.pending = Default::default();
+        p.hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        p.deck = vec![CardId::from(CARD_MARCH)];
+    }
+
+    let origin = HexCoord::new(0, 0);
+    let tower_hex = HexCoord::new(1, 0);
+    let retreat_hex = HexCoord::new(2, 0);
+    ch_state
+        .map
+        .hexes
+        .insert(origin.key(), make_hex(origin, Terrain::Plains, None));
+    let mut tower = make_hex(
+        tower_hex,
+        Terrain::Plains,
+        Some(make_site(SiteType::MageTower, true, Some(p1_id.clone()))),
+    );
+    tower.shield_tokens = vec![p1_id.clone()];
+    ch_state.map.hexes.insert(tower_hex.key(), tower);
+    ch_state
+        .map
+        .hexes
+        .insert(retreat_hex.key(), make_hex(retreat_hex, Terrain::Plains, None));
+
+    ch_state.players[0].position = Some(origin);
+    ch_state.players[0].move_points = 4;
+    ch_state.players[1].position = Some(tower_hex);
+
+    mk_engine::movement::execute_move(&mut ch_state, 0, tower_hex)
+        .expect("moving onto rival-owned occupied Mage Tower should start PvP");
+    assert!(ch_state.pvp_combat.is_some());
+
+    let mut ch_undo = UndoStack::new();
+    let epoch = ch_state.action_epoch;
+    apply_legal_action(
+        &mut ch_state,
+        &mut ch_undo,
+        1,
+        &LegalAction::ChoosePvpAttendance {
+            attendance: PvpDefenderAttendance::Full,
+        },
+        epoch,
+    )
+    .unwrap();
+    enter_assign_damage(
+        &mut ch_state,
+        PvpCombatPhase::Melee,
+        0,
+        ElementalValues {
+            physical: 4,
+            ..Default::default()
+        },
+    );
+    let epoch = ch_state.action_epoch;
+    apply_checked_action(
+        &mut ch_state,
+        &mut ch_undo,
+        0,
+        &LegalAction::ForcePvpRetreat {
+            destination: retreat_hex,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let captured_hex = ch_state.map.hexes.get(&tower_hex.key()).unwrap();
+    assert_eq!(
+        captured_hex.site.as_ref().unwrap().owner.as_ref(),
+        Some(&p0_id),
+        "Conquer and Hold Mage Tower ownership must transfer to PvP victor"
+    );
+    assert_eq!(
+        captured_hex.shield_tokens,
+        vec![p0_id.clone()],
+        "Conquer and Hold Mage Tower shield token must transfer to PvP victor"
+    );
+    assert!(
+        mk_engine::movement::is_safe_space(&ch_state, 0, tower_hex),
+        "Captured Mage Tower must be a safe space for the victor"
+    );
+
+    // 2. Standard scenario (mage_towers_are_ownable == false): conquered Mage Tower keeps
+    // its original conqueror's shield and owner even if that player is forced to retreat in PvP.
+    let (mut std_state, mut std_undo) = setup_pvp_3p_or_2p(
+        19,
+        &[Hero::Arythea, Hero::Tovak],
+        PvpDefenderAttendance::Full,
+        None,
+    );
+    let std_p1 = std_state.players[1].id.clone();
+    let std_tower_hex = std_state.map.hexes.get_mut(&tower_hex.key()).unwrap();
+    std_tower_hex.site = Some(make_site(SiteType::MageTower, true, Some(std_p1.clone())));
+    std_tower_hex.shield_tokens = vec![std_p1.clone()];
+    std_state
+        .map
+        .hexes
+        .insert(retreat_hex.key(), make_hex(retreat_hex, Terrain::Plains, None));
+    assert!(!std_state.scenario_config.mage_towers_are_ownable);
+
+    enter_assign_damage(
+        &mut std_state,
+        PvpCombatPhase::Melee,
+        0,
+        ElementalValues {
+            physical: 4,
+            ..Default::default()
+        },
+    );
+    let epoch = std_state.action_epoch;
+    apply_checked_action(
+        &mut std_state,
+        &mut std_undo,
+        0,
+        &LegalAction::ForcePvpRetreat {
+            destination: retreat_hex,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let std_hex = std_state.map.hexes.get(&tower_hex.key()).unwrap();
+    assert_eq!(
+        std_hex.site.as_ref().unwrap().owner.as_ref(),
+        Some(&std_p1),
+        "Non-ownable Mage Tower must not transfer ownership on PvP forced retreat"
+    );
+    assert_eq!(
+        std_hex.shield_tokens,
+        vec![std_p1],
+        "Non-ownable Mage Tower shield token must not transfer on PvP forced retreat"
+    );
+}

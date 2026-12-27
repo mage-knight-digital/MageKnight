@@ -90,10 +90,15 @@ pub fn apply_propose(
         ));
     }
 
-    // Validate end of round not announced
+    // Validate end of round not announced and scenario end not triggered (rulebook §2a)
     if state.end_of_round_announced_by.is_some() {
         return Err(ApplyError::InternalError(
             "CoopAssault: end of round announced".into(),
+        ));
+    }
+    if state.scenario_end_triggered {
+        return Err(ApplyError::InternalError(
+            "CoopAssault: scenario end triggered".into(),
         ));
     }
 
@@ -7248,6 +7253,122 @@ mod tests {
             possess_targets,
             vec![p0_enemy_id],
             "PossessEnemy must auto-resolve strictly on P0's assigned enemy"
+        );
+    }
+
+    #[test]
+    fn propose_blocked_when_scenario_end_triggered() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.end_of_round_announced_by = None;
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(2);
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        let proposals: Vec<_> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::ProposeCooperativeAssault { .. }))
+            .collect();
+        assert!(
+            proposals.is_empty(),
+            "ProposeCooperativeAssault must not enumerate once scenario_end_triggered is true"
+        );
+
+        let res = apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]);
+        assert!(
+            res.is_err(),
+            "apply_propose must reject cooperative assault initiation once scenario_end_triggered is true"
+        );
+    }
+
+    #[test]
+    fn propose_enumerates_non_empty_invitee_subsets_in_3p_game() {
+        // Case A: 3 heroes adjacent to a 2-enemy city — cannot split 2 enemies among 3 players,
+        // so subsets [1] and [2] must still be enumerated (excluding the third suitable hero).
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            2,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state, city_pos);
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        let proposals: Vec<_> = legal
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                LegalAction::ProposeCooperativeAssault {
+                    hex_coord,
+                    invited_player_idxs,
+                    distribution,
+                } if *hex_coord == city_pos => {
+                    Some((invited_player_idxs.clone(), distribution.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(
+            proposals,
+            vec![
+                (vec![1], vec![(0, 1), (1, 1)]),
+                (vec![2], vec![(0, 1), (2, 1)]),
+            ],
+            "3p around a 2-enemy city must enumerate valid 2-player subsets [1] and [2]"
+        );
+
+        // Applying an enumerated subset proposal via checked action pipeline succeeds.
+        let mut undo = UndoStack::new();
+        let first_action = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ProposeCooperativeAssault { .. }))
+            .cloned()
+            .expect("subset proposal must be present");
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &first_action,
+            legal.epoch,
+        )
+        .expect("applying enumerated subset proposal must succeed");
+
+        // Case B: 3 heroes adjacent to a 3-enemy city — subsets [1], [2], and [1, 2] must all
+        // be enumerated in deterministic order so proposer may exclude any suitable hero.
+        let mut state_3 = setup_coop_game_with_heroes(
+            city_pos,
+            3,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state_3, city_pos);
+
+        let legal_3 = crate::legal_actions::enumerate_legal_actions(&state_3, 0);
+        let invited_sets: Vec<Vec<usize>> = legal_3
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                LegalAction::ProposeCooperativeAssault {
+                    hex_coord,
+                    invited_player_idxs,
+                    ..
+                } if *hex_coord == city_pos => Some(invited_player_idxs.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut unique_sets = Vec::new();
+        for set in invited_sets {
+            if !unique_sets.contains(&set) {
+                unique_sets.push(set);
+            }
+        }
+        assert_eq!(
+            unique_sets,
+            vec![vec![1], vec![2], vec![1, 2]],
+            "3p around a 3-enemy city must enumerate all non-empty invitee subsets in deterministic order"
         );
     }
 }

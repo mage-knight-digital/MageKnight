@@ -834,12 +834,30 @@ fn volkare_coop_high_level_50_distribution_cap_and_custom_split_accepted() {
     assert!(bounded.len() <= MAX_ENUMERATED_DISTRIBUTIONS);
 
     let enumerated = enumerate_legal_actions(&state, 0);
-    let volkare_proposals = enumerated
-        .actions
-        .iter()
-        .filter(|a| matches!(a, LegalAction::ProposeVolkareCoop { .. }))
-        .count();
-    assert!(volkare_proposals > 0 && volkare_proposals <= MAX_ENUMERATED_DISTRIBUTIONS);
+    let mut proposals_by_group: std::collections::BTreeMap<Vec<usize>, usize> =
+        std::collections::BTreeMap::new();
+    for action in &enumerated.actions {
+        if let LegalAction::ProposeVolkareCoop {
+            invited_player_idxs,
+            ..
+        } = action
+        {
+            *proposals_by_group
+                .entry(invited_player_idxs.clone())
+                .or_default() += 1;
+        }
+    }
+    assert_eq!(
+        proposals_by_group.len(),
+        7,
+        "4p adjacent to Volkare must enumerate all 7 non-empty invitee subsets"
+    );
+    for (group, count) in &proposals_by_group {
+        assert!(
+            *count > 0 && *count <= MAX_ENUMERATED_DISTRIBUTIONS,
+            "invitee group {group:?} exceeded per-group cap: {count} > {MAX_ENUMERATED_DISTRIBUTIONS}"
+        );
+    }
 
     // Custom valid split accepted directly even when unlikely to be in the capped set.
     let custom = vec![
@@ -952,4 +970,167 @@ fn volkare_coop_undo_checkpoint_and_serde_roundtrip() {
     // Leg completion checkpoints.
     finish_combat_leg(&mut state, &mut undo, 0);
     assert!(!undo.can_undo());
+}
+
+#[test]
+fn volkare_coop_assault_blocked_when_scenario_end_triggered_but_defense_allowed() {
+    // 1. Assault mode is blocked once scenario_end_triggered is true (even if end_of_round_announced_by is None).
+    let volkare_coord = HexCoord::new(1, 0);
+    let (mut state, mut undo) =
+        setup_coop_flat_map(&[Hero::Norowas, Hero::Tovak], volkare_coord);
+    state.players[0].position = Some(HexCoord::new(0, 0));
+    state.players[1].position = Some(HexCoord::new(2, 0));
+    state.volkare.as_mut().unwrap().army = Some(standard_four_troop_army());
+    state.end_of_round_announced_by = None;
+    state.scenario_end_triggered = true;
+    state.final_turns_remaining = Some(2);
+
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::ProposeVolkareCoop { .. })),
+        "Volkare Cooperative Assault must not enumerate when scenario_end_triggered is true"
+    );
+
+    let dist = vec![
+        VolkareCoopDistributionEntry {
+            player_idx: 0,
+            elite_count: 1,
+            common_count: 1,
+        },
+        VolkareCoopDistributionEntry {
+            player_idx: 1,
+            elite_count: 1,
+            common_count: 1,
+        },
+    ];
+    assert!(
+        apply_propose_volkare_coop(&mut state, 0, &[1], &dist, &mut undo).is_err(),
+        "apply_propose_volkare_coop Assault must fail when scenario_end_triggered is true"
+    );
+
+    // 2. Defense mode remains EXEMPT when scenario_end_triggered is true.
+    let (mut def_state, mut def_undo) =
+        setup_coop_flat_map(&[Hero::Norowas, Hero::Tovak], volkare_coord);
+    def_state.turn_order = vec![
+        mk_types::ids::PlayerId::from(mk_engine::volkare::VOLKARE_ACTOR_ID),
+        def_state.players[0].id.clone(),
+        def_state.players[1].id.clone(),
+    ];
+    def_state.current_player_index = 0;
+    def_state.players[0].position = Some(volkare_coord);
+    def_state.players[1].position = Some(volkare_coord);
+    def_state.volkare.as_mut().unwrap().army = Some(standard_four_troop_army());
+    def_state.end_of_round_announced_by = None;
+    def_state.scenario_end_triggered = true;
+    def_state.final_turns_remaining = Some(2);
+
+    initiate_volkare_cooperative_defense(
+        &mut def_state,
+        VolkareCoopDefenseOptions {
+            defender_player_idxs: vec![0, 1],
+            combat_hex_coord: volkare_coord,
+        },
+    )
+    .expect("Volkare Cooperative Defense initiation must still succeed");
+    assert_eq!(def_state.pending_volkare_coop.as_ref().unwrap().proposer_idx, 0);
+
+    let def_legal = enumerate_legal_actions(&def_state, 0);
+    assert!(
+        def_legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::ProposeVolkareCoop { .. })),
+        "Volkare Cooperative Defense proposals must remain enumerated when scenario_end_triggered is true"
+    );
+    apply_propose_volkare_coop(&mut def_state, 0, &[1], &dist, &mut def_undo)
+        .expect("Volkare Cooperative Defense proposal must succeed when scenario_end_triggered is true");
+}
+
+#[test]
+fn volkare_coop_assault_enumerates_non_empty_invitee_subsets() {
+    let volkare_coord = HexCoord::new(1, 0);
+    let (mut state, mut undo) = setup_coop_flat_map(
+        &[Hero::Norowas, Hero::Tovak, Hero::Goldyx],
+        volkare_coord,
+    );
+    state.players[0].position = Some(HexCoord::new(0, 0));
+    state.players[1].position = Some(HexCoord::new(2, 0));
+    state.players[2].position = Some(HexCoord::new(1, 1));
+
+    // Case A: 2-troop army (1 Elite, 1 Common) with 3 adjacent heroes -> full group [1, 2]
+    // cannot give >=1 troop per player, so subsets [1] and [2] must be enumerated.
+    state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+        level: 2,
+        tokens: vec![
+            hex_enemy(ENEMY_FIRE_DRAGON, 1, EnemyColor::Red, false),
+            hex_enemy(ENEMY_ORC_TRACKER, 1, EnemyColor::Green, false),
+        ],
+    });
+
+    let legal_2 = enumerate_legal_actions(&state, 0);
+    let mut subsets_2 = Vec::new();
+    for action in &legal_2.actions {
+        if let LegalAction::ProposeVolkareCoop {
+            invited_player_idxs,
+            ..
+        } = action
+        {
+            if !subsets_2.contains(invited_player_idxs) {
+                subsets_2.push(invited_player_idxs.clone());
+            }
+        }
+    }
+    assert_eq!(
+        subsets_2,
+        vec![vec![1], vec![2]],
+        "3p around 2-troop Volkare must enumerate valid 2-player subsets [1] and [2]"
+    );
+
+    let first_action = legal_2
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ProposeVolkareCoop { .. }))
+        .cloned()
+        .expect("subset proposal must be present");
+    apply_checked_action(&mut state, &mut undo, 0, &first_action, legal_2.epoch)
+        .expect("applying enumerated Volkare subset proposal must succeed");
+
+    // Case B: 3-troop army (2 Elite, 1 Common) -> all non-empty subsets [1], [2], [1, 2].
+    let (mut state_3, _undo_3) = setup_coop_flat_map(
+        &[Hero::Norowas, Hero::Tovak, Hero::Goldyx],
+        volkare_coord,
+    );
+    state_3.players[0].position = Some(HexCoord::new(0, 0));
+    state_3.players[1].position = Some(HexCoord::new(2, 0));
+    state_3.players[2].position = Some(HexCoord::new(1, 1));
+    state_3.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+        level: 3,
+        tokens: vec![
+            hex_enemy(ENEMY_FIRE_DRAGON, 1, EnemyColor::Red, false),
+            hex_enemy(ENEMY_GUARDSMEN, 1, EnemyColor::Gray, false),
+            hex_enemy(ENEMY_ORC_TRACKER, 1, EnemyColor::Green, false),
+        ],
+    });
+
+    let legal_3 = enumerate_legal_actions(&state_3, 0);
+    let mut subsets_3 = Vec::new();
+    for action in &legal_3.actions {
+        if let LegalAction::ProposeVolkareCoop {
+            invited_player_idxs,
+            ..
+        } = action
+        {
+            if !subsets_3.contains(invited_player_idxs) {
+                subsets_3.push(invited_player_idxs.clone());
+            }
+        }
+    }
+    assert_eq!(
+        subsets_3,
+        vec![vec![1], vec![2], vec![1, 2]],
+        "3p around 3-troop Volkare must enumerate all non-empty invitee subsets in deterministic order"
+    );
 }

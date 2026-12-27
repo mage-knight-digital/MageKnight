@@ -527,6 +527,11 @@ pub fn apply_propose_volkare_coop(
             "VolkareCoop: end of round announced".into(),
         ));
     }
+    if state.scenario_end_triggered {
+        return Err(ApplyError::InternalError(
+            "VolkareCoop: scenario end triggered".into(),
+        ));
+    }
     let proposer = state
         .players
         .get(player_idx)
