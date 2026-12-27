@@ -2,10 +2,10 @@ use super::*;
 use mk_data::cards::{
     CARD_AMULET_OF_THE_SUN, CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_CHARM, CARD_CHILL,
     CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_CURE, CARD_DETERMINATION, CARD_DIPLOMACY,
-    CARD_ENDLESS_GEM_POUCH, CARD_EXPOSE, CARD_GOLDYX_CRYSTAL_JOY, CARD_HORN_OF_WRATH,
-    CARD_IMPROVISATION, CARD_MAGIC_TALENT, CARD_MARCH, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION,
-    CARD_SHIELD_BASH, CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE,
-    CARD_TRANQUILITY, CARD_TREMOR, CARD_WHIRLWIND, CARD_WINGS_OF_WIND,
+    CARD_ENDLESS_GEM_POUCH, CARD_EXPOSE, CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS,
+    CARD_HORN_OF_WRATH, CARD_IMPROVISATION, CARD_MAGIC_TALENT, CARD_MARCH, CARD_PROMISE, CARD_RAGE,
+    CARD_RESTORATION, CARD_SHIELD_BASH, CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS,
+    CARD_SWORD_OF_JUSTICE, CARD_TRANQUILITY, CARD_TREMOR, CARD_WHIRLWIND, CARD_WINGS_OF_WIND,
     CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
 };
 use mk_data::enemies::{
@@ -446,6 +446,75 @@ fn concentration_powered_available_in_attack_phase_with_melee_target() {
         has_concentration_powered,
         "concentration powered should be available in Attack phase with melee target"
     );
+}
+
+#[test]
+fn goldyx_will_focus_powered_gated_on_playable_boost_target() {
+    // Alone in hand (no boost target): Will Focus powered must NOT be offered.
+    {
+        let mut state = setup_game(vec![CARD_GOLDYX_WILL_FOCUS]);
+        state.players[0].hero = Hero::Goldyx;
+        state.source.dice.clear();
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_WILL_FOCUS
+            )),
+            "Will Focus powered must NOT be offered without a boostable Action card in hand"
+        );
+    }
+
+    // In RangedSiege with only melee Rage: Will Focus powered must NOT be offered.
+    {
+        let (mut state, undo) = setup_card_combat(CARD_GOLDYX_WILL_FOCUS, &[ENEMY_PROWLERS]);
+        state.players[0].hero = Hero::Goldyx;
+        state.players[0].hand = vec![CardId::from(CARD_GOLDYX_WILL_FOCUS), CardId::from(CARD_RAGE)];
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_WILL_FOCUS
+            )),
+            "Will Focus powered must NOT be offered in RangedSiege with only melee Rage"
+        );
+    }
+
+    // In RangedSiege with Swiftness (powered Ranged Attack 3): Will Focus powered MUST be offered.
+    {
+        let (mut state, undo) = setup_card_combat(CARD_GOLDYX_WILL_FOCUS, &[ENEMY_PROWLERS]);
+        state.players[0].hero = Hero::Goldyx;
+        state.players[0].hand = vec![
+            CardId::from(CARD_GOLDYX_WILL_FOCUS),
+            CardId::from(CARD_SWIFTNESS),
+        ];
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_WILL_FOCUS
+            )),
+            "Will Focus powered MUST be offered in RangedSiege with Swiftness target"
+        );
+    }
 }
 
 #[test]

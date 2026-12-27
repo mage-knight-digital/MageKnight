@@ -4,8 +4,8 @@ use super::*;
 use crate::combat_resolution::{evaluate_hero_damage, EffectiveEnemyAttack};
 use crate::legal_actions::enumerate_legal_actions;
 use mk_data::cards::{
-    CARD_AGILITY, CARD_CONCENTRATION, CARD_DETERMINATION, CARD_FIREBALL, CARD_IMPROVISATION,
-    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_RAGE, CARD_SWIFT_BOLT, CARD_WOUND,
+    CARD_AGILITY, CARD_CONCENTRATION, CARD_DETERMINATION, CARD_FIREBALL, CARD_GOLDYX_WILL_FOCUS,
+    CARD_IMPROVISATION, CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_RAGE, CARD_SWIFT_BOLT, CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_ORC_STONETHROWERS, ENEMY_PROWLERS};
 use mk_data::faction_tokens::{
@@ -314,6 +314,45 @@ fn fire_ice_ghostly_reject_sideways_spells_concentration_maximal_effect_and_agil
             .active_modifiers
             .iter()
             .any(|m| matches!(m.effect, ModifierEffect::SingleCardElement { .. })));
+    }
+
+    // 3b. Goldyx Will Focus powered boosting Rage: Fire Gem stays unconsumed and Ghostly Elixir
+    // does not make Will Focus playable in RangedSiege with only melee Rage.
+    {
+        let mut state = setup_sot_game(42, vec![CARD_GOLDYX_WILL_FOCUS, CARD_RAGE]);
+        let mut undo = UndoStack::new();
+        enter_combat(&mut state, &[ENEMY_DIGGERS], CombatPhase::Attack);
+        give_mana_token(&mut state, ManaColor::Green);
+        give_usable_token(&mut state, FIRE_GEM);
+        use_token(&mut state, &mut undo, FIRE_GEM);
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_WILL_FOCUS)
+        });
+        let acc = &state.players[0].combat_accumulator.attack;
+        assert_eq!(acc.normal, 7, "Will Focus powered + Rage should deal 4 + 3 = 7 attack");
+        assert_eq!(
+            acc.normal_elements.fire, 0,
+            "Will Focus combo must reject Fire Gem"
+        );
+        assert!(state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.effect, ModifierEffect::SingleCardElement { .. })));
+    }
+    {
+        let mut state = setup_sot_game(42, vec![CARD_GOLDYX_WILL_FOCUS, CARD_RAGE]);
+        let mut undo = UndoStack::new();
+        enter_combat(&mut state, &[ENEMY_DIGGERS], CombatPhase::RangedSiege);
+        give_mana_token(&mut state, ManaColor::Green);
+        give_usable_token(&mut state, GHOSTLY_ELIXIR);
+        use_token(&mut state, &mut undo, GHOSTLY_ELIXIR);
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal.actions.iter().any(|a| {
+                matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_WILL_FOCUS)
+            }),
+            "Ghostly Elixir must NOT enable Will Focus combo in RangedSiege with only melee Rage"
+        );
     }
 
     // 4. Maximal Effect combo with Rage: Fire Gem stays unconsumed.

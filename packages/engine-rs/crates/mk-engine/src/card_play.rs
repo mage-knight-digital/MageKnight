@@ -747,11 +747,12 @@ mod tests {
     use mk_data::cards::{
         CARD_AMBUSH, CARD_AMULET_OF_DARKNESS, CARD_AMULET_OF_THE_SUN, CARD_BURNING_SHIELD,
         CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_FIREBALL, CARD_FROST_BRIDGE,
-        CARD_GOLDYX_CRYSTAL_JOY, CARD_ICE_SHIELD, CARD_IMPROVISATION, CARD_KRANG_RUTHLESS_COERCION,
-        CARD_MANA_DRAW, CARD_MARCH, CARD_MIST_FORM, CARD_MYSTERIOUS_BOX, CARD_PATH_FINDING,
-        CARD_PROMISE, CARD_RAGE, CARD_REFRESHING_WALK, CARD_RESTORATION, CARD_RUBY_RING,
-        CARD_STAMINA, CARD_SWIFTNESS, CARD_THREATEN, CARD_TRANQUILITY,
-        CARD_WOLFHAWK_SWIFT_REFLEXES,
+        CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS, CARD_ICE_SHIELD, CARD_IMPROVISATION,
+        CARD_IN_NEED, CARD_KRANG_RUTHLESS_COERCION, CARD_MANA_DRAW, CARD_MARCH, CARD_MIST_FORM,
+        CARD_MYSTERIOUS_BOX, CARD_PATH_FINDING, CARD_PEACEFUL_MOMENT, CARD_PROMISE,
+        CARD_PURE_MAGIC, CARD_RAGE, CARD_REFRESHING_WALK, CARD_RESTORATION, CARD_RITUAL_ATTACK,
+        CARD_RUBY_RING, CARD_STAMINA, CARD_STOUT_RESOLVE, CARD_SWIFTNESS, CARD_THREATEN,
+        CARD_TRANQUILITY, CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
     };
     use mk_data::enemies::{
         ENEMY_CRYSTAL_SPRITES, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS,
@@ -1142,6 +1143,225 @@ mod tests {
         resolve_pending_choice(&mut state, 0, 0).unwrap();
         assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
         assert!(!state.players[0].pending.has_active());
+    }
+
+    #[test]
+    fn concentration_powered_threaten_keeps_reputation_penalty_and_boosts_influence() {
+        let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_THREATEN]);
+        state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+        state.players[0].reputation = 0;
+        give_mana(&mut state, ManaColor::Green);
+
+        let result = play_card(&mut state, 0, 0, true, None).unwrap();
+        assert!(matches!(result, CardPlayResult::Complete));
+        // Threaten powered: Influence 5 (+2 boost = 7) and Reputation -1 (unchanged, NOT +1).
+        assert_eq!(state.players[0].influence_points, 7);
+        assert_eq!(state.players[0].reputation, -1);
+    }
+
+    #[test]
+    fn concentration_powered_tranquility_does_not_boost_heal_or_draw() {
+        use mk_types::effect::CardEffect;
+
+        let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_TRANQUILITY, CARD_WOUND]);
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+        give_mana(&mut state, ManaColor::Green);
+
+        let result = play_card(&mut state, 0, 0, true, None).unwrap();
+        assert!(matches!(result, CardPlayResult::PendingChoice));
+
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert_eq!(choice.options.len(), 2);
+                assert!(
+                    matches!(choice.options[0], CardEffect::GainHealing { amount: 2 }),
+                    "expected GainHealing {{ amount: 2 }}, got {:?}",
+                    choice.options[0]
+                );
+                assert!(
+                    matches!(choice.options[1], CardEffect::DrawCards { count: 2 }),
+                    "expected DrawCards {{ count: 2 }}, got {:?}",
+                    choice.options[1]
+                );
+            }
+            other => panic!("Expected Tranquility choice pending, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn concentration_powered_improvisation_boosts_through_discard_cost() {
+        use crate::effect_queue::resolve_pending_choice;
+        use mk_types::effect::CardEffect;
+
+        let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_IMPROVISATION, CARD_MARCH]);
+        give_mana(&mut state, ManaColor::Green);
+
+        // Concentration powered → BoostTarget choice between Improvisation (0) and March (1).
+        let result = play_card(&mut state, 0, 0, true, None).unwrap();
+        assert!(matches!(result, CardPlayResult::PendingChoice));
+
+        // Pick Improvisation (index 0): only March remains in hand, so DiscardCost auto-discards
+        // March and opens Improvisation's boosted choice (Move/Inf/Atk/Blk 7).
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(
+                    choice
+                        .options
+                        .iter()
+                        .any(|opt| matches!(opt, CardEffect::GainMove { amount: 7 })),
+                    "expected boosted Move 7 option, got {:?}",
+                    choice.options
+                );
+                assert!(
+                    choice
+                        .options
+                        .iter()
+                        .any(|opt| matches!(opt, CardEffect::GainInfluence { amount: 7 })),
+                    "expected boosted Influence 7 option, got {:?}",
+                    choice.options
+                );
+            }
+            other => panic!("Expected Improvisation choice pending, got {:?}", other),
+        }
+
+        // Pick Move option (index 0) → Move 7.
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(state.players[0].move_points, 7);
+    }
+
+    #[test]
+    fn concentration_powered_boosts_discard_for_bonus_discard_for_attack_pure_magic_and_scaling() {
+        use crate::effect_queue::resolve_pending_choice;
+        use mk_types::effect::CardEffect;
+
+        // 1. Stout Resolve (DiscardForBonus): base Move 3 + boost 2 = 5 (0 discards -> Move 5).
+        {
+            let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_STOUT_RESOLVE]);
+            give_mana(&mut state, ManaColor::Green);
+            let result = play_card(&mut state, 0, 0, true, None).unwrap();
+            assert!(matches!(result, CardPlayResult::PendingChoice));
+            match &state.players[0].pending.active {
+                Some(ActivePending::DiscardForBonus(dfb)) => {
+                    assert!(
+                        matches!(dfb.choice_options[0], CardEffect::GainMove { amount: 5 }),
+                        "expected Stout Resolve Move 5, got {:?}",
+                        dfb.choice_options[0]
+                    );
+                }
+                other => panic!("Expected DiscardForBonus pending, got {:?}", other),
+            }
+        }
+
+        // 2. Ritual Attack (DiscardForAttack): Red Fire Attack 6 + boost 2 = 8.
+        {
+            let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_RITUAL_ATTACK, CARD_RAGE]);
+            state.combat = Some(Box::new(CombatState {
+                phase: CombatPhase::Attack,
+                ..CombatState::default()
+            }));
+            give_mana(&mut state, ManaColor::Green);
+            play_card(&mut state, 0, 0, true, None).unwrap();
+            // Pick Ritual Attack (index 0); Rage (Red) is auto-discarded -> Fire Attack 8.
+            resolve_pending_choice(&mut state, 0, 0).unwrap();
+            assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
+            assert_eq!(
+                state.players[0].combat_accumulator.attack.normal_elements.fire,
+                8
+            );
+        }
+
+        // 3. Pure Magic: powered 7 + boost 2 = 9 (pay Green -> Move 9).
+        {
+            let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_PURE_MAGIC]);
+            give_mana(&mut state, ManaColor::Green); // powers Concentration
+            give_mana(&mut state, ManaColor::Green); // pays Pure Magic
+            let result = play_card(&mut state, 0, 0, true, None).unwrap();
+            assert!(matches!(result, CardPlayResult::Complete));
+            assert_eq!(state.players[0].move_points, 9);
+        }
+
+        // 4. In Need (Scaling): base Influence 5 + boost 2 = 7, plus 2 per wound (1 wound -> 9).
+        {
+            let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_IN_NEED, CARD_WOUND]);
+            state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+            give_mana(&mut state, ManaColor::Green);
+            let result = play_card(&mut state, 0, 0, true, None).unwrap();
+            assert!(matches!(result, CardPlayResult::Complete));
+            assert_eq!(state.players[0].influence_points, 9);
+        }
+
+        // 5. Peaceful Moment (Compound of GainInfluence + PeacefulMomentAction):
+        //    Influence 6 + boost 2 = 8, opening conversion window for a level-4 spent unit (cost 8).
+        {
+            let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_PEACEFUL_MOMENT]);
+            state.players[0].units.push(PlayerUnit {
+                instance_id: mk_types::ids::UnitInstanceId::from("u_altem"),
+                unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_ALTEM_GUARDIANS),
+                level: 4,
+                state: UnitState::Spent,
+                wounded: false,
+                poisoned: false,
+                used_resistance_this_combat: false,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+            give_mana(&mut state, ManaColor::Green);
+            let result = play_card(&mut state, 0, 0, true, None).unwrap();
+            assert!(matches!(result, CardPlayResult::Complete));
+            assert_eq!(state.players[0].influence_points, 8);
+            assert!(state.players[0]
+                .flags
+                .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING));
+        }
+    }
+
+    #[test]
+    fn goldyx_will_focus_powered_boosts_action_card_by_three() {
+        let mut state = setup_game(vec![CARD_GOLDYX_WILL_FOCUS, CARD_MARCH]);
+        state.players[0].hero = Hero::Goldyx;
+        give_mana(&mut state, ManaColor::Green);
+
+        let result = play_card(&mut state, 0, 0, true, None).unwrap();
+        assert!(matches!(result, CardPlayResult::Complete));
+        // March powered = Move 4, Will Focus bonus = +3 -> Move 7.
+        assert_eq!(state.players[0].move_points, 7);
+        assert_eq!(state.players[0].play_area.len(), 2);
+        assert!(state.players[0].hand.is_empty());
+    }
+
+    #[test]
+    fn goldyx_will_focus_basic_offers_three_mana_tokens_and_green_crystal() {
+        use crate::effect_queue::resolve_pending_choice;
+        use mk_types::effect::CardEffect;
+
+        let mut state = setup_game(vec![CARD_GOLDYX_WILL_FOCUS]);
+        state.players[0].hero = Hero::Goldyx;
+
+        let result = play_card(&mut state, 0, 0, false, None).unwrap();
+        assert!(matches!(result, CardPlayResult::PendingChoice));
+
+        let green_crystal_idx = match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert_eq!(choice.options.len(), 4);
+                choice
+                    .options
+                    .iter()
+                    .position(|opt| {
+                        matches!(
+                            opt,
+                            CardEffect::GainCrystal {
+                                color: Some(BasicManaColor::Green)
+                            }
+                        )
+                    })
+                    .expect("Will Focus basic must offer a green crystal option")
+            }
+            other => panic!("Expected Will Focus basic Choice, got {:?}", other),
+        };
+
+        resolve_pending_choice(&mut state, 0, green_crystal_idx).unwrap();
+        assert_eq!(state.players[0].crystals.green, 1);
     }
 
     #[test]

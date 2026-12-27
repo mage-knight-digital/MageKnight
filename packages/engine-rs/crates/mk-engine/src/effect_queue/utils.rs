@@ -338,6 +338,137 @@ pub(super) fn scale_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
     }
 }
 
+/// Apply a `CardBoost` bonus (Concentration `+2`, Will Focus `+3`) to a target Action card's
+/// powered effect.
+///
+/// Unlike [`scale_effect`] (used by `CardEffect::Scaling` and `DiscardForBonus`), `CardBoost`
+/// adds `bonus` **only** to Move, Influence, Block, and Attack values; other effects
+/// (`GainHealing`, `GainMana`, `DrawCards`, `GainFame`, `ChangeReputation`, `GainCrystal`,
+/// modifiers, etc.) pass through unchanged.
+pub(super) fn boost_card_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
+    match effect {
+        // Direct Move / Influence / Block / Attack effects
+        CardEffect::GainMove { amount } => CardEffect::GainMove {
+            amount: amount + bonus,
+        },
+        CardEffect::GainInfluence { amount } => CardEffect::GainInfluence {
+            amount: amount + bonus,
+        },
+        CardEffect::GainAttack {
+            amount,
+            combat_type,
+            element,
+        } => CardEffect::GainAttack {
+            amount: amount + bonus,
+            combat_type: *combat_type,
+            element: *element,
+        },
+        CardEffect::GainBlock { amount, element } => CardEffect::GainBlock {
+            amount: amount + bonus,
+            element: *element,
+        },
+        CardEffect::AttackWithDefeatBonus {
+            amount,
+            combat_type,
+            element,
+            reputation_per_defeat,
+            fame_per_defeat,
+            armor_reduction_per_defeat,
+        } => CardEffect::AttackWithDefeatBonus {
+            amount: amount + bonus,
+            combat_type: *combat_type,
+            element: *element,
+            reputation_per_defeat: *reputation_per_defeat,
+            fame_per_defeat: *fame_per_defeat,
+            armor_reduction_per_defeat: *armor_reduction_per_defeat,
+        },
+        CardEffect::GainAttackBowResolved {
+            amount,
+            combat_type,
+            element,
+        } => CardEffect::GainAttackBowResolved {
+            amount: amount + bonus,
+            combat_type: *combat_type,
+            element: *element,
+        },
+        CardEffect::PureMagic { amount } => CardEffect::PureMagic {
+            amount: amount + bonus,
+        },
+        CardEffect::PeacefulMomentAction {
+            influence,
+            allow_refresh,
+        } => CardEffect::PeacefulMomentAction {
+            influence: influence + bonus,
+            allow_refresh: *allow_refresh,
+        },
+
+        // Structural recursion
+        CardEffect::Compound { effects } => CardEffect::Compound {
+            effects: effects.iter().map(|e| boost_card_effect(e, bonus)).collect(),
+        },
+        CardEffect::Choice { options } => CardEffect::Choice {
+            options: options.iter().map(|o| boost_card_effect(o, bonus)).collect(),
+        },
+        CardEffect::Conditional {
+            condition,
+            then_effect,
+            else_effect,
+        } => CardEffect::Conditional {
+            condition: condition.clone(),
+            then_effect: Box::new(boost_card_effect(then_effect, bonus)),
+            else_effect: else_effect
+                .as_ref()
+                .map(|e| Box::new(boost_card_effect(e, bonus))),
+        },
+        CardEffect::Scaling {
+            factor,
+            base_effect,
+            bonus_per_count,
+            maximum,
+        } => CardEffect::Scaling {
+            factor: factor.clone(),
+            base_effect: Box::new(boost_card_effect(base_effect, bonus)),
+            bonus_per_count: *bonus_per_count,
+            maximum: *maximum,
+        },
+        CardEffect::DiscardCost {
+            count,
+            filter_wounds,
+            wounds_only,
+            then_effect,
+        } => CardEffect::DiscardCost {
+            count: *count,
+            filter_wounds: *filter_wounds,
+            wounds_only: *wounds_only,
+            then_effect: Box::new(boost_card_effect(then_effect, bonus)),
+        },
+        CardEffect::DiscardForBonus {
+            choice_options,
+            bonus_per_card,
+            max_discards,
+            discard_filter,
+        } => CardEffect::DiscardForBonus {
+            choice_options: choice_options
+                .iter()
+                .map(|o| boost_card_effect(o, bonus))
+                .collect(),
+            bonus_per_card: *bonus_per_card,
+            max_discards: *max_discards,
+            discard_filter: *discard_filter,
+        },
+        CardEffect::DiscardForAttack { attacks_by_color } => CardEffect::DiscardForAttack {
+            attacks_by_color: attacks_by_color
+                .iter()
+                .map(|(color, attack)| (*color, boost_card_effect(attack, bonus)))
+                .collect(),
+        },
+
+        // Non-qualifying effects (Heal, Mana, Draw, Fame, Reputation, Crystal, modifiers, etc.)
+        // pass through unchanged per Concentration / Will Focus rules.
+        other => other.clone(),
+    }
+}
+
 /// Replenish the advanced action offer from the deck after one is taken.
 /// Returns true if a new card was revealed from the deck.
 pub fn replenish_aa_offer(state: &mut GameState) -> bool {
