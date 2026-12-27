@@ -19,6 +19,7 @@ interface UseHexInteractionParams {
   pursuitMoveTargets?: readonly HexCoord[];
   undergroundTravelTargets?: readonly MoveTarget[];
   secretSiteHexTargets?: readonly HexCoord[];
+  pvpRetreatTargets?: readonly MoveTarget[];
   playerPosition: HexCoord | null;
   sendAction: (action: LegalAction, actionEpoch?: number) => boolean | void;
   epoch?: number;
@@ -30,6 +31,7 @@ interface UseHexInteractionParams {
   rustPursuitMoveActions?: Map<string, LegalAction>;
   rustUndergroundTravelActions?: Map<string, LegalAction>;
   rustSecretSiteHexActions?: Map<string, LegalAction>;
+  rustPvpRetreatActions?: Map<string, LegalAction>;
   isInteractionBlocked?: boolean;
 }
 
@@ -47,6 +49,7 @@ export function useHexInteraction({
   pursuitMoveTargets = [],
   undergroundTravelTargets = [],
   secretSiteHexTargets = [],
+  pvpRetreatTargets = [],
   playerPosition,
   sendAction,
   epoch,
@@ -58,11 +61,20 @@ export function useHexInteraction({
   rustPursuitMoveActions,
   rustUndergroundTravelActions,
   rustSecretSiteHexActions,
+  rustPvpRetreatActions,
   isInteractionBlocked = false,
 }: UseHexInteractionParams): UseHexInteractionReturn {
   // Movement highlight getter
   const getMoveHighlight = useCallback(
     (coord: HexCoord): MoveHighlight => {
+      // Check PvP forced retreat targets first
+      const pvpRetreatTarget = pvpRetreatTargets.find(
+        (t) => t.hex.q === coord.q && t.hex.r === coord.r
+      );
+      if (pvpRetreatTarget) {
+        return { type: "pvp_retreat", cost: pvpRetreatTarget.cost };
+      }
+
       // Check Pursuit tie-break targets first
       const isPursuitMoveTarget = pursuitMoveTargets.some(
         (t) => t.q === coord.q && t.r === coord.r
@@ -129,13 +141,20 @@ export function useHexInteraction({
 
       return { type: "none" };
     },
-    [validMoveTargets, reachableHexes, challengeTargetHexes, hexCostReductionTargets, pursuitMoveTargets, undergroundTravelTargets, secretSiteHexTargets]
+    [validMoveTargets, reachableHexes, challengeTargetHexes, hexCostReductionTargets, pursuitMoveTargets, undergroundTravelTargets, secretSiteHexTargets, pvpRetreatTargets]
   );
 
   // Handle hex click for hex cost reduction, challenge, or movement
   const handleHexClick = useCallback(
     (coord: HexCoord) => {
       if (isInteractionBlocked) return;
+
+      // Check for PvP forced retreat target (legal for the current PvP attacker)
+      const pvpRetreatAction = rustPvpRetreatActions?.get(hexKey(coord));
+      if (pvpRetreatAction) {
+        sendAction(pvpRetreatAction, epoch);
+        return;
+      }
 
       // Check for Secret Dungeon/Tomb placement target before turn check so the
       // legal chooser can always place during TacticsSelection setup.
@@ -229,6 +248,7 @@ export function useHexInteraction({
       rustPursuitMoveActions,
       rustUndergroundTravelActions,
       rustSecretSiteHexActions,
+      rustPvpRetreatActions,
       undergroundTravelTargets,
     ]
   );

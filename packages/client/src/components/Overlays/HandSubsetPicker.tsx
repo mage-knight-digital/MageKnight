@@ -8,12 +8,13 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractSubsetSelectOptions, findAction } from "../../rust/legalActionUtils";
 import { ACTION_SUBSET_CONFIRM } from "../../rust/types";
-import { PIECE_CARD, PiecePicker } from "../PiecePicker";
+import { PIECE_CARD, PiecePicker, type PickerButton } from "../PiecePicker";
 
 interface HandSubsetPickerProps {
   readonly pendingKind: string;
   readonly question: string;
   readonly note: string;
+  readonly extraAction?: PickerButton;
 }
 
 function describeSwap(count: number): string {
@@ -21,7 +22,7 @@ function describeSwap(count: number): string {
   return `Swap ${count} ${count === 1 ? "card" : "cards"}`;
 }
 
-export function HandSubsetPicker({ pendingKind, question, note }: HandSubsetPickerProps) {
+export function HandSubsetPicker({ pendingKind, question, note, extraAction }: HandSubsetPickerProps) {
   const { legalActions, sendAction } = useGame();
   const player = useMyPlayer();
 
@@ -56,6 +57,7 @@ export function HandSubsetPicker({ pendingKind, question, note }: HandSubsetPick
           };
         }),
       }]}
+      extraAction={extraAction}
       confirm={confirmAction && { label: describeSwap(picked.size), onClick: () => sendAction(confirmAction) }}
     />
   );

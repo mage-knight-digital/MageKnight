@@ -832,6 +832,26 @@ describe("narrateRustEvent", () => {
           type: "pvpCombatEnded",
           aggressor_id: "player_0",
           defender_id: "player_1",
+          outcome: "victory_by_retreat",
+          victor_id: "player_0",
+          loser_id: "player_1",
+          fame_gained: 5,
+          keep_transferred: true,
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "PvP ended: Krang drove back Arythea and captured the Keep (+5 Fame)",
+      category: "combat",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "pvpCombatEnded",
+          aggressor_id: "player_0",
+          defender_id: "player_1",
           outcome: "draw",
           fame_gained: 0,
           aggressor_withdrew_to: { q: 0, r: 0 },

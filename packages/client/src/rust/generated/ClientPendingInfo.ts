@@ -3,6 +3,7 @@ import type { CardId } from "./CardId";
 import type { ClientActionUpgradesData } from "./ClientActionUpgradesData";
 import type { ClientHigherLevelDraftData } from "./ClientHigherLevelDraftData";
 import type { ClientLevelUpData } from "./ClientLevelUpData";
+import type { ClientPvpTargetPickerData } from "./ClientPvpTargetPickerData";
 import type { SkillId } from "./SkillId";
 
 /**
@@ -50,4 +51,8 @@ skillIds?: Array<SkillId>,
 /**
  * Owner-visible phase for multi-phase pendings (e.g., Tome of All Spells).
  */
-phase?: string, };
+phase?: string, 
+/**
+ * Owner-only structured metadata for PvP combat target pickers (#1578).
+ */
+pvpTargetPicker?: ClientPvpTargetPickerData, };

@@ -6,12 +6,10 @@
 import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { PIECE_CARD, PiecePicker } from "../PiecePicker";
-import { getTacticDecisionData, PENDING_KIND_TACTIC_DECISION } from "./tacticDecision";
+import { PIECE_CARD, PiecePicker, type PickerButton } from "../PiecePicker";
+import { DECISION_PREPARATION, getTacticDecisionData, PENDING_KIND_TACTIC_DECISION } from "./tacticDecision";
 
-const DECISION_PREPARATION = "preparation";
-
-export function PreparationDecision() {
+export function PreparationDecision({ returnAction }: { readonly returnAction?: PickerButton } = {}) {
   const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
 
@@ -39,6 +37,7 @@ export function PreparationDecision() {
       question="Take any card from your Deed deck"
       note="It goes into your hand, and the rest of the deck is shuffled."
       groups={[{ id: DECISION_PREPARATION, pieces }]}
+      extraAction={returnAction}
     />
   );
 }

@@ -8,17 +8,18 @@ import {
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
-  ELEMENT_COLD_FIRE,
-  ELEMENT_FIRE,
-  ELEMENT_ICE,
-  ELEMENT_PHYSICAL,
   type Element,
 } from "@mage-knight/shared";
-import type {
-  ClientCombatAccumulator,
-  ClientCombatEnemy,
-  ClientCombatState,
-  ElementalValues,
+import {
+  PVP_PHASE_DEFENDER_ATTENDANCE,
+  PVP_PHASE_RANGED_SIEGE,
+  PVP_SUB_PHASE_ASSIGN_DAMAGE,
+  PVP_SUB_PHASE_BLOCK,
+  type ClientCombatAccumulator,
+  type ClientCombatEnemy,
+  type ClientCombatState,
+  type ClientPvpCombatState,
+  type ElementalValues,
 } from "../../rust/types";
 import {
   TABLE_GLYPH_ATTACK,
@@ -28,24 +29,19 @@ import {
   TABLE_GLYPH_WOUND,
   type TableGlyphName,
 } from "../TableGlyph";
+import { ELEMENT_VALUE_ENTRIES } from "../../utils/elementDisplay";
 import { resistsElement } from "../../utils/enemyAttacks";
 
 type ElementKey = keyof ElementalValues;
 
-const ELEMENT_WORDS: Record<ElementKey, string> = {
-  physical: "physical",
-  fire: "fire",
-  ice: "ice",
-  coldFire: "cold fire",
-};
-const ELEMENT_KEYS: readonly ElementKey[] = ["physical", "fire", "ice", "coldFire"];
+const ELEMENT_WORDS = Object.fromEntries(
+  ELEMENT_VALUE_ENTRIES.map(([key, , label]) => [key, label.toLowerCase()]),
+) as Record<ElementKey, string>;
+const ELEMENT_KEYS: readonly ElementKey[] = ELEMENT_VALUE_ENTRIES.map(([key]) => key);
 
-const ELEMENT_BY_KEY: Record<ElementKey, Element> = {
-  physical: ELEMENT_PHYSICAL,
-  fire: ELEMENT_FIRE,
-  ice: ELEMENT_ICE,
-  coldFire: ELEMENT_COLD_FIRE,
-};
+const ELEMENT_BY_KEY = Object.fromEntries(
+  ELEMENT_VALUE_ENTRIES.map(([key, element]) => [key, element]),
+) as Record<ElementKey, Element>;
 
 export interface CombatTallyEntry {
   readonly label: string;
@@ -151,4 +147,58 @@ export function getResistanceNotes(combat: ClientCombatState, accumulator: Clien
       : [];
   });
   return [...new Set(notes)];
+}
+
+export function getPvpCombatTally(
+  pvpCombat: ClientPvpCombatState,
+  accumulator: ClientCombatAccumulator,
+): readonly CombatTallyEntry[] {
+  const { attack, block, blockElements } = accumulator;
+  if (pvpCombat.phase === PVP_PHASE_DEFENDER_ATTENDANCE) return [];
+
+  if (pvpCombat.subPhase === PVP_SUB_PHASE_BLOCK) {
+    return [
+      {
+        label: "Block",
+        glyph: TABLE_GLYPH_BLOCK,
+        points: block,
+        detail: describeElements(blockElements),
+      },
+    ];
+  }
+  if (pvpCombat.subPhase === PVP_SUB_PHASE_ASSIGN_DAMAGE) {
+    return [
+      {
+        label: "Damage left",
+        glyph: TABLE_GLYPH_WOUND,
+        points: pvpCombat.pendingAttack?.remainingDamage ?? 0,
+      },
+    ];
+  }
+  if (pvpCombat.phase === PVP_PHASE_RANGED_SIEGE) {
+    return [
+      {
+        label: "Ranged",
+        glyph: TABLE_GLYPH_RANGED,
+        points: attack.ranged,
+        detail: describeElements(attack.rangedElements),
+      },
+      {
+        label: "Siege",
+        glyph: TABLE_GLYPH_SIEGE,
+        points: attack.siege,
+        detail: describeElements(attack.siegeElements),
+      },
+    ];
+  }
+  return [
+    {
+      label: "Attack",
+      glyph: TABLE_GLYPH_ATTACK,
+      points: attack.normal + attack.ranged + attack.siege,
+      detail: describeElements(
+        addElements(attack.normalElements, attack.rangedElements, attack.siegeElements),
+      ),
+    },
+  ];
 }

@@ -24,7 +24,10 @@ export function ChoiceSelection() {
 
   const choiceOptions = useMemo(() => extractChoiceOptions(legalActions), [legalActions]);
   const canUndo = hasAction(legalActions, ACTION_UNDO);
-  const isAsking = choiceOptions.length > 0 && cardInteractionState.type === CARD_INTERACTION_STATE_IDLE;
+  const isAsking =
+    choiceOptions.length > 0 &&
+    cardInteractionState.type === CARD_INTERACTION_STATE_IDLE &&
+    player?.pending?.pvpTargetPicker == null;
 
   // One option and no way back leaves nothing to decide. With undo available
   // the player may still prefer to take the play back, so the plate stays.

@@ -2926,11 +2926,26 @@ test("decodeServerMessage validates pvpCombat snapshots and PvP action tokens", 
         blockApplied: 0,
         isMelee: false,
         attackingUnitIds: ["unit_0"],
+        contributions: [
+          {
+            unitInstanceId: "unit_0",
+            elements: { physical: 0, fire: 4, ice: 0, coldFire: 0 },
+            prevented: false,
+          },
+        ],
         heroContributed: false,
-        manaSpent: 0,
+        tauntRedirectUnitId: "unit_1",
+        manaSpent: 2,
       },
       swiftnessRemoved: false,
       consecutivePasses: 1,
+      unitStats: {
+        unit_0: {
+          effectiveArmor: 3,
+          effectiveResistances: ["fire" as const],
+          damageCost: 6,
+        },
+      },
     };
     const beforeAttendance = conn.options.onGameUpdate.mock.calls.length;
     conn.deliver(
@@ -2952,6 +2967,25 @@ test("decodeServerMessage validates pvpCombat snapshots and PvP action tokens", 
       { ...validPvp, combatHexCoord: { q: "1", r: 0 } },
       { ...validPvp, swiftnessRemoved: "no" },
       { ...validPvp, consecutivePasses: -1 },
+      {
+        ...validPvp,
+        unitStats: { unit_0: { effectiveArmor: -1 } },
+      },
+      {
+        ...validPvp,
+        unitStats: { unit_0: { effectiveArmor: 3, effectiveResistances: ["arcane"] } },
+      },
+      {
+        ...validPvp,
+        pendingAttack: {
+          elements: { physical: 0, fire: 4, ice: 0, coldFire: 0 },
+          totalAttack: 4,
+          remainingDamage: 4,
+          blockApplied: 0,
+          isMelee: false,
+          contributions: [{ unitInstanceId: "", elements: { physical: 1, fire: 0, ice: 0, coldFire: 0 }, prevented: false }],
+        },
+      },
       {
         ...validPvp,
         pendingAttack: {

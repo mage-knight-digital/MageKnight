@@ -11,4 +11,5 @@ export * from "./selectors/combat";
 export * from "./selectors/sites";
 export * from "./selectors/rewards";
 export * from "./selectors/cooperative";
+export * from "./selectors/pvp";
 export * from "./healingAllocation";

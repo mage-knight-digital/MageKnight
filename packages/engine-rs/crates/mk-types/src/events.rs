@@ -487,6 +487,8 @@ pub enum GameEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts-export", ts(optional))]
         aggressor_withdrew_to: Option<HexCoord>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_transferred: bool,
     },
 
     /// A player permanently removed the lowest remaining Magical Seal (`#503`).

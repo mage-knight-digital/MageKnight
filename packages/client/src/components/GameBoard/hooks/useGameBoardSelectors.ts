@@ -18,6 +18,7 @@ import {
   extractPursuitMoveTargets,
   extractSecretSiteHexTargets,
   extractUndergroundTravelTargets,
+  extractForcePvpRetreatActions,
 } from "../../../rust/legalActionUtils";
 
 interface UseGameBoardSelectorsParams {
@@ -35,6 +36,7 @@ interface UseGameBoardSelectorsReturn {
   pursuitMoveTargets: readonly HexCoord[];
   undergroundTravelTargets: readonly MoveTarget[];
   secretSiteHexTargets: readonly HexCoord[];
+  pvpRetreatTargets: readonly MoveTarget[];
   exploreTargets: ExploreTarget[];
   pathPreview: HexCoord[];
   isPathTerminal: boolean;
@@ -52,6 +54,8 @@ interface UseGameBoardSelectorsReturn {
   rustUndergroundTravelActions: Map<string, LegalAction>;
   /** Maps hex key "q,r" to the LegalAction for that Secret Dungeon/Tomb placement. */
   rustSecretSiteHexActions: Map<string, LegalAction>;
+  /** Maps hex key "q,r" to the LegalAction for that PvP forced retreat destination. */
+  rustPvpRetreatActions: Map<string, LegalAction>;
 }
 
 export function useGameBoardSelectors({
@@ -96,6 +100,11 @@ export function useGameBoardSelectors({
     [legalActions]
   );
 
+  const pvpRetreatOptions = useMemo(
+    () => extractForcePvpRetreatActions(legalActions),
+    [legalActions]
+  );
+
   // Memoized valid move targets
   const validMoveTargets = useMemo<readonly MoveTarget[]>(() => {
     return moveOptions.map(opt => ({
@@ -134,6 +143,13 @@ export function useGameBoardSelectors({
   const secretSiteHexTargets = useMemo<readonly HexCoord[]>(() => {
     return secretSiteHexOptions.map(opt => opt.coord);
   }, [secretSiteHexOptions]);
+
+  const pvpRetreatTargets = useMemo<readonly MoveTarget[]>(() => {
+    return pvpRetreatOptions.map(opt => ({
+      hex: opt.destination,
+      cost: opt.cost,
+    }));
+  }, [pvpRetreatOptions]);
 
   const exploreTargets = useMemo<ExploreTarget[]>(() => {
     return exploreOptions.map(opt => ({
@@ -198,6 +214,14 @@ export function useGameBoardSelectors({
     return map;
   }, [secretSiteHexOptions]);
 
+  const rustPvpRetreatActions = useMemo(() => {
+    const map = new Map<string, LegalAction>();
+    for (const opt of pvpRetreatOptions) {
+      map.set(hexKey(opt.destination), opt.action);
+    }
+    return map;
+  }, [pvpRetreatOptions]);
+
   // Path preview computation
   const pathPreview = useMemo<HexCoord[]>(() => {
     if (!hoveredHex || !playerPosition) return [];
@@ -235,6 +259,7 @@ export function useGameBoardSelectors({
     pursuitMoveTargets,
     undergroundTravelTargets,
     secretSiteHexTargets,
+    pvpRetreatTargets,
     exploreTargets,
     pathPreview,
     isPathTerminal,
@@ -245,5 +270,6 @@ export function useGameBoardSelectors({
     rustPursuitMoveActions,
     rustUndergroundTravelActions,
     rustSecretSiteHexActions,
+    rustPvpRetreatActions,
   };
 }

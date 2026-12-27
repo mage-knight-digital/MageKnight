@@ -28,7 +28,8 @@ export type MoveHighlightType =
   | "cost_reduction"
   | "pursuit_move"
   | "underground_travel"
-  | "secret_site";
+  | "secret_site"
+  | "pvp_retreat";
 
 /**
  * Movement highlight data for a hex
@@ -50,6 +51,7 @@ const HIGHLIGHT_COLORS: Record<MoveHighlightType | "hover", number> = {
   pursuit_move: 0xff8833, // Amber - pursuing enemy tie-break move
   underground_travel: 0x33cccc, // Cyan - underground passage travel
   secret_site: 0xcc66ff, // Magenta - secret dungeon/tomb placement
+  pvp_retreat: 0xff3366, // Crimson - PvP forced retreat destination
   hover: 0xffffff,       // White - hover highlight
   none: 0x000000,        // Black - no highlight
 };
@@ -107,7 +109,8 @@ function drawHexOverlayVisual(
     highlight.type === "cost_reduction" ||
     highlight.type === "pursuit_move" ||
     highlight.type === "underground_travel" ||
-    highlight.type === "secret_site"
+    highlight.type === "secret_site" ||
+    highlight.type === "pvp_retreat"
   ) {
     // Per-hex fill and border so individually selectable targets stand out
     // without merging around excluded interior hexes (e.g. player hex, lakes).
@@ -143,18 +146,19 @@ function clearHoverBadges(layer: Container): void {
   }
 }
 
-function appendHoverBadge(layer: Container, center: PixelPosition, highlight: MoveHighlight): void {
-  if (highlight.cost === undefined || highlight.cost <= 0) return;
-
+function createCostBadgeElements(
+  center: PixelPosition,
+  highlight: MoveHighlight,
+  label?: string
+): [Graphics, Text] {
   const badgeX = center.x;
   const badgeY = center.y + HEX_SIZE * 0.5;
 
   const badge = new Graphics();
-  badge.label = HOVER_BADGE_LABEL;
+  if (label !== undefined) badge.label = label;
   badge.circle(badgeX, badgeY, 12);
   badge.fill({ color: HIGHLIGHT_COLORS[highlight.type], alpha: 0.9 });
   badge.stroke({ color: 0x000000, width: 1, alpha: 0.5 });
-  layer.addChild(badge);
 
   const style = new TextStyle({
     fontSize: 14,
@@ -162,10 +166,20 @@ function appendHoverBadge(layer: Container, center: PixelPosition, highlight: Mo
     fill: 0x000000,
   });
   const costText = new Text({ text: String(highlight.cost), style });
-  costText.label = HOVER_BADGE_LABEL;
+  if (label !== undefined) costText.label = label;
   costText.anchor.set(0.5, 0.5);
   costText.position.set(badgeX, badgeY);
-  layer.addChild(costText);
+
+  return [badge, costText];
+}
+
+function appendHoverBadge(layer: Container, center: PixelPosition, highlight: MoveHighlight): void {
+  // pvp_retreat renders a persistent badge during renderHexOverlays; skip duplicate hover badge.
+  if (highlight.type === "pvp_retreat" || highlight.cost === undefined || highlight.cost <= 0) return;
+
+  for (const child of createCostBadgeElements(center, highlight, HOVER_BADGE_LABEL)) {
+    layer.addChild(child);
+  }
 }
 
 /**
@@ -355,6 +369,11 @@ export function renderHexOverlays(
     nextCache.set(key, entry);
     if (isHovered) {
       hoveredEntry = entry;
+    }
+
+    // Persistent cost badge for PvP forced retreat targets (no HOVER_BADGE_LABEL so clearHoverBadges leaves it intact).
+    if (highlight.type === "pvp_retreat" && highlight.cost !== undefined && highlight.cost > 0) {
+      decorations.push(...createCostBadgeElements(hexWorldPos, highlight));
     }
 
     // Add coordinate label if debug option is enabled

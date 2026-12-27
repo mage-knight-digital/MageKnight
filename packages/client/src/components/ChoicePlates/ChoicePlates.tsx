@@ -38,6 +38,8 @@ interface ChoicePlatesProps {
   readonly confirm?: { readonly label: string; readonly onConfirm: () => void; readonly testId?: string };
   /** Puts the question away unanswered, for questions the player opened. */
   readonly onCancel?: () => void;
+  readonly cancelLabel?: string;
+  readonly cancelTestId?: string;
 }
 
 function PlatePicture({ text }: { readonly text: string }) {
@@ -59,6 +61,8 @@ export function ChoicePlates({
   undoTestId,
   confirm,
   onCancel,
+  cancelLabel = "Not yet",
+  cancelTestId,
 }: ChoicePlatesProps) {
   const questionId = useId();
   const isWide = plates.length > SINGLE_COLUMN_LIMIT;
@@ -104,8 +108,8 @@ export function ChoicePlates({
         </button>
       )}
       {onCancel && (
-        <button type="button" className="choice-plates__undo" onClick={onCancel}>
-          Not yet
+        <button type="button" className="choice-plates__undo" onClick={onCancel} data-testid={cancelTestId}>
+          {cancelLabel}
         </button>
       )}
     </div>

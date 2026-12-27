@@ -89,6 +89,7 @@ function hasUnredactedPending(player: ClientPlayer): boolean {
     (pending.selected?.length ?? 0) > 0 ||
     pending.levelUpData != null ||
     pending.higherLevelDraftData != null ||
+    pending.pvpTargetPicker != null ||
     pending.phase != null
   );
 }

@@ -1,6 +1,9 @@
 import { actionData, isAction, type LegalAction } from "../../rust/types";
 
-export const PENDING_KIND_TACTIC_DECISION = "tactic_decision";
+export const PENDING_KIND_TACTIC_DECISION = "tactic_decision" as const;
+export const PENDING_KIND_RETHINK = "rethink" as const;
+export const DECISION_MANA_STEAL = "mana_steal" as const;
+export const DECISION_PREPARATION = "preparation" as const;
 const ACTION_RESOLVE_TACTIC_DECISION = "ResolveTacticDecision";
 
 /** The payload of a tactic decision, or null for any other action. */

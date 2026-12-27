@@ -6,6 +6,11 @@ import {
   isCooperativeAssaultResponder,
   isVolkareCoopActiveParticipant,
 } from "../../rust/legalActionUtils";
+import {
+  PVP_PHASE_DEFENDER_ATTENDANCE,
+  PVP_SUB_PHASE_ASSIGN_DAMAGE,
+  PVP_SUB_PHASE_BLOCK,
+} from "../../rust/types";
 import "./WaitingOverlay.css";
 
 /**
@@ -48,23 +53,35 @@ export function WaitingOverlay() {
     ? state.players.find((p) => p.id === interactiveCombat.overseerId)
     : undefined;
   const overseerName = overseerPlayer?.hero ?? "the overseer";
+  const pvp = state.pvpCombat;
+  const pvpMessage = pvp
+    ? pvp.phase === PVP_PHASE_DEFENDER_ATTENDANCE
+      ? `Waiting for ${playerName} to choose Defender Attendance...`
+      : pvp.subPhase === PVP_SUB_PHASE_BLOCK
+        ? `Waiting for ${playerName} to block in PvP combat...`
+        : pvp.subPhase === PVP_SUB_PHASE_ASSIGN_DAMAGE
+          ? `Waiting for ${playerName} to assign PvP damage...`
+          : `Waiting for ${playerName} to declare a PvP attack...`
+    : null;
 
   return (
     <div className="waiting-overlay">
       <div className="waiting-overlay__message">
         {isWaitingForOverseer
           ? `Waiting for ${overseerName} to select interactive combat die...`
-          : state.pendingCooperativeAssault
-            ? "Waiting for cooperative assault responses..."
-            : state.pendingVolkareCoop
-              ? state.pendingVolkareCoop.phase === "proposing"
-                ? "Waiting for Volkare defense split proposal..."
-                : state.pendingVolkareCoop.phase === "awaiting_responses"
-                  ? "Waiting for Volkare cooperative responses..."
-                  : `Waiting for ${playerName}'s Volkare cooperative battle...`
-              : state.cooperativeAssault
-                ? `Waiting for ${playerName}'s cooperative city assault...`
-                : `Waiting for ${playerName}'s turn...`}
+          : pvpMessage
+            ? pvpMessage
+            : state.pendingCooperativeAssault
+              ? "Waiting for cooperative assault responses..."
+              : state.pendingVolkareCoop
+                ? state.pendingVolkareCoop.phase === "proposing"
+                  ? "Waiting for Volkare defense split proposal..."
+                  : state.pendingVolkareCoop.phase === "awaiting_responses"
+                    ? "Waiting for Volkare cooperative responses..."
+                    : `Waiting for ${playerName}'s Volkare cooperative battle...`
+                : state.cooperativeAssault
+                  ? `Waiting for ${playerName}'s cooperative city assault...`
+                  : `Waiting for ${playerName}'s turn...`}
       </div>
     </div>
   );

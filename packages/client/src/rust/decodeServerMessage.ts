@@ -7,6 +7,9 @@ import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   DAY_NIGHT_MODE_NIGHT_ARRIVAL,
   DAY_NIGHT_MODE_STANDARD,
+  ELEMENT_FIRE,
+  ELEMENT_ICE,
+  ELEMENT_PHYSICAL,
   MAP_SHAPE_OPEN,
   RAMPAGE_VARIANT_MORE_RAMPAGE,
   RAMPAGE_VARIANT_NONE,
@@ -47,6 +50,12 @@ import {
   PVP_ARTIFACT_LOCATION_WOUNDED_UNIT,
   PVP_ATTENDANCE_FULL,
   PVP_ATTENDANCE_PARTIAL,
+  PVP_PHASE_DEFENDER_ATTENDANCE,
+  PVP_PHASE_MELEE,
+  PVP_PHASE_RANGED_SIEGE,
+  PVP_SUB_PHASE_ASSIGN_DAMAGE,
+  PVP_SUB_PHASE_ATTACK,
+  PVP_SUB_PHASE_BLOCK,
   GHOSTLY_ATTACK_FULL_TURN,
   GHOSTLY_ATTACK_LIMITED,
   VOLKARE_ATTACK_FLEE,
@@ -427,9 +436,49 @@ function isElementalValues(value: unknown): boolean {
   );
 }
 
+const VALID_PVP_RESISTANCE_ELEMENTS = new Set<string>([
+  ELEMENT_PHYSICAL,
+  ELEMENT_FIRE,
+  ELEMENT_ICE,
+]);
+
+function isPvpUnitContribution(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    isId(value["unitInstanceId"]) &&
+    isElementalValues(value["elements"]) &&
+    typeof value["prevented"] === "boolean"
+  );
+}
+
+function isPvpUnitStats(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { effectiveArmor, effectiveResistances, damageCost } = value;
+  return (
+    isCounter(effectiveArmor) &&
+    (effectiveResistances === undefined ||
+      (Array.isArray(effectiveResistances) &&
+        effectiveResistances.every(
+          (entry) => typeof entry === "string" && VALID_PVP_RESISTANCE_ELEMENTS.has(entry)
+        ))) &&
+    (damageCost === undefined || isCounter(damageCost))
+  );
+}
+
 function isPvpPendingAttack(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  const { elements, totalAttack, remainingDamage, blockApplied, isMelee, attackingUnitIds } = value;
+  const {
+    elements,
+    totalAttack,
+    remainingDamage,
+    blockApplied,
+    isMelee,
+    attackingUnitIds,
+    contributions,
+    heroContributed,
+    tauntRedirectUnitId,
+    manaSpent,
+  } = value;
   return (
     isElementalValues(elements) &&
     isCounter(totalAttack) &&
@@ -437,7 +486,12 @@ function isPvpPendingAttack(value: unknown): boolean {
     isCounter(blockApplied) &&
     typeof isMelee === "boolean" &&
     (attackingUnitIds === undefined ||
-      (Array.isArray(attackingUnitIds) && attackingUnitIds.every(isId)))
+      (Array.isArray(attackingUnitIds) && attackingUnitIds.every(isId))) &&
+    (contributions === undefined ||
+      (Array.isArray(contributions) && contributions.every(isPvpUnitContribution))) &&
+    (heroContributed === undefined || typeof heroContributed === "boolean") &&
+    (tauntRedirectUnitId === undefined || isId(tauntRedirectUnitId)) &&
+    (manaSpent === undefined || isCounter(manaSpent))
   );
 }
 
@@ -455,11 +509,16 @@ export function isClientPvpCombatState(value: unknown): boolean {
     pendingAttack,
     swiftnessRemoved,
     consecutivePasses,
+    unitStats,
   } = value;
   const validPhase =
-    phase === "defender_attendance" || phase === "ranged_siege" || phase === "melee";
+    phase === PVP_PHASE_DEFENDER_ATTENDANCE ||
+    phase === PVP_PHASE_RANGED_SIEGE ||
+    phase === PVP_PHASE_MELEE;
   const validSubPhase =
-    subPhase === "attack" || subPhase === "block" || subPhase === "assign_damage";
+    subPhase === PVP_SUB_PHASE_ATTACK ||
+    subPhase === PVP_SUB_PHASE_BLOCK ||
+    subPhase === PVP_SUB_PHASE_ASSIGN_DAMAGE;
   return (
     isId(aggressorId) &&
     isId(defenderId) &&
@@ -473,7 +532,9 @@ export function isClientPvpCombatState(value: unknown): boolean {
       defenderAttendance === PVP_ATTENDANCE_PARTIAL) &&
     (pendingAttack === undefined || isPvpPendingAttack(pendingAttack)) &&
     (swiftnessRemoved === undefined || typeof swiftnessRemoved === "boolean") &&
-    (consecutivePasses === undefined || isCounter(consecutivePasses))
+    (consecutivePasses === undefined || isCounter(consecutivePasses)) &&
+    (unitStats === undefined ||
+      (isRecord(unitStats) && Object.values(unitStats).every(isPvpUnitStats)))
   );
 }
 

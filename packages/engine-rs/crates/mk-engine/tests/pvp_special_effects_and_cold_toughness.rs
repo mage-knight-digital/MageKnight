@@ -755,11 +755,16 @@ fn partial_block_suppresses_block_specials_and_full_block_chains_burning_shield_
             ChoiceResolution::PvpBlockEffectTarget {
                 kind,
                 eligible_unit_ids,
+                candidate_unit_ids,
                 remaining_burning_destroys: 0,
                 follow_up_shield_bash,
             } => {
                 assert_eq!(*kind, PvpBlockEffectTargetKind::BurningShieldWound);
                 assert_eq!(eligible_unit_ids.len(), 2);
+                assert_eq!(
+                    candidate_unit_ids,
+                    &vec![UnitInstanceId::from(U_A), UnitInstanceId::from(U_B)]
+                );
                 assert!(follow_up_shield_bash.is_some());
             }
             other => panic!("expected PvpBlockEffectTarget, got {other:?}"),
@@ -1336,11 +1341,20 @@ fn multiple_burning_shield_destroys_prompt_sequentially_before_shield_bash() {
             ChoiceResolution::PvpBlockEffectTarget {
                 kind,
                 eligible_unit_ids,
+                candidate_unit_ids,
                 remaining_burning_destroys,
                 follow_up_shield_bash,
             } => {
                 assert_eq!(*kind, PvpBlockEffectTargetKind::BurningShieldWound);
                 assert_eq!(eligible_unit_ids.len(), 3);
+                assert_eq!(
+                    candidate_unit_ids,
+                    &vec![
+                        UnitInstanceId::from(U_A),
+                        UnitInstanceId::from(U_B),
+                        UnitInstanceId::from(U_C),
+                    ]
+                );
                 assert_eq!(*remaining_burning_destroys, 1);
                 assert!(follow_up_shield_bash.is_some());
             }
@@ -1357,11 +1371,20 @@ fn multiple_burning_shield_destroys_prompt_sequentially_before_shield_bash() {
             ChoiceResolution::PvpBlockEffectTarget {
                 kind,
                 eligible_unit_ids,
+                candidate_unit_ids,
                 remaining_burning_destroys,
                 follow_up_shield_bash,
             } => {
                 assert_eq!(*kind, PvpBlockEffectTargetKind::BurningShieldWound);
                 assert_eq!(eligible_unit_ids.len(), 2);
+                assert_eq!(
+                    candidate_unit_ids,
+                    &vec![
+                        UnitInstanceId::from(U_A),
+                        UnitInstanceId::from(U_B),
+                        UnitInstanceId::from(U_C),
+                    ]
+                );
                 assert_eq!(*remaining_burning_destroys, 0);
                 assert!(follow_up_shield_bash.is_some());
             }

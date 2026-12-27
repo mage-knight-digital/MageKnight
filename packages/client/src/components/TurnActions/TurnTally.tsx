@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { ClientCombatState, ClientPlayer } from "../../rust/types";
-import { getCombatTally, getResistanceNotes } from "../Combat/combatTally";
+import type { ClientCombatState, ClientPlayer, ClientPvpCombatState } from "../../rust/types";
+import { getCombatTally, getPvpCombatTally, getResistanceNotes } from "../Combat/combatTally";
 import { ManaPiece } from "../ManaPiece";
 import {
   TableGlyph,
@@ -40,17 +40,23 @@ function TallyEntry({ glyph, label, points, detail }: TallyEntryProps) {
 interface TurnTallyProps {
   readonly player: ClientPlayer;
   readonly combat: ClientCombatState | null;
+  readonly pvpCombat?: ClientPvpCombatState | null;
 }
 
 /** What the cards in front of you add up to, and the loose mana left to spend. */
-export function TurnTally({ player, combat }: TurnTallyProps) {
+export function TurnTally({ player, combat, pvpCombat = null }: TurnTallyProps) {
   const { movePoints, influencePoints, healingPoints, manaTokens, stolenManaDie, combatAccumulator } = player;
   const availableStolenDie = stolenManaDie && !stolenManaDie.isUsed ? stolenManaDie : null;
-  const combatEntries = combat ? getCombatTally(combat, combatAccumulator) : [];
+  const inAnyCombat = combat != null || pvpCombat != null;
+  const combatEntries = combat
+    ? getCombatTally(combat, combatAccumulator)
+    : pvpCombat
+      ? getPvpCombatTally(pvpCombat, combatAccumulator)
+      : [];
   const resistanceNotes = combat ? getResistanceNotes(combat, combatAccumulator) : [];
   // In a fight, move and influence only show when there is some to trade in.
-  const showsMove = !combat || movePoints > 0;
-  const showsInfluence = !combat || influencePoints > 0;
+  const showsMove = !inAnyCombat || movePoints > 0;
+  const showsInfluence = !inAnyCombat || influencePoints > 0;
 
   return (
     <>
