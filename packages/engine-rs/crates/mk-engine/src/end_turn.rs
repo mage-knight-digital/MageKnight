@@ -681,11 +681,18 @@ pub(crate) fn promote_level_up_reward(player: &mut PlayerState) -> bool {
 // Card flow
 // =============================================================================
 
-/// Count hand limit bonus from adjacent conquered Cities and Keeps.
+/// Count hand limit bonus from adjacent conquered Cities, Keeps, and Volkare's Camp.
 ///
-/// **Keep**: +1 if player has a shield token there.
-/// **City**: +2 if player is the leader (most shield tokens; tie-break = first placed),
-///           +1 if player has shield tokens but is not the leader.
+/// - **Keep**: when on or adjacent to an owned conquered Keep (or allied Keep in team/coop
+///   scenarios), bonus equals the number of conquered Keeps owned by this player anywhere on
+///   the map (rulebook p. 10).
+/// - **Volkare's Camp** (city-replacement variant): when on or adjacent to a conquered Camp
+///   where this player has at least one Shield token, bonus equals `owned_keep_count` plus
+///   `+1` if this player is the Camp leader (does not double-count an adjacent owned Keep).
+/// - **City**: +2 if player is the leader (most shield tokens; tie-break = first placed),
+///   +1 if player has shield tokens but is not the leader (or +1 in friendly-city scenarios).
+/// - When multiple bonuses apply (Keep/Camp and City, or multiple Cities), only the highest
+///   bonus is used (rulebook p. 4 & p. 10).
 pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usize) -> usize {
     let player_pos = match state.players[player_idx].position {
         Some(pos) => pos,
@@ -699,14 +706,22 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
 
     let is_coop = mk_data::scenarios::is_cooperative_scenario(&state.scenario_config);
     let is_team_or_coop = is_coop || state.scenario_config.teams_enabled;
-    let is_friendly_keep = |hex_state: &HexState, site: &Site| -> bool {
-        if let Some(owner) = site.owner.as_ref() {
-            owner == player_id || crate::teams::are_allies(state, player_id, owner)
+    let is_owned_keep = |hex_state: &HexState, site: &Site| -> bool {
+        site.owner.as_ref() == Some(player_id)
+            || (site.owner.is_none() && hex_state.shield_tokens.contains(player_id))
+    };
+    let is_qualifying_keep = |hex_state: &HexState, site: &Site| -> bool {
+        if is_team_or_coop {
+            if let Some(owner) = site.owner.as_ref() {
+                owner == player_id || crate::teams::are_allies(state, player_id, owner)
+            } else {
+                hex_state
+                    .shield_tokens
+                    .iter()
+                    .any(|owner| owner == player_id || crate::teams::are_allies(state, player_id, owner))
+            }
         } else {
-            hex_state
-                .shield_tokens
-                .iter()
-                .any(|owner| owner == player_id || crate::teams::are_allies(state, player_id, owner))
+            is_owned_keep(hex_state, site)
         }
     };
     let owned_keep_count = state
@@ -715,10 +730,7 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
         .values()
         .filter(|h| {
             h.site.as_ref().is_some_and(|s| {
-                s.site_type == SiteType::Keep
-                    && s.is_conquered
-                    && (s.owner.as_ref() == Some(player_id)
-                        || (s.owner.is_none() && h.shield_tokens.contains(player_id)))
+                s.site_type == SiteType::Keep && s.is_conquered && is_owned_keep(h, s)
             })
         })
         .count();
@@ -731,11 +743,10 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
             let is_camp_leader = resolve_city_leader(&camp_hex.shield_tokens) == Some(player_id);
             Some(owned_keep_count + usize::from(is_camp_leader))
         });
-    let mut adjacent_to_friendly_keep = false;
+    let mut adjacent_to_qualifying_keep = false;
     let mut max_city_bonus = 0usize;
 
     let mut visited_city_anchors = std::collections::BTreeSet::new();
-    let mut bonus = 0usize;
     for coord in &hexes_to_check {
         let key = coord.key();
         if let Some(hex_state) = state.map.hexes.get(&key) {
@@ -744,15 +755,8 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                     continue;
                 }
                 match site.site_type {
-                    SiteType::Keep if is_team_or_coop && is_friendly_keep(hex_state, site) => {
-                        adjacent_to_friendly_keep = true;
-                    }
-                    SiteType::Keep
-                        if !is_team_or_coop
-                            && camp_hand_info.is_none()
-                            && hex_state.shield_tokens.contains(player_id) =>
-                    {
-                        bonus += 1;
+                    SiteType::Keep if is_qualifying_keep(hex_state, site) => {
+                        adjacent_to_qualifying_keep = true;
                     }
                     SiteType::City
                         if !site.is_burned
@@ -780,27 +784,21 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
                         } else {
                             city_leader_bonus(player_id, &anchor_hex.shield_tokens)
                         };
-                        if is_team_or_coop {
-                            max_city_bonus = max_city_bonus.max(city_bonus);
-                        } else {
-                            bonus += city_bonus;
-                        }
+                        max_city_bonus = max_city_bonus.max(city_bonus);
                     }
                     _ => {}
                 }
             }
         }
     }
-    if is_team_or_coop {
-        let keep_bonus = match camp_hand_info {
-            Some(camp_bonus) => camp_bonus,
-            None if adjacent_to_friendly_keep => owned_keep_count,
-            None => 0,
-        };
-        // Rulebook p. 10 & p. 14: when near both Keep and City, apply only the higher bonus.
-        return keep_bonus.max(max_city_bonus);
-    }
-    bonus + camp_hand_info.unwrap_or(0)
+
+    let keep_bonus = match camp_hand_info {
+        Some(camp_bonus) => camp_bonus,
+        None if adjacent_to_qualifying_keep => owned_keep_count,
+        None => 0,
+    };
+    // Rulebook p. 4 & p. 10: when near both Keep/Camp and City, apply only the higher bonus.
+    keep_bonus.max(max_city_bonus)
 }
 
 /// Resolve the City Leader from a city hex's chronological `shield_tokens` slice.
@@ -2479,9 +2477,10 @@ pub(crate) fn end_round_with_offer_choices(
     }
 
     state.round_phase = RoundPhase::TacticsSelection;
-    // Tactic selection order: sort by previous tactic's turn order number (ascending).
-    // Players who had no tactic (or round 1) sort last. Tie-break: lower turn_order index.
-    let mut human_entries: Vec<(PlayerId, u8, usize)> = state
+    // Rulebook p. 4 ("Players choose Tactic cards for this Round") & p. 16:
+    // Lowest Fame picks first; ties break by lower/later position in the previous
+    // Round Order (higher previous tactic order, then later `turn_order` index).
+    let mut human_entries: Vec<(PlayerId, i32, u8, usize)> = state
         .turn_order
         .iter()
         .enumerate()
@@ -2490,16 +2489,26 @@ pub(crate) fn end_round_with_offer_choices(
                 && !crate::volkare::is_volkare_actor(pid.as_str())
         })
         .map(|(idx, pid)| {
+            let fame = state
+                .players
+                .iter()
+                .find(|p| &p.id == pid)
+                .map(|p| p.fame)
+                .unwrap_or(i32::MAX);
             let prev_order = previous_tactic_orders
                 .iter()
                 .find(|(id, _)| id == pid)
                 .map(|(_, order)| *order)
                 .unwrap_or(u8::MAX);
-            (pid.clone(), prev_order, idx)
+            (pid.clone(), fame, prev_order, idx)
         })
         .collect();
-    human_entries.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.cmp(&b.2)));
-    state.tactics_selection_order = human_entries.into_iter().map(|(pid, _, _)| pid).collect();
+    human_entries.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| b.3.cmp(&a.3))
+    });
+    state.tactics_selection_order = human_entries.into_iter().map(|(pid, _, _, _)| pid).collect();
     state.current_tactic_selector = state.tactics_selection_order.first().cloned();
 
     // Expire round-duration modifiers
@@ -6459,48 +6468,42 @@ mod tests {
     }
 
     // =========================================================================
-    // Gap 4: Tactic selection order by previous tactic number
+    // Gap 4: Tactic selection order (lowest Fame, ties broken by lower Round Order)
     // =========================================================================
 
     #[test]
     fn tactic_selection_sorted_by_previous_tactic() {
         let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
 
-        // Player 0 had tactic #6 (the_right_moment), Player 1 had tactic #1 (early_bird)
+        // Tied Fame (0): Player 0 had tactic #6 (the_right_moment), Player 1 had tactic #1 (early_bird).
+        // Rulebook p. 4: on tied Fame, the player lower/later in previous Round Order picks first.
         state.players[0].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
         state.players[1].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
 
         end_round(&mut state);
 
-        // Player 1 (tactic #1) should select first, Player 0 (tactic #6) second
-        assert_eq!(state.tactics_selection_order.len(), 2);
-        assert_eq!(
-            state.tactics_selection_order[0].as_str(),
-            "player_1",
-            "Player with lower tactic number should pick first"
-        );
-        assert_eq!(
-            state.tactics_selection_order[1].as_str(),
-            "player_0",
-            "Player with higher tactic number should pick second"
-        );
+        // Player 0 (tactic #6, later in Round Order) selects first, Player 1 (tactic #1) second.
+        assert_eq!(state.tactics_selection_order, vec![p0_id, p1_id]);
     }
 
     #[test]
-    fn tactic_selection_no_previous_tactic_sorts_last() {
+    fn tactic_selection_no_previous_tactic_treated_as_latest_round_order() {
         let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
 
-        // Player 0 had tactic #3 (mana_steal), Player 1 had no tactic
+        // Player 0 had tactic #3 (mana_steal), Player 1 had no tactic (treated as bottom of Round Order).
+        // With tied Fame, Player 1 (later/lower in Round Order) picks first.
         state.players[0].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
         state.players[1].selected_tactic = None;
 
         end_round(&mut state);
 
-        // Player 0 (has tactic) first, Player 1 (no tactic) last
-        assert_eq!(state.tactics_selection_order[0].as_str(), "player_0");
-        assert_eq!(state.tactics_selection_order[1].as_str(), "player_1");
+        assert_eq!(state.tactics_selection_order, vec![p1_id, p0_id]);
     }
 
     #[test]
@@ -6513,19 +6516,19 @@ mod tests {
             SCENARIO_FIRST_RECONNAISSANCE_3P,
         );
         state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
 
-        // All three have the same tactic number (#3 = mana_steal)
+        // All three tied on Fame (0) and previous tactic (#3 = mana_steal).
         state.players[0].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
         state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
         state.players[2].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
 
         end_round(&mut state);
 
-        // Tie-break by turn_order index: 0, 1, 2
-        assert_eq!(state.tactics_selection_order.len(), 3);
-        assert_eq!(state.tactics_selection_order[0].as_str(), "player_0");
-        assert_eq!(state.tactics_selection_order[1].as_str(), "player_1");
-        assert_eq!(state.tactics_selection_order[2].as_str(), "player_2");
+        // Tie-break by reverse turn_order index (later in previous Round Order picks first): 2, 1, 0.
+        assert_eq!(state.tactics_selection_order, vec![p2_id, p1_id, p0_id]);
     }
 
     // =========================================================================
@@ -7130,11 +7133,11 @@ mod tests {
         state.turn_order = vec![p0_id.clone(), p1_id.clone()];
         state.current_player_index = 0;
 
-        // Give P1 an earlier Round 1 tactic than P0 so in Round 2 TacticsSelection P1 selects first.
+        // Give P1 a later Round 1 tactic than P0 (tied Fame) so in Round 2 TacticsSelection P1 selects first.
         state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_THE_RIGHT_MOMENT));
-        state.players[1].selected_tactic =
             Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_EARLY_BIRD));
+        state.players[1].selected_tactic =
+            Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_THE_RIGHT_MOMENT));
         state.players[0].hand.clear();
         state.players[0].deck.clear();
         state.players[0]
@@ -8808,5 +8811,446 @@ mod tests {
         assert!(!ordered_rampage.map.defeated_rampaging_hexes.contains_key(&hex_two.key()));
         assert!(ordered_rampage.map.hexes.get(&hex_ten.key()).unwrap().enemies.is_empty());
         assert!(ordered_rampage.map.defeated_rampaging_hexes.contains_key(&hex_ten.key()));
+    }
+
+    // =========================================================================
+    // Regression tests: CAND-T4 (round-transition tactics selection order)
+    // =========================================================================
+
+    #[test]
+    fn tactic_selection_lowest_fame_picks_first_regardless_of_previous_tactic() {
+        let config = mk_data::scenarios::first_reconnaissance_3p();
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            config,
+            SCENARIO_FIRST_RECONNAISSANCE_3P,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+
+        // p0 has highest fame (20) & earliest tactic (#1); p1 has lowest fame (5) & latest tactic (#6).
+        state.players[0].fame = 20;
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+        state.players[1].fame = 5;
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.players[2].fame = 12;
+        state.players[2].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
+        state.turn_order = vec![p0_id.clone(), p2_id.clone(), p1_id.clone()];
+
+        end_round(&mut state);
+
+        assert_eq!(
+            state.tactics_selection_order,
+            vec![p1_id.clone(), p2_id, p0_id],
+            "Lowest Fame must pick first (rulebook p. 4)"
+        );
+        assert_eq!(state.current_tactic_selector, Some(p1_id));
+    }
+
+    #[test]
+    fn tactic_selection_tied_fame_breaks_by_lower_previous_round_order() {
+        let config = mk_data::scenarios::full_conquest_4p();
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+            config,
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        let p3_id = state.players[3].id.clone();
+
+        // All 4 players tied at Fame 10; Round 1 order was #1 (p0), #2 (p3), #4 (p2), #6 (p1).
+        for p in &mut state.players {
+            p.fame = 10;
+        }
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+        state.players[3].selected_tactic = Some(TacticId::from(mk_data::tactics::TACTIC_RETHINK));
+        state.players[2].selected_tactic = Some(TacticId::from(TACTIC_PLANNING));
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.turn_order = vec![p0_id.clone(), p3_id.clone(), p2_id.clone(), p1_id.clone()];
+
+        end_round(&mut state);
+
+        // Tied Fame breaks by lower/later position in previous Round Order: #6, #4, #2, #1.
+        assert_eq!(
+            state.tactics_selection_order,
+            vec![p1_id.clone(), p2_id, p3_id, p0_id],
+            "Tied Fame must pick in reverse previous Round Order (rulebook p. 4)"
+        );
+        assert_eq!(state.current_tactic_selector, Some(p1_id));
+    }
+
+    // =========================================================================
+    // Regression tests: CAND-T5 (Solo & Competitive Keep/City/Camp hand bonus)
+    // =========================================================================
+
+    fn place_test_conquered_site(
+        state: &mut GameState,
+        coord: mk_types::hex::HexCoord,
+        site_type: SiteType,
+        owner: Option<PlayerId>,
+        shields: Vec<PlayerId>,
+    ) {
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type,
+                    owner,
+                    is_conquered: true,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: (site_type == SiteType::City).then_some(BasicManaColor::Blue),
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: shields,
+            },
+        );
+    }
+
+    #[test]
+    fn solo_keep_hand_bonus_equals_total_owned_keeps_on_map() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+
+        let keep_near = mk_types::hex::HexCoord::new(0, 0);
+        let keep_far = mk_types::hex::HexCoord::new(6, 0);
+        place_test_conquered_site(
+            &mut state,
+            keep_near,
+            SiteType::Keep,
+            Some(p0_id.clone()),
+            vec![p0_id.clone()],
+        );
+        place_test_conquered_site(
+            &mut state,
+            keep_far,
+            SiteType::Keep,
+            Some(p0_id.clone()),
+            vec![p0_id.clone()],
+        );
+
+        state.players[0].position = Some(keep_near);
+        state.players[0].hand_limit = 5;
+        state.players[0].hand.clear();
+        state.players[0].play_area.clear();
+        state.players[0].discard.clear();
+        state.players[0].deck = (0..12)
+            .map(|_| CardId::from(mk_data::cards::CARD_MARCH))
+            .collect();
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        assert_eq!(
+            count_adjacent_site_hand_bonus(&state, 0),
+            2,
+            "On/next to an owned Keep grants +total owned Keeps anywhere on map"
+        );
+        end_turn(&mut state, 0).expect("end_turn should succeed");
+        assert_eq!(
+            state.players[0].hand.len(),
+            7,
+            "Solo player with 2 owned Keeps should draw 5 + 2 = 7 cards"
+        );
+    }
+
+    #[test]
+    fn solo_keep_and_city_hand_bonus_uses_higher_only() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+
+        let keep_coord = mk_types::hex::HexCoord::new(0, 0);
+        let city_coord = mk_types::hex::HexCoord::new(1, 0);
+        place_test_conquered_site(
+            &mut state,
+            keep_coord,
+            SiteType::Keep,
+            Some(p0_id.clone()),
+            vec![p0_id.clone()],
+        );
+        place_test_conquered_site(
+            &mut state,
+            city_coord,
+            SiteType::City,
+            Some(p0_id.clone()),
+            vec![p0_id.clone(), p0_id.clone()],
+        );
+
+        state.players[0].position = Some(keep_coord);
+        state.players[0].hand_limit = 5;
+        state.players[0].hand.clear();
+        state.players[0].play_area.clear();
+        state.players[0].discard.clear();
+        state.players[0].deck = (0..12)
+            .map(|_| CardId::from(mk_data::cards::CARD_MARCH))
+            .collect();
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        // 1 owned Keep (+1) adjacent to led City (+2) -> max(1, 2) = 2 (NOT 1 + 2 = 3).
+        assert_eq!(
+            count_adjacent_site_hand_bonus(&state, 0),
+            2,
+            "Keep (+1) + led City (+2) must use higher bonus only (rulebook p. 10)"
+        );
+        end_turn(&mut state, 0).expect("end_turn should succeed");
+        assert_eq!(
+            state.players[0].hand.len(),
+            7,
+            "Solo player on 1 Keep next to led City must draw 5 + max(1, 2) = 7"
+        );
+    }
+
+    #[test]
+    fn competitive_two_adjacent_cities_uses_max_not_sum() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        let center = mk_types::hex::HexCoord::new(0, 0);
+        let city_a = mk_types::hex::HexCoord::new(1, 0);
+        let city_b = mk_types::hex::HexCoord::new(-1, 0);
+        // city_a: p0 is leader (+2); city_b: p0 has shield but p1 leads (+1)
+        place_test_conquered_site(
+            &mut state,
+            city_a,
+            SiteType::City,
+            Some(p0_id.clone()),
+            vec![p0_id.clone(), p0_id.clone()],
+        );
+        place_test_conquered_site(
+            &mut state,
+            city_b,
+            SiteType::City,
+            Some(p1_id.clone()),
+            vec![p1_id.clone(), p1_id, p0_id],
+        );
+
+        state.players[0].position = Some(center);
+        assert_eq!(
+            count_adjacent_site_hand_bonus(&state, 0),
+            2,
+            "Adjacent to two conquered Cities must take max(2, 1) = 2, not sum"
+        );
+    }
+
+    #[test]
+    fn competitive_volkare_camp_and_city_hand_bonus_uses_higher_only() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+
+        let camp_coord = mk_types::hex::HexCoord::new(3, 0);
+        let city_coord = mk_types::hex::HexCoord::new(4, 0);
+        let keep_far_1 = mk_types::hex::HexCoord::new(10, 0);
+        let keep_far_2 = mk_types::hex::HexCoord::new(11, 0);
+
+        place_test_conquered_site(
+            &mut state,
+            camp_coord,
+            SiteType::VolkaresCamp,
+            Some(p0_id.clone()),
+            vec![p0_id.clone(), p0_id.clone()],
+        );
+        state.volkare_camp = Some(VolkareCampState {
+            coord: camp_coord,
+            level: 5,
+            is_conquered: true,
+            pursued_hexes: std::collections::BTreeMap::new(),
+        });
+        place_test_conquered_site(
+            &mut state,
+            city_coord,
+            SiteType::City,
+            Some(p0_id.clone()),
+            vec![p0_id.clone(), p0_id.clone()],
+        );
+        place_test_conquered_site(
+            &mut state,
+            keep_far_1,
+            SiteType::Keep,
+            Some(p0_id.clone()),
+            vec![p0_id.clone()],
+        );
+        place_test_conquered_site(
+            &mut state,
+            keep_far_2,
+            SiteType::Keep,
+            Some(p0_id.clone()),
+            vec![p0_id],
+        );
+
+        // Camp Leader with 2 owned Keeps (+3) adjacent to led City (+2) -> max(3, 2) = 3, NOT 5.
+        state.players[0].position = Some(camp_coord);
+        assert_eq!(
+            count_adjacent_site_hand_bonus(&state, 0),
+            3,
+            "Conquered Volkare's Camp (+3) + led City (+2) must use max(3, 2) = 3, not sum"
+        );
+    }
+
+    #[test]
+    fn tactic_selection_excludes_dummy_and_volkare_while_sorting_by_fame() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        state.players[0].fame = 15;
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+        state.players[1].fame = 4;
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.turn_order = vec![
+            PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID),
+            p0_id.clone(),
+            PlayerId::from(crate::volkare::VOLKARE_ACTOR_ID),
+            p1_id.clone(),
+        ];
+
+        end_round(&mut state);
+
+        assert_eq!(state.tactics_selection_order, vec![p1_id.clone(), p0_id]);
+        assert_eq!(state.current_tactic_selector, Some(p1_id));
+    }
+
+    #[test]
+    fn solo_three_owned_keeps_beats_adjacent_led_city_and_applies_at_round_start() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+
+        let keep_near = mk_types::hex::HexCoord::new(0, 0);
+        let city_adj = mk_types::hex::HexCoord::new(1, 0);
+        let keep_far_1 = mk_types::hex::HexCoord::new(6, 0);
+        let keep_far_2 = mk_types::hex::HexCoord::new(7, 0);
+
+        for coord in [keep_near, keep_far_1, keep_far_2] {
+            place_test_conquered_site(
+                &mut state,
+                coord,
+                SiteType::Keep,
+                Some(p0_id.clone()),
+                vec![p0_id.clone()],
+            );
+        }
+        place_test_conquered_site(
+            &mut state,
+            city_adj,
+            SiteType::City,
+            Some(p0_id.clone()),
+            vec![p0_id.clone(), p0_id],
+        );
+
+        state.players[0].position = Some(keep_near);
+        state.players[0].hand_limit = 5;
+
+        // 3 owned Keeps (+3) vs led City (+2) -> max(3, 2) = 3.
+        assert_eq!(count_adjacent_site_hand_bonus(&state, 0), 3);
+
+        // Round-start draw also uses the same bonus (5 + 3 = 8 cards).
+        let total_cards = state.players[0].hand.len()
+            + state.players[0].deck.len()
+            + state.players[0].discard.len()
+            + state.players[0].play_area.len();
+        end_round(&mut state);
+        assert_eq!(state.players[0].hand.len(), 8usize.min(total_cards));
+    }
+
+    #[test]
+    fn competitive_rival_keep_does_not_grant_keep_bonus_for_distant_owned_keeps() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        let player_pos = mk_types::hex::HexCoord::new(0, 0);
+        let rival_keep = mk_types::hex::HexCoord::new(1, 0);
+        let p0_far_keep_1 = mk_types::hex::HexCoord::new(6, 0);
+        let p0_far_keep_2 = mk_types::hex::HexCoord::new(7, 0);
+
+        place_test_conquered_site(
+            &mut state,
+            rival_keep,
+            SiteType::Keep,
+            Some(p1_id.clone()),
+            vec![p1_id],
+        );
+        for coord in [p0_far_keep_1, p0_far_keep_2] {
+            place_test_conquered_site(
+                &mut state,
+                coord,
+                SiteType::Keep,
+                Some(p0_id.clone()),
+                vec![p0_id.clone()],
+            );
+        }
+
+        state.players[0].position = Some(player_pos);
+        assert_eq!(
+            count_adjacent_site_hand_bonus(&state, 0),
+            0,
+            "In competitive mode, standing next to a rival's Keep must not trigger own Keep bonus"
+        );
+    }
+
+    #[test]
+    fn competitive_camp_non_leader_zero_keeps_yields_to_adjacent_led_city() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        let camp_coord = mk_types::hex::HexCoord::new(3, 0);
+        let city_coord = mk_types::hex::HexCoord::new(4, 0);
+
+        // p1 leads Camp (2 shields), p0 has 1 shield (non-leader, 0 owned Keeps -> camp_bonus = 0).
+        place_test_conquered_site(
+            &mut state,
+            camp_coord,
+            SiteType::VolkaresCamp,
+            Some(p1_id.clone()),
+            vec![p1_id.clone(), p1_id, p0_id.clone()],
+        );
+        state.volkare_camp = Some(VolkareCampState {
+            coord: camp_coord,
+            level: 5,
+            is_conquered: true,
+            pursued_hexes: std::collections::BTreeMap::new(),
+        });
+        // p0 leads adjacent conquered City (+2).
+        place_test_conquered_site(
+            &mut state,
+            city_coord,
+            SiteType::City,
+            Some(p0_id.clone()),
+            vec![p0_id.clone(), p0_id],
+        );
+
+        state.players[0].position = Some(camp_coord);
+        assert_eq!(
+            count_adjacent_site_hand_bonus(&state, 0),
+            2,
+            "Camp non-leader with 0 keeps (+0) next to led City (+2) must take max(0, 2) = 2"
+        );
     }
 }
