@@ -697,6 +697,7 @@ pub fn evaluate_move_step(
             result.cost = Some(cost + 1);
         }
         if !crate::volkare_coop::is_in_pre_move(state, player_idx)
+            && !is_multi_hero_space(state, to)
             && !crate::pvp::other_players_on_hex(state, player_idx, to).is_empty()
             && !find_provoked_rampaging_enemies(state, player_idx, from, to).is_empty()
         {
@@ -1145,9 +1146,40 @@ fn revealed_city_slot_count(state: &GameState) -> usize {
     state.cities.len() + usize::from(state.volkare_camp.is_some())
 }
 
+/// Whether unconquered cities in this scenario draw garrison defenders.
+///
+/// Excludes scenarios where cities cannot be entered (First Reconnaissance, Conquer & Hold),
+/// destroyed cities (Lost Relic), friendly cities (`cities_friendly_no_leader`), and Shades of
+/// Tezla faction scenarios (where city tiles become either faction leader strongholds or friendly
+/// cities in `apply_faction_tile_reveal_rules`).
+fn city_draws_garrison_defenders(state: &GameState) -> bool {
+    state.scenario_config.cities_can_be_entered
+        && !state.scenario_config.destroyed_cities
+        && !state.scenario_config.cities_friendly_no_leader
+        && state.scenario_config.faction_tile_rules == FactionTileRules::None
+}
+
+/// Whether any non-eliminated player is within garrison reveal range of `coord`
+/// (distance 1, or distance 2 when that player has `GarrisonRevealDistance2` active).
+fn any_player_in_garrison_reveal_range(state: &GameState, coord: HexCoord) -> bool {
+    state.players.iter().enumerate().any(|(idx, player)| {
+        !player.flags.contains(PlayerFlags::ELIMINATED)
+            && player.position.is_some_and(|pos| {
+                let distance = pos.distance(coord);
+                distance == 1
+                    || (distance == 2
+                        && is_rule_active(
+                            state,
+                            idx,
+                            mk_types::modifier::RuleOverride::GarrisonRevealDistance2,
+                        ))
+            })
+    })
+}
+
 /// Only cities with a resolved color have a city card and garrison.
-/// When Megapolis activates on this reveal, overwrites the tile's `E` hex before
-/// `draw_enemies_on_tile` runs and draws the combined garrison face-down onto `coord`.
+/// Draws face-down defenders on reveal for both Megapolis and standard assaultable cities,
+/// revealing them immediately if a player is already within garrison reveal range.
 pub(crate) fn register_revealed_cities_with_color(
     state: &mut GameState,
     center: HexCoord,
@@ -1210,6 +1242,15 @@ pub(crate) fn register_revealed_cities_with_color(
                     Some(right_color),
                     megapolis_level,
                 );
+                if any_player_in_garrison_reveal_range(state, coord)
+                    || any_player_in_garrison_reveal_range(state, right_coord)
+                {
+                    if let Some(hex) = state.map.hexes.get_mut(&coord.key()) {
+                        for enemy in &mut hex.enemies {
+                            enemy.is_revealed = true;
+                        }
+                    }
+                }
                 continue;
             }
         }
@@ -1237,6 +1278,15 @@ pub(crate) fn register_revealed_cities_with_color(
                 }
                 for player in &state.players {
                     hex.shield_tokens.push(player.id.clone());
+                }
+            }
+        } else if city_draws_garrison_defenders(state) {
+            draw_city_defenders_for_colors(state, coord, Some(color), None, level);
+            if any_player_in_garrison_reveal_range(state, coord) {
+                if let Some(hex) = state.map.hexes.get_mut(&coord.key()) {
+                    for enemy in &mut hex.enemies {
+                        enemy.is_revealed = true;
+                    }
                 }
             }
         }
@@ -1304,6 +1354,9 @@ pub(crate) fn draw_city_defenders_for_colors(
     let Some(color) = city_color else {
         return; // No city color means no garrison to draw
     };
+    if !state.map.hexes.contains_key(&target.key()) {
+        return;
+    }
 
     let garrison = match secondary_city_color {
         Some(secondary) => {
@@ -1838,8 +1891,9 @@ pub fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> b
 ///
 /// During daytime: reveals garrison at all fortified sites (Keeps, Mage Towers, Cities).
 /// At night: only Cities reveal their garrison (Cities are always visible).
-/// Checks hexes within reveal distance of `to` that were NOT within reveal distance
-/// of `from`. Default distance is 1; GarrisonRevealDistance2 extends it to 2.
+/// Checks all hexes within reveal distance of `to` (default 1; `GarrisonRevealDistance2`
+/// extends to 2) so garrisons that remained face-down (e.g., after a Night→Day transition
+/// while already adjacent) still reveal on movement; already-revealed enemies are no-ops.
 pub(crate) fn reveal_garrison_at_adjacent_sites(
     state: &mut GameState,
     player_idx: usize,
@@ -1887,21 +1941,15 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
             continue;
         }
         let anchor = city_anchor_coord(state, neighbor);
-        let megapolis = megapolis_hexes(state, anchor);
         // A relic guard is not a garrison. Its reveal requires actual adjacency.
         let reveal = if state.scenario_config.is_destroyed_city(site_type) {
             to.distance(neighbor) == 1
         } else {
-            let already_in_range = match megapolis {
-                Some((left, right)) => in_range(from, left) || in_range(from, right),
-                None => in_range(from, neighbor),
-            };
-            !already_in_range
-                && (is_day || site_type == SiteType::City)
+            (is_day || site_type == SiteType::City)
                 && get_site_properties(site_type).fortified
         };
         if reveal && !to_reveal.iter().any(|(c, _)| *c == anchor) {
-            to_reveal.push((anchor, megapolis.is_some()));
+            to_reveal.push((anchor, site_type == SiteType::City));
         }
     }
 
@@ -1915,8 +1963,8 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
         }
     }
 
-    for (target_coord, is_megapolis) in to_reveal {
-        if is_megapolis {
+    for (target_coord, is_city) in to_reveal {
+        if is_city && city_draws_garrison_defenders(state) {
             let needs_draw = state
                 .map
                 .hexes
@@ -2102,7 +2150,7 @@ pub fn execute_move(
             }
         }
 
-        // Draw city defenders if needed (regular cities defer draw; Megapolis uses fallback too)
+        // Fallback draw for legacy/synthetic cities whose defenders were not pre-drawn on reveal
         if info.needs_city_draw {
             draw_city_defenders_for_colors(
                 state,
@@ -2507,7 +2555,8 @@ pub(crate) fn draw_enemies_on_tile(
             if state.scenario_config.is_destroyed_city(site_type) {
                 if let Some(token_id) = state.enemy_tokens.draw_token(EnemyColor::Red, &mut state.rng) {
                     let is_revealed = state.players.iter().any(|player| {
-                        player.position.is_some_and(|pos| pos.distance(coord) == 1)
+                        !player.flags.contains(PlayerFlags::ELIMINATED)
+                            && player.position.is_some_and(|pos| pos.distance(coord) == 1)
                     });
                     drawn.push(HexEnemy { token_id, color: EnemyColor::Red, is_revealed });
                 }
@@ -2539,6 +2588,8 @@ pub(crate) fn draw_enemies_on_tile(
                 && tile_id == TileId::Core7WhiteCity
                 && site_type == SiteType::Keep
             {
+                let is_revealed = state.time_of_day == TimeOfDay::Day
+                    && any_player_in_garrison_reveal_range(state, coord);
                 for _ in 0..2 {
                     if let Some(draw) = mk_data::enemy_piles::draw_faction_enemy_or_substitute(
                         &mut state.enemy_tokens,
@@ -2549,12 +2600,15 @@ pub(crate) fn draw_enemies_on_tile(
                         drawn.push(HexEnemy {
                             token_id: draw.token_id,
                             color: EnemyColor::Green,
-                            is_revealed: false,
+                            is_revealed,
                         });
                     }
                 }
             } else if let Some(config) = site_defender_config(site_type) {
-                let is_revealed = is_site_enemy_revealed(site_type);
+                let is_revealed = is_site_enemy_revealed(site_type)
+                    || (state.time_of_day == TimeOfDay::Day
+                        && matches!(site_type, SiteType::Keep | SiteType::MageTower)
+                        && any_player_in_garrison_reveal_range(state, coord));
                 for _ in 0..config.count {
                     if let Some(token_id) =
                         state.enemy_tokens.draw_token(config.color, &mut state.rng)
@@ -7022,4 +7076,554 @@ pub(crate) mod tests {
         let state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         assert!(!needs_forced_withdrawal_from_ally(&state, state.players.len()));
     }
+
+    // ---- Regression tests for B4 (standard City reveal + adjacent garrison reveal) ----
+
+    #[test]
+    fn standard_city_draws_defenders_on_reveal_and_reveals_when_adjacent_day_and_night() {
+        use crate::client_state::to_client_state;
+        use mk_data::scenarios::{solo_conquest, SCENARIO_SOLO_CONQUEST};
+
+        for (time_of_day, tile_id, city_color) in [
+            (TimeOfDay::Day, TileId::Core6BlueCity, BasicManaColor::Blue),
+            (TimeOfDay::Night, TileId::Core5GreenCity, BasicManaColor::Green),
+        ] {
+            let mut state = crate::setup::create_solo_game_with_scenario(
+                42,
+                Hero::Arythea,
+                solo_conquest(),
+                SCENARIO_SOLO_CONQUEST,
+            );
+            state.round_phase = RoundPhase::PlayerTurns;
+            state.time_of_day = time_of_day;
+            state.map = crate::setup::place_starting_tile(TileId::StartingA);
+            state.map.tile_deck = TileDeck::default();
+            state.map.tile_deck.core.push(tile_id);
+            state.players[0].position = Some(HexCoord::new(1, 0));
+            state.players[0].move_points = 10;
+
+            // Explore tile centered at (3, -2): player at (1, 0) is distance 2 from city center (3, -2).
+            let city_center = HexCoord::new(3, -2);
+            execute_explore(&mut state, 0, city_center).unwrap();
+
+            let expected_garrison = get_scaled_city_garrison(city_color, 5);
+            let city_hex = &state.map.hexes[&city_center.key()];
+            assert_eq!(
+                city_hex.enemies.len(),
+                expected_garrison.len(),
+                "Standard city must draw defenders on tile reveal ({time_of_day:?})"
+            );
+            assert!(
+                city_hex.enemies.iter().all(|e| !e.is_revealed),
+                "City defenders start face-down when player is at distance 2 ({time_of_day:?})"
+            );
+            let client_before = to_client_state(&state, &state.players[0].id);
+            assert!(
+                client_before.map.hexes[&city_center.key()]
+                    .enemies
+                    .iter()
+                    .all(|e| e.token_id.is_none()),
+                "Face-down city defenders must hide token_id in ClientState"
+            );
+
+            // Step from (1, 0) (dist 2) -> (2, -1) (dist 1, adjacent to city_center).
+            let adj_hex = HexCoord::new(2, -1);
+            assert_eq!(adj_hex.distance(city_center), 1);
+            state.map.hexes.get_mut(&adj_hex.key()).unwrap().terrain = Terrain::Plains;
+            state.map.hexes.get_mut(&adj_hex.key()).unwrap().rampaging_enemies.clear();
+            state.map.hexes.get_mut(&adj_hex.key()).unwrap().enemies.clear();
+            let mv = execute_move(&mut state, 0, adj_hex).unwrap();
+            assert!(
+                mv.revealed_information,
+                "Moving adjacent to standard city must report revealed_information ({time_of_day:?})"
+            );
+            assert!(
+                state.map.hexes[&city_center.key()]
+                    .enemies
+                    .iter()
+                    .all(|e| e.is_revealed),
+                "Moving adjacent to standard city must reveal all defenders ({time_of_day:?})"
+            );
+            let client_after = to_client_state(&state, &state.players[0].id);
+            assert!(
+                client_after.map.hexes[&city_center.key()]
+                    .enemies
+                    .iter()
+                    .all(|e| e.token_id.is_some()),
+                "Revealed city defenders must expose token_id in ClientState"
+            );
+        }
+    }
+
+    #[test]
+    fn standard_city_reveals_immediately_when_player_already_adjacent_on_reveal() {
+        use mk_data::scenarios::{solo_conquest, SCENARIO_SOLO_CONQUEST};
+
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            solo_conquest(),
+            SCENARIO_SOLO_CONQUEST,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.time_of_day = TimeOfDay::Night;
+        state.map = crate::setup::place_starting_tile(TileId::StartingA);
+        state.map.tile_deck = TileDeck::default();
+
+        // Synthetic off-center city tile at local SW (-1, 1) -> (2, -1), distance 1 from player at (1, 0).
+        let center = HexCoord::new(3, -2);
+        let city_coord = HexCoord::new(2, -1);
+        state.players[0].position = Some(HexCoord::new(1, 0));
+        assert_eq!(HexCoord::new(1, 0).distance(city_coord), 1);
+        let tile_hexes = [mk_data::tiles::TileHex {
+            local: HexCoord::new(-1, 1),
+            terrain: Terrain::Plains,
+            site_type: Some(SiteType::City),
+            rampaging: &[],
+            mine_color: None,
+            deep_mine_colors: &[],
+        }];
+        let color = Some(BasicManaColor::Blue);
+        place_tile_on_map_with_city_color(
+            &mut state.map,
+            TileId::Core6BlueCity,
+            center,
+            &tile_hexes,
+            0,
+            color,
+        );
+        register_revealed_cities_with_color(&mut state, center, &tile_hexes, 0, color);
+
+        let city_hex = &state.map.hexes[&city_coord.key()];
+        let expected_len = get_scaled_city_garrison(BasicManaColor::Blue, 5).len();
+        assert_eq!(city_hex.enemies.len(), expected_len);
+        assert!(
+            city_hex.enemies.iter().all(|e| e.is_revealed),
+            "City garrison must reveal immediately when a player is already adjacent on tile reveal"
+        );
+    }
+
+    // ---- Regression tests for B7 (Keep/MageTower Day explore reveal + adjacent-to-adjacent reveal) ----
+
+    #[test]
+    fn keep_and_mage_tower_reveal_on_day_tile_explore_when_adjacent() {
+        use crate::client_state::to_client_state;
+        use mk_data::scenarios::{hidden_valley_solo, SCENARIO_HIDDEN_VALLEY_SOLO};
+
+        // 1. Keep on Countryside10 (local SW = (-1, 1) -> (2, -1), dist 1 from (1, 0))
+        // 2. MageTower on Countryside9 (local SW = (-1, 1) -> (2, -1), dist 1 from (1, 0))
+        for tile_id in [TileId::Countryside10, TileId::Countryside9] {
+            let mut state = setup_game_with_move_points(10);
+            state.time_of_day = TimeOfDay::Day;
+            state.players[0].position = Some(HexCoord::new(1, 0));
+            state.map.tile_deck.countryside = vec![tile_id];
+
+            execute_explore(&mut state, 0, HexCoord::new(3, -2)).unwrap();
+
+            let site_coord = HexCoord::new(2, -1);
+            assert_eq!(HexCoord::new(1, 0).distance(site_coord), 1);
+            let site_hex = &state.map.hexes[&site_coord.key()];
+            assert_eq!(site_hex.enemies.len(), 1);
+            assert!(
+                site_hex.enemies[0].is_revealed,
+                "{tile_id:?} garrison must reveal immediately during Day when player is adjacent"
+            );
+            let client = to_client_state(&state, &state.players[0].id);
+            assert!(
+                client.map.hexes[&site_coord.key()].enemies[0]
+                    .token_id
+                    .is_some(),
+                "{tile_id:?} revealed garrison must expose token_id in ClientState"
+            );
+        }
+
+        // 3. Hidden Valley Core7WhiteCity Keep (local W = (-1, 0) -> (2, -2), dist 1 from (1, -1))
+        let mut hv = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            hidden_valley_solo(),
+            SCENARIO_HIDDEN_VALLEY_SOLO,
+        );
+        hv.round_phase = RoundPhase::PlayerTurns;
+        hv.time_of_day = TimeOfDay::Day;
+        hv.map = crate::setup::place_starting_tile(TileId::StartingA);
+        hv.map.tile_deck = TileDeck::default();
+        hv.map.tile_deck.core = vec![TileId::Core7WhiteCity];
+        hv.players[0].position = Some(HexCoord::new(1, -1));
+        hv.players[0].move_points = 10;
+
+        execute_explore(&mut hv, 0, HexCoord::new(3, -2)).unwrap();
+        let keep_coord = HexCoord::new(2, -2);
+        assert_eq!(HexCoord::new(1, -1).distance(keep_coord), 1);
+        let keep_hex = &hv.map.hexes[&keep_coord.key()];
+        assert_eq!(keep_hex.enemies.len(), 2);
+        assert!(
+            keep_hex.enemies.iter().all(|e| e.is_revealed),
+            "Hidden Valley Core7WhiteCity Keep defenders must reveal immediately during Day when adjacent"
+        );
+    }
+
+    #[test]
+    fn day_move_between_adjacent_hexes_reveals_unrevealed_keep_garrison() {
+        let mut state = setup_game_with_move_points(10);
+        state.time_of_day = TimeOfDay::Day;
+        state.players[0].position = Some(HexCoord::new(1, 0));
+
+        // Keep at (2, -1) with unrevealed defender (e.g., player stood adjacent overnight).
+        let keep_coord = HexCoord::new(2, -1);
+        assert_eq!(HexCoord::new(1, 0).distance(keep_coord), 1);
+        assert_eq!(HexCoord::new(1, -1).distance(keep_coord), 1);
+        state.map.hexes.insert(
+            keep_coord.key(),
+            HexState {
+                coord: keep_coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::Countryside10,
+                site: Some(Site {
+                    site_type: SiteType::Keep,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: {
+                    let mut e = ArrayVec::new();
+                    e.push(HexEnemy {
+                        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 2)),
+                        color: EnemyColor::Gray,
+                        is_revealed: false,
+                    });
+                    e
+                },
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        // Make (1, -1) cheap Plains so step succeeds cleanly.
+        state.map.hexes.get_mut("1,-1").unwrap().terrain = Terrain::Plains;
+
+        let mv = execute_move(&mut state, 0, HexCoord::new(1, -1)).unwrap();
+        assert!(
+            mv.revealed_information,
+            "Stepping between two adjacent hexes of an unrevealed Day Keep must report revealed_information"
+        );
+        assert!(
+            state.map.hexes[&keep_coord.key()].enemies[0].is_revealed,
+            "Stepping between two adjacent hexes of an unrevealed Day Keep must reveal its garrison"
+        );
+    }
+
+    // ---- Regression test for B6 (provoking rampaging into occupied multi-hero space) ----
+
+    #[test]
+    fn provoking_rampaging_into_occupied_multi_hero_space_allowed() {
+        use mk_data::scenarios::{full_conquest_2p, SCENARIO_FULL_CONQUEST_2P};
+        use mk_types::legal_action::LegalAction;
+
+        for (label, is_city) in [("conquered_city", true), ("open_portal", false)] {
+            let mut state = crate::setup::create_multiplayer_game(
+                42,
+                &[Hero::Arythea, Hero::Tovak],
+                full_conquest_2p(),
+                SCENARIO_FULL_CONQUEST_2P,
+            );
+            state.round_phase = RoundPhase::PlayerTurns;
+            state.time_of_day = TimeOfDay::Day;
+            state.map = crate::setup::place_starting_tile(TileId::StartingA);
+
+            let from = HexCoord::new(0, 0);
+            let to = HexCoord::new(1, 0);
+            let orc_coord = HexCoord::new(0, 1);
+
+            let site = if is_city {
+                Site {
+                    site_type: SiteType::City,
+                    owner: Some(state.players[1].id.clone()),
+                    is_conquered: true,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: Some(BasicManaColor::Blue),
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }
+            } else {
+                Site {
+                    site_type: SiteType::Portal,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }
+            };
+
+            state.map.hexes.get_mut(&to.key()).unwrap().terrain = Terrain::Plains;
+            state.map.hexes.get_mut(&to.key()).unwrap().site = Some(site);
+            let orc_hex = state.map.hexes.get_mut(&orc_coord.key()).unwrap();
+            orc_hex.terrain = Terrain::Plains;
+            orc_hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+            orc_hex.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            });
+
+            state.players[0].position = Some(from);
+            state.players[0].move_points = 10;
+            state.players[1].position = Some(to);
+
+            assert!(is_multi_hero_space(&state, to), "{label} must be a multi-hero space");
+            assert!(is_safe_space(&state, 0, to), "{label} must be a safe space");
+
+            let step = evaluate_move_step(&state, 0, from, to);
+            assert!(
+                step.cost.is_some() && step.block_reason.is_none(),
+                "Provoking into occupied {label} must not be blocked (got {step:?})"
+            );
+
+            let undo = crate::undo::UndoStack::new();
+            let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+            assert!(
+                legal
+                    .actions
+                    .iter()
+                    .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == to)),
+                "LegalAction::Move to occupied {label} must be enumerated"
+            );
+
+            let mv = execute_move(&mut state, 0, to)
+                .expect("Moving into occupied multi-hero space while provoking must succeed");
+            assert!(mv.provocation.is_some());
+            assert!(state.combat.is_some(), "Provocation must enter rampaging combat");
+            assert_eq!(state.players[0].position, Some(to));
+        }
+    }
+
+    #[test]
+    fn city_reveal_respects_friendly_unenterable_destroyed_and_faction_exclusions() {
+        use mk_data::scenarios::{
+            life_and_death_solo, solo_conquest, SCENARIO_LIFE_AND_DEATH_SOLO,
+            SCENARIO_SOLO_CONQUEST,
+        };
+
+        // 1. cities_friendly_no_leader = true -> conquered with shields, no defenders drawn
+        let mut friendly = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            solo_conquest(),
+            SCENARIO_SOLO_CONQUEST,
+        );
+        friendly.round_phase = RoundPhase::PlayerTurns;
+        friendly.scenario_config.cities_friendly_no_leader = true;
+        friendly.map = crate::setup::place_starting_tile(TileId::StartingA);
+        friendly.map.tile_deck = TileDeck::default();
+        friendly.map.tile_deck.core.push(TileId::Core6BlueCity);
+        friendly.players[0].position = Some(HexCoord::new(1, -1));
+        friendly.players[0].move_points = 10;
+        let center = HexCoord::new(3, -2);
+        execute_explore(&mut friendly, 0, center).unwrap();
+        let hex = &friendly.map.hexes[&center.key()];
+        assert!(hex.site.as_ref().unwrap().is_conquered);
+        assert!(hex.enemies.is_empty(), "Friendly city must not draw defenders");
+
+        // 2. cities_can_be_entered = false -> no defenders drawn
+        let mut unenterable = setup_game_with_move_points(10);
+        unenterable.scenario_config.cities_can_be_entered = false;
+        unenterable.map.tile_deck.core.push(TileId::Core6BlueCity);
+        unenterable.players[0].position = Some(HexCoord::new(1, -1));
+        execute_explore(&mut unenterable, 0, center).unwrap();
+        assert!(
+            unenterable.map.hexes[&center.key()].enemies.is_empty(),
+            "Unenterable city must not draw defenders"
+        );
+
+        // 3. destroyed_cities = true -> 1 Red relic guard only, no state.cities registration
+        let mut destroyed = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            solo_conquest(),
+            SCENARIO_SOLO_CONQUEST,
+        );
+        destroyed.round_phase = RoundPhase::PlayerTurns;
+        destroyed.scenario_config.destroyed_cities = true;
+        destroyed.map = crate::setup::place_starting_tile(TileId::StartingA);
+        destroyed.map.tile_deck = TileDeck::default();
+        destroyed.map.tile_deck.core.push(TileId::Core6BlueCity);
+        destroyed.players[0].position = Some(HexCoord::new(1, -1));
+        destroyed.players[0].move_points = 10;
+        execute_explore(&mut destroyed, 0, center).unwrap();
+        assert!(destroyed.cities.is_empty());
+        assert_eq!(destroyed.map.hexes[&center.key()].enemies.len(), 1);
+        assert_eq!(
+            destroyed.map.hexes[&center.key()].enemies[0].color,
+            EnemyColor::Red
+        );
+
+        // 4. Faction scenario (Life and Death): non-leader city tile becomes friendly with no defenders
+        let mut faction = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            life_and_death_solo(),
+            SCENARIO_LIFE_AND_DEATH_SOLO,
+        );
+        faction.round_phase = RoundPhase::PlayerTurns;
+        faction.map = crate::setup::place_starting_tile(TileId::StartingA);
+        faction.map.tile_deck = TileDeck::default();
+        faction.map.tile_deck.core.push(TileId::Core6BlueCity);
+        faction.players[0].position = Some(HexCoord::new(1, -1));
+        faction.players[0].move_points = 10;
+        execute_explore(&mut faction, 0, center).unwrap();
+        let faction_hex = &faction.map.hexes[&center.key()];
+        assert!(faction_hex.site.as_ref().unwrap().is_conquered);
+        assert!(
+            faction_hex.enemies.is_empty(),
+            "Non-leader faction-scenario city must become friendly without standard defenders"
+        );
+    }
+
+    #[test]
+    fn keep_and_mage_tower_stay_hidden_on_night_explore_and_revealed_step_is_noop() {
+        use mk_data::scenarios::{hidden_valley_solo, SCENARIO_HIDDEN_VALLEY_SOLO};
+
+        // 1. Night tile explore with adjacent player keeps Keep & MageTower face-down.
+        for tile_id in [TileId::Countryside10, TileId::Countryside9] {
+            let mut state = setup_game_with_move_points(10);
+            state.time_of_day = TimeOfDay::Night;
+            state.players[0].position = Some(HexCoord::new(1, 0));
+            state.map.tile_deck.countryside = vec![tile_id];
+
+            execute_explore(&mut state, 0, HexCoord::new(3, -2)).unwrap();
+            let site_hex = &state.map.hexes[&HexCoord::new(2, -1).key()];
+            assert_eq!(site_hex.enemies.len(), 1);
+            assert!(
+                !site_hex.enemies[0].is_revealed,
+                "{tile_id:?} garrison must stay face-down at Night even when player is adjacent"
+            );
+        }
+
+        // 2. Hidden Valley Core7WhiteCity Keep stays face-down at Night when adjacent.
+        let mut hv = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            hidden_valley_solo(),
+            SCENARIO_HIDDEN_VALLEY_SOLO,
+        );
+        hv.round_phase = RoundPhase::PlayerTurns;
+        hv.time_of_day = TimeOfDay::Night;
+        hv.map = crate::setup::place_starting_tile(TileId::StartingA);
+        hv.map.tile_deck = TileDeck::default();
+        hv.map.tile_deck.core = vec![TileId::Core7WhiteCity];
+        hv.players[0].position = Some(HexCoord::new(1, -1));
+        hv.players[0].move_points = 10;
+        execute_explore(&mut hv, 0, HexCoord::new(3, -2)).unwrap();
+        let keep_hex = &hv.map.hexes[&HexCoord::new(2, -2).key()];
+        assert_eq!(keep_hex.enemies.len(), 2);
+        assert!(
+            keep_hex.enemies.iter().all(|e| !e.is_revealed),
+            "Hidden Valley Core7WhiteCity Keep must stay face-down at Night"
+        );
+
+        // 3. Stepping between two adjacent hexes of an ALREADY-revealed Day Keep does NOT report revealed_information.
+        let mut state = setup_game_with_move_points(10);
+        state.time_of_day = TimeOfDay::Day;
+        state.players[0].position = Some(HexCoord::new(1, 0));
+        state.map.tile_deck.countryside = vec![TileId::Countryside10];
+        execute_explore(&mut state, 0, HexCoord::new(3, -2)).unwrap();
+        assert!(state.map.hexes[&HexCoord::new(2, -1).key()].enemies[0].is_revealed);
+        state.map.hexes.get_mut("1,-1").unwrap().terrain = Terrain::Plains;
+        let mv = execute_move(&mut state, 0, HexCoord::new(1, -1)).unwrap();
+        assert!(
+            !mv.revealed_information,
+            "Stepping while adjacent to an already-revealed Keep must not spuriously report revealed_information"
+        );
+    }
+
+    #[test]
+    fn provoking_rampaging_into_occupied_non_multi_hero_hex_remains_blocked() {
+        use mk_data::scenarios::{full_conquest_2p, SCENARIO_FULL_CONQUEST_2P};
+
+        for (label, site, portal_closed, destroyed_cities) in [
+            ("plains", None, false, false),
+            (
+                "closed_portal",
+                Some(Site {
+                    site_type: SiteType::Portal,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                true,
+                false,
+            ),
+            (
+                "conquered_destroyed_city",
+                Some(Site {
+                    site_type: SiteType::City,
+                    owner: None,
+                    is_conquered: true,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                false,
+                true,
+            ),
+        ] {
+            let mut state = crate::setup::create_multiplayer_game(
+                42,
+                &[Hero::Arythea, Hero::Tovak],
+                full_conquest_2p(),
+                SCENARIO_FULL_CONQUEST_2P,
+            );
+            state.round_phase = RoundPhase::PlayerTurns;
+            state.time_of_day = TimeOfDay::Day;
+            state.portal_closed = portal_closed;
+            state.scenario_config.destroyed_cities = destroyed_cities;
+            state.map = crate::setup::place_starting_tile(TileId::StartingA);
+
+            let from = HexCoord::new(0, 0);
+            let to = HexCoord::new(1, 0);
+            let orc_coord = HexCoord::new(0, 1);
+
+            state.map.hexes.get_mut(&to.key()).unwrap().terrain = Terrain::Plains;
+            state.map.hexes.get_mut(&to.key()).unwrap().site = site;
+            let orc_hex = state.map.hexes.get_mut(&orc_coord.key()).unwrap();
+            orc_hex.terrain = Terrain::Plains;
+            orc_hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+            orc_hex.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            });
+
+            state.players[0].position = Some(from);
+            state.players[0].move_points = 10;
+            state.players[1].position = Some(to);
+
+            assert!(!is_multi_hero_space(&state, to), "{label} must NOT be a multi-hero space");
+            assert_eq!(
+                evaluate_move_step(&state, 0, from, to).block_reason,
+                Some(MoveBlockReason::ProvokesRampagingIntoOccupiedHex),
+                "Provoking into occupied {label} must remain blocked"
+            );
+            assert!(matches!(
+                execute_move(&mut state, 0, to),
+                Err(MoveError::ProvokesRampagingIntoOccupiedHex)
+            ));
+        }
+    }
 }
+
+
