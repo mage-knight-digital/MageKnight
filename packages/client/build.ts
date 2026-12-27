@@ -25,10 +25,41 @@ async function clean() {
   await mkdir(DIST, { recursive: true });
 }
 
+const LOCAL_FONT_FILES: Readonly<Record<string, string>> = {
+  "im-fell-english-sc-latin-400-normal.woff2":
+    "@fontsource/im-fell-english-sc/files/im-fell-english-sc-latin-400-normal.woff2",
+  "jetbrains-mono-latin-400-normal.woff2":
+    "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2",
+  "jetbrains-mono-latin-700-normal.woff2":
+    "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-700-normal.woff2",
+  "spectral-latin-400-normal.woff2":
+    "@fontsource/spectral/files/spectral-latin-400-normal.woff2",
+  "spectral-latin-400-italic.woff2":
+    "@fontsource/spectral/files/spectral-latin-400-italic.woff2",
+  "spectral-latin-600-normal.woff2":
+    "@fontsource/spectral/files/spectral-latin-600-normal.woff2",
+  "spectral-latin-700-normal.woff2":
+    "@fontsource/spectral/files/spectral-latin-700-normal.woff2",
+  "spectral-latin-800-normal.woff2":
+    "@fontsource/spectral/files/spectral-latin-800-normal.woff2",
+};
+
+async function copyLocalFonts() {
+  const fontsDir = join(DIST, "fonts");
+  await mkdir(fontsDir, { recursive: true });
+  await Promise.all([
+    cp(join(ROOT, "src/styles/fonts.css"), join(DIST, "fonts.css")),
+    ...Object.entries(LOCAL_FONT_FILES).map(([fileName, modulePath]) =>
+      cp(join(ROOT, "node_modules", modulePath), join(fontsDir, fileName))
+    ),
+  ]);
+}
+
 async function copyPublicAssets() {
   await Promise.all([
     cp(join(ROOT, "robots.txt"), join(DIST, "robots.txt")),
     cp(join(ROOT, "THIRD_PARTY_NOTICES.txt"), join(DIST, "THIRD_PARTY_NOTICES.txt")),
+    copyLocalFonts(),
   ]);
 
   // Copy public folder contents to dist. The large gitignored asset pack is
@@ -65,8 +96,6 @@ async function build() {
         MK_RUST_SERVER_URL: RUST_SERVER_URL,
       }),
     },
-    // External packages that should not be bundled
-    // (none for browser - bundle everything)
   });
 
   if (!result.success) {

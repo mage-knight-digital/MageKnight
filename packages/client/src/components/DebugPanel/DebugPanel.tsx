@@ -10,6 +10,7 @@
  */
 
 import { useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { useGame } from "../../hooks/useGame";
 import { SESSION_MODE_LOCAL } from "../../rust";
 import { AudioTab } from "./AudioTab";
@@ -40,9 +41,11 @@ type TabId = (typeof BASE_TABS)[number]["id"] | typeof DEBUG_TAB.PLAYTEST;
 
 export interface DebugPanelProps {
   readonly devEnabled?: boolean;
+  /** Slot inside RoundBoard's top utility strip; pass null while RoundBoard is hidden. */
+  readonly toggleHost?: HTMLElement | null;
 }
 
-export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV) }: DebugPanelProps = {}) {
+export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV), toggleHost }: DebugPanelProps = {}) {
   const { state, sessionMode } = useGame();
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>(DEBUG_TAB.CLIENT_STATE);
@@ -56,9 +59,10 @@ export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV) }: DebugP
     activeTab === DEBUG_TAB.PLAYTEST && !showPlaytestTab ? DEBUG_TAB.CLIENT_STATE : activeTab;
 
   if (!isOpen) {
-    return (
+    if (toggleHost === null) return null;
+    const toggleBtn = (
       <button
-        className="debug-panel__toggle"
+        className={toggleHost ? "debug-panel__toggle" : "debug-panel__toggle debug-panel__toggle--standalone"}
         onClick={() => setIsOpen(true)}
         title="Open Debug Panel"
         type="button"
@@ -66,6 +70,7 @@ export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV) }: DebugP
         Debug
       </button>
     );
+    return toggleHost ? createPortal(toggleBtn, toggleHost) : toggleBtn;
   }
 
   const handleTabKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {

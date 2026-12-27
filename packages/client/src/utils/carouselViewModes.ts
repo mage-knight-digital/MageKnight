@@ -25,8 +25,8 @@ export type ViewModeOffsets = Record<CardFanViewMode, ViewModeConfig>;
  */
 export const STANDARD_VIEW_MODE_OFFSETS: ViewModeOffsets = {
   board: { yOffset: 0.30, scale: 1, visible: false },
-  ready: { yOffset: 0.02, scale: 1, visible: true },
-  focus: { yOffset: -0.24, scale: 2.8, visible: true },
+  ready: { yOffset: -0.015, scale: 1, visible: true },
+  focus: { yOffset: -0.26, scale: 2.8, visible: true },
 } as const;
 
 // Animation timing for view mode transitions

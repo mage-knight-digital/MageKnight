@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useState, type Ref } from "react";
 import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   MANA_GOLD,
@@ -10,6 +10,7 @@ import {
   formatTimeOfDayGlyph,
 } from "@mage-knight/shared";
 import { getBoardImageUrl } from "../../assets/assetPaths";
+import { UI_ART } from "../../assets/ui";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
@@ -107,8 +108,12 @@ interface RoundPip {
   readonly modifierClass: "is-day" | "is-night" | "is-uncertain";
 }
 
+export interface RoundBoardProps {
+  readonly debugToggleRef?: Ref<HTMLDivElement>;
+}
+
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
-export function RoundBoard() {
+export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
   const { state, concedeGame } = useGame();
   const revealState = useIntroReveal(UI_REVEAL_TIMING.topBar);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -171,6 +176,7 @@ export function RoundBoard() {
 
   const magicalSeals = state.magicalSeals ?? [];
   const lowestSeal = magicalSeals[0];
+  const isNight = state.timeOfDay === TIME_OF_DAY_NIGHT;
 
   return (
     <>
@@ -180,18 +186,33 @@ export function RoundBoard() {
             className="round-board__sky"
             style={{ backgroundImage: `url("${getBoardImageUrl(state.timeOfDay)}")` }}
           >
-            <span className="round-board__time">{formatTimeOfDay(state.timeOfDay)}</span>
-            <span className="round-board__round">
-              Round {state.round}
-              {state.totalRounds ? ` of ${state.totalRounds}` : ""}
-            </span>
+            <div className="round-board__heading">
+              <img
+                className="round-board__crest"
+                src={isNight ? UI_ART.crestMoonNight : UI_ART.crestSunDay}
+                alt=""
+                aria-hidden="true"
+              />
+              <div className="round-board__meta">
+                <span className="round-board__time">{formatTimeOfDay(state.timeOfDay)}</span>
+                <span className="round-board__round">
+                  Round {state.round}
+                  {state.totalRounds ? ` of ${state.totalRounds}` : ""}
+                </span>
+              </div>
+            </div>
           </div>
           {isEternalNight ? (
             <div
               className="round-board__darkness-badge"
               title="Darkness has fallen — Night until the end of the game"
             >
-              <span aria-hidden="true">{formatTimeOfDayGlyph(TIME_OF_DAY_NIGHT)}</span>{" "}
+              <img
+                className="round-board__darkness-crest"
+                src={UI_ART.crestMoonNight}
+                alt=""
+                aria-hidden="true"
+              />
               Eternal Night
             </div>
           ) : pips.length > 0 ? (
@@ -253,19 +274,22 @@ export function RoundBoard() {
             </div>
           )}
         </div>
-        <button className="round-board__help" type="button" onClick={() => setIsHelpOpen(true)}>
-          Keys
-        </button>
-        {canOfferConcede && (
-          <button
-            className="round-board__help round-board__concede"
-            type="button"
-            data-testid="topbar-concede-btn"
-            onClick={() => setIsConcedeOpen(true)}
-          >
-            Concede
+        <div className="round-board__utils">
+          <button className="round-board__help" type="button" onClick={() => setIsHelpOpen(true)}>
+            Keys
           </button>
-        )}
+          {canOfferConcede && (
+            <button
+              className="round-board__help round-board__concede"
+              type="button"
+              data-testid="topbar-concede-btn"
+              onClick={() => setIsConcedeOpen(true)}
+            >
+              Concede
+            </button>
+          )}
+          <div className="round-board__debug-slot" ref={debugToggleRef} />
+        </div>
         <PlayerListPanel />
       </header>
       {/* Outside the board, so it lies over the other plates. */}
@@ -278,4 +302,4 @@ export function RoundBoard() {
       )}
     </>
   );
-}
+});

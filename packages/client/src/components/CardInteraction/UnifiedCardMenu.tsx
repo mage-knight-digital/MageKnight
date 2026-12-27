@@ -8,8 +8,19 @@
  */
 
 import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
-import { formatEntityName, type BasicManaColor, type SidewaysAs } from "@mage-knight/shared";
-import { ACTION_UNDO, type CardId } from "../../rust/types";
+import {
+  COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_BLOCK,
+  COMBAT_PHASE_RANGED_SIEGE,
+  formatEntityName,
+  MANA_BLACK,
+  MANA_GOLD,
+  TIME_OF_DAY_DAY,
+  type BasicManaColor,
+  type SidewaysAs,
+} from "@mage-knight/shared";
+import { ACTION_UNDO, type CardId, type ClientGameState, type ClientPlayer } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -56,11 +67,13 @@ import {
   CARD_INTERACTION_STATE_COMPLETING,
   CARD_INTERACTION_STATE_EFFECT_CHOICE,
   CARD_INTERACTION_STATE_IDLE,
+  CARD_STAGE_POINTER_DISMISS_EVENT,
 } from "./types";
 import "./UnifiedCardMenu.css";
 
 const UNANSWERED_PLAY_MS = 5000;
-const NOT_PLAYABLE_NOW = "Can't be used now";
+const NOT_PLAYABLE_NOW = "Can't use now";
+const POWERED_NOT_PLAYABLE_NOW = "Can't power now";
 /** A sideways card beside the stage is this share of the held card's height. */
 const SIDEWAYS_CARD_SHARE = 0.3;
 
@@ -70,6 +83,44 @@ const SIDEWAYS_LABELS: Record<SidewaysAs, { readonly label: string; readonly gly
   attack: { label: "Attack", glyph: TABLE_GLYPH_ATTACK },
   block: { label: "Block", glyph: TABLE_GLYPH_BLOCK },
 };
+
+function hasUsableMana(state: ClientGameState | null, player: ClientPlayer | null): boolean {
+  if (!player) return false;
+  if (player.manaTokens.length > 0) return true;
+  if (player.stolenManaDie && !player.stolenManaDie.isUsed) return true;
+  const crystalTotal = player.crystals.red + player.crystals.blue + player.crystals.green + player.crystals.white;
+  if (crystalTotal > 0) return true;
+  if (!state || player.usedManaFromSource) return false;
+  const isDay = state.timeOfDay === TIME_OF_DAY_DAY;
+  return state.source.dice.some((die) => {
+    if (die.isDepleted) return false;
+    if (die.color === MANA_GOLD) return isDay;
+    if (die.color === MANA_BLACK) return !isDay;
+    return true;
+  });
+}
+
+function getBasicDisabledReason(state: ClientGameState | null): string {
+  const phase = state?.combat?.phase;
+  if (phase === COMBAT_PHASE_RANGED_SIEGE) return "Ranged & Siege only";
+  if (phase === COMBAT_PHASE_BLOCK) return "Block phase only";
+  if (phase === COMBAT_PHASE_ASSIGN_DAMAGE) return "Not during damage";
+  if (phase === COMBAT_PHASE_ATTACK) return "Attack phase only";
+  return NOT_PLAYABLE_NOW;
+}
+
+function getPoweredDisabledReason(
+  state: ClientGameState | null,
+  player: ClientPlayer | null,
+  basicIsLegal: boolean,
+): string {
+  if (!basicIsLegal) return getBasicDisabledReason(state);
+  if (state && state.source.dice.length > 0) {
+    if (!hasUsableMana(state, player)) return "Needs mana";
+    return "No matching mana";
+  }
+  return POWERED_NOT_PLAYABLE_NOW;
+}
 
 function panelStyle(panel: CardPanel): CSSProperties {
   return {
@@ -141,7 +192,7 @@ function WarmedCardSprite({ cardId, height, className, ariaHidden }: WarmedCardS
 }
 
 export function UnifiedCardMenu() {
-  const { sendAction, legalActions, epoch } = useGame();
+  const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { state: interactionState, dispatch } = useCardInteraction();
   const viewport = useViewport();
@@ -202,8 +253,11 @@ export function UnifiedCardMenu() {
     dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED });
   }, [sendAction, dispatch, epoch]);
 
-  const handleCancel = useCallback(() => {
+  const handleCancel = useCallback((restoreFocus = true) => {
     if (interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT) {
+      if (!restoreFocus && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(CARD_STAGE_POINTER_DISMISS_EVENT));
+      }
       dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
     } else if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE && canUndo) {
       handleUndo();
@@ -213,7 +267,7 @@ export function UnifiedCardMenu() {
   useEffect(() => {
     if (interactionState.type === CARD_INTERACTION_STATE_IDLE) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") handleCancel();
+      if (event.key === "Escape") handleCancel(true);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -262,20 +316,50 @@ export function UnifiedCardMenu() {
 
   const { cardId } = interactionState;
   const cardName = formatEntityName(cardId);
-  const stage = getCardStageRect(viewport);
-  const aside = getCardStageAsideLayout(viewport, stage);
-  const asideClassName = [
-    "card-stage__beside",
-    aside.placement === "above" && "card-stage__beside--above",
-    aside.isNarrow && "card-stage__beside--narrow",
-    aside.isShort && "card-stage__beside--short",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const asideStyle: CSSProperties =
-    aside.placement === "beside"
-      ? { left: aside.left, top: aside.top, maxWidth: aside.maxWidth, maxHeight: aside.maxHeight }
-      : { left: aside.left, top: aside.top, width: aside.maxWidth, height: aside.maxHeight };
+  const inCombat = state?.combat != null;
+  const stage = getCardStageRect(viewport, { inCombat });
+  let bottomClearance = 12;
+  let minAsideTop: number | undefined;
+  if (typeof document !== "undefined") {
+    const toggle = document.querySelector(".activity-feed__toggle");
+    const plate = document.querySelector(".turn-plate");
+    const topEl = toggle ?? plate;
+    if (topEl) {
+      const rect = topEl.getBoundingClientRect();
+      if (rect.height > 0 && rect.top < viewport.height) {
+        bottomClearance = Math.max(bottomClearance, Math.ceil(viewport.height - rect.top + 12));
+      }
+    }
+    if (inCombat) {
+      const combatEl = document.querySelector('[data-testid="combat-overlay"]');
+      const rawBottom = combatEl?.getAttribute("data-enemy-controls-bottom");
+      const parsedBottom = rawBottom ? Number(rawBottom) : NaN;
+      if (Number.isFinite(parsedBottom) && parsedBottom > 0) {
+        minAsideTop = parsedBottom + 8;
+      }
+    }
+  }
+
+  const buildAsideMeta = (minHeight?: number) => {
+    const layout = getCardStageAsideLayout(viewport, stage, bottomClearance, {
+      minHeight,
+      minTop: minAsideTop,
+    });
+    const className = [
+      "card-stage__beside",
+      inCombat && "card-stage__beside--combat",
+      layout.placement === "above" && "card-stage__beside--above",
+      layout.isNarrow && "card-stage__beside--narrow",
+      layout.isShort && "card-stage__beside--short",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const style: CSSProperties =
+      layout.placement === "beside"
+        ? { left: layout.left, top: layout.top, maxWidth: layout.maxWidth, maxHeight: layout.maxHeight }
+        : { left: layout.left, top: layout.top, width: layout.maxWidth, height: layout.maxHeight };
+    return { layout, className, style };
+  };
 
   if (isCompletingAnswer) {
     return (
@@ -290,6 +374,7 @@ export function UnifiedCardMenu() {
   if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE) {
     const pendingChoice = player?.pending ?? interactionState.pendingChoice;
     const answers = getAnswers(choiceOptions, pendingChoice.options);
+    const { className: asideClassName, style: asideStyle } = buildAsideMeta();
     return (
       <CardStage label={cardName}>
         <div className="card-stage__card" style={{ ...stage }}>
@@ -311,16 +396,29 @@ export function UnifiedCardMenu() {
   const category = getCardCategory(cardId);
   const panels = getCardPanels(category);
   const printsEffects = category !== CARD_CATEGORY_WOUND;
+  const roughAside = buildAsideMeta(128).layout;
   const baseSidewaysWidth = Math.round(stage.height * SIDEWAYS_CARD_SHARE);
   const sidewaysWidth =
-    aside.placement === "above"
-      ? Math.min(baseSidewaysWidth, Math.max(80, Math.floor((aside.maxWidth - 16) / 2)))
-      : Math.min(baseSidewaysWidth, Math.max(80, aside.maxWidth - 24));
+    roughAside.placement === "above"
+      ? Math.min(baseSidewaysWidth, Math.max(80, Math.floor((roughAside.maxWidth - 16) / 2)))
+      : Math.min(baseSidewaysWidth, Math.max(80, roughAside.maxWidth - 24));
   const sidewaysHeight = Math.round(sidewaysWidth * CARD_ASPECT);
+  const estimatedSidewaysPanelHeight =
+    options.sideways.length > 0
+      ? 18 + 24 + options.sideways.length * (sidewaysHeight + 8)
+      : 0;
+  const { className: asideClassName, style: asideStyle } = buildAsideMeta(
+    estimatedSidewaysPanelHeight || undefined,
+  );
 
   return (
     <CardStage label={`Play ${cardName}`}>
-      <button type="button" className="card-stage__away" onClick={handleCancel} aria-label={`Put ${cardName} back`} />
+      <button
+        type="button"
+        className="card-stage__away"
+        onClick={(event) => handleCancel(event.detail === 0)}
+        aria-label={`Put ${cardName} back`}
+      />
 
       <div className="card-stage__card card-stage__card--landing" style={{ ...stage }}>
         {printsEffects && (
@@ -333,7 +431,9 @@ export function UnifiedCardMenu() {
               onClick={() => handlePlay(options.basic)}
               aria-label="Play the basic effect"
             >
-              {!options.basic.isLegal && <span className="card-stage__reason">{NOT_PLAYABLE_NOW}</span>}
+              {!options.basic.isLegal && (
+                <span className="card-stage__reason">{getBasicDisabledReason(state)}</span>
+              )}
             </button>
 
             {options.powered.length === 1 ? (
@@ -347,7 +447,11 @@ export function UnifiedCardMenu() {
                   onClick={() => handlePlay(option)}
                   aria-label={option.isLegal ? `Play the powered effect ${describePayment(option.manaColor)}` : "Powered effect"}
                 >
-                  {!option.isLegal && <span className="card-stage__reason">{NOT_PLAYABLE_NOW}</span>}
+                  {!option.isLegal && (
+                    <span className="card-stage__reason">
+                      {getPoweredDisabledReason(state, player, options.basic.isLegal)}
+                    </span>
+                  )}
                 </button>
               ))
             ) : (

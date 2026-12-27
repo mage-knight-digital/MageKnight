@@ -6,6 +6,7 @@
 
 import type { CardFanViewMode } from "../../utils/cardFanLayout";
 import { STANDARD_VIEW_MODE_OFFSETS } from "../../utils/carouselViewModes";
+import { getTableMiddle, getTableUnit } from "../../utils/tableLayout";
 import type { Viewport } from "../CardInteraction/cardStageGeometry";
 
 /** How tall a hovered card stands, as a share of the viewport: enough to read its rules text. */
@@ -15,6 +16,11 @@ const SCREEN_MARGIN = 12;
 const FOCUS_CARD_GAP = 1.05;
 const FOCUS_MARGIN_X = 40;
 const FOCUS_MARGIN_Y = 60;
+const FOCUS_BOTTOM_GAP = 14;
+/** Breathing margin inside each side of the gap between HeroMat and TurnPlate. */
+const FAN_MIDDLE_MARGIN = 10;
+/** Minimum horizontal spread fraction when clamping very large hands into narrow gaps. */
+const MIN_SPREAD_RATIO = 0.2;
 /** Reference width the fan spacing below was tuned for. */
 const FAN_REFERENCE_WIDTH = 120;
 
@@ -38,23 +44,66 @@ interface FanSpacing {
   readonly arc: number;
 }
 
-function getFanSpacing(totalCards: number, cardWidth: number, viewMode: CardFanViewMode): FanSpacing {
+function getFanSpacing(
+  totalCards: number,
+  cardWidth: number,
+  viewMode: CardFanViewMode,
+  viewport?: Viewport,
+  cardHeight?: number,
+): FanSpacing {
   // Studying the hand lays the cards side by side, so every one can be read.
   if (viewMode === "focus") return { spread: cardWidth * FOCUS_CARD_GAP, rotation: 0, arc: 0 };
 
   const unit = cardWidth / FAN_REFERENCE_WIDTH;
-  if (totalCards <= 5) return { spread: 76 * unit, rotation: 2, arc: 4 * unit };
-  if (totalCards <= 8) return { spread: 54 * unit, rotation: 1.5, arc: 3 * unit };
-  return { spread: 38 * unit, rotation: 1, arc: 2 * unit };
+  let spacing: FanSpacing;
+  if (totalCards <= 5) spacing = { spread: 78 * unit, rotation: 1.8, arc: 4 * unit };
+  else if (totalCards <= 8) spacing = { spread: 60 * unit, rotation: 1.35, arc: 3 * unit };
+  else spacing = { spread: 42 * unit, rotation: 0.9, arc: 2 * unit };
+
+  // Clamp fanned width cleanly between HeroMat and TurnPlate whenever the middle gap can hold a card.
+  if (viewMode === "ready" && viewport && totalCards > 1) {
+    const middle = getTableMiddle(viewport);
+    const maxFanWidth =
+      middle.width >= cardWidth * 1.25
+        ? Math.max(cardWidth, middle.width - FAN_MIDDLE_MARGIN * 2)
+        : Math.max(cardWidth, viewport.width - SCREEN_MARGIN * 2);
+    const maxDeg = ((totalCards - 1) / 2) * spacing.rotation;
+    const tiltPad = cardHeight ? Math.sin((maxDeg * Math.PI) / 180) * cardHeight * 0.55 : cardWidth * 0.04;
+    const allowedCenters = Math.max(0, maxFanWidth - cardWidth - tiltPad * 2);
+    const maxSpread = allowedCenters / (totalCards - 1);
+    if (spacing.spread > maxSpread) {
+      const clampedSpread = Math.max(cardWidth * MIN_SPREAD_RATIO, maxSpread);
+      const shrink = spacing.spread > 0 ? clampedSpread / spacing.spread : 1;
+      spacing = {
+        spread: clampedSpread,
+        rotation: spacing.rotation * shrink,
+        arc: spacing.arc * shrink,
+      };
+    }
+  }
+
+  return spacing;
 }
 
-export function getHandWidth(totalCards: number, cardWidth: number, viewMode: CardFanViewMode): number {
+export function getHandWidth(
+  totalCards: number,
+  cardWidth: number,
+  viewMode: CardFanViewMode,
+  viewport?: Viewport,
+  cardHeight?: number,
+): number {
   if (totalCards === 0) return cardWidth;
-  return (totalCards - 1) * getFanSpacing(totalCards, cardWidth, viewMode).spread + cardWidth;
+  return (totalCards - 1) * getFanSpacing(totalCards, cardWidth, viewMode, viewport, cardHeight).spread + cardWidth;
 }
 
-export function getRestPoses(totalCards: number, cardWidth: number, viewMode: CardFanViewMode): CardPose[] {
-  const { spread, rotation, arc } = getFanSpacing(totalCards, cardWidth, viewMode);
+export function getRestPoses(
+  totalCards: number,
+  cardWidth: number,
+  viewMode: CardFanViewMode,
+  viewport?: Viewport,
+  cardHeight?: number,
+): CardPose[] {
+  const { spread, rotation, arc } = getFanSpacing(totalCards, cardWidth, viewMode, viewport, cardHeight);
   const centerIndex = (totalCards - 1) / 2;
   return Array.from({ length: totalCards }, (_, index) => {
     const fromCenter = index - centerIndex;
@@ -67,24 +116,42 @@ export function getRestPoses(totalCards: number, cardWidth: number, viewMode: Ca
   });
 }
 
+/** Conservative height occupied by the corner plates + ActivityFeed toggle when Focus Hand is open. */
+export function estimateFocusBottomClearance(viewport: Viewport): number {
+  return Math.ceil(getTableUnit(viewport) * 18.5 + FOCUS_BOTTOM_GAP);
+}
+
 export function getHandPlacement(
   viewMode: CardFanViewMode,
   viewport: Viewport,
   handWidth: number,
   cardHeight: number,
+  focusBottomClearance?: number,
 ): HandPlacement {
   const config = STANDARD_VIEW_MODE_OFFSETS[viewMode];
-  const scale =
+  const baseY = viewport.height * (1 + config.yOffset);
+  const focusY =
     viewMode === "focus"
-      ? Math.min(
-          config.scale,
-          (viewport.width - FOCUS_MARGIN_X) / handWidth,
-          (viewport.height * (1 + config.yOffset) - FOCUS_MARGIN_Y) / cardHeight,
-        )
-      : config.scale;
+      ? Math.min(baseY, viewport.height - (focusBottomClearance ?? estimateFocusBottomClearance(viewport)))
+      : baseY;
+
+  let scale = config.scale;
+  if (viewMode === "focus") {
+    scale = Math.min(
+      config.scale,
+      (viewport.width - FOCUS_MARGIN_X) / Math.max(1, handWidth),
+      Math.max(0.4, (focusY - FOCUS_MARGIN_Y) / Math.max(1, cardHeight)),
+    );
+  } else if (viewMode === "ready") {
+    const middle = getTableMiddle(viewport);
+    if (middle.width >= viewport.width * 0.28 && handWidth > middle.width - FAN_MIDDLE_MARGIN * 2) {
+      scale = Math.min(config.scale, (middle.width - FAN_MIDDLE_MARGIN * 2) / Math.max(1, handWidth));
+    }
+  }
+
   return {
     x: viewport.width / 2,
-    y: viewport.height * (1 + config.yOffset),
+    y: focusY,
     scale,
     visible: config.visible,
   };
@@ -134,6 +201,55 @@ export function isPointOnCard(
     point.y <= pose.y &&
     point.y >= pose.y - card.height * pose.scale
   );
+}
+
+/**
+ * Hit-test cards for pointer hover. Keeps the raised card active across its
+ * upper raised area (including its center, even where outer arch cards sit
+ * higher) and over empty space outside resting cards, while allowing horizontal
+ * scrubbing across resting cards inside the lower fan.
+ */
+export function findHoveredCardIndex(
+  point: { readonly x: number; readonly y: number },
+  restPoses: readonly CardPose[],
+  raisedPoses: readonly CardPose[],
+  hoveredIndex: number | null,
+  zOrder: readonly number[],
+  card: { readonly width: number; readonly height: number },
+): number | null {
+  if (restPoses.length === 0) return null;
+
+  const currentRest = hoveredIndex === null ? undefined : restPoses[hoveredIndex];
+  const raised = hoveredIndex === null ? undefined : raisedPoses[hoveredIndex];
+  if (hoveredIndex !== null && currentRest && raised && isPointOnCard(point, raised, card)) {
+    // Above the hovered card's own resting top edge (or at/above its raised midpoint
+    // when narrow viewports cap raised scale below 2x), the raised card keeps focus.
+    const raisedMidY = raised.y - (card.height * raised.scale) / 2;
+    const keepRaisedAboveY = Math.max(currentRest.y - card.height, raisedMidY) + 1;
+    if (point.y <= keepRaisedAboveY) {
+      return hoveredIndex;
+    }
+  }
+
+  // Inside the resting fan, pick the topmost resting card so horizontal scrubbing works.
+  let bestIndex: number | null = null;
+  let bestZ = -Infinity;
+  for (let i = 0; i < restPoses.length; i++) {
+    const pose = restPoses[i];
+    const z = zOrder[i] ?? i;
+    if (pose && z > bestZ && isPointOnCard(point, pose, card)) {
+      bestZ = z;
+      bestIndex = i;
+    }
+  }
+  if (bestIndex !== null) return bestIndex;
+
+  // Outside every resting card (e.g. the raised card's wider side wings), keep hover on the raised card.
+  if (hoveredIndex !== null && raised && isPointOnCard(point, raised, card)) {
+    return hoveredIndex;
+  }
+
+  return null;
 }
 
 /**

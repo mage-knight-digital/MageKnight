@@ -26,6 +26,7 @@ import { getEffectiveCommandSlots } from "../../rust/types";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { formatEntityName } from "@mage-knight/shared";
 import { getCardSpriteStyle } from "../../utils/cardAtlas";
+import { OFFER_PANE_UNITS, warmOfferPaneSheets } from "../OfferView";
 import "../Overlays/DraftAtStartOverlay.css";
 
 // Menu state types
@@ -301,6 +302,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
         cards={cardsOnTable}
         viewMode={handView}
         isVisible={handView !== "focus" && !isOfferViewVisible}
+        inCombat={state.combat != null}
       />
 
       <HeroMat
@@ -341,6 +343,8 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
               aria-pressed={isOfferViewVisible}
               title="Units, spells and advanced actions on offer (4)"
               onClick={() => onOfferViewChange?.(!isOfferViewVisible)}
+              onMouseEnter={() => warmOfferPaneSheets(OFFER_PANE_UNITS, state.offers)}
+              onFocus={() => warmOfferPaneSheets(OFFER_PANE_UNITS, state.offers)}
             >
               Offers
             </button>

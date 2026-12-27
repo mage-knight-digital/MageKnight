@@ -63,23 +63,43 @@
   outline: none;
   box-shadow: inset 0 0 0 4px var(--accent), 0 0 0 2px var(--accent-ink);
 }
-.card-stage__panel:disabled { background: rgb(27 36 56 / 0.42); box-shadow: none; cursor: not-allowed; }
+.card-stage__panel:disabled {
+  background: linear-gradient(
+    to bottom,
+    rgb(18 23 34 / 0.34) 0%,
+    rgb(18 23 34 / 0.44) 56%,
+    rgb(12 16 26 / 0.88) 100%
+  );
+  box-shadow: none;
+  cursor: not-allowed;
+}
 
-/* Hangs off the panel's bottom edge, clear of the card's name and the rules text. */
+/* Anchored low inside the dimmed effect box over a dark scrim band so printed rules above stay legible. */
 .card-stage__reason {
   position: absolute;
-  top: 100%;
+  bottom: 5px;
   left: 50%;
-  padding: 0.2rem 0.8rem 0.3rem;
+  max-width: calc(100% - 10px);
+  padding: 0.14rem 0.5rem 0.16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-ui);
-  font-size: 1rem;
+  font-size: max(11px, 0.7rem);
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
   color: var(--text-primary);
-  background: var(--table-deep);
-  border-radius: var(--radius-sm);
-  transform: translate(-50%, -15%);
+  background: color-mix(in srgb, var(--table-deep) 96%, transparent);
+  border: 1px solid var(--brass-rim);
+  border-radius: 999px;
+  box-shadow: var(--elev-2);
+  transform: translateX(-50%);
+}
+@media (max-height: 680px) {
+  .card-stage__reason {
+    bottom: 3px;
+    padding: 0.1rem 0.42rem 0.12rem;
+  }
 }
 
 .card-stage__payments {
@@ -87,26 +107,35 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  background: rgb(27 36 56 / 0.35);
+  gap: 0.5rem;
+  background: color-mix(in srgb, var(--table-deep) 64%, transparent);
+  border: 1px solid var(--brass-rim);
   border-radius: var(--radius-sm);
+  box-shadow: inset 0 1px 6px rgb(0 0 0 / 0.45);
 }
 .card-stage__payment {
   display: grid;
   place-items: center;
-  width: 3.2rem;
-  height: 3.2rem;
+  width: 3.15rem;
+  height: 3.15rem;
   font-family: var(--font-ui);
   font-size: 1rem;
+  font-weight: 600;
   color: var(--text-primary);
-  background: var(--table-ground);
-  border: 2px solid transparent;
+  background: var(--table-deep);
+  border: 2px solid var(--brass-trim);
   border-radius: 50%;
+  box-shadow: var(--elev-2);
   cursor: pointer;
+  transition: transform var(--dur-fast), border-color var(--dur-fast);
 }
 .card-stage__payment .mana-piece { width: 100%; height: 100%; }
 .card-stage__payment:hover,
-.card-stage__payment:focus-visible { outline: none; border-color: var(--accent); }
+.card-stage__payment:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  transform: scale(1.08);
+}
 
 /* Starts level with the card, to stay clear of the turn plate below. */
 .card-stage__beside {
@@ -120,6 +149,26 @@
 .card-stage__beside > * {
   max-width: 100%;
   pointer-events: auto;
+}
+.card-stage__beside .choice-plates {
+  box-sizing: border-box;
+  max-height: 100%;
+}
+
+.card-stage__beside--combat .choice-plates {
+  gap: 0.35rem;
+  padding: 0.68rem 0.9rem 0.72rem;
+}
+.card-stage__beside--combat .choice-plates__question {
+  margin-bottom: 0.1rem;
+  font-size: 1.35rem;
+}
+.card-stage__beside--combat .choice-plates__list {
+  gap: 0.32rem;
+}
+.card-stage__beside--combat .choice-plates__plate {
+  min-height: 2.5rem;
+  padding: 0.32rem 0.78rem;
 }
 
 .card-stage__beside--above {
@@ -149,10 +198,20 @@
 .card-stage__beside--short .choice-plates { max-height: none; }
 .card-stage__beside--short .choice-plates__list { overflow-y: visible; }
 
-.card-stage__sideways { display: flex; flex-direction: column; gap: 0.8rem; }
+.card-stage__sideways {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.45rem 0.65rem 0.55rem;
+  background: color-mix(in srgb, var(--table-deep) 88%, transparent);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-2);
+}
 .card-stage__sideways-title {
+  margin: 0;
   font-family: var(--font-title);
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   line-height: 1.1;
   color: var(--text-primary);
   text-shadow: 0 1px 4px var(--table-deep), 0 0 12px var(--table-deep);
@@ -165,14 +224,14 @@
   background: var(--table-deep);
   border: 0;
   border-radius: 5px;
-  box-shadow: 0 0 0 3px #f6f4d6, var(--elev-2);
+  box-shadow: 0 0 0 2px var(--brass-trim), 0 0 0 3px var(--table-ink), var(--elev-2);
   cursor: pointer;
   transition: transform var(--dur-fast), box-shadow var(--dur-fast);
 }
 .card-stage__sideways-play:hover,
 .card-stage__sideways-play:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 4px var(--accent), var(--elev-2);
+  box-shadow: 0 0 0 3px var(--accent), var(--elev-3);
   transform: translateX(6px);
 }
 
@@ -192,12 +251,13 @@
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  padding: 0.3rem 0.5rem 0.4rem;
+  padding: 0.3rem 0.5rem 0.38rem;
   font-family: var(--font-ui);
-  font-size: 1.15rem;
+  font-size: max(12px, 1.05rem);
   font-weight: 600;
   color: var(--text-primary);
-  background: rgb(27 36 56 / 0.9);
+  background: color-mix(in srgb, var(--table-deep) 92%, transparent);
+  border-top: 1px solid var(--brass-subtle);
 }
 
 @media (prefers-reduced-motion: reduce) {

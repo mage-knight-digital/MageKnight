@@ -3,6 +3,7 @@
   position: fixed;
   inset: 0;
   z-index: 155;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -26,12 +27,23 @@
 }
 
 .offer-view__reward-banner,
+.offer-view__header,
 .offer-view__tabs,
 .offer-view__note,
 .offer-view__disband,
 .offer-view__heading,
 .offer-view__row,
 .offer-view__footer { position: relative; }
+
+.offer-view__header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  pointer-events: none;
+}
+.offer-view__header .offer-view__tabs { pointer-events: auto; }
 
 .offer-view__reward-banner {
   max-width: 46rem;
@@ -57,27 +69,52 @@
   color: var(--text-secondary);
 }
 
-.offer-view__tabs { display: flex; gap: 2rem; }
+.offer-view__tabs {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  gap: 0.25rem clamp(0.65rem, 2.2vw, 2rem);
+  padding: 0 1.25rem 0.5rem;
+  border-bottom: 0;
+}
+.offer-view__tabs::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -0.4rem;
+  height: 1.05rem;
+  background: var(--ui-card-divider) center / 100% auto no-repeat;
+  pointer-events: none;
+  opacity: 0.9;
+}
 .offer-view--reward .offer-view__tabs { margin-bottom: 1rem; }
 
 .offer-view__tab {
-  padding: 0 0.2rem 0.15rem;
+  min-height: 32px;
+  padding: 0.12rem 0.38rem 0.3rem;
   font-family: var(--font-title);
-  font-size: 1.75rem;
+  font-size: clamp(1.15rem, 2.2vw, 1.75rem);
   line-height: 1.2;
+  white-space: nowrap;
   color: var(--text-faint);
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
   cursor: pointer;
+  transition: color var(--dur-fast), border-color var(--dur-fast);
 }
-.offer-view__tab:hover { color: var(--text-primary); }
-.offer-view__tab[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: var(--text-primary); }
+.offer-view__tab:hover:not([aria-pressed="true"]) { color: var(--text-secondary); border-bottom-color: var(--border-default); }
+.offer-view__tab[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: var(--brass-trim); }
 .offer-view__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 
 .offer-view__note {
-  margin: 0.6rem 1rem 1.5rem;
-  font-size: 1.05rem;
+  margin: 0.35rem 0.75rem 0.65rem;
+  font-size: max(12px, min(1.05rem, 1.45vw));
+  line-height: 1.28;
   text-align: center;
   text-wrap: balance;
   color: var(--text-secondary);

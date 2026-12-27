@@ -7,16 +7,33 @@
   z-index: 160;
   box-sizing: border-box;
   width: 25em;
-  padding: 0.7em 0.9em 0.8em 1em;
+  padding: 0.7em 0.7em 0.8em 0.8em;
   font-size: var(--table-unit);
   color: var(--text-primary);
-  background: var(--table-deep);
+  background: var(--plate-surface);
+  border-top: 1px solid var(--brass-rim);
+  border-left: 1px solid var(--brass-rim);
+  border-top-left-radius: var(--radius-md);
+  box-shadow: var(--elev-plate);
+  isolation: isolate;
+}
+
+.turn-plate::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 1.75em;
+  height: 1.75em;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
 }
 
 .turn-plate__body {
   display: flex;
   align-items: flex-end;
-  gap: 0.8em;
+  gap: 0.55em;
 }
 
 /* --- What the cards add up to --- */
@@ -35,7 +52,7 @@
 .turn-tally__points {
   font-size: 3em;
   font-weight: 600;
-  font-variant-numeric: lining-nums;
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 0.95;
 }
 
@@ -49,16 +66,21 @@
   display: flex;
   align-items: center;
   gap: 0.3em;
-  font-size: 1em;
+  font-size: max(12px, 1em);
   line-height: 1.3;
   color: var(--text-secondary);
 }
 
-.turn-tally__detail { font-size: 0.95em; line-height: 1.25; color: var(--text-muted); }
+.turn-tally__detail {
+  font-size: max(11px, 0.95em);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.25;
+  color: var(--text-muted);
+}
 
 .turn-tally__note {
   margin: -0.2em 0 0.6em;
-  font-size: 0.95em;
+  font-size: max(12px, 0.95em);
   line-height: 1.3;
   color: var(--resist-fire);
 }
@@ -81,6 +103,7 @@
 .turn-plate__actions {
   display: flex;
   flex: 1;
+  min-width: 0;
   flex-direction: column;
   gap: 0.35em;
 }
@@ -97,22 +120,34 @@
 .turn-plate__announce {
   display: flex;
   align-items: center;
-  gap: 0.5em;
-  padding: 0.35em 0.6em 0.45em;
+  gap: 0.35em;
+  min-height: 32px;
+  padding: 0.35em 0.45em 0.4em;
   font-family: var(--font-ui);
-  font-size: 1em;
+  font-size: max(12px, 1em);
   font-weight: 500;
   line-height: 1.2;
   color: var(--text-primary);
   background: var(--table-lit);
-  border: 0;
+  border: 1px solid var(--iron-edge);
   border-radius: var(--radius-xs);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
   cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
 }
 
 .turn-plate__btn:hover:enabled,
-.turn-plate__announce:hover { background: var(--table-line); }
-.turn-plate__btn:disabled { color: var(--text-faint); background: var(--table-ground); cursor: default; }
+.turn-plate__announce:hover {
+  background: color-mix(in srgb, var(--table-lit) 78%, var(--table-line));
+  border-color: var(--brass-trim);
+}
+.turn-plate__btn:disabled {
+  color: var(--text-faint);
+  background: rgb(25 31 43 / 0.6);
+  border-color: rgb(67 73 85 / 0.5);
+  box-shadow: none;
+  cursor: default;
+}
 .turn-plate__btn:focus-visible,
 .turn-plate__announce:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -125,6 +160,7 @@
 /* --- End turn: the one gold piece on the table --- */
 
 .end-turn-seal {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -132,24 +168,35 @@
   justify-content: center;
   gap: 0.1em;
   box-sizing: border-box;
-  width: 7.2em;
-  height: 8em;
+  width: 6.5em;
+  height: 7.25em;
   padding: 0;
-  color: var(--accent-ink);
-  background: var(--accent);
+  font-size: 1em;
+  color: #161820;
+  background:
+    radial-gradient(circle at 50% 48%, rgb(252 218 102 / 0.62) 0%, rgb(239 195 55 / 0.28) 56%, transparent 80%),
+    var(--ui-end-turn-seal) center / 100% 100% no-repeat;
   border: 0;
   clip-path: var(--hex-clip);
+  filter: drop-shadow(0 3px 8px rgb(0 0 0 / 0.62));
   cursor: pointer;
-  transition: background 0.12s, transform 0.12s;
+  transition: filter 0.12s, transform 0.12s, background 0.12s;
 }
 
-.end-turn-seal:hover:enabled { background: #ffd95c; }
+.end-turn-seal:hover:enabled { filter: brightness(1.1) drop-shadow(0 4px 10px rgb(0 0 0 / 0.68)); }
 .end-turn-seal:active:enabled { transform: scale(0.96); }
-.end-turn-seal:disabled { color: var(--text-faint); background: var(--table-ground); cursor: default; }
-.end-turn-seal:disabled .end-turn-seal__icon { opacity: 0.45; }
+.end-turn-seal:disabled {
+  color: var(--text-faint);
+  background:
+    linear-gradient(160deg, rgb(28 34 48 / 0.72), rgb(18 22 32 / 0.8)),
+    var(--ui-end-turn-seal) center / 100% 100% no-repeat;
+  filter: grayscale(0.75) drop-shadow(0 2px 5px rgb(0 0 0 / 0.45));
+  cursor: default;
+}
+.end-turn-seal:disabled .end-turn-seal__icon { opacity: 0.4; }
 
 /* The outline would be cut off by the hexagon, so focus is drawn inside it. */
-.end-turn-seal:focus-visible { outline: none; background: #fffdf0; }
+.end-turn-seal:focus-visible { outline: none; filter: brightness(1.22); }
 
 .end-turn-seal--intro-reveal { animation: end-turn-land 0.45s var(--ease-out-expo); }
 
@@ -157,15 +204,17 @@
   from { transform: scale(1.6); opacity: 0; }
 }
 
-.end-turn-seal__icon { width: 3.4em; height: 3.4em; margin: -0.5em 0 -0.4em; }
+.end-turn-seal__icon { width: 2.85em; height: 2.85em; margin: -0.4em 0 -0.3em; }
 
 .end-turn-seal__text {
   max-width: 5em;
   font-family: var(--font-title);
-  font-size: 1.25em;
+  font-size: max(11px, 1.15em);
   line-height: 1;
   text-align: center;
+  text-shadow: 0 1px 0 rgb(255 244 202 / 0.35);
 }
+.end-turn-seal:disabled .end-turn-seal__text { text-shadow: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .turn-tally__points--changed,

@@ -2,7 +2,7 @@
  * Piece - a card, unit or skill token on the table, with its terms under it.
  */
 
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { getPieceSpriteData, getPieceStyle, getSkillArt, type PieceKind } from "./pieceFace";
 import "./Piece.css";
@@ -24,33 +24,46 @@ export interface PieceProps {
   readonly testId?: string;
   readonly ariaLabel?: string;
   readonly handIndex?: number;
+  /** Decode unwarmed sheets off-main-thread via Pixi Assets and blit onto canvas. */
+  readonly preferCanvasBlit?: boolean;
 }
 
-export function Piece({ kind, artId, name, height, caption, detail, isPicked, onPick, hasGoldCaption, testId, ariaLabel, handIndex }: PieceProps) {
+export function Piece({ kind, artId, name, height, caption, detail, isPicked, onPick, hasGoldCaption, testId, ariaLabel, handIndex, preferCanvasBlit = false }: PieceProps) {
   const art = getSkillArt(kind, artId);
   const spriteData = getPieceSpriteData(kind, artId);
-  const { useWarmedCanvas, spriteSrc, displayWidth, canvasRef } = useWarmedSpriteCanvas(
+  const { useWarmedCanvas, isAwaitingSheet, spriteSrc, displayWidth, canvasRef } = useWarmedSpriteCanvas(
     spriteData,
     `${kind}:${artId}`,
     height,
     0,
     false,
+    preferCanvasBlit,
   );
+  const [hasWaitedForSheet, setHasWaitedForSheet] = useState(false);
+  if (isAwaitingSheet && !hasWaitedForSheet) {
+    setHasWaitedForSheet(true);
+  }
 
-  const faceStyle: CSSProperties = useWarmedCanvas
+  const faceStyle: CSSProperties = useWarmedCanvas || isAwaitingSheet
     ? { width: `${displayWidth}px`, height: `${height}px` }
     : getPieceStyle(kind, artId, height);
 
   const face = (
     <span
-      className={`piece__face piece__face--${kind}`}
+      className={`piece__face piece__face--${kind}${isAwaitingSheet ? " piece__face--loading" : ""}`}
       style={faceStyle}
       role="img"
       aria-label={name}
+      aria-busy={isAwaitingSheet || undefined}
       data-sprite-src={spriteSrc}
     >
-      {useWarmedCanvas && <canvas ref={canvasRef} className="piece__canvas" />}
-      {!useWarmedCanvas && art && <img src={art} alt="" />}
+      {useWarmedCanvas && (
+        <canvas
+          ref={canvasRef}
+          className={`piece__canvas${hasWaitedForSheet ? " piece__canvas--revealed" : ""}`}
+        />
+      )}
+      {!useWarmedCanvas && !isAwaitingSheet && art && <img src={art} alt="" />}
     </span>
   );
   const terms = caption && (

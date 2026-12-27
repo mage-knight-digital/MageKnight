@@ -34,7 +34,7 @@ import {
 } from "../src/components/Pvp";
 import { getUnitDisplayInfo } from "../src/components/Pvp/pvpDisplayUtils";
 import { useHexInteraction } from "../src/components/GameBoard/hooks/useHexInteraction";
-import { renderHexOverlays } from "../src/components/GameBoard/pixi/rendering/overlays";
+import { renderHexOverlays, updateHexOverlayHover } from "../src/components/GameBoard/pixi/rendering/overlays";
 import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers";
 import { resolvePvpCombatSealState } from "../src/components/TurnActions/TurnActions";
 import { getPvpCombatTally } from "../src/components/Combat/combatTally";
@@ -1145,9 +1145,16 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
       () => {},
       () => {},
     );
-    const costLabels = layers.hexOverlays.children
-      .filter((child): child is Text => child instanceof Text)
-      .map((child) => child.text);
-    expect(costLabels).toContain("2");
+    const countCostBadgeTwo = () =>
+      layers.hexOverlays.children.filter(
+        (child): child is Text => child instanceof Text && child.text === "2",
+      ).length;
+    expect(countCostBadgeTwo()).toBe(1);
+
+    updateHexOverlayHover(layers, null, RETREAT_HEX);
+    expect(countCostBadgeTwo()).toBe(1);
+
+    updateHexOverlayHover(layers, RETREAT_HEX, null);
+    expect(countCostBadgeTwo()).toBe(1);
   });
 });

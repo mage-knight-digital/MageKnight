@@ -1,12 +1,19 @@
 /**
- * Procedural Background Atmosphere System
+ * Tabletop Background Atmosphere System
  *
- * Uses canvas gradient (smooth, no banding) converted to PixiJS sprite.
- * Also manages floating dust particles for atmosphere.
+ * Prebuilds painterly Day & Night seamless war-table TilingSprites (with a
+ * smooth radial gradient fallback before textures decode) and cross-fades
+ * sprite alpha instead of recreating full-screen canvas textures each frame.
+ * Stays synchronized with both `setNight(isNight)` and the document's
+ * `data-time-of-day` attribute so Day↔Night previews and organic night shifts
+ * update the Pixi backdrop immediately.
  */
 
-import { Container, Ticker, Sprite, Texture } from "pixi.js";
+import { Assets, Container, Sprite, Texture, Ticker } from "pixi.js";
+import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
+import { UI_ART } from "../../../../assets/ui";
 import { prefersReducedMotion } from "../../../../utils/reducedMotion";
+import { isSoftwareWebGLRenderer } from "../../../../utils/webglCapabilities";
 
 /** Individual dust mote particle */
 interface DustMote {
@@ -36,16 +43,23 @@ interface ColorPalette {
 }
 
 const DAY_PALETTE: ColorPalette = {
-  center: 0x4a5d7c,    // Day board storm cloud, lit
-  edge: 0x243049,      // --table-ground
-  dust: [0xf6f4d6, 0xdcdcc4, 0xb8c2cc, 0x94a2b8, 0xf0e0a8],
+  center: 0x3b4555,
+  edge: 0x1d2431,
+  dust: [0xf6f1db, 0xdcdbd0, 0xb8c1cf, 0x9a8150, 0xf0dfb0],
 };
 
 const NIGHT_PALETTE: ColorPalette = {
-  center: 0x2d3966,    // Night board sky, lit
-  edge: 0x131a36,      // Night --table-deep
-  dust: [0x8f9ccc, 0x7683b4, 0xa9b8e8, 0x5e6ba0, 0xc6d0f2],
+  center: 0x232c4b,
+  edge: 0x0e1222,
+  dust: [0x9eb0d8, 0x6e7fa8, 0xcfd6e6, 0x5c6b96, 0xdfe6f5],
 };
+
+const TIME_OF_DAY_ATTR = "data-time-of-day";
+const TABLE_TILE_SCALE = 0.68;
+const DUST_TEXTURE_SIZE = 32;
+const BLEND_SPEED = 0.0055;
+const DAY_VIGNETTE_ALPHA = 0.72;
+const NIGHT_VIGNETTE_ALPHA = 1.0;
 
 /** Configuration for the atmosphere */
 export interface AtmosphereConfig {
@@ -56,46 +70,101 @@ const DEFAULT_CONFIG: AtmosphereConfig = {
   dustCount: 100,
 };
 
-/**
- * Create a canvas with a smooth radial gradient
- */
-function createGradientCanvas(
-  width: number,
-  height: number,
-  centerColor: number,
-  edgeColor: number
-): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+function readDomIsNight(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.documentElement.getAttribute(TIME_OF_DAY_ATTR) === TIME_OF_DAY_NIGHT;
+}
 
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
+const VIGNETTE_TEXTURE_SIZE = 256;
 
-  const cx = width / 2;
-  const cy = height / 2;
-  const radius = Math.sqrt(cx * cx + cy * cy);
-
-  // Create radial gradient - this is smooth, no banding
-  const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-
-  const centerHex = '#' + centerColor.toString(16).padStart(6, '0');
-  const edgeHex = '#' + edgeColor.toString(16).padStart(6, '0');
-
-  gradient.addColorStop(0, centerHex);
-  gradient.addColorStop(1, edgeHex);
-
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, width, height);
-
+function createVignetteCanvas(): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = VIGNETTE_TEXTURE_SIZE;
+  canvas.height = VIGNETTE_TEXTURE_SIZE;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const cx = VIGNETTE_TEXTURE_SIZE * 0.44;
+    const cy = VIGNETTE_TEXTURE_SIZE * 0.42;
+    const radius = Math.SQRT2 * VIGNETTE_TEXTURE_SIZE * 0.72;
+    const gradient = ctx.createRadialGradient(cx, cy, radius * 0.18, cx, cy, radius);
+    gradient.addColorStop(0, "rgba(255, 240, 206, 0.05)");
+    gradient.addColorStop(0.55, "rgba(10, 14, 24, 0.10)");
+    gradient.addColorStop(1, "rgba(4, 6, 14, 0.56)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, VIGNETTE_TEXTURE_SIZE, VIGNETTE_TEXTURE_SIZE);
+  }
   return canvas;
 }
 
-/**
- * Create a reusable soft-glow circular texture so all dust motes render as a
- * single batched sprite draw call instead of re-tessellating 200 Graphics circles/frame.
- */
-const DUST_TEXTURE_SIZE = 32;
+function getDrawableDimensions(source: unknown): { width: number; height: number } | null {
+  if (!source || typeof source !== "object") return null;
+  if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
+    return source.width > 0 && source.height > 0
+      ? { width: source.width, height: source.height }
+      : null;
+  }
+  if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
+    return source.complete && source.naturalWidth > 0 && source.naturalHeight > 0
+      ? { width: source.naturalWidth, height: source.naturalHeight }
+      : null;
+  }
+  if (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) {
+    return source.width > 0 && source.height > 0
+      ? { width: source.width, height: source.height }
+      : null;
+  }
+  if (typeof OffscreenCanvas !== "undefined" && source instanceof OffscreenCanvas) {
+    return source.width > 0 && source.height > 0
+      ? { width: source.width, height: source.height }
+      : null;
+  }
+  return null;
+}
+
+function createCompositedBackdropCanvas(
+  width: number,
+  height: number,
+  tileTexture: Texture | null,
+  palette: ColorPalette,
+  vignetteCanvas: HTMLCanvasElement,
+  vignetteAlpha: number
+): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width));
+  canvas.height = Math.max(1, Math.round(height));
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+
+  const resource = tileTexture?.source?.resource;
+  const dims = getDrawableDimensions(resource);
+  if (resource && dims) {
+    const tileW = Math.max(1, dims.width * TABLE_TILE_SCALE);
+    const tileH = Math.max(1, dims.height * TABLE_TILE_SCALE);
+    const drawable = resource as CanvasImageSource;
+    for (let y = 0; y < canvas.height; y += tileH) {
+      for (let x = 0; x < canvas.width; x += tileW) {
+        ctx.drawImage(drawable, x, y, tileW, tileH);
+      }
+    }
+  } else {
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    const radius = Math.sqrt(cx * cx + cy * cy);
+    const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    gradient.addColorStop(0, "#" + palette.center.toString(16).padStart(6, "0"));
+    gradient.addColorStop(1, "#" + palette.edge.toString(16).padStart(6, "0"));
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  ctx.save();
+  ctx.globalAlpha = vignetteAlpha;
+  ctx.drawImage(vignetteCanvas, 0, 0, canvas.width, canvas.height);
+  ctx.restore();
+
+  return canvas;
+}
 
 function createDustMoteTexture(): Texture {
   const canvas = document.createElement("canvas");
@@ -117,7 +186,13 @@ function createDustMoteTexture(): Texture {
 
 export class BackgroundAtmosphere {
   private container: Container;
-  private gradientSprite: Sprite | null = null;
+  private surfaceContainer: Container;
+  private dayBackdropSprite: Sprite | null = null;
+  private nightBackdropSprite: Sprite | null = null;
+  // Borrowed from Pixi Assets cache — never destroyed by this class.
+  private dayTileTexture: Texture | null = null;
+  private nightTileTexture: Texture | null = null;
+  private vignetteCanvas: HTMLCanvasElement | null = null;
   private dustContainer: Container;
   private dustTexture: Texture | null = null;
   private dustMotes: DustMote[] = [];
@@ -125,6 +200,8 @@ export class BackgroundAtmosphere {
   private width: number = 0;
   private height: number = 0;
   private tickerCallback: ((ticker: Ticker) => void) | null = null;
+  private domObserver: MutationObserver | null = null;
+  private isDestroyed = false;
 
   // Day/night blending (0 = full day, 1 = full night)
   private nightBlend: number = 0;
@@ -136,7 +213,12 @@ export class BackgroundAtmosphere {
     this.container = new Container();
     this.container.label = "background-atmosphere";
 
-    // Batched dust sprite layer (non-interactive)
+    this.surfaceContainer = new Container();
+    this.surfaceContainer.label = "table-surface-layers";
+    this.surfaceContainer.eventMode = "none";
+    this.surfaceContainer.interactiveChildren = false;
+    this.container.addChild(this.surfaceContainer);
+
     this.dustContainer = new Container();
     this.dustContainer.label = "dust-motes";
     this.dustContainer.eventMode = "none";
@@ -144,38 +226,150 @@ export class BackgroundAtmosphere {
     this.container.addChild(this.dustContainer);
   }
 
-  /** Get the container to add to stage */
   getContainer(): Container {
     return this.container;
   }
 
-  /** Initialize with screen dimensions */
   initialize(width: number, height: number): void {
     this.width = width;
     this.height = height;
 
-    this.createGradientSprite();
+    const initialNight = readDomIsNight();
+    this.targetNightBlend = initialNight ? 1 : 0;
+    this.nightBlend = this.targetNightBlend;
+
+    this.rebuildCompositedBackdrops();
+    this.syncSurfaceAlphas();
     this.spawnDustMotes();
+    this.observeDomTimeOfDay();
+    void this.loadTableTextures();
   }
 
-  /** Handle resize */
   resize(width: number, height: number): void {
+    if (
+      width === this.width &&
+      height === this.height &&
+      this.dayBackdropSprite &&
+      this.nightBackdropSprite
+    ) {
+      return;
+    }
     this.width = width;
     this.height = height;
 
-    this.createGradientSprite();
+    this.rebuildCompositedBackdrops();
+    this.syncSurfaceAlphas();
 
-    // Respawn dust to fill new area
     this.clearDustSprites();
     this.spawnDustMotes();
   }
 
-  /** Set day/night state (transitions smoothly) */
+  /** Set day/night state (transitions smoothly via alpha cross-fade) */
   setNight(isNight: boolean): void {
     this.targetNightBlend = isNight ? 1 : 0;
+    if (prefersReducedMotion()) {
+      this.nightBlend = this.targetNightBlend;
+      this.syncSurfaceAlphas();
+      this.updateDustTints();
+    }
   }
 
-  /** Get current blended palette */
+  private observeDomTimeOfDay(): void {
+    if (this.domObserver || typeof MutationObserver === "undefined" || typeof document === "undefined") {
+      return;
+    }
+    this.domObserver = new MutationObserver(() => {
+      if (!this.isDestroyed) {
+        this.setNight(readDomIsNight());
+      }
+    });
+    this.domObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: [TIME_OF_DAY_ATTR],
+    });
+  }
+
+  private async loadTableTextures(): Promise<void> {
+    try {
+      const [dayTex, nightTex] = await Promise.all([
+        Assets.load<Texture>(UI_ART.tableSurfaceDay),
+        Assets.load<Texture>(UI_ART.tableSurfaceNight),
+      ]);
+      if (this.isDestroyed || this.surfaceContainer.destroyed) return;
+
+      this.dayTileTexture = dayTex;
+      this.nightTileTexture = nightTex;
+      this.rebuildCompositedBackdrops();
+      this.syncSurfaceAlphas();
+    } catch {
+      // Keep the pre-composited Day/Night radial gradient backdrops.
+    }
+  }
+
+  private destroyBackdropSprites(): void {
+    if (this.dayBackdropSprite) {
+      this.dayBackdropSprite.destroy({ texture: true, textureSource: true });
+      this.dayBackdropSprite = null;
+    }
+    if (this.nightBackdropSprite) {
+      this.nightBackdropSprite.destroy({ texture: true, textureSource: true });
+      this.nightBackdropSprite = null;
+    }
+  }
+
+  private rebuildCompositedBackdrops(): void {
+    if (!this.vignetteCanvas) {
+      this.vignetteCanvas = createVignetteCanvas();
+    }
+    this.destroyBackdropSprites();
+
+    const dayTex = Texture.from(
+      createCompositedBackdropCanvas(
+        this.width,
+        this.height,
+        this.dayTileTexture,
+        DAY_PALETTE,
+        this.vignetteCanvas,
+        DAY_VIGNETTE_ALPHA
+      ),
+      true
+    );
+    const nightTex = Texture.from(
+      createCompositedBackdropCanvas(
+        this.width,
+        this.height,
+        this.nightTileTexture,
+        NIGHT_PALETTE,
+        this.vignetteCanvas,
+        NIGHT_VIGNETTE_ALPHA
+      ),
+      true
+    );
+
+    // Keep "gradient" label for backdrop texture-ownership checks.
+    this.dayBackdropSprite = new Sprite(dayTex);
+    this.dayBackdropSprite.label = "gradient";
+    this.nightBackdropSprite = new Sprite(nightTex);
+    this.nightBackdropSprite.label = "gradient-night";
+
+    this.surfaceContainer.addChild(this.dayBackdropSprite);
+    this.surfaceContainer.addChild(this.nightBackdropSprite);
+  }
+
+  private syncSurfaceAlphas(): void {
+    const t = Math.max(0, Math.min(1, this.nightBlend));
+    if (this.dayBackdropSprite && !this.dayBackdropSprite.destroyed) {
+      const showDay = t < 1;
+      this.dayBackdropSprite.alpha = showDay ? 1 : 0;
+      this.dayBackdropSprite.visible = showDay;
+    }
+    if (this.nightBackdropSprite && !this.nightBackdropSprite.destroyed) {
+      const showNight = t > 0;
+      this.nightBackdropSprite.alpha = t;
+      this.nightBackdropSprite.visible = showNight;
+    }
+  }
+
   private getCurrentPalette(): ColorPalette {
     const t = this.nightBlend;
     return {
@@ -187,22 +381,11 @@ export class BackgroundAtmosphere {
     };
   }
 
-  /** Create gradient sprite from canvas */
-  private createGradientSprite(): void {
-    // Remove old sprite
-    if (this.gradientSprite) {
-      this.gradientSprite.destroy({ texture: true, textureSource: true });
-    }
-
+  private updateDustTints(): void {
     const palette = this.getCurrentPalette();
-    const canvas = createGradientCanvas(this.width, this.height, palette.center, palette.edge);
-    const texture = Texture.from(canvas, true);
-
-    this.gradientSprite = new Sprite(texture);
-    this.gradientSprite.label = "gradient";
-
-    // Add at bottom of container
-    this.container.addChildAt(this.gradientSprite, 0);
+    for (const mote of this.dustMotes) {
+      mote.sprite.tint = palette.dust[mote.colorIndex] ?? palette.dust[0] ?? 0xffffff;
+    }
   }
 
   private clearDustSprites(): void {
@@ -215,7 +398,6 @@ export class BackgroundAtmosphere {
     this.dustMotes = [];
   }
 
-  /** Spawn ambient dust motes */
   private spawnDustMotes(): void {
     const palette = this.getCurrentPalette();
     if (!this.dustTexture) {
@@ -226,7 +408,7 @@ export class BackgroundAtmosphere {
       const x = Math.random() * this.width;
       const y = Math.random() * this.height;
       const size = 1 + Math.random() * 3;
-      const maxAlpha = 0.1 + Math.random() * 0.3;
+      const maxAlpha = 0.1 + Math.random() * 0.28;
       const colorIndex = i % palette.dust.length;
       const color = palette.dust[colorIndex] ?? palette.dust[0] ?? 0xffffff;
       const alpha = maxAlpha * Math.random();
@@ -234,7 +416,6 @@ export class BackgroundAtmosphere {
       const sprite = new Sprite(this.dustTexture);
       sprite.anchor.set(0.5);
       sprite.position.set(x, y);
-      // Outer glow radius is 2 * size, diameter is 4 * size.
       const diameter = size * 4;
       sprite.width = diameter;
       sprite.height = diameter;
@@ -242,7 +423,7 @@ export class BackgroundAtmosphere {
       sprite.alpha = alpha;
       this.dustContainer.addChild(sprite);
 
-      const mote: DustMote = {
+      this.dustMotes.push({
         sprite,
         x,
         y,
@@ -259,23 +440,18 @@ export class BackgroundAtmosphere {
         twinklePhase: Math.random() * Math.PI * 2,
         twinkleSpeed: 0.001 + Math.random() * 0.002,
         colorIndex,
-      };
-
-      this.dustMotes.push(mote);
+      });
     }
   }
 
-  /** Attach to ticker for animation */
   attach(ticker: Ticker): void {
     this.tickerCallback = (t: Ticker) => this.update(t.deltaMS);
     ticker.add(this.tickerCallback);
   }
 
-  /** Detach from ticker */
   detach(ticker: Ticker): void {
     if (this.tickerCallback) {
       try {
-        // Guard against corrupted ticker state during HMR
         ticker.remove(this.tickerCallback);
       } catch {
         // Ticker may be in an invalid state during HMR - ignore cleanup errors
@@ -284,44 +460,35 @@ export class BackgroundAtmosphere {
     }
   }
 
-  /** Update animation */
   private update(deltaMs: number): void {
-    // Smoothly transition day/night
-    const blendSpeed = 0.002;
     let paletteChanged = false;
-    if (Math.abs(this.nightBlend - this.targetNightBlend) > 0.001) {
-      this.nightBlend += (this.targetNightBlend - this.nightBlend) * blendSpeed * deltaMs;
-      // Recreate gradient when blending
-      this.createGradientSprite();
+    if (Math.abs(this.nightBlend - this.targetNightBlend) > 0.002) {
+      const step = Math.min(1, BLEND_SPEED * deltaMs);
+      this.nightBlend += (this.targetNightBlend - this.nightBlend) * step;
+      if (Math.abs(this.nightBlend - this.targetNightBlend) <= 0.002) {
+        this.nightBlend = this.targetNightBlend;
+      }
+      this.syncSurfaceAlphas();
       paletteChanged = true;
     }
 
-    if (prefersReducedMotion()) {
-      if (paletteChanged) {
-        const palette = this.getCurrentPalette();
-        for (const mote of this.dustMotes) {
-          mote.sprite.tint = palette.dust[mote.colorIndex] ?? palette.dust[0] ?? 0xffffff;
-        }
-      }
+    if (prefersReducedMotion() || isSoftwareWebGLRenderer()) {
+      if (paletteChanged) this.updateDustTints();
       return;
     }
 
     const palette = paletteChanged ? this.getCurrentPalette() : null;
 
     for (const mote of this.dustMotes) {
-      // Update phase for organic movement
       mote.phase += mote.phaseSpeed * deltaMs;
       mote.twinklePhase += mote.twinkleSpeed * deltaMs;
 
-      // Organic wobble
       const wobbleX = Math.sin(mote.phase) * 0.4;
       const wobbleY = Math.cos(mote.phase * 0.7) * 0.25;
 
-      // Move
       mote.x += (mote.vx + wobbleX) * deltaMs * 0.016;
       mote.y += (mote.vy + wobbleY) * deltaMs * 0.016;
 
-      // Soft boundary - drift back toward base position
       const dx = mote.x - mote.baseX;
       const dy = mote.y - mote.baseY;
       const dist = Math.sqrt(dx * dx + dy * dy);
@@ -332,7 +499,6 @@ export class BackgroundAtmosphere {
         mote.vy -= dy * pullStrength;
       }
 
-      // Wrap around screen edges
       if (mote.x < -10) {
         mote.x = this.width + 10;
         mote.baseX = mote.x;
@@ -350,7 +516,6 @@ export class BackgroundAtmosphere {
         mote.baseY = mote.y;
       }
 
-      // Twinkle alpha
       const twinkle = 0.6 + 0.4 * Math.sin(mote.twinklePhase);
       mote.alpha = mote.maxAlpha * twinkle;
 
@@ -362,7 +527,6 @@ export class BackgroundAtmosphere {
     }
   }
 
-  /** Linear interpolate between two colors */
   private lerpColor(color1: number, color2: number, t: number): number {
     const r1 = (color1 >> 16) & 0xff;
     const g1 = (color1 >> 8) & 0xff;
@@ -379,17 +543,23 @@ export class BackgroundAtmosphere {
     return (r << 16) | (g << 8) | b;
   }
 
-  /** Clean up */
   destroy(): void {
+    this.isDestroyed = true;
+    this.domObserver?.disconnect();
+    this.domObserver = null;
     this.clearDustSprites();
     if (this.dustTexture) {
       this.dustTexture.destroy(true);
       this.dustTexture = null;
     }
-    if (this.gradientSprite) {
-      this.gradientSprite.destroy({ texture: true, textureSource: true });
-      this.gradientSprite = null;
+    this.destroyBackdropSprites();
+    if (this.vignetteCanvas) {
+      this.vignetteCanvas.width = 0;
+      this.vignetteCanvas.height = 0;
+      this.vignetteCanvas = null;
     }
+    this.dayTileTexture = null;
+    this.nightTileTexture = null;
     this.container.destroy({ children: true });
   }
 }

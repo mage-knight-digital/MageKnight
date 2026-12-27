@@ -44,10 +44,20 @@ export function PixiScreenEffects({ activeEffect, effectKey }: PixiScreenEffects
     const animManager = animManagerRef.current;
     const { color, alpha } = EFFECT_FLASHES[activeEffect];
 
-    // Create full-screen flash overlay
+    // Create flash overlay: edge-framed pulse for attack/block so enemy art stays vivid.
     const flash = new Graphics();
-    flash.rect(0, 0, app.screen.width, app.screen.height);
-    flash.fill({ color, alpha });
+    const w = app.screen.width;
+    const h = app.screen.height;
+    if (activeEffect === EFFECT_DAMAGE) {
+      flash.rect(0, 0, w, h);
+      flash.fill({ color, alpha });
+    } else {
+      const band = Math.max(18, Math.round(Math.min(w, h) * 0.08));
+      flash.rect(0, 0, w, h);
+      flash.fill({ color, alpha: alpha * 0.28 });
+      flash.rect(0, 0, w, h);
+      flash.stroke({ color, width: band, alpha: alpha * 0.85, alignment: 1 });
+    }
     flash.label = `flash-${activeEffect}`;
     rootContainer.addChild(flash);
 
@@ -120,8 +130,8 @@ export function PixiScreenEffects({ activeEffect, effectKey }: PixiScreenEffects
         },
       });
     } else {
-      // Block/Attack: simple fade out
-      const duration = 300;
+      // Block/Attack: crisp fade out
+      const duration = 320;
 
       animManager.animate(`flash-${effectKey}`, flash, {
         endAlpha: 0,

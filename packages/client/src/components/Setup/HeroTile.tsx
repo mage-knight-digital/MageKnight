@@ -4,6 +4,7 @@ import { useMemo, type CSSProperties, type ReactNode } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import { HERO_NAMES, HERO_WOLFHAWK } from "@mage-knight/shared";
 import { getHeroTokenUrl } from "../../assets/assetPaths";
+import { UI_ART } from "../../assets/ui";
 import { layOutHeroTile } from "./heroTileLayout";
 
 /** Portraits whose face would fall outside a centred hex. */
@@ -52,6 +53,12 @@ export function HeroHexFace({ heroId, note }: { heroId: HeroId; note?: string | 
         src={getHeroTokenUrl(heroId)}
         style={PORTRAIT_CROP[heroId]}
         alt=""
+      />
+      <img
+        className="setup-hex__bezel"
+        src={UI_ART.heroHexBezel}
+        alt=""
+        aria-hidden="true"
       />
       <span className="setup-hex__plate">
         <span className="setup-hex__name">{HERO_NAMES[heroId]}</span>

@@ -225,6 +225,7 @@ export function renderReachabilityBoundary(
   );
   for (const boundary of existingBoundaries) {
     layers.hexOverlays.removeChild(boundary);
+    boundary.destroy({ children: true });
   }
 
   // Skip if no reachable hexes and no player position

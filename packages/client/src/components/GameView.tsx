@@ -1,5 +1,10 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo, useSyncExternalStore, type Ref } from "react";
 import { GAME_PHASE_SETUP } from "@mage-knight/shared";
+import {
+  ACTION_RESOLVE_GHOSTLY_ATTACK,
+  ACTION_RESOLVE_VOLKARE_ATTACK,
+} from "../rust/types";
+import { isAtlasLoaded, subscribeAtlasLoaded } from "../utils/cardAtlas";
 import { useGame } from "../hooks/useGame";
 import { useMyPlayer } from "../hooks/useMyPlayer";
 import { useCinematic } from "../contexts/CinematicContext";
@@ -77,9 +82,12 @@ const TIME_OF_DAY_ATTRIBUTE = "data-time-of-day";
 
 export interface GameViewProps {
   readonly onReturnToMenu?: () => void;
+  readonly debugToggleRef?: Ref<HTMLDivElement>;
 }
 
-export function GameView({ onReturnToMenu }: GameViewProps = {}) {
+export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {}) {
+  // Re-render once when atlas.json finishes loading in parallel with Menu mount.
+  useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
   const { state, legalActions } = useGame();
   const myPlayer = useMyPlayer();
   const { isInCinematic } = useCinematic();
@@ -89,6 +97,19 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
   const [assaultLauncherHost, setAssaultLauncherHost] = useState<HTMLElement | null>(null);
   const [preAttendanceTacticSessionKey, setPreAttendanceTacticSessionKey] = useState<string | null>(null);
+
+  const chronicleNode = useMemo(() => <ActivityFeed />, []);
+  const actionOverlayFlags = useMemo(() => {
+    let hasVolkareAttack = false;
+    let hasGhostlyAttack = false;
+    for (const action of legalActions) {
+      if (typeof action === "string") continue;
+      if (ACTION_RESOLVE_VOLKARE_ATTACK in action) hasVolkareAttack = true;
+      else if (ACTION_RESOLVE_GHOSTLY_ATTACK in action) hasGhostlyAttack = true;
+      if (hasVolkareAttack && hasGhostlyAttack) break;
+    }
+    return { hasVolkareAttack, hasGhostlyAttack };
+  }, [legalActions]);
 
   const isUnitRewardPending = isUnitRewardActive(myPlayer, legalActions);
   const effectiveOfferViewVisible = isOfferViewVisible || isUnitRewardPending;
@@ -190,6 +211,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
     return <HeroAuctionView state={state} auction={state.heroAuction} />;
   }
 
+  const hasPending = myPlayer?.pending != null;
   const appClassName = [
     "app",
     activeCombat !== null && "app--combat",
@@ -202,67 +224,80 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       {/* Waiting overlay - shown when not player's turn */}
       <WaitingOverlay />
 
-      {/* Overlays */}
+      {/* Always-eligible / core overlays */}
       <UnifiedCardMenu />
       <ChoiceSelection />
-      <RewardSelection />
-      <LevelUpRewardSelection />
-      <HigherLevelDraftOverlay />
-      <DraftAtStartOverlay />
-      {(!isAwaitingPvpAttendance || isShowingPreAttendanceTactic) && (
-        <>
-          <ManaStealDecision returnAction={preAttendanceReturnAction} />
-          <RethinkDecision returnAction={preAttendanceReturnAction} />
-          <PreparationDecision returnAction={preAttendanceReturnAction} />
-        </>
-      )}
-      {!isAwaitingPvpAttendance && <SparingPowerDecision />}
-      <MidnightMeditationDecision />
-      <LongNightDecision />
-      <ManaSearchReroll />
-      <BannerProtectionDecision />
-      <ControlOverOffersDecision />
-      <TrainingDecision />
-      <BookOfWisdomDecision />
-      <TomeOfAllSpellsDecision />
-      <CircletOfProficiencyDecision />
-      <GladeWoundDecision />
-      <PityWoundDecision />
-      <CrystalJoyReclaimDecision />
-      <MeditationDecision />
       <RestCompletionOverlay
         onOpenHealing={handleOpenHealing}
         isHealingOpen={isHealingOverlayOpen}
       />
-      <FreeExploreOverlay />
-      <HexCostReductionOverlay />
-      <PursuitMoveChoiceOverlay />
       <RampagingChallengeOverlay />
-      <MazePathOverlay />
-      <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />
-      <VolkareAttackOverlay />
-      <GhostlyAttackOverlay />
-      <ActionUpgradesOverlay />
-      <VolkareCoopOverlay />
       <HandCardQuestion />
       <SpokenQuestionOverlay />
-      <HealingAllocationOverlay
-        isOpen={isHealingOverlayOpen}
-        onClose={handleCloseHealing}
-      />
       <CooperativeAssaultOverlay launcherHost={assaultLauncherHost} />
+      {/* Pending-gated decision overlays (skipped entirely during normal play) */}
+      {hasPending && (
+        <>
+          <RewardSelection />
+          <LevelUpRewardSelection />
+          <HigherLevelDraftOverlay />
+          <DraftAtStartOverlay />
+          {(!isAwaitingPvpAttendance || isShowingPreAttendanceTactic) && (
+            <>
+              <ManaStealDecision returnAction={preAttendanceReturnAction} />
+              <RethinkDecision returnAction={preAttendanceReturnAction} />
+              <PreparationDecision returnAction={preAttendanceReturnAction} />
+            </>
+          )}
+          <MidnightMeditationDecision />
+          {!isAwaitingPvpAttendance && <SparingPowerDecision />}
+          <LongNightDecision />
+          <ManaSearchReroll />
+          <BannerProtectionDecision />
+          <ControlOverOffersDecision />
+          <TrainingDecision />
+          <BookOfWisdomDecision />
+          <TomeOfAllSpellsDecision />
+          <CircletOfProficiencyDecision />
+          <GladeWoundDecision />
+          <PityWoundDecision />
+          <CrystalJoyReclaimDecision />
+          <MeditationDecision />
+          <FreeExploreOverlay />
+          <HexCostReductionOverlay />
+          <PursuitMoveChoiceOverlay />
+          <TerrainCostReductionOverlay />
+          {state.actionUpgrades && <ActionUpgradesOverlay />}
+        </>
+      )}
+
+      {/* State- and action-gated overlays */}
+      {myPlayer?.mazeEntry != null && <MazePathOverlay />}
+      {actionOverlayFlags.hasVolkareAttack && <VolkareAttackOverlay />}
+      {actionOverlayFlags.hasGhostlyAttack && <GhostlyAttackOverlay />}
+      {state.pendingVolkareCoop != null && activeCombat === null && <VolkareCoopOverlay />}
+      {isHealingOverlayOpen && (
+        <HealingAllocationOverlay
+          isOpen={isHealingOverlayOpen}
+          onClose={handleCloseHealing}
+        />
+      )}
       <PvpInitiationPrompt />
-      <PvpAttendanceModal
-        isSuspended={isShowingPreAttendanceTactic}
-        hasOtherPreAttendanceTactic={hasOtherPreAttendanceTactic}
-        preAttendanceTacticLabel={preAttendanceTacticLabel}
-        onOpenPreAttendanceTactic={() => setPreAttendanceTacticSessionKey(preAttendanceSessionKey)}
-      />
-      <PvpCombatHud />
-      <PvpAssignDamagePanel />
-      <PvpTargetPicker />
-      <GameOverOverlay onReturnToMenu={onReturnToMenu} />
+      {state.pvpCombat != null && (
+        <>
+          <PvpAttendanceModal
+            isSuspended={isShowingPreAttendanceTactic}
+            hasOtherPreAttendanceTactic={hasOtherPreAttendanceTactic}
+            preAttendanceTacticLabel={preAttendanceTacticLabel}
+            onOpenPreAttendanceTactic={() => setPreAttendanceTacticSessionKey(preAttendanceSessionKey)}
+          />
+          <PvpCombatHud />
+          <PvpAssignDamagePanel />
+          <PvpTargetPicker />
+        </>
+      )}
+      {state.gameEnded && <GameOverOverlay onReturnToMenu={onReturnToMenu} />}
       {activeCombat && (
         <>
           <PixiCombatOverlay />
@@ -270,7 +305,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         </>
       )}
 
-      <RoundBoard />
+      <RoundBoard debugToggleRef={debugToggleRef} />
       <ManaSourceOverlay />
 
       {/* Offer View - the three offers, laid out over the map (auto-opened for unit rewards) */}
@@ -296,7 +331,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         onOpenHealing={handleOpenHealing}
         onOpenOffer={handleOpenOffer}
         areOffersOpen={effectiveOfferViewVisible}
-        chronicle={<ActivityFeed />}
+        chronicle={chronicleNode}
         assaultLauncherRef={setAssaultLauncherHost}
       />
       <ReplayControls />

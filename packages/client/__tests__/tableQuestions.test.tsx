@@ -850,8 +850,11 @@ describe("overlay, mat, and layout regressions", () => {
       </AnimationDispatcherProvider>,
     );
     try {
+      // Wave 3: SkillToken falls back to a labeled badge on img error (which happy-dom triggers offline).
       const skillButton = (alt: string) =>
-        dom.query(`button.hero-mat__skill img[alt="${alt}"]`)?.closest("button") as HTMLButtonElement | null;
+        (dom.queryAll("button.hero-mat__skill").find(
+          (btn) => btn.getAttribute("aria-label") === alt || btn.querySelector(`img[alt="${alt}"]`) !== null,
+        ) ?? null) as HTMLButtonElement | null;
 
       // Unavailable skill is aria-disabled and clicking it must not dispatch
       const unavailableBtn = skillButton("Dark Paths");
@@ -1257,8 +1260,13 @@ describe("remaining legal-action workflows (#1230)", () => {
     const dom = mountInDom(renderTree("player_0"));
     try {
       expect(dom.query(".waiting-overlay")).not.toBeNull();
-      const useBtn = dom.query('button.hero-mat__skill img[alt="Burning Power"]')?.closest("button");
-      const returnBtn = dom.query('button.hero-mat__skill img[alt="Return Ritual of Pain"]')?.closest("button");
+      // Wave 3: SkillToken falls back to a labeled badge on img error (triggered offline by happy-dom).
+      const findSkillBtn = (label: string) =>
+        dom.queryAll("button.hero-mat__skill").find(
+          (btn) => btn.getAttribute("aria-label") === label || btn.querySelector(`img[alt="${label}"]`) !== null,
+        ) as HTMLButtonElement | undefined;
+      const useBtn = findSkillBtn("Burning Power") ?? null;
+      const returnBtn = findSkillBtn("Return Ritual of Pain") ?? null;
       expect(useBtn).not.toBeNull();
       expect(returnBtn).not.toBeNull();
       act(() => useBtn?.click());
@@ -1273,9 +1281,7 @@ describe("remaining legal-action workflows (#1230)", () => {
       // Non-owner viewer cannot dispatch ReturnInteractiveSkill
       sent.length = 0;
       dom.render(renderTree("player_other"));
-      const nonOwnerReturnBtn = dom
-        .query('button.hero-mat__skill img[alt="Return Ritual of Pain"]')
-        ?.closest("button");
+      const nonOwnerReturnBtn = findSkillBtn("Return Ritual of Pain");
       expect(nonOwnerReturnBtn?.getAttribute("aria-disabled")).toBe("true");
       act(() => nonOwnerReturnBtn?.click());
       expect(sent).toEqual([]);

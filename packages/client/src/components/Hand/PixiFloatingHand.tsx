@@ -25,6 +25,7 @@ import {
   CARD_INTERACTION_STATE_COMPLETING,
   CARD_INTERACTION_STATE_EFFECT_CHOICE,
   CARD_INTERACTION_STATE_IDLE,
+  CARD_STAGE_POINTER_DISMISS_EVENT,
 } from "../CardInteraction/types";
 import { CARD_ASPECT, getCardStageRect } from "../CardInteraction/cardStageGeometry";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
@@ -36,11 +37,11 @@ import { VIEW_MODE_TRANSITION_MS } from "../../utils/carouselViewModes";
 import { shouldIgnoreHandClick } from "./handPointerGuards";
 import {
   findClickedCardIndex,
+  findHoveredCardIndex,
   getHandPlacement,
   getHandWidth,
   getRaisedPose,
   getRestPoses,
-  isPointOnCard,
   type CardPose,
   type HandPlacement,
 } from "./handFan";
@@ -167,14 +168,35 @@ export function PixiFloatingHand({
     isActiveRef.current = isActive;
   }, [epoch, viewMode, isActive]);
 
+  const focusBottomClearance = useMemo(() => {
+    if (viewMode !== "focus" || typeof document === "undefined") return undefined;
+    let maxHeight = 0;
+    for (const selector of [".hero-mat", ".hero-mat__tabs", ".turn-plate", ".activity-feed__toggle"]) {
+      const el = document.querySelector(selector);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.height > 0 && rect.top < viewport.height) {
+        maxHeight = Math.max(maxHeight, Math.ceil(viewport.height - rect.top + 14));
+      }
+    }
+    return maxHeight > 0 ? maxHeight : undefined;
+  }, [viewMode, viewport.height]);
+
   const restPoses = useMemo(
-    () => getRestPoses(cardCount, card.width, viewMode),
-    [cardCount, card.width, viewMode]
+    () => getRestPoses(cardCount, card.width, viewMode, viewport, card.height),
+    [cardCount, card.width, card.height, viewMode, viewport]
   );
 
   const placement = useMemo(
-    () => getHandPlacement(viewMode, viewport, getHandWidth(cardCount, card.width, viewMode), card.height),
-    [viewMode, viewport, cardCount, card]
+    () =>
+      getHandPlacement(
+        viewMode,
+        viewport,
+        getHandWidth(cardCount, card.width, viewMode, viewport, card.height),
+        card.height,
+        focusBottomClearance,
+      ),
+    [viewMode, viewport, cardCount, card, focusBottomClearance]
   );
 
   const raisedPoses = useMemo(
@@ -275,6 +297,17 @@ export function PixiFloatingHand({
         applyPose(cardContainer, hoveredIndexRef.current === index ? raised : rest);
 
         const radius = card.width * 0.045;
+        const shadow = new Graphics();
+        shadow.roundRect(
+          -CARD_EDGE_WIDTH - 3,
+          -CARD_EDGE_WIDTH + 3,
+          card.width + CARD_EDGE_WIDTH * 2,
+          card.height + CARD_EDGE_WIDTH * 2,
+          radius + CARD_EDGE_WIDTH
+        );
+        shadow.fill({ color: 0x050810, alpha: 0.36 });
+        cardContainer.addChild(shadow);
+
         const edge = new Graphics();
         edge.roundRect(
           -CARD_EDGE_WIDTH,
@@ -332,6 +365,7 @@ export function PixiFloatingHand({
     if (!wasSelected || selectedIndex !== null || isBeingPlayed) return;
 
     stagedIndexRef.current = null;
+    topIndexRef.current = null;
     const shouldRebuild = needsRebuildAfterReturnRef.current;
     needsRebuildAfterReturnRef.current = false;
     const triggerRebuild = shouldRebuild
@@ -352,14 +386,19 @@ export function PixiFloatingHand({
     hoverCard(null);
     let rebuildAttached = false;
     restPoses.forEach((pose, index) => {
+      const container = cardContainersRef.current.get(index);
+      if (container && !container.destroyed) {
+        container.zIndex = calculateZIndex(index, cardCount, topIndexRef.current);
+      }
       const onComplete = canAttachOnReturn && index === returnedIndex ? triggerRebuild : undefined;
       if (onComplete) rebuildAttached = true;
       poseCard(index, pose, CARD_RETURN_DURATION_MS, onComplete);
     });
+    handContainer?.sortChildren();
     if (triggerRebuild && !rebuildAttached) {
       triggerRebuild();
     }
-  }, [selectedIndex, restPoses, cardInteractionState.type, overlayLayer, poseCard, hoverCard, handContainerRef, animationManagerRef]);
+  }, [selectedIndex, cardCount, restPoses, cardInteractionState.type, overlayLayer, poseCard, hoverCard, handContainerRef, animationManagerRef]);
 
   // The card was played: hand it over to the stage, or redraw the hand without it.
   useEffect(() => {
@@ -396,7 +435,7 @@ export function PixiFloatingHand({
     }
     stagedIndexRef.current = index;
     aimedFromRef.current = placement;
-    const stage = getCardStageRect(viewport);
+    const stage = getCardStageRect(viewport, { inCombat });
     const spriteHeight = drawnCardHeightRef.current || card.height;
 
     container.zIndex = STAGED_CARD_Z_INDEX;
@@ -418,7 +457,7 @@ export function PixiFloatingHand({
 
     onCardClick({ index });
     return true;
-  }, [hand, playableCards, viewport, placement, card, restPoses, poseCard, onCardClick, handContainerRef]);
+  }, [hand, playableCards, viewport, inCombat, placement, card, restPoses, poseCard, onCardClick, handContainerRef]);
 
   // Keep a staged card aligned with the DOM stage if the viewport resizes while it is held up.
   useEffect(() => {
@@ -429,7 +468,7 @@ export function PixiFloatingHand({
     const container = cardContainersRef.current.get(stagedIndex);
     if (!container || container.destroyed) return;
     aimedFromRef.current = placement;
-    const stage = getCardStageRect(viewport);
+    const stage = getCardStageRect(viewport, { inCombat });
     const spriteHeight = drawnCardHeightRef.current || card.height;
     animationManagerRef.current?.cancel(`hand-card-${stagedIndex}`);
     applyPose(container, {
@@ -438,38 +477,74 @@ export function PixiFloatingHand({
       scale: stage.height / (spriteHeight * placement.scale),
       rotation: 0,
     });
-  }, [viewport, placement, card.height, cardInteractionState.type, animationManagerRef]);
+  }, [viewport, inCombat, placement, card.height, cardInteractionState.type, animationManagerRef]);
 
-  const toCanvasPoint = useCallback((clientX: number, clientY: number) => {
-    if (!app?.canvas || !app.screen) {
-      return { x: clientX, y: clientY };
+  const canvasRectRef = useRef<DOMRect | null>(null);
+  const zOrderCacheRef = useRef<{
+    cardCount: number;
+    topIndex: number | null;
+    zOrder: number[];
+  } | null>(null);
+
+  useEffect(() => {
+    const canvas = app?.canvas;
+    if (!canvas) {
+      canvasRectRef.current = null;
+      return;
     }
-    return viewportPointToCanvasPoint(app.canvas.getBoundingClientRect(), app.screen, clientX, clientY);
+    const updateRect = () => {
+      canvasRectRef.current = canvas.getBoundingClientRect();
+    };
+    updateRect();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateRect) : null;
+    ro?.observe(canvas);
+    window.addEventListener("resize", updateRect, { passive: true });
+    window.addEventListener("scroll", updateRect, { passive: true, capture: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", updateRect);
+      window.removeEventListener("scroll", updateRect, true);
+    };
   }, [app]);
 
-  /** The card under a screen position, or null. The raised card keeps the pointer while it is over it. */
+  const getZOrder = useCallback((): readonly number[] => {
+    const topIndex = topIndexRef.current;
+    let cached = zOrderCacheRef.current;
+    if (!cached || cached.cardCount !== restPoses.length || cached.topIndex !== topIndex) {
+      cached = {
+        cardCount: restPoses.length,
+        topIndex,
+        zOrder: restPoses.map((_, index) => calculateZIndex(index, restPoses.length, topIndex)),
+      };
+      zOrderCacheRef.current = cached;
+    }
+    return cached.zOrder;
+  }, [restPoses]);
+
+  const toCanvasPoint = useCallback((clientX: number, clientY: number) => {
+    const canvas = app?.canvas;
+    if (!canvas || !app?.screen) {
+      return { x: clientX, y: clientY };
+    }
+    const rect = canvasRectRef.current ?? canvas.getBoundingClientRect();
+    canvasRectRef.current = rect;
+    return viewportPointToCanvasPoint(rect, app.screen, clientX, clientY);
+  }, [app]);
+
+  /** The card under a screen position, or null. Keeps the raised card hovered over its upper face and wings. */
   const findCardAt = useCallback((clientX: number, clientY: number): number | null => {
+    if (restPoses.length === 0) return null;
     const canvasPoint = toCanvasPoint(clientX, clientY);
     const point = { x: (canvasPoint.x - placement.x) / placement.scale, y: (canvasPoint.y - placement.y) / placement.scale };
-    const fanTop = Math.min(...restPoses.map((pose) => pose.y)) - card.height;
-
-    const current = hoveredIndexRef.current;
-    const raised = current === null ? undefined : raisedPoses[current];
-    if (raised && point.y < fanTop && isPointOnCard(point, raised, card)) return current;
-
-    const byDepth = restPoses
-      .map((pose, index) => ({ pose, index, zIndex: calculateZIndex(index, restPoses.length, topIndexRef.current) }))
-      .sort((a, b) => b.zIndex - a.zIndex);
-    return byDepth.find(({ pose }) => isPointOnCard(point, pose, card))?.index ?? null;
-  }, [toCanvasPoint, placement, restPoses, raisedPoses, card]);
+    return findHoveredCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, getZOrder(), card);
+  }, [toCanvasPoint, placement, restPoses, raisedPoses, getZOrder, card]);
 
   /** The card visibly under a click, testing each card's rendered pose in depth order. */
   const findClickedCardAt = useCallback((clientX: number, clientY: number): number | null => {
     const canvasPoint = toCanvasPoint(clientX, clientY);
     const point = { x: (canvasPoint.x - placement.x) / placement.scale, y: (canvasPoint.y - placement.y) / placement.scale };
-    const zOrder = restPoses.map((_, index) => calculateZIndex(index, restPoses.length, topIndexRef.current));
-    return findClickedCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, zOrder, card);
-  }, [toCanvasPoint, placement, restPoses, raisedPoses, card]);
+    return findClickedCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, getZOrder(), card);
+  }, [toCanvasPoint, placement, restPoses, raisedPoses, getZOrder, card]);
 
   useEffect(() => {
     if (!IS_E2E_BRIDGE_ENABLED) return;
@@ -563,15 +638,31 @@ export function PixiFloatingHand({
   const handRef = useRef<HTMLDivElement>(null);
   const cardFromKeyboard = useRef<{ readonly cardId: CardId; readonly index: number } | null>(null);
   useEffect(() => {
+    const handlePointerDismiss = () => {
+      cardFromKeyboard.current = null;
+      topIndexRef.current = null;
+      hoverCard(null);
+    };
+    window.addEventListener(CARD_STAGE_POINTER_DISMISS_EVENT, handlePointerDismiss);
+    return () => window.removeEventListener(CARD_STAGE_POINTER_DISMISS_EVENT, handlePointerDismiss);
+  }, [hoverCard]);
+  useEffect(() => {
     if (ignoresPointer || !cardFromKeyboard.current) return;
     const { cardId, index } = cardFromKeyboard.current;
+    cardFromKeyboard.current = null;
+    // Never yank focus back (which raises the hovered card) when CardStage yielded to another dialog.
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const inEnemyDetail = typeof document !== "undefined" && document.querySelector(".enemy-detail-panel") !== null;
+    if (inEnemyDetail || (active && active !== document.body && !handRef.current?.contains(active))) {
+      hoverCard(null);
+      return;
+    }
     const exact = handRef.current?.querySelector<HTMLElement>(
       `[data-card-id="${cardId}"][data-card-index="${index}"]`
     );
     const fallback = handRef.current?.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`);
     (exact ?? fallback ?? handRef.current)?.focus();
-    cardFromKeyboard.current = null;
-  }, [ignoresPointer]);
+  }, [ignoresPointer, hoverCard]);
 
   if (ignoresPointer) return null;
 

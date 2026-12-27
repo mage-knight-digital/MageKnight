@@ -36,12 +36,21 @@ function getSpreadHeight(groups: readonly PieceCount[], height: number, spreadWi
   }, 0);
 }
 
+export interface PieceHeightOptions {
+  readonly maxSpreadWidth?: number;
+  readonly maxSpreadHeight?: number;
+}
+
 /** One height for every piece on show, so cards of two groups can be compared. */
-export function getPieceHeight(viewport: Viewport, groups: readonly PieceCount[]): number {
+export function getPieceHeight(
+  viewport: Viewport,
+  groups: readonly PieceCount[],
+  options: PieceHeightOptions = {},
+): number {
   const isSkillsOnly = groups.length > 0 && groups.every(({ kind }) => kind === PIECE_SKILL);
   const tallest = viewport.height * (isSkillsOnly ? MAX_SKILL_HEIGHT_SHARE : MAX_HEIGHT_SHARE);
-  const spreadWidth = viewport.width * SPREAD_WIDTH_SHARE;
-  const spreadHeight = viewport.height * SPREAD_HEIGHT_SHARE;
+  const spreadWidth = Math.max(1, options.maxSpreadWidth ?? viewport.width * SPREAD_WIDTH_SHARE);
+  const spreadHeight = Math.max(MIN_HEIGHT, options.maxSpreadHeight ?? viewport.height * SPREAD_HEIGHT_SHARE);
 
   let height = Math.round(tallest);
   while (height > MIN_HEIGHT && getSpreadHeight(groups, height, spreadWidth) > spreadHeight) height -= HEIGHT_STEP;

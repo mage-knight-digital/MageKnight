@@ -13,9 +13,8 @@
   min-width: 320px;
   max-width: 480px;
   height: 100vh;
-  background:
-    var(--table-ground);
-  border-left: 3px solid var(--table-line);
+  background: var(--plate-surface-raised);
+  border-left: 2px solid var(--brass-rim);
   box-shadow: var(--elev-3);
   display: flex;
   flex-direction: column;
@@ -38,12 +37,24 @@
 
 /* Header */
 .site-panel__header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: clamp(12px, 2vw, 20px);
-  background: var(--table-deep);
-  border-bottom: 1px solid var(--border-default);
+  background: var(--plate-surface);
+  border-bottom: 0;
+}
+.site-panel__header::after {
+  content: "";
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: -0.45rem;
+  height: 0.95rem;
+  background: var(--ui-card-divider) center / 100% auto no-repeat;
+  pointer-events: none;
+  opacity: 0.88;
 }
 
 .site-panel__title {
