@@ -561,18 +561,20 @@ describe("tactic selection and round-transition regressions", () => {
 });
 
 describe("GameIcon delegates shared symbols to TableGlyph", () => {
-  it("renders TableGlyph SVG for attack, block, heal, and influence while keeping PNG assets for board tokens", () => {
+  it("renders TableGlyph SVG for shared icons including fortification while keeping PNG assets for board tokens", () => {
     const dom = mountInDom(
       <div>
         <GameIcon type="attack" size={20} />
         <GameIcon type="block" size={20} />
         <GameIcon type="heal" size={20} />
         <GameIcon type="influence" size={20} />
+        <GameIcon type="fortified" size={20} />
+        <GameIcon type="unfortified" size={20} />
         <GameIcon type="armor" size={20} />
       </div>,
     );
     try {
-      for (const glyphType of ["attack", "block", "heal", "influence"]) {
+      for (const glyphType of ["attack", "block", "heal", "influence", "fortified", "unfortified"]) {
         const iconEl = dom.query(`.game-icon--${glyphType}`);
         expect(iconEl !== null).toBe(true);
         expect(iconEl?.querySelector("svg.table-glyph") !== null).toBe(true);

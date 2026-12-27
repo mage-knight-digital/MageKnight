@@ -107,7 +107,7 @@
   cursor: pointer;
   transition: color var(--dur-fast), border-color var(--dur-fast);
 }
-.offer-view__tab:hover { color: var(--text-primary); border-bottom-color: var(--brass-trim); }
+.offer-view__tab:hover:not([aria-pressed="true"]) { color: var(--text-secondary); border-bottom-color: var(--border-default); }
 .offer-view__tab[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: var(--brass-trim); }
 .offer-view__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 
