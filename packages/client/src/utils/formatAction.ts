@@ -8,6 +8,7 @@ import {
   ACTION_CHOOSE_PVP_ATTENDANCE,
   ACTION_CONFIRM_RAMPAGING_CHALLENGE,
   ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
+  ACTION_DISCARD_FACTION_TOKEN_FOR_BONUS,
   ACTION_FORCE_PVP_RETREAT,
   ACTION_INITIATE_PVP,
   ACTION_PASS_HERO_AUCTION,
@@ -19,6 +20,8 @@ import {
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_RESPOND_TO_VOLKARE_COOP,
   ACTION_STEAL_PVP_ARTIFACT,
+  ACTION_USE_FACTION_TOKEN,
+  FACTION_TOKEN_BONUS_FAME,
   GHOSTLY_ATTACK_FULL_TURN,
   GHOSTLY_ATTACK_LIMITED,
   PVP_ARTIFACT_LOCATION_PLAY_AREA,
@@ -108,6 +111,14 @@ export function formatAction(action: LegalAction): string {
   if (ACTION_REMOVE_MAGICAL_SEAL in action) {
     const { row, mana_color } = action.RemoveMagicalSeal;
     return `Break row ${row} seal (${formatEntityName(mana_color)} mana)`;
+  }
+  if (ACTION_USE_FACTION_TOKEN in action) {
+    return `Use ${formatEntityName(action.UseFactionToken.token_id)}`;
+  }
+  if (ACTION_DISCARD_FACTION_TOKEN_FOR_BONUS in action) {
+    const { token_id, bonus } = action.DiscardFactionTokenForBonus;
+    const bonusLabel = bonus === FACTION_TOKEN_BONUS_FAME ? "+1 Fame" : "+3 Influence";
+    return `Discard ${formatEntityName(token_id)} (${bonusLabel})`;
   }
   if ("PlayCardBasic" in action) {
     return `Play ${formatEntityName(action.PlayCardBasic.card_id)} (basic)`;

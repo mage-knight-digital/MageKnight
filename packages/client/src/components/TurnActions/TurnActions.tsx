@@ -34,6 +34,7 @@ import { DeckDiscardIndicator } from "../Hand/DeckDiscardIndicator";
 import type { OfferPane } from "../OfferView";
 import { TableGlyph, TABLE_GLYPH_HEAL, TABLE_GLYPH_REST, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import { CombatMoves } from "./CombatMoves";
+import { FactionTokenControls } from "./FactionTokenControls";
 import { FreeMoves } from "./FreeMoves";
 import { MagicalSealControls } from "./MagicalSealControls";
 import { TurnTally } from "./TurnTally";
@@ -348,6 +349,15 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
         <MagicalSealControls
           magicalSeals={state.magicalSeals}
           legalActions={legalActions}
+          epoch={epoch}
+          onDispatch={sendAction}
+        />
+      )}
+      {showSeal && (
+        <FactionTokenControls
+          factionTokens={player.factionTokens}
+          legalActions={legalActions}
+          isMyTurn={isMyTurn}
           epoch={epoch}
           onDispatch={sendAction}
         />

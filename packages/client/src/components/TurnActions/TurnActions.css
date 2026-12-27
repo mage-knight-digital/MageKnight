@@ -116,6 +116,28 @@
 }
 .turn-plate__moves:empty { display: none; }
 
+.turn-plate__token-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.3em;
+}
+
+.turn-plate__token-main {
+  flex: 1;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.turn-plate__token-tag {
+  font-size: 0.85em;
+  color: var(--accent);
+}
+
+.turn-plate__token-bonus {
+  flex: none;
+  white-space: nowrap;
+}
+
 .turn-plate__btn,
 .turn-plate__announce {
   display: flex;

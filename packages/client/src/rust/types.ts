@@ -39,6 +39,7 @@ export type {
   ClientEnemyAttack,
   ClientEnemyAttackDamage,
   ClientFactionLeaderState,
+  ClientFactionToken,
   ClientGameState,
   ClientGhostlyAttacksState,
   ClientHeroAuctionAssignment,
@@ -77,6 +78,8 @@ export type {
   DayNightSequence,
   ElementalValues,
   Faction,
+  FactionTokenDiscardBonus,
+  FactionTokenId,
   FinalScoreResult,
   FriendlyGameVariants,
   GameEvent,
@@ -211,6 +214,10 @@ export const ACTION_STEAL_PVP_ARTIFACT = "StealPvpArtifact" as const;
 export const ACTION_FORCE_PVP_RETREAT = "ForcePvpRetreat" as const;
 export const ACTION_USE_BANNER_FEAR = "UseBannerFear" as const;
 export const ACTION_REMOVE_MAGICAL_SEAL = "RemoveMagicalSeal" as const;
+export const ACTION_USE_FACTION_TOKEN = "UseFactionToken" as const;
+export const ACTION_DISCARD_FACTION_TOKEN_FOR_BONUS = "DiscardFactionTokenForBonus" as const;
+export const FACTION_TOKEN_BONUS_FAME = "fame" as const;
+export const FACTION_TOKEN_BONUS_INFLUENCE = "influence" as const;
 export const ACTION_RESOLVE_PITY_WOUND = "ResolvePityWound" as const;
 export const ACTION_PICK_AUCTION_HERO = "PickAuctionHero" as const;
 export const ACTION_BID_HERO_AUCTION = "BidHeroAuction" as const;

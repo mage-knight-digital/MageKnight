@@ -1014,4 +1014,72 @@ describe("narrateRustEvent", () => {
       playerId: "player_0",
     });
   });
+
+  it("narrates factionTokenDrawn events in snake_case and camelCase", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "factionTokenDrawn",
+          player_id: "player_0",
+          token_id: "healing_herbs",
+          faction: "elementalist",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang drew Healing Herbs (Elementalist)",
+      category: "progression",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "factionTokenDrawn",
+          playerId: "player_1",
+          tokenId: "orb_of_twilight",
+          faction: "dark_crusaders",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea drew Orb of Twilight (Dark Crusaders)",
+      category: "progression",
+      playerId: "player_1",
+    });
+  });
+
+  it("narrates UseFactionToken and DiscardFactionTokenForBonus actionTaken fallbacks", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "actionTaken",
+          player_id: "player_0",
+          action_type: "UseFactionToken",
+          detail: "ice_shard",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang used a faction token: ice_shard",
+      category: "lifecycle",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "actionTaken",
+          player_id: "player_1",
+          action_type: "DiscardFactionTokenForBonus",
+          detail: "fire_gem (Influence)",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea discarded a faction token: fire_gem (Influence)",
+      category: "lifecycle",
+      playerId: "player_1",
+    });
+  });
 });
