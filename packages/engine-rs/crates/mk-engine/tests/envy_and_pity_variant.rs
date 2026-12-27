@@ -241,8 +241,9 @@ fn normal_night_pity_prompts_tied_last_with_wounds_skips_zero_wound_and_preserve
     assert_eq!(state.players[1].meditation_hand_limit_bonus, 0);
     assert!(!undo.can_undo(), "ResolvePityWound must set an undo checkpoint");
 
-    // Tactics selection resumes normally once Pity resolves.
-    assert!(enumerate_legal_actions(&state, 0)
+    // Tactics selection resumes normally once Pity resolves (lowest Fame, tied last -> later Round Order P2 picks first).
+    assert_eq!(state.current_tactic_selector, Some(state.players[2].id.clone()));
+    assert!(enumerate_legal_actions(&state, 2)
         .actions
         .iter()
         .any(|a| matches!(a, LegalAction::SelectTactic { .. })));
@@ -294,7 +295,9 @@ fn intense_mode_applies_both_envy_and_pity_on_day_and_night_and_sequential_tied_
     .expect("P2 remove pity should succeed");
     assert_eq!(count_all_wounds(&state, 2), 0);
     assert!(!state.players[2].hand.is_empty());
-    assert!(enumerate_legal_actions(&state, 0)
+    // Lowest Fame tied between P1 and P2 -> P2 (later in Round Order) picks tactics first.
+    assert_eq!(state.current_tactic_selector, Some(state.players[2].id.clone()));
+    assert!(enumerate_legal_actions(&state, 2)
         .actions
         .iter()
         .any(|a| matches!(a, LegalAction::SelectTactic { .. })));
@@ -344,11 +347,13 @@ fn pity_defers_magic_familiars_unit_maintenance_without_overwriting() {
     .expect("ResolvePityWound should succeed");
 
     // UnitMaintenance is now queued on P1 after draw, without blocking TacticsSelection.
+    // P1 has lowest Fame (1 < 10), so P1 is current_tactic_selector and can SelectTactic.
     assert!(matches!(
         state.players[1].pending.active,
         Some(ActivePending::UnitMaintenance(_))
     ));
-    assert!(enumerate_legal_actions(&state, 0)
+    assert_eq!(state.current_tactic_selector, Some(state.players[1].id.clone()));
+    assert!(enumerate_legal_actions(&state, 1)
         .actions
         .iter()
         .any(|a| matches!(a, LegalAction::SelectTactic { .. })));
