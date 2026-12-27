@@ -298,6 +298,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
         cards={cardsOnTable}
         viewMode={handView}
         isVisible={handView !== "focus" && !isOfferViewVisible}
+        inCombat={state.combat != null}
       />
 
       <HeroMat

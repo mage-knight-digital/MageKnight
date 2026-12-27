@@ -70,12 +70,12 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  max-width: calc(100% - 14px);
-  padding: 0.22rem 0.65rem 0.24rem;
+  max-width: calc(100% - 10px);
+  padding: 0.18rem 0.5rem 0.2rem;
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-ui);
-  font-size: max(11px, 0.78rem);
+  font-size: max(11px, 0.72rem);
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -135,6 +135,26 @@
   max-width: 100%;
   pointer-events: auto;
 }
+.card-stage__beside .choice-plates {
+  box-sizing: border-box;
+  max-height: 100%;
+}
+
+.card-stage__beside--combat .choice-plates {
+  gap: 0.35rem;
+  padding: 0.68rem 0.9rem 0.72rem;
+}
+.card-stage__beside--combat .choice-plates__question {
+  margin-bottom: 0.1rem;
+  font-size: 1.35rem;
+}
+.card-stage__beside--combat .choice-plates__list {
+  gap: 0.32rem;
+}
+.card-stage__beside--combat .choice-plates__plate {
+  min-height: 2.5rem;
+  padding: 0.32rem 0.78rem;
+}
 
 .card-stage__beside--above {
   align-items: flex-start;
@@ -166,8 +186,8 @@
 .card-stage__sideways {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
-  padding: 0.6rem 0.75rem 0.72rem;
+  gap: 0.45rem;
+  padding: 0.45rem 0.65rem 0.55rem;
   background: color-mix(in srgb, var(--table-deep) 88%, transparent);
   border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-md);

@@ -51,6 +51,8 @@ import { useGameBoardSelectors } from "./hooks/useGameBoardSelectors";
 import { usePixiAppLifecycle } from "./hooks/usePixiAppLifecycle";
 import { usePixiDomInput } from "./hooks/usePixiDomInput";
 import { useGameBoardRenderer } from "./hooks/useGameBoardRenderer";
+import { adjustCameraForBottomClearance } from "./hooks/boardCameraFraming";
+import { getPlayedCardTrayTopY } from "../Hand/playedCards";
 import type { WorldLayers } from "./pixi/types";
 import { AnimationManager } from "./pixi/animations";
 import { ParticleManager } from "./pixi/particles";
@@ -391,6 +393,44 @@ export function PixiHexGrid({
   useEffect(() => {
     resetRendererRef.current = resetRenderer;
   }, [resetRenderer]);
+
+  // Keep camera screen bounds aligned when the Pixi canvas resizes.
+  useEffect(() => {
+    const app = appRef.current;
+    const renderer = app?.renderer;
+    if (!isInitialized || !app || !renderer) return;
+    const handleCameraResize = () => {
+      cameraRef.current.screenWidth = app.screen.width;
+      cameraRef.current.screenHeight = app.screen.height;
+    };
+    renderer.on("resize", handleCameraResize);
+    return () => {
+      if (app.renderer) {
+        app.renderer.off("resize", handleCameraResize);
+      }
+    };
+  }, [isInitialized, cameraRef]);
+
+  // Gently lift the map when played cards populate the bottom tray so the hero hex stays uncovered.
+  const hasPlayedCards = (player?.playArea.length ?? 0) > 0;
+  useEffect(() => {
+    const app = appRef.current;
+    const world = worldRef.current;
+    if (!isInitialized || !isIntroComplete || inCombat || !hasPlayedCards || !playerPosition || !app || !world || !cameraReadyRef.current) {
+      return;
+    }
+    const bottomTrayTopY = getPlayedCardTrayTopY(
+      { width: app.screen.width, height: app.screen.height },
+      "ready",
+    );
+    adjustCameraForBottomClearance({
+      app,
+      world,
+      camera: cameraRef.current,
+      heroPosition: playerPosition,
+      bottomTrayTopY,
+    });
+  }, [isInitialized, isIntroComplete, inCombat, hasPlayedCards, playerPosition, cameraRef, cameraReadyRef]);
 
   // Hex interaction handlers
   const { getMoveHighlight, handleHexClick, handleExploreClick } = useHexInteraction({

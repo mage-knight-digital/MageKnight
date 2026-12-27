@@ -61,18 +61,21 @@ const COLORS = {
 
 const PLATE_RADIUS = 3;
 const NAME_HEIGHT = 28;
-const NAME_HEIGHT_COMPACT = 24;
+const NAME_HEIGHT_COMPACT = 22;
 const BADGE_HEIGHT = 22;
-const BADGE_HEIGHT_COMPACT = 20;
+const BADGE_HEIGHT_COMPACT = 18;
 const TRAIT_HEIGHT = 20;
+const TRAIT_HEIGHT_COMPACT = 18;
 const TRAIT_GAP = 4;
+const ROW_GAP = 6;
+const ROW_GAP_COMPACT = 4;
 const BADGE_MIN_WIDTH = 92;
 const BADGE_PADDING = 10;
 const BADGE_GAP = 6;
 const MOVE_HEIGHT = 32;
 const MOVE_HEIGHT_COMPACT = 28;
 const TOKEN_TO_PLATE_GAP = 10;
-const TOKEN_TO_PLATE_GAP_COMPACT = 7;
+const TOKEN_TO_PLATE_GAP_COMPACT = 5;
 
 const ENTRY_DELAY_MS = 200;
 const ENTRY_DURATION_MS = 300;
@@ -198,10 +201,11 @@ export function estimateEnemyPlateHeight(data: {
   const gap = compact ? TOKEN_TO_PLATE_GAP_COMPACT : TOKEN_TO_PLATE_GAP;
   const nameH = compact ? NAME_HEIGHT_COMPACT : NAME_HEIGHT;
   const badgeH = compact ? BADGE_HEIGHT_COMPACT : BADGE_HEIGHT;
+  const traitH = compact ? TRAIT_HEIGHT_COMPACT : TRAIT_HEIGHT;
   const moveH = compact ? MOVE_HEIGHT_COMPACT : MOVE_HEIGHT;
-  const rowGap = 6;
+  const rowGap = compact ? ROW_GAP_COMPACT : ROW_GAP;
   let total = gap + nameH;
-  if (getEnemyTraitTags(data).length > 0) total += rowGap + TRAIT_HEIGHT;
+  if (getEnemyTraitTags(data).length > 0) total += rowGap + traitH;
   if (!data.enemy.isDefeated && data.enemy.effectiveArmor !== data.enemy.armor) total += rowGap + badgeH;
   if (data.enemy.isDefeated || data.isTargeted || data.enemy.isBlocked) total += rowGap + badgeH;
   for (let i = 0; i < data.moves.length; i++) total += rowGap + moveH;
@@ -240,10 +244,10 @@ function createNamePlate(
   return section;
 }
 
-function createTraitRow(tags: readonly EnemyTraitTag[], maxWidth: number): Container {
+function createTraitRow(tags: readonly EnemyTraitTag[], maxWidth: number, traitHeight: number = TRAIT_HEIGHT): Container {
   const row = new Container();
   row.label = "trait-badges";
-  row.layout = { ...enemyCardBadgeLayout(), width: maxWidth, height: TRAIT_HEIGHT };
+  row.layout = { ...enemyCardBadgeLayout(), width: maxWidth, height: traitHeight };
 
   const pills = tags.map((tag) => {
     const label = createText(tag.label, { fontSize: 11, fontWeight: "600", fill: tag.textColor });
@@ -257,13 +261,13 @@ function createTraitRow(tags: readonly EnemyTraitTag[], maxWidth: number): Conta
   for (const { tag, label, pillWidth } of pills) {
     const w = pillWidth * scale;
     const pill = new Graphics();
-    pill.roundRect(x, 0, w, TRAIT_HEIGHT, TRAIT_HEIGHT / 2);
+    pill.roundRect(x, 0, w, traitHeight, traitHeight / 2);
     pill.fill({ color: tag.fill });
     pill.stroke({ color: tag.stroke, width: 1 });
     row.addChild(pill);
     label.anchor.set(0.5);
     label.scale.set(scale);
-    label.position.set(x + w / 2, TRAIT_HEIGHT / 2);
+    label.position.set(x + w / 2, traitHeight / 2);
     row.addChild(label);
     x += w + TRAIT_GAP * scale;
   }
@@ -393,17 +397,19 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardPr
     const plateGap = isCompact ? TOKEN_TO_PLATE_GAP_COMPACT : TOKEN_TO_PLATE_GAP;
     const nameHeight = isCompact ? NAME_HEIGHT_COMPACT : NAME_HEIGHT;
     const badgeHeight = isCompact ? BADGE_HEIGHT_COMPACT : BADGE_HEIGHT;
+    const traitHeight = isCompact ? TRAIT_HEIGHT_COMPACT : TRAIT_HEIGHT;
     const moveHeight = isCompact ? MOVE_HEIGHT_COMPACT : MOVE_HEIGHT;
+    const rowGap = isCompact ? ROW_GAP_COMPACT : ROW_GAP;
     const card = new Container();
     card.label = `enemy-card-${enemy.instanceId}`;
     card.position.set(position.x - width / 2, position.y + tokenRadius + plateGap);
-    card.layout = { ...enemyCardRootLayout(), width };
+    card.layout = { ...enemyCardRootLayout(rowGap), width };
 
     card.addChild(createNamePlate(enemy, width, nameHeight, isNameFocused, () => onEnemyClickRef.current?.(enemy.instanceId)));
 
     const traitTags = getEnemyTraitTags(data);
     if (traitTags.length > 0) {
-      card.addChild(createTraitRow(traitTags, width));
+      card.addChild(createTraitRow(traitTags, width, traitHeight));
     }
     const effectiveArmor = enemy.effectiveArmor;
     if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {

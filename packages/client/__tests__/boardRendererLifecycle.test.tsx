@@ -925,13 +925,25 @@ describe("board renderer lifecycle integration", () => {
       expectedCamera.targetZoom = expectedZoom;
       expectedCamera.screenWidth = app.screen.width;
       expectedCamera.screenHeight = app.screen.height;
+      const boundsCenter = {
+        x: expectedBounds.minX + expectedBounds.width / 2,
+        y: expectedBounds.minY + expectedBounds.height / 2,
+      };
+      const heroPos = hexToPixel(heroCoord);
+      const focalX = heroPos.x + (boundsCenter.x - heroPos.x) * 0.25;
+      const focalY = heroPos.y + (boundsCenter.y - heroPos.y) * 0.35;
+      const usableCenterY = topSafeInset + usableHeight / 2;
+      const verticalShiftWorld = (app.screen.height / 2 - usableCenterY) / expectedZoom;
+      const desiredCenterY = focalY + verticalShiftWorld;
+      const halfVisibleH = app.screen.height / (2 * expectedZoom);
+
       expectedCamera.bounds = {
         minX: expectedBounds.minX - GRID_PADDING,
         maxX: expectedBounds.maxX + GRID_PADDING,
-        minY: expectedBounds.minY - GRID_PADDING,
-        maxY: expectedBounds.maxY + GRID_PADDING,
+        minY: Math.min(expectedBounds.minY - GRID_PADDING, desiredCenterY - halfVisibleH - 16),
+        maxY: Math.max(expectedBounds.maxY + GRID_PADDING, desiredCenterY + halfVisibleH + 16),
       };
-      expectedCamera.targetCenter = { ...hexToPixel(heroCoord) };
+      expectedCamera.targetCenter = { x: focalX, y: desiredCenterY };
       clampCameraCenter(expectedCamera);
 
       expect(refs!.hasCenteredOnHeroRef.current).toBe(true);
@@ -1047,12 +1059,13 @@ describe("board renderer lifecycle integration", () => {
         });
         await flushAsync(40);
 
-        const boundsCenter = {
+        const boundsCenterB = {
           x: expectedBounds.minX + expectedBounds.width / 2,
           y: expectedBounds.minY + expectedBounds.height / 2,
         };
-        expect(refsB!.cameraRef.current.targetCenter.x).toBeCloseTo(boundsCenter.x, 4);
-        expect(refsB!.cameraRef.current.targetCenter.y).toBeCloseTo(boundsCenter.y, 4);
+        const expectedNullCenterY = boundsCenterB.y + verticalShiftWorld;
+        expect(refsB!.cameraRef.current.targetCenter.x).toBeCloseTo(boundsCenterB.x, 4);
+        expect(refsB!.cameraRef.current.targetCenter.y).toBeCloseTo(expectedNullCenterY, 4);
       } finally {
         await harnessNull.cleanup();
       }

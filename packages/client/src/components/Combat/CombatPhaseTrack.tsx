@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import type { CSSProperties, Ref } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
@@ -7,6 +7,7 @@ import {
   formatCombatPhase,
   type CombatPhase,
 } from "@mage-knight/shared";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
 import {
   TableGlyph,
   TABLE_GLYPH_ATTACK,
@@ -17,6 +18,8 @@ import {
   type TableGlyphName,
 } from "../TableGlyph";
 import "./CombatPhaseTrack.css";
+
+const COMPACT_TRACK_THRESHOLD_PX = 600;
 
 interface PhaseStep {
   readonly phase: CombatPhase;
@@ -91,6 +94,7 @@ export function CombatPhaseTrack({
   isGhostlyAttack = false,
   trackRef,
 }: CombatPhaseTrackProps) {
+  const { gap } = useTopHudGap(true);
   const steps = isGhostlyAttack
     ? PHASE_STEPS.filter((step) => step.phase !== COMBAT_PHASE_ATTACK)
     : PHASE_STEPS;
@@ -98,9 +102,19 @@ export function CombatPhaseTrack({
   const fortificationLabel = !isWon
     ? getFortificationBadgeLabel(isAtFortifiedSite, isWallFortified)
     : null;
+  const isCompact = gap.width < COMPACT_TRACK_THRESHOLD_PX;
+  const trackStyle: CSSProperties = {
+    left: `${gap.center}px`,
+    maxWidth: `${gap.width}px`,
+  };
 
   return (
-    <section className="phase-track" aria-label="Combat phase" ref={trackRef}>
+    <section
+      className={isCompact ? "phase-track phase-track--compact" : "phase-track"}
+      style={trackStyle}
+      aria-label="Combat phase"
+      ref={trackRef}
+    >
       <ol className="phase-track__steps">
         {steps.map((step, index) => {
           const isCurrent = index === currentIndex;

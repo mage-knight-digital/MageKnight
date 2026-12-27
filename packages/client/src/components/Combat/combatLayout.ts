@@ -91,6 +91,17 @@ export function getEnemyRow(
     }
   }
 
+  // Decouple plate width from vertical token shrinking: when spare horizontal
+  // space exists, widen the gap between enemies so names/pills/buttons stay legible.
+  const desiredPlateWidth =
+    count > 1
+      ? Math.min(PLATE_MAX_WIDTH, Math.floor((availableWidth - PLATE_GAP * (count - 1)) / count))
+      : PLATE_MAX_WIDTH;
+  if (count > 1 && size + gap - PLATE_GAP < desiredPlateWidth) {
+    const maxGap = Math.max(gap, (availableWidth - size * count) / (count - 1));
+    gap = Math.min(maxGap, desiredPlateWidth + PLATE_GAP - size);
+  }
+
   const rowWidth = size * count + gap * (count - 1);
   const left = (viewport.width - rowWidth) / 2;
 
@@ -111,7 +122,7 @@ export function getEnemyRow(
   const step = size + gap;
   const plateGap = Math.min(PLATE_GAP, Math.max(2, gap * 0.5));
   const maxOuterPlate = Math.max(1, (left + size / 2) * 2);
-  const maxBetweenPlates = count > 1 ? Math.max(1, step - plateGap) : size + TOKEN_GAP - PLATE_GAP;
+  const maxBetweenPlates = count > 1 ? Math.max(1, step - plateGap) : availableWidth;
 
   return {
     tokenRadius: size / 2,

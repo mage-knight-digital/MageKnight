@@ -11,12 +11,13 @@
  * remain inspectable with the reward banner and forfeit button always visible.
  */
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatEntityName } from "@mage-knight/shared";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { useViewport } from "../../hooks/useViewport";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT } from "../PiecePicker";
@@ -31,6 +32,10 @@ import {
   type OfferPane,
 } from "./offerViewModel";
 import "./OfferView.css";
+
+const OFFER_TOP_SAFE_MIN = 12;
+const OFFER_EDGE_CLEARANCE = 10;
+const OFFER_HEADER_FALLBACK_HEIGHT = 96;
 
 export interface OfferViewProps {
   isVisible: boolean;
@@ -87,6 +92,9 @@ function OfferTable({
   const { state, legalActions, sendAction, epoch } = useGame();
   const player = useMyPlayer();
   const viewport = useViewport();
+  const hud = useTopHudGap(!isRewardMode);
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const [headerHeight, setHeaderHeight] = useState(OFFER_HEADER_FALLBACK_HEIGHT);
   const [pane, setPane] = useState<OfferPane>(isRewardMode ? OFFER_PANE_UNITS : initialTab);
   const [selection, setSelection] = useState<DisbandSelection | null>(null);
   const [prevRewardEpoch, setPrevRewardEpoch] = useState<number | null>(
@@ -113,6 +121,21 @@ function OfferTable({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose, isRewardMode]);
+
+  useEffect(() => {
+    if (isRewardMode) return;
+    const el = headerRef.current;
+    if (!el) return;
+    const update = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) setHeaderHeight((prev) => (prev === h ? prev : h));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isRewardMode, pane, viewport.width, viewport.height, hud.gap.width]);
 
   const rawSelectedDisbandUnitId =
     isRewardMode &&
@@ -162,14 +185,32 @@ function OfferTable({
     rewardModel !== null &&
     rewardModel.disbandUnits.length > 0;
 
-  const height = getPieceHeight(viewport, [
-    ...(showDisbandRow && rewardModel
-      ? [{ kind: PIECE_UNIT, count: rewardModel.disbandUnits.length, hasHeading: true }]
-      : []),
-    ...(cards.length > 0
-      ? [{ kind: PIECE_CARD, count: cards.length, hasHeading: showDisbandRow }]
-      : []),
-  ]);
+  // Non-reward offers sit under corner plates (z-index 155 vs 160), so constrain
+  // the header into the top gap and the card row between top and bottom plates.
+  const bottomSafeY = isRewardMode
+    ? viewport.height
+    : Math.max(OFFER_TOP_SAFE_MIN + OFFER_HEADER_FALLBACK_HEIGHT + 90, hud.bottomPlatesTop - OFFER_EDGE_CLEARANCE);
+  const topCornerBottom = isRewardMode
+    ? 0
+    : Math.max(hud.plateBottom, hud.sourceBottom);
+  const rowTopSafe = OFFER_TOP_SAFE_MIN + headerHeight + 4;
+  const headerTopGap = isRewardMode ? 0 : Math.max(0, topCornerBottom + OFFER_EDGE_CLEARANCE - rowTopSafe);
+  const availableSpreadHeight = isRewardMode
+    ? undefined
+    : Math.max(90, bottomSafeY - (rowTopSafe + headerTopGap) - OFFER_EDGE_CLEARANCE);
+
+  const height = getPieceHeight(
+    viewport,
+    [
+      ...(showDisbandRow && rewardModel
+        ? [{ kind: PIECE_UNIT, count: rewardModel.disbandUnits.length, hasHeading: true }]
+        : []),
+      ...(cards.length > 0
+        ? [{ kind: PIECE_CARD, count: cards.length, hasHeading: showDisbandRow }]
+        : []),
+    ],
+    availableSpreadHeight === undefined ? undefined : { maxSpreadHeight: availableSpreadHeight },
+  );
 
   const current = OFFERS.find((offer) => offer.pane === pane);
   const noteText =
@@ -182,10 +223,26 @@ function OfferTable({
   const showForfeit = isRewardMode && rewardModel?.forfeitAction !== undefined;
   const dialogLabel = isRewardMode && rewardModel ? rewardModel.banner.title : "Offers";
 
+  const overlayStyle: CSSProperties | undefined = isRewardMode
+    ? undefined
+    : {
+        paddingTop: `${OFFER_TOP_SAFE_MIN}px`,
+        paddingBottom: `${Math.max(16, viewport.height - bottomSafeY)}px`,
+      };
+  const headerStyle: CSSProperties | undefined = isRewardMode
+    ? undefined
+    : {
+        width: `${hud.gap.width}px`,
+        marginLeft: `${hud.gap.left}px`,
+        alignSelf: "flex-start",
+        marginBottom: `${headerTopGap}px`,
+      };
+
   return (
     <div
       {...heldKeyboard}
       className={`offer-view${isRewardMode ? " offer-view--reward" : ""}`}
+      style={overlayStyle}
       role="dialog"
       aria-label={dialogLabel}
       aria-modal={isRewardMode || undefined}
@@ -211,20 +268,22 @@ function OfferTable({
           <p className="offer-view__reward-subtitle">{rewardModel.banner.subtitle}</p>
         </header>
       )}
-      <div className="offer-view__tabs" role="group" aria-label="Offer">
-        {OFFERS.map((offer) => (
-          <button
-            key={offer.pane}
-            type="button"
-            className="offer-view__tab"
-            aria-pressed={offer.pane === pane}
-            onClick={() => setPane(offer.pane)}
-          >
-            {offer.name}
-          </button>
-        ))}
+      <div className="offer-view__header" ref={headerRef} style={headerStyle}>
+        <div className="offer-view__tabs" role="group" aria-label="Offer">
+          {OFFERS.map((offer) => (
+            <button
+              key={offer.pane}
+              type="button"
+              className="offer-view__tab"
+              aria-pressed={offer.pane === pane}
+              onClick={() => setPane(offer.pane)}
+            >
+              {offer.name}
+            </button>
+          ))}
+        </div>
+        {noteText && <p className="offer-view__note">{noteText}</p>}
       </div>
-      {noteText && <p className="offer-view__note">{noteText}</p>}
       {showDisbandRow && rewardModel && player && (
         <section className="offer-view__disband" aria-label="Your Units">
           <h3 className="offer-view__heading">
