@@ -1,6 +1,8 @@
 import { memo, useEffect, useId, useState, type Ref } from "react";
 import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
+  ENEMIES,
+  HERO_NAMES,
   MANA_GOLD,
   TIME_OF_DAY_DAY,
   TIME_OF_DAY_NIGHT,
@@ -8,6 +10,7 @@ import {
   formatEntityName,
   formatTimeOfDay,
   formatTimeOfDayGlyph,
+  type EnemyDefinition,
 } from "@mage-knight/shared";
 import { getBoardImageUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
@@ -177,6 +180,14 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
   const magicalSeals = state.magicalSeals ?? [];
   const lowestSeal = magicalSeals[0];
   const isNight = state.timeOfDay === TIME_OF_DAY_NIGHT;
+  const ghostlyAttacks = state.ghostlyAttacks;
+  const enemyLookup = ENEMIES as Partial<Record<string, EnemyDefinition>>;
+  const formatGhostlyHero = (playerId: string): string => {
+    const player = state.players.find((entry) => entry.id === playerId);
+    return player ? HERO_NAMES[player.hero] ?? player.hero : playerId;
+  };
+  const formatGhostlyEnemies = (enemyIds: readonly string[]): string =>
+    enemyIds.map((enemyId) => enemyLookup[enemyId]?.name ?? formatEntityName(enemyId)).join(", ");
 
   return (
     <>
@@ -271,6 +282,63 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
                   </li>
                 ))}
               </ol>
+            </div>
+          )}
+          {ghostlyAttacks && (
+            <div
+              className="round-board__ghostly"
+              data-testid="ghostly-attacks-strip"
+              aria-label="Ghostly Attacks status"
+            >
+              <div className="round-board__ghostly-header">
+                <span className="round-board__ghostly-label">Ghostly</span>
+                <div className="round-board__ghostly-tokens">
+                  <span
+                    className={`round-board__ghostly-token is-brown${ghostlyAttacks.hasBrownToken ? "" : " is-empty"}`}
+                    title={
+                      ghostlyAttacks.hasBrownToken
+                        ? "Face-down Brown Ghostly Attack token ready on Fame track"
+                        : "Brown Ghostly Attack pile depleted"
+                    }
+                  >
+                    Brown
+                  </span>
+                  <span
+                    className={`round-board__ghostly-token is-red${ghostlyAttacks.hasRedToken ? "" : " is-empty"}`}
+                    title={
+                      ghostlyAttacks.hasRedToken
+                        ? "Face-down Red Ghostly Attack token ready on Fame track"
+                        : "Red Ghostly Attack pile depleted"
+                    }
+                  >
+                    Red
+                  </span>
+                </div>
+              </div>
+              {(ghostlyAttacks.pendingAttack || ghostlyAttacks.queuedAttacks.length > 0) && (
+                <ul className="round-board__ghostly-list" aria-label="Revealed Ghostly Attacks">
+                  {ghostlyAttacks.pendingAttack && (
+                    <li
+                      className="round-board__ghostly-item is-pending"
+                      data-testid="ghostly-pending-attack"
+                      title={`Attacking ${formatGhostlyHero(ghostlyAttacks.pendingAttack.playerId)} now: ${formatGhostlyEnemies(ghostlyAttacks.pendingAttack.enemyIds)}`}
+                    >
+                      {formatGhostlyHero(ghostlyAttacks.pendingAttack.playerId)} (now):{" "}
+                      {formatGhostlyEnemies(ghostlyAttacks.pendingAttack.enemyIds)}
+                    </li>
+                  )}
+                  {ghostlyAttacks.queuedAttacks.map((queued) => (
+                    <li
+                      key={`${queued.playerId}-${queued.tokenIds.join(",")}`}
+                      className="round-board__ghostly-item"
+                      data-testid={`ghostly-queued-${queued.playerId}`}
+                      title={`Queued before ${formatGhostlyHero(queued.playerId)}'s next turn: ${formatGhostlyEnemies(queued.enemyIds)}`}
+                    >
+                      {formatGhostlyHero(queued.playerId)}: {formatGhostlyEnemies(queued.enemyIds)}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
         </div>

@@ -163,22 +163,27 @@ function isCompetitiveVariantsConfig(value: unknown): boolean {
   );
 }
 
+function isQueuedGhostlyAttack(entry: unknown): boolean {
+  return (
+    isRecord(entry) &&
+    isId(entry["playerId"]) &&
+    Array.isArray(entry["enemyIds"]) &&
+    entry["enemyIds"].every(isId) &&
+    Array.isArray(entry["tokenIds"]) &&
+    entry["tokenIds"].every(isId)
+  );
+}
+
 function isGhostlyAttacksState(value: unknown): boolean {
   if (!isRecord(value)) return false;
   const queued = value["queuedAttacks"];
+  const pending = value["pendingAttack"];
   return (
     typeof value["hasBrownToken"] === "boolean" &&
     typeof value["hasRedToken"] === "boolean" &&
     Array.isArray(queued) &&
-    queued.every(
-      (entry) =>
-        isRecord(entry) &&
-        isId(entry["playerId"]) &&
-        Array.isArray(entry["enemyIds"]) &&
-        entry["enemyIds"].every(isId) &&
-        Array.isArray(entry["tokenIds"]) &&
-        entry["tokenIds"].every(isId)
-    )
+    queued.every(isQueuedGhostlyAttack) &&
+    (pending === undefined || isQueuedGhostlyAttack(pending))
   );
 }
 

@@ -1137,4 +1137,116 @@ fn ghostly_suppresses_soul_harvester_crystals() {
     );
 }
 
+#[test]
+fn ghostly_client_state_projects_pending_attack_while_awaiting_response() {
+    let mut state = setup_2p_ghostly(17);
+    enter_player_turns(&mut state);
+    let mut undo = UndoStack::new();
+
+    let initial_ga = state.ghostly_attacks.clone().unwrap();
+    let initial_brown = initial_ga.brown_token.clone().expect("brown token drawn");
+    let initial_red = initial_ga.red_token.clone().expect("red token drawn");
+    let expected_tokens = vec![initial_brown.clone(), initial_red.clone()];
+    let expected_enemies: Vec<EnemyId> = expected_tokens
+        .iter()
+        .map(|tid| EnemyId::from(mk_data::enemy_piles::enemy_id_from_token(tid)))
+        .collect();
+
+    // Level P0 from 4 -> 5 while P1 is at level 1 -> triggers Both (Brown + Red).
+    state.players[0].level = 4;
+    state.players[0].fame = LEVEL_THRESHOLDS[4] as i32;
+    process_level_ups_pub(&mut state, 0);
+    state.players[0].pending.active = None;
+    state.players[0].pending.deferred.clear();
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 5];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 5];
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+
+    // End P0's turn -> revealed tokens move into queued_attacks; no pending_attack yet.
+    apply_action(&mut state, &mut undo, 0, LegalAction::EndTurn);
+    let client_queued = to_client_state(&state, &p0_id)
+        .ghostly_attacks
+        .expect("ghostly_attacks projected");
+    assert_eq!(client_queued.queued_attacks.len(), 1);
+    assert_eq!(client_queued.queued_attacks[0].player_id, p0_id);
+    assert_eq!(client_queued.queued_attacks[0].token_ids, expected_tokens);
+    assert_eq!(client_queued.queued_attacks[0].enemy_ids, expected_enemies);
+    assert!(
+        client_queued.pending_attack.is_none(),
+        "pending_attack must be None before the ghostly attack prompt triggers"
+    );
+    let queued_json = serde_json::to_value(&client_queued).expect("serialize ClientGhostlyAttacksState");
+    assert!(
+        queued_json.get("pendingAttack").is_none(),
+        "pendingAttack must be omitted from JSON when None"
+    );
+
+    // End P1's turn -> P0's ghostly attack triggers (AwaitingResponse) and leaves queued_attacks.
+    apply_action(&mut state, &mut undo, 1, LegalAction::EndTurn);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::GhostlyAttack(_))
+    ));
+    assert_eq!(
+        state.pending_ghostly_attack.as_ref().map(|a| a.phase),
+        Some(GhostlyAttackPhase::AwaitingResponse)
+    );
+
+    // Both the prompted player and observers see the revealed attacking enemies in pending_attack.
+    for viewer_id in [&p0_id, &p1_id] {
+        let client_ga = to_client_state(&state, viewer_id)
+            .ghostly_attacks
+            .expect("ghostly_attacks projected while awaiting response");
+        assert!(
+            client_ga.queued_attacks.is_empty(),
+            "triggered attack should no longer sit in queued_attacks"
+        );
+        let pending_json = serde_json::to_value(&client_ga).expect("serialize pending_attack");
+        assert_eq!(
+            pending_json
+                .get("pendingAttack")
+                .and_then(|v| v.get("playerId"))
+                .and_then(|v| v.as_str()),
+            Some(p0_id.as_str())
+        );
+        let pending = client_ga
+            .pending_attack
+            .expect("pending_attack must project revealed enemies while AwaitingResponse");
+        assert_eq!(pending.player_id, p0_id);
+        assert_eq!(pending.token_ids, expected_tokens);
+        assert_eq!(pending.enemy_ids, expected_enemies);
+    }
+
+    // Once P0 responds with LimitedCombat or FullTurn, pending_attack clears (combat is active).
+    for decision in [
+        GhostlyAttackDecision::LimitedCombat,
+        GhostlyAttackDecision::FullTurn,
+    ] {
+        let mut branch_state = state.clone();
+        let mut branch_undo = UndoStack::new();
+        apply_action(
+            &mut branch_state,
+            &mut branch_undo,
+            0,
+            LegalAction::ResolveGhostlyAttack { decision },
+        );
+        let client_after = to_client_state(&branch_state, &p0_id)
+            .ghostly_attacks
+            .expect("ghostly_attacks projected after response");
+        assert!(
+            client_after.pending_attack.is_none(),
+            "pending_attack must clear once decision {decision:?} enters combat"
+        );
+    }
+}
+
+
 
