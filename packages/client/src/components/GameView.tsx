@@ -236,6 +236,7 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
       <HandCardQuestion />
       <SpokenQuestionOverlay />
       <CooperativeAssaultOverlay launcherHost={assaultLauncherHost} />
+      {activeCombat === null && <VolkareCoopOverlay launcherHost={assaultLauncherHost} />}
       {/* Pending-gated decision overlays (skipped entirely during normal play) */}
       {hasPending && (
         <>
@@ -276,7 +277,6 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
       {myPlayer?.mazeEntry != null && <MazePathOverlay />}
       {actionOverlayFlags.hasVolkareAttack && <VolkareAttackOverlay />}
       {actionOverlayFlags.hasGhostlyAttack && <GhostlyAttackOverlay />}
-      {state.pendingVolkareCoop != null && activeCombat === null && <VolkareCoopOverlay />}
       {isHealingOverlayOpen && (
         <HealingAllocationOverlay
           isOpen={isHealingOverlayOpen}

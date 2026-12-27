@@ -1,10 +1,19 @@
 import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
+  ACTION_CANCEL_VOLKARE_COOP,
+  ACTION_DECLINE_VOLKARE_COOP_DEFENSE,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_PROPOSE_VOLKARE_COOP,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   ACTION_RESPOND_TO_VOLKARE_COOP,
+  VOLKARE_COOP_PHASE_AWAITING_ATTENTION,
+  VOLKARE_COOP_PHASE_AWAITING_RESPONSES,
+  VOLKARE_COOP_PHASE_IN_COMBAT,
+  VOLKARE_COOP_PHASE_PRE_MOVE,
+  VOLKARE_COOP_PHASE_PROPOSING,
   type ClientGameState,
   type LegalAction,
+  type VolkareCoopDistributionEntry,
 } from "../types";
 
 export interface CooperativeProposalOption {
@@ -18,6 +27,20 @@ export interface CooperativeAssaultActions {
   readonly acceptAction?: LegalAction;
   readonly declineAction?: LegalAction;
   readonly cancelAction?: LegalAction;
+}
+
+export interface VolkareCoopProposalOption {
+  readonly invitedPlayerIdxs: readonly number[];
+  readonly distribution: readonly VolkareCoopDistributionEntry[];
+  readonly action: LegalAction;
+}
+
+export interface VolkareCoopActions {
+  readonly proposeOptions: readonly VolkareCoopProposalOption[];
+  readonly acceptAction?: LegalAction;
+  readonly declineAction?: LegalAction;
+  readonly cancelAction?: LegalAction;
+  readonly declineDefenseAction?: LegalAction;
 }
 
 /**
@@ -56,6 +79,56 @@ export function extractCooperativeAssaultActions(
     acceptAction,
     declineAction,
     cancelAction,
+  };
+}
+
+/**
+ * Extract exact server-provided Volkare cooperative assault/defense proposal,
+ * response, cancellation, and defense-decline actions without synthesizing or
+ * mutating payloads.
+ */
+export function extractVolkareCoopActions(
+  actions: readonly LegalAction[],
+): VolkareCoopActions {
+  const proposeOptions: VolkareCoopProposalOption[] = [];
+  let acceptAction: LegalAction | undefined;
+  let declineAction: LegalAction | undefined;
+  let cancelAction: LegalAction | undefined;
+  let declineDefenseAction: LegalAction | undefined;
+
+  for (const action of actions) {
+    if (action === ACTION_CANCEL_VOLKARE_COOP) {
+      cancelAction = action;
+      continue;
+    }
+    if (action === ACTION_DECLINE_VOLKARE_COOP_DEFENSE) {
+      declineDefenseAction = action;
+      continue;
+    }
+    if (typeof action === "string") continue;
+
+    if (ACTION_PROPOSE_VOLKARE_COOP in action) {
+      const { invited_player_idxs, distribution } = action.ProposeVolkareCoop;
+      proposeOptions.push({
+        invitedPlayerIdxs: invited_player_idxs,
+        distribution,
+        action,
+      });
+    } else if (ACTION_RESPOND_TO_VOLKARE_COOP in action) {
+      if (action.RespondToVolkareCoop.accept) {
+        acceptAction = action;
+      } else {
+        declineAction = action;
+      }
+    }
+  }
+
+  return {
+    proposeOptions,
+    acceptAction,
+    declineAction,
+    cancelAction,
+    declineDefenseAction,
   };
 }
 
@@ -125,10 +198,10 @@ export function isVolkareCoopActiveParticipant(
   if (state.viewerPlayerId && state.viewerPlayerId !== playerId) {
     return false;
   }
-  if (coop.phase === "proposing") {
+  if (coop.phase === VOLKARE_COOP_PHASE_PROPOSING) {
     return state.combat == null && coop.proposerId === playerId;
   }
-  if (coop.phase === "awaiting_responses") {
+  if (coop.phase === VOLKARE_COOP_PHASE_AWAITING_RESPONSES) {
     if (state.combat != null) return false;
     const isUnacceptedInvitee =
       coop.invitedPlayerIds.includes(playerId) &&
@@ -140,9 +213,9 @@ export function isVolkareCoopActiveParticipant(
     );
   }
   if (
-    coop.phase === "awaiting_attention" ||
-    coop.phase === "pre_move" ||
-    coop.phase === "in_combat"
+    coop.phase === VOLKARE_COOP_PHASE_AWAITING_ATTENTION ||
+    coop.phase === VOLKARE_COOP_PHASE_PRE_MOVE ||
+    coop.phase === VOLKARE_COOP_PHASE_IN_COMBAT
   ) {
     return coop.activeParticipantId === playerId;
   }
