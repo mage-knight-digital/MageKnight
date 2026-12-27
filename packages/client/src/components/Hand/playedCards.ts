@@ -165,6 +165,27 @@ export function getPlayedCardHeight(viewport: Viewport): number {
   return Math.round(viewport.height * PLAYED_CARD_HEIGHT_SHARE);
 }
 
+/** Top Y (viewport px) of the played-cards tray when populated, including its vertical padding. */
+export function getPlayedCardTrayTopY(
+  viewport: Viewport,
+  viewMode: CardFanViewMode,
+): number {
+  const baseHeight = getPlayedCardHeight(viewport);
+  const baseWidth = baseHeight * CARD_ASPECT;
+  const middle = getTableMiddle(viewport);
+  const readyLift = Math.max(0, -STANDARD_VIEW_MODE_OFFSETS.ready.yOffset) * viewport.height;
+  const handHeight = viewMode === "ready" ? viewport.height * CARD_FAN_BASE_SCALE + readyLift + 10 : 0;
+  const liftsAbovePlates = middle.width < baseWidth * 0.5;
+  const rowWidth = liftsAbovePlates ? viewport.width : middle.width;
+  const margin = Math.min(baseHeight * ROW_MARGIN_SHARE, rowWidth * 0.1);
+  const bottomClearance = liftsAbovePlates
+    ? Math.max(handHeight, getTableUnit(viewport) * 14)
+    : handHeight;
+  const centerY = Math.max(margin + baseHeight / 2, viewport.height - bottomClearance - margin - baseHeight / 2);
+  const trayPadY = 8;
+  return Math.max(0, Math.round(centerY - baseHeight / 2 - trayPadY));
+}
+
 /** One row between the corner plates: just above the hand, or at the table's edge when the hand is away. */
 export function getPlayedCardSlots(
   cards: readonly PlayedCard[],

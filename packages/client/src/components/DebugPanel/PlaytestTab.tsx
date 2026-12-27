@@ -355,7 +355,7 @@ export function PlaytestTab() {
             <input
               type="text"
               className="debug-panel__filter"
-              placeholder="peasants, herbalists"
+              placeholder="peasants, herbalist"
               value={units}
               onChange={(e) => setUnits(e.target.value)}
               data-testid="playtest-combat-units"

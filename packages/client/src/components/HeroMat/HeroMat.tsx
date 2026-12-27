@@ -70,7 +70,6 @@ function SkillToken({ skillId, action, label, onUse }: SkillTokenProps) {
         {failedSrc === src ? (
           <span className="hero-mat__skill-fallback" aria-hidden="true" title={label}>
             <span className="hero-mat__skill-monogram">{getSkillMonogram(shortName)}</span>
-            <span className="hero-mat__skill-fallback-name">{shortName}</span>
           </span>
         ) : (
           <img src={src} alt={label} onError={() => setFailedSrc(src)} />

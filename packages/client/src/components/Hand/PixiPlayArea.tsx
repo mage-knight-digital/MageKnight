@@ -47,6 +47,7 @@ interface PixiPlayAreaProps {
   cards: readonly PlayedCard[];
   viewMode: CardFanViewMode;
   isVisible: boolean;
+  inCombat?: boolean;
 }
 
 function describeCard(card: PlayedCard): string {
@@ -95,7 +96,7 @@ interface DrawnPlayedCard {
   readonly manaColor?: BasicManaColor;
 }
 
-export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) {
+export function PixiPlayArea({ cards, viewMode, isVisible, inCombat = false }: PixiPlayAreaProps) {
   const viewport = useViewport();
 
   const drawnCardsRef = useRef<Map<string, DrawnPlayedCard>>(new Map());
@@ -168,7 +169,7 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
 
       const height = getPlayedCardHeight(viewport);
       const slots = getPlayedCardSlots(cards, viewport, viewMode);
-      const stage = getCardStageRect(viewport);
+      const stage = getCardStageRect(viewport, { inCombat });
       const skipsMotion = isFirstDrawRef.current || prefersReducedMotion();
       isFirstDrawRef.current = false;
 
@@ -280,7 +281,7 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
     return () => {
       isStale = true;
     };
-  }, [cards, viewport, viewMode, app, overlayLayer, isReady, isTrayReady, rowRef, trayRootRef, animationManagerRef, isDestroyedRef]);
+  }, [cards, viewport, viewMode, inCombat, app, overlayLayer, isReady, isTrayReady, rowRef, trayRootRef, animationManagerRef, isDestroyedRef]);
 
   if (cards.length === 0) return null;
 

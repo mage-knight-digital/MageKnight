@@ -67,6 +67,7 @@ import {
   CARD_INTERACTION_STATE_COMPLETING,
   CARD_INTERACTION_STATE_EFFECT_CHOICE,
   CARD_INTERACTION_STATE_IDLE,
+  CARD_STAGE_POINTER_DISMISS_EVENT,
 } from "./types";
 import "./UnifiedCardMenu.css";
 
@@ -252,8 +253,11 @@ export function UnifiedCardMenu() {
     dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED });
   }, [sendAction, dispatch, epoch]);
 
-  const handleCancel = useCallback(() => {
+  const handleCancel = useCallback((restoreFocus = true) => {
     if (interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT) {
+      if (!restoreFocus && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(CARD_STAGE_POINTER_DISMISS_EVENT));
+      }
       dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
     } else if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE && canUndo) {
       handleUndo();
@@ -263,7 +267,7 @@ export function UnifiedCardMenu() {
   useEffect(() => {
     if (interactionState.type === CARD_INTERACTION_STATE_IDLE) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") handleCancel();
+      if (event.key === "Escape") handleCancel(true);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -312,8 +316,10 @@ export function UnifiedCardMenu() {
 
   const { cardId } = interactionState;
   const cardName = formatEntityName(cardId);
-  const stage = getCardStageRect(viewport);
+  const inCombat = state?.combat != null;
+  const stage = getCardStageRect(viewport, { inCombat });
   let bottomClearance = 12;
+  let minAsideTop: number | undefined;
   if (typeof document !== "undefined") {
     const toggle = document.querySelector(".activity-feed__toggle");
     const plate = document.querySelector(".turn-plate");
@@ -324,20 +330,36 @@ export function UnifiedCardMenu() {
         bottomClearance = Math.max(bottomClearance, Math.ceil(viewport.height - rect.top + 12));
       }
     }
+    if (inCombat) {
+      const combatEl = document.querySelector('[data-testid="combat-overlay"]');
+      const rawBottom = combatEl?.getAttribute("data-enemy-controls-bottom");
+      const parsedBottom = rawBottom ? Number(rawBottom) : NaN;
+      if (Number.isFinite(parsedBottom) && parsedBottom > 0) {
+        minAsideTop = parsedBottom + 8;
+      }
+    }
   }
-  const aside = getCardStageAsideLayout(viewport, stage, bottomClearance);
-  const asideClassName = [
-    "card-stage__beside",
-    aside.placement === "above" && "card-stage__beside--above",
-    aside.isNarrow && "card-stage__beside--narrow",
-    aside.isShort && "card-stage__beside--short",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const asideStyle: CSSProperties =
-    aside.placement === "beside"
-      ? { left: aside.left, top: aside.top, maxWidth: aside.maxWidth, maxHeight: aside.maxHeight }
-      : { left: aside.left, top: aside.top, width: aside.maxWidth, height: aside.maxHeight };
+
+  const buildAsideMeta = (minHeight?: number) => {
+    const layout = getCardStageAsideLayout(viewport, stage, bottomClearance, {
+      minHeight,
+      minTop: minAsideTop,
+    });
+    const className = [
+      "card-stage__beside",
+      inCombat && "card-stage__beside--combat",
+      layout.placement === "above" && "card-stage__beside--above",
+      layout.isNarrow && "card-stage__beside--narrow",
+      layout.isShort && "card-stage__beside--short",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const style: CSSProperties =
+      layout.placement === "beside"
+        ? { left: layout.left, top: layout.top, maxWidth: layout.maxWidth, maxHeight: layout.maxHeight }
+        : { left: layout.left, top: layout.top, width: layout.maxWidth, height: layout.maxHeight };
+    return { layout, className, style };
+  };
 
   if (isCompletingAnswer) {
     return (
@@ -352,6 +374,7 @@ export function UnifiedCardMenu() {
   if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE) {
     const pendingChoice = player?.pending ?? interactionState.pendingChoice;
     const answers = getAnswers(choiceOptions, pendingChoice.options);
+    const { className: asideClassName, style: asideStyle } = buildAsideMeta();
     return (
       <CardStage label={cardName}>
         <div className="card-stage__card" style={{ ...stage }}>
@@ -373,16 +396,29 @@ export function UnifiedCardMenu() {
   const category = getCardCategory(cardId);
   const panels = getCardPanels(category);
   const printsEffects = category !== CARD_CATEGORY_WOUND;
+  const roughAside = buildAsideMeta(128).layout;
   const baseSidewaysWidth = Math.round(stage.height * SIDEWAYS_CARD_SHARE);
   const sidewaysWidth =
-    aside.placement === "above"
-      ? Math.min(baseSidewaysWidth, Math.max(80, Math.floor((aside.maxWidth - 16) / 2)))
-      : Math.min(baseSidewaysWidth, Math.max(80, aside.maxWidth - 24));
+    roughAside.placement === "above"
+      ? Math.min(baseSidewaysWidth, Math.max(80, Math.floor((roughAside.maxWidth - 16) / 2)))
+      : Math.min(baseSidewaysWidth, Math.max(80, roughAside.maxWidth - 24));
   const sidewaysHeight = Math.round(sidewaysWidth * CARD_ASPECT);
+  const estimatedSidewaysPanelHeight =
+    options.sideways.length > 0
+      ? 18 + 24 + options.sideways.length * (sidewaysHeight + 8)
+      : 0;
+  const { className: asideClassName, style: asideStyle } = buildAsideMeta(
+    estimatedSidewaysPanelHeight || undefined,
+  );
 
   return (
     <CardStage label={`Play ${cardName}`}>
-      <button type="button" className="card-stage__away" onClick={handleCancel} aria-label={`Put ${cardName} back`} />
+      <button
+        type="button"
+        className="card-stage__away"
+        onClick={(event) => handleCancel(event.detail === 0)}
+        aria-label={`Put ${cardName} back`}
+      />
 
       <div className="card-stage__card card-stage__card--landing" style={{ ...stage }}>
         {printsEffects && (

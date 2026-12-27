@@ -15,6 +15,9 @@ export const CARD_ASPECT = 1000 / 1400;
 
 /** Leaves an enemy's token, traits, and action buttons clearly in view above the card. */
 const STAGE_HEIGHT_SHARE = 0.49;
+/** On short combat viewports, trade a little card height so fortified enemy plates never clip. */
+const STAGE_HEIGHT_SHARE_COMBAT_SHORT = 0.45;
+const STAGE_HEIGHT_SHARE_COMBAT_TINY = 0.41;
 const STAGE_MAX_HEIGHT = 680;
 /** Gap under the card, as a share of the viewport height (floored at 24px on real screens). */
 const STAGE_BOTTOM_SHARE = 0.032;
@@ -26,8 +29,12 @@ const ASIDE_GAP = 24;
 const ASIDE_BESIDE_MIN_WIDTH = 280;
 /** Width needed for two-column ChoicePlates (26.4rem + 2.2rem padding at 16px). */
 const ASIDE_TWO_COL_MIN_WIDTH = 460;
+/** Default minimum height preferred for ChoicePlates beside the card before lifting aside.top. */
+const ASIDE_DEFAULT_MIN_HEIGHT = 260;
 /** Minimum height needed above a card for heading + Undo + at least one scrollable choice row. */
 const ASIDE_ABOVE_MIN_HEIGHT = 180;
+/** Floor when clamping beside panel below combat enemy controls so choices remain scrollable. */
+const ASIDE_CLAMPED_MIN_HEIGHT = 120;
 
 export interface Viewport {
   readonly width: number;
@@ -39,6 +46,17 @@ export interface CardStageRect {
   readonly top: number;
   readonly width: number;
   readonly height: number;
+}
+
+export interface CardStageRectOptions {
+  readonly inCombat?: boolean;
+}
+
+export interface CardStageAsideOptions {
+  /** Preferred height for the aside panel (smaller for sideways card tray than ChoicePlates). */
+  readonly minHeight?: number;
+  /** Minimum top Y allowed (e.g. enemyControlsBottomY + 8 in combat). */
+  readonly minTop?: number;
 }
 
 export interface CardStageAsideLayout {
@@ -54,13 +72,22 @@ export interface CardStageAsideLayout {
 }
 
 /** The card is held low and central, so the board or the enemy stays in view with >=24px bottom margin. */
-export function getCardStageRect(viewport: Viewport): CardStageRect {
+export function getCardStageRect(
+  viewport: Viewport,
+  options: CardStageRectOptions = {},
+): CardStageRect {
   const bottomMargin = Math.min(
     Math.max(STAGE_MIN_BOTTOM_MARGIN, Math.round(viewport.height * STAGE_BOTTOM_SHARE)),
     Math.max(STAGE_EDGE_MARGIN, Math.floor(viewport.height * 0.12)),
   );
+  const heightShare =
+    options.inCombat && viewport.height <= 640
+      ? STAGE_HEIGHT_SHARE_COMBAT_TINY
+      : options.inCombat && viewport.height <= 680
+        ? STAGE_HEIGHT_SHARE_COMBAT_SHORT
+        : STAGE_HEIGHT_SHARE;
   const maxHeightForWidth = Math.max(1, (viewport.width - STAGE_EDGE_MARGIN * 2) / CARD_ASPECT);
-  const height = Math.round(Math.min(viewport.height * STAGE_HEIGHT_SHARE, STAGE_MAX_HEIGHT, maxHeightForWidth));
+  const height = Math.round(Math.min(viewport.height * heightShare, STAGE_MAX_HEIGHT, maxHeightForWidth));
   const width = Math.round(height * CARD_ASPECT);
   return {
     left: Math.round((viewport.width - width) / 2),
@@ -79,6 +106,7 @@ export function getCardStageAsideLayout(
   viewport: Viewport,
   stage: CardStageRect,
   bottomClearance = STAGE_EDGE_MARGIN,
+  options: CardStageAsideOptions = {},
 ): CardStageAsideLayout {
   const rightEdge = stage.left + stage.width;
   const rightSpace = viewport.width - rightEdge;
@@ -86,9 +114,15 @@ export function getCardStageAsideLayout(
     const maxWidth = Math.max(0, rightSpace - STAGE_EDGE_MARGIN);
     const reservedBottom = Math.max(STAGE_EDGE_MARGIN, bottomClearance);
     const availableBottom = Math.max(STAGE_EDGE_MARGIN, viewport.height - reservedBottom);
-    const minNeededHeight = Math.min(260, availableBottom - STAGE_EDGE_MARGIN);
+    const requestedMinTop = options.minTop ?? STAGE_EDGE_MARGIN;
+    const minTop = Math.min(
+      Math.max(STAGE_EDGE_MARGIN, requestedMinTop),
+      Math.max(STAGE_EDGE_MARGIN, availableBottom - ASIDE_CLAMPED_MIN_HEIGHT),
+    );
+    const preferredHeight = options.minHeight ?? ASIDE_DEFAULT_MIN_HEIGHT;
+    const minNeededHeight = Math.min(preferredHeight, Math.max(0, availableBottom - minTop));
     const top = Math.max(
-      STAGE_EDGE_MARGIN,
+      minTop,
       Math.min(stage.top, availableBottom - minNeededHeight),
     );
     const maxHeight = Math.max(0, availableBottom - top);

@@ -126,19 +126,10 @@
 
 .hero-mat__skill-monogram {
   font-family: var(--font-title);
-  font-size: max(11px, 0.95em);
+  font-size: max(12px, 1.25em);
   line-height: 1;
+  letter-spacing: 0.04em;
   color: var(--brass-trim);
-}
-
-.hero-mat__skill-fallback-name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  line-height: 1.05;
-  color: var(--text-secondary);
 }
 
 /* Gold edge: can be used now. Without it, the token has been used or has to wait. */

@@ -17,6 +17,9 @@ export const CARD_INTERACTION_STATE_ACTION_SELECT = "action-select" as const;
 export const CARD_INTERACTION_STATE_COMPLETING = "completing" as const;
 export const CARD_INTERACTION_STATE_EFFECT_CHOICE = "effect-choice" as const;
 
+/** Dispatched on window when CardStage is dismissed by a pointer click on its backdrop. */
+export const CARD_STAGE_POINTER_DISMISS_EVENT = "mk:card-stage-pointer-dismiss" as const;
+
 /**
  * Pending info from the Rust engine's ClientPlayer.pending field.
  * Re-exported alias for convenience.

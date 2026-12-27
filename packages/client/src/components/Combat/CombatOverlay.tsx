@@ -185,12 +185,12 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
   const hasAttack = !attack || attack.ranged + attack.siege + attack.normal > 0;
   const isCardStageOpen = cardInteractionState.type !== CARD_INTERACTION_STATE_IDLE;
 
-  const { row, cards } = useMemo(() => {
+  const { row, cards, enemyControlsBottomY } = useMemo(() => {
     const targets = getAttackTargets(combat);
     const eligibleSet = new Set(combat.eligibleAttackTargets ?? []);
     const phaseTrackBottom = measuredPhaseBottom ?? estimatePhaseTrackBottom(viewport);
     const lowerObstacleTop = isCardStageOpen
-      ? getCardStageRect(viewport).top
+      ? getCardStageRect(viewport, { inCombat: true }).top
       : viewport.height - Math.round(viewport.height * CARD_FAN_BASE_SCALE);
     const bottomLimit = Math.max(phaseTrackBottom + 120, lowerObstacleTop - ENEMY_CONTROLS_BOTTOM_GAP);
 
@@ -241,9 +241,21 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
         })
       : initialRow;
 
+    let maxControlsBottom = phaseTrackBottom;
     const cardList: EnemyCardData[] = prepared.flatMap((item, index) => {
       const position = finalRow.centers[index];
       if (!position) return [];
+      const plateHeight = estimateEnemyPlateHeight({
+        ...item,
+        phase,
+        isAtFortifiedSite: combat.isAtFortifiedSite,
+        isWallFortified: combat.isWallFortified,
+        isCompact: finalRow.isCompact,
+      });
+      maxControlsBottom = Math.max(
+        maxControlsBottom,
+        Math.ceil(position.y + finalRow.tokenRadius + plateHeight),
+      );
       return [{
         enemy: item.enemy,
         position,
@@ -260,7 +272,7 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
         focusedMoveId: focusedMove?.instanceId === item.enemy.instanceId ? focusedMove.moveId : undefined,
       }];
     });
-    return { row: finalRow, cards: cardList };
+    return { row: finalRow, cards: cardList, enemyControlsBottomY: maxControlsBottom };
   }, [combat, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, isCardStageOpen, measuredPhaseBottom, phase, selectedTargets, viewport]);
 
   const tokens = useMemo(() => cards.map(({ enemy, isTargeted }) => ({ enemy, isTargeted })), [cards]);
@@ -280,7 +292,7 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
   }, [combat, combatActions, phase, sendAction]);
 
   return (
-    <div data-testid="combat-overlay">
+    <div data-testid="combat-overlay" data-enemy-controls-bottom={enemyControlsBottomY}>
       <PixiScreenEffects activeEffect={effect} effectKey={count} />
       <CombatPhaseTrack
         phase={phase}

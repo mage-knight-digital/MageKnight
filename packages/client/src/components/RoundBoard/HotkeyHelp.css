@@ -11,11 +11,13 @@
 
 .hotkey-help__modal {
   position: relative;
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
   width: min(94vw, 56rem);
   max-height: 88vh;
-  padding: 1.4rem 1.8rem 1.8rem;
-  overflow-y: auto;
+  padding: 1.4rem 1.8rem 0;
+  overflow: hidden;
   background: var(--plate-surface-raised);
   border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
@@ -38,10 +40,11 @@
 
 .hotkey-help__header {
   position: relative;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 1.35rem;
+  margin-bottom: 1.15rem;
   padding-bottom: 0.85rem;
   border-bottom: 0;
 }
@@ -81,9 +84,20 @@
 .hotkey-help__close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .hotkey-help__content {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
   gap: 1.6rem 2.5rem;
+  padding-bottom: 1.8rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brass-trim) transparent;
+}
+.hotkey-help__content[data-can-scroll-down="true"] {
+  padding-bottom: 2.6rem;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.6rem), rgb(0 0 0 / 0.14) 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.6rem), rgb(0 0 0 / 0.14) 100%);
 }
 .hotkey-help__section-title {
   margin: 0 0 0.6rem;

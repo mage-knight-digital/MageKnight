@@ -133,24 +133,25 @@
   border-bottom: 1px solid var(--day-brass-rim);
   box-shadow: var(--elev-plate);
 }
-.setup-spine__brand { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
+.setup-spine__brand { display: flex; align-items: center; gap: 0.5rem; min-width: 0; white-space: nowrap; }
 .setup-spine__crest { width: 1.85rem; height: 1.85rem; flex: none; object-fit: contain; filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.6)); }
-.setup-spine__brand b { font-family: var(--day-font-title); font-weight: 400; font-size: 1.75rem; line-height: 1; color: var(--day-text); }
-.setup-spine__brand span { font-size: max(12px, 1rem); color: var(--day-text-soft); }
-.setup-spine__steps { display: flex; align-items: center; gap: 0.35rem; justify-self: center; }
-.setup-spine__step-wrap { display: flex; align-items: center; gap: 0.35rem; }
+.setup-spine__brand b { font-family: var(--day-font-title); font-weight: 400; font-size: clamp(1.3rem, 2vw, 1.75rem); line-height: 1; white-space: nowrap; color: var(--day-text); }
+.setup-spine__brand span { font-size: max(12px, min(1rem, 1.3vw)); white-space: nowrap; color: var(--day-text-soft); }
+.setup-spine__steps { display: flex; align-items: center; gap: 0.25rem; justify-self: center; }
+.setup-spine__step-wrap { display: flex; align-items: center; gap: 0.25rem; }
 .setup-spine__step {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   min-height: 32px;
-  padding: 0.35rem 0.75rem;
+  padding: 0.35rem clamp(0.45rem, 0.9vw, 0.75rem);
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 3px 3px 0 0;
   background: none;
   font-family: var(--day-font-text);
   font-size: max(12px, 1rem);
+  white-space: nowrap;
   color: var(--day-text-soft);
   cursor: pointer;
   transition: color 0.15s, border-color 0.15s;
@@ -161,7 +162,7 @@
 .setup-spine__step:not(:disabled):hover { color: var(--day-accent); }
 .setup-spine__step.is-active { color: var(--day-accent); border-bottom-color: var(--day-brass); }
 .setup-spine__step:focus-visible { outline: 2px solid var(--day-accent); outline-offset: 2px; }
-.setup-spine__link { width: 1.6rem; height: 1px; background: var(--day-brass-subtle); }
+.setup-spine__link { width: clamp(0.8rem, 1.5vw, 1.6rem); height: 1px; background: var(--day-brass-subtle); }
 .setup-spine__room { margin: 0; font-size: max(12px, 1rem); color: var(--day-text-soft); }
 /* Codes mix letters and digits, so they need a face that tells O from 0. */
 .setup-spine__room b {
@@ -676,12 +677,12 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
 }
 .setup-menu__title {
   margin: 0;
-  padding: 0 0 0.06em;
+  padding: 0.04em 0 0.08em;
   font-family: var(--day-font-title);
   font-weight: 400;
   font-size: clamp(3rem, min(8vw, 12.2vh), 7.4rem);
-  /* >= 0.94 prevents descender/glyph overflow at short viewports like 960x640. */
-  line-height: 0.98;
+  /* >= 1.08 keeps tall IM Fell English SC glyphs inside the line box across all 6 viewports. */
+  line-height: 1.08;
   color: var(--day-text);
   text-shadow: 0 2px 0 rgb(8 11 18 / 0.78), 0 8px 24px rgb(6 9 16 / 0.55);
 }

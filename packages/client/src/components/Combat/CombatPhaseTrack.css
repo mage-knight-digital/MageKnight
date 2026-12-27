@@ -24,9 +24,10 @@
 
 .phase-track__steps {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 0.45em;
+  gap: 0.25em 0.45em;
   min-height: 2.55em;
   margin: 0;
   padding: 0;
@@ -123,6 +124,28 @@
 
 .phase-track__fortification .table-glyph {
   color: var(--brass-trim);
+}
+
+.phase-track--compact {
+  padding: 0.34em 0.65em 0.42em;
+}
+.phase-track--compact .phase-track__steps {
+  gap: 0.2em 0.28em;
+  min-height: 2.2em;
+}
+.phase-track--compact .phase-track__step {
+  gap: 0.26em;
+  font-size: max(11px, 0.9em);
+}
+.phase-track--compact .phase-track__step--now {
+  font-size: max(12px, 1.15em);
+}
+.phase-track--compact .phase-track__connector {
+  width: 0.6em;
+  margin: 0 0.06em;
+}
+.phase-track--compact .phase-track__instruction {
+  font-size: max(11px, 0.9em);
 }
 
 @media (prefers-reduced-motion: reduce) {
