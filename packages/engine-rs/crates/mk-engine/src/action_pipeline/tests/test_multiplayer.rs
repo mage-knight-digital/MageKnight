@@ -2326,7 +2326,7 @@ fn full_cooperation_team_rules_ally_keep_and_hex_sharing() {
     assert_eq!(state.players[0].reputation, initial_rep);
 
     let keep_site = state.map.hexes.get(&ally_keep.key()).unwrap().site.as_ref().unwrap();
-    assert!(crate::commerce::site_accessible_for_recruitment(keep_site, &p0_id, true));
+    assert!(crate::commerce::site_accessible_for_recruitment(&state, keep_site, &p0_id));
 
     // Hand limit bonus on ally Keep = K (Keeps owned by active player themselves):
     // 0 when player_0 owns none, 2 when player_0 owns two elsewhere.

@@ -738,8 +738,8 @@ pub(crate) fn validate_add_elite_to_offer(
         return Err("AddEliteToOffer: insufficient influence".into());
     }
 
-    if state.decks.unit_deck.is_empty() {
-        return Err("AddEliteToOffer: unit deck empty".into());
+    if state.decks.elite_unit_deck.is_empty() {
+        return Err("AddEliteToOffer: elite unit deck empty".into());
     }
 
     Ok(CITY_ELITE_UNIT_COST)
@@ -794,20 +794,16 @@ pub(crate) fn site_accessible_for_recruitment_at(
     site: &Site,
     player_id: &PlayerId,
 ) -> bool {
-    let allow_allied_keep = site
-        .owner
-        .as_ref()
-        .is_some_and(|owner| crate::movement::is_ally(state, player_id, owner));
     !crate::liberation::is_location_unliberated(state, coord)
         && !state.scenario_config.is_destroyed_city(site.site_type)
-        && site_accessible_for_recruitment(site, player_id, allow_allied_keep)
+        && site_accessible_for_recruitment(state, site, player_id)
 }
 
 /// Whether `site` is accessible for unit recruitment by `player_id`.
 pub(crate) fn site_accessible_for_recruitment(
+    state: &GameState,
     site: &Site,
     player_id: &PlayerId,
-    allow_allied_keep: bool,
 ) -> bool {
     if site.is_burned {
         return false;
@@ -818,14 +814,14 @@ pub(crate) fn site_accessible_for_recruitment(
         | SiteType::MagicalGlade
         | SiteType::HiddenValley => true,
         SiteType::Keep => {
-            site.is_conquered
-                && (site.owner.as_ref().is_some_and(|o| o == player_id)
-                    || (allow_allied_keep && site.owner.is_some()))
+            site.is_conquered && crate::movement::is_friendly_site(state, player_id, site)
         }
         SiteType::MageTower => {
-            site.is_conquered && site.owner.as_ref().is_some_and(|o| o == player_id)
+            site.is_conquered
+                && (!state.scenario_config.mage_towers_are_ownable
+                    || crate::movement::is_friendly_site(state, player_id, site))
         }
-        SiteType::City => site.is_conquered,
+        SiteType::City => site.is_conquered && !state.scenario_config.destroyed_cities,
         SiteType::Monastery => !site.is_burned,
         _ => false,
     }

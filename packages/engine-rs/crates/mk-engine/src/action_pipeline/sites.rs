@@ -1580,9 +1580,9 @@ pub(super) fn apply_add_elite_to_offer(
     // Deduct influence
     state.players[player_idx].influence_points -= cost;
 
-    // Draw from top of unit deck (index 0) and add to unit offer
-    if !state.decks.unit_deck.is_empty() {
-        let unit_id = state.decks.unit_deck.remove(0);
+    // Draw from top of elite unit deck (index 0) and add to unit offer
+    if !state.decks.elite_unit_deck.is_empty() {
+        let unit_id = state.decks.elite_unit_deck.remove(0);
         crate::volkare::push_unit_offer(state, unit_id);
     }
 
@@ -1797,11 +1797,8 @@ pub(super) fn apply_select_reward(
                 inst_id,
             );
 
-            // Replenish unit offer from deck
-            if !state.decks.unit_deck.is_empty() {
-                let new_offer_unit = state.decks.unit_deck.remove(0);
-                crate::volkare::push_unit_offer(state, new_offer_unit);
-            }
+            // Unit offer is NOT replenished mid-round (rulebook Gain Effects 3b);
+            // it is replenished at the start of the next Round.
         }
         _ => {
             return Err(ApplyError::InternalError(format!(
@@ -2465,11 +2462,8 @@ pub(super) fn apply_disband_unit_for_reward(
     state.players[player_idx].units.push(new_unit);
     crate::commerce::maybe_bind_overflow_to_bonds_slot(&mut state.players[player_idx], inst_id);
 
-    // Replenish unit offer from deck
-    if !state.decks.unit_deck.is_empty() {
-        let new_offer_unit = state.decks.unit_deck.remove(0);
-        crate::volkare::push_unit_offer(state, new_offer_unit);
-    }
+    // Unit offer is NOT replenished mid-round (rulebook Gain Effects 3b);
+    // it is replenished at the start of the next Round.
 
     // Promote next reward
     promote_site_reward(state, player_idx);
