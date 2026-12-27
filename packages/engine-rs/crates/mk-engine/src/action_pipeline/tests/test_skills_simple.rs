@@ -1343,7 +1343,7 @@ fn on_her_own_cannot_recruit_does_not_block_other_commerce_free_recruit_or_unit_
     // 4. AddEliteToOffer at conquered White City
     let (mut state, mut undo) =
         setup_wolfhawk_at_site(SiteType::City, true, Some(BasicManaColor::White));
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
+    state.decks.elite_unit_deck = vec![mk_types::ids::UnitId::from(mk_data::units::UNIT_ALTEM_MAGES)];
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_ON_HER_OWN);
     resolve_choice(&mut state, &mut undo, 0); // +3 Influence & CannotRecruit
 

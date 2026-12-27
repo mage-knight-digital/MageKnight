@@ -12,7 +12,7 @@ use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::units::{
     UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES, UNIT_CATAPULTS, UNIT_FORESTERS, UNIT_HERBALIST,
     UNIT_HERO_BLUE, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS,
-    UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_GUARDSMEN,
+    UNIT_UTEM_GUARDSMEN,
 };
 
 // =========================================================================
@@ -634,8 +634,8 @@ fn hidden_valley_commerce_recruitment_matches_magical_glade() {
     let hv_site = make_site(SiteType::HiddenValley, false);
     let mg_site = make_site(SiteType::MagicalGlade, false);
     let hv_burned = make_site(SiteType::HiddenValley, true);
-    assert!(crate::commerce::site_accessible_for_recruitment(&hv_site, &player_id, false));
-    assert!(!crate::commerce::site_accessible_for_recruitment(&hv_burned, &player_id, false));
+    assert!(crate::commerce::site_accessible_for_recruitment(&state, &hv_site, &player_id));
+    assert!(!crate::commerce::site_accessible_for_recruitment(&state, &hv_burned, &player_id));
 
     let unit = mk_data::units::get_unit(mk_data::units::UNIT_MAGIC_FAMILIARS).unwrap();
     let hv_cost = crate::commerce::compute_unit_recruit_cost(
@@ -3735,9 +3735,16 @@ fn disband_unit_for_reward_replaces_unit() {
     assert!(state.players[0].units.iter().any(|u| u.unit_id.as_str() == "herbalists"),
         "Herbalists should be recruited");
 
-    // Offer replenished from deck
-    assert!(state.offers.units.iter().any(|u| u.as_str() == UNIT_FORESTERS),
-        "Offer should be replenished from deck");
+    // Offer is NOT replenished mid-round (rulebook Gain Effects 3b)
+    assert!(
+        state.offers.units.is_empty(),
+        "Unit offer should not be replenished mid-round"
+    );
+    assert_eq!(
+        state.decks.unit_deck,
+        vec![mk_types::ids::UnitId::from(UNIT_FORESTERS)],
+        "Unit deck should remain untouched"
+    );
 
     assert!(state.players[0].pending.active.is_none());
 }
@@ -4411,14 +4418,14 @@ fn white_city_add_elite_enumerated() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 2;
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
+    state.decks.elite_unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let add_elites: Vec<_> = actions.actions.iter()
         .filter(|a| matches!(a, LegalAction::AddEliteToOffer))
         .collect();
-    assert_eq!(add_elites.len(), 1, "Should show AddEliteToOffer when unit deck non-empty");
+    assert_eq!(add_elites.len(), 1, "Should show AddEliteToOffer when elite unit deck non-empty");
 }
 
 #[test]
@@ -4426,13 +4433,14 @@ fn white_city_add_elite_empty_deck() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 5;
-    state.decks.unit_deck.clear();
+    state.decks.elite_unit_deck.clear();
 
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let add_elites: Vec<_> = actions.actions.iter()
         .filter(|a| matches!(a, LegalAction::AddEliteToOffer))
         .collect();
-    assert!(add_elites.is_empty(), "No AddEliteToOffer when unit deck is empty");
+    assert!(add_elites.is_empty(), "No AddEliteToOffer when elite unit deck is empty");
 }
 
 #[test]
@@ -4440,7 +4448,7 @@ fn white_city_add_elite_executes() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 5;
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
+    state.decks.elite_unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
     let pre_offer_len = state.offers.units.len();
 
     let mut undo = UndoStack::new();
@@ -4454,7 +4462,7 @@ fn white_city_add_elite_executes() {
     assert_eq!(state.players[0].influence_points, 3, "Should deduct 2 influence");
     assert_eq!(state.offers.units.len(), pre_offer_len + 1, "Unit offer grows by 1");
     assert!(state.offers.units.iter().any(|u| u.as_str() == UNIT_ALTEM_MAGES), "Elite should be in offer");
-    assert!(state.decks.unit_deck.is_empty(), "Unit deck should be reduced");
+    assert!(state.decks.elite_unit_deck.is_empty(), "Elite unit deck should be reduced");
     // Free action — HAS_TAKEN_ACTION not set
     assert!(
         !state.players[0].flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
@@ -4463,14 +4471,14 @@ fn white_city_add_elite_executes() {
 }
 
 #[test]
-fn white_city_add_elite_draws_from_front_of_unit_deck() {
+fn white_city_add_elite_draws_from_front_of_elite_unit_deck() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 5;
     state.offers.units.clear();
-    state.decks.unit_deck = vec![
+    state.decks.elite_unit_deck = vec![
         mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES),
-        mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        mk_types::ids::UnitId::from(UNIT_ALTEM_GUARDIANS),
     ];
 
     let mut undo = UndoStack::new();
@@ -4489,8 +4497,8 @@ fn white_city_add_elite_draws_from_front_of_unit_deck() {
         vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)]
     );
     assert_eq!(
-        state.decks.unit_deck,
-        vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)]
+        state.decks.elite_unit_deck,
+        vec![mk_types::ids::UnitId::from(UNIT_ALTEM_GUARDIANS)]
     );
 }
 
@@ -4659,7 +4667,10 @@ fn shield_bonus_once_per_turn() {
     let pid = state.players[0].id.clone();
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     hex.shield_tokens.push(pid.clone());
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES), mk_types::ids::UnitId::from(UNIT_UTEM_CROSSBOWMEN)];
+    state.decks.elite_unit_deck = vec![
+        mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES),
+        mk_types::ids::UnitId::from(UNIT_ALTEM_GUARDIANS),
+    ];
 
     // First purchase: 1 influence + 1 shield = 2 (enough for elite add at cost 2)
     let epoch = state.action_epoch;
@@ -9391,4 +9402,325 @@ fn mine_liberation_order_independent_scenario_end_and_round_cutoff() {
 
     assert!(state_c.scenario_end_triggered);
     assert_eq!(state_c.final_turns_remaining, Some(3));
+}
+
+// =========================================================================
+// Regression tests: Conquered Mage Tower recruitment, White City Elite offer,
+// and mid-round Unit reward non-replenishment
+// =========================================================================
+
+#[test]
+fn mage_tower_non_owner_recruits_in_standard_multiplayer() {
+    use mk_data::scenarios::{get_scenario, SCENARIO_FULL_CONQUEST_2P};
+    use mk_data::units::UNIT_ILLUSIONISTS;
+
+    let config = get_scenario(SCENARIO_FULL_CONQUEST_2P).unwrap();
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        config,
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 1;
+
+    let p0_id = state.players[0].id.clone();
+    let tower_coord = HexCoord { q: 99, r: 99 };
+    state.map.hexes.insert(
+        tower_coord.key(),
+        HexState {
+            coord: tower_coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(Site {
+                site_type: SiteType::MageTower,
+                owner: Some(p0_id.clone()),
+                is_conquered: true,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: vec![p0_id],
+        },
+    );
+
+    // P1 (non-owner) stands on P0-conquered Mage Tower in standard MP (!mage_towers_are_ownable)
+    state.players[0].position = Some(HexCoord { q: 0, r: 0 });
+    state.players[1].position = Some(tower_coord);
+    state.players[1].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[1].influence_points = 10;
+    state.offers.units = vec![UnitId::from(UNIT_ILLUSIONISTS)];
+
+    let undo = UndoStack::new();
+    let actions = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    let recruit_action = actions
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_ILLUSIONISTS))
+        .cloned();
+    assert!(
+        recruit_action.is_some(),
+        "Standard MP non-owner must be able to recruit at any conquered Mage Tower"
+    );
+
+    let mut undo_mut = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo_mut, 1, &recruit_action.unwrap(), epoch)
+        .expect("Non-owner RecruitUnit at conquered Mage Tower must succeed");
+    assert!(
+        state.players[1]
+            .units
+            .iter()
+            .any(|u| u.unit_id.as_str() == UNIT_ILLUSIONISTS),
+        "Recruited Mage Tower unit should be added to non-owner player"
+    );
+}
+
+#[test]
+fn mage_tower_ally_recruits_and_rival_blocked_in_conquer_and_hold_teams() {
+    use mk_data::scenarios::{get_scenario, SCENARIO_CONQUER_AND_HOLD_4P};
+    use mk_data::units::UNIT_ILLUSIONISTS;
+
+    let mut config = get_scenario(SCENARIO_CONQUER_AND_HOLD_4P).unwrap();
+    config.teams_enabled = true;
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+        config,
+        SCENARIO_CONQUER_AND_HOLD_4P,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].team = Some(Team::TeamA);
+    state.players[1].team = Some(Team::TeamA);
+    state.players[2].team = Some(Team::TeamB);
+    state.players[3].team = Some(Team::TeamB);
+
+    let p0_id = state.players[0].id.clone();
+    let tower_coord = HexCoord { q: 99, r: 99 };
+    state.map.hexes.insert(
+        tower_coord.key(),
+        HexState {
+            coord: tower_coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(Site {
+                site_type: SiteType::MageTower,
+                owner: Some(p0_id.clone()),
+                is_conquered: true,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: vec![p0_id],
+        },
+    );
+
+    // P1 (ally on TeamA) stands on P0's ownable Mage Tower and recruits
+    state.current_player_index = 1;
+    state.players[0].position = Some(HexCoord { q: 0, r: 0 });
+    state.players[1].position = Some(tower_coord);
+    state.players[1].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[1].influence_points = 10;
+    state.offers.units = vec![UnitId::from(UNIT_ILLUSIONISTS)];
+
+    let undo = UndoStack::new();
+    let ally_actions = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    let recruit_action = ally_actions
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_ILLUSIONISTS))
+        .cloned();
+    assert!(
+        recruit_action.is_some(),
+        "Conquer and Hold 2v2 ally must be able to recruit at an allied Mage Tower"
+    );
+
+    let mut undo_mut = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo_mut, 1, &recruit_action.unwrap(), epoch)
+        .expect("Ally RecruitUnit at ownable Mage Tower must succeed");
+
+    // P2 (rival on TeamB) must NOT be allowed to recruit at TeamA's ownable Mage Tower
+    state.current_player_index = 2;
+    state.players[1].position = Some(HexCoord { q: 0, r: 0 });
+    state.players[2].position = Some(tower_coord);
+    state.players[2].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[2].influence_points = 10;
+    state.offers.units = vec![UnitId::from(UNIT_ILLUSIONISTS)];
+
+    let rival_actions = enumerate_legal_actions_with_undo(&state, 2, &UndoStack::new());
+    assert!(
+        !rival_actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::RecruitUnit { .. })),
+        "Rival must NOT be able to recruit at an enemy-owned Mage Tower in Conquer and Hold"
+    );
+}
+
+#[test]
+fn white_city_add_elite_draws_from_elite_deck_leaving_regular_deck_untouched() {
+    use mk_data::scenarios::{get_scenario, SCENARIO_SOLO_CONQUEST};
+
+    let config = get_scenario(SCENARIO_SOLO_CONQUEST).unwrap();
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        42,
+        Hero::Arythea,
+        config,
+        SCENARIO_SOLO_CONQUEST,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    place_player_on_conquered_city(&mut state, BasicManaColor::White);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 5;
+
+    assert!(
+        !state.decks.elite_unit_deck.is_empty(),
+        "Solo Conquest must initialize non-empty elite_unit_deck"
+    );
+    let top_elite = state.decks.elite_unit_deck[0].clone();
+    let elite_len_before = state.decks.elite_unit_deck.len();
+    let regular_deck_before = state.decks.unit_deck.clone();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AddEliteToOffer, epoch).unwrap();
+
+    assert_eq!(
+        state.offers.units.last(),
+        Some(&top_elite),
+        "AddEliteToOffer must add the top card from elite_unit_deck"
+    );
+    assert_eq!(
+        state.decks.elite_unit_deck.len(),
+        elite_len_before - 1,
+        "AddEliteToOffer must pop from elite_unit_deck"
+    );
+    assert_eq!(
+        state.decks.unit_deck, regular_deck_before,
+        "AddEliteToOffer must leave regular unit_deck untouched"
+    );
+
+    // Even when regular unit_deck is empty, AddEliteToOffer must still be legal if elite_unit_deck is non-empty
+    state.decks.unit_deck.clear();
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(
+        actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::AddEliteToOffer)),
+        "AddEliteToOffer must be enumerated when elite_unit_deck is non-empty even if unit_deck is empty"
+    );
+}
+
+#[test]
+fn select_unit_reward_does_not_replenish_unit_offer_mid_round() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].command_tokens = 2;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS), UnitId::from(UNIT_HERBALIST)];
+    state.decks.unit_deck = vec![UnitId::from(UNIT_FORESTERS)];
+    state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
+        reward: SiteReward::Unit,
+        reward_index: 0,
+    });
+
+    let epoch = state.action_epoch;
+    let mut undo = UndoStack::new();
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectReward {
+            card_id: CardId::from(UNIT_PEASANTS),
+            unit_id: Some(UnitId::from(UNIT_PEASANTS)),
+            reward_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.players[0]
+            .units
+            .iter()
+            .any(|u| u.unit_id.as_str() == UNIT_PEASANTS),
+        "Selected unit reward must be added to player"
+    );
+    assert_eq!(
+        state.offers.units,
+        vec![UnitId::from(UNIT_HERBALIST)],
+        "Unit offer must NOT be replenished mid-round after taking a Unit reward"
+    );
+    assert_eq!(
+        state.decks.unit_deck,
+        vec![UnitId::from(UNIT_FORESTERS)],
+        "Regular unit deck must remain untouched when taking a Unit reward"
+    );
+}
+
+#[test]
+fn disband_unit_for_reward_does_not_replenish_unit_offer_mid_round() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].command_tokens = 1;
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.offers.units = vec![UnitId::from(UNIT_HERBALIST)];
+    state.decks.unit_deck = vec![UnitId::from(UNIT_FORESTERS)];
+    state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
+        reward: SiteReward::Unit,
+        reward_index: 0,
+    });
+
+    let epoch = state.action_epoch;
+    let mut undo = UndoStack::new();
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DisbandUnitForReward {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            reward_unit_id: UnitId::from(UNIT_HERBALIST),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.players[0]
+            .units
+            .iter()
+            .any(|u| u.unit_id.as_str() == UNIT_HERBALIST),
+        "Reward unit must replace disbanded unit"
+    );
+    assert!(
+        state.offers.units.is_empty(),
+        "Unit offer must NOT be replenished mid-round after DisbandUnitForReward"
+    );
+    assert_eq!(
+        state.decks.unit_deck,
+        vec![UnitId::from(UNIT_FORESTERS)],
+        "Regular unit deck must remain untouched after DisbandUnitForReward"
+    );
 }

@@ -375,10 +375,10 @@ pub(super) fn enumerate_site_actions(
                         actions.push(LegalAction::BuyArtifact);
                     }
                 }
-                // Elite unit add: pay 2 influence to add unit from deck to offer
+                // Elite unit add: pay 2 influence to add elite unit from elite deck to offer
                 BasicManaColor::White => {
                     if effective_influence >= CITY_ELITE_UNIT_COST
-                        && !state.decks.unit_deck.is_empty()
+                        && !state.decks.elite_unit_deck.is_empty()
                     {
                         actions.push(LegalAction::AddEliteToOffer);
                     }

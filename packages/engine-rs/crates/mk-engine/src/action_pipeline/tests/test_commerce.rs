@@ -348,7 +348,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
         );
         state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
         state.players[0].influence_points = 5;
-        state.decks.unit_deck = vec![UnitId::from(UNIT_ALTEM_MAGES)];
+        state.decks.elite_unit_deck = vec![UnitId::from(UNIT_ALTEM_MAGES)];
         state.offers.units = vec![UnitId::from(UNIT_PEASANTS), UnitId::from(UNIT_SCOUTS)];
 
         let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -497,7 +497,7 @@ fn rejected_city_purchases_preserve_state_and_undo_stack() {
         );
     }
 
-    // 3. Empty unit deck on AddEliteToOffer (must NOT silently consume influence or clear undo)
+    // 3. Empty elite unit deck on AddEliteToOffer (must NOT silently consume influence or clear undo)
     {
         let mut state = setup_playing_game(vec![CARD_MARCH]);
         let p0 = state.players[0].id.clone();
@@ -512,7 +512,7 @@ fn rejected_city_purchases_preserve_state_and_undo_stack() {
         state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
         state.players[0].reputation = 2;
         state.players[0].influence_points = 10;
-        state.decks.unit_deck.clear();
+        state.decks.elite_unit_deck.clear();
 
         let mut undo = UndoStack::new();
         undo.save(&state);
@@ -521,7 +521,7 @@ fn rejected_city_purchases_preserve_state_and_undo_stack() {
             &mut state,
             &mut undo,
             &LegalAction::AddEliteToOffer,
-            "AddEliteToOffer with empty unit_deck",
+            "AddEliteToOffer with empty elite_unit_deck",
         );
     }
 
