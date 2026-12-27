@@ -1239,6 +1239,7 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
                 die_id: None,
                 token_index: Some(0),
                 cannot_power_spells: false,
+                is_immediate_spend: false,
             }],
         },
     ));

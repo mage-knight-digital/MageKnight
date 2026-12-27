@@ -22,6 +22,7 @@ pub mod combat;
 mod cooperative;
 pub(crate) mod explore;
 mod faction_tokens;
+mod immediate_mana;
 mod movement;
 mod pending;
 mod returnable_skills;
@@ -41,6 +42,8 @@ use mk_types::legal_action::{LegalAction, LegalActionSet};
 use mk_types::state::*;
 
 use crate::undo::UndoStack;
+
+pub(crate) use self::immediate_mana::is_action_allowed_during_immediate_spend;
 
 use self::cards::{enumerate_combat_cards, enumerate_normal_cards};
 use self::combat::{
@@ -238,6 +241,13 @@ pub fn enumerate_legal_actions_with_undo(
                     if is_active_player(state, player_idx) && undo.can_undo() {
                         actions.push(LegalAction::Undo);
                     }
+                    if state.players[player_idx].has_immediate_spend_mana() {
+                        immediate_mana::retain_immediate_spend_actions(
+                            state,
+                            player_idx,
+                            &mut actions,
+                        );
+                    }
                 }
             }
         }
@@ -248,9 +258,11 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
-    // Out-of-turn interactive skill returns: non-active players can return skills (outside AssignDamage).
+    // Out-of-turn interactive skill returns: non-active players can return skills (outside AssignDamage),
+    // except while any player is inside an atomic immediate-spend mana window.
     if !is_active_player(state, player_idx) {
         if state.round_phase == RoundPhase::PlayerTurns
+            && !state.players.iter().any(PlayerState::has_immediate_spend_mana)
             && state
                 .combat
                 .as_ref()
@@ -349,6 +361,9 @@ pub fn enumerate_legal_actions_with_undo(
             if undo.can_undo() {
                 actions.push(LegalAction::Undo);
             }
+            if player.has_immediate_spend_mana() {
+                immediate_mana::retain_immediate_spend_actions(state, player_idx, &mut actions);
+            }
         }
         return LegalActionSet {
             epoch,
@@ -360,6 +375,9 @@ pub fn enumerate_legal_actions_with_undo(
     // Cooperative assault Pre-Move window (sequential combat, before moving into city).
     if crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx) {
         cooperative::enumerate_cooperative_pre_move(state, player_idx, undo, &mut actions);
+        if player.has_immediate_spend_mana() {
+            immediate_mana::retain_immediate_spend_actions(state, player_idx, &mut actions);
+        }
         return LegalActionSet {
             epoch,
             player_idx,
@@ -370,6 +388,9 @@ pub fn enumerate_legal_actions_with_undo(
     // Volkare cooperative assault Pre-Move window (sequential combat, before entering Volkare's hex).
     if crate::volkare_coop::is_in_pre_move(state, player_idx) {
         cooperative::enumerate_volkare_coop_pre_move(state, player_idx, undo, &mut actions);
+        if player.has_immediate_spend_mana() {
+            immediate_mana::retain_immediate_spend_actions(state, player_idx, &mut actions);
+        }
         return LegalActionSet {
             epoch,
             player_idx,
@@ -456,6 +477,9 @@ pub fn enumerate_legal_actions_with_undo(
         if undo.can_undo() {
             actions.push(LegalAction::Undo);
         }
+        if player.has_immediate_spend_mana() {
+            immediate_mana::retain_immediate_spend_actions(state, player_idx, &mut actions);
+        }
         return LegalActionSet {
             epoch,
             player_idx,
@@ -489,6 +513,9 @@ pub fn enumerate_legal_actions_with_undo(
     }
     cooperative::enumerate_cooperative_actions(state, player_idx, &mut actions);
     enumerate_turn_options(state, player_idx, undo, &mut actions);
+    if player.has_immediate_spend_mana() {
+        immediate_mana::retain_immediate_spend_actions(state, player_idx, &mut actions);
+    }
 
     LegalActionSet {
         epoch,
@@ -679,6 +706,7 @@ pub(crate) fn can_execute_return_interactive_skill(state: &GameState, player_idx
                 )
             })
         || interactive_combat_overseer_player_id(state).is_some()
+        || state.players.iter().any(PlayerState::has_immediate_spend_mana)
         || state
             .combat
             .as_ref()
