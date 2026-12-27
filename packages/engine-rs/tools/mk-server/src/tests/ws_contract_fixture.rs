@@ -353,6 +353,13 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             unit_id: unit_id.clone(),
             offer_index: 0,
             influence_cost: 4,
+            use_bonds_of_loyalty: false,
+        },
+        LegalAction::RecruitUnit {
+            unit_id: unit_id.clone(),
+            offer_index: 0,
+            influence_cost: 0,
+            use_bonds_of_loyalty: true,
         },
         LegalAction::ActivateUnit {
             unit_instance_id: unit_instance_id.clone(),

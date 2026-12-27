@@ -36,12 +36,13 @@ import {
   HexTooltip,
   SiteTooltipContent,
 } from "../src/components/HexTooltip";
-import type {
-  ClientCombatState,
-  ClientHexEnemy,
-  ClientHexState,
-  ClientSite,
-  LegalAction,
+import {
+  SKILL_NOROWAS_BONDS_OF_LOYALTY,
+  type ClientCombatState,
+  type ClientHexEnemy,
+  type ClientHexState,
+  type ClientSite,
+  type LegalAction,
 } from "../src/rust/types";
 import { disposeAllTextures } from "../src/utils/pixiTextureLoader";
 import {
@@ -715,6 +716,78 @@ describe("PlayerHand unit click with updated playerUnits", () => {
       // Finding 6: Switching away from Units clears the unit overlay so Hand is interactive
       await act(async () => findTab("Hand")?.click());
       expect(harness.host.querySelector('[data-testid="overlay-probe"]')?.textContent).toBe("false");
+    } finally {
+      disposeAllTextures();
+      assetsSpy.mockRestore();
+      fetchSpy.mockRestore();
+      app.destroy(true);
+      await harness.cleanup();
+    }
+  });
+
+  it("displays Bonds of Loyalty effective command slot total in PlayerHand Units tab and UnitRow", async () => {
+    const harness = createPixiDomHarness();
+    const fetchSpy = stubAtlasFetch();
+    const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => createTestTexture());
+    const { app, overlayLayer } = createMockPixiApp();
+
+    const state = createMinimalState({
+      turnOrder: ["player_0"],
+      players: [
+        createMinimalPlayer({
+          hero: "norowas",
+          commandTokens: 1,
+          skills: [SKILL_NOROWAS_BONDS_OF_LOYALTY],
+          bondsOfLoyaltyUnitInstanceId: "unit_bonds",
+          hand: [CARD_MARCH],
+          units: [
+            {
+              instanceId: "unit_bonds",
+              unitId: UNIT_PEASANTS,
+              level: 1,
+              state: UNIT_STATE_READY,
+              wounded: false,
+              woundCount: 0,
+            },
+          ],
+        }),
+      ],
+    });
+
+    try {
+      await act(async () => {
+        harness.root.render(
+          <GameContext.Provider value={createMockGameContext(state, [])}>
+            <AnimationDispatcherProvider>
+              <GameIntroProvider initialComplete>
+                <OverlayProvider>
+                  <PixiAppProvider>
+                    <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+                      <CardInteractionProvider>
+                        <PlayerHand />
+                      </CardInteractionProvider>
+                    </PixiTestBinder>
+                  </PixiAppProvider>
+                </OverlayProvider>
+              </GameIntroProvider>
+            </AnimationDispatcherProvider>
+          </GameContext.Provider>
+        );
+        await Promise.resolve();
+      });
+
+      const unitsTab = Array.from(harness.host.querySelectorAll<HTMLButtonElement>(".hero-mat__tab"))
+        .find((b) => b.textContent?.startsWith("Units"));
+      expect(unitsTab?.textContent).toBe("Units 1 of 2");
+      expect(unitsTab?.title).toBe("Your units, 1 of 2 command tokens used (E)");
+
+      await act(async () => unitsTab?.click());
+      expect(harness.host.querySelector('[data-testid="unit-bonds-unit_bonds"]')?.textContent).toBe(
+        "Bonds of Loyalty"
+      );
+      expect(harness.host.querySelector(".unit-row__empty")?.textContent).toBe(
+        "Room for another Unit"
+      );
     } finally {
       disposeAllTextures();
       assetsSpy.mockRestore();

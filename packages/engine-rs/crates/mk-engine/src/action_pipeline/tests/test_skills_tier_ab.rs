@@ -1754,53 +1754,67 @@ fn bonds_acquire_adds_two_regular_units_to_offer() {
 }
 
 #[test]
-fn bonds_single_discount_slot_auto_binds_and_refreshes_on_destruction() {
+fn bonds_single_discount_slot_binds_on_choice_and_refreshes_on_destruction() {
     let (mut state, mut undo) = setup_village_for_bonds(3, 20);
     // Level 3: 2 normal slots + 1 Bonds = 3 total slots.
     assert_eq!(state.players[0].command_tokens, 2);
 
-    // 1st RecruitUnit (Foresters, cost 5) gets -5 -> 0 cost and binds Bonds slot.
+    // Both normal (cost 5) and Bonds (cost 0) options are enumerated for Foresters.
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let first_recruit = legal
+    let foresters_actions: Vec<&LegalAction> = legal
         .actions
         .iter()
-        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_FORESTERS))
-        .expect("Foresters should be recruitable")
-        .clone();
-    assert!(matches!(
-        first_recruit,
-        LegalAction::RecruitUnit {
-            influence_cost: 0,
-            ..
-        }
-    ));
+        .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_FORESTERS))
+        .collect();
+    assert_eq!(
+        foresters_actions,
+        vec![
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 5,
+                use_bonds_of_loyalty: false,
+            },
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            },
+        ],
+        "With both normal and Bonds slots open, enumeration must emit normal then Bonds"
+    );
+
+    // 1st RecruitUnit: choose Bonds slot (Foresters, cost 5 -> 0) and bind Bonds slot.
+    let first_recruit = foresters_actions[1].clone();
     apply_legal_action(&mut state, &mut undo, 0, &first_recruit, legal.epoch).unwrap();
 
     let first_inst = state.players[0].units[0].instance_id.clone();
     assert_eq!(
         state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
         Some(&first_inst),
-        "1st recruited unit must bind the Bonds slot so -5 cannot repeat"
+        "Choosing the Bonds slot must bind bonds_of_loyalty_unit_instance_id"
     );
     assert_eq!(state.players[0].influence_points, 20);
 
-    // 2nd RecruitUnit (Peasants, cost 4) must pay full cost (no -5 repeat).
+    // 2nd RecruitUnit (Peasants, cost 4): Bonds is occupied, so only normal slot at full cost is legal.
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let second_recruit = legal
+    let peasants_actions: Vec<&LegalAction> = legal
         .actions
         .iter()
-        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS))
-        .expect("Peasants should be recruitable")
-        .clone();
+        .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS))
+        .collect();
     assert_eq!(
-        second_recruit,
-        LegalAction::RecruitUnit {
+        peasants_actions,
+        vec![&LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_PEASANTS),
             offer_index: 0,
             influence_cost: 4,
-        },
-        "2nd recruited unit must not receive -5 discount"
+            use_bonds_of_loyalty: false,
+        }],
+        "2nd recruited unit must not receive -5 discount while Bonds slot is occupied"
     );
+    let second_recruit = peasants_actions[0].clone();
     apply_legal_action(&mut state, &mut undo, 0, &second_recruit, legal.epoch).unwrap();
     assert_eq!(state.players[0].influence_points, 16);
 
@@ -1835,20 +1849,30 @@ fn bonds_single_discount_slot_auto_binds_and_refreshes_on_destruction() {
         "Destroying the Bonds unit clears the Bonds slot"
     );
 
-    // Next RecruitUnit (Thugs, cost 5) receives -5 again and rebinds the Bonds slot.
+    // Next RecruitUnit (Thugs, cost 5): both normal (5) and Bonds (0) are available again.
     state.combat = None;
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let third_recruit = legal
         .actions
         .iter()
-        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_THUGS))
-        .expect("Thugs should be recruitable")
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::RecruitUnit {
+                    unit_id,
+                    use_bonds_of_loyalty: true,
+                    ..
+                } if unit_id.as_str() == UNIT_THUGS
+            )
+        })
+        .expect("Thugs should be recruitable into refreshed Bonds slot")
         .clone();
     assert!(matches!(
         third_recruit,
         LegalAction::RecruitUnit {
             influence_cost: 0,
+            use_bonds_of_loyalty: true,
             ..
         }
     ));
@@ -1864,6 +1888,295 @@ fn bonds_single_discount_slot_auto_binds_and_refreshes_on_destruction() {
         state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
         Some(&thugs_inst)
     );
+}
+
+#[test]
+fn bonds_player_can_choose_normal_slot_first_then_bind_bonds_later_and_undo() {
+    let (mut state, mut undo) = setup_village_for_bonds(3, 20);
+    // Level 3: 2 normal slots + 1 Bonds = 3 total slots.
+
+    // 1. Recruit Foresters into a NORMAL slot at full cost (5) -> Bonds stays None.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let normal_foresters = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_FORESTERS),
+        offer_index: 0,
+        influence_cost: 5,
+        use_bonds_of_loyalty: false,
+    };
+    assert!(legal.actions.contains(&normal_foresters));
+    apply_legal_action(&mut state, &mut undo, 0, &normal_foresters, legal.epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 15);
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id, None,
+        "Recruiting into a normal slot must keep Bonds of Loyalty empty"
+    );
+
+    // 2. Recruit Peasants into the BONDS slot (cost 4 -> 0) -> binds Peasants.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let bonds_peasants = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 0,
+        use_bonds_of_loyalty: true,
+    };
+    assert!(legal.actions.contains(&bonds_peasants));
+    apply_legal_action(&mut state, &mut undo, 0, &bonds_peasants, legal.epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 15);
+    assert_eq!(state.players[0].units.len(), 2);
+    let peasants_inst = state.players[0].units[1].instance_id.clone();
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+        Some(&peasants_inst)
+    );
+
+    // 3. 3rd unit (Thugs, cost 5): only normal slot remains (1 normal left, Bonds occupied).
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let thugs_actions: Vec<&LegalAction> = legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_THUGS))
+        .collect();
+    assert_eq!(
+        thugs_actions,
+        vec![&LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_THUGS),
+            offer_index: 0,
+            influence_cost: 5,
+            use_bonds_of_loyalty: false,
+        }]
+    );
+
+    // 4. Single-step Undo rolls back the Bonds Peasants recruitment cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(state.players[0].influence_points, 15);
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id, None,
+        "1-step Undo must clear bonds_of_loyalty_unit_instance_id"
+    );
+}
+
+#[test]
+fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() {
+    // A. Only Bonds affordable (3 Influence vs Foresters cost 5 normal / 0 Bonds):
+    //    only use_bonds_of_loyalty: true is enumerated, forged false is rejected.
+    {
+        let (mut state, mut undo) = setup_village_for_bonds(3, 3);
+        state.offers.units = vec![UnitId::from(UNIT_FORESTERS)];
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let recruit_actions: Vec<&LegalAction> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::RecruitUnit { .. }))
+            .collect();
+        assert_eq!(
+            recruit_actions,
+            vec![&LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            }]
+        );
+        let before_undo_depth = undo.depth();
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 5,
+                use_bonds_of_loyalty: false,
+            },
+            legal.epoch,
+        );
+        assert!(err.is_err(), "Unaffordable normal recruit must be rejected");
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
+    }
+
+    // B. Normal slots full (Level 1 = 1 normal slot, 1 normal unit owned), Bonds empty:
+    //    only use_bonds_of_loyalty: true is enumerated, forged false is rejected.
+    {
+        const INSTANCE_EXISTING: &str = "unit_existing";
+        let (mut state, mut undo) = setup_village_for_bonds(1, 20);
+        state.offers.units = vec![UnitId::from(UNIT_FORESTERS)];
+        state.players[0]
+            .units
+            .push(make_unit(INSTANCE_EXISTING, UNIT_PEASANTS, 1, false));
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let recruit_actions: Vec<&LegalAction> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::RecruitUnit { .. }))
+            .collect();
+        assert_eq!(
+            recruit_actions,
+            vec![&LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            }]
+        );
+        let before_undo_depth = undo.depth();
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 5,
+                use_bonds_of_loyalty: false,
+            },
+            legal.epoch,
+        );
+        assert!(
+            err.is_err(),
+            "Forged normal recruit when only Bonds slot is empty must be rejected"
+        );
+        assert_eq!(state.players[0].units.len(), 1);
+        assert_eq!(undo.depth(), before_undo_depth);
+    }
+
+    // C. Equal zero cost (normal_cost == bonds_cost == 0 via Thugs reversed reputation):
+    //    BOTH normal and Bonds actions must still be enumerated and produce distinct bindings.
+    {
+        let (state, undo) = setup_village_for_bonds(3, 2);
+        let mut state = state;
+        state.players[0].reputation = -5; // Thugs reversed rep lowers cost to 0 even for normal slot.
+        state.offers.units = vec![UnitId::from(UNIT_THUGS)];
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let recruit_actions: Vec<&LegalAction> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::RecruitUnit { .. }))
+            .collect();
+        assert_eq!(
+            recruit_actions,
+            vec![
+                &LegalAction::RecruitUnit {
+                    unit_id: UnitId::from(UNIT_THUGS),
+                    offer_index: 0,
+                    influence_cost: 0,
+                    use_bonds_of_loyalty: false,
+                },
+                &LegalAction::RecruitUnit {
+                    unit_id: UnitId::from(UNIT_THUGS),
+                    offer_index: 0,
+                    influence_cost: 0,
+                    use_bonds_of_loyalty: true,
+                },
+            ],
+            "Both normal and Bonds slots must be offered even when normal_cost == bonds_cost == 0"
+        );
+        let normal_action = recruit_actions[0].clone();
+        let bonds_action = recruit_actions[1].clone();
+
+        let mut normal_state = state.clone();
+        let mut normal_undo = UndoStack::new();
+        apply_legal_action(&mut normal_state, &mut normal_undo, 0, &normal_action, legal.epoch)
+            .unwrap();
+        assert_eq!(normal_state.players[0].bonds_of_loyalty_unit_instance_id, None);
+
+        let mut bonds_state = state;
+        let mut bonds_undo = UndoStack::new();
+        apply_legal_action(&mut bonds_state, &mut bonds_undo, 0, &bonds_action, legal.epoch)
+            .unwrap();
+        assert_eq!(
+            bonds_state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+            Some(&bonds_state.players[0].units[0].instance_id)
+        );
+    }
+
+    // D. Forged use_bonds_of_loyalty: true without skill, when already occupied, or with mismatched cost.
+    {
+        let (mut state, mut undo) = setup_village_for_bonds(3, 20);
+        state.offers.units = vec![UnitId::from(UNIT_FORESTERS)];
+
+        // Mismatched costs (normal with discounted cost / Bonds with undiscounted cost)
+        let epoch = state.action_epoch;
+        let before_undo_depth = undo.depth();
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: false,
+            },
+            epoch,
+        )
+        .is_err());
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
+
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 5,
+                use_bonds_of_loyalty: true,
+            },
+            epoch,
+        )
+        .is_err());
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
+
+        // Without skill
+        state.players[0].skills.clear();
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            },
+            epoch,
+        )
+        .is_err());
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
+
+        // Already occupied Bonds slot
+        const INSTANCE_BOUND: &str = "unit_bound";
+        state.players[0]
+            .skills
+            .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+        let bound_id = mk_types::ids::UnitInstanceId::from(INSTANCE_BOUND);
+        state.players[0]
+            .units
+            .push(make_unit(INSTANCE_BOUND, UNIT_PEASANTS, 1, false));
+        state.players[0].bonds_of_loyalty_unit_instance_id = Some(bound_id);
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            },
+            epoch,
+        )
+        .is_err());
+        assert_eq!(state.players[0].units.len(), 1);
+        assert_eq!(undo.depth(), before_undo_depth);
+    }
 }
 
 #[test]

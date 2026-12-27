@@ -30,6 +30,7 @@ pub(super) fn apply_recruit_unit(
     unit_id: &mk_types::ids::UnitId,
     offer_index: usize,
     influence_cost: u32,
+    use_bonds_of_loyalty: bool,
 ) -> Result<ApplyResult, ApplyError> {
     let plan = commerce::validate_recruit_unit(
         state,
@@ -37,6 +38,7 @@ pub(super) fn apply_recruit_unit(
         unit_id,
         offer_index,
         influence_cost,
+        use_bonds_of_loyalty,
     )
     .map_err(ApplyError::InternalError)?;
 
@@ -68,11 +70,8 @@ pub(super) fn apply_recruit_unit(
     state.players[player_idx].units.push(unit);
     counter!("mk_unit_recruited", "unit" => unit_id.as_str().to_string()).increment(1);
 
-    // Bonds of Loyalty: bind the first recruited unit while the Bonds slot is empty
-    // (matches the -5 discount in `compute_unit_recruit_cost`).
-    if state.players[player_idx].bonds_of_loyalty_unit_instance_id.is_none()
-        && commerce::has_bonds_of_loyalty(&state.players[player_idx])
-    {
+    // Bonds of Loyalty: bind only when the player recruited into the Bonds slot.
+    if plan.use_bonds_of_loyalty {
         state.players[player_idx].bonds_of_loyalty_unit_instance_id = Some(inst_id);
     }
 

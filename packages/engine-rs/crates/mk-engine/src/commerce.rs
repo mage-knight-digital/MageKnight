@@ -908,6 +908,36 @@ pub(crate) fn has_bonds_of_loyalty(player: &PlayerState) -> bool {
         .any(|s| s.as_str() == SKILL_NOROWAS_BONDS_OF_LOYALTY)
 }
 
+/// Availability of normal vs. Bonds of Loyalty command slots for recruitment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecruitSlotAvailability {
+    pub has_normal_slot: bool,
+    pub has_bonds_slot: bool,
+}
+
+/// Determine whether `player` has an open normal Command slot and/or an open
+/// Bonds of Loyalty Command slot.
+///
+/// Unconditional invariant: `(has_normal_slot || has_bonds_slot) == (player.units.len() < player_command_slots(player))`.
+pub(crate) fn recruit_slot_availability(player: &PlayerState) -> RecruitSlotAvailability {
+    if player.units.len() >= player_command_slots(player) {
+        return RecruitSlotAvailability {
+            has_normal_slot: false,
+            has_bonds_slot: false,
+        };
+    }
+    let normal_slots = get_level_stats(player.level).command_slots as usize;
+    let has_bonds = has_bonds_of_loyalty(player);
+    let bonds_occupied = has_bonds && player.bonds_of_loyalty_unit_instance_id.is_some();
+    let has_bonds_slot = has_bonds && !bonds_occupied;
+    let normal_units_used = player.units.len().saturating_sub(usize::from(bonds_occupied));
+    let has_normal_slot = normal_units_used < normal_slots;
+    RecruitSlotAvailability {
+        has_normal_slot,
+        has_bonds_slot,
+    }
+}
+
 /// Bind `inst_id` to the Bonds of Loyalty slot when `player` has exceeded their
 /// normal level command slots and the Bonds slot is currently empty.
 pub(crate) fn maybe_bind_overflow_to_bonds_slot(
@@ -958,6 +988,7 @@ pub(crate) fn compute_unit_recruit_cost(
     recruit_site: RecruitSite,
     unit: &UnitDefinition,
     effective_influence: u32,
+    use_bonds_of_loyalty: bool,
 ) -> u32 {
     compute_camp_or_site_recruit_cost(
         state,
@@ -966,6 +997,7 @@ pub(crate) fn compute_unit_recruit_cost(
         Some(recruit_site),
         unit,
         effective_influence,
+        use_bonds_of_loyalty,
     )
 }
 
@@ -978,6 +1010,7 @@ pub(crate) fn compute_camp_or_site_recruit_cost(
     recruit_site: Option<RecruitSite>,
     unit: &UnitDefinition,
     effective_influence: u32,
+    use_bonds_of_loyalty: bool,
 ) -> u32 {
     let player = &state.players[player_idx];
     let has_recruited_hero = player
@@ -1024,8 +1057,8 @@ pub(crate) fn compute_camp_or_site_recruit_cost(
 
     let mut total_cost = (base_cost + rep_delta + camp_mod).max(0) as u32;
 
-    // Bonds of Loyalty: -5 influence when the bonds slot is empty
-    if has_bonds_of_loyalty(player) && player.bonds_of_loyalty_unit_instance_id.is_none() {
+    // Bonds of Loyalty: -5 influence when recruiting into the Bonds command slot
+    if use_bonds_of_loyalty {
         total_cost = total_cost.saturating_sub(5);
     }
 
@@ -1038,6 +1071,7 @@ pub(crate) struct RecruitUnitPlan {
     pub offer_index: usize,
     pub influence_cost: u32,
     pub level: u8,
+    pub use_bonds_of_loyalty: bool,
 }
 
 /// Validate `RecruitUnit` before mutating state or undo stack.
@@ -1047,6 +1081,7 @@ pub(crate) fn validate_recruit_unit(
     unit_id: &UnitId,
     offer_index: usize,
     expected_cost: u32,
+    use_bonds_of_loyalty: bool,
 ) -> Result<RecruitUnitPlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "RecruitUnit")?;
     if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::CannotRecruit) {
@@ -1063,8 +1098,15 @@ pub(crate) fn validate_recruit_unit(
         return Err("RecruitUnit: site does not allow recruitment".into());
     }
 
-    if player.units.len() >= player_command_slots(player) {
+    let slots = recruit_slot_availability(player);
+    if !slots.has_normal_slot && !slots.has_bonds_slot {
         return Err("RecruitUnit: command limit reached".into());
+    }
+    if use_bonds_of_loyalty && !slots.has_bonds_slot {
+        return Err("RecruitUnit: Bonds of Loyalty slot is not available".into());
+    }
+    if !use_bonds_of_loyalty && !slots.has_normal_slot {
+        return Err("RecruitUnit: no normal command slot available".into());
     }
 
     if state.offers.units.get(offer_index) != Some(unit_id) {
@@ -1113,6 +1155,7 @@ pub(crate) fn validate_recruit_unit(
         recruit_site,
         unit_def,
         ctx.effective_influence,
+        use_bonds_of_loyalty,
     );
     if expected_cost != computed_cost {
         return Err(format!(
@@ -1131,6 +1174,7 @@ pub(crate) fn validate_recruit_unit(
         offer_index,
         influence_cost: computed_cost,
         level: unit_def.level,
+        use_bonds_of_loyalty,
     })
 }
 
@@ -1197,14 +1241,15 @@ mod tests {
             RecruitSite::Keep,
             unit_def,
             state.players[0].influence_points,
+            false,
         );
 
         let unit_id = UnitId::from(UNIT_UTEM_GUARDSMEN);
-        assert!(validate_recruit_unit(&state, 0, &unit_id, 0, cost).is_ok());
+        assert!(validate_recruit_unit(&state, 0, &unit_id, 0, cost, false).is_ok());
 
         // Teammate enters the same Keep -> shared non-exempt hex guard rejects recruitment.
         state.players[1].position = Some(keep_hex);
-        let err = validate_recruit_unit(&state, 0, &unit_id, 0, cost)
+        let err = validate_recruit_unit(&state, 0, &unit_id, 0, cost, false)
             .expect_err("recruitment must fail on shared non-exempt hex");
         assert!(
             err.contains("sharing a non-exempt hex"),

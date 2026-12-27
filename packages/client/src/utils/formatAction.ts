@@ -160,7 +160,8 @@ export function formatAction(action: LegalAction): string {
     return `Flip back: ${formatEntityName(action.FlipSkillBack.skill_id)}`;
   }
   if ("RecruitUnit" in action) {
-    return `Recruit ${formatEntityName(action.RecruitUnit.unit_id)}`;
+    const suffix = action.RecruitUnit.use_bonds_of_loyalty ? " (Bonds)" : "";
+    return `Recruit ${formatEntityName(action.RecruitUnit.unit_id)}${suffix}`;
   }
   if ("ActivateUnit" in action) {
     return "Activate unit";

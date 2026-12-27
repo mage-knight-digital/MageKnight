@@ -103,8 +103,9 @@ pub(super) fn enumerate_unit_actions(
         site.and_then(|s| s.city_color)
     };
 
-    // Command limit check (bonds_of_loyalty adds +1 slot)
-    if player.units.len() >= commerce::player_command_slots(player) {
+    // Command limit check (normal slots + Bonds of Loyalty slot)
+    let slots = commerce::recruit_slot_availability(player);
+    if !slots.has_normal_slot && !slots.has_bonds_slot {
         return;
     }
 
@@ -139,25 +140,39 @@ pub(super) fn enumerate_unit_actions(
             continue;
         }
 
-        let total_cost = commerce::compute_camp_or_site_recruit_cost(
-            state,
-            player_idx,
-            site,
-            recruit_site,
-            unit,
-            effective_influence,
-        );
+        // Deterministic order: normal slot (false) first, then Bonds of Loyalty slot (true).
+        for use_bonds_of_loyalty in [false, true] {
+            let slot_open = if use_bonds_of_loyalty {
+                slots.has_bonds_slot
+            } else {
+                slots.has_normal_slot
+            };
+            if !slot_open {
+                continue;
+            }
 
-        // Check player can afford (using effective influence which includes blanket bonus)
-        if effective_influence < total_cost {
-            continue;
+            let total_cost = commerce::compute_camp_or_site_recruit_cost(
+                state,
+                player_idx,
+                site,
+                recruit_site,
+                unit,
+                effective_influence,
+                use_bonds_of_loyalty,
+            );
+
+            // Check player can afford (using effective influence which includes blanket bonus)
+            if effective_influence < total_cost {
+                continue;
+            }
+
+            actions.push(LegalAction::RecruitUnit {
+                unit_id: unit_id.clone(),
+                offer_index: offer_idx,
+                influence_cost: total_cost,
+                use_bonds_of_loyalty,
+            });
         }
-
-        actions.push(LegalAction::RecruitUnit {
-            unit_id: unit_id.clone(),
-            offer_index: offer_idx,
-            influence_cost: total_cost,
-        });
     }
 }
 

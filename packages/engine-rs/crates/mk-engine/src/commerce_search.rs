@@ -477,6 +477,13 @@ fn commerce_state_hash(state: &GameState) -> u64 {
         unit.poisoned.hash(&mut h);
         unit.unit_id.as_str().hash(&mut h);
     }
+    // Distinguish Bonds of Loyalty slot occupancy so normal vs Bonds recruitment
+    // states never collide in the transposition table.
+    p.bonds_of_loyalty_unit_instance_id
+        .as_ref()
+        .and_then(|id| p.units.iter().find(|u| u.instance_id == *id))
+        .map(|u| u.unit_id.as_str())
+        .hash(&mut h);
 
     // Attached banners (relevant for pre-attached Banner of Courage activation)
     p.attached_banners.len().hash(&mut h);
@@ -1395,5 +1402,32 @@ mod tests {
         };
         assert!(action_priority(&flip_back) < action_priority(&use_skill));
         assert_eq!(action_weight(&flip_back), 5);
+    }
+
+    #[test]
+    fn commerce_state_hash_distinguishes_bonds_slot_occupancy() {
+        const INSTANCE_PEASANTS: &str = "unit_0";
+        let mut state = create_solo_game(42, Hero::Norowas);
+        place_initial_tiles(&mut state);
+        let unit_inst = mk_types::ids::UnitInstanceId::from(INSTANCE_PEASANTS);
+        state.players[0].units.push(mk_types::state::PlayerUnit {
+            instance_id: unit_inst.clone(),
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_PEASANTS),
+            level: 1,
+            state: mk_types::enums::UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        let hash_normal = commerce_state_hash(&state);
+        state.players[0].bonds_of_loyalty_unit_instance_id = Some(unit_inst);
+        let hash_bonds = commerce_state_hash(&state);
+        assert_ne!(
+            hash_normal, hash_bonds,
+            "commerce_state_hash must distinguish normal-slot vs Bonds-slot occupancy"
+        );
     }
 }

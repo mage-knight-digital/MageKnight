@@ -561,6 +561,13 @@ mod tests {
                 unit_id: unit_id.clone(),
                 offer_index: 0,
                 influence_cost: 3,
+                use_bonds_of_loyalty: false,
+            },
+            LegalAction::RecruitUnit {
+                unit_id: unit_id.clone(),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
             },
             LegalAction::ReturnInteractiveSkill {
                 skill_id: skill_id.clone(),
