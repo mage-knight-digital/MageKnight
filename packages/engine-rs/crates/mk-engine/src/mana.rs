@@ -522,6 +522,23 @@ pub(crate) fn is_black_mana_allowed(state: &GameState, player_idx: usize) -> boo
         || is_rule_active(state, player_idx, RuleOverride::AllowBlackAtDay)
 }
 
+/// Whether `player_idx` currently has an active `ModifierEffect::EndlessMana`
+/// supplying `color` (e.g. from a powered Ring artifact).
+///
+/// Callers must still enforce Day/Night mana legality (`is_mana_color_allowed` /
+/// `is_black_mana_allowed`): Ring artifacts grant endless Black mana, not the
+/// ability to spend Black mana during Day without an override.
+pub(crate) fn has_endless_mana(state: &GameState, player_idx: usize, color: ManaColor) -> bool {
+    let player_id = &state.players[player_idx].id;
+    state.active_modifiers.iter().any(|modifier| {
+        modifier_applies_to_player(modifier, player_id)
+            && matches!(
+                &modifier.effect,
+                ModifierEffect::EndlessMana { colors } if colors.contains(&color)
+            )
+    })
+}
+
 /// Whether a Source die face is usable under current depletion, night rules
 /// (Night round, Dungeon/Tomb combat, or Necropolis/Graveyard), and rule
 /// overrides (`AllowGoldAtNight`, `AllowBlackAtDay`).
@@ -550,18 +567,19 @@ pub(crate) fn is_die_usable_for_payment(
 /// deterministic priority order rather than adding a payment choice to
 /// `LegalAction::ActivateUnit` / `BuySpell` or introducing a nested pending choice:
 ///
-/// 1. Matching-color token (restricted `cannot_power_spells` tokens first)
-/// 2. Gold wild token (basic colors only, when Gold is allowed; restricted first)
-/// 3. Matching-color shared Source die (in the common Source pool)
-/// 4. Matching-color reserved Mana Steal die
-/// 5. Gold wild shared Source die (basic colors only, when Gold is allowed)
-/// 6. Gold wild reserved Mana Steal die (basic colors only, when Gold is allowed)
-/// 7. Matching-color crystal (permanent inventory preserved last)
+/// 1. Matching-color endless mana (from a powered Ring artifact; consumes nothing)
+/// 2. Matching-color token (restricted `cannot_power_spells` tokens first)
+/// 3. Gold wild token (basic colors only, when Gold is allowed; restricted first)
+/// 4. Matching-color shared Source die (in the common Source pool)
+/// 5. Matching-color reserved Mana Steal die
+/// 6. Gold wild shared Source die (basic colors only, when Gold is allowed)
+/// 7. Gold wild reserved Mana Steal die (basic colors only, when Gold is allowed)
+/// 8. Matching-color crystal (permanent inventory preserved last)
 ///
 /// Keeping payment automatic avoids changing `LegalAction` / WebSocket schemas,
 /// preserves RL action encoding and trained checkpoints, and avoids multiplying
 /// the combat-search branching factor while still preferring ephemeral turn
-/// resources (tokens, then free Source dice) over permanent crystals.
+/// resources (endless mana, tokens, then free Source dice) over permanent crystals.
 ///
 /// For multi-mana costs (Altem Mages Blue+Red, Altars), [`plan_mana_payment`]
 /// performs an exact search over these priority categories so a greedy pick on
@@ -569,6 +587,7 @@ pub(crate) fn is_die_usable_for_payment(
 /// crystal and Red needs the die) never falsely rejects an affordable payment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ManaPaymentSource {
+    Endless(ManaColor),
     Token {
         index: usize,
         color: ManaColor,
@@ -583,14 +602,14 @@ pub(crate) enum ManaPaymentSource {
 impl ManaPaymentSource {
     pub(crate) fn color(&self) -> ManaColor {
         match self {
-            Self::Token { color, .. } | Self::Die { color, .. } => *color,
+            Self::Endless(color) | Self::Token { color, .. } | Self::Die { color, .. } => *color,
             Self::Crystal(basic) => ManaColor::from(*basic),
         }
     }
 
     pub(crate) fn to_source_info(&self) -> ManaSourceInfo {
         match self {
-            Self::Token { color, .. } => ManaSourceInfo {
+            Self::Endless(color) | Self::Token { color, .. } => ManaSourceInfo {
                 source_type: ManaSourceType::Token,
                 color: *color,
                 die_id: None,
@@ -750,6 +769,7 @@ impl PaymentSearchState {
 /// One step of the automatic payment priority (see [`ManaPaymentSource`]).
 #[derive(Clone, Copy)]
 enum PaymentCategory {
+    Endless,
     MatchingToken,
     GoldToken,
     MatchingSharedDie,
@@ -760,7 +780,8 @@ enum PaymentCategory {
 }
 
 /// The single source of truth for automatic mana payment priority.
-const PAYMENT_PRIORITY: [PaymentCategory; 7] = [
+const PAYMENT_PRIORITY: [PaymentCategory; 8] = [
+    PaymentCategory::Endless,
     PaymentCategory::MatchingToken,
     PaymentCategory::GoldToken,
     PaymentCategory::MatchingSharedDie,
@@ -771,6 +792,7 @@ const PAYMENT_PRIORITY: [PaymentCategory; 7] = [
 ];
 
 enum BorrowedManaPayment<'a> {
+    Endless(ManaColor),
     Token {
         index: usize,
         color: ManaColor,
@@ -785,6 +807,7 @@ enum BorrowedManaPayment<'a> {
 impl BorrowedManaPayment<'_> {
     fn into_owned(self) -> ManaPaymentSource {
         match self {
+            Self::Endless(color) => ManaPaymentSource::Endless(color),
             Self::Token { index, color } => ManaPaymentSource::Token { index, color },
             Self::Die { die_id, color } => ManaPaymentSource::Die {
                 die_id: die_id.clone(),
@@ -842,6 +865,8 @@ fn payment_candidates<'a, 's>(
     PAYMENT_PRIORITY
         .into_iter()
         .filter_map(move |category| match category {
+            PaymentCategory::Endless => has_endless_mana(state, player_idx, needed)
+                .then_some((BorrowedManaPayment::Endless(needed), false)),
             PaymentCategory::MatchingToken => token(needed),
             PaymentCategory::GoldToken => allow_gold_wild.then(|| token(ManaColor::Gold)).flatten(),
             PaymentCategory::MatchingSharedDie => die(needed, true),
@@ -913,9 +938,9 @@ pub(crate) fn usable_source_dice(
         .filter(move |die| is_die_usable_for_payment(die, state, player_idx))
 }
 
-/// Deduplicated single-mana sources spendable right now (tokens, usable Source
-/// dice, then crystals), honoring night mana rules (e.g. Graveyards disallow
-/// Gold and allow Black even during Day).
+/// Deduplicated single-mana sources spendable right now (endless mana/tokens,
+/// usable Source dice, then crystals), honoring night mana rules (e.g.
+/// Graveyards disallow Gold and allow Black even during Day).
 pub(crate) fn usable_single_mana_sources(
     state: &GameState,
     player_idx: usize,
@@ -937,7 +962,8 @@ pub(crate) fn usable_single_mana_sources(
         ManaColor::Black,
     ] {
         if is_mana_color_allowed(state, player_idx, color)
-            && player.pure_mana.iter().any(|token| token.color == color)
+            && (has_endless_mana(state, player_idx, color)
+                || player.pure_mana.iter().any(|token| token.color == color))
         {
             push_unique(
                 &mut sources,
@@ -1025,6 +1051,7 @@ fn search_mana_payment(
     for (candidate, uses_shared_die) in candidates {
         let prev_budget = search.shared_dice_budget;
         match &candidate {
+            ManaPaymentSource::Endless(_) => {}
             ManaPaymentSource::Token { index, .. } => search.used_token_indices.push(*index),
             ManaPaymentSource::Die { die_id, color } => {
                 search.used_die_ids.push(die_id.clone());
@@ -1049,6 +1076,7 @@ fn search_mana_payment(
         search.plan.pop();
         search.shared_dice_budget = prev_budget;
         match &candidate {
+            ManaPaymentSource::Endless(_) => {}
             ManaPaymentSource::Token { .. } => {
                 search.used_token_indices.pop();
             }
@@ -1239,7 +1267,7 @@ pub(crate) fn consume_mana_payment_plan(
 
     for src in plan {
         match src {
-            ManaPaymentSource::Token { .. } => {}
+            ManaPaymentSource::Endless(_) | ManaPaymentSource::Token { .. } => {}
             ManaPaymentSource::Die { die_id, .. } => {
                 if !spend_source_die(state, player_idx, die_id.as_str()) {
                     return Err(format!(
@@ -1336,16 +1364,24 @@ pub(crate) fn validate_mana_sources_for_costs(
 
         match source.source_type {
             ManaSourceType::Token => {
-                let index = find_unused_token(&player.pure_mana, source.color, &used_token_indices)
-                    .ok_or_else(|| format!("missing {:?} mana token", source.color))?;
-                used_token_indices.push(index);
-                if source.color == ManaColor::Gold {
-                    gold_tokens_used += 1;
+                if has_endless_mana(state, player_idx, source.color) {
+                    if source.color == ManaColor::Gold {
+                        gold_tokens_used += 1;
+                    }
+                    plan.push(ManaPaymentSource::Endless(source.color));
+                } else {
+                    let index =
+                        find_unused_token(&player.pure_mana, source.color, &used_token_indices)
+                            .ok_or_else(|| format!("missing {:?} mana token", source.color))?;
+                    used_token_indices.push(index);
+                    if source.color == ManaColor::Gold {
+                        gold_tokens_used += 1;
+                    }
+                    plan.push(ManaPaymentSource::Token {
+                        index,
+                        color: source.color,
+                    });
                 }
-                plan.push(ManaPaymentSource::Token {
-                    index,
-                    color: source.color,
-                });
             }
             ManaSourceType::Crystal => {
                 let basic = to_basic_mana_color(source.color)

@@ -1251,8 +1251,22 @@ pub(crate) fn regenerate_sources(
     let immediate_only = player.has_immediate_spend_mana();
     let mut sources: Vec<RegenerateManaSource> = Vec::new();
 
-    // Deduplicate tokens by color (multiple tokens of the same color → one entry)
+    // Deduplicate tokens and active endless mana by color
     let mut seen_token = [false; 6]; // R, B, G, W, Gold, Black
+    if !immediate_only {
+        for color in ALL_MANA_COLORS {
+            if crate::mana::is_mana_color_allowed(state, player_idx, color)
+                && crate::mana::has_endless_mana(state, player_idx, color)
+            {
+                if let Some(i) = mana_color_to_index(color) {
+                    if !seen_token[i] {
+                        seen_token[i] = true;
+                        sources.push(RegenerateManaSource::Token(color));
+                    }
+                }
+            }
+        }
+    }
     for token in &player.pure_mana {
         if immediate_only && !token.is_immediate_spend() {
             continue;
@@ -1332,15 +1346,24 @@ pub(crate) fn execute_regenerate(
                     "Regenerate: chosen token color can't be used now".into(),
                 ));
             }
-            let player = &mut state.players[player_idx];
-            if let Some(pos) =
-                crate::mana::find_preferred_token_index(&player.pure_mana, *color, |_, _| true)
-            {
-                player.pure_mana.remove(pos);
-            } else {
-                return Err(ApplyError::InternalError(
-                    "Regenerate: chosen token not available".into(),
-                ));
+            let immediate_pos = crate::mana::find_preferred_token_index(
+                &state.players[player_idx].pure_mana,
+                *color,
+                |_, t| t.is_immediate_spend(),
+            );
+            if let Some(pos) = immediate_pos {
+                state.players[player_idx].pure_mana.remove(pos);
+            } else if !crate::mana::has_endless_mana(state, player_idx, *color) {
+                let player = &mut state.players[player_idx];
+                if let Some(pos) =
+                    crate::mana::find_preferred_token_index(&player.pure_mana, *color, |_, _| true)
+                {
+                    player.pure_mana.remove(pos);
+                } else {
+                    return Err(ApplyError::InternalError(
+                        "Regenerate: chosen token not available".into(),
+                    ));
+                }
             }
         }
         RegenerateManaSource::Crystal(basic) => {
