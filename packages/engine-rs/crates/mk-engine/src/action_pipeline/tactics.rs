@@ -208,6 +208,7 @@ pub(super) fn apply_select_tactic(
         {
             if !crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, first_player_idx, true) {
                 end_turn::apply_turn_start_site_mana(state, first_player_idx);
+                end_turn::maybe_offer_sparing_power(state, first_player_idx);
             }
         }
     }
@@ -492,6 +493,27 @@ pub(super) fn apply_subset_select(
             }));
     }
 
+    // Validate Mana Search priority rule before mutating state.
+    if let Some(ActivePending::SubsetSelection(ss)) = &state.players[player_idx].pending.active {
+        if index < ss.pool_size && !ss.selected.contains(&index) {
+            if let SubsetSelectionKind::ManaSearch {
+                rerollable_die_indices,
+            } = &ss.kind
+            {
+                if !mana::is_mana_search_pool_index_selectable(
+                    state,
+                    rerollable_die_indices,
+                    &ss.selected,
+                    index,
+                ) {
+                    return Err(ApplyError::InternalError(
+                        "SubsetSelect: Mana Search must pick gold (depleted) dice first".into(),
+                    ));
+                }
+            }
+        }
+    }
+
     let combat = state.combat.as_deref();
     let ss = match &mut state.players[player_idx].pending.active {
         Some(ActivePending::SubsetSelection(ss)) => ss,
@@ -576,10 +598,41 @@ pub(super) fn finalize_subset_selection(
     };
 
     match ss.kind {
-        SubsetSelectionKind::Rethink | SubsetSelectionKind::MidnightMeditation => {
+        SubsetSelectionKind::Rethink => {
             let player = &mut state.players[player_idx];
 
-            // Remove cards at selected indices (sort descending to preserve indices)
+            // Discard selected cards from hand (descending index order preserves indices).
+            let mut sorted_indices: Vec<usize> = ss.selected.to_vec();
+            sorted_indices.sort_unstable_by(|a, b| b.cmp(a));
+
+            let mut draw_count = 0usize;
+            for &idx in &sorted_indices {
+                if idx < player.hand.len() {
+                    let card = player.hand.remove(idx);
+                    player.discard.push(card);
+                    draw_count += 1;
+                }
+            }
+
+            // Draw that many cards from the Deed deck BEFORE shuffling discard back in.
+            let actual_draw = draw_count.min(player.deck.len());
+            for _ in 0..actual_draw {
+                let card = player.deck.remove(0);
+                player.hand.push(card);
+            }
+
+            // Shuffle discard pile back into Deed deck.
+            if !player.discard.is_empty() {
+                player.deck.append(&mut player.discard);
+                let deck = &mut state.players[player_idx].deck;
+                state.rng.shuffle(deck);
+            }
+            undo_stack.set_checkpoint();
+        }
+        SubsetSelectionKind::MidnightMeditation => {
+            let player = &mut state.players[player_idx];
+
+            // Remove selected cards from hand (descending index order preserves indices).
             let mut sorted_indices: Vec<usize> = ss.selected.to_vec();
             sorted_indices.sort_unstable_by(|a, b| b.cmp(a));
 
@@ -591,28 +644,28 @@ pub(super) fn finalize_subset_selection(
             }
             let draw_count = removed.len();
 
-            // Pool = removed + deck + discard
-            let mut pool: Vec<CardId> = Vec::new();
-            pool.extend(removed);
-            pool.append(&mut player.deck);
-            pool.append(&mut player.discard);
+            // Shuffle ONLY the selected hand cards back into the Deed deck (leave discard untouched).
+            if draw_count > 0 {
+                player.deck.extend(removed);
+                let deck = &mut state.players[player_idx].deck;
+                state.rng.shuffle(deck);
 
-            // Shuffle pool
-            state.rng.shuffle(&mut pool);
-
-            // Draw same count back
-            let player = &mut state.players[player_idx];
-            let actual_draw = draw_count.min(pool.len());
-            for _ in 0..actual_draw {
-                player.hand.push(pool.remove(0));
+                let player = &mut state.players[player_idx];
+                let actual_draw = draw_count.min(player.deck.len());
+                for _ in 0..actual_draw {
+                    let card = player.deck.remove(0);
+                    player.hand.push(card);
+                }
             }
-
-            // Remaining → deck
-            player.deck = pool;
-            player.discard.clear();
             undo_stack.set_checkpoint();
         }
         SubsetSelectionKind::ManaSearch { ref rerollable_die_indices } => {
+            if !mana::validate_mana_search_selection(state, rerollable_die_indices, &ss.selected) {
+                state.players[player_idx].pending.active = Some(ActivePending::SubsetSelection(ss));
+                return Err(ApplyError::InternalError(
+                    "Mana Search must pick gold (depleted) dice first".into(),
+                ));
+            }
             let selected: Option<Vec<_>> = ss.selected.iter().map(|&pool_index| {
                 let index = *rerollable_die_indices.get(pool_index)?;
                 let die = state.source.dice.get(index)?;
@@ -748,6 +801,22 @@ pub(super) fn apply_initiate_mana_search(
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::{SubsetSelectionKind, SubsetSelectionState};
+
+    let player = &state.players[player_idx];
+    if player.tactic_state.mana_search_used_this_turn
+        || player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
+    {
+        return Err(ApplyError::InternalError(
+            "InitiateManaSearch: tactic already used or flipped".into(),
+        ));
+    }
+    if player.flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE)
+        || !player.used_die_ids.is_empty()
+    {
+        return Err(ApplyError::InternalError(
+            "InitiateManaSearch: cannot use Mana Search after spending mana from the Source".into(),
+        ));
+    }
 
     // Compute rerollable die indices
     let rerollable: Vec<usize> = state

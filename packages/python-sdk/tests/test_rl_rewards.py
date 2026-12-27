@@ -534,26 +534,40 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
             tile_explore_bonus=0.75,
         )
 
-        # A uniform random walk that ends the game naturally with fame earned and non-wound
-        # cards left in hand. The seed is data, not a rule: an engine change to any legal
-        # action set reroutes the walk, so then pick another seed that still meets both.
-        seed = 20
-
-        def make_selector():
-            sel_rng = random.Random(seed)
+        def make_selector(chosen_seed: int):
+            sel_rng = random.Random(chosen_seed)
             return lambda n_actions, _step_idx: sel_rng.randrange(n_actions)
 
-        reinforce_result, reinforce_stats = run_native_rl_game(
-            seed=seed,
-            hero="arythea",
-            policy=_DeterministicTestPolicy(make_selector()),
-            reward_config=rewards,
-            max_steps=1000,
-        )
+        # Find a deterministic uniform random walk that ends the game naturally with fame
+        # earned and non-wound cards left in hand. The seed is data, not a rule: an engine
+        # change to any legal action set reroutes the walk, so search from 20.
+        seed = None
+        reinforce_result = None
+        reinforce_stats = None
+        for candidate in range(20, 200):
+            cand_result, cand_stats = run_native_rl_game(
+                seed=candidate,
+                hero="arythea",
+                policy=_DeterministicTestPolicy(make_selector(candidate)),
+                reward_config=rewards,
+                max_steps=1000,
+            )
+            if (
+                cand_result.outcome == "ended"
+                and cand_result.reward_breakdown.terminal_fame > 0.0
+                and cand_result.reward_breakdown.cards_remaining_bonus > 0.0
+            ):
+                seed = candidate
+                reinforce_result = cand_result
+                reinforce_stats = cand_stats
+                break
+
+        self.assertIsNotNone(seed, "Expected a natural-end seed with fame and remaining cards")
+        assert seed is not None and reinforce_result is not None
         native_result, native_transitions, native_terminated = run_native_rl_game_ppo(
             seed=seed,
             hero="arythea",
-            policy=_DeterministicTestPolicy(make_selector()),
+            policy=_DeterministicTestPolicy(make_selector(seed)),
             reward_config=rewards,
             max_steps=1000,
         )
@@ -568,7 +582,7 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
         )
         vec_collection = collect_vecenv_rollout(
             vec_env,
-            _DeterministicTestPolicy(make_selector()),
+            _DeterministicTestPolicy(make_selector(seed)),
             rewards,
             total_steps=reinforce_result.steps,
         )

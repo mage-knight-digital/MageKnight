@@ -69,7 +69,10 @@ pub(super) fn enumerate_pending(
             // Auto-regressive subset selection: pick one item or confirm.
             if ss.selected.len() < ss.max_selections {
                 for i in 0..ss.pool_size {
-                    if ss.selected.contains(&i) || selects_second_leader(state, ss, i) {
+                    if ss.selected.contains(&i)
+                        || selects_second_leader(state, ss, i)
+                        || !mana_search_index_allowed(state, ss, i)
+                    {
                         continue;
                     }
                     actions.push(LegalAction::SubsetSelect { index: i });
@@ -81,6 +84,16 @@ pub(super) fn enumerate_pending(
                     // Just require at least one target selected.
                     // Sufficiency is checked when ResolveAttack is enumerated.
                     !ss.selected.is_empty()
+                }
+                mk_types::pending::SubsetSelectionKind::ManaSearch {
+                    rerollable_die_indices,
+                } => {
+                    ss.selected.len() >= ss.min_selections
+                        && crate::mana::validate_mana_search_selection(
+                            state,
+                            rerollable_die_indices,
+                            &ss.selected,
+                        )
                 }
                 _ => ss.selected.len() >= ss.min_selections,
             };
@@ -601,4 +614,24 @@ fn selects_second_leader(
             index,
         )
     })
+}
+
+/// Mana Search must pick gold (depleted) dice before any non-gold Source dice.
+fn mana_search_index_allowed(
+    state: &mk_types::state::GameState,
+    ss: &mk_types::pending::SubsetSelectionState,
+    index: usize,
+) -> bool {
+    let mk_types::pending::SubsetSelectionKind::ManaSearch {
+        rerollable_die_indices,
+    } = &ss.kind
+    else {
+        return true;
+    };
+    crate::mana::is_mana_search_pool_index_selectable(
+        state,
+        rerollable_die_indices,
+        &ss.selected,
+        index,
+    )
 }

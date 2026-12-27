@@ -1,7 +1,8 @@
 use super::*;
 use mk_data::cards::{
     CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_IMPROVISATION, CARD_MARCH,
-    CARD_PROMISE, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_THREATEN,
+    CARD_PROMISE, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_THREATEN, CARD_TRANQUILITY,
+    CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::tactics::{
@@ -1357,7 +1358,11 @@ fn subset_select_auto_confirms_at_max() {
         CardId::from(CARD_STAMINA),
         CardId::from(CARD_RAGE),
     ];
-    state.players[0].deck = vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_CONCENTRATION)];
+    state.players[0].deck = vec![
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_CONCENTRATION),
+        CardId::from(CARD_TRANQUILITY),
+    ];
     state.players[0].discard.clear();
 
     let mut undo = UndoStack::new();
@@ -1943,3 +1948,603 @@ fn long_night_mid_draw_after_scheduled_effect_and_level_up() {
     assert!(undo.is_checkpoint_active());
     assert!(!undo.can_undo());
 }
+
+// =========================================================================
+// Regression tests — CAND-T1, CAND-T2, CAND-T6
+// =========================================================================
+
+const DIE_GREEN_ID: &str = "die_green";
+const DIE_RED_ID: &str = "die_red";
+const DIE_BLUE_ID: &str = "die_blue";
+const DIE_GOLD_ID: &str = "die_gold";
+const DIE_GOLD_A_ID: &str = "die_gold_a";
+const DIE_GOLD_B_ID: &str = "die_gold_b";
+
+#[test]
+fn midnight_meditation_leaves_discard_untouched() {
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
+    state.players[0].deck = vec![CardId::from(CARD_SWIFTNESS)];
+    let expected_discard = vec![
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_DETERMINATION),
+        CardId::from(CARD_TRANQUILITY),
+    ];
+    state.players[0].discard = expected_discard.clone();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateTactic, epoch).unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 1 },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch).unwrap();
+
+    assert_eq!(
+        state.players[0].discard, expected_discard,
+        "Midnight Meditation must leave the discard pile completely untouched"
+    );
+    assert_eq!(state.players[0].hand.len(), 2);
+    assert!(state.players[0].hand.contains(&CardId::from(CARD_MARCH)));
+    assert_eq!(state.players[0].deck.len(), 1);
+    for card in &expected_discard {
+        assert!(
+            !state.players[0].hand.contains(card) && !state.players[0].deck.contains(card),
+            "Discard card {card:?} must not leak into hand or deck"
+        );
+    }
+}
+
+#[test]
+fn midnight_meditation_zero_selection_leaves_discard_and_deck_untouched() {
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_STAMINA]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
+    let expected_deck = vec![CardId::from(CARD_SWIFTNESS)];
+    let expected_discard = vec![CardId::from(CARD_RAGE), CardId::from(CARD_DETERMINATION)];
+    state.players[0].deck = expected_deck.clone();
+    state.players[0].discard = expected_discard.clone();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateTactic, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch).unwrap();
+
+    assert_eq!(state.players[0].discard, expected_discard);
+    assert_eq!(state.players[0].deck, expected_deck);
+    assert_eq!(
+        state.players[0].hand,
+        vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)]
+    );
+    assert!(state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+}
+
+#[test]
+fn rethink_draws_from_deck_before_shuffling_discard() {
+    for seed in 1..=10 {
+        let mut state = create_solo_game(seed, Hero::Arythea);
+        state.players[0].hand = vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+        ];
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_SWIFTNESS),
+        ];
+        state.players[0].discard.clear();
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SelectTactic {
+                tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
+            },
+            epoch,
+        )
+        .unwrap();
+
+        for idx in 0..3 {
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::SubsetSelect { index: idx },
+                epoch,
+            )
+            .unwrap();
+        }
+
+        assert_eq!(
+            state.players[0].hand,
+            vec![
+                CardId::from(CARD_MARCH),
+                CardId::from(CARD_STAMINA),
+                CardId::from(CARD_SWIFTNESS),
+            ],
+            "Rethink (seed {seed}) must draw from deck before shuffling discarded Wounds back in"
+        );
+        assert!(
+            state.players[0].discard.is_empty(),
+            "Rethink must shuffle discard pile back into deck"
+        );
+        assert_eq!(state.players[0].deck.len(), 3);
+        assert!(
+            state.players[0]
+                .deck
+                .iter()
+                .all(|c| c.as_str() == CARD_WOUND),
+            "All 3 discarded Wounds must be in deck after Rethink"
+        );
+    }
+}
+
+#[test]
+fn rethink_with_short_deck_shuffles_discard_only_after_drawing() {
+    let mut state = create_solo_game(1, Hero::Arythea);
+    state.players[0].hand = vec![
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+    ];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[0].discard = vec![CardId::from(CARD_RAGE)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectTactic {
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    for idx in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SubsetSelect { index: idx },
+            epoch,
+        )
+        .unwrap();
+    }
+
+    assert_eq!(
+        state.players[0].hand,
+        vec![CardId::from(CARD_MARCH)],
+        "Rethink draws only from existing deck before shuffling discard into deck"
+    );
+    assert!(state.players[0].discard.is_empty());
+    assert_eq!(state.players[0].deck.len(), 4);
+}
+
+#[test]
+fn mana_search_blocked_after_using_source_mana() {
+    use mk_types::ids::SourceDieId;
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_GREEN_ID),
+            color: ManaColor::Green,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_RED_ID),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_BLUE_ID),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+
+    let mut undo = UndoStack::new();
+    let legal_before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal_before.actions.contains(&LegalAction::InitiateManaSearch),
+        "Mana Search should be legal before spending Source mana"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_after.actions.contains(&LegalAction::InitiateManaSearch),
+        "Mana Search must NOT be enumerated after spending Source mana this turn"
+    );
+
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::InitiateManaSearch, epoch);
+    assert!(
+        err.is_err(),
+        "Direct InitiateManaSearch execution must fail after spending Source mana"
+    );
+}
+
+#[test]
+fn mana_search_must_pick_gold_depleted_dice_first() {
+    use mk_types::ids::SourceDieId;
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_RED_ID),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_GOLD_ID),
+            color: ManaColor::Gold,
+            is_depleted: true,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_BLUE_ID),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::InitiateManaSearch, epoch).unwrap();
+
+    // First pick: only the gold (depleted) die at index 1 may be selected.
+    let legal_step1 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let step1_indices: Vec<usize> = legal_step1
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::SubsetSelect { index } => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        step1_indices,
+        vec![1],
+        "Must only offer gold (depleted) die first before non-gold dice"
+    );
+
+    // Direct execution picking non-gold die first must fail.
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SubsetSelect { index: 0 },
+            epoch,
+        )
+        .is_err(),
+        "Picking a non-gold die while a gold/depleted die is unselected must fail"
+    );
+
+    // Pick gold die first.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 1 },
+        epoch,
+    )
+    .unwrap();
+
+    // Second pick: now all gold/depleted dice are selected, so Red (0) and Blue (2) plus Confirm are legal.
+    let legal_step2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let step2_indices: Vec<usize> = legal_step2
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::SubsetSelect { index } => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(step2_indices, vec![0, 2]);
+    assert!(legal_step2.actions.contains(&LegalAction::SubsetConfirm));
+
+    // Picking a second (non-gold) die auto-confirms cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 2 },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].tactic_state.mana_search_used_this_turn);
+    assert!(!state.players[0].pending.has_active());
+}
+
+#[test]
+fn mana_search_two_gold_dice_blocks_non_gold_for_both_picks() {
+    use mk_types::ids::SourceDieId;
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_RED_ID),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_GOLD_A_ID),
+            color: ManaColor::Gold,
+            is_depleted: true,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_BLUE_ID),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_GOLD_B_ID),
+            color: ManaColor::Gold,
+            is_depleted: true,
+            taken_by_player_id: None,
+        },
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::InitiateManaSearch, epoch).unwrap();
+
+    // First pick: only the two gold dice (indices 1 and 3).
+    let legal_step1 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let step1_indices: Vec<usize> = legal_step1
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::SubsetSelect { index } => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(step1_indices, vec![1, 3]);
+
+    // Pick first gold die (index 1).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 1 },
+        epoch,
+    )
+    .unwrap();
+
+    // Second pick: only the remaining gold die (index 3) and SubsetConfirm (rerolling 1 gold die).
+    let legal_step2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let step2_indices: Vec<usize> = legal_step2
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::SubsetSelect { index } => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(step2_indices, vec![3]);
+    assert!(legal_step2.actions.contains(&LegalAction::SubsetConfirm));
+
+    // Direct non-gold pick must still fail.
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 0 },
+        epoch,
+    )
+    .is_err());
+
+    // Pick second gold die -> auto-confirms.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 3 },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].tactic_state.mana_search_used_this_turn);
+    assert!(!state.players[0].pending.has_active());
+}
+
+#[test]
+fn sparing_power_offered_on_turn_one_after_tactics_selection() {
+    use crate::card_play::play_card;
+    use crate::end_turn::end_turn;
+
+    let mut state = create_solo_game(42, Hero::Arythea);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let day_tactic = state.available_tactics[0].clone();
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectTactic {
+            tactic_id: day_tactic,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // End Round 1 to enter Night TacticsSelection (move deck to discard so Round 2 has cards).
+    let rest_of_deck = std::mem::take(&mut state.players[0].deck);
+    state.players[0].discard.extend(rest_of_deck);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    play_card(&mut state, 0, 0, false, None).unwrap();
+    end_turn(&mut state, 0).unwrap();
+
+    assert_eq!(state.time_of_day, TimeOfDay::Night);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectTactic {
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_SPARING_POWER),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::TacticDecision(
+                PendingTacticDecision::SparingPower
+            ))
+        ),
+        "First human player selecting Sparing Power must be offered Sparing Power on Turn 1"
+    );
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::BEFORE_TURN_TACTIC_PENDING));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::ResolveTacticDecision {
+        data: TacticDecisionData::SparingPowerStash,
+    }));
+    assert!(legal.actions.contains(&LegalAction::ResolveTacticDecision {
+        data: TacticDecisionData::SparingPowerTake,
+    }));
+}
+
+#[test]
+fn sparing_power_offered_after_turn_one_ghostly_attack() {
+    use crate::end_turn::finish_ghostly_limited_combat;
+    use mk_types::ids::EnemyTokenId;
+
+    // 1. After LimitedCombat on an already-initialized turn slot (e.g. Turn 1 after tactics).
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_SPARING_POWER));
+    state.players[0].deck = vec![CardId::from(CARD_SWIFTNESS)];
+
+    finish_ghostly_limited_combat(&mut state, 0, true);
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::TacticDecision(
+                PendingTacticDecision::SparingPower
+            ))
+        ),
+        "Sparing Power must be offered after Turn 1 Ghostly Attack LimitedCombat"
+    );
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::BEFORE_TURN_TACTIC_PENDING));
+
+    // 2. When choosing FullTurn on a Turn 1 Ghostly Attack.
+    let mut state_ft = setup_playing_game(vec![CARD_MARCH]);
+    state_ft.time_of_day = TimeOfDay::Night;
+    state_ft.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(TACTIC_SPARING_POWER));
+    state_ft.players[0].deck = vec![CardId::from(CARD_SWIFTNESS)];
+    let token_id = EnemyTokenId::from(mk_data::enemy_piles::format_enemy_token_id(
+        ENEMY_PROWLERS,
+        1,
+    ));
+    state_ft.pending_ghostly_attack = Some(PendingGhostlyAttack {
+        target_player_idx: 0,
+        token_ids: vec![token_id.clone()],
+        phase: GhostlyAttackPhase::AwaitingResponse,
+        turn_slot_initialized: true,
+        stashed_turn_start_pending: None,
+    });
+    state_ft.players[0].pending.active = Some(ActivePending::GhostlyAttack(
+        mk_types::pending::PendingGhostlyAttackChoice {
+            token_ids: vec![token_id],
+            token_already_flipped: false,
+        },
+    ));
+
+    let mut undo = UndoStack::new();
+    let epoch = state_ft.action_epoch;
+    apply_legal_action(
+        &mut state_ft,
+        &mut undo,
+        0,
+        &LegalAction::ResolveGhostlyAttack {
+            decision: mk_types::legal_action::GhostlyAttackDecision::FullTurn,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            state_ft.players[0].pending.active,
+            Some(ActivePending::TacticDecision(
+                PendingTacticDecision::SparingPower
+            ))
+        ),
+        "Sparing Power must be offered when starting a FullTurn Ghostly Attack"
+    );
+    let legal = enumerate_legal_actions_with_undo(&state_ft, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::ResolveTacticDecision {
+        data: TacticDecisionData::SparingPowerStash,
+    }));
+}
+
