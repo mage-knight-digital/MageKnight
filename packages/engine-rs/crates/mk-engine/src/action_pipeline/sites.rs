@@ -1284,10 +1284,14 @@ pub(super) fn apply_use_banner_fear(
         let unit_idx = player
             .units
             .iter()
-            .position(|u| u.instance_id == *unit_instance_id && u.state == UnitState::Ready)
+            .position(|u| {
+                u.instance_id == *unit_instance_id
+                    && u.state == UnitState::Ready
+                    && !u.wounded
+            })
             .ok_or_else(|| {
                 ApplyError::InternalError(format!(
-                    "UseBannerFear: unit '{}' not ready or not found",
+                    "UseBannerFear: unit '{}' not ready, wounded, or not found",
                     unit_instance_id.as_str()
                 ))
             })?;
@@ -1345,10 +1349,14 @@ pub(super) fn apply_use_banner_fear(
         let unit_idx = player
             .units
             .iter()
-            .position(|u| u.instance_id == *unit_instance_id)
+            .position(|u| {
+                u.instance_id == *unit_instance_id
+                    && u.state == UnitState::Ready
+                    && !u.wounded
+            })
             .ok_or_else(|| {
                 ApplyError::InternalError(format!(
-                    "UseBannerFear: unit '{}' not found",
+                    "UseBannerFear: unit '{}' not ready, wounded, or not found",
                     unit_instance_id.as_str()
                 ))
             })?;
@@ -1356,6 +1364,7 @@ pub(super) fn apply_use_banner_fear(
     };
 
     let enemy_idx = {
+        let player_id = &state.players[player_idx].id;
         let combat = state
             .combat
             .as_ref()
@@ -1373,7 +1382,7 @@ pub(super) fn apply_use_banner_fear(
             })?;
         if !crate::combat_resolution::player_faces_enemy(
             combat,
-            state.players[player_idx].id.as_str(),
+            player_id.as_str(),
             enemy,
         ) {
             return Err(ApplyError::InternalError(format!(
@@ -1381,12 +1390,41 @@ pub(super) fn apply_use_banner_fear(
                 enemy_instance_id.as_str()
             )));
         }
-        if enemy.is_volkare()
+        if !crate::combat_resolution::is_targetable_by_player_effects(enemy)
             || crate::combat_resolution::enemy_definition(enemy)
                 .is_some_and(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))
         {
             return Err(ApplyError::InternalError(format!(
                 "UseBannerFear: enemy '{}' is immune",
+                enemy_instance_id.as_str()
+            )));
+        }
+        if combat.phase != CombatPhase::Block {
+            return Err(ApplyError::InternalError(
+                "UseBannerFear: only allowed during Block phase".into(),
+            ));
+        }
+        if !crate::combat_resolution::can_attack_player(
+            combat,
+            enemy,
+            player_id,
+            &state.active_modifiers,
+        ) {
+            return Err(ApplyError::InternalError(format!(
+                "UseBannerFear: enemy '{}' cannot attack player",
+                enemy_instance_id.as_str()
+            )));
+        }
+        let num_attacks = crate::combat_resolution::enemy_definition(enemy)
+            .map(mk_data::enemies::attack_count)
+            .unwrap_or(0);
+        if attack_index >= num_attacks
+            || attack_index >= enemy.attacks_cancelled.len()
+            || crate::combat_resolution::attack_is_prevented(enemy, attack_index)
+        {
+            return Err(ApplyError::InternalError(format!(
+                "UseBannerFear: attack {} on enemy '{}' is not cancellable",
+                attack_index,
                 enemy_instance_id.as_str()
             )));
         }

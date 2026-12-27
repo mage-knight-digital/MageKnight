@@ -535,10 +535,11 @@ pub(super) fn enumerate_banner_fear(
             .iter()
             .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR && !b.is_used_this_round)
             .filter(|b| {
-                player
-                    .units
-                    .iter()
-                    .any(|u| u.instance_id == b.unit_instance_id && u.state == UnitState::Ready)
+                player.units.iter().any(|u| {
+                    u.instance_id == b.unit_instance_id
+                        && u.state == UnitState::Ready
+                        && !u.wounded
+                })
             })
         {
             for contrib_id in &contributing_ids {
@@ -562,9 +563,8 @@ pub(super) fn enumerate_banner_fear(
     }
 
     let player = &state.players[player_idx];
-    let player_id = player.id.as_str();
 
-    // Collect eligible units (Ready, banner_of_fear attached, unused this round)
+    // Collect eligible units (Ready, unwounded, banner_of_fear attached, unused this round)
     let eligible_units: Vec<_> = player
         .attached_banners
         .iter()
@@ -574,10 +574,11 @@ pub(super) fn enumerate_banner_fear(
                 combat,
                 player,
                 b.unit_instance_id.as_str(),
-            ) && player
-                .units
-                .iter()
-                .any(|u| u.instance_id == b.unit_instance_id && u.state == UnitState::Ready)
+            ) && player.units.iter().any(|u| {
+                u.instance_id == b.unit_instance_id
+                    && u.state == UnitState::Ready
+                    && !u.wounded
+            })
         })
         .collect();
 
@@ -587,16 +588,9 @@ pub(super) fn enumerate_banner_fear(
 
     for banner in &eligible_units {
         for enemy in &combat.enemies {
-            if enemy.is_defeated || !combat_resolution::is_targetable_by_player_effects(enemy) {
-                continue;
-            }
-
-            // Filter by cooperative assault assignments
-            if !crate::cooperative_assault::is_enemy_assigned_to_player(
-                &combat.enemy_assignments,
-                player_id,
-                enemy.instance_id.as_str(),
-            ) {
+            if !combat_resolution::is_targetable_by_player_effects(enemy)
+                || !can_attack_player(combat, enemy, &player.id, &state.active_modifiers)
+            {
                 continue;
             }
 
@@ -613,20 +607,7 @@ pub(super) fn enumerate_banner_fear(
             let num_attacks = attack_count(def);
             for attack_index in 0..num_attacks {
                 // Skip already-blocked or cancelled attacks
-                if enemy
-                    .attacks_blocked
-                    .get(attack_index)
-                    .copied()
-                    .unwrap_or(false)
-                {
-                    continue;
-                }
-                if enemy
-                    .attacks_cancelled
-                    .get(attack_index)
-                    .copied()
-                    .unwrap_or(false)
-                {
+                if attack_is_prevented(enemy, attack_index) {
                     continue;
                 }
 

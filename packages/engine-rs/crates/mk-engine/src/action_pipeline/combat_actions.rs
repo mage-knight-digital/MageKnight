@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use mk_data::cards::{CARD_SHIELD_BASH, CARD_WOUND};
+use mk_data::cards::{CARD_BURNING_SHIELD, CARD_SHIELD_BASH, CARD_WOUND};
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_data::pile_helpers::TokenPileStore;
@@ -153,99 +153,172 @@ pub(super) fn apply_declare_block(
 }
 
 
+const EXPLODING_SHIELD_DEFEAT_PREFIX: &str = "exploding_shield_defeat";
+
 /// Apply Burning Shield / Exploding Shield effects after a successful block.
 ///
-/// - Attack mode: adds fire attack to the player's combat accumulator
-/// - Destroy mode: attempts to defeat the blocked enemy (blocked by fire resistance
-///   or arcane immunity)
+/// - Attack mode: adds fire attack to the player's combat accumulator.
+/// - Destroy mode (Exploding Shield): destroys the blocked enemy ONLY once ALL of
+///   its attacks are blocked (`enemy.is_blocked`), unless immune (Volkare, Fire
+///   Resistance, or Arcane Immunity). When used on an earlier attack of a
+///   multi-attack enemy (`!enemy.is_blocked`), records a per-enemy
+///   `ModifierEffect::DefeatIfBlocked` marker so subsequent blocks (or zeroed
+///   attacks resolved at `EndCombatPhase`) trigger destruction once every attack
+///   is blocked.
 ///
-/// The modifier is consumed (removed) on any successful block, regardless of mode outcome.
+/// The `BurningShieldActive` modifier is consumed (removed) on any successful block,
+/// regardless of mode outcome.
 pub(super) fn apply_burning_shield_on_block(
     state: &mut GameState,
     player_idx: usize,
     blocked_enemy_id: &CombatInstanceId,
     undo_stack: &mut UndoStack,
 ) -> Result<(), ApplyError> {
-    use mk_types::modifier::{BurningShieldMode, ModifierEffect};
+    use mk_types::modifier::{
+        BurningShieldMode, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
 
     let pid = state.players[player_idx].id.clone();
-    let shield_idx = state.active_modifiers.iter().position(|m| {
+
+    let mut destroy_eligible_now = false;
+    let mut should_arm_pending_destroy = false;
+
+    if let Some(idx) = state.active_modifiers.iter().position(|m| {
         crate::modifiers::modifier_applies_to_player(m, &pid)
             && matches!(&m.effect, ModifierEffect::BurningShieldActive { .. })
-    });
-    let Some(idx) = shield_idx else {
-        return Ok(());
-    };
+    }) {
+        let (mode, attack_value) = match &state.active_modifiers[idx].effect {
+            ModifierEffect::BurningShieldActive {
+                mode, attack_value, ..
+            } => (*mode, *attack_value),
+            _ => unreachable!("matched BurningShieldActive above"),
+        };
+        // Consumed on ANY successful block, regardless of outcome
+        state.active_modifiers.remove(idx);
 
-    let (mode, attack_value) = match &state.active_modifiers[idx].effect {
-        ModifierEffect::BurningShieldActive {
-            mode, attack_value, ..
-        } => (*mode, *attack_value),
-        _ => return Ok(()),
-    };
-    // Consumed on ANY successful block, regardless of outcome
-    state.active_modifiers.remove(idx);
-
-    match mode {
-        BurningShieldMode::Attack => {
-            // Fire attack added to accumulator for Attack phase
-            let acc = &mut state.players[player_idx].combat_accumulator;
-            acc.attack.normal += attack_value;
-            acc.attack.normal_elements.fire += attack_value;
-        }
-        BurningShieldMode::Destroy => {
-            // Attempt to destroy the blocked enemy
-            let destroy_idx = {
-                let active_modifiers = &state.active_modifiers;
-                let combat = state.combat.as_deref().ok_or_else(|| {
-                    ApplyError::InternalError("BurningShield: not in combat".into())
-                })?;
-                let enemy_idx = combat
-                    .enemies
-                    .iter()
-                    .position(|e| e.instance_id == *blocked_enemy_id)
-                    .ok_or_else(|| {
-                        ApplyError::InternalError(format!(
-                            "BurningShield: unknown enemy {}",
-                            blocked_enemy_id.as_str()
-                        ))
+        match mode {
+            BurningShieldMode::Attack => {
+                // Fire attack added to accumulator for Attack phase
+                let acc = &mut state.players[player_idx].combat_accumulator;
+                acc.attack.normal += attack_value;
+                acc.attack.normal_elements.fire += attack_value;
+            }
+            BurningShieldMode::Destroy => {
+                let (is_eligible, is_fully_blocked) = {
+                    let active_modifiers = &state.active_modifiers;
+                    let combat = state.combat.as_deref().ok_or_else(|| {
+                        ApplyError::InternalError("BurningShield: not in combat".into())
                     })?;
-                let enemy = &combat.enemies[enemy_idx];
-                if enemy.is_volkare() {
-                    None
-                } else {
-                    let def = combat_resolution::enemy_definition(enemy).ok_or_else(|| {
-                        ApplyError::InternalError(format!(
-                            "BurningShield: unknown enemy definition {}",
-                            enemy.enemy_id.as_str()
-                        ))
-                    })?;
-
-                    // Destroy fails if fire-resistant or arcane immune
-                    let has_fire_resist = combat_resolution::enemy_has_resistance(
-                        active_modifiers,
-                        enemy,
-                        ResistanceElement::Fire,
-                        Some(&pid),
-                    );
-                    let has_arcane_immune = def
-                        .abilities
-                        .contains(&EnemyAbilityType::ArcaneImmunity);
-
-                    if !has_fire_resist && !has_arcane_immune {
-                        Some(enemy_idx)
+                    let enemy = combat
+                        .enemies
+                        .iter()
+                        .find(|e| e.instance_id == *blocked_enemy_id)
+                        .ok_or_else(|| {
+                            ApplyError::InternalError(format!(
+                                "BurningShield: unknown enemy {}",
+                                blocked_enemy_id.as_str()
+                            ))
+                        })?;
+                    if enemy.is_volkare() || enemy.is_defeated {
+                        (false, enemy.is_blocked)
                     } else {
-                        None
+                        let def = combat_resolution::enemy_definition(enemy).ok_or_else(|| {
+                            ApplyError::InternalError(format!(
+                                "BurningShield: unknown enemy definition {}",
+                                enemy.enemy_id.as_str()
+                            ))
+                        })?;
+
+                        // Destroy fails if fire-resistant or arcane immune
+                        let has_fire_resist = combat_resolution::enemy_has_resistance(
+                            active_modifiers,
+                            enemy,
+                            ResistanceElement::Fire,
+                            Some(&pid),
+                        );
+                        let has_arcane_immune = def
+                            .abilities
+                            .contains(&EnemyAbilityType::ArcaneImmunity);
+
+                        (!has_fire_resist && !has_arcane_immune, enemy.is_blocked)
+                    }
+                };
+
+                if is_eligible {
+                    if is_fully_blocked {
+                        destroy_eligible_now = true;
+                    } else {
+                        should_arm_pending_destroy = true;
                     }
                 }
-            };
-            if let Some(enemy_idx) = destroy_idx {
-                let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &[enemy_idx])?;
-                crate::combat::maybe_checkpoint_faction_draw(
-                    Some(undo_stack),
-                    settlement.faction_tokens_drawn,
-                );
             }
+        }
+    }
+
+    if should_arm_pending_destroy {
+        let already_armed = state.active_modifiers.iter().any(|m| {
+            m.id.as_str().starts_with(EXPLODING_SHIELD_DEFEAT_PREFIX)
+                && matches!(&m.effect, ModifierEffect::DefeatIfBlocked)
+                && crate::modifiers::modifier_applies_to_enemy(
+                    m,
+                    blocked_enemy_id.as_str(),
+                    Some(&pid),
+                )
+        });
+        if !already_armed {
+            crate::modifiers::push_modifier(
+                state,
+                player_idx,
+                EXPLODING_SHIELD_DEFEAT_PREFIX,
+                ModifierSource::Card {
+                    card_id: CardId::from(CARD_BURNING_SHIELD),
+                    player_id: pid.clone(),
+                },
+                ModifierDuration::Combat,
+                ModifierScope::OneEnemy {
+                    enemy_id: blocked_enemy_id.as_str().to_string(),
+                },
+                ModifierEffect::DefeatIfBlocked,
+            );
+        }
+    }
+
+    // Check if the blocked enemy is now fully blocked and should be destroyed by either
+    // an Exploding Shield used on this final block OR one armed on an earlier attack.
+    let enemy_ready_to_destroy = state.combat.as_deref().and_then(|combat| {
+        combat
+            .enemies
+            .iter()
+            .position(|e| e.instance_id == *blocked_enemy_id)
+            .filter(|&idx| {
+                let enemy = &combat.enemies[idx];
+                enemy.is_blocked && !enemy.is_defeated && !enemy.is_volkare()
+            })
+    });
+
+    if let Some(enemy_idx) = enemy_ready_to_destroy {
+        let mut had_pending_exploding_shield = false;
+        state.active_modifiers.retain(|m| {
+            let is_pending_for_enemy = m.id.as_str().starts_with(EXPLODING_SHIELD_DEFEAT_PREFIX)
+                && matches!(&m.effect, ModifierEffect::DefeatIfBlocked)
+                && crate::modifiers::modifier_applies_to_enemy(
+                    m,
+                    blocked_enemy_id.as_str(),
+                    Some(&pid),
+                );
+            if is_pending_for_enemy {
+                had_pending_exploding_shield = true;
+            }
+            !is_pending_for_enemy
+        });
+
+        if destroy_eligible_now || had_pending_exploding_shield {
+            let settlement =
+                crate::combat::settle_defeated_enemies(state, player_idx, &[enemy_idx])?;
+            crate::combat::maybe_checkpoint_faction_draw(
+                Some(undo_stack),
+                settlement.faction_tokens_drawn,
+            );
         }
     }
 
