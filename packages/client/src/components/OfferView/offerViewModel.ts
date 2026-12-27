@@ -12,6 +12,7 @@ import {
   extractLevelUpAAOptions,
   extractRewardSelectionActions,
   extractSiteActions,
+  type RecruitActionInfo,
 } from "../../rust/legalActionUtils";
 import {
   PENDING_KIND_SITE_REWARD_CHOICE,
@@ -37,6 +38,8 @@ export interface OfferCardData {
   readonly acquireLabel: string;
   readonly isElite?: boolean;
   readonly onAcquire?: () => void;
+  /** Present when both Normal and Bonds of Loyalty recruitment slots are legal for this card. */
+  readonly recruitSlotOptions?: readonly RecruitActionInfo[];
   /** An Advanced Action a monastery put in the unit offer. */
   readonly isAction?: boolean;
   /** Indecisive Unit crystal color marking this unit offer slot (Volkare's Return / Blitz). */
@@ -312,18 +315,44 @@ export function buildOfferPaneCards(
         };
       }
 
-      const recruitInfo =
-        siteInfo.recruitActions.find(
-          (r) => r.offerIndex === offerIndex && r.unitId === unitId,
-        ) ?? siteInfo.recruitActions.find((r) => r.unitId === unitId);
+      let matchingRecruits = siteInfo.recruitActions.filter(
+        (r) => r.offerIndex === offerIndex && r.unitId === unitId,
+      );
+      if (matchingRecruits.length === 0) {
+        const firstFallback = siteInfo.recruitActions.find((r) => r.unitId === unitId);
+        if (firstFallback) {
+          matchingRecruits = siteInfo.recruitActions.filter(
+            (r) => r.offerIndex === firstFallback.offerIndex && r.unitId === unitId,
+          );
+        }
+      }
 
+      const normalRecruit = matchingRecruits.find((r) => !r.useBondsOfLoyalty);
+      const bondsRecruit = matchingRecruits.find((r) => r.useBondsOfLoyalty);
+
+      if (normalRecruit && bondsRecruit) {
+        return {
+          id: unitId,
+          canAcquire: true,
+          acquireLabel: `Recruit: ${bondsRecruit.influenceCost} (Bonds) / ${normalRecruit.influenceCost} Inf`,
+          isElite,
+          ...markField,
+          recruitSlotOptions: [normalRecruit, bondsRecruit],
+        };
+      }
+
+      const singleRecruit = normalRecruit ?? bondsRecruit;
       return {
         id: unitId,
-        canAcquire: Boolean(recruitInfo),
-        acquireLabel: recruitInfo ? `Recruit for ${recruitInfo.influenceCost} Influence` : "",
+        canAcquire: Boolean(singleRecruit),
+        acquireLabel: singleRecruit
+          ? singleRecruit.useBondsOfLoyalty
+            ? `Recruit for ${singleRecruit.influenceCost} Influence (Bonds)`
+            : `Recruit for ${singleRecruit.influenceCost} Influence`
+          : "",
         isElite,
         ...markField,
-        onAcquire: recruitInfo ? () => sendAction(recruitInfo.action) : undefined,
+        onAcquire: singleRecruit ? () => sendAction(singleRecruit.action) : undefined,
       };
     });
 

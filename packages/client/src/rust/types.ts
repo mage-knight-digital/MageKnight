@@ -128,6 +128,7 @@ export const TACTIC_DECISION_DATA_LONG_NIGHT_SKIP = "long_night_skip" as const;
 
 export const PENDING_KIND_BANNER_PROTECTION = "banner_protection" as const;
 export const PENDING_KIND_DISCARD_FOR_BONUS = "discard_for_bonus" as const;
+export const PENDING_KIND_SOURCE_OPENING_DIE_CHOICE = "source_opening_die_choice" as const;
 export const PENDING_KIND_SOURCE_OPENING_REROLL = "source_opening_reroll" as const;
 export const PENDING_KIND_UNIT_MAINTENANCE = "unit_maintenance" as const;
 export const PENDING_KIND_CARD_END_TURN = "card_end_turn_effect" as const;
@@ -216,6 +217,7 @@ export const PVP_SUB_PHASE_BLOCK = "block" as const;
 export const PVP_SUB_PHASE_ASSIGN_DAMAGE = "assign_damage" as const;
 export const PVP_OUTCOME_VICTORY_BY_RETREAT = "victory_by_retreat" as const;
 export const PVP_OUTCOME_DRAW = "draw" as const;
+export const SKILL_NOROWAS_BONDS_OF_LOYALTY = "norowas_bonds_of_loyalty" as const;
 export const PVP_ATTENDANCE_FULL = "full" as const;
 export const PVP_ATTENDANCE_PARTIAL = "partial" as const;
 export const PVP_ARTIFACT_LOCATION_DISCARD = "discard" as const;
@@ -312,6 +314,17 @@ export function isWireLegalAction(entry: unknown): entry is LegalAction {
     return typeof payload === "object" && payload !== null && !Array.isArray(payload);
   }
   return false;
+}
+
+/** Effective command slot count including Norowas's Bonds of Loyalty (+1 slot). */
+export function getEffectiveCommandSlots(player: {
+  readonly commandTokens: number;
+  readonly skills: readonly string[];
+}): number {
+  return (
+    player.commandTokens +
+    (player.skills.includes(SKILL_NOROWAS_BONDS_OF_LOYALTY) ? 1 : 0)
+  );
 }
 
 /** Check if a LegalAction matches a given variant name. */

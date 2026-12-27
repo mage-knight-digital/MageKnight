@@ -70,7 +70,10 @@ pub(crate) fn is_resolvable_with_context(
         // Only in combat
         CardEffect::GainAttack { .. }
         | CardEffect::GainBlock { .. }
-        | CardEffect::GainBlockElement { .. }
+        | CardEffect::ApplyModifier {
+            effect: mk_types::modifier::ModifierEffect::ColdToughnessBlock { .. },
+            ..
+        }
         | CardEffect::AttackWithDefeatBonus { .. }
         | CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
             crate::pvp::is_in_any_combat(state)
@@ -109,12 +112,42 @@ pub(crate) fn is_resolvable_with_context(
             )
         }),
 
-        // Conditional: always resolvable (condition evaluated at resolve time)
-        CardEffect::Conditional { .. } => true,
+        // Conditional: evaluate condition and check resolvability of the active branch
+        CardEffect::Conditional {
+            condition,
+            then_effect,
+            else_effect,
+        } => {
+            if evaluate_condition(state, player_idx, condition) {
+                is_resolvable_with_context(
+                    state,
+                    player_idx,
+                    then_effect,
+                    excluded_hand_index,
+                    source_card_color,
+                )
+            } else {
+                else_effect.as_deref().is_some_and(|e| {
+                    is_resolvable_with_context(
+                        state,
+                        player_idx,
+                        e,
+                        excluded_hand_index,
+                        source_card_color,
+                    )
+                })
+            }
+        }
 
         // Scaling: resolvable if base effect is resolvable
         CardEffect::Scaling { base_effect, .. } => {
-            is_resolvable_excluding_hand_index(state, player_idx, base_effect, excluded_hand_index)
+            is_resolvable_with_context(
+                state,
+                player_idx,
+                base_effect,
+                excluded_hand_index,
+                source_card_color,
+            )
         }
 
         // Crystallize: a token or usable Source die of a basic color, or Gold standing in
@@ -395,6 +428,7 @@ pub(crate) enum PostPaymentResourceCheck {
     ManaDrawPowered,
     MindRead,
     CallToArms,
+    SongOfWindPowered,
 }
 
 /// Classify whether `effect` requires a post-payment mana/crystal/die check.
@@ -411,6 +445,7 @@ pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentRes
         CardEffect::ManaDrawPowered { .. } => PostPaymentResourceCheck::ManaDrawPowered,
         CardEffect::MindRead { .. } => PostPaymentResourceCheck::MindRead,
         CardEffect::CallToArms => PostPaymentResourceCheck::CallToArms,
+        CardEffect::SongOfWindPowered => PostPaymentResourceCheck::SongOfWindPowered,
         _ => PostPaymentResourceCheck::None,
     }
 }
@@ -478,7 +513,7 @@ impl PostPaymentResourceCheck {
     ) -> bool {
         let player = &state.players[player_idx];
         match self {
-            Self::None => true,
+            Self::None | Self::SongOfWindPowered => true,
             Self::MagicTalentPowered => {
                 super::magic_talent::is_powered_resolvable_after_payment(state, player_idx, payment)
             }
@@ -518,6 +553,75 @@ impl PostPaymentResourceCheck {
                 super::call_to_arms::is_resolvable_after_payment(state, player_idx, payment)
             }
         }
+    }
+
+    /// Whether a mandatory post-payment mana consumer can spend the player's
+    /// remaining `Immediate` mana token after `payment` pays the card's primary cost
+    /// (called only when `payment` did not itself consume the `Immediate` token).
+    pub(crate) fn can_consume_immediate_mana_after_payment(
+        self,
+        state: &GameState,
+        player_idx: usize,
+        payment: &CardManaPayment,
+    ) -> bool {
+        match self {
+            Self::PureMagic => super::multi_step::pure_magic_payable_colors(state, |color| {
+                crate::mana::can_pay_color_using_immediate_mana(state, player_idx, color)
+            })
+            .next()
+            .is_some(),
+            Self::ManaBolt => super::spells::mana_bolt_payable_colors(state, |color| {
+                crate::mana::can_pay_color_using_immediate_mana(state, player_idx, color)
+            })
+            .next()
+            .is_some(),
+            Self::MagicTalentPowered => {
+                super::magic_talent::can_powered_consume_immediate_mana(state, player_idx)
+            }
+            Self::CallToArms => super::call_to_arms::can_consume_immediate_mana_after_payment(
+                state, player_idx, payment,
+            ),
+            Self::SongOfWindPowered => crate::mana::can_pay_color_using_immediate_mana(
+                state,
+                player_idx,
+                ManaColor::Blue,
+            ),
+            Self::None
+            | Self::Sacrifice
+            | Self::ManaMeltdownPowered
+            | Self::ManaClaim
+            | Self::ManaDrawPowered
+            | Self::MindRead => false,
+        }
+    }
+}
+
+/// Whether a zero-mana card effect (`CardManaCost::Free`) directly consumes
+/// an active `ManaTokenSource::Immediate` token (including `ConvertManaToCrystal`
+/// inside a `Compound` such as Goldyx's Crystal Joy).
+pub(crate) fn free_effect_consumes_immediate_mana(
+    state: &GameState,
+    player_idx: usize,
+    effect: &CardEffect,
+    source_hand_index: Option<usize>,
+) -> bool {
+    match effect {
+        CardEffect::ConvertManaToCrystal => super::multi_step::can_crystallize(state, player_idx),
+        CardEffect::PureMagic { .. } => super::multi_step::pure_magic_payable_colors(state, |color| {
+            crate::mana::can_pay_color_using_immediate_mana(state, player_idx, color)
+        })
+        .next()
+        .is_some(),
+        CardEffect::BloodOfAncientsBasic => {
+            super::blood_of_ancients::is_basic_resolvable(state, player_idx)
+        }
+        CardEffect::MagicTalentBasic => {
+            super::magic_talent::is_basic_resolvable(state, player_idx, source_hand_index)
+        }
+        CardEffect::Compound { effects } => effects.iter().any(|sub| {
+            free_effect_consumes_immediate_mana(state, player_idx, sub, source_hand_index)
+        }),
+        _ => false,
     }
 }
 

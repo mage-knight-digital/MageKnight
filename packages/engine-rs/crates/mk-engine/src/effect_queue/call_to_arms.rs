@@ -26,7 +26,8 @@ use super::utils::{
 use super::ResolveResult;
 use crate::card_payment;
 use crate::legal_actions::units::{
-    unit_ability_usable_now, unit_combat_base_gate, unit_combat_gate,
+    unit_ability_consumes_immediate_mana, unit_ability_usable_now, unit_combat_base_gate,
+    unit_combat_gate,
 };
 use crate::undo::UndoStack;
 use crate::unit_abilities::{execute_unit_ability, UnitAbilityActor};
@@ -60,11 +61,15 @@ fn ability_is_borrowable(
     slot: &mk_data::units::UnitAbilitySlot,
     can_afford: &dyn Fn(ManaColor) -> bool,
     require_heroes_paid: bool,
+    require_immediate_mana: bool,
 ) -> bool {
     if let UnitAbility::SelectCombatEnemy(template) = slot.ability {
         if template.damage_redirect_from_unit {
             return false;
         }
+    }
+    if require_immediate_mana && !unit_ability_consumes_immediate_mana(state, player_idx, slot) {
+        return false;
     }
     if state.players[player_idx].maze_entry.is_some() {
         return false;
@@ -93,6 +98,7 @@ fn borrowable_ability_indices<'a>(
     unit: &'a UnitDefinition,
     can_afford: &'a dyn Fn(ManaColor) -> bool,
     require_heroes_paid: bool,
+    require_immediate_mana: bool,
 ) -> impl Iterator<Item = usize> + 'a {
     let unit_eligible = !unit.restricted_from_free_recruit && unit.id != UNIT_DELPHANA_MASTERS;
     unit.abilities
@@ -107,6 +113,7 @@ fn borrowable_ability_indices<'a>(
                     slot,
                     can_afford,
                     require_heroes_paid,
+                    require_immediate_mana,
                 )
         })
         .map(|(index, _)| index)
@@ -128,6 +135,7 @@ fn call_to_arms_unit_indices(
     player_idx: usize,
     can_afford: &dyn Fn(ManaColor) -> bool,
     filter: CallToArmsUnitFilter,
+    require_immediate_mana: bool,
 ) -> Vec<usize> {
     let (heroes_only, require_heroes_paid) = match filter {
         CallToArmsUnitFilter::AllBorrowable => (false, true),
@@ -141,6 +149,7 @@ fn call_to_arms_unit_indices(
                 unit,
                 can_afford,
                 require_heroes_paid,
+                require_immediate_mana,
             )
             .next()
             .is_some()
@@ -160,6 +169,7 @@ fn can_pay_and_borrow_heroes(
             player_idx,
             &can_afford_now(state, player_idx),
             filter,
+            false,
         )
         .is_empty(),
         cost => card_payment::payments(state, player_idx, card_def.card_type, cost).any(
@@ -173,6 +183,7 @@ fn can_pay_and_borrow_heroes(
                         )
                     },
                     filter,
+                    false,
                 )
                 .is_empty()
             },
@@ -205,6 +216,7 @@ pub(crate) fn can_borrow_heroes_after_assault_payment(
         player_idx,
         &can_afford_now(state, player_idx),
         CallToArmsUnitFilter::OfferedHeroesIgnoringPayment,
+        false,
     )
     .is_empty()
     {
@@ -289,11 +301,13 @@ fn can_afford_now(state: &GameState, player_idx: usize) -> impl Fn(ManaColor) ->
 
 /// Call to Arms basic: choose an offered unit to borrow an ability from.
 pub(super) fn apply_call_to_arms(state: &mut GameState, player_idx: usize) -> ResolveResult {
+    let require_immediate = state.players[player_idx].has_immediate_spend_mana();
     let eligible_indices = call_to_arms_unit_indices(
         state,
         player_idx,
         &can_afford_now(state, player_idx),
         CallToArmsUnitFilter::AllBorrowable,
+        require_immediate,
     );
     if eligible_indices.is_empty() {
         return ResolveResult::Skipped;
@@ -326,12 +340,14 @@ pub(super) fn resolve_choice(
                 .cloned()
                 .ok_or(ResolveChoiceError::InvalidChoiceIndex)?;
             let unit = offered_unit(&unit_id)?;
+            let require_immediate = state.players[player_idx].has_immediate_spend_mana();
             let ability_indices: Vec<usize> = borrowable_ability_indices(
                 state,
                 player_idx,
                 unit,
                 &can_afford_now(state, player_idx),
                 true,
+                require_immediate,
             )
             .collect();
             match ability_indices.as_slice() {
@@ -445,6 +461,7 @@ pub(super) fn is_resolvable(state: &GameState, player_idx: usize) -> bool {
         player_idx,
         &can_afford_now(state, player_idx),
         CallToArmsUnitFilter::AllBorrowable,
+        false,
     )
     .is_empty()
 }
@@ -464,6 +481,27 @@ pub(super) fn is_resolvable_after_payment(
         player_idx,
         &can_afford,
         CallToArmsUnitFilter::AllBorrowable,
+        false,
+    )
+    .is_empty()
+}
+
+/// Whether an offered unit has a borrowable ability that consumes the player's
+/// remaining `Immediate` mana token after `payment` pays Call to Arms's cast cost.
+pub(super) fn can_consume_immediate_mana_after_payment(
+    state: &GameState,
+    player_idx: usize,
+    payment: &mk_types::pending::CardManaPayment,
+) -> bool {
+    let can_afford = |color| {
+        super::conditions::can_afford_mana_cost_after_payment(state, player_idx, color, payment)
+    };
+    !call_to_arms_unit_indices(
+        state,
+        player_idx,
+        &can_afford,
+        CallToArmsUnitFilter::AllBorrowable,
+        true,
     )
     .is_empty()
 }

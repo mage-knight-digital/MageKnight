@@ -435,6 +435,10 @@ pub fn search_combat_greedy(
                     .block_elements
                     .total()
                     == 0
+                && crate::combat_resolution::cold_toughness_block_modifier_count(
+                    &current_state.active_modifiers,
+                    &current_state.players[0].id,
+                ) == 0
                 && available_for_macro > 0
             {
                 evaluate_block_macro(
@@ -1370,8 +1374,18 @@ fn projected_avoided_damage_cost(state: &GameState, weights: &CombatEvalWeights)
         &player.id,
         &state.active_modifiers,
     ) {
-        let block = crate::combat_resolution::evaluate_block(
+        let Some(def) = crate::combat_resolution::enemy_definition(&combat.enemies[enemy_idx])
+        else {
+            continue;
+        };
+        let effective_block = crate::combat_resolution::effective_block_elements_for_enemy(
             &player.combat_accumulator.block_elements,
+            def,
+            &state.active_modifiers,
+            &player.id,
+        );
+        let block = crate::combat_resolution::evaluate_block(
+            &effective_block,
             attack.damage,
             attack.element,
             attack.is_swift,
@@ -1792,6 +1806,7 @@ impl KeyEncoder {
             mk_types::state::ManaTokenSource::Die => 0,
             mk_types::state::ManaTokenSource::Crystal => 1,
             mk_types::state::ManaTokenSource::Effect => 2,
+            mk_types::state::ManaTokenSource::Immediate => 3,
         });
         self.write_bool(cannot_power_spells);
     }
@@ -2328,10 +2343,12 @@ fn build_combat_transposition_key(
     // `BoostTarget`), read `play_area.last()`, or store `token_index` (`PolarizationConvert`).
     // Standalone keys (`root.is_none()`) and hands containing `stout_resolve` also keep `hand`
     // order distinct because powered Stout Resolve discards non-Wound cards by hand position.
-    // Restricted mana tokens (`cannot_power_spells`) also make `pure_mana` order significant
-    // because non-spell payments consume the first matching-color token via `.position(...)`.
+    // Restricted (`cannot_power_spells`) or immediate-spend tokens also make `pure_mana`
+    // order significant because token consumers select matching tokens by priority/order.
     let has_active_pending = pending_active_opt.is_some();
-    let has_restricted_mana = pure_mana.iter().any(|token| token.cannot_power_spells);
+    let has_restricted_mana = pure_mana
+        .iter()
+        .any(|token| token.cannot_power_spells || token.is_immediate_spend());
     let preserve_hand_order = root.is_none()
         || has_active_pending
         || hand.iter().any(|card| card.as_str() == CARD_STOUT_RESOLVE);
@@ -3240,9 +3257,7 @@ fn max_future_attack_elements(state: &GameState) -> AttackElementsByType {
 fn extract_max_block(effect: &mk_types::effect::CardEffect) -> Option<u32> {
     use mk_types::effect::CardEffect;
     match effect {
-        CardEffect::GainBlock { amount, .. } | CardEffect::GainBlockElement { amount, .. } => {
-            Some(*amount)
-        }
+        CardEffect::GainBlock { amount, .. } => Some(*amount),
         CardEffect::Choice { options } => options.iter().filter_map(extract_max_block).max(),
         CardEffect::Compound { effects } => {
             let total: u32 = effects.iter().filter_map(extract_max_block).sum();
@@ -7171,7 +7186,7 @@ mod tests {
     #[test]
     fn extract_max_block_handles_conditional_cold_toughness() {
         let ct = mk_data::cards::get_card(mk_data::cards::CARD_TOVAK_COLD_TOUGHNESS).unwrap();
-        assert_eq!(extract_max_block(&ct.powered_effect), Some(8));
+        assert_eq!(extract_max_block(&ct.powered_effect), Some(5));
     }
 
     #[test]

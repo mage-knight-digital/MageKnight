@@ -1,7 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { OverlayProvider } from "../../../contexts/OverlayContext";
-import type { ClientHigherLevelDraftData, ClientPlayer, LegalAction } from "../../../rust/types";
+import {
+  SKILL_NOROWAS_BONDS_OF_LOYALTY,
+  type ClientHigherLevelDraftData,
+  type ClientPlayer,
+  type LegalAction,
+} from "../../../rust/types";
 import { HigherLevelDraftPanel } from "../HigherLevelDraftOverlay";
 
 function makePlayer(overrides: Partial<ClientPlayer> = {}): ClientPlayer {
@@ -92,7 +97,7 @@ describe("HigherLevelDraftPanel", () => {
     expect(html).toContain("18");
     expect(html).toContain("Free AAs:");
     expect(html).toContain("Units:");
-    expect(html).toContain("0 / 2");
+    expect(html).toContain('data-testid="draft-command-slots">Units: <strong>0 / 2</strong>');
     expect(html).toContain("Claim Free");
     expect(html).toContain("Recruit (4)");
     expect(html).toContain("Buy (9)");
@@ -127,5 +132,24 @@ describe("HigherLevelDraftPanel", () => {
     expect(html).not.toContain("draft-undo-btn");
     expect(html).not.toContain("draft-leftover-fame-hint");
     expect(html).not.toContain('data-testid="draft-finish-btn" disabled=""');
+  });
+
+  it("includes the Bonds of Loyalty extra command slot in the draft command-slot total", () => {
+    const html = renderToStaticMarkup(
+      <OverlayProvider>
+        <HigherLevelDraftPanel
+          draft={sampleDraft}
+          player={makePlayer({
+            hero: "norowas",
+            commandTokens: 1,
+            skills: [SKILL_NOROWAS_BONDS_OF_LOYALTY],
+          })}
+          legalActions={[{ ResolveHigherLevelDraft: { action: { type: "finish" } } }]}
+          onAction={() => {}}
+        />
+      </OverlayProvider>
+    );
+
+    expect(html).toContain('data-testid="draft-command-slots">Units: <strong>0 / 2</strong>');
   });
 });

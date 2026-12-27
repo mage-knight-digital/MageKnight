@@ -112,6 +112,7 @@ import {
   VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH,
   VARIANT_LABEL_AMBUSH_FULL,
+  VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
   VARIANT_LABEL_DRAFT_AT_START,
   VARIANT_LABEL_RANDOM_CITIES,
@@ -2537,6 +2538,66 @@ describe("The Hidden Valley", () => {
       ).not.toBeNull();
     } finally {
       mounted.unmount();
+    }
+  });
+});
+
+describe("online room creation variant parity (auction vs hero pick)", () => {
+  it("forwards draftAtStart and actionUpgrades identically with and without auctionHeroes", () => {
+    const cases: readonly {
+      readonly auctionHeroes: boolean;
+      readonly draftAtStart: boolean;
+      readonly actionUpgrades: boolean;
+    }[] = [
+      { auctionHeroes: false, draftAtStart: false, actionUpgrades: false },
+      { auctionHeroes: false, draftAtStart: true, actionUpgrades: false },
+      { auctionHeroes: false, draftAtStart: false, actionUpgrades: true },
+      { auctionHeroes: false, draftAtStart: true, actionUpgrades: true },
+      { auctionHeroes: true, draftAtStart: false, actionUpgrades: false },
+      { auctionHeroes: true, draftAtStart: true, actionUpgrades: false },
+      { auctionHeroes: true, draftAtStart: false, actionUpgrades: true },
+      { auctionHeroes: true, draftAtStart: true, actionUpgrades: true },
+    ];
+
+    for (const testCase of cases) {
+      const created: CreateOnlineRoomParams[] = [];
+      const dom = mountInDom(
+        <SetupScreen
+          mode={SETUP_MODE_CREATE_ONLINE}
+          onCreateOnlineRoom={(params) => {
+            created.push(params);
+          }}
+        />
+      );
+      const { click } = setupControls(dom);
+      try {
+        click("Full Conquest");
+        if (testCase.draftAtStart) {
+          click(VARIANT_LABEL_DRAFT_AT_START);
+        }
+        if (testCase.actionUpgrades) {
+          click(VARIANT_LABEL_ACTION_UPGRADES);
+        }
+        if (testCase.auctionHeroes) {
+          click(VARIANT_LABEL_AUCTION_HEROES);
+          click("Create room");
+        } else {
+          click("Choose your hero");
+          click("Arythea");
+          click("Create room");
+        }
+
+        expect(created).toHaveLength(1);
+        expect(created[0]).toEqual({
+          playerCount: 2,
+          scenarioId: SCENARIO_FULL_CONQUEST_2P,
+          ...(testCase.auctionHeroes ? { auctionHeroes: true } : { heroId: HERO_ARYTHEA }),
+          ...(testCase.draftAtStart ? { draftAtStart: true } : {}),
+          ...(testCase.actionUpgrades ? { actionUpgrades: true } : {}),
+        });
+      } finally {
+        dom.unmount();
+      }
     }
   });
 });

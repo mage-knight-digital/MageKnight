@@ -31,8 +31,8 @@ use mk_engine::setup::{create_multiplayer_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_types::effect::{CardEffect, EffectCondition, ScalingFactor};
 use mk_types::enums::{
-    CombatType, Element, Hero, ManaColor, PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase,
-    RoundPhase, SiteType, Terrain, TileId, TimeOfDay, UnitState,
+    BasicManaColor, CombatType, Element, Hero, ManaColor, PvpCombatPhase, PvpDefenderAttendance,
+    PvpSubPhase, RoundPhase, SiteType, Terrain, TileId, TimeOfDay, UnitState,
 };
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
@@ -1280,7 +1280,7 @@ fn cold_toughness_scales_with_opponent_attack_mana_and_isolates_blocker_mana() {
     apply(&mut s3, &mut u3, 0, LegalAction::EndCombatPhase);
     assert_eq!(s3.pvp_combat.as_ref().unwrap().current_attack_mana_spent, 0);
 
-    // PvE non-regression: powered Cold Toughness outside PvP still grants 5 Physical + 3 Ice block.
+    // PvE branch: powered Cold Toughness outside PvP grants 5 Ice block + ColdToughnessBlock modifier.
     let mut solo = mk_engine::setup::create_solo_game(53, Hero::Tovak);
     solo.combat = Some(Box::default());
     let ct_def = mk_data::cards::get_card(CARD_TOVAK_COLD_TOUGHNESS).unwrap();
@@ -1300,8 +1300,14 @@ fn cold_toughness_scales_with_opponent_attack_mana_and_isolates_blocker_mana() {
             )
     ));
     apply_effect_with_source(&mut solo, 0, &ct_def.powered_effect, Some(&CardId::from(CARD_TOVAK_COLD_TOUGHNESS)), None);
-    assert_eq!(solo.players[0].combat_accumulator.block_elements.physical, 5);
-    assert_eq!(solo.players[0].combat_accumulator.block_elements.ice, 3);
+    assert_eq!(solo.players[0].combat_accumulator.block_elements.physical, 0);
+    assert_eq!(solo.players[0].combat_accumulator.block_elements.ice, 5);
+    assert!(solo.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::ColdToughnessBlock {
+            element: Element::Ice,
+        }
+    )));
     let _ = (CombatType::Melee, Element::Physical);
 }
 
@@ -1571,9 +1577,56 @@ fn possess_enemy_preserves_mana_overload_bonus_in_pvp() {
 }
 
 #[test]
-fn shapeshift_not_consumed_for_inactive_branch_of_cold_toughness_in_pvp() {
+fn shapeshift_transforms_powered_cold_toughness_in_pvp_and_respects_phase_gating() {
     const MOD_SHAPESHIFT: &str = "test_shapeshift_ct";
+
+    // 1. In PvP Melee Attack phase, Shapeshift -> Attack converts powered Cold Toughness
+    //    (Scaling base Ice Block 5) into Ice Attack 5, dropping opponent-mana scaling.
     let (mut state, mut undo) = setup_pvp(66, (Hero::Braevalar, Hero::Tovak), PvpDefenderAttendance::Full, false);
+    pass_to_melee(&mut state, &mut undo);
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_SHAPESHIFT),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT),
+            player_id: PlayerId::from(P0),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::ShapeshiftActive {
+            target_card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
+            target_type: mk_types::modifier::ShapeshiftTarget::Attack,
+            choice_index: None,
+            combat_type: None,
+            element: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: PlayerId::from(P0),
+    });
+    give_mana(&mut state, 0, ManaColor::Blue);
+    state.players[0].hand.push(CardId::from(CARD_TOVAK_COLD_TOUGHNESS));
+    let hand_index = state.players[0].hand.len() - 1;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let play_action = LegalAction::PlayCardPowered {
+        hand_index,
+        card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
+        mana_color: Some(BasicManaColor::Blue),
+    };
+    assert!(
+        legal.actions.contains(&play_action),
+        "Shapeshift->Attack powered Cold Toughness must be legal in PvP Melee Attack"
+    );
+    apply(&mut state, &mut undo, 0, play_action);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 5);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.total(), 0);
+    assert!(
+        !state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_SHAPESHIFT),
+        "Shapeshift->Attack must be consumed when transforming powered Cold Toughness in PvP"
+    );
+
+    // 2. In PvP Block phase, Shapeshift -> Move on powered Cold Toughness is not legal,
+    //    while Shapeshift -> Block is a no-op and stays unconsumed.
+    let (mut state, mut undo) = setup_pvp(68, (Hero::Arythea, Hero::Braevalar), PvpDefenderAttendance::Full, false);
     pass_to_melee(&mut state, &mut undo);
     play_card_basic(&mut state, &mut undo, 0, CARD_RAGE);
     if state.players[0].pending.has_active() {
@@ -1581,6 +1634,8 @@ fn shapeshift_not_consumed_for_inactive_branch_of_cold_toughness_in_pvp() {
     }
     apply(&mut state, &mut undo, 0, LegalAction::ResolveAttack);
 
+    state.players[1].hand.push(CardId::from(CARD_TOVAK_COLD_TOUGHNESS));
+    give_mana(&mut state, 1, ManaColor::Blue);
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from(MOD_SHAPESHIFT),
         source: ModifierSource::Skill {
@@ -1599,12 +1654,38 @@ fn shapeshift_not_consumed_for_inactive_branch_of_cold_toughness_in_pvp() {
         created_at_round: 1,
         created_by_player_id: PlayerId::from(P1),
     });
-    give_mana(&mut state, 1, ManaColor::Blue);
-    play_card_powered(&mut state, &mut undo, 1, CARD_TOVAK_COLD_TOUGHNESS);
+    let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_TOVAK_COLD_TOUGHNESS
+        )),
+        "Shapeshift->Move powered Cold Toughness must not be legal in PvP Block phase"
+    );
+
+    // Switch Shapeshift target to Block: no-op on powered Cold Toughness, so modifier is NOT consumed.
+    if let ModifierEffect::ShapeshiftActive { ref mut target_type, .. } =
+        state.active_modifiers.last_mut().unwrap().effect
+    {
+        *target_type = mk_types::modifier::ShapeshiftTarget::Block;
+    }
+    let hand_index = state.players[1].hand.len() - 1;
+    let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    let play_block_action = LegalAction::PlayCardPowered {
+        hand_index,
+        card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
+        mana_color: Some(BasicManaColor::Blue),
+    };
+    assert!(
+        legal.actions.contains(&play_block_action),
+        "Shapeshift->Block powered Cold Toughness must be legal in PvP Block phase"
+    );
+    apply(&mut state, &mut undo, 1, play_block_action);
     assert_eq!(state.players[1].combat_accumulator.block_elements.ice, 5);
     assert!(
         state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_SHAPESHIFT),
-        "Shapeshift must NOT be consumed when only the inactive PvE branch changes"
+        "Shapeshift->Block must NOT be consumed when powered Cold Toughness is already Block"
     );
 }
 

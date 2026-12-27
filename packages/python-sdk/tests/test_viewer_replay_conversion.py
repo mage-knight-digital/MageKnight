@@ -31,6 +31,7 @@ from mage_knight_sdk.viewer.ndjson_index import (
 from mage_knight_sdk.viewer.replay_converter import (
     convert_replay_to_artifact,
     is_valid_converted_artifact,
+    read_artifact_hero,
     read_artifact_outcome,
 )
 from mage_knight_sdk.viewer.server import VIEWER_CACHE_DIR, create_app
@@ -40,10 +41,12 @@ OUTCOME_ERROR = "error"
 OUTCOME_STUCK = "stuck"
 
 
-def _write_fake_mk_cli(script_dir: Path, name: str, *, exit_code: int, artifact: dict) -> Path:
+def _write_fake_mk_cli(
+    script_dir: Path, name: str, *, exit_code: int, artifact: dict | str
+) -> Path:
     """Create an executable script mimicking mk-cli --replay <in> --to-artifact <out>."""
     script_path = script_dir / name
-    artifact_json = json.dumps(artifact)
+    artifact_json = artifact if isinstance(artifact, str) else json.dumps(artifact)
     script_path.write_text(
         f"#!{sys.executable}\n"
         "import pathlib, sys\n"
@@ -59,13 +62,15 @@ def _write_fake_mk_cli(script_dir: Path, name: str, *, exit_code: int, artifact:
     return script_path
 
 
-def _sample_artifact(outcome: str, *, game_ended: bool, steps: int = 1) -> dict:
+def _sample_artifact(
+    outcome: str, *, game_ended: bool, steps: int = 1, hero: str = "arythea"
+) -> dict:
     messages = [
         {
             "player_id": "player_0",
             "message_type": "state_update",
             "payload": {
-                "events": [{"type": "gameStarted", "seed": 42}],
+                "events": [{"type": "gameStarted", "seed": 42, "hero": hero}],
                 "state": {"gameEnded": False, "round": 1},
             },
         }
@@ -1115,11 +1120,15 @@ class TestViewerReplayConversion(unittest.TestCase):
             cache_dir = root / VIEWER_CACHE_DIR
             cache_dir.mkdir(parents=True)
             truncated_cache = cache_dir / "recoverable.json"
-            # Complete version + run object (passes fast checks), but truncated messageLog.
-            truncated_cache.write_text(
-                '{"artifact_version": 2, "run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": [',
-                encoding="utf-8",
+            valid_frame_0 = _sample_artifact(
+                OUTCOME_IN_PROGRESS, game_ended=False, steps=0, hero="arythea"
+            )["messageLog"][0]
+            truncated_after_frame_0 = (
+                '{"artifact_version": 2, "run": {"seed": 42, "outcome": "in_progress", "steps": 1}, '
+                f'"messageLog": [{json.dumps(valid_frame_0)}, {{'
             )
+            # Complete version + run + frame 0 (passes fast header/hero checks), truncated on frame 1.
+            truncated_cache.write_text(truncated_after_frame_0, encoding="utf-8")
             fake_cli = _write_fake_mk_cli(
                 root,
                 "fake-mk-cli-ok",
@@ -1133,7 +1142,7 @@ class TestViewerReplayConversion(unittest.TestCase):
                 app = create_app(root)
                 client = app.test_client()
 
-                # First prepare hits parse failure on truncated cache and evicts it.
+                # First prepare hits mid-stream parse failure on frame 1 and evicts cache.
                 self.assertEqual(
                     client.post("/api/artifacts/recoverable.json/prepare").status_code, 200
                 )
@@ -1153,16 +1162,16 @@ class TestViewerReplayConversion(unittest.TestCase):
                 )
                 self.assertTrue(truncated_cache.is_file())
 
-                # State-only rebuild against either a truncated cache or an invalid message
-                # schema (e.g., null entry in messageLog) must evict the cache, record status
-                # "error", and allow the next prepare to rebuild cleanly.
+                # State-only rebuild against either a frame-1 truncated cache or an invalid message
+                # schema (null frame 1 in messageLog) must evict the cache, record status "error",
+                # and allow the next prepare to rebuild cleanly.
                 for bad_payload in (
-                    '{"artifact_version": 2, "run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": [',
+                    truncated_after_frame_0,
                     json.dumps(
                         {
                             "artifact_version": REPLAY_ARTIFACT_VERSION,
                             "run": {"seed": 42, "outcome": OUTCOME_IN_PROGRESS, "steps": 1},
-                            "messageLog": [None],
+                            "messageLog": [valid_frame_0, None],
                         }
                     ),
                 ):
@@ -1332,6 +1341,239 @@ class TestViewerReplayConversion(unittest.TestCase):
                 )
             self.assertFalse((root / "locked.json.ndjson").exists())
             self.assertFalse((root / "locked.json.ndjson.idx").exists())
+
+    def test_unknown_hero_and_hero_mismatch_rejected_preserving_existing_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_dir = root / VIEWER_CACHE_DIR
+            cache_dir.mkdir(parents=True)
+            existing_target = cache_dir / "hero_check.json"
+            existing_payload = _sample_artifact(OUTCOME_ENDED, game_ended=True, steps=1)
+            existing_target.write_text(json.dumps(existing_payload), encoding="utf-8")
+
+            # Legacy/buggy mk-cli that silently substitutes Arythea and exits 0.
+            arythea_artifact = _sample_artifact(
+                OUTCOME_IN_PROGRESS, game_ended=False, steps=1, hero="arythea"
+            )
+            fake_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-arythea-fallback",
+                exit_code=0,
+                artifact=arythea_artifact,
+            )
+
+            # 1. Unknown or missing hero in replay JSON must fail before promotion and preserve existing artifact.
+            unknown_replay = root / "unknown_hero.json"
+            for bad_replay_data in (
+                {"seed": 42, "hero": "NotAHero", "actions": [0]},
+                {"seed": 42, "hero": "", "actions": [0]},
+                {"seed": 42, "actions": [0]},
+            ):
+                unknown_replay.write_text(json.dumps(bad_replay_data), encoding="utf-8")
+                with mock.patch(
+                    "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                    return_value=fake_cli,
+                ):
+                    self.assertFalse(convert_replay_to_artifact(unknown_replay, existing_target))
+                    self.assertEqual(
+                        json.loads(existing_target.read_text(encoding="utf-8")),
+                        existing_payload,
+                    )
+                    self.assertEqual([p.name for p in cache_dir.iterdir()], ["hero_check.json"])
+
+            # Viewer /prepare on an unknown-hero replay must report error and create no cache entry.
+            unknown_replay.write_text(
+                json.dumps({"seed": 42, "hero": "NotAHero", "actions": [0]}),
+                encoding="utf-8",
+            )
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_cli,
+            ):
+                app = create_app(root)
+                client = app.test_client()
+                self.assertEqual(
+                    client.post("/api/artifacts/unknown_hero.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status(client, "unknown_hero.json"),
+                    {"status": "error"},
+                )
+                self.assertFalse((cache_dir / "unknown_hero.json").exists())
+
+            tovak_replay = root / "tovak.json"
+            tovak_replay.write_text(
+                json.dumps({"seed": 42, "hero": "Tovak", "actions": [0]}),
+                encoding="utf-8",
+            )
+
+            # 2. Valid replay hero ("Tovak") whose artifact reports a mismatched hero ("arythea"),
+            # missing/non-string gameStarted.hero, empty messageLog, or truncated messageLog must
+            # fail closed without overwriting existing_target.
+            missing_hero_artifact = _sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, steps=1)
+            del missing_hero_artifact["messageLog"][0]["payload"]["events"][0]["hero"]
+            non_string_hero_artifact = _sample_artifact(
+                OUTCOME_IN_PROGRESS, game_ended=False, steps=1
+            )
+            non_string_hero_artifact["messageLog"][0]["payload"]["events"][0]["hero"] = 123
+            empty_log_artifact = {
+                "artifact_version": REPLAY_ARTIFACT_VERSION,
+                "run": {"seed": 42, "outcome": OUTCOME_IN_PROGRESS, "steps": 0},
+                "messageLog": [],
+            }
+            truncated_log_payload = (
+                '{"artifact_version": 2, '
+                '"run": {"seed": 42, "outcome": "in_progress", "steps": 1}, "messageLog": ['
+            )
+
+            for label, bad_output in (
+                ("mismatch", arythea_artifact),
+                ("missing_hero", missing_hero_artifact),
+                ("non_string_hero", non_string_hero_artifact),
+                ("empty_message_log", empty_log_artifact),
+                ("truncated_message_log", truncated_log_payload),
+            ):
+                with self.subTest(case=label):
+                    bad_cli = _write_fake_mk_cli(
+                        root,
+                        f"fake-mk-cli-{label}",
+                        exit_code=0,
+                        artifact=bad_output,
+                    )
+                    with mock.patch(
+                        "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                        return_value=bad_cli,
+                    ):
+                        self.assertFalse(convert_replay_to_artifact(tovak_replay, existing_target))
+                        self.assertEqual(
+                            json.loads(existing_target.read_text(encoding="utf-8")),
+                            existing_payload,
+                        )
+                        self.assertEqual(
+                            [p.name for p in cache_dir.iterdir()], ["hero_check.json"]
+                        )
+
+            # 3. Valid hero with matching gameStarted.hero converts cleanly.
+            tovak_artifact = _sample_artifact(
+                OUTCOME_IN_PROGRESS, game_ended=False, steps=1, hero="tovak"
+            )
+            fake_tovak_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-tovak",
+                exit_code=0,
+                artifact=tovak_artifact,
+            )
+            fresh_target = cache_dir / "tovak.json"
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_tovak_cli,
+            ):
+                self.assertTrue(convert_replay_to_artifact(tovak_replay, fresh_target))
+                self.assertTrue(fresh_target.is_file())
+                self.assertEqual(read_artifact_outcome(fresh_target), OUTCOME_IN_PROGRESS)
+                self.assertEqual(read_artifact_hero(fresh_target), "tovak")
+
+    def test_stale_cache_with_invalid_or_mismatched_hero_is_evicted_and_handled_cleanly(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_dir = root / VIEWER_CACHE_DIR
+            cache_dir.mkdir(parents=True)
+
+            # (a) Unknown-hero replay with a stale pre-existing Arythea cache + derived files
+            # must not report ready, must evict the cache on /prepare, and must end in error.
+            bad_replay = root / "stale_unknown.json"
+            bad_replay.write_text(
+                json.dumps({"seed": 42, "hero": "NotAHero", "actions": [0]}),
+                encoding="utf-8",
+            )
+            stale_unknown_cache = cache_dir / "stale_unknown.json"
+            stale_unknown_cache.write_text(
+                json.dumps(_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, hero="arythea")),
+                encoding="utf-8",
+            )
+            (root / "stale_unknown.json.ndjson").write_text('{"step": 0}\n', encoding="utf-8")
+            (root / "stale_unknown.json.ndjson.idx").write_text(
+                "0\t0\ntotal\t1\n", encoding="utf-8"
+            )
+            (root / "stale_unknown.json.states.ndjson").write_text(
+                '{"payload": {}}\n', encoding="utf-8"
+            )
+            (root / "stale_unknown.json.states.ndjson.idx").write_text(
+                "0\t0\ntotal\t1\nplayer_count\t1\n", encoding="utf-8"
+            )
+            self.assertFalse(
+                is_valid_converted_artifact(stale_unknown_cache, replay_path=bad_replay)
+            )
+
+            # (b) Valid Tovak replay with a stale pre-existing Arythea cache + derived files
+            # must not report ready, must evict the Arythea cache, and must reconvert to Tovak.
+            tovak_replay = root / "stale_tovak.json"
+            tovak_replay.write_text(
+                json.dumps({"seed": 42, "hero": "Tovak", "actions": [0]}),
+                encoding="utf-8",
+            )
+            stale_tovak_cache = cache_dir / "stale_tovak.json"
+            stale_tovak_cache.write_text(
+                json.dumps(_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, hero="arythea")),
+                encoding="utf-8",
+            )
+            (root / "stale_tovak.json.ndjson").write_text('{"step": 0}\n', encoding="utf-8")
+            (root / "stale_tovak.json.ndjson.idx").write_text(
+                "0\t0\ntotal\t1\n", encoding="utf-8"
+            )
+            self.assertFalse(
+                is_valid_converted_artifact(stale_tovak_cache, replay_path=tovak_replay)
+            )
+
+            fake_tovak_cli = _write_fake_mk_cli(
+                root,
+                "fake-mk-cli-tovak-reconvert",
+                exit_code=0,
+                artifact=_sample_artifact(OUTCOME_IN_PROGRESS, game_ended=False, hero="tovak"),
+            )
+            with mock.patch(
+                "mage_knight_sdk.viewer.replay_converter.find_mk_cli",
+                return_value=fake_tovak_cli,
+            ):
+                app = create_app(root)
+                client = app.test_client()
+
+                listed = {a["name"]: a for a in client.get("/api/artifacts").get_json()["artifacts"]}
+                self.assertFalse(listed["stale_unknown.json"]["ready"])
+                self.assertFalse(listed["stale_unknown.json"]["hasStates"])
+                self.assertFalse(listed["stale_tovak.json"]["ready"])
+                self.assertEqual(
+                    client.get("/api/artifacts/stale_unknown.json/status").get_json(),
+                    {"status": "none"},
+                )
+                self.assertEqual(
+                    client.get("/api/artifacts/stale_tovak.json/status").get_json(),
+                    {"status": "none"},
+                )
+
+                self.assertEqual(
+                    client.post("/api/artifacts/stale_unknown.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status(client, "stale_unknown.json"),
+                    {"status": "error"},
+                )
+                self.assertFalse(stale_unknown_cache.exists())
+
+                self.assertEqual(
+                    client.post("/api/artifacts/stale_tovak.json/prepare").status_code, 200
+                )
+                self.assertEqual(
+                    _poll_status(client, "stale_tovak.json"),
+                    {"status": "ready", "total": 1, "hasStates": True},
+                )
+                self.assertTrue(stale_tovak_cache.is_file())
+                self.assertEqual(read_artifact_hero(stale_tovak_cache), "tovak")
+                self.assertTrue(
+                    is_valid_converted_artifact(stale_tovak_cache, replay_path=tovak_replay)
+                )
 
 
 if __name__ == "__main__":

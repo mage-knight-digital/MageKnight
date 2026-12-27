@@ -1129,6 +1129,7 @@ fn build_multiplayer_game_inner(
                 highest_bid: 0,
                 folded: Vec::new(),
                 awaiting_response: Vec::new(),
+                place_initial_tiles_on_finish: false,
             };
             (GamePhase::Setup, Vec::new(), None, Some(auction))
         } else {
@@ -1263,6 +1264,12 @@ pub fn place_initial_tiles(state: &mut GameState) {
     if let Some(ref mut draft) = state.initial_aa_draft {
         draft.place_initial_tiles_on_finish = true;
         return;
+    }
+    if state.scenario_config.draft_at_start {
+        if let Some(ref mut auction) = state.hero_auction {
+            auction.place_initial_tiles_on_finish = true;
+            return;
+        }
     }
     let random_orientation = state.scenario_config.random_tile_orientation;
     let mut placements: Vec<(TileId, HexCoord, u8)> = Vec::new();

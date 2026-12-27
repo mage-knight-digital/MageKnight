@@ -30,6 +30,7 @@ pub const PENDING_KIND_ACTION_UPGRADES: &str = "action_upgrades";
 pub const PENDING_KIND_FREE_EXPLORE: &str = "free_explore";
 pub const PENDING_KIND_INITIAL_AA_DRAFT: &str = "initial_aa_draft";
 pub const PENDING_KIND_DRAFTED_AA_DECK_INSERT: &str = "drafted_aa_deck_insert";
+pub const PENDING_KIND_SOURCE_OPENING_DIE_CHOICE: &str = "source_opening_die_choice";
 const SUBSET_KIND_RETHINK: &str = "rethink";
 const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
@@ -451,6 +452,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             })
             .collect(),
         attached_banners: player.attached_banners.to_vec(),
+        bonds_of_loyalty_unit_instance_id: player.bonds_of_loyalty_unit_instance_id.clone(),
 
         skills: player.skills.clone(),
 
@@ -1017,6 +1019,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
         ActivePending::GladeWoundChoice => "glade_wound_choice",
         ActivePending::PityWoundChoice => "pity_wound_choice",
         ActivePending::BannerProtectionChoice => "banner_protection",
+        ActivePending::SourceOpeningDieChoice { .. } => PENDING_KIND_SOURCE_OPENING_DIE_CHOICE,
         ActivePending::SourceOpeningReroll { .. } => "source_opening_reroll",
         ActivePending::Meditation(_) => "meditation",
         ActivePending::PlunderDecision => "plunder_decision",
@@ -3677,6 +3680,40 @@ mod tests {
         let other_view = to_client_state(&state, &other_id);
         assert!(other_view.players[0].pending.as_ref().unwrap().options.is_empty());
 
+        // 2b. SourceOpeningDieChoice (owner sees options + heading, opponent sees empty options)
+        const SO_DIE_0: &str = "so_die_0";
+        const SO_DIE_1: &str = "so_die_1";
+        state.players[0].pending.active = Some(ActivePending::SourceOpeningDieChoice {
+            owner_id: other_id.clone(),
+            options: [
+                mk_types::pending::SourceOpeningDieOption {
+                    die_id: mk_types::ids::SourceDieId::from(SO_DIE_0),
+                    color: BasicManaColor::Green,
+                },
+                mk_types::pending::SourceOpeningDieOption {
+                    die_id: mk_types::ids::SourceDieId::from(SO_DIE_1),
+                    color: BasicManaColor::Blue,
+                },
+            ]
+            .into_iter()
+            .collect(),
+        });
+        let die_choice_self = to_client_state(&state, &self_id);
+        let die_choice_pending = die_choice_self.players[0].pending.as_ref().unwrap();
+        assert_eq!(die_choice_pending.kind, PENDING_KIND_SOURCE_OPENING_DIE_CHOICE);
+        assert_eq!(die_choice_pending.label, "Source Opening: choose extra die");
+        assert_eq!(
+            die_choice_pending.options,
+            vec!["Green Source die".to_string(), "Blue Source die".to_string()]
+        );
+        let die_choice_other = to_client_state(&state, &other_id);
+        assert!(die_choice_other.players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .options
+            .is_empty());
+
         state.players[0].pending.active = Some(ActivePending::SourceOpeningReroll {
             die_id: mk_types::ids::SourceDieId::from("missing_die"),
         });
@@ -4115,5 +4152,42 @@ mod tests {
             .unwrap();
         assert_eq!(pos_picker.kind, ClientPvpTargetPickerKind::PossessEnemyTarget);
         assert_eq!(pos_picker.options[0].unit_instance_id, Some(ice_uid));
+    }
+
+    #[test]
+    fn client_player_exposes_bonds_unit_instance_id_and_preserves_raw_command_tokens() {
+        const SPECTATOR_ID: &str = "spectator";
+        const BOUND_UNIT_INSTANCE: &str = "unit_0";
+        let mut state = create_solo_game(42, Hero::Norowas);
+        crate::setup::place_initial_tiles(&mut state);
+        let self_id = state.players[0].id.clone();
+        let other_id = PlayerId::from(SPECTATOR_ID);
+        state.players[0]
+            .skills
+            .push(SkillId::from(mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY));
+
+        // When Bonds slot is empty: field is None and omitted from serialized JSON.
+        let empty_view = to_client_state(&state, &self_id);
+        assert_eq!(empty_view.players[0].command_tokens, 1);
+        assert_eq!(empty_view.players[0].bonds_of_loyalty_unit_instance_id, None);
+        let empty_json = serde_json::to_value(&empty_view.players[0]).unwrap();
+        assert!(empty_json.get("bondsOfLoyaltyUnitInstanceId").is_none());
+
+        // When Bonds slot is occupied: exposed for both self and opponents, command_tokens stays raw.
+        let bound_id = mk_types::ids::UnitInstanceId::from(BOUND_UNIT_INSTANCE);
+        state.players[0].bonds_of_loyalty_unit_instance_id = Some(bound_id.clone());
+        let self_view = to_client_state(&state, &self_id);
+        let other_view = to_client_state(&state, &other_id);
+        assert_eq!(self_view.players[0].command_tokens, 1);
+        assert_eq!(
+            self_view.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+            Some(&bound_id)
+        );
+        assert_eq!(
+            other_view.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+            Some(&bound_id)
+        );
+        let bound_json = serde_json::to_value(&self_view.players[0]).unwrap();
+        assert_eq!(bound_json["bondsOfLoyaltyUnitInstanceId"], BOUND_UNIT_INSTANCE);
     }
 }

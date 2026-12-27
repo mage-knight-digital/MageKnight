@@ -302,7 +302,11 @@ pub(super) fn apply_magic_talent_powered(
         colored_card_offer_entries(&state.offers.spells, mk_data::cards::get_spell_color)
             .into_iter()
             .filter(|(_, _, spell_color)| {
-                mana::can_afford_basic_mana(state, player_idx, *spell_color)
+                mana::can_afford_for_current_mode(
+                    state,
+                    player_idx,
+                    ManaColor::from(*spell_color),
+                )
             })
             .collect();
 
@@ -342,6 +346,15 @@ pub(super) fn is_powered_resolvable(state: &GameState, player_idx: usize) -> boo
     colored_card_offer_entries(&state.offers.spells, mk_data::cards::get_spell_color)
         .iter()
         .any(|(_, _, color)| mana::can_afford_basic_mana(state, player_idx, *color))
+}
+
+/// Whether Magic Talent powered can spend the player's `Immediate` mana token on an offered spell.
+pub(super) fn can_powered_consume_immediate_mana(state: &GameState, player_idx: usize) -> bool {
+    colored_card_offer_entries(&state.offers.spells, mk_data::cards::get_spell_color)
+        .iter()
+        .any(|(_, _, color)| {
+            mana::can_pay_color_using_immediate_mana(state, player_idx, ManaColor::from(*color))
+        })
 }
 
 /// Whether Magic Talent powered can still afford a spell-matching second mana

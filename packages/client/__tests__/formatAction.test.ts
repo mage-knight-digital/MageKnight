@@ -52,6 +52,21 @@ describe("formatAction", () => {
     expect(formatAction({ SelectArtifact: { card_id: "banner_of_glory" } })).toBe(
       "Select Artifact: Banner of Glory"
     );
+    expect(
+      formatAction({
+        RecruitUnit: { unit_id: "foresters", offer_index: 0, influence_cost: 5 },
+      })
+    ).toBe("Recruit Foresters");
+    expect(
+      formatAction({
+        RecruitUnit: {
+          unit_id: "foresters",
+          offer_index: 0,
+          influence_cost: 0,
+          use_bonds_of_loyalty: true,
+        },
+      })
+    ).toBe("Recruit Foresters (Bonds)");
   });
 
   it("formats cooperative assault actions", () => {

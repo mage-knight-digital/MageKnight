@@ -68,7 +68,7 @@ Start both the Rust WebSocket server (`mk-server`) and the Bun/React web client 
 bun run dev
 ```
 
-Or run headless games directly in the terminal via the Rust CLI runner:
+Or play interactive solo games or inspect/convert replays in the terminal via the Rust CLI (`mk-cli`; for headless automated runs, see `mage-knight-run-native` below):
 
 ```bash
 bun run cli
@@ -152,7 +152,7 @@ MageKnight/
 │   │   │   ├── mk-env/             # Rayon-parallelized VecEnv / SingleEnv with combat oracle
 │   │   │   └── mk-python/          # PyO3 native extension module for Python
 │   │   └── tools/
-│   │       ├── mk-cli/             # Terminal game runner (human & random policy modes)
+│   │       ├── mk-cli/             # Interactive solo terminal CLI & replay inspector/converter
 │   │       ├── mk-server/          # WebSocket game server bridging Rust engine to browser UI
 │   │       └── mk-combat-search/   # Exhaustive DFS vs MCTS combat tree search benchmark
 │   ├── client/                 # React 19 + PixiJS v8 hex-map UI & replay viewer
@@ -171,10 +171,10 @@ flowchart LR
     Types["mk-types"] --> Data["mk-data"]
     Data --> Engine["mk-engine"]
     Engine --> Features["mk-features"]
-    RLCore["rl-core"] --> Adapter["mk-adapter"]
-    Features --> Adapter
-    Adapter --> Env["mk-env (Rayon)"]
+    Features --> Env["mk-env (Rayon)"]
     Env --> Py["mk-python (PyO3)"]
+    RLCore["rl-core"] --> Adapter["mk-adapter (separate tested runtime)"]
+    Features --> Adapter
     Engine --> Server["mk-server (WS)"]
   end
 

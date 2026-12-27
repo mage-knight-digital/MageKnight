@@ -276,11 +276,11 @@ pub(crate) fn consume_specific_mana_source_with(
     match source.source_type {
         ManaSourceType::Token => {
             let player = &mut state.players[player_idx];
-            if let Some(idx) = player
-                .pure_mana
-                .iter()
-                .position(|token| token.color == source.color && token_matches(token))
-            {
+            if let Some(idx) = crate::mana::find_preferred_token_index(
+                &player.pure_mana,
+                source.color,
+                |_, token| token_matches(token),
+            ) {
                 player.pure_mana.remove(idx);
             }
             source.color

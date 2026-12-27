@@ -44,6 +44,24 @@
 .unit-row__unit--out:hover,
 .unit-row__unit--out:focus-visible { filter: none; }
 
+.unit-row__bonds {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  left: 0.25rem;
+  overflow: hidden;
+  padding: 0.1rem 0.25rem;
+  font-size: 0.72rem;
+  line-height: 1.15;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: var(--radius-xs);
+  pointer-events: none;
+}
+
 .unit-row__banners {
   position: absolute;
   right: 0.25rem;

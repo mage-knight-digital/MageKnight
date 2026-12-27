@@ -40,7 +40,7 @@ Each hero has **one unique basic action card** that replaces a shared card:
 | **Arythea** | Battle Versatility | Red | Attack 2, Block 2, or Ranged Attack 1 | Attack 4, Block 4, Fire Attack 3, Fire Block 3, Ranged Attack 3, or Siege Attack 2 | Rage |
 | **Goldyx** | Will Focus | Blue | Gain blue/white/red mana token, or gain a green crystal | Play another Action card. Get strong effect free +3 | Concentration |
 | **Norowas** | Noble Manners | Green | Influence 2. Fame +1 at end of turn if used during interaction | Influence 4. Fame +1 and Reputation +1 at end of turn if used during interaction | Promise |
-| **Tovak** | Cold Toughness | Blue | Ice Attack 2 or Ice Block 3 | Ice Block 5. +1 Ice Block per special ability, attack color, and resistance on blocked enemy | Rage |
+| **Tovak** | Cold Toughness | Blue | Ice Attack 2 or Ice Block 3 | Ice Block 5. +1 Ice Block per special ability, attack color, and resistance on blocked enemy | Determination |
 
 ### Expansion Heroes (Lost Legion / Shades of Tezla)
 

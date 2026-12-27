@@ -30,6 +30,8 @@ pub const MAX_CARD_SELECTION: usize = 16;
 pub const MAX_PENDING_LEVEL_UPS: usize = 5;
 /// Max deep mine colors.
 pub const MAX_DEEP_MINE_COLORS: usize = 4;
+/// Max distinct basic-color Source dice eligible for Source Opening settlement.
+pub const MAX_SOURCE_OPENING_DIE_OPTIONS: usize = 4;
 /// Max drawn skills for level-up reward.
 pub const MAX_DRAWN_SKILLS: usize = 2;
 /// Max offer cards for book of wisdom / training.
@@ -188,6 +190,8 @@ pub struct PolarizationOption {
     pub source_color: ManaColor,
     pub target_color: ManaColor,
     pub cannot_power_spells: bool,
+    #[serde(default)]
+    pub is_immediate_spend: bool,
     pub token_index: Option<usize>,
     pub die_id: Option<SourceDieId>,
 }
@@ -999,6 +1003,13 @@ impl PendingGhostlyAttackChoice {
     }
 }
 
+/// Eligible basic-color Source die option for Source Opening end-of-turn settlement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceOpeningDieOption {
+    pub die_id: SourceDieId,
+    pub color: BasicManaColor,
+}
+
 /// The single blocking resolution the player must address right now.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1017,6 +1028,11 @@ pub enum ActivePending {
     GladeWoundChoice,
     PityWoundChoice,
     BannerProtectionChoice,
+    /// Source Opening end-of-turn die selection when 2+ distinct basic-color Source dice were spent.
+    SourceOpeningDieChoice {
+        owner_id: PlayerId,
+        options: ArrayVec<SourceOpeningDieOption, MAX_SOURCE_OPENING_DIE_OPTIONS>,
+    },
     SourceOpeningReroll {
         die_id: SourceDieId,
     },

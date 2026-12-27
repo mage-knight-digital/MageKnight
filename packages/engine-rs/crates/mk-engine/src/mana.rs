@@ -371,6 +371,60 @@ pub fn return_player_dice(state: &mut GameState, player_idx: usize) {
     }
 }
 
+/// Return the basic color of `die_id` if `player_idx` currently holds it in `used_die_ids`
+/// as a returnable non-Mana-Steal, non-Mana-Draw basic Source die.
+pub(crate) fn source_opening_die_basic_color(
+    state: &GameState,
+    player_idx: usize,
+    die_id: &SourceDieId,
+) -> Option<BasicManaColor> {
+    let player = &state.players[player_idx];
+    if !player.used_die_ids.contains(die_id)
+        || is_stored_mana_steal(player, die_id.as_str())
+        || player.mana_draw_die_ids.contains(die_id)
+        || !can_return_die(state, die_id, &player.id)
+    {
+        return None;
+    }
+    state
+        .source
+        .dice
+        .iter()
+        .find(|die| die.id == *die_id)
+        .and_then(|die| to_basic_mana_color(die.color))
+}
+
+/// Eligible basic-color Source dice held by `player_idx` for Source Opening settlement,
+/// deduplicated by `BasicManaColor` in deterministic `used_die_ids` spend order.
+///
+/// WHY: Scans all of `used_die_ids` rather than slicing after `used_die_count_at_return`
+/// so eligibility matches `source_dice_budget`'s order-independent basic-only allowance
+/// (including `Mana Draw` / `Mana Pull` basic, while excluding `mana_draw_die_ids`).
+pub(crate) fn eligible_source_opening_dice(
+    state: &GameState,
+    player_idx: usize,
+) -> arrayvec::ArrayVec<
+    mk_types::pending::SourceOpeningDieOption,
+    { mk_types::pending::MAX_SOURCE_OPENING_DIE_OPTIONS },
+> {
+    let mut options = arrayvec::ArrayVec::new();
+    for die_id in &state.players[player_idx].used_die_ids {
+        let Some(color) = source_opening_die_basic_color(state, player_idx, die_id) else {
+            continue;
+        };
+        if !options
+            .iter()
+            .any(|opt: &mk_types::pending::SourceOpeningDieOption| opt.color == color)
+        {
+            options.push(mk_types::pending::SourceOpeningDieOption {
+                die_id: die_id.clone(),
+                color,
+            });
+        }
+    }
+    options
+}
+
 /// Complete a Source Opening return before general end-turn dice cleanup.
 pub(crate) fn return_source_opening_die(
     state: &mut GameState,
@@ -393,7 +447,7 @@ pub(crate) fn return_source_opening_die(
     true
 }
 
-fn can_return_die(
+pub(crate) fn can_return_die(
     state: &GameState,
     die_id: &SourceDieId,
     player_id: &mk_types::ids::PlayerId,
@@ -582,24 +636,46 @@ pub(crate) fn decrement_crystal_count(crystals: &mut Crystals, color: BasicManaC
     }
 }
 
+/// Select the highest-priority token index of `color` matching `predicate`:
+/// 1. `Immediate && cannot_power_spells`
+/// 2. `Immediate`
+/// 3. `cannot_power_spells`
+/// 4. any remaining matching token
+///
+/// Shared across automatic payment planning, explicit card payment consumption,
+/// and Regenerate so immediate-spend and restricted tokens are always spent first.
+pub(crate) fn find_preferred_token_index(
+    tokens: &[ManaToken],
+    color: ManaColor,
+    mut predicate: impl FnMut(usize, &ManaToken) -> bool,
+) -> Option<usize> {
+    let mut best: Option<(u8, usize)> = None;
+    for (idx, token) in tokens.iter().enumerate() {
+        if token.color != color || !predicate(idx, token) {
+            continue;
+        }
+        let rank = match (token.is_immediate_spend(), token.cannot_power_spells) {
+            (true, true) => 0,
+            (true, false) => 1,
+            (false, true) => 2,
+            (false, false) => 3,
+        };
+        if best.is_none_or(|(best_rank, _)| rank < best_rank) {
+            best = Some((rank, idx));
+            if rank == 0 {
+                break;
+            }
+        }
+    }
+    best.map(|(_, idx)| idx)
+}
+
 fn find_unused_token(
     tokens: &[ManaToken],
     color: ManaColor,
     used_token_indices: &[usize],
 ) -> Option<usize> {
-    tokens
-        .iter()
-        .enumerate()
-        .find(|(idx, token)| {
-            token.color == color && token.cannot_power_spells && !used_token_indices.contains(idx)
-        })
-        .or_else(|| {
-            tokens
-                .iter()
-                .enumerate()
-                .find(|(idx, token)| token.color == color && !used_token_indices.contains(idx))
-        })
-        .map(|(idx, _)| idx)
+    find_preferred_token_index(tokens, color, |idx, _| !used_token_indices.contains(&idx))
 }
 
 fn find_unused_die<'a>(
@@ -793,6 +869,38 @@ pub(crate) fn is_mana_color_allowed(state: &GameState, player_idx: usize, color:
         is_gold_mana_allowed(state, player_idx),
         is_black_mana_allowed(state, player_idx),
     )
+}
+
+/// Whether `color` can be paid right now using an active `ManaTokenSource::Immediate` token.
+pub(crate) fn can_pay_color_using_immediate_mana(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> bool {
+    let gold_allowed = is_gold_mana_allowed(state, player_idx);
+    let black_allowed = is_black_mana_allowed(state, player_idx);
+    if !is_color_spendable(color, gold_allowed, black_allowed) {
+        return false;
+    }
+    state.players[player_idx].pure_mana.iter().any(|token| {
+        token.is_immediate_spend()
+            && (token.color == color
+                || (color.is_basic() && token.color == ManaColor::Gold && gold_allowed))
+    })
+}
+
+/// Affordability check for single-mana consumers that must spend an active
+/// `Immediate` token first when one is present, and otherwise use normal mana sources.
+pub(crate) fn can_afford_for_current_mode(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> bool {
+    if state.players[player_idx].has_immediate_spend_mana() {
+        can_pay_color_using_immediate_mana(state, player_idx, color)
+    } else {
+        can_afford_mana_cost(state, player_idx, color)
+    }
 }
 
 /// Source dice the player may spend right now: within the shared Source budget

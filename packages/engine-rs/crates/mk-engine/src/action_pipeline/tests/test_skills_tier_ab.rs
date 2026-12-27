@@ -37,8 +37,8 @@ use mk_data::skills::{
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_data::units::{
-    UNIT_FORESTERS, UNIT_GUARDIAN_GOLEMS, UNIT_HERBALIST, UNIT_ICE_MAGES, UNIT_MAGIC_FAMILIARS,
-    UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_THUGS,
+    UNIT_ALTEM_MAGES, UNIT_FORESTERS, UNIT_GUARDIAN_GOLEMS, UNIT_HERBALIST, UNIT_ICE_MAGES,
+    UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_THUGS,
 };
 
 // =============================================================================
@@ -1754,53 +1754,67 @@ fn bonds_acquire_adds_two_regular_units_to_offer() {
 }
 
 #[test]
-fn bonds_single_discount_slot_auto_binds_and_refreshes_on_destruction() {
+fn bonds_single_discount_slot_binds_on_choice_and_refreshes_on_destruction() {
     let (mut state, mut undo) = setup_village_for_bonds(3, 20);
     // Level 3: 2 normal slots + 1 Bonds = 3 total slots.
     assert_eq!(state.players[0].command_tokens, 2);
 
-    // 1st RecruitUnit (Foresters, cost 5) gets -5 -> 0 cost and binds Bonds slot.
+    // Both normal (cost 5) and Bonds (cost 0) options are enumerated for Foresters.
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let first_recruit = legal
+    let foresters_actions: Vec<&LegalAction> = legal
         .actions
         .iter()
-        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_FORESTERS))
-        .expect("Foresters should be recruitable")
-        .clone();
-    assert!(matches!(
-        first_recruit,
-        LegalAction::RecruitUnit {
-            influence_cost: 0,
-            ..
-        }
-    ));
+        .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_FORESTERS))
+        .collect();
+    assert_eq!(
+        foresters_actions,
+        vec![
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 5,
+                use_bonds_of_loyalty: false,
+            },
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            },
+        ],
+        "With both normal and Bonds slots open, enumeration must emit normal then Bonds"
+    );
+
+    // 1st RecruitUnit: choose Bonds slot (Foresters, cost 5 -> 0) and bind Bonds slot.
+    let first_recruit = foresters_actions[1].clone();
     apply_legal_action(&mut state, &mut undo, 0, &first_recruit, legal.epoch).unwrap();
 
     let first_inst = state.players[0].units[0].instance_id.clone();
     assert_eq!(
         state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
         Some(&first_inst),
-        "1st recruited unit must bind the Bonds slot so -5 cannot repeat"
+        "Choosing the Bonds slot must bind bonds_of_loyalty_unit_instance_id"
     );
     assert_eq!(state.players[0].influence_points, 20);
 
-    // 2nd RecruitUnit (Peasants, cost 4) must pay full cost (no -5 repeat).
+    // 2nd RecruitUnit (Peasants, cost 4): Bonds is occupied, so only normal slot at full cost is legal.
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let second_recruit = legal
+    let peasants_actions: Vec<&LegalAction> = legal
         .actions
         .iter()
-        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS))
-        .expect("Peasants should be recruitable")
-        .clone();
+        .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS))
+        .collect();
     assert_eq!(
-        second_recruit,
-        LegalAction::RecruitUnit {
+        peasants_actions,
+        vec![&LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_PEASANTS),
             offer_index: 0,
             influence_cost: 4,
-        },
-        "2nd recruited unit must not receive -5 discount"
+            use_bonds_of_loyalty: false,
+        }],
+        "2nd recruited unit must not receive -5 discount while Bonds slot is occupied"
     );
+    let second_recruit = peasants_actions[0].clone();
     apply_legal_action(&mut state, &mut undo, 0, &second_recruit, legal.epoch).unwrap();
     assert_eq!(state.players[0].influence_points, 16);
 
@@ -1835,20 +1849,30 @@ fn bonds_single_discount_slot_auto_binds_and_refreshes_on_destruction() {
         "Destroying the Bonds unit clears the Bonds slot"
     );
 
-    // Next RecruitUnit (Thugs, cost 5) receives -5 again and rebinds the Bonds slot.
+    // Next RecruitUnit (Thugs, cost 5): both normal (5) and Bonds (0) are available again.
     state.combat = None;
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let third_recruit = legal
         .actions
         .iter()
-        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_THUGS))
-        .expect("Thugs should be recruitable")
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::RecruitUnit {
+                    unit_id,
+                    use_bonds_of_loyalty: true,
+                    ..
+                } if unit_id.as_str() == UNIT_THUGS
+            )
+        })
+        .expect("Thugs should be recruitable into refreshed Bonds slot")
         .clone();
     assert!(matches!(
         third_recruit,
         LegalAction::RecruitUnit {
             influence_cost: 0,
+            use_bonds_of_loyalty: true,
             ..
         }
     ));
@@ -1864,6 +1888,295 @@ fn bonds_single_discount_slot_auto_binds_and_refreshes_on_destruction() {
         state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
         Some(&thugs_inst)
     );
+}
+
+#[test]
+fn bonds_player_can_choose_normal_slot_first_then_bind_bonds_later_and_undo() {
+    let (mut state, mut undo) = setup_village_for_bonds(3, 20);
+    // Level 3: 2 normal slots + 1 Bonds = 3 total slots.
+
+    // 1. Recruit Foresters into a NORMAL slot at full cost (5) -> Bonds stays None.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let normal_foresters = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_FORESTERS),
+        offer_index: 0,
+        influence_cost: 5,
+        use_bonds_of_loyalty: false,
+    };
+    assert!(legal.actions.contains(&normal_foresters));
+    apply_legal_action(&mut state, &mut undo, 0, &normal_foresters, legal.epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 15);
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id, None,
+        "Recruiting into a normal slot must keep Bonds of Loyalty empty"
+    );
+
+    // 2. Recruit Peasants into the BONDS slot (cost 4 -> 0) -> binds Peasants.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let bonds_peasants = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 0,
+        use_bonds_of_loyalty: true,
+    };
+    assert!(legal.actions.contains(&bonds_peasants));
+    apply_legal_action(&mut state, &mut undo, 0, &bonds_peasants, legal.epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 15);
+    assert_eq!(state.players[0].units.len(), 2);
+    let peasants_inst = state.players[0].units[1].instance_id.clone();
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+        Some(&peasants_inst)
+    );
+
+    // 3. 3rd unit (Thugs, cost 5): only normal slot remains (1 normal left, Bonds occupied).
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let thugs_actions: Vec<&LegalAction> = legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_THUGS))
+        .collect();
+    assert_eq!(
+        thugs_actions,
+        vec![&LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_THUGS),
+            offer_index: 0,
+            influence_cost: 5,
+            use_bonds_of_loyalty: false,
+        }]
+    );
+
+    // 4. Single-step Undo rolls back the Bonds Peasants recruitment cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(state.players[0].influence_points, 15);
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id, None,
+        "1-step Undo must clear bonds_of_loyalty_unit_instance_id"
+    );
+}
+
+#[test]
+fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() {
+    // A. Only Bonds affordable (3 Influence vs Foresters cost 5 normal / 0 Bonds):
+    //    only use_bonds_of_loyalty: true is enumerated, forged false is rejected.
+    {
+        let (mut state, mut undo) = setup_village_for_bonds(3, 3);
+        state.offers.units = vec![UnitId::from(UNIT_FORESTERS)];
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let recruit_actions: Vec<&LegalAction> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::RecruitUnit { .. }))
+            .collect();
+        assert_eq!(
+            recruit_actions,
+            vec![&LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            }]
+        );
+        let before_undo_depth = undo.depth();
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 5,
+                use_bonds_of_loyalty: false,
+            },
+            legal.epoch,
+        );
+        assert!(err.is_err(), "Unaffordable normal recruit must be rejected");
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
+    }
+
+    // B. Normal slots full (Level 1 = 1 normal slot, 1 normal unit owned), Bonds empty:
+    //    only use_bonds_of_loyalty: true is enumerated, forged false is rejected.
+    {
+        const INSTANCE_EXISTING: &str = "unit_existing";
+        let (mut state, mut undo) = setup_village_for_bonds(1, 20);
+        state.offers.units = vec![UnitId::from(UNIT_FORESTERS)];
+        state.players[0]
+            .units
+            .push(make_unit(INSTANCE_EXISTING, UNIT_PEASANTS, 1, false));
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let recruit_actions: Vec<&LegalAction> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::RecruitUnit { .. }))
+            .collect();
+        assert_eq!(
+            recruit_actions,
+            vec![&LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            }]
+        );
+        let before_undo_depth = undo.depth();
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 5,
+                use_bonds_of_loyalty: false,
+            },
+            legal.epoch,
+        );
+        assert!(
+            err.is_err(),
+            "Forged normal recruit when only Bonds slot is empty must be rejected"
+        );
+        assert_eq!(state.players[0].units.len(), 1);
+        assert_eq!(undo.depth(), before_undo_depth);
+    }
+
+    // C. Equal zero cost (normal_cost == bonds_cost == 0 via Thugs reversed reputation):
+    //    BOTH normal and Bonds actions must still be enumerated and produce distinct bindings.
+    {
+        let (state, undo) = setup_village_for_bonds(3, 2);
+        let mut state = state;
+        state.players[0].reputation = -5; // Thugs reversed rep lowers cost to 0 even for normal slot.
+        state.offers.units = vec![UnitId::from(UNIT_THUGS)];
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let recruit_actions: Vec<&LegalAction> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::RecruitUnit { .. }))
+            .collect();
+        assert_eq!(
+            recruit_actions,
+            vec![
+                &LegalAction::RecruitUnit {
+                    unit_id: UnitId::from(UNIT_THUGS),
+                    offer_index: 0,
+                    influence_cost: 0,
+                    use_bonds_of_loyalty: false,
+                },
+                &LegalAction::RecruitUnit {
+                    unit_id: UnitId::from(UNIT_THUGS),
+                    offer_index: 0,
+                    influence_cost: 0,
+                    use_bonds_of_loyalty: true,
+                },
+            ],
+            "Both normal and Bonds slots must be offered even when normal_cost == bonds_cost == 0"
+        );
+        let normal_action = recruit_actions[0].clone();
+        let bonds_action = recruit_actions[1].clone();
+
+        let mut normal_state = state.clone();
+        let mut normal_undo = UndoStack::new();
+        apply_legal_action(&mut normal_state, &mut normal_undo, 0, &normal_action, legal.epoch)
+            .unwrap();
+        assert_eq!(normal_state.players[0].bonds_of_loyalty_unit_instance_id, None);
+
+        let mut bonds_state = state;
+        let mut bonds_undo = UndoStack::new();
+        apply_legal_action(&mut bonds_state, &mut bonds_undo, 0, &bonds_action, legal.epoch)
+            .unwrap();
+        assert_eq!(
+            bonds_state.players[0].bonds_of_loyalty_unit_instance_id.as_ref(),
+            Some(&bonds_state.players[0].units[0].instance_id)
+        );
+    }
+
+    // D. Forged use_bonds_of_loyalty: true without skill, when already occupied, or with mismatched cost.
+    {
+        let (mut state, mut undo) = setup_village_for_bonds(3, 20);
+        state.offers.units = vec![UnitId::from(UNIT_FORESTERS)];
+
+        // Mismatched costs (normal with discounted cost / Bonds with undiscounted cost)
+        let epoch = state.action_epoch;
+        let before_undo_depth = undo.depth();
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: false,
+            },
+            epoch,
+        )
+        .is_err());
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
+
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 5,
+                use_bonds_of_loyalty: true,
+            },
+            epoch,
+        )
+        .is_err());
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
+
+        // Without skill
+        state.players[0].skills.clear();
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            },
+            epoch,
+        )
+        .is_err());
+        assert!(state.players[0].units.is_empty());
+        assert_eq!(undo.depth(), before_undo_depth);
+
+        // Already occupied Bonds slot
+        const INSTANCE_BOUND: &str = "unit_bound";
+        state.players[0]
+            .skills
+            .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+        let bound_id = mk_types::ids::UnitInstanceId::from(INSTANCE_BOUND);
+        state.players[0]
+            .units
+            .push(make_unit(INSTANCE_BOUND, UNIT_PEASANTS, 1, false));
+        state.players[0].bonds_of_loyalty_unit_instance_id = Some(bound_id);
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+            },
+            epoch,
+        )
+        .is_err());
+        assert_eq!(state.players[0].units.len(), 1);
+        assert_eq!(undo.depth(), before_undo_depth);
+    }
 }
 
 #[test]
@@ -2173,8 +2486,23 @@ fn bonds_magic_familiars_cannot_voluntarily_disband_with_crystal() {
 
 #[test]
 fn invocation_wound_creates_pending() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    let (mut state, mut undo) =
+        setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
+    state.time_of_day = TimeOfDay::Night;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    // Ready Altem Mages can immediately spend Red (ColdFire scaling) or Black (AttackModifier).
+    state.players[0].units.push(PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("altem_0"),
+        unit_id: UnitId::from(UNIT_ALTEM_MAGES),
+        level: 4,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
 
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -2205,9 +2533,10 @@ fn invocation_wound_creates_pending() {
 
     // Wound should be removed from hand
     assert!(state.players[0].hand.is_empty(), "Wound should be discarded");
-    // Should have gained a Red mana token
+    // Should have gained an Immediate Red mana token
     assert_eq!(state.players[0].pure_mana.len(), 1);
     assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Immediate);
     // Wound goes to player.discard (not wound_pile_count) and sets DISCARDED_CARD_THIS_TURN
     assert_eq!(state.players[0].discard, vec![CardId::from(CARD_WOUND)]);
     assert_eq!(state.wound_pile_count, None);
@@ -2217,6 +2546,25 @@ fn invocation_wound_creates_pending() {
 #[test]
 fn invocation_non_wound_creates_pending() {
     let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    // Interacting at a conquered Mage Tower with both a White and a Green spell affordable
+    // lets discarding the sole March offer both White and Green.
+    let pos = state.players[0].position.unwrap();
+    state.map.hexes.get_mut(&pos.key()).unwrap().site = Some(Site {
+        site_type: SiteType::MageTower,
+        owner: Some(state.players[0].id.clone()),
+        is_conquered: true,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+        is_secret: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 7;
+    state.offers.spells = vec![
+        CardId::from(mk_data::cards::CARD_EXPOSE),
+        CardId::from(mk_data::cards::CARD_RESTORATION),
+    ];
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
 
     let epoch = state.action_epoch;
@@ -2245,6 +2593,7 @@ fn invocation_non_wound_creates_pending() {
     assert!(state.players[0].hand.is_empty());
     assert_eq!(state.players[0].pure_mana.len(), 1);
     assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Immediate);
     // Non-wound goes to discard, not wound pile
     assert_eq!(state.players[0].discard.len(), 1);
     assert_eq!(state.players[0].discard[0].as_str(), CARD_MARCH);
@@ -2253,6 +2602,23 @@ fn invocation_non_wound_creates_pending() {
 #[test]
 fn invocation_deduplicates_same_cards() {
     let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    let pos = state.players[0].position.unwrap();
+    state.map.hexes.get_mut(&pos.key()).unwrap().site = Some(Site {
+        site_type: SiteType::MageTower,
+        owner: Some(state.players[0].id.clone()),
+        is_conquered: true,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+        is_secret: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 7;
+    state.offers.spells = vec![
+        CardId::from(mk_data::cards::CARD_EXPOSE),
+        CardId::from(mk_data::cards::CARD_RESTORATION),
+    ];
     // Two copies of the same card should produce only 2 options (not 4)
     state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
 
@@ -5345,7 +5711,7 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
             if matches!(p.mode, mk_types::pending::TerrainCostReductionMode::Hex)
     ));
 
-    // 2. Cold Toughness powered -> Attack converts base Block 5 only, NOT bonus +3 Ice.
+    // 2. Cold Toughness powered -> Attack converts base Ice Block 5 to Ice Attack 5 and strips ColdToughnessBlock.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
@@ -5373,9 +5739,16 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     )
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 5);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 0);
-    assert_eq!(state.players[0].combat_accumulator.block_elements.ice, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 0);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.ice, 0);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::ColdToughnessBlock { .. }
+        )),
+        "Shapeshift converting Cold Toughness powered to Attack must not leave a ColdToughnessBlock modifier"
+    );
 
     // 3a. Direct element preservation check: Melee Fire Attack 3 -> Fire Block 3, and -> Move 3 (drops element).
     let fire_attack = CardEffect::GainAttack {
@@ -5598,6 +5971,45 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         mk_types::modifier::ShapeshiftTarget::Block,
     );
     assert!(!axe_powered_changed);
+
+    // Conditional where only the inactive branch (InPvpCombat == true) transforms
+    // must NOT transform or consume ShapeshiftActive.
+    let (mut cond_state, _) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    push_shapeshift_modifier(
+        &mut cond_state,
+        CARD_TOVAK_COLD_TOUGHNESS,
+        mk_types::modifier::ShapeshiftTarget::Attack,
+    );
+    let cond_effect = CardEffect::Conditional {
+        condition: mk_types::effect::EffectCondition::InPvpCombat,
+        then_effect: Box::new(CardEffect::GainBlock {
+            amount: 5,
+            element: Element::Ice,
+        }),
+        else_effect: Some(Box::new(CardEffect::GainInfluence { amount: 2 })),
+    };
+    let unchanged = super::skills_complex::consume_shapeshift_for_card(
+        &mut cond_state,
+        0,
+        CARD_TOVAK_COLD_TOUGHNESS,
+        cond_effect,
+    );
+    assert!(matches!(
+        unchanged,
+        CardEffect::Conditional {
+            condition: mk_types::effect::EffectCondition::InPvpCombat,
+            then_effect,
+            else_effect: Some(else_effect),
+        } if matches!(*then_effect, CardEffect::GainBlock { amount: 5, element: Element::Ice })
+            && matches!(*else_effect, CardEffect::GainInfluence { amount: 2 })
+    ));
+    assert!(
+        cond_state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::ShapeshiftActive { .. }
+        )),
+        "ShapeshiftActive must not be consumed when only an inactive Conditional branch changes"
+    );
 
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
@@ -6239,7 +6651,7 @@ fn dueling_not_in_ranged_phase() {
 #[test]
 fn invocation_turn_cooldown() {
     let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
-    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_CRYSTALLIZE)];
     activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_INVOCATION);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
         .any(|s| s.as_str() == SKILL_ARYTHEA_INVOCATION));
@@ -6248,7 +6660,7 @@ fn invocation_turn_cooldown() {
 #[test]
 fn invocation_available_in_combat() {
     let (mut state, _undo) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
-    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_CRYSTALLIZE)];
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(actions.actions.iter().any(|a| matches!(a,
         LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION)));
@@ -7065,7 +7477,7 @@ fn issue_1479_non_healing_skills_enumerated_in_all_combat_phases() {
 
     for (hero, skill_id) in skills_by_hero {
         let (mut state, _undo) = setup_combat_with_skill(hero, skill_id, &[ENEMY_PROWLERS]);
-        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_CRYSTALLIZE)];
         state.players[0].pure_mana = vec![ManaToken {
             color: ManaColor::Red,
             source: ManaTokenSource::Effect,
@@ -7267,16 +7679,17 @@ fn issue_1479_custom_handler_skills_execute_in_combat() {
     let phases = [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack];
 
     for phase in phases {
-        // Invocation: discards March to gain White or Green mana
+        // Invocation: discards March to gain White or Green mana (spendable via Crystallize)
         let (mut state, mut undo) =
             setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
         state.combat.as_mut().unwrap().phase = phase;
-        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_CRYSTALLIZE)];
         activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_INVOCATION);
         assert!(state.players[0].pending.has_active());
         resolve_choice(&mut state, &mut undo, 0);
-        assert!(state.players[0].hand.is_empty());
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_CRYSTALLIZE)]);
         assert_eq!(state.players[0].pure_mana.len(), 1);
+        assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Immediate);
 
         // Polarization: converts Red mana token to Blue mana token
         let (mut state, mut undo) =

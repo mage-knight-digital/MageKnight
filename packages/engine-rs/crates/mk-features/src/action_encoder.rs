@@ -476,11 +476,13 @@ fn populate_action_features(
         LegalAction::RecruitUnit {
             unit_id,
             influence_cost,
+            use_bonds_of_loyalty,
             ..
         } => {
             entities.unit_id = UNIT_VOCAB.encode(unit_id.as_str());
             scalars[SLOT_COST] = scale(*influence_cost as f32, 10.0);
             scalars[SLOT_HAS_UNIT] = 1.0;
+            scalars[SLOT_AMOUNT] = if *use_bonds_of_loyalty { 1.0 } else { 0.0 };
         }
         LegalAction::ActivateUnit {
             unit_instance_id, ..
@@ -1171,7 +1173,7 @@ fn extract_headline_values(effect: &CardEffect) -> HeadlineValues {
             h.combat_type = Some(*combat_type);
             h.element = Some(*element);
         }
-        CardEffect::GainBlock { amount, element } | CardEffect::GainBlockElement { amount, element } => {
+        CardEffect::GainBlock { amount, element } => {
             h.block_val = *amount;
             h.element = Some(*element);
         }
@@ -1291,7 +1293,8 @@ fn enrich_resolve_choice(
         PendingChoiceOptionSemantics::ChoiceResolution(resolution_semantics) => {
             enrich_choice_resolution_semantics(resolution_semantics, entities, scalars);
         }
-        PendingChoiceOptionSemantics::DeepMineCrystal(color) => {
+        PendingChoiceOptionSemantics::DeepMineCrystal(color)
+        | PendingChoiceOptionSemantics::SourceOpeningDie(color) => {
             set_mana_color_one_hot(scalars, ManaColor::from(color));
         }
         PendingChoiceOptionSemantics::CombatEnemy { enemy_id, .. } => {
@@ -1800,7 +1803,8 @@ mod tests {
             LegalAction::BidHeroAuction { fame: 2 },
             LegalAction::PassHeroAuction,
             LegalAction::SelectInteractiveCombatColor { color: ManaColor::Red },
-            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3 },
+            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3, use_bonds_of_loyalty: false },
+            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 0, use_bonds_of_loyalty: true },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },
             LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 0 },
             LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id: unit_inst.clone() },
@@ -2581,5 +2585,39 @@ mod tests {
         );
         assert_eq!(missing.unit_id, 0);
         assert_eq!(missing.scalars[SLOT_HAS_UNIT], 0.0);
+    }
+
+    #[test]
+    fn recruit_unit_encodes_bonds_slot_distinctly_even_at_equal_zero_cost() {
+        let mut state = create_solo_game(42, Hero::Norowas);
+        place_initial_tiles(&mut state);
+        let unit = mk_types::ids::UnitId::from(UNIT_PEASANTS);
+        let encoded = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::RecruitUnit {
+                    unit_id: unit.clone(),
+                    offer_index: 0,
+                    influence_cost: 0,
+                    use_bonds_of_loyalty: false,
+                },
+                LegalAction::RecruitUnit {
+                    unit_id: unit,
+                    offer_index: 0,
+                    influence_cost: 0,
+                    use_bonds_of_loyalty: true,
+                },
+            ],
+        );
+        assert_eq!(encoded[0].unit_id, UNIT_VOCAB.encode(UNIT_PEASANTS));
+        assert_eq!(encoded[1].unit_id, UNIT_VOCAB.encode(UNIT_PEASANTS));
+        assert_eq!(encoded[0].scalars[SLOT_COST], 0.0);
+        assert_eq!(encoded[1].scalars[SLOT_COST], 0.0);
+        assert_eq!(encoded[0].scalars[SLOT_HAS_UNIT], 1.0);
+        assert_eq!(encoded[1].scalars[SLOT_HAS_UNIT], 1.0);
+        assert_eq!(encoded[0].scalars[SLOT_AMOUNT], 0.0);
+        assert_eq!(encoded[1].scalars[SLOT_AMOUNT], 1.0);
+        assert_ne!(encoded[0].scalars, encoded[1].scalars);
     }
 }

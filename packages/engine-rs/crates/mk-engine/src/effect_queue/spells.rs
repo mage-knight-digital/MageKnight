@@ -77,7 +77,7 @@ pub(super) fn mana_bolt_payable_colors(
 /// the shared payment priority in `mana::select_mana_payment`.
 pub(super) fn apply_mana_bolt(state: &mut GameState, player_idx: usize, base_value: u32) -> ResolveResult {
     let token_opts: Vec<_> = mana_bolt_payable_colors(state, |color| {
-        crate::mana::can_afford_mana_cost(state, player_idx, color)
+        crate::mana::can_afford_for_current_mode(state, player_idx, color)
     })
     .map(|color| {
         let (ct, elem, value) = mana_bolt_params(color, base_value);

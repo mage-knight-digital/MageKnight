@@ -140,16 +140,19 @@ fn village_commerce_preserves_order_and_costs() {
             unit_id: UnitId::from(UNIT_PEASANTS),
             offer_index: 0,
             influence_cost: 4,
+            use_bonds_of_loyalty: false,
         },
         LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_THUGS),
             offer_index: 2,
             influence_cost: 7,
+            use_bonds_of_loyalty: false,
         },
         LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_HERBALIST),
             offer_index: 3,
             influence_cost: 3,
+            use_bonds_of_loyalty: false,
         },
     ];
     assert_eq!(actual, expected);
@@ -195,6 +198,7 @@ fn monastery_commerce_preserves_order_and_costs() {
             unit_id: UnitId::from(UNIT_HERBALIST),
             offer_index: 1,
             influence_cost: 3,
+            use_bonds_of_loyalty: false,
         },
     ];
     assert_eq!(actual, expected);
@@ -250,6 +254,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     unit_id: UnitId::from(UNIT_SCOUTS),
                     offer_index: 1,
                     influence_cost: 4,
+                    use_bonds_of_loyalty: false,
                 },
             ]
         );
@@ -291,6 +296,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     unit_id: UnitId::from(UNIT_SCOUTS),
                     offer_index: 0,
                     influence_cost: 4,
+                    use_bonds_of_loyalty: false,
                 },
             ]
         );
@@ -322,6 +328,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     unit_id: UnitId::from(UNIT_SCOUTS),
                     offer_index: 0,
                     influence_cost: 4,
+                    use_bonds_of_loyalty: false,
                 },
             ]
         );
@@ -353,11 +360,13 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     unit_id: UnitId::from(UNIT_PEASANTS),
                     offer_index: 0,
                     influence_cost: 4,
+                    use_bonds_of_loyalty: false,
                 },
                 LegalAction::RecruitUnit {
                     unit_id: UnitId::from(UNIT_SCOUTS),
                     offer_index: 1,
                     influence_cost: 4,
+                    use_bonds_of_loyalty: false,
                 },
             ]
         );
@@ -773,6 +782,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 unit_id: UnitId::from(UNIT_PEASANTS),
                 offer_index: 0,
                 influence_cost: 4,
+                use_bonds_of_loyalty: false,
             },
             "RecruitUnit insufficient influence",
         );
@@ -785,6 +795,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 unit_id: UnitId::from(UNIT_PEASANTS),
                 offer_index: 0,
                 influence_cost: 1, // forged discount
+                use_bonds_of_loyalty: false,
             },
             "RecruitUnit forged influence_cost mismatch",
         );
@@ -795,6 +806,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 unit_id: UnitId::from(UNIT_FORESTERS),
                 offer_index: 0,
                 influence_cost: 5,
+                use_bonds_of_loyalty: false,
             },
             "RecruitUnit missing from offer",
         );
@@ -805,6 +817,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 unit_id: UnitId::from(UNIT_UTEM_SWORDSMEN),
                 offer_index: 1,
                 influence_cost: 6,
+                use_bonds_of_loyalty: false,
             },
             "RecruitUnit not available at Village",
         );
@@ -821,6 +834,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 unit_id: UnitId::from(UNIT_THUGS),
                 offer_index: 2,
                 influence_cost: 7,
+                use_bonds_of_loyalty: false,
             },
             "RecruitUnit violates hero/thug exclusion",
         );
@@ -837,6 +851,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 unit_id: UnitId::from(UNIT_PEASANTS),
                 offer_index: 0,
                 influence_cost: 4,
+                use_bonds_of_loyalty: false,
             },
             "RecruitUnit at command limit",
         );
@@ -858,6 +873,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 unit_id: UnitId::from(UNIT_UTEM_SWORDSMEN),
                 offer_index: 1,
                 influence_cost: 6,
+                use_bonds_of_loyalty: false,
             },
             "RecruitUnit at Keep owned by another player",
         );
@@ -925,6 +941,7 @@ fn thugs_negative_rep_execution_matches_enumerated_cost_and_leaves_zero_influenc
             unit_id: UnitId::from(UNIT_THUGS),
             offer_index: 0,
             influence_cost: 0,
+            use_bonds_of_loyalty: false,
         }
     );
 

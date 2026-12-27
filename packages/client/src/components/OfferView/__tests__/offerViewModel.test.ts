@@ -337,5 +337,70 @@ describe("offerViewModel", () => {
       const aaCards = buildOfferPaneCards(OFFER_PANE_ADVANCED_ACTIONS, state, actions, () => {});
       expect(aaCards[0]?.acquireLabel).toBe("Learn for 6 Influence");
     });
+
+    it("surfaces dual Normal vs Bonds recruitment options and Bonds-only labels cleanly", () => {
+      const player = createMinimalPlayer({ pending: null });
+      const normalForesters: LegalAction = {
+        RecruitUnit: {
+          unit_id: UNIT_FORESTERS,
+          offer_index: 0,
+          influence_cost: 5,
+          use_bonds_of_loyalty: false,
+        },
+      };
+      const bondsForesters: LegalAction = {
+        RecruitUnit: {
+          unit_id: UNIT_FORESTERS,
+          offer_index: 0,
+          influence_cost: 0,
+          use_bonds_of_loyalty: true,
+        },
+      };
+      const bondsOnlyPeasants: LegalAction = {
+        RecruitUnit: {
+          unit_id: UNIT_PEASANTS,
+          offer_index: 1,
+          influence_cost: 0,
+          use_bonds_of_loyalty: true,
+        },
+      };
+      const state = createMinimalState({
+        players: [player],
+        offers: {
+          units: [UNIT_FORESTERS, UNIT_PEASANTS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      });
+
+      const sent: LegalAction[] = [];
+      const cards = buildOfferPaneCards(
+        OFFER_PANE_UNITS,
+        state,
+        [normalForesters, bondsForesters, bondsOnlyPeasants],
+        (a) => sent.push(a),
+      );
+
+      expect(cards[0]).toMatchObject({
+        id: UNIT_FORESTERS,
+        canAcquire: true,
+        acquireLabel: "Recruit: 0 (Bonds) / 5 Inf",
+      });
+      expect(cards[0]?.recruitSlotOptions?.map((o) => o.action)).toEqual([
+        normalForesters,
+        bondsForesters,
+      ]);
+      expect(cards[0]?.onAcquire).toBeUndefined();
+
+      expect(cards[1]).toMatchObject({
+        id: UNIT_PEASANTS,
+        canAcquire: true,
+        acquireLabel: "Recruit for 0 Influence (Bonds)",
+      });
+      expect(cards[1]?.recruitSlotOptions).toBeUndefined();
+      cards[1]?.onAcquire?.();
+      expect(sent).toEqual([bondsOnlyPeasants]);
+    });
   });
 });

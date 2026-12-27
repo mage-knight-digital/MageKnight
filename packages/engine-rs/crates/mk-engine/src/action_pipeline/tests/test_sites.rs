@@ -645,6 +645,7 @@ fn hidden_valley_commerce_recruitment_matches_magical_glade() {
         RecruitSite::MagicalGlade,
         unit,
         10,
+        false,
     );
     let mg_cost = crate::commerce::compute_unit_recruit_cost(
         &state,
@@ -653,6 +654,7 @@ fn hidden_valley_commerce_recruitment_matches_magical_glade() {
         RecruitSite::MagicalGlade,
         unit,
         10,
+        false,
     );
     assert_eq!(hv_cost, mg_cost);
     assert_eq!(hv_cost, unit.influence_cost);
@@ -744,6 +746,7 @@ fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
             unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
             offer_index: 0,
             influence_cost: unit.influence_cost,
+            use_bonds_of_loyalty: false,
         }
     );
 
@@ -862,6 +865,7 @@ fn magical_glade_recruits_magic_familiars_via_pipeline_without_reputation_or_hea
         unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
         offer_index: 1,
         influence_cost: unit.influence_cost,
+        use_bonds_of_loyalty: false,
     };
     assert!(
         during.actions.contains(&recruit_action),

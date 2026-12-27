@@ -56,7 +56,6 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::Cure { .. }
         | CardEffect::CardBoost { .. }
         | CardEffect::HandLimitBonus { .. }
-        | CardEffect::GainBlockElement { .. }
         | CardEffect::ConvertManaToCrystal
         | CardEffect::Training { .. }
         | CardEffect::Decompose { .. }
@@ -140,6 +139,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
             | ModifierEffect::DefeatIfBlocked
             | ModifierEffect::AddSiegeToAttacks
             | ModifierEffect::TransformAttacksColdFire
+            | ModifierEffect::ColdToughnessBlock { .. }
             | ModifierEffect::RecruitDiscount { .. }
             | ModifierEffect::UnitCombatBonus { .. }
             | ModifierEffect::UnitArmorBonus { .. }
@@ -369,7 +369,9 @@ pub(crate) fn public_choice_description(
                 }
             }
         }
-        ActivePending::SelectCombatEnemy { .. } | ActivePending::DeepMineChoice { .. } => {
+        ActivePending::SelectCombatEnemy { .. }
+        | ActivePending::DeepMineChoice { .. }
+        | ActivePending::SourceOpeningDieChoice { .. } => {
             crate::choice_description::describe_choice_option(pending, player, state, index)
         }
         // No other pending variant resolves with ResolveChoice.

@@ -89,8 +89,8 @@ pub(crate) use self::discard_for_bonus::{
 #[cfg(test)]
 pub(crate) use self::conditions::is_resolvable;
 pub(crate) use self::conditions::{
-    is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
-    post_payment_resource_check,
+    free_effect_consumes_immediate_mana, is_resolvable_excluding_hand_index,
+    payment_preserves_effect_resources, post_payment_resource_check,
 };
 pub(crate) use self::call_to_arms::describe_call_to_arms_ability;
 pub(crate) use self::mana_storm::describe_mana_storm_die;

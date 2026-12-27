@@ -503,14 +503,18 @@ fn magic_talent_basic_blocks_combat_spells_outside_combat() {
 
 #[test]
 fn magic_talent_basic_blocks_healing_spells_during_combat() {
-    // 1. Restoration (Green Healing) blocked in every combat phase, including AssignDamage.
+    // 1. Restoration (Green Healing) blocked in every combat phase, including AssignDamage,
+    //    even with a wound in hand to heal.
     for phase in [
         CombatPhase::RangedSiege,
         CombatPhase::Block,
         CombatPhase::Attack,
         CombatPhase::AssignDamage,
     ] {
-        let mut state = setup_state(&[CARD_MAGIC_TALENT, CARD_MARCH], &[CARD_RESTORATION]);
+        let mut state = setup_state(
+            &[CARD_MAGIC_TALENT, CARD_MARCH, CARD_WOUND],
+            &[CARD_RESTORATION],
+        );
         give_token(&mut state, ManaColor::Green);
         enter_test_combat(&mut state, phase, false);
         assert!(
@@ -519,8 +523,11 @@ fn magic_talent_basic_blocks_healing_spells_during_combat() {
         );
     }
 
-    // Outside combat, Restoration IS castable.
-    let mut outside = setup_state(&[CARD_MAGIC_TALENT, CARD_MARCH], &[CARD_RESTORATION]);
+    // Outside combat, Restoration IS castable when there is a wound to heal.
+    let mut outside = setup_state(
+        &[CARD_MAGIC_TALENT, CARD_MARCH, CARD_WOUND],
+        &[CARD_RESTORATION],
+    );
     give_token(&mut outside, ManaColor::Green);
     assert!(has_play_basic(&outside, 0));
 

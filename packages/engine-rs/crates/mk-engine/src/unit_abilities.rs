@@ -490,26 +490,40 @@ pub(crate) fn execute_unit_ability(
         } => {
             use mk_types::pending::{AltemMagesManaScaling, UnitAbilityChoiceOption};
 
-            let can_blue = mana::can_afford_basic_mana(state, player_idx, BasicManaColor::Blue);
-            let can_red = mana::can_afford_basic_mana(state, player_idx, BasicManaColor::Red);
-            let can_both = can_blue
-                && can_red
+            let immediate_only = state.players[player_idx].has_immediate_spend_mana();
+            let imm_blue =
+                mana::can_pay_color_using_immediate_mana(state, player_idx, ManaColor::Blue);
+            let imm_red =
+                mana::can_pay_color_using_immediate_mana(state, player_idx, ManaColor::Red);
+
+            let can_blue = if immediate_only {
+                imm_blue
+            } else {
+                mana::can_afford_basic_mana(state, player_idx, BasicManaColor::Blue)
+            };
+            let can_red = if immediate_only {
+                imm_red
+            } else {
+                mana::can_afford_basic_mana(state, player_idx, BasicManaColor::Red)
+            };
+            let can_both = (!immediate_only || imm_blue || imm_red)
                 && mana::can_afford_mana_costs(
                     state,
                     player_idx,
                     &[ManaColor::Blue, ManaColor::Red],
                 );
 
-            let mut options = vec![
-                UnitAbilityChoiceOption::GainColdFireAttack {
+            let mut options = Vec::new();
+            if !immediate_only {
+                options.push(UnitAbilityChoiceOption::GainColdFireAttack {
                     value: base,
                     mana_cost: AltemMagesManaScaling::Free,
-                },
-                UnitAbilityChoiceOption::GainColdFireBlock {
+                });
+                options.push(UnitAbilityChoiceOption::GainColdFireBlock {
                     value: base,
                     mana_cost: AltemMagesManaScaling::Free,
-                },
-            ];
+                });
+            }
             if can_blue {
                 options.push(UnitAbilityChoiceOption::GainColdFireAttack {
                     value: blue_value,

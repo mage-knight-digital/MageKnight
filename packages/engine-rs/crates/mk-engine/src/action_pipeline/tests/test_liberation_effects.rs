@@ -90,7 +90,9 @@ fn locked_glade_blocks_interaction_and_recruitment_even_mid_interaction() {
             .actions
             .iter()
             .any(|a| matches!(a, LegalAction::RecruitUnit { .. })));
-        assert!(crate::commerce::validate_recruit_unit(&interacting, 0, &unit, 0, cost).is_err());
+        assert!(
+            crate::commerce::validate_recruit_unit(&interacting, 0, &unit, 0, cost, false).is_err()
+        );
 
         apply_enumerated(&mut state, &mut undo, |a| {
             matches!(a, LegalAction::EnterSite)
