@@ -6,12 +6,11 @@ import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { ChoicePlates } from "../ChoicePlates";
+import type { PickerButton } from "../PiecePicker";
 import { TableQuestion } from "../TableQuestion";
-import { getTacticDecisionData, PENDING_KIND_TACTIC_DECISION } from "./tacticDecision";
+import { DECISION_MANA_STEAL, getTacticDecisionData, PENDING_KIND_TACTIC_DECISION } from "./tacticDecision";
 
-const DECISION_MANA_STEAL = "mana_steal";
-
-export function ManaStealDecision() {
+export function ManaStealDecision({ returnAction }: { readonly returnAction?: PickerButton } = {}) {
   const { state, legalActions, sendAction } = useGame();
   const player = useMyPlayer();
 
@@ -41,6 +40,9 @@ export function ManaStealDecision() {
           const option = options.find(({ dieIndex }) => String(dieIndex) === id);
           if (option) sendAction(option.action);
         }}
+        onCancel={returnAction?.onClick}
+        cancelLabel={returnAction?.label}
+        cancelTestId={returnAction?.testId}
       />
     </TableQuestion>
   );

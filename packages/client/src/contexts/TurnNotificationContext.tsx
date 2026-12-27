@@ -19,7 +19,7 @@ import {
 } from "react";
 import { formatEntityName, parseDarknessCheckEvent } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
-import { formatPlayerHeroName } from "../components/Pvp/pvpDisplayUtils";
+import { formatPlayerHeroName, formatPvpPhaseLabel } from "../components/Pvp/pvpDisplayUtils";
 import {
   PVP_OUTCOME_VICTORY_BY_RETREAT,
   PVP_PHASE_MELEE,
@@ -215,12 +215,11 @@ export function deriveTurnNotification(
         readStringField(rec, "blocker_id", "blockerId"),
         "Defender"
       );
+      const rawPhase = rec["phase"];
       const phase =
-        rec["phase"] === PVP_PHASE_RANGED_SIEGE
-          ? "Ranged/Siege"
-          : rec["phase"] === PVP_PHASE_MELEE
-            ? "Melee"
-            : "PvP";
+        rawPhase === PVP_PHASE_RANGED_SIEGE || rawPhase === PVP_PHASE_MELEE
+          ? formatPvpPhaseLabel(rawPhase)
+          : "PvP";
       return {
         message: `${blockerName} cancelled ${attackerName}'s ${phase} attack`,
         type: NOTIFICATION_PVP_ALERT,

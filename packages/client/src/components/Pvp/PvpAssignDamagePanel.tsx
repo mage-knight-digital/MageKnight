@@ -119,7 +119,7 @@ export function PvpAssignDamagePanel() {
               >
                 <strong>Wound {blockerName} (Hero)</strong>
                 <span className="pvp-damage-panel__detail">
-                  Costs {blocker.armor} damage (adds 1 Wound to hand)
+                  Costs {blocker.armor} damage (1 Wound before wound prevention)
                 </span>
               </button>
             )}

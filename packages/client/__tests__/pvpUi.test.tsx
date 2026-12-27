@@ -20,6 +20,12 @@ import {
 import { GameView } from "../src/components/GameView";
 import { ChoiceSelection } from "../src/components/Overlays/ChoiceSelection";
 import {
+  DECISION_MANA_STEAL,
+  DECISION_PREPARATION,
+  PENDING_KIND_RETHINK,
+  PENDING_KIND_TACTIC_DECISION,
+} from "../src/components/Overlays/tacticDecision";
+import {
   PvpAssignDamagePanel,
   PvpAttendanceModal,
   PvpCombatHud,
@@ -370,7 +376,7 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
           ? {
               ...p,
               pending: {
-                kind: "tactic_decision",
+                kind: PENDING_KIND_TACTIC_DECISION,
                 label: "Mana Steal",
                 options: ["0"],
               },
@@ -379,13 +385,79 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
       ),
     });
     const manaStealAction: LegalAction = {
-      ResolveTacticDecision: { data: { type: "mana_steal", die_index: 0 } },
+      ResolveTacticDecision: { data: { type: DECISION_MANA_STEAL, die_index: 0 } },
     };
     const manaStealActions: LegalAction[] = [
       { ChoosePvpAttendance: { attendance: PVP_ATTENDANCE_FULL } },
       { ChoosePvpAttendance: { attendance: PVP_ATTENDANCE_PARTIAL } },
       manaStealAction,
     ];
+    const withManaStealPvp: ClientGameState = { ...withManaStealNoPvp, pvpCombat: pvp };
+    const withResolvedTacticPvp: ClientGameState = {
+      ...base,
+      players: base.players.map((p) =>
+        p.id === TEST_PLAYER_1 ? { ...p, pending: null } : p,
+      ),
+      pvpCombat: pvp,
+    };
+    const attendanceOnlyActions: LegalAction[] = [
+      { ChoosePvpAttendance: { attendance: PVP_ATTENDANCE_FULL } },
+      { ChoosePvpAttendance: { attendance: PVP_ATTENDANCE_PARTIAL } },
+    ];
+    const withPreparationPvp: ClientGameState = {
+      ...base,
+      players: base.players.map((p) =>
+        p.id === TEST_PLAYER_1
+          ? {
+              ...p,
+              pending: {
+                kind: PENDING_KIND_TACTIC_DECISION,
+                label: "Preparation",
+                options: [],
+                cardIds: ["march"],
+              },
+            }
+          : p,
+      ),
+      pvpCombat: pvp,
+    };
+    const preparationActions: LegalAction[] = [
+      ...attendanceOnlyActions,
+      { ResolveTacticDecision: { data: { type: DECISION_PREPARATION, deck_card_index: 0 } } },
+    ];
+    const withRethinkPvp: ClientGameState = {
+      ...base,
+      players: base.players.map((p) =>
+        p.id === TEST_PLAYER_1
+          ? {
+              ...p,
+              hand: ["march"],
+              pending: {
+                kind: PENDING_KIND_RETHINK,
+                label: "Rethink",
+                options: [],
+              },
+            }
+          : p,
+      ),
+      pvpCombat: pvp,
+    };
+    const rethinkActions: LegalAction[] = [
+      ...attendanceOnlyActions,
+      { SubsetSelect: { index: 0 } },
+      "SubsetConfirm",
+    ];
+    const assertInlineReturnControl = (host: HTMLElement): HTMLButtonElement => {
+      const backBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-back-to-attendance-btn"]');
+      expect(backBtn).not.toBeNull();
+      const overlay = host.querySelector(".table-question");
+      expect(overlay).not.toBeNull();
+      expect(overlay?.contains(backBtn!)).toBe(true);
+      expect(host.querySelector(".pvp-shell")).toBeNull();
+      const focusable = [...overlay!.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+      expect(focusable).toContain(backBtn!);
+      return backBtn!;
+    };
     try {
       // 1. Sparing Power renders inline inside PvpAttendanceModal without double-mounting a second TableQuestion.
       await withMounted(
@@ -402,27 +474,64 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
           await act(async () => takeBtn!.click());
           expect(dispatched).toEqual([takeAction]);
 
-          // 2. Control render (no PvP): real ManaStealDecision renders its heading.
+          // 2. Control render (no PvP): real ManaStealDecision renders its heading without return control.
           await rerender(withManaStealNoPvp, TEST_PLAYER_1, [manaStealAction], <GameView />);
           expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).toBeNull();
+          expect(host.querySelector('[data-testid="pvp-back-to-attendance-btn"]')).toBeNull();
           expect(host.textContent).toContain("Which die do you steal from the Source?");
 
-          // 3. During Defender Attendance: launcher button toggles into ManaStealDecision and back.
-          await rerender(
-            { ...withManaStealNoPvp, pvpCombat: pvp },
-            TEST_PLAYER_1,
-            manaStealActions,
-            <GameView />,
-          );
-          const openBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-attendance-open-tactic"]');
+          // 3. During Defender Attendance: launcher opens ManaStealDecision with inline return control inside TableQuestion.
+          await rerender(withManaStealPvp, TEST_PLAYER_1, manaStealActions, <GameView />);
+          let openBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-attendance-open-tactic"]');
           expect(openBtn?.textContent).toContain("Use Mana Steal before Attendance");
           await act(async () => openBtn!.click());
           expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).toBeNull();
           expect(host.textContent).toContain("Which die do you steal from the Source?");
-          const backBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-back-to-attendance-btn"]');
-          expect(backBtn).not.toBeNull();
-          await act(async () => backBtn!.click());
+          let backBtn = assertInlineReturnControl(host);
+          await act(async () => backBtn.click());
           expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).not.toBeNull();
+
+          // 4. Preparation renders inline return control inside its TableQuestion / PiecePicker.
+          await rerender(withPreparationPvp, TEST_PLAYER_1, preparationActions, <GameView />);
+          openBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-attendance-open-tactic"]');
+          expect(openBtn?.textContent).toContain("Use Preparation before Attendance");
+          await act(async () => openBtn!.click());
+          expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).toBeNull();
+          expect(host.textContent).toContain("Take any card from your Deed deck");
+          backBtn = assertInlineReturnControl(host);
+          await act(async () => backBtn.click());
+          expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).not.toBeNull();
+
+          // 5. Rethink renders inline return control inside its TableQuestion / PiecePicker.
+          await rerender(withRethinkPvp, TEST_PLAYER_1, rethinkActions, <GameView />);
+          openBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-attendance-open-tactic"]');
+          expect(openBtn?.textContent).toContain("Use Rethink before Attendance");
+          await act(async () => openBtn!.click());
+          expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).toBeNull();
+          expect(host.textContent).toContain("Rethink your hand");
+          backBtn = assertInlineReturnControl(host);
+          await act(async () => backBtn.click());
+          expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).not.toBeNull();
+
+          // 6. Opening and resolving Mana Steal clears session key so next combat does not auto-open it.
+          await rerender(withManaStealPvp, TEST_PLAYER_1, manaStealActions, <GameView />);
+          openBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-attendance-open-tactic"]');
+          await act(async () => openBtn!.click());
+          expect(host.textContent).toContain("Which die do you steal from the Source?");
+          await rerender(withResolvedTacticPvp, TEST_PLAYER_1, attendanceOnlyActions, <GameView />);
+          expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).not.toBeNull();
+          await rerender(withManaStealPvp, TEST_PLAYER_1, manaStealActions, <GameView />);
+          expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).not.toBeNull();
+          expect(host.textContent).not.toContain("Which die do you steal from the Source?");
+
+          // 7. Changing viewer clears session key so returning to TEST_PLAYER_1 does not auto-open it.
+          openBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-attendance-open-tactic"]');
+          await act(async () => openBtn!.click());
+          expect(host.textContent).toContain("Which die do you steal from the Source?");
+          await rerender(withManaStealPvp, TEST_PLAYER_0, attendanceOnlyActions, <GameView />);
+          await rerender(withManaStealPvp, TEST_PLAYER_1, manaStealActions, <GameView />);
+          expect(host.querySelector('[data-testid="pvp-attendance-modal"]')).not.toBeNull();
+          expect(host.textContent).not.toContain("Which die do you steal from the Source?");
         },
       );
     } finally {
@@ -616,7 +725,10 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
         expect(iceBtn?.textContent).toContain("2× resisted");
         expect(iceBtn?.textContent).toContain("Banner of Fortitude");
 
-        await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="pvp-assign-hero-btn"]')?.click());
+        const heroBtn = host.querySelector<HTMLButtonElement>('[data-testid="pvp-assign-hero-btn"]');
+        expect(heroBtn?.textContent).toContain("Costs 3 damage (1 Wound before wound prevention)");
+
+        await act(async () => heroBtn?.click());
         await act(async () => iceBtn!.click());
         await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="pvp-steal-artifact-discard-ruby_ring"]')?.click());
         await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="pvp-steal-artifact-play_area-sapphire_ring"]')?.click());
@@ -939,6 +1051,24 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
       ),
     ).toEqual({
       message: "Tovak cancelled Arythea's Melee attack",
+      type: NOTIFICATION_PVP_ALERT,
+    });
+
+    expect(
+      deriveTurnNotification(
+        [
+          {
+            type: RUST_EVENT_PVP_ATTACK_CANCELLED,
+            attacker_id: TEST_PLAYER_0,
+            blocker_id: TEST_PLAYER_1,
+            phase: PVP_PHASE_RANGED_SIEGE,
+          },
+        ],
+        state,
+        TEST_PLAYER_0,
+      ),
+    ).toEqual({
+      message: "Tovak cancelled Arythea's Ranged & Siege attack",
       type: NOTIFICATION_PVP_ALERT,
     });
 

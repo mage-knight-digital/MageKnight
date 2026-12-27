@@ -60,7 +60,13 @@ import {
   PvpTargetPicker,
 } from "./Pvp";
 import { extractPvpAttendanceActions } from "../rust/legalActionUtils";
-import { findTacticDecision, PENDING_KIND_TACTIC_DECISION } from "./Overlays/tacticDecision";
+import {
+  DECISION_MANA_STEAL,
+  DECISION_PREPARATION,
+  findTacticDecision,
+  PENDING_KIND_RETHINK,
+  PENDING_KIND_TACTIC_DECISION,
+} from "./Overlays/tacticDecision";
 import { PENDING_KIND_PLUNDER, PVP_PHASE_DEFENDER_ATTENDANCE } from "../rust/types";
 import { isUnitRewardActive, OFFER_PANE_UNITS, OfferView, type OfferPane } from "./OfferView";
 import { ReplayControls, PolicyInfoPanel } from "./Replay";
@@ -82,7 +88,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>(OFFER_PANE_UNITS);
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
   const [assaultLauncherHost, setAssaultLauncherHost] = useState<HTMLElement | null>(null);
-  const [showPreAttendanceTactic, setShowPreAttendanceTactic] = useState(false);
+  const [preAttendanceTacticSessionKey, setPreAttendanceTacticSessionKey] = useState<string | null>(null);
 
   const isUnitRewardPending = isUnitRewardActive(myPlayer, legalActions);
   const effectiveOfferViewVisible = isOfferViewVisible || isUnitRewardPending;
@@ -96,16 +102,36 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   const pendingKind = myPlayer?.pending?.kind;
   const isTacticPending = pendingKind === PENDING_KIND_TACTIC_DECISION;
   const preAttendanceTacticLabel =
-    isAwaitingPvpAttendance && isTacticPending && findTacticDecision(legalActions, "mana_steal")
+    isAwaitingPvpAttendance && isTacticPending && findTacticDecision(legalActions, DECISION_MANA_STEAL)
       ? "Mana Steal"
-      : isAwaitingPvpAttendance && isTacticPending && findTacticDecision(legalActions, "preparation")
+      : isAwaitingPvpAttendance && isTacticPending && findTacticDecision(legalActions, DECISION_PREPARATION)
         ? "Preparation"
-        : isAwaitingPvpAttendance && pendingKind === "rethink"
+        : isAwaitingPvpAttendance && pendingKind === PENDING_KIND_RETHINK
           ? "Rethink"
           : undefined;
   const hasOtherPreAttendanceTactic = preAttendanceTacticLabel !== undefined;
+  const preAttendanceSessionKey =
+    isAwaitingPvpAttendance && hasOtherPreAttendanceTactic && myPlayer
+      ? `${myPlayer.id}:${state?.pvpCombat?.aggressorId ?? ""}:${state?.pvpCombat?.defenderId ?? ""}:${preAttendanceTacticLabel}`
+      : null;
   const isShowingPreAttendanceTactic =
-    isAwaitingPvpAttendance && hasOtherPreAttendanceTactic && showPreAttendanceTactic;
+    preAttendanceSessionKey !== null &&
+    preAttendanceTacticSessionKey === preAttendanceSessionKey;
+
+  if (
+    preAttendanceTacticSessionKey !== null &&
+    preAttendanceTacticSessionKey !== preAttendanceSessionKey
+  ) {
+    setPreAttendanceTacticSessionKey(null);
+  }
+
+  const preAttendanceReturnAction = isShowingPreAttendanceTactic
+    ? {
+        label: "Back to Defender Attendance",
+        onClick: () => setPreAttendanceTacticSessionKey(null),
+        testId: "pvp-back-to-attendance-btn",
+      }
+    : undefined;
 
   // Clear manual offer-view visibility whenever mandatory unit-reward mode takes over
   // so OfferView closes cleanly once the reward resolves (or transitions to a Spell/AA reward).
@@ -185,9 +211,9 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <DraftAtStartOverlay />
       {(!isAwaitingPvpAttendance || isShowingPreAttendanceTactic) && (
         <>
-          <ManaStealDecision />
-          <RethinkDecision />
-          <PreparationDecision />
+          <ManaStealDecision returnAction={preAttendanceReturnAction} />
+          <RethinkDecision returnAction={preAttendanceReturnAction} />
+          <PreparationDecision returnAction={preAttendanceReturnAction} />
         </>
       )}
       {!isAwaitingPvpAttendance && <SparingPowerDecision />}
@@ -231,20 +257,8 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         isSuspended={isShowingPreAttendanceTactic}
         hasOtherPreAttendanceTactic={hasOtherPreAttendanceTactic}
         preAttendanceTacticLabel={preAttendanceTacticLabel}
-        onOpenPreAttendanceTactic={() => setShowPreAttendanceTactic(true)}
+        onOpenPreAttendanceTactic={() => setPreAttendanceTacticSessionKey(preAttendanceSessionKey)}
       />
-      {isShowingPreAttendanceTactic && (
-        <div className="pvp-shell">
-          <button
-            type="button"
-            className="pvp-btn pvp-btn--sm pvp-btn--accent"
-            data-testid="pvp-back-to-attendance-btn"
-            onClick={() => setShowPreAttendanceTactic(false)}
-          >
-            Back to Defender Attendance
-          </button>
-        </div>
-      )}
       <PvpCombatHud />
       <PvpAssignDamagePanel />
       <PvpTargetPicker />

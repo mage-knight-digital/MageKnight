@@ -3764,6 +3764,14 @@ mod tests {
 
     #[test]
     fn pvp_unit_stats_and_target_picker_projection() {
+        const FIRE_UNIT_ID: &str = "u_fire_0";
+        const ICE_UNIT_ID: &str = "u_ice_0";
+        const ARMOR_MOD_FIRE_ID: &str = "test_armor_mod_fire";
+        const ARMOR_MOD_ICE_ID: &str = "test_armor_mod_ice";
+        const STALE_FIRE_UNIT_ID: &str = "u_stale_fire_prev_block";
+        const STALE_ICE_UNIT_ID: &str = "u_stale_ice_prev_block";
+        const UNRESISTED_UNIT_ID: &str = "u_peasants_no_res";
+
         let mut state = crate::setup::create_multiplayer_game(
             42,
             &[Hero::Arythea, Hero::Tovak],
@@ -3774,8 +3782,8 @@ mod tests {
         let p1 = state.players[1].id.clone();
 
         // Give opponent (p1) two units: Fire Mages (Fire resist) and Ice Golems (Ice resist).
-        let fire_uid = UnitInstanceId::from("u_fire_0");
-        let ice_uid = UnitInstanceId::from("u_ice_0");
+        let fire_uid = UnitInstanceId::from(FIRE_UNIT_ID);
+        let ice_uid = UnitInstanceId::from(ICE_UNIT_ID);
         state.players[1].units.clear();
         state.players[1].units.push(PlayerUnit {
             instance_id: fire_uid.clone(),
@@ -3867,7 +3875,7 @@ mod tests {
 
         // Apply -1 armor modifier from CARD_SHIELD_BASH (Blue) to both Fire Mages and Ice Golems.
         // Blue card modifiers apply to Fire Mages (not Ice-resistant) and are excluded on Ice Golems (Ice-resistant).
-        for (mod_id, target_uid) in [("test_armor_mod_fire", &fire_uid), ("test_armor_mod_ice", &ice_uid)] {
+        for (mod_id, target_uid) in [(ARMOR_MOD_FIRE_ID, &fire_uid), (ARMOR_MOD_ICE_ID, &ice_uid)] {
             crate::modifiers::push_modifier(
                 &mut state,
                 0,
@@ -3987,8 +3995,8 @@ mod tests {
         // 4. PvpBlockEffectTarget: BurningShieldWound & ShieldBashArmor.
         // Add real unwounded resistant units to opponent's roster that did NOT attack in this block,
         // and place them in blocked_units_by_player (not candidate_unit_ids).
-        let stale_fire_uid = UnitInstanceId::from("u_stale_fire_prev_block");
-        let stale_ice_uid = UnitInstanceId::from("u_stale_ice_prev_block");
+        let stale_fire_uid = UnitInstanceId::from(STALE_FIRE_UNIT_ID);
+        let stale_ice_uid = UnitInstanceId::from(STALE_ICE_UNIT_ID);
         state.players[1].units.push(PlayerUnit {
             instance_id: stale_fire_uid.clone(),
             unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_FIRE_MAGES),
@@ -4083,7 +4091,7 @@ mod tests {
         assert!(!sb_picker.excluded_unit_ids.contains(&stale_ice_uid));
 
         // Verify empty effective_resistances serializes explicitly as [] (not omitted).
-        let unresisted_uid = UnitInstanceId::from("u_peasants_no_res");
+        let unresisted_uid = UnitInstanceId::from(UNRESISTED_UNIT_ID);
         state.players[1].units.push(PlayerUnit {
             instance_id: unresisted_uid.clone(),
             unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_PEASANTS),
