@@ -57,7 +57,7 @@ pub(crate) fn is_action_card(card_id: &CardId) -> bool {
 /// *Fire Gem*, *Ice Shard*, and *Ghostly Elixir*.
 ///
 /// Excludes `None` (sideways cards, units, skills), Spells, Artifacts, Wounds,
-/// `Concentration` combos, and `Maximal Effect` combos (which leave `Maximal Effect`
+/// `Concentration`/`Will Focus` combos, and `Maximal Effect` combos (which leave `Maximal Effect`
 /// on top of `play_area` while executing the removed target card).
 pub(crate) fn is_eligible_single_action_card_source(
     state: &GameState,
@@ -69,6 +69,7 @@ pub(crate) fn is_eligible_single_action_card_source(
     };
     if !is_action_card(card_id)
         || card_id.as_str() == mk_data::cards::CARD_CONCENTRATION
+        || card_id.as_str() == mk_data::cards::CARD_GOLDYX_WILL_FOCUS
         || card_id.as_str() == mk_data::cards::CARD_MAXIMAL_EFFECT
     {
         return false;

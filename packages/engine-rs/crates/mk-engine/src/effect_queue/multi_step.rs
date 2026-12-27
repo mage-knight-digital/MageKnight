@@ -300,7 +300,7 @@ pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: 
                         card_id.as_str(),
                         &def.powered_effect,
                     );
-                    scale_effect(&effect, bonus)
+                    boost_card_effect(&effect, bonus)
                 })
                 .unwrap_or(CardEffect::Noop)
         },

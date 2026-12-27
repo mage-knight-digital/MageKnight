@@ -734,28 +734,12 @@ fn goldyx_will_focus() -> CardDefinition {
                     color: ManaColor::Red,
                     amount: 1,
                 },
-            ],
-        },
-        powered_effect: CardEffect::Choice {
-            options: vec![
-                CardEffect::GainMana {
-                    color: ManaColor::Blue,
-                    amount: 1,
-                },
-                CardEffect::GainMana {
-                    color: ManaColor::White,
-                    amount: 1,
-                },
-                CardEffect::GainMana {
-                    color: ManaColor::Red,
-                    amount: 1,
-                },
-                CardEffect::GainMana {
-                    color: ManaColor::Gold,
-                    amount: 1,
+                CardEffect::GainCrystal {
+                    color: Some(BasicManaColor::Green),
                 },
             ],
         },
+        powered_effect: CardEffect::CardBoost { bonus: 3 },
         sideways_value: 1,
         destroy_on_powered: false,
         basic_categories: &[CardCategory::Special],
@@ -4822,6 +4806,32 @@ mod tests {
         for id in ids {
             assert!(get_card(id).is_some(), "Missing hero card: {}", id);
         }
+    }
+
+    #[test]
+    fn goldyx_will_focus_matches_official_basic_and_powered_effects() {
+        let card = get_card(CARD_GOLDYX_WILL_FOCUS).unwrap();
+        assert_eq!(card.id, CARD_GOLDYX_WILL_FOCUS);
+        assert_eq!(card.color, CardColor::Green);
+        assert_eq!(card.card_type, DeedCardType::BasicAction);
+        assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Green));
+        assert!(matches!(
+            &card.basic_effect,
+            CardEffect::Choice { options }
+                if matches!(
+                    options.as_slice(),
+                    [
+                        CardEffect::GainMana { color: ManaColor::Blue, amount: 1 },
+                        CardEffect::GainMana { color: ManaColor::White, amount: 1 },
+                        CardEffect::GainMana { color: ManaColor::Red, amount: 1 },
+                        CardEffect::GainCrystal { color: Some(BasicManaColor::Green) },
+                    ]
+                )
+        ));
+        assert!(matches!(
+            card.powered_effect,
+            CardEffect::CardBoost { bonus: 3 }
+        ));
     }
 
     #[test]

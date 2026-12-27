@@ -1,5 +1,5 @@
 use super::*;
-use super::utils::{colored_card_offer_entries, scale_effect};
+use super::utils::{boost_card_effect, colored_card_offer_entries, scale_effect};
 use mk_data::cards::{
     CARD_AMBUSH, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_CHILL,
     CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
@@ -1723,6 +1723,110 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 }
             }
             _ => panic!("Expected Choice"),
+        }
+    }
+
+    #[test]
+    fn boost_card_effect_only_boosts_move_influence_block_attack_and_leaves_scale_effect_intact() {
+        // Non-Move/Influence/Block/Attack leaves stay unchanged under boost_card_effect,
+        // while scale_effect continues to scale them for Scaling / DiscardForBonus callers.
+        let non_boostable = [
+            CardEffect::GainHealing { amount: 2 },
+            CardEffect::GainMana {
+                color: ManaColor::Blue,
+                amount: 1,
+            },
+            CardEffect::DrawCards { count: 2 },
+            CardEffect::GainFame { amount: 1 },
+            CardEffect::ChangeReputation { amount: -1 },
+        ];
+        assert!(matches!(
+            boost_card_effect(&non_boostable[0], 2),
+            CardEffect::GainHealing { amount: 2 }
+        ));
+        assert!(matches!(
+            boost_card_effect(&non_boostable[1], 2),
+            CardEffect::GainMana {
+                color: ManaColor::Blue,
+                amount: 1
+            }
+        ));
+        assert!(matches!(
+            boost_card_effect(&non_boostable[2], 2),
+            CardEffect::DrawCards { count: 2 }
+        ));
+        assert!(matches!(
+            boost_card_effect(&non_boostable[3], 2),
+            CardEffect::GainFame { amount: 1 }
+        ));
+        assert!(matches!(
+            boost_card_effect(&non_boostable[4], 2),
+            CardEffect::ChangeReputation { amount: -1 }
+        ));
+
+        // scale_effect still scales these for general Scaling callers.
+        assert!(matches!(
+            scale_effect(&non_boostable[0], 2),
+            CardEffect::GainHealing { amount: 4 }
+        ));
+        assert!(matches!(
+            scale_effect(&non_boostable[2], 2),
+            CardEffect::DrawCards { count: 4 }
+        ));
+        assert!(matches!(
+            scale_effect(&non_boostable[4], 2),
+            CardEffect::ChangeReputation { amount: 1 }
+        ));
+
+        // Conditional + Compound recursion: boosts Attack/Block, keeps Reputation/Fame unchanged.
+        let conditional = CardEffect::Conditional {
+            condition: EffectCondition::TimeOfDay {
+                time: TimeOfDay::Night,
+            },
+            then_effect: Box::new(CardEffect::Compound {
+                effects: vec![
+                    CardEffect::GainAttack {
+                        amount: 4,
+                        combat_type: CombatType::Ranged,
+                        element: Element::Ice,
+                    },
+                    CardEffect::GainFame { amount: 1 },
+                ],
+            }),
+            else_effect: Some(Box::new(CardEffect::GainBlock {
+                amount: 3,
+                element: Element::Physical,
+            })),
+        };
+        match boost_card_effect(&conditional, 3) {
+            CardEffect::Conditional {
+                then_effect,
+                else_effect,
+                ..
+            } => {
+                match *then_effect {
+                    CardEffect::Compound { effects } => {
+                        assert!(matches!(
+                            effects[0],
+                            CardEffect::GainAttack {
+                                amount: 7,
+                                combat_type: CombatType::Ranged,
+                                element: Element::Ice
+                            }
+                        ));
+                        assert!(matches!(effects[1], CardEffect::GainFame { amount: 1 }));
+                    }
+                    other => panic!("Expected Compound, got {other:?}"),
+                }
+                assert!(matches!(
+                    else_effect.as_deref(),
+                    Some(CardEffect::GainBlock {
+                        amount: 6,
+                        element: Element::Physical
+                    })
+                ));
+            }
+            other => panic!("Expected Conditional, got {other:?}"),
         }
     }
 

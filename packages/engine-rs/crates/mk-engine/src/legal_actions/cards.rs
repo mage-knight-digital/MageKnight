@@ -59,6 +59,7 @@ fn is_ghostly_elixir_card(card_def: &CardDefinition, card_id: &CardId) -> bool {
         card_def.card_type,
         DeedCardType::BasicAction | DeedCardType::AdvancedAction
     ) && card_id.as_str() != mk_data::cards::CARD_CONCENTRATION
+        && card_id.as_str() != mk_data::cards::CARD_GOLDYX_WILL_FOCUS
         && card_id.as_str() != mk_data::cards::CARD_MAXIMAL_EFFECT
 }
 
