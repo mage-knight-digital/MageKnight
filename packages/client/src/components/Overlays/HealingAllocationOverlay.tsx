@@ -17,6 +17,7 @@ import type { LegalAction } from "../../rust/types";
 import {
   computeHealingBudget,
   evaluateHealingAllocation,
+  getConqueredVolkareCampShieldBonus,
   pickNextHealingAction,
   type HealingAllocationDraft,
 } from "../../rust/healingAllocation";
@@ -103,6 +104,11 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
       ? state.map.hexes[hexKey(player.position)]?.site ?? null
       : null;
 
+  const campShieldBonus = useMemo(
+    () => getConqueredVolkareCampShieldBonus(state, player),
+    [state, player],
+  );
+
   const budget = useMemo(() => {
     if (!player) return null;
     return computeHealingBudget(
@@ -110,8 +116,9 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
       currentSite?.siteType ?? null,
       legalActions,
       currentSite?.isBurned ?? false,
+      campShieldBonus,
     );
-  }, [player, currentSite?.siteType, currentSite?.isBurned, legalActions]);
+  }, [player, currentSite?.siteType, currentSite?.isBurned, legalActions, campShieldBonus]);
 
   const evaluation = useMemo(() => {
     if (!budget) return null;

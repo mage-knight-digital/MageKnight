@@ -6,9 +6,12 @@ import {
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
   HERO_ARYTHEA,
+  HERO_KRANG,
   RECRUIT_SITE_MONASTERY,
+  RECRUIT_SITE_VILLAGE,
   SCENARIO_SOLO_CONQUEST,
   UNIT_STATE_READY,
+  UNIT_UTEM_GUARDSMEN,
   type GameConfig,
 } from "@mage-knight/shared";
 import { HealingAllocationOverlay } from "../src/components/Overlays/HealingAllocationOverlay";
@@ -544,6 +547,178 @@ describe("HealingAllocationOverlay lifecycle with GameProvider", () => {
       expect(dialog?.textContent).not.toContain("Healing at the Monastery");
     } finally {
       harness.dispose();
+    }
+  });
+
+  it("enables site healing and dispatches InteractSite at X-space (-7) when IgnoreReputation makes it legal", () => {
+    const onClose = mock(() => {});
+    const healHero: LegalAction = { InteractSite: { healing: 1 } };
+    const sendAction = mock((_action: LegalAction) => true);
+
+    const xSpaceVillageState = createMinimalState({
+      currentPlayerId: "player_0",
+      players: [
+        createMinimalPlayer({
+          id: "player_0",
+          hero: HERO_KRANG,
+          position: { q: 0, r: 0 },
+          hand: [CARD_WOUND, CARD_MARCH],
+          influencePoints: 3,
+          reputation: -7,
+          healingPoints: 0,
+          isInteracting: true,
+          reputationBonusAppliedThisTurn: false,
+        }),
+      ],
+      map: {
+        hexes: {
+          "0,0": {
+            coord: { q: 0, r: 0 },
+            terrain: "plains",
+            site: {
+              siteType: RECRUIT_SITE_VILLAGE,
+              owner: null,
+              isConquered: false,
+              isBurned: false,
+              cityColor: null,
+              mineColor: null,
+            },
+            enemies: [],
+            shieldTokens: [],
+            rampagingEnemies: [],
+            tileId: "countryside_1",
+            ruinsToken: null,
+          },
+        },
+        tiles: [],
+        tileSlots: {},
+      },
+    });
+
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(xSpaceVillageState, [healHero], sendAction)}>
+          <HealingAllocationOverlay isOpen onClose={onClose} />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+
+    try {
+      const dialog = dom.query('[role="dialog"]');
+      expect(dialog?.getAttribute("aria-label")).toBe("Healing at the Village");
+      expect(dialog?.textContent).toContain("You have 3 Influence left to spend.");
+      expect(dialog?.textContent).not.toContain("Your Reputation is already counted.");
+
+      clickPlusFor(dom, "1 Wound in your hand");
+      expect(dom.query('[data-testid="hero-heal-count"]')?.textContent).toBe("1");
+
+      const confirm = dom.query('[data-testid="confirm-healing-btn"]') as HTMLButtonElement;
+      expect(confirm.disabled).toBe(false);
+      act(() => confirm.click());
+      expect(sendAction).toHaveBeenCalledWith(healHero);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("includes conquered Volkare's Camp adjacent shield tokens in Village site healing budget", () => {
+    const onClose = mock(() => {});
+    const healHero: LegalAction = { InteractSite: { healing: 1 } };
+    const healUnit: LegalAction = { HealUnitAtSite: { unit_instance_id: "u_guards" } };
+    const sendAction = mock((_action: LegalAction) => true);
+
+    // 4 base Influence + 2 shields on adjacent conquered Volkare's Camp = 6 Influence (2 HP at Village)
+    // Allows allocating 1 hero wound (1 HP) + 1 level-1 unit wound (1 HP) together.
+    const campAdjacentVillageState = createMinimalState({
+      currentPlayerId: "player_0",
+      players: [
+        createMinimalPlayer({
+          id: "player_0",
+          hero: HERO_ARYTHEA,
+          position: { q: 0, r: 0 },
+          hand: [CARD_WOUND, CARD_MARCH],
+          influencePoints: 4,
+          reputation: 0,
+          healingPoints: 0,
+          isInteracting: true,
+          reputationBonusAppliedThisTurn: false,
+          units: [
+            {
+              instanceId: "u_guards",
+              unitId: UNIT_UTEM_GUARDSMEN,
+              state: UNIT_STATE_READY,
+              wounded: true,
+              level: 1,
+              woundCount: 1,
+            },
+          ],
+        }),
+      ],
+      volkareCamp: {
+        coord: { q: 1, r: 0 },
+        level: 5,
+        isConquered: true,
+        pursuedHexes: {},
+      },
+      map: {
+        hexes: {
+          "0,0": {
+            coord: { q: 0, r: 0 },
+            terrain: "plains",
+            site: {
+              siteType: RECRUIT_SITE_VILLAGE,
+              owner: null,
+              isConquered: false,
+              isBurned: false,
+              cityColor: null,
+              mineColor: null,
+            },
+            enemies: [],
+            shieldTokens: [],
+            rampagingEnemies: [],
+            tileId: "countryside_1",
+            ruinsToken: null,
+          },
+          "1,0": {
+            coord: { q: 1, r: 0 },
+            terrain: "wasteland",
+            site: null,
+            enemies: [],
+            shieldTokens: ["player_0", "player_0"],
+            rampagingEnemies: [],
+            tileId: "core_1",
+            ruinsToken: null,
+          },
+        },
+        tiles: [],
+        tileSlots: {},
+      },
+    });
+
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(campAdjacentVillageState, [healHero, healUnit], sendAction)}
+        >
+          <HealingAllocationOverlay isOpen onClose={onClose} />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+
+    try {
+      const dialog = dom.query('[role="dialog"]');
+      expect(dialog?.textContent).toContain("You have 6 Influence left to spend.");
+
+      clickPlusFor(dom, "1 Wound in your hand");
+      clickPlusFor(dom, "Utem Guardsmen");
+      expect(dom.query('[data-testid="hero-heal-count"]')?.textContent).toBe("1");
+      expect(dom.query('[data-testid="unit-heal-count-u_guards"]')?.textContent).toBe("1");
+
+      const confirm = dom.query('[data-testid="confirm-healing-btn"]') as HTMLButtonElement;
+      expect(confirm.disabled).toBe(false);
+    } finally {
+      dom.unmount();
     }
   });
 });

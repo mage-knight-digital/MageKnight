@@ -2,7 +2,13 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import { getYoga, LayoutSystem } from "@pixi/layout";
 import { Container, Graphics, Text } from "pixi.js";
 import { act } from "react";
-import { ENEMY_COLOR_RED, ENEMY_DARK_CRUSADER_LEADER, ENEMY_ORC_TRACKER } from "@mage-knight/shared";
+import {
+  ENEMY_COLOR_RED,
+  ENEMY_DARK_CRUSADER_LEADER,
+  ENEMY_ORC_TRACKER,
+  RESIST_FIRE,
+  RESIST_PHYSICAL,
+} from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../src/rust";
 import { EnemyDetailPanel } from "../src/components/Combat/EnemyDetailPanel";
 import { PixiEnemyCard, type EnemyCardData } from "../src/components/Combat/PixiEnemyCard";
@@ -233,6 +239,87 @@ describe("EnemyDetailPanel effective armor display", () => {
       expect(abilityNames).toContain("Brutal");
       expect(abilityNames).toContain("Assassination");
       expect(abilityNames).toContain("Arcane Immunity");
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it("distinguishes active vs stripped resistances using effectiveResistances (partial strip)", () => {
+    const enemy = createCombatEnemy({
+      resistances: [RESIST_PHYSICAL, RESIST_FIRE],
+      effectiveResistances: [RESIST_FIRE],
+    });
+    const mounted = mountInDom(<EnemyDetailPanel enemy={enemy} onClose={noop} />);
+    try {
+      const body = mounted.happyWindow.document.body as unknown as Document["body"];
+      const activeItems = Array.from(
+        body.querySelectorAll(".enemy-detail-resistance:not(.enemy-detail-resistance--removed)"),
+      );
+      const removedItems = Array.from(
+        body.querySelectorAll(".enemy-detail-resistance--removed"),
+      );
+
+      expect(activeItems).toHaveLength(1);
+      expect(activeItems[0]?.querySelector(".enemy-detail-resistance-name")?.textContent?.trim()).toBe(
+        "Fire Resistance",
+      );
+      expect(activeItems[0]?.querySelector(".enemy-detail-tip")?.textContent).toBeTruthy();
+
+      expect(removedItems).toHaveLength(1);
+      expect(removedItems[0]?.querySelector("s.enemy-detail-resistance-name")?.textContent?.trim()).toBe(
+        "Physical Resistance",
+      );
+      expect(removedItems[0]?.querySelector(".enemy-detail-resistance-status")?.textContent?.trim()).toBe(
+        "Removed",
+      );
+      expect(removedItems[0]?.querySelector(".enemy-detail-tip")).toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it("marks all resistances as removed when effectiveResistances is empty (e.g. Expose)", () => {
+    const enemy = createCombatEnemy({
+      resistances: [RESIST_PHYSICAL, RESIST_FIRE],
+      effectiveResistances: [],
+    });
+    const mounted = mountInDom(<EnemyDetailPanel enemy={enemy} onClose={noop} />);
+    try {
+      const body = mounted.happyWindow.document.body as unknown as Document["body"];
+      const activeItems = Array.from(
+        body.querySelectorAll(".enemy-detail-resistance:not(.enemy-detail-resistance--removed)"),
+      );
+      const removedNames = Array.from(
+        body.querySelectorAll(".enemy-detail-resistance--removed s.enemy-detail-resistance-name"),
+      ).map((el) => el.textContent?.trim());
+
+      expect(activeItems).toHaveLength(0);
+      expect(removedNames).toEqual(["Physical Resistance", "Fire Resistance"]);
+      expect(body.querySelector(".enemy-detail-note")).toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it("falls back to printed resistances when effectiveResistances is omitted", () => {
+    const enemy = createCombatEnemy({
+      resistances: [RESIST_PHYSICAL],
+    });
+    const mounted = mountInDom(<EnemyDetailPanel enemy={enemy} onClose={noop} />);
+    try {
+      const body = mounted.happyWindow.document.body as unknown as Document["body"];
+      const activeItems = Array.from(
+        body.querySelectorAll(".enemy-detail-resistance:not(.enemy-detail-resistance--removed)"),
+      );
+      const removedItems = Array.from(
+        body.querySelectorAll(".enemy-detail-resistance--removed"),
+      );
+
+      expect(activeItems).toHaveLength(1);
+      expect(activeItems[0]?.querySelector(".enemy-detail-resistance-name")?.textContent?.trim()).toBe(
+        "Physical Resistance",
+      );
+      expect(removedItems).toHaveLength(0);
     } finally {
       mounted.unmount();
     }

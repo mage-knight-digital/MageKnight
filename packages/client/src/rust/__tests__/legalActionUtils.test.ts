@@ -5,6 +5,7 @@ import {
   CITY_COLOR_BLUE,
   COMBAT_PHASE_RANGED_SIEGE,
   HERO_ARYTHEA,
+  HERO_KRANG,
   MANA_RED,
   MANA_BLUE,
   PLAY_SIDEWAYS_AS_MOVE,
@@ -16,6 +17,7 @@ import {
   TERRAIN_PLAINS,
   UNIT_STATE_READY,
   UNIT_STATE_SPENT,
+  UNIT_UTEM_GUARDSMEN,
 } from "@mage-knight/shared";
 import {
   computeHealingBudget,
@@ -41,6 +43,7 @@ import {
   extractThugsDamagePayment,
   extractTomeOfAllSpellsOptions,
   extractTurnOptions,
+  getConqueredVolkareCampShieldBonus,
   getEnemyDamageAssignment,
   getSiteHealingCost,
   groupCardActions,
@@ -470,6 +473,207 @@ describe("site & unit healing allocation helpers", () => {
     expect(budget.buyableHealingPoints).toBe(0);
     expect(budget.poolHealingPoints).toBe(2);
     expect(budget.canHealHero).toBe(false);
+  });
+
+  it("allows site healing at X-space (-7) when legalActions include InteractSite (IgnoreReputation)", () => {
+    const xSpaceIgnoreRepPlayer = createMinimalPlayer({
+      hero: HERO_KRANG,
+      hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+      influencePoints: 6,
+      reputation: -7,
+      healingPoints: 0,
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: false,
+    });
+    const budget = computeHealingBudget(xSpaceIgnoreRepPlayer, RECRUIT_SITE_VILLAGE, [
+      { InteractSite: { healing: 1 } },
+      { InteractSite: { healing: 2 } },
+    ]);
+
+    expect(budget.mode).toBe("site");
+    expect(budget.healCost).toBe(3);
+    expect(budget.reputationBonusPending).toBe(0);
+    expect(budget.effectiveInfluence).toBe(6);
+    expect(budget.buyableHealingPoints).toBe(2);
+    expect(budget.canHealHero).toBe(true);
+
+    const evaluation = evaluateHealingAllocation(budget, {
+      heroWounds: 2,
+      unitHeals: {},
+    });
+    expect(evaluation.isValid).toBe(true);
+    expect(evaluation.canConfirm).toBe(true);
+    expect(evaluation.influenceCost).toBe(6);
+  });
+
+  it("honors legal InteractSite when IgnoreReputation suppresses a negative reputation penalty", () => {
+    const negativeRepIgnorePlayer = createMinimalPlayer({
+      hero: HERO_KRANG,
+      hand: [CARD_WOUND, CARD_MARCH],
+      influencePoints: 3,
+      reputation: -6, // raw penalty -5 would drop influence to 0, but IgnoreReputation sets rep to 0
+      healingPoints: 0,
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: false,
+    });
+    const budget = computeHealingBudget(negativeRepIgnorePlayer, RECRUIT_SITE_VILLAGE, [
+      { InteractSite: { healing: 1 } },
+    ]);
+
+    expect(budget.mode).toBe("site");
+    expect(budget.reputationBonusPending).toBe(0);
+    expect(budget.effectiveInfluence).toBe(3);
+    expect(budget.buyableHealingPoints).toBe(1);
+    expect(budget.canHealHero).toBe(true);
+
+    const evaluation = evaluateHealingAllocation(budget, {
+      heroWounds: 1,
+      unitHeals: {},
+    });
+    expect(evaluation.isValid).toBe(true);
+    expect(evaluation.canConfirm).toBe(true);
+  });
+
+  it("honors Volkare's Camp shield bonus proven by legal InteractSite and HealUnitAtSite", () => {
+    // 2 base Influence + 1 camp shield = 3 effective Influence at Village (cost 3)
+    const campHeroPlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      hand: [CARD_WOUND, CARD_MARCH],
+      influencePoints: 2,
+      reputation: 0,
+      healingPoints: 0,
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: false,
+    });
+    const heroBudget = computeHealingBudget(campHeroPlayer, RECRUIT_SITE_VILLAGE, [
+      { InteractSite: { healing: 1 } },
+    ]);
+
+    expect(heroBudget.mode).toBe("site");
+    expect(heroBudget.effectiveInfluence).toBe(3);
+    expect(heroBudget.buyableHealingPoints).toBe(1);
+    expect(heroBudget.canHealHero).toBe(true);
+    expect(
+      evaluateHealingAllocation(heroBudget, { heroWounds: 1, unitHeals: {} }).canConfirm,
+    ).toBe(true);
+
+    // Same camp shield bonus when healing a level-2 unit with 1 pool HP + 1 site-bought HP
+    const unitLv2: ClientPlayerUnit = {
+      instanceId: "u_guards",
+      unitId: UNIT_UTEM_GUARDSMEN,
+      state: UNIT_STATE_READY,
+      wounded: true,
+      level: 2,
+      woundCount: 1,
+    };
+    const campUnitPlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      hand: [CARD_MARCH],
+      influencePoints: 2,
+      reputation: 0,
+      healingPoints: 1,
+      units: [unitLv2],
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: false,
+    });
+    const unitBudget = computeHealingBudget(campUnitPlayer, RECRUIT_SITE_VILLAGE, [
+      { HealUnitAtSite: { unit_instance_id: "u_guards" } },
+    ]);
+
+    expect(unitBudget.mode).toBe("site");
+    expect(unitBudget.effectiveInfluence).toBe(3);
+    expect(unitBudget.buyableHealingPoints).toBe(1);
+    expect(unitBudget.totalAvailablePoints).toBe(2);
+    expect(
+      evaluateHealingAllocation(unitBudget, { heroWounds: 0, unitHeals: { u_guards: 1 } })
+        .canConfirm,
+    ).toBe(true);
+  });
+
+  it("counts only own shields on an adjacent conquered Volkare's Camp and does not double-count after bonus is applied", () => {
+    const playerAtOrigin = createMinimalPlayer({
+      id: "player_0",
+      hero: HERO_ARYTHEA,
+      position: { q: 0, r: 0 },
+      hand: [CARD_WOUND],
+      influencePoints: 2,
+      reputation: 0,
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: true,
+    });
+
+    const baseState = createMinimalState({
+      players: [playerAtOrigin],
+      volkareCamp: {
+        coord: { q: 1, r: 0 },
+        level: 5,
+        isConquered: true,
+        pursuedHexes: {},
+      },
+      map: {
+        hexes: {
+          "1,0": {
+            coord: { q: 1, r: 0 },
+            terrain: TERRAIN_PLAINS,
+            site: null,
+            enemies: [],
+            shieldTokens: ["player_0", "player_1", "player_0"],
+            rampagingEnemies: [],
+            tileId: "core_1",
+            ruinsToken: null,
+          },
+          "2,0": {
+            coord: { q: 2, r: 0 },
+            terrain: TERRAIN_PLAINS,
+            site: null,
+            enemies: [],
+            shieldTokens: ["player_0", "player_0"],
+            rampagingEnemies: [],
+            tileId: "core_1",
+            ruinsToken: null,
+          },
+        },
+        tiles: [],
+        tileSlots: {},
+      },
+    });
+
+    // Adjacent conquered camp counts only player_0's 2 shields (ignores player_1's shield)
+    expect(getConqueredVolkareCampShieldBonus(baseState, playerAtOrigin)).toBe(2);
+
+    // Unconquered camp gives 0
+    expect(
+      getConqueredVolkareCampShieldBonus(
+        {
+          ...baseState,
+          volkareCamp: { ...baseState.volkareCamp!, isConquered: false },
+        },
+        playerAtOrigin,
+      ),
+    ).toBe(0);
+
+    // Conquered camp at distance 2 gives 0
+    expect(
+      getConqueredVolkareCampShieldBonus(
+        {
+          ...baseState,
+          volkareCamp: { ...baseState.volkareCamp!, coord: { q: 2, r: 0 } },
+        },
+        playerAtOrigin,
+      ),
+    ).toBe(0);
+
+    // Once reputationBonusAppliedThisTurn is true, campShieldBonus is NOT added again
+    const alreadyAppliedBudget = computeHealingBudget(
+      playerAtOrigin,
+      RECRUIT_SITE_VILLAGE,
+      [],
+      false,
+      2,
+    );
+    expect(alreadyAppliedBudget.effectiveInfluence).toBe(2);
+    expect(alreadyAppliedBudget.buyableHealingPoints).toBe(0);
+    expect(alreadyAppliedBudget.canHealHero).toBe(false);
   });
 });
 
