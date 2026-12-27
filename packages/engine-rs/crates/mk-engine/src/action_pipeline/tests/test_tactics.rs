@@ -342,7 +342,6 @@ fn mana_steal_die_can_pay_for_a_card() {
     let has_die_source = crate::card_payment::payments(
         &state,
         0,
-        DeedCardType::BasicAction,
         crate::card_payment::CardManaCost::Color(BasicManaColor::Red),
     ).any(|payment| matches!(
         payment.colored_source(),

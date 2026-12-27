@@ -172,7 +172,7 @@ fn can_pay_and_borrow_heroes(
             false,
         )
         .is_empty(),
-        cost => card_payment::payments(state, player_idx, card_def.card_type, cost).any(
+        cost => card_payment::payments(state, player_idx, cost).any(
             |payment| {
                 !call_to_arms_unit_indices(
                     state,

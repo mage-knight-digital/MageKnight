@@ -6,14 +6,12 @@ use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::{
     BasicManaColor, DeedCardType, ManaColor, ManaSourceType, ALL_BASIC_MANA_COLORS,
 };
-use mk_types::modifier::ModifierEffect;
 use mk_types::pending::{CardManaPayment, CardManaSource, EffectMode};
 use mk_types::state::{GameState, PlayerState};
 
 use crate::mana;
 
 use crate::card_play::{consume_specific_mana_source_with, to_basic_mana_color};
-use crate::modifiers::modifier_applies_to_player;
 
 #[derive(Clone, Copy)]
 pub(crate) enum CardManaCost {
@@ -128,7 +126,7 @@ pub(crate) fn payments_for_card_from_hand<'a>(
         );
     let requires_immediate = state.players[player_idx].has_immediate_spend_mana();
     let strong_spell = matches!(cost, CardManaCost::ColorAndBlack(_));
-    payments(state, player_idx, card.card_type, cost).filter(move |payment| {
+    payments(state, player_idx, cost).filter(move |payment| {
         if requires_immediate {
             let direct_immediate =
                 payment_uses_immediate_mana(state, player_idx, strong_spell, payment);
@@ -177,7 +175,6 @@ pub(crate) fn payment_uses_immediate_mana(
 pub(crate) fn payments(
     state: &GameState,
     player_idx: usize,
-    card_type: DeedCardType,
     cost: CardManaCost,
 ) -> impl Iterator<Item = CardManaPayment> + '_ {
     let (color, strong_spell) = match cost {
@@ -185,21 +182,12 @@ pub(crate) fn payments(
         CardManaCost::Color(color) => (Some(color), false),
         CardManaCost::ColorAndBlack(color) => (Some(color), true),
     };
-    let is_spell = card_type == DeedCardType::Spell;
     let budget = mana::source_dice_budget(state, player_idx);
     color.into_iter().flat_map(move |color| {
-        sources(
-            state,
-            player_idx,
-            color.into(),
-            is_spell,
-            strong_spell,
-            budget,
-        )
-        .flat_map(move |colored| {
+        sources(state, player_idx, color.into(), strong_spell, budget).flat_map(move |colored| {
             let single = (!strong_spell).then(|| CardManaPayment::Single(colored.clone()));
             let pairs = strong_spell
-                .then(|| sources(state, player_idx, ManaColor::Black, true, true, budget))
+                .then(|| sources(state, player_idx, ManaColor::Black, true, budget))
                 .into_iter()
                 .flatten()
                 .filter_map(move |black| {
@@ -262,7 +250,6 @@ fn sources(
     state: &GameState,
     player_idx: usize,
     color: ManaColor,
-    is_spell: bool,
     strong_spell: bool,
     budget: mana::SourceDiceBudget,
 ) -> impl Iterator<Item = CardManaSource> + '_ {
@@ -289,10 +276,7 @@ fn sources(
         })
     };
 
-    let endless = is_spell && can_use_color && state.active_modifiers.iter().any(|modifier| {
-        modifier_applies_to_player(modifier, &player.id)
-            && matches!(&modifier.effect, ModifierEffect::EndlessMana { colors } if colors.contains(&color))
-    });
+    let endless = can_use_color && mana::has_endless_mana(state, player_idx, color);
     let personal = [
         endless.then_some(CardManaSource::Endless { endless: color }),
         has_token(color).then(|| from_personal_supply(ManaSourceType::Token, color)),
