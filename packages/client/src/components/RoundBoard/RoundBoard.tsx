@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type Ref } from "react";
+import { memo, useEffect, useId, useState, type Ref } from "react";
 import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   MANA_GOLD,
@@ -113,7 +113,7 @@ export interface RoundBoardProps {
 }
 
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
-export function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
+export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
   const { state, concedeGame } = useGame();
   const revealState = useIntroReveal(UI_REVEAL_TIMING.topBar);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -302,4 +302,4 @@ export function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
       )}
     </>
   );
-}
+});

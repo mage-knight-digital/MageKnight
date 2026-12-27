@@ -9,10 +9,11 @@
  * update the Pixi backdrop immediately.
  */
 
-import { Assets, Container, Sprite, Texture, Ticker, TilingSprite } from "pixi.js";
+import { Assets, Container, Sprite, Texture, Ticker } from "pixi.js";
 import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import { UI_ART } from "../../../../assets/ui";
 import { prefersReducedMotion } from "../../../../utils/reducedMotion";
+import { isSoftwareWebGLRenderer } from "../../../../utils/webglCapabilities";
 
 /** Individual dust mote particle */
 interface DustMote {
@@ -57,6 +58,8 @@ const TIME_OF_DAY_ATTR = "data-time-of-day";
 const TABLE_TILE_SCALE = 0.68;
 const DUST_TEXTURE_SIZE = 32;
 const BLEND_SPEED = 0.0055;
+const DAY_VIGNETTE_ALPHA = 0.72;
+const NIGHT_VIGNETTE_ALPHA = 1.0;
 
 /** Configuration for the atmosphere */
 export interface AtmosphereConfig {
@@ -72,39 +75,9 @@ function readDomIsNight(): boolean {
   return document.documentElement.getAttribute(TIME_OF_DAY_ATTR) === TIME_OF_DAY_NIGHT;
 }
 
-function createGradientCanvas(
-  width: number,
-  height: number,
-  centerColor: number,
-  edgeColor: number
-): HTMLCanvasElement {
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, width);
-  canvas.height = Math.max(1, height);
-
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return canvas;
-
-  const cx = canvas.width / 2;
-  const cy = canvas.height / 2;
-  const radius = Math.sqrt(cx * cx + cy * cy);
-
-  const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-  const centerHex = "#" + centerColor.toString(16).padStart(6, "0");
-  const edgeHex = "#" + edgeColor.toString(16).padStart(6, "0");
-
-  gradient.addColorStop(0, centerHex);
-  gradient.addColorStop(1, edgeHex);
-
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  return canvas;
-}
-
 const VIGNETTE_TEXTURE_SIZE = 256;
 
-function createVignetteTexture(): Texture {
+function createVignetteCanvas(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = VIGNETTE_TEXTURE_SIZE;
   canvas.height = VIGNETTE_TEXTURE_SIZE;
@@ -120,7 +93,77 @@ function createVignetteTexture(): Texture {
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, VIGNETTE_TEXTURE_SIZE, VIGNETTE_TEXTURE_SIZE);
   }
-  return Texture.from(canvas, true);
+  return canvas;
+}
+
+function getDrawableDimensions(source: unknown): { width: number; height: number } | null {
+  if (!source || typeof source !== "object") return null;
+  if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
+    return source.width > 0 && source.height > 0
+      ? { width: source.width, height: source.height }
+      : null;
+  }
+  if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
+    return source.complete && source.naturalWidth > 0 && source.naturalHeight > 0
+      ? { width: source.naturalWidth, height: source.naturalHeight }
+      : null;
+  }
+  if (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) {
+    return source.width > 0 && source.height > 0
+      ? { width: source.width, height: source.height }
+      : null;
+  }
+  if (typeof OffscreenCanvas !== "undefined" && source instanceof OffscreenCanvas) {
+    return source.width > 0 && source.height > 0
+      ? { width: source.width, height: source.height }
+      : null;
+  }
+  return null;
+}
+
+function createCompositedBackdropCanvas(
+  width: number,
+  height: number,
+  tileTexture: Texture | null,
+  palette: ColorPalette,
+  vignetteCanvas: HTMLCanvasElement,
+  vignetteAlpha: number
+): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width));
+  canvas.height = Math.max(1, Math.round(height));
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+
+  const resource = tileTexture?.source?.resource;
+  const dims = getDrawableDimensions(resource);
+  if (resource && dims) {
+    const tileW = Math.max(1, dims.width * TABLE_TILE_SCALE);
+    const tileH = Math.max(1, dims.height * TABLE_TILE_SCALE);
+    const drawable = resource as CanvasImageSource;
+    for (let y = 0; y < canvas.height; y += tileH) {
+      for (let x = 0; x < canvas.width; x += tileW) {
+        ctx.drawImage(drawable, x, y, tileW, tileH);
+      }
+    }
+  } else {
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    const radius = Math.sqrt(cx * cx + cy * cy);
+    const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    gradient.addColorStop(0, "#" + palette.center.toString(16).padStart(6, "0"));
+    gradient.addColorStop(1, "#" + palette.edge.toString(16).padStart(6, "0"));
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  ctx.save();
+  ctx.globalAlpha = vignetteAlpha;
+  ctx.drawImage(vignetteCanvas, 0, 0, canvas.width, canvas.height);
+  ctx.restore();
+
+  return canvas;
 }
 
 function createDustMoteTexture(): Texture {
@@ -144,11 +187,12 @@ function createDustMoteTexture(): Texture {
 export class BackgroundAtmosphere {
   private container: Container;
   private surfaceContainer: Container;
-  private dayGradientSprite: Sprite | null = null;
-  private nightGradientSprite: Sprite | null = null;
-  private dayTileSprite: TilingSprite | null = null;
-  private nightTileSprite: TilingSprite | null = null;
-  private vignetteSprite: Sprite | null = null;
+  private dayBackdropSprite: Sprite | null = null;
+  private nightBackdropSprite: Sprite | null = null;
+  // Borrowed from Pixi Assets cache — never destroyed by this class.
+  private dayTileTexture: Texture | null = null;
+  private nightTileTexture: Texture | null = null;
+  private vignetteCanvas: HTMLCanvasElement | null = null;
   private dustContainer: Container;
   private dustTexture: Texture | null = null;
   private dustMotes: DustMote[] = [];
@@ -194,7 +238,7 @@ export class BackgroundAtmosphere {
     this.targetNightBlend = initialNight ? 1 : 0;
     this.nightBlend = this.targetNightBlend;
 
-    this.rebuildSurfaceFallbacks();
+    this.rebuildCompositedBackdrops();
     this.syncSurfaceAlphas();
     this.spawnDustMotes();
     this.observeDomTimeOfDay();
@@ -202,18 +246,18 @@ export class BackgroundAtmosphere {
   }
 
   resize(width: number, height: number): void {
+    if (
+      width === this.width &&
+      height === this.height &&
+      this.dayBackdropSprite &&
+      this.nightBackdropSprite
+    ) {
+      return;
+    }
     this.width = width;
     this.height = height;
 
-    this.rebuildSurfaceFallbacks();
-    if (this.dayTileSprite) {
-      this.dayTileSprite.width = width;
-      this.dayTileSprite.height = height;
-    }
-    if (this.nightTileSprite) {
-      this.nightTileSprite.width = width;
-      this.nightTileSprite.height = height;
-    }
+    this.rebuildCompositedBackdrops();
     this.syncSurfaceAlphas();
 
     this.clearDustSprites();
@@ -253,109 +297,76 @@ export class BackgroundAtmosphere {
       ]);
       if (this.isDestroyed || this.surfaceContainer.destroyed) return;
 
-      if (!this.dayTileSprite) {
-        const dayTile = new TilingSprite({
-          texture: dayTex,
-          width: this.width,
-          height: this.height,
-        });
-        dayTile.label = "table-surface-day";
-        dayTile.tileScale.set(TABLE_TILE_SCALE);
-        this.dayTileSprite = dayTile;
-        this.surfaceContainer.addChild(dayTile);
-      }
-      if (!this.nightTileSprite) {
-        const nightTile = new TilingSprite({
-          texture: nightTex,
-          width: this.width,
-          height: this.height,
-        });
-        nightTile.label = "table-surface-night";
-        nightTile.tileScale.set(TABLE_TILE_SCALE);
-        this.nightTileSprite = nightTile;
-        this.surfaceContainer.addChild(nightTile);
-      }
-      if (this.vignetteSprite && !this.vignetteSprite.destroyed) {
-        this.surfaceContainer.setChildIndex(
-          this.vignetteSprite,
-          this.surfaceContainer.children.length - 1
-        );
-      }
-      this.destroyFallbackGradients();
+      this.dayTileTexture = dayTex;
+      this.nightTileTexture = nightTex;
+      this.rebuildCompositedBackdrops();
       this.syncSurfaceAlphas();
     } catch {
-      // Fall back cleanly to the prebuilt Day/Night radial gradients.
+      // Keep the pre-composited Day/Night radial gradient backdrops.
     }
   }
 
-  private destroyFallbackGradients(): void {
-    if (this.dayGradientSprite) {
-      this.dayGradientSprite.destroy({ texture: true, textureSource: true });
-      this.dayGradientSprite = null;
+  private destroyBackdropSprites(): void {
+    if (this.dayBackdropSprite) {
+      this.dayBackdropSprite.destroy({ texture: true, textureSource: true });
+      this.dayBackdropSprite = null;
     }
-    if (this.nightGradientSprite) {
-      this.nightGradientSprite.destroy({ texture: true, textureSource: true });
-      this.nightGradientSprite = null;
+    if (this.nightBackdropSprite) {
+      this.nightBackdropSprite.destroy({ texture: true, textureSource: true });
+      this.nightBackdropSprite = null;
     }
   }
 
-  private rebuildSurfaceFallbacks(): void {
-    const hasBothTiles = Boolean(this.dayTileSprite && this.nightTileSprite);
-    if (!hasBothTiles) {
-      this.destroyFallbackGradients();
-      const dayTex = Texture.from(
-        createGradientCanvas(this.width, this.height, DAY_PALETTE.center, DAY_PALETTE.edge),
-        true
-      );
-      const nightTex = Texture.from(
-        createGradientCanvas(this.width, this.height, NIGHT_PALETTE.center, NIGHT_PALETTE.edge),
-        true
-      );
-
-      this.dayGradientSprite = new Sprite(dayTex);
-      this.dayGradientSprite.label = "gradient";
-      this.nightGradientSprite = new Sprite(nightTex);
-      this.nightGradientSprite.label = "gradient-night";
-
-      this.surfaceContainer.addChildAt(this.nightGradientSprite, 0);
-      this.surfaceContainer.addChildAt(this.dayGradientSprite, 0);
+  private rebuildCompositedBackdrops(): void {
+    if (!this.vignetteCanvas) {
+      this.vignetteCanvas = createVignetteCanvas();
     }
+    this.destroyBackdropSprites();
 
-    if (!this.vignetteSprite || this.vignetteSprite.destroyed) {
-      this.vignetteSprite = new Sprite(createVignetteTexture());
-      this.vignetteSprite.label = "table-vignette";
-      this.surfaceContainer.addChild(this.vignetteSprite);
-    }
-    this.vignetteSprite.width = Math.max(1, this.width);
-    this.vignetteSprite.height = Math.max(1, this.height);
+    const dayTex = Texture.from(
+      createCompositedBackdropCanvas(
+        this.width,
+        this.height,
+        this.dayTileTexture,
+        DAY_PALETTE,
+        this.vignetteCanvas,
+        DAY_VIGNETTE_ALPHA
+      ),
+      true
+    );
+    const nightTex = Texture.from(
+      createCompositedBackdropCanvas(
+        this.width,
+        this.height,
+        this.nightTileTexture,
+        NIGHT_PALETTE,
+        this.vignetteCanvas,
+        NIGHT_VIGNETTE_ALPHA
+      ),
+      true
+    );
+
+    // Keep "gradient" label for backdrop texture-ownership checks.
+    this.dayBackdropSprite = new Sprite(dayTex);
+    this.dayBackdropSprite.label = "gradient";
+    this.nightBackdropSprite = new Sprite(nightTex);
+    this.nightBackdropSprite.label = "gradient-night";
+
+    this.surfaceContainer.addChild(this.dayBackdropSprite);
+    this.surfaceContainer.addChild(this.nightBackdropSprite);
   }
 
   private syncSurfaceAlphas(): void {
     const t = Math.max(0, Math.min(1, this.nightBlend));
-    const hasBothTiles = Boolean(this.dayTileSprite && this.nightTileSprite);
-    if (this.dayGradientSprite && !this.dayGradientSprite.destroyed) {
-      const alpha = this.dayTileSprite ? 0 : 1 - (t === 1 && this.nightGradientSprite ? 1 : 0);
-      this.dayGradientSprite.alpha = alpha;
-      this.dayGradientSprite.visible = alpha > 0;
+    if (this.dayBackdropSprite && !this.dayBackdropSprite.destroyed) {
+      const showDay = t < 1;
+      this.dayBackdropSprite.alpha = showDay ? 1 : 0;
+      this.dayBackdropSprite.visible = showDay;
     }
-    if (this.nightGradientSprite && !this.nightGradientSprite.destroyed) {
-      const alpha = this.nightTileSprite ? 0 : t;
-      this.nightGradientSprite.alpha = alpha;
-      this.nightGradientSprite.visible = alpha > 0;
-    }
-    if (this.dayTileSprite && !this.dayTileSprite.destroyed) {
-      const alpha = hasBothTiles && t >= 1 ? 0 : 1;
-      this.dayTileSprite.alpha = alpha;
-      this.dayTileSprite.visible = alpha > 0;
-    }
-    if (this.nightTileSprite && !this.nightTileSprite.destroyed) {
-      this.nightTileSprite.alpha = t;
-      this.nightTileSprite.visible = t > 0;
-    }
-    if (this.vignetteSprite && !this.vignetteSprite.destroyed) {
-      const alpha = 0.72 + t * 0.28;
-      this.vignetteSprite.alpha = alpha;
-      this.vignetteSprite.visible = alpha > 0;
+    if (this.nightBackdropSprite && !this.nightBackdropSprite.destroyed) {
+      const showNight = t > 0;
+      this.nightBackdropSprite.alpha = t;
+      this.nightBackdropSprite.visible = showNight;
     }
   }
 
@@ -461,7 +472,7 @@ export class BackgroundAtmosphere {
       paletteChanged = true;
     }
 
-    if (prefersReducedMotion()) {
+    if (prefersReducedMotion() || isSoftwareWebGLRenderer()) {
       if (paletteChanged) this.updateDustTints();
       return;
     }
@@ -541,26 +552,14 @@ export class BackgroundAtmosphere {
       this.dustTexture.destroy(true);
       this.dustTexture = null;
     }
-    if (this.dayGradientSprite) {
-      this.dayGradientSprite.destroy({ texture: true, textureSource: true });
-      this.dayGradientSprite = null;
+    this.destroyBackdropSprites();
+    if (this.vignetteCanvas) {
+      this.vignetteCanvas.width = 0;
+      this.vignetteCanvas.height = 0;
+      this.vignetteCanvas = null;
     }
-    if (this.nightGradientSprite) {
-      this.nightGradientSprite.destroy({ texture: true, textureSource: true });
-      this.nightGradientSprite = null;
-    }
-    if (this.vignetteSprite) {
-      this.vignetteSprite.destroy({ texture: true, textureSource: true });
-      this.vignetteSprite = null;
-    }
-    if (this.dayTileSprite) {
-      this.dayTileSprite.destroy({ texture: false });
-      this.dayTileSprite = null;
-    }
-    if (this.nightTileSprite) {
-      this.nightTileSprite.destroy({ texture: false });
-      this.nightTileSprite = null;
-    }
+    this.dayTileTexture = null;
+    this.nightTileTexture = null;
     this.container.destroy({ children: true });
   }
 }

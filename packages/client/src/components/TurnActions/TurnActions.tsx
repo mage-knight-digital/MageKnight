@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo, type ReactNode, type Ref } from "react";
+import { memo, useEffect, useState, useRef, useMemo, type ReactNode, type Ref } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
@@ -141,7 +141,7 @@ export function TurnSealButton({
   );
 }
 
-export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false, chronicle, assaultLauncherRef }: TurnActionsProps = {}) {
+export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false, chronicle, assaultLauncherRef }: TurnActionsProps = {}) {
   const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { isIntroComplete } = useGameIntro();
@@ -374,4 +374,4 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
       </div>
     </section>
   );
-}
+});

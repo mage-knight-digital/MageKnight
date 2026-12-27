@@ -22,7 +22,7 @@ export { renderRuinsTokens, animateRuinsFlips, type RuinsFlipTarget } from "./ru
 export { TOKEN_DROP_DURATION, TOKEN_BOUNCE_DURATION } from "./circularToken";
 export { renderShieldTokens } from "./shieldTokens";
 export { renderHeroIntoContainer, getOrCreateHeroContainer, cleanupStaleHeroContainers, type HeroRenderOptions } from "./hero";
-export { renderHexOverlays, type MoveHighlight, type MoveHighlightType, type HexHoverEvent } from "./overlays";
+export { renderHexOverlays, updateHexOverlayHover, type MoveHighlight, type MoveHighlightType, type HexHoverEvent } from "./overlays";
 export { renderPathPreview } from "./pathPreview";
 export { renderReachabilityBoundary, DIRECTION_TO_EDGE_VERTICES } from "./boundaryOutline";
 export {

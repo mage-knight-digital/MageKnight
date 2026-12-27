@@ -24,20 +24,23 @@ export interface PieceProps {
   readonly testId?: string;
   readonly ariaLabel?: string;
   readonly handIndex?: number;
+  /** Decode unwarmed sheets off-main-thread via Pixi Assets and blit onto canvas. */
+  readonly preferCanvasBlit?: boolean;
 }
 
-export function Piece({ kind, artId, name, height, caption, detail, isPicked, onPick, hasGoldCaption, testId, ariaLabel, handIndex }: PieceProps) {
+export function Piece({ kind, artId, name, height, caption, detail, isPicked, onPick, hasGoldCaption, testId, ariaLabel, handIndex, preferCanvasBlit = false }: PieceProps) {
   const art = getSkillArt(kind, artId);
   const spriteData = getPieceSpriteData(kind, artId);
-  const { useWarmedCanvas, spriteSrc, displayWidth, canvasRef } = useWarmedSpriteCanvas(
+  const { useWarmedCanvas, isAwaitingSheet, spriteSrc, displayWidth, canvasRef } = useWarmedSpriteCanvas(
     spriteData,
     `${kind}:${artId}`,
     height,
     0,
     false,
+    preferCanvasBlit,
   );
 
-  const faceStyle: CSSProperties = useWarmedCanvas
+  const faceStyle: CSSProperties = useWarmedCanvas || isAwaitingSheet
     ? { width: `${displayWidth}px`, height: `${height}px` }
     : getPieceStyle(kind, artId, height);
 
@@ -50,7 +53,7 @@ export function Piece({ kind, artId, name, height, caption, detail, isPicked, on
       data-sprite-src={spriteSrc}
     >
       {useWarmedCanvas && <canvas ref={canvasRef} className="piece__canvas" />}
-      {!useWarmedCanvas && art && <img src={art} alt="" />}
+      {!useWarmedCanvas && !isAwaitingSheet && art && <img src={art} alt="" />}
     </span>
   );
   const terms = caption && (

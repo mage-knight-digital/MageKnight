@@ -322,7 +322,12 @@ export function renderGhostHexes(
   exploreTargets: ExploreTarget[],
   onExploreClick: (target: ExploreTarget) => void
 ): void {
-  layers.ghostHexes.removeChildren();
+  for (const child of [...layers.ghostHexes.children]) {
+    layers.ghostHexes.removeChild(child);
+    if (child.label !== "explore-hover-effect") {
+      child.destroy({ children: true });
+    }
+  }
 
   // Clean up hover effects for targets that no longer exist
   const currentTargetKeys = new Set(exploreTargets.map((t) => hexKey(t.coord)));
@@ -446,7 +451,9 @@ export function renderBoardShape(
   layers: WorldLayers,
   tileSlots: Record<string, ClientTileSlot>
 ): void {
-  layers.boardShape.removeChildren();
+  for (const child of layers.boardShape.removeChildren()) {
+    child.destroy({ children: true });
+  }
 
   // Get all unfilled slots
   const unfilledSlots = Object.values(tileSlots).filter(slot => !slot.filled);

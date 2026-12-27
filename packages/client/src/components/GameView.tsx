@@ -1,5 +1,10 @@
-import { useState, useCallback, useEffect, type Ref } from "react";
+import { useState, useCallback, useEffect, useMemo, useSyncExternalStore, type Ref } from "react";
 import { GAME_PHASE_SETUP } from "@mage-knight/shared";
+import {
+  ACTION_RESOLVE_GHOSTLY_ATTACK,
+  ACTION_RESOLVE_VOLKARE_ATTACK,
+} from "../rust/types";
+import { isAtlasLoaded, subscribeAtlasLoaded } from "../utils/cardAtlas";
 import { useGame } from "../hooks/useGame";
 import { useMyPlayer } from "../hooks/useMyPlayer";
 import { useCinematic } from "../contexts/CinematicContext";
@@ -65,6 +70,8 @@ export interface GameViewProps {
 }
 
 export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {}) {
+  // Re-render once when atlas.json finishes loading in parallel with Menu mount.
+  useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
   const { state, legalActions } = useGame();
   const myPlayer = useMyPlayer();
   const { isInCinematic } = useCinematic();
@@ -73,6 +80,19 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>(OFFER_PANE_UNITS);
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
   const [assaultLauncherHost, setAssaultLauncherHost] = useState<HTMLElement | null>(null);
+
+  const chronicleNode = useMemo(() => <ActivityFeed />, []);
+  const actionOverlayFlags = useMemo(() => {
+    let hasVolkareAttack = false;
+    let hasGhostlyAttack = false;
+    for (const action of legalActions) {
+      if (typeof action === "string") continue;
+      if (ACTION_RESOLVE_VOLKARE_ATTACK in action) hasVolkareAttack = true;
+      else if (ACTION_RESOLVE_GHOSTLY_ATTACK in action) hasGhostlyAttack = true;
+      if (hasVolkareAttack && hasGhostlyAttack) break;
+    }
+    return { hasVolkareAttack, hasGhostlyAttack };
+  }, [legalActions]);
 
   const isUnitRewardPending = isUnitRewardActive(myPlayer, legalActions);
   const effectiveOfferViewVisible = isOfferViewVisible || isUnitRewardPending;
@@ -134,6 +154,7 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
     return <HeroAuctionView state={state} auction={state.heroAuction} />;
   }
 
+  const hasPending = myPlayer?.pending != null;
   const appClassName = [
     "app",
     activeCombat !== null && "app--combat",
@@ -146,53 +167,63 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
       {/* Waiting overlay - shown when not player's turn */}
       <WaitingOverlay />
 
-      {/* Overlays */}
+      {/* Always-eligible / core overlays */}
       <UnifiedCardMenu />
       <ChoiceSelection />
-      <RewardSelection />
-      <LevelUpRewardSelection />
-      <HigherLevelDraftOverlay />
-      <DraftAtStartOverlay />
-      <ManaStealDecision />
-      <RethinkDecision />
-      <MidnightMeditationDecision />
-      <PreparationDecision />
-      <SparingPowerDecision />
-      <LongNightDecision />
-      <ManaSearchReroll />
-      <BannerProtectionDecision />
-      <ControlOverOffersDecision />
-      <TrainingDecision />
-      <BookOfWisdomDecision />
-      <TomeOfAllSpellsDecision />
-      <CircletOfProficiencyDecision />
-      <GladeWoundDecision />
-      <PityWoundDecision />
-      <CrystalJoyReclaimDecision />
-      <MeditationDecision />
       <RestCompletionOverlay
         onOpenHealing={handleOpenHealing}
         isHealingOpen={isHealingOverlayOpen}
       />
-      <FreeExploreOverlay />
-      <HexCostReductionOverlay />
-      <PursuitMoveChoiceOverlay />
       <RampagingChallengeOverlay />
-      <MazePathOverlay />
-      <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />
-      <VolkareAttackOverlay />
-      <GhostlyAttackOverlay />
-      <ActionUpgradesOverlay />
-      <VolkareCoopOverlay />
       <HandCardQuestion />
       <SpokenQuestionOverlay />
-      <HealingAllocationOverlay
-        isOpen={isHealingOverlayOpen}
-        onClose={handleCloseHealing}
-      />
       <CooperativeAssaultOverlay launcherHost={assaultLauncherHost} />
-      <GameOverOverlay onReturnToMenu={onReturnToMenu} />
+
+      {/* Pending-gated decision overlays (skipped entirely during normal play) */}
+      {hasPending && (
+        <>
+          <RewardSelection />
+          <LevelUpRewardSelection />
+          <HigherLevelDraftOverlay />
+          <DraftAtStartOverlay />
+          <ManaStealDecision />
+          <RethinkDecision />
+          <MidnightMeditationDecision />
+          <PreparationDecision />
+          <SparingPowerDecision />
+          <LongNightDecision />
+          <ManaSearchReroll />
+          <BannerProtectionDecision />
+          <ControlOverOffersDecision />
+          <TrainingDecision />
+          <BookOfWisdomDecision />
+          <TomeOfAllSpellsDecision />
+          <CircletOfProficiencyDecision />
+          <GladeWoundDecision />
+          <PityWoundDecision />
+          <CrystalJoyReclaimDecision />
+          <MeditationDecision />
+          <FreeExploreOverlay />
+          <HexCostReductionOverlay />
+          <PursuitMoveChoiceOverlay />
+          <TerrainCostReductionOverlay />
+          {state.actionUpgrades && <ActionUpgradesOverlay />}
+        </>
+      )}
+
+      {/* State- and action-gated overlays */}
+      {myPlayer?.mazeEntry != null && <MazePathOverlay />}
+      {actionOverlayFlags.hasVolkareAttack && <VolkareAttackOverlay />}
+      {actionOverlayFlags.hasGhostlyAttack && <GhostlyAttackOverlay />}
+      {state.pendingVolkareCoop != null && activeCombat === null && <VolkareCoopOverlay />}
+      {isHealingOverlayOpen && (
+        <HealingAllocationOverlay
+          isOpen={isHealingOverlayOpen}
+          onClose={handleCloseHealing}
+        />
+      )}
+      {state.gameEnded && <GameOverOverlay onReturnToMenu={onReturnToMenu} />}
       {activeCombat && (
         <>
           <PixiCombatOverlay />
@@ -226,7 +257,7 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
         onOpenHealing={handleOpenHealing}
         onOpenOffer={handleOpenOffer}
         areOffersOpen={effectiveOfferViewVisible}
-        chronicle={<ActivityFeed />}
+        chronicle={chronicleNode}
         assaultLauncherRef={setAssaultLauncherHost}
       />
       <ReplayControls />

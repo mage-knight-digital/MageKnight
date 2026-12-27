@@ -479,28 +479,73 @@ export function PixiFloatingHand({
     });
   }, [viewport, inCombat, placement, card.height, cardInteractionState.type, animationManagerRef]);
 
+  const canvasRectRef = useRef<DOMRect | null>(null);
+  const sortedRestPosesCacheRef = useRef<{
+    restPoses: readonly CardPose[];
+    topIndex: number | null;
+    entries: Array<{ pose: CardPose; index: number; zIndex: number }>;
+  } | null>(null);
+
+  useEffect(() => {
+    const canvas = app?.canvas;
+    if (!canvas) {
+      canvasRectRef.current = null;
+      return;
+    }
+    const updateRect = () => {
+      canvasRectRef.current = canvas.getBoundingClientRect();
+    };
+    updateRect();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateRect) : null;
+    ro?.observe(canvas);
+    window.addEventListener("resize", updateRect, { passive: true });
+    window.addEventListener("scroll", updateRect, { passive: true, capture: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", updateRect);
+      window.removeEventListener("scroll", updateRect, true);
+    };
+  }, [app]);
+
+  const fanTop = useMemo(
+    () => (restPoses.length > 0 ? Math.min(...restPoses.map((pose) => pose.y)) - card.height : 0),
+    [restPoses, card.height],
+  );
+
   const toCanvasPoint = useCallback((clientX: number, clientY: number) => {
-    if (!app?.canvas || !app.screen) {
+    const canvas = app?.canvas;
+    if (!canvas || !app?.screen) {
       return { x: clientX, y: clientY };
     }
-    return viewportPointToCanvasPoint(app.canvas.getBoundingClientRect(), app.screen, clientX, clientY);
+    const rect = canvasRectRef.current ?? canvas.getBoundingClientRect();
+    canvasRectRef.current = rect;
+    return viewportPointToCanvasPoint(rect, app.screen, clientX, clientY);
   }, [app]);
 
   /** The card under a screen position, or null. The raised card keeps the pointer while it is over it. */
   const findCardAt = useCallback((clientX: number, clientY: number): number | null => {
+    if (restPoses.length === 0) return null;
     const canvasPoint = toCanvasPoint(clientX, clientY);
     const point = { x: (canvasPoint.x - placement.x) / placement.scale, y: (canvasPoint.y - placement.y) / placement.scale };
-    const fanTop = Math.min(...restPoses.map((pose) => pose.y)) - card.height;
 
     const current = hoveredIndexRef.current;
     const raised = current === null ? undefined : raisedPoses[current];
     if (raised && point.y < fanTop && isPointOnCard(point, raised, card)) return current;
 
-    const byDepth = restPoses
-      .map((pose, index) => ({ pose, index, zIndex: calculateZIndex(index, restPoses.length, topIndexRef.current) }))
-      .sort((a, b) => b.zIndex - a.zIndex);
-    return byDepth.find(({ pose }) => isPointOnCard(point, pose, card))?.index ?? null;
-  }, [toCanvasPoint, placement, restPoses, raisedPoses, card]);
+    const topIndex = topIndexRef.current;
+    let cached = sortedRestPosesCacheRef.current;
+    if (!cached || cached.restPoses !== restPoses || cached.topIndex !== topIndex) {
+      cached = {
+        restPoses,
+        topIndex,
+        entries: restPoses
+          .map((pose, index) => ({ pose, index, zIndex: calculateZIndex(index, restPoses.length, topIndex) }))
+          .sort((a, b) => b.zIndex - a.zIndex),
+      };
+      sortedRestPosesCacheRef.current = cached;
+    }
+    return cached.entries.find(({ pose }) => isPointOnCard(point, pose, card))?.index ?? null;
+  }, [toCanvasPoint, placement, restPoses, raisedPoses, fanTop, card]);
 
   /** The card visibly under a click, testing each card's rendered pose in depth order. */
   const findClickedCardAt = useCallback((clientX: number, clientY: number): number | null => {
