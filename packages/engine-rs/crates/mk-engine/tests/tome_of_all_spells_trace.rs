@@ -119,13 +119,69 @@ fn baseline_with_auto_choice_event() -> Value {
 }
 #[test]
 fn tome_matches_main_baseline() {
-    let mut actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[CARD_RESTORATION], false, None), "basic_one": play_trace(&[CARD_FIREBALL], false, Some(0)), "basic_multiple_first": play_trace(&[CARD_FIREBALL, CARD_TREMOR], false, Some(0)), "basic_multiple_second": play_trace(&[CARD_FIREBALL, CARD_TREMOR], false, Some(1)), "basic_nested": play_trace(&[CARD_FLAME_WALL], false, Some(0)), "powered_nested": play_trace(&[CARD_MANA_MELTDOWN], true, Some(0)), "powered_one": play_trace(&[CARD_FIREBALL], true, Some(0)), "powered_multiple_second": play_trace(&[CARD_FIREBALL, CARD_TREMOR], true, Some(1))});
+    let mut actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[CARD_RESTORATION], false, None), "basic_one": play_trace(&[CARD_FIREBALL], false, Some(0)), "basic_nested": play_trace(&[CARD_FLAME_WALL], false, Some(0)), "powered_nested": play_trace(&[CARD_MANA_MELTDOWN], true, Some(0)), "powered_one": play_trace(&[CARD_FIREBALL], true, Some(0))});
     let mut expected = baseline_with_auto_choice_event();
-    // This legacy trace deliberately captured the lost Mana Meltdown choice.
+    // Legacy traces assumed Tremor was Red (and captured the old lost Mana Meltdown choice).
     // The corrected behavior is asserted independently below.
-    actual.as_object_mut().unwrap().remove("powered_nested");
-    expected.as_object_mut().unwrap().remove("powered_nested");
+    for key in [
+        "powered_nested",
+        "basic_multiple_first",
+        "basic_multiple_second",
+        "powered_multiple_second",
+    ] {
+        actual.as_object_mut().unwrap().remove(key);
+        expected.as_object_mut().unwrap().remove(key);
+    }
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn tome_of_all_spells_multiple_red_spells_and_green_tremor() {
+    // Two Red spells (Fireball, Flame Wall): discarding Red Fireball offers both spells.
+    let mut state = setup(&[CARD_FIREBALL, CARD_FLAME_WALL], false);
+    let mut undo = UndoStack::new();
+    let mut trace = Vec::new();
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        },
+        &mut trace,
+    );
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::ResolveTomeOfAllSpells { selection_index: 2 },
+        &mut trace,
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::ResolveTomeOfAllSpells { selection_index: 0 }));
+    assert!(legal.actions.contains(&LegalAction::ResolveTomeOfAllSpells { selection_index: 1 }));
+
+    // Red Fireball + Green Tremor: discarding Red Fireball only offers Red Fireball (not Green Tremor).
+    let mut state = setup(&[CARD_FIREBALL, CARD_TREMOR], false);
+    let mut undo = UndoStack::new();
+    let mut trace = Vec::new();
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        },
+        &mut trace,
+    );
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::ResolveTomeOfAllSpells { selection_index: 2 },
+        &mut trace,
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::ResolveTomeOfAllSpells { selection_index: 0 }));
+    assert!(!legal.actions.contains(&LegalAction::ResolveTomeOfAllSpells { selection_index: 1 }));
 }
 
 #[test]
@@ -134,11 +190,8 @@ fn baseline_pauses_resume_with_the_same_results() {
     for (scenario, choices) in [
         ("basic_no_match", vec![(1, 2)]),
         ("basic_one", vec![(1, 2), (2, 0)]),
-        ("basic_multiple_first", vec![(1, 2), (2, 0)]),
-        ("basic_multiple_second", vec![(1, 2), (2, 1)]),
         ("basic_nested", vec![(1, 2), (2, 0)]),
         ("powered_one", vec![(1, 2), (2, 0)]),
-        ("powered_multiple_second", vec![(1, 2), (2, 1)]),
     ] {
         let trace = baseline[scenario].as_array().unwrap();
         for (index, selection_index) in choices {

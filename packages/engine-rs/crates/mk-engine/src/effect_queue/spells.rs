@@ -325,19 +325,33 @@ pub(super) fn execute_sacrifice_pair(
 // Cure / Disease resolvers
 // =============================================================================
 
-/// Cure: remove up to `amount` wounds from hand, draw 1 card per wound removed.
+/// Cure: Heal `amount` (healing hand wounds first, adding overflow to `healing_points`,
+/// tracking `wounds_healed_from_hand_this_turn`, and firing Golden Grail hooks),
+/// draw a card for each Wound healed from hand this turn, and ready each Unit healed this turn.
 pub(super) fn resolve_cure(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
-    let wounds_removed =
-        super::atomic::remove_hand_wounds(&mut state.players[player_idx].hand, amount);
-    if wounds_removed == 0 {
-        return ResolveResult::Skipped;
+    let heal_result = super::atomic::apply_gain_healing(state, player_idx, amount);
+
+    let ready_indices = crate::unit_eligibility::allowed_unit_indices(state, player_idx, |u| {
+        u.state == UnitState::Spent
+            && state.players[player_idx]
+                .units_healed_this_turn
+                .contains(&u.instance_id)
+    });
+    for unit_idx in ready_indices {
+        state.players[player_idx].units[unit_idx].state = UnitState::Ready;
     }
-    super::atomic::apply_draw_cards(state, player_idx, wounds_removed, undo)
+
+    let wounds_healed_this_turn = state.players[player_idx].wounds_healed_from_hand_this_turn;
+    if wounds_healed_this_turn > 0 {
+        super::atomic::apply_draw_cards(state, player_idx, wounds_healed_this_turn, undo);
+    }
+
+    heal_result
 }
 
 /// Disease: for each fully-blocked enemy (or blocked opponent unit in PvP), set armor to 1 for rest of combat.

@@ -621,7 +621,7 @@ fn tremor_basic_choice_single_enemy_or_all() {
     let (mut state, mut undo) = setup_card_combat(CARD_TREMOR, &[ENEMY_PROWLERS]);
     state.source.dice.clear();
     state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::Red,
+        color: ManaColor::Green,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
@@ -989,7 +989,7 @@ fn cure_basic_removes_wounds_and_draws_cards() {
     ];
     state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
     state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::White,
+        color: ManaColor::Green,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
@@ -1021,7 +1021,7 @@ fn cure_basic_heals_partial_wounds() {
     ];
     state.players[0].deck = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_RAGE)];
     state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::White,
+        color: ManaColor::Green,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
@@ -1038,6 +1038,7 @@ fn cure_basic_heals_partial_wounds() {
     assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_MARCH));
     assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_STAMINA));
     assert_eq!(state.players[0].deck.len(), 1);
+    assert_eq!(state.players[0].healing_points, 1);
 }
 
 #[test]
@@ -1046,7 +1047,7 @@ fn cure_not_playable_without_wounds() {
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(CARD_CURE), CardId::from(CARD_MARCH)];
     state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::White,
+        color: ManaColor::Green,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
@@ -1062,7 +1063,7 @@ fn cure_not_playable_without_wounds() {
 #[test]
 fn disease_powered_sets_armor_to_1_for_blocked_enemies() {
     let (mut state, _undo) = setup_card_combat(CARD_CURE, &[ENEMY_PROWLERS]);
-    give_strong_spell_mana(&mut state, ManaColor::White);
+    give_strong_spell_mana(&mut state, ManaColor::Green);
     state.combat.as_mut().unwrap().enemies[0].is_blocked = true;
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
 
@@ -1087,7 +1088,7 @@ fn disease_skipped_when_no_enemies_blocked() {
     let (mut state, _undo) = setup_card_combat(CARD_CURE, &[ENEMY_PROWLERS]);
     // Disease is dominated in RangedSiege; use Attack phase for this test.
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-    give_strong_spell_mana(&mut state, ManaColor::White);
+    give_strong_spell_mana(&mut state, ManaColor::Green);
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1107,7 +1108,7 @@ fn disease_not_playable_outside_combat() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(CARD_CURE)];
-    give_strong_spell_mana(&mut state, ManaColor::White);
+    give_strong_spell_mana(&mut state, ManaColor::Green);
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1120,7 +1121,7 @@ fn disease_not_playable_outside_combat() {
 #[test]
 fn disease_affects_multiple_blocked_enemies() {
     let (mut state, _undo) = setup_card_combat(CARD_CURE, &[ENEMY_PROWLERS, ENEMY_DIGGERS]);
-    give_strong_spell_mana(&mut state, ManaColor::White);
+    give_strong_spell_mana(&mut state, ManaColor::Green);
 
     let combat = state.combat.as_mut().unwrap();
     combat.enemies[0].is_blocked = true;
@@ -1145,6 +1146,330 @@ fn disease_affects_multiple_blocked_enemies() {
     });
     assert!(enemy_0_mod, "disease should affect enemy_0");
     assert!(enemy_1_mod, "disease should affect enemy_1");
+}
+
+#[test]
+fn tremor_and_cure_require_green_mana_not_red_or_white() {
+    // Tremor in combat: castable with Green mana, NOT with Red mana only.
+    let (mut tremor_green, _) = setup_card_combat(CARD_TREMOR, &[ENEMY_PROWLERS]);
+    tremor_green.source.dice.clear();
+    tremor_green.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let legal = enumerate_legal_actions(&tremor_green, 0);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TREMOR
+        )),
+        "Tremor should be castable with Green mana"
+    );
+
+    let (mut tremor_red, _) = setup_card_combat(CARD_TREMOR, &[ENEMY_PROWLERS]);
+    tremor_red.source.dice.clear();
+    tremor_red.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let legal = enumerate_legal_actions(&tremor_red, 0);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TREMOR
+        )),
+        "Tremor must NOT be castable with only Red mana"
+    );
+
+    // Cure outside combat with wound in hand: castable with Green mana, NOT with White mana only.
+    let mut cure_green = setup_game(vec![CARD_CURE, CARD_WOUND]);
+    cure_green.source.dice.clear();
+    cure_green.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let legal = enumerate_legal_actions(&cure_green, 0);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CURE
+        )),
+        "Cure should be castable with Green mana"
+    );
+
+    let mut cure_white = setup_game(vec![CARD_CURE, CARD_WOUND]);
+    cure_white.source.dice.clear();
+    cure_white.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let legal = enumerate_legal_actions(&cure_white, 0);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CURE
+        )),
+        "Cure must NOT be castable with only White mana"
+    );
+}
+
+#[test]
+fn cure_playable_with_zero_hand_wounds_and_wounded_unit_adds_healing_points() {
+    use mk_data::units::UNIT_PEASANTS;
+
+    let mut state = setup_game(vec![CARD_CURE, CARD_MARCH]);
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut wounded_unit = crate::make_unit("u_peasant", UNIT_PEASANTS, 1, true);
+    wounded_unit.state = UnitState::Spent;
+    state.players[0].units.push(wounded_unit);
+    let deck_before = state.players[0].deck.len();
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CURE))
+        .expect("Cure basic should be playable with 0 hand wounds and a wounded unit")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+
+    assert_eq!(state.players[0].healing_points, 2, "Cure must add 2 healing_points when 0 hand wounds removed");
+    assert_eq!(state.players[0].deck.len(), deck_before, "Cure draws 0 cards when 0 hand wounds healed this turn");
+    assert!(!undo.is_checkpoint_active(), "Cure without drawing must remain undoable");
+
+    // SpendHealingOnUnit should now be available to heal the wounded unit with Cure's healing_points.
+    let legal2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let spend = legal2
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::SpendHealingOnUnit { unit_instance_id } if unit_instance_id.as_str() == "u_peasant"
+        ))
+        .expect("SpendHealingOnUnit should be legal with Cure's healing_points")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &spend, legal2.epoch).unwrap();
+    assert!(!state.players[0].units[0].wounded);
+    assert_eq!(state.players[0].healing_points, 1);
+}
+
+#[test]
+fn cure_draws_for_all_hand_wounds_healed_this_turn_and_readies_healed_units() {
+    use mk_data::units::{UNIT_FORESTERS, UNIT_PEASANTS};
+
+    let mut state = setup_game(vec![CARD_TRANQUILITY, CARD_CURE, CARD_WOUND, CARD_WOUND]);
+    state.source.dice.clear();
+    state.players[0].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_RAGE),
+    ];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    // One spent wounded unit (will be healed before Cure) and one spent unwounded unit (not healed this turn).
+    let mut healed_peasant = crate::make_unit("u_peasant", UNIT_PEASANTS, 1, true);
+    healed_peasant.state = UnitState::Spent;
+    let mut unhealed_forester = crate::make_unit("u_forester", UNIT_FORESTERS, 1, false);
+    unhealed_forester.state = UnitState::Spent;
+    state.players[0].units.push(healed_peasant);
+    state.players[0].units.push(unhealed_forester);
+    state.players[0].healing_points = 1;
+
+    let mut undo = UndoStack::new();
+    // 1. Heal spent peasant via SpendHealingOnUnit -> units_healed_this_turn = ["u_peasant"], state stays Spent.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SpendHealingOnUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_peasant"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert_eq!(state.players[0].healing_points, 0);
+
+    // 2. Heal 1 hand wound via Tranquility basic (choice 0 = GainHealing { amount: 1 }) -> wounds_healed_from_hand_this_turn = 1.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TRANQUILITY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 1);
+
+    // 3. Cast Cure basic with 1 remaining hand wound and 3 cards in deck:
+    //    - Heals remaining 1 hand wound -> wounds_healed_from_hand_this_turn = 2
+    //    - Leftover 1 healing -> healing_points = 1
+    //    - Draws 2 cards (for all wounds healed from hand this turn, not just Cure's 1)
+    //    - Readies u_peasant (healed this turn), leaves u_forester Spent.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let cure_action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CURE))
+        .expect("Cure should be playable")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &cure_action, legal.epoch).unwrap();
+
+    assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 2);
+    assert_eq!(state.players[0].healing_points, 1);
+    assert_eq!(state.players[0].hand.len(), 2, "must draw 2 cards for 2 hand wounds healed this turn");
+    assert_eq!(state.players[0].deck.len(), 1);
+    assert_eq!(state.players[0].units[0].state, UnitState::Ready, "healed unit must be readied by Cure");
+    assert_eq!(state.players[0].units[1].state, UnitState::Spent, "unhealed unit must remain Spent");
+}
+
+#[test]
+fn cure_playable_for_prior_hand_wound_draw_or_prior_healed_spent_unit() {
+    use mk_data::units::UNIT_PEASANTS;
+
+    // Case A: 0 hand wounds, 0 wounded units, prior hand wound healed this turn + non-empty deck -> playable.
+    let mut state = setup_game(vec![CARD_CURE, CARD_MARCH]);
+    state.source.dice.clear();
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_RAGE)];
+    state.players[0].wounds_healed_from_hand_this_turn = 2;
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CURE))
+        .expect("Cure should be playable when wounds_healed_from_hand_this_turn > 0 and deck non-empty")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+    assert_eq!(state.players[0].healing_points, 2);
+    assert_eq!(state.players[0].deck.len(), 0);
+    assert_eq!(state.players[0].hand.len(), 3); // MARCH + 2 drawn
+
+    // Case B: 0 hand wounds, 0 wounded units, prior hand wound healed, but deck empty -> NOT playable.
+    let mut state_empty_deck = setup_game(vec![CARD_CURE, CARD_MARCH]);
+    state_empty_deck.source.dice.clear();
+    state_empty_deck.players[0].deck.clear();
+    state_empty_deck.players[0].wounds_healed_from_hand_this_turn = 1;
+    state_empty_deck.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let legal_empty = enumerate_legal_actions(&state_empty_deck, 0);
+    assert!(!legal_empty.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CURE
+    )));
+
+    // Case C: 0 hand wounds, 0 wounded units, 0 hand wounds healed, 1 spent unit in units_healed_this_turn -> playable.
+    let mut state_unit = setup_game(vec![CARD_CURE, CARD_MARCH]);
+    state_unit.source.dice.clear();
+    let mut spent_healed = crate::make_unit("u_peasant", UNIT_PEASANTS, 1, false);
+    spent_healed.state = UnitState::Spent;
+    state_unit.players[0].units.push(spent_healed);
+    state_unit.players[0].units_healed_this_turn.push(mk_types::ids::UnitInstanceId::from("u_peasant"));
+    state_unit.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut undo_unit = UndoStack::new();
+    let legal_unit = enumerate_legal_actions_with_undo(&state_unit, 0, &undo_unit);
+    let action_unit = legal_unit
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CURE))
+        .expect("Cure should be playable when a spent unit was healed this turn")
+        .clone();
+    apply_legal_action(&mut state_unit, &mut undo_unit, 0, &action_unit, legal_unit.epoch).unwrap();
+    assert_eq!(state_unit.players[0].units[0].state, UnitState::Ready);
+    assert_eq!(state_unit.players[0].healing_points, 2);
+}
+
+#[test]
+fn cure_fires_golden_grail_fame_and_draw_hooks() {
+    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
+
+    let mut state = setup_game(vec![CARD_CURE, CARD_WOUND]);
+    state.source.dice.clear();
+    state.players[0].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_RAGE),
+    ];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("gg_fame"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(mk_data::cards::CARD_GOLDEN_GRAIL),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::GoldenGrailFameTracking {
+            remaining_healing_points: 2,
+        },
+        created_at_round: 1,
+        created_by_player_id: player_id.clone(),
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("gg_draw"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(mk_data::cards::CARD_GOLDEN_GRAIL),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::GoldenGrailDrawOnHeal,
+        created_at_round: 1,
+        created_by_player_id: player_id,
+    });
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CURE))
+        .expect("Cure should be playable")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+
+    // 1 hand wound healed: +1 fame from GoldenGrailFameTracking, +1 card from Cure, +1 card from GoldenGrailDrawOnHeal.
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.players[0].healing_points, 1);
+    assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 1);
+    assert_eq!(state.players[0].hand.len(), 2, "1 draw from Cure + 1 draw from GoldenGrailDrawOnHeal");
 }
 
 // =========================================================================

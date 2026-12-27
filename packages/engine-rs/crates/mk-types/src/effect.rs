@@ -483,7 +483,7 @@ pub enum CardEffect {
         template: crate::pending::SelectEnemyTemplate,
     },
 
-    /// Cure: heal up to `amount` wounds from hand, draw 1 card per wound healed.
+    /// Cure: Heal `amount`, draw 1 card per Wound healed from hand this turn, and ready each Unit healed this turn.
     Cure {
         amount: u32,
     },

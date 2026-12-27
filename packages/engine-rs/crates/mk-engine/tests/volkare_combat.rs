@@ -1200,7 +1200,7 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
         let mut s_dis = make_only_volkare_standing(CombatPhase::Attack, ManaColor::Red);
         s_dis.combat.as_mut().unwrap().enemies[1].is_blocked = true;
         s_dis.players[0].hand = vec![CardId::from(CARD_CURE)];
-        add_mana_token(&mut s_dis, ManaColor::White);
+        add_mana_token(&mut s_dis, ManaColor::Green);
         add_mana_token(&mut s_dis, ManaColor::Black);
         let mut q = EffectQueue::new();
         q.push(CardEffect::Disease, Some(CardId::from(CARD_CURE)));

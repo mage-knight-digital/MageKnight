@@ -30,11 +30,11 @@ use mk_types::{
     },
 };
 use mk_data::cards::{
-    CARD_CONCENTRATION, CARD_CURE, CARD_DETERMINATION, CARD_ENERGY_FLOW, CARD_FIREBALL,
-    CARD_MAGIC_TALENT, CARD_MANA_BOLT, CARD_MANA_CLAIM, CARD_MARCH, CARD_MIND_READ, CARD_MIST_FORM,
-    CARD_OFFERING, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION, CARD_RUBY_RING, CARD_SNOWSTORM,
-    CARD_TRAINING, CARD_TREMOR, CARD_UNDERGROUND_TRAVEL, CARD_WHIRLWIND, CARD_WINGS_OF_WIND,
-    CARD_WOUND,
+    CARD_CONCENTRATION, CARD_CURE, CARD_DETERMINATION, CARD_ENERGY_FLOW, CARD_EXPOSE,
+    CARD_FIREBALL, CARD_FLAME_WALL, CARD_MAGIC_TALENT, CARD_MANA_BOLT, CARD_MANA_CLAIM, CARD_MARCH,
+    CARD_MIND_READ, CARD_MIST_FORM, CARD_OFFERING, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION,
+    CARD_RUBY_RING, CARD_SNOWSTORM, CARD_TRAINING, CARD_UNDERGROUND_TRAVEL, CARD_WHIRLWIND,
+    CARD_WINGS_OF_WIND, CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT;
@@ -230,7 +230,7 @@ fn magic_talent_basic_requires_matching_color_spell() {
 
 #[test]
 fn magic_talent_basic_allows_spell_in_hand_as_discard() {
-    let mut state = setup_state(&[CARD_MAGIC_TALENT, CARD_CURE], &[CARD_MIND_READ]);
+    let mut state = setup_state(&[CARD_MAGIC_TALENT, CARD_EXPOSE], &[CARD_MIND_READ]);
     state.players[0].crystals.white = 1;
     assert!(has_play_basic(&state, 0));
 
@@ -243,8 +243,8 @@ fn magic_talent_basic_allows_spell_in_hand_as_discard() {
             card_id: CardId::from(CARD_MAGIC_TALENT),
         },
     );
-    // Auto-discarded White spell Cure, auto-paid White crystal, paused on MindReadColorSelect.
-    assert_eq!(state.players[0].discard, vec![CardId::from(CARD_CURE)]);
+    // Auto-discarded White spell Expose, auto-paid White crystal, paused on MindReadColorSelect.
+    assert_eq!(state.players[0].discard, vec![CardId::from(CARD_EXPOSE)]);
     assert_eq!(state.players[0].crystals.white, 0);
     assert!(matches!(
         state.players[0].pending.active,
@@ -542,9 +542,9 @@ fn magic_talent_basic_blocks_healing_spells_during_combat() {
     enter_test_combat(&mut ef, CombatPhase::Attack, false);
     assert!(!has_play_basic(&ef, 0));
 
-    // 3. Cure basic (White Healing) with wound in hand: allowed outside combat, blocked in combat.
-    let mut cure = setup_state(&[CARD_MAGIC_TALENT, CARD_PROMISE, CARD_WOUND], &[CARD_CURE]);
-    give_token(&mut cure, ManaColor::White);
+    // 3. Cure basic (Green Healing) with wound in hand: allowed outside combat, blocked in combat.
+    let mut cure = setup_state(&[CARD_MAGIC_TALENT, CARD_MARCH, CARD_WOUND], &[CARD_CURE]);
+    give_token(&mut cure, ManaColor::Green);
     assert!(has_play_basic(&cure, 0));
     enter_test_combat(&mut cure, CombatPhase::Block, false);
     assert!(!has_play_basic(&cure, 0));
@@ -611,10 +611,10 @@ fn magic_talent_basic_casts_powered_spell_at_night_and_blocks_in_day() {
 
 #[test]
 fn magic_talent_basic_cure_powered_disease_playable_in_combat_at_night() {
-    let mut state = setup_state(&[CARD_MAGIC_TALENT, CARD_PROMISE, CARD_WOUND], &[CARD_CURE]);
+    let mut state = setup_state(&[CARD_MAGIC_TALENT, CARD_MARCH, CARD_WOUND], &[CARD_CURE]);
     state.time_of_day = TimeOfDay::Night;
     enter_test_combat(&mut state, CombatPhase::Block, false);
-    give_token(&mut state, ManaColor::White);
+    give_token(&mut state, ManaColor::Green);
     give_token(&mut state, ManaColor::Black);
 
     // Cure basic is Healing (blocked in combat), but Cure powered (Disease) is Combat (allowed at night).
@@ -628,9 +628,9 @@ fn magic_talent_basic_cure_powered_disease_playable_in_combat_at_night() {
             card_id: CardId::from(CARD_MAGIC_TALENT),
         },
     );
-    // Auto-selects Disease (the only castable mode), spending White + Black and leaving Cure in offer.
+    // Auto-selects Disease (the only castable mode), spending Green + Black and leaving Cure in offer.
     assert!(state.players[0].pure_mana.is_empty());
-    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_PROMISE));
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_MARCH));
     assert!(state.offers.spells.iter().any(|s| s.as_str() == CARD_CURE));
 }
 
@@ -911,7 +911,7 @@ fn magic_talent_powered_card_boost_needs_only_second_mana() {
 fn magic_talent_powered_mana_enhancement_claims_first_spent_color_consistently() {
     // 1. Blue powering token + Red gain token: Blue was spent first, so Mana Enhancement
     //    must mark Blue on BOTH the single-spell auto path and the multi-spell choice path.
-    for (spells, needs_choice) in [(&[CARD_FIREBALL][..], false), (&[CARD_FIREBALL, CARD_TREMOR][..], true)] {
+    for (spells, needs_choice) in [(&[CARD_FIREBALL][..], false), (&[CARD_FIREBALL, CARD_FLAME_WALL][..], true)] {
         let mut state = setup_state(&[CARD_MAGIC_TALENT], spells);
         state.players[0].hero = Hero::Krang;
         state.players[0].skills = vec![SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT)];
@@ -949,7 +949,7 @@ fn magic_talent_powered_mana_enhancement_claims_first_spent_color_consistently()
 
     // 2. Gold powering token + Red gain token: Gold does not trigger Mana Enhancement,
     //    so Red triggers it consistently on BOTH single-spell and multi-spell paths.
-    for (spells, needs_choice) in [(&[CARD_FIREBALL][..], false), (&[CARD_FIREBALL, CARD_TREMOR][..], true)] {
+    for (spells, needs_choice) in [(&[CARD_FIREBALL][..], false), (&[CARD_FIREBALL, CARD_FLAME_WALL][..], true)] {
         let mut state = setup_state(&[CARD_MAGIC_TALENT], spells);
         state.players[0].hero = Hero::Krang;
         state.players[0].skills = vec![SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT)];

@@ -2,13 +2,13 @@ use super::*;
 use super::utils::{colored_card_offer_entries, scale_effect};
 use mk_data::cards::{
     CARD_AMBUSH, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_CHILL,
-    CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
-    CARD_FIREBALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL, CARD_ICE_BOLT,
-    CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH, CARD_MIND_READ, CARD_MIST_FORM,
+    CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
+    CARD_FIREBALL, CARD_FLAME_WALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL,
+    CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH, CARD_MIND_READ, CARD_MIST_FORM,
     CARD_PEACEFUL_MOMENT, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION, CARD_RITUAL_ATTACK,
     CARD_RUBY_RING, CARD_SAPPHIRE_RING, CARD_SNOWSTORM, CARD_SONG_OF_WIND, CARD_STAMINA,
     CARD_STOUT_RESOLVE, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS,
-    CARD_TRANQUILITY, CARD_TREMOR, CARD_WINGS_OF_WIND, CARD_WOUND,
+    CARD_TRANQUILITY, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_DIGGERS, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW,
@@ -5490,7 +5490,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.combat = Some(Box::new(CombatState::default()));
         state.offers.spells = vec![
             CardId::from(CARD_FIREBALL),
-            CardId::from(CARD_TREMOR),
+            CardId::from(CARD_DEMOLISH),
         ];
         state.players[0].hand = vec![CardId::from(CARD_RAGE)];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
@@ -5515,7 +5515,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.combat = Some(Box::new(CombatState::default()));
         state.offers.spells = vec![
             CardId::from(CARD_FIREBALL),
-            CardId::from(CARD_TREMOR),
+            CardId::from(CARD_FLAME_WALL),
         ];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
@@ -5534,7 +5534,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     },
                     mk_types::pending::MagicTalentSpellEntry {
                         offer_index: 1,
-                        spell_id: CardId::from(CARD_TREMOR),
+                        spell_id: CardId::from(CARD_FLAME_WALL),
                         spell_color: BasicManaColor::Red,
                         mode: EffectMode::Basic,
                     },
@@ -5583,8 +5583,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn magic_talent_powered_multiple_needs_choice() {
         let mut state = test_state();
         state.offers.spells = vec![
-            CardId::from(CARD_FIREBALL), // Red
-            CardId::from(CARD_TREMOR),   // Red
+            CardId::from(CARD_FIREBALL),  // Red
+            CardId::from(CARD_FLAME_WALL), // Red
         ];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         let mut queue = EffectQueue::new();
@@ -5604,7 +5604,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.offers.spells = vec![
             CardId::from(CARD_FIREBALL),
-            CardId::from(CARD_TREMOR),
+            CardId::from(CARD_FLAME_WALL),
         ];
         state.decks.spell_deck = vec![];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
@@ -5617,7 +5617,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             resolution: ChoiceResolution::MagicTalentGainSelect {
                 gain_entries: vec![
                     (0, CardId::from(CARD_FIREBALL), BasicManaColor::Red),
-                    (1, CardId::from(CARD_TREMOR), BasicManaColor::Red),
+                    (1, CardId::from(CARD_FLAME_WALL), BasicManaColor::Red),
                 ],
             },
             movement_bonus_applied: false,

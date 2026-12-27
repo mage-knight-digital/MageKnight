@@ -203,19 +203,62 @@ fn current_traces() -> Value {
             0,
         ),
         SCENARIO_POWERED_ONE: play_trace(&[CARD_FIREBALL], true, 0),
-        SCENARIO_POWERED_MULTIPLE: play_trace(&[CARD_FIREBALL, CARD_TREMOR], true, 0),
         SCENARIO_NESTED_CONTINUATION: continuation_trace(),
-        SCENARIO_BASIC_MULTIPLE_SECOND: play_trace(&[CARD_MIND_READ, CARD_WINGS_OF_WIND], false, 1),
-        SCENARIO_POWERED_MULTIPLE_SECOND: play_trace(&[CARD_FIREBALL, CARD_TREMOR], true, 1)
+        SCENARIO_BASIC_MULTIPLE_SECOND: play_trace(&[CARD_MIND_READ, CARD_WINGS_OF_WIND], false, 1)
     })
 }
 
 #[test]
 fn magic_talent_matches_main_baseline() {
     let actual = current_traces();
-    let expected: Value =
+    let mut expected: Value =
         serde_json::from_str(include_str!("fixtures/magic_talent_main.json")).unwrap();
+    // Legacy baseline assumed Tremor was Red; Tremor is Green per official card scans.
+    // Corrected multi-Red and Green-Tremor behavior is asserted independently below.
+    for key in [SCENARIO_POWERED_MULTIPLE, SCENARIO_POWERED_MULTIPLE_SECOND] {
+        expected.as_object_mut().unwrap().remove(key);
+    }
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn powered_magic_talent_multiple_red_spells_and_green_tremor() {
+    use mk_data::cards::CARD_FLAME_WALL;
+    // Two Red spells (Fireball, Flame Wall) with Red mana -> pauses to choose which spell to gain.
+    let mut state = setup(&[CARD_FIREBALL, CARD_FLAME_WALL], true);
+    let mut undo = UndoStack::new();
+    let mut trace = Vec::new();
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        &mut trace,
+    );
+    assert!(state.players[0].pending.has_active());
+    step(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 }, &mut trace);
+    assert!(!state.players[0].pending.has_active());
+    assert!(state.players[0].discard.contains(&CardId::from(CARD_FLAME_WALL)));
+
+    // Red Fireball + Green Tremor with only Red mana -> auto-gains Fireball (Tremor is Green).
+    let mut state = setup(&[CARD_FIREBALL, CARD_TREMOR], true);
+    let mut undo = UndoStack::new();
+    let mut trace = Vec::new();
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        &mut trace,
+    );
+    assert!(!state.players[0].pending.has_active());
+    assert!(state.players[0].discard.contains(&CardId::from(CARD_FIREBALL)));
 }
 
 #[test]
