@@ -220,6 +220,7 @@ describe("blocked site interaction at X-space reputation (-7)", () => {
       expect(BURN_MONASTERY_DETAIL).toContain(`clamped at ${MIN_REPUTATION}`);
       expect(BURN_MONASTERY_DETAIL).toContain("even if defeated");
       expect(BURN_MONASTERY_DETAIL).toContain("unburned");
+      expect(BURN_MONASTERY_DETAIL).toContain("except Bonds of Loyalty");
     } finally {
       dom.unmount();
     }
@@ -384,6 +385,7 @@ describe("blocked site interaction at X-space reputation (-7)", () => {
     expect(burnText).toContain("clamped at −7");
     expect(burnText).toContain("even if you fail");
     expect(burnText).toContain("remains unburned");
+    expect(burnText).toContain("Bonds of Loyalty");
 
     const narration = narrateRustEvent(
       { type: "actionTaken", player_id: "p0", action_type: "BurnMonastery" } as Parameters<typeof narrateRustEvent>[0],

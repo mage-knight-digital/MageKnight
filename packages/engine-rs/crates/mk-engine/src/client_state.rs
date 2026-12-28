@@ -4235,6 +4235,8 @@ mod tests {
 
         let mut state = create_solo_game(7, Hero::Tovak);
         crate::setup::place_initial_tiles(&mut state);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
         let pos = state.players[0].position.expect("player has starting position");
         let self_id = state.players[0].id.clone();
         let other_id = PlayerId::from("spectator");
@@ -4362,6 +4364,25 @@ mod tests {
 
         state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MARCH)];
 
+        // Non-PlayerTurns phase, immediate-spend mana window (e.g. Arythea Invocation),
+        // and blocking pending choice independently suppress interaction.
+        state.round_phase = RoundPhase::TacticsSelection;
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.round_phase = RoundPhase::PlayerTurns;
+
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Immediate,
+            cannot_power_spells: false,
+        });
+        assert!(state.players[0].has_immediate_spend_mana());
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.players[0].pure_mana.clear();
+
+        state.players[0].pending.active = Some(ActivePending::PlunderDecision);
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.players[0].pending.active = None;
+
         // RuleOverride::IgnoreReputation (Arcane Disguise) lifts the X-space block.
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("mod_ignore_rep"),
@@ -4383,6 +4404,8 @@ mod tests {
         // Shared non-exempt hex in multiplayer blocks interaction regardless of reputation.
         let mut mp_state = crate::setup::create_two_player_game(7, Hero::Tovak, Hero::Arythea);
         crate::setup::place_initial_tiles(&mut mp_state);
+        mp_state.phase = GamePhase::Round;
+        mp_state.round_phase = RoundPhase::PlayerTurns;
         let mp_pos = mp_state.players[0].position.unwrap();
         let mp_self_id = mp_state.players[0].id.clone();
         mp_state.players[0].reputation = X_SPACE_REPUTATION;

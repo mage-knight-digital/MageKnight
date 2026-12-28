@@ -13,7 +13,7 @@ import type { LegalAction } from "../../rust/types";
 export const SITE_ITEM_HEAL = "heal" as const;
 
 export const BURN_MONASTERY_DETAIL =
-  `Immediately −${BURN_MONASTERY_REP_PENALTY} Reputation (clamped at ${MIN_REPUTATION}), even if defeated; failing leaves the monastery unburned; no units allowed.`;
+  `Immediately −${BURN_MONASTERY_REP_PENALTY} Reputation (clamped at ${MIN_REPUTATION}), even if defeated; failing leaves the monastery unburned; no units allowed (except Bonds of Loyalty).`;
 
 export type SiteAction =
   | { kind: "legalAction"; action: LegalAction }

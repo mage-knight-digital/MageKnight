@@ -14,12 +14,14 @@ use mk_data::sites::{
 pub(crate) use mk_data::sites::reputation_influence_bonus;
 use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
-use mk_types::enums::{BasicManaColor, RecruitSite, SiteType};
+use mk_types::enums::{BasicManaColor, GamePhase, RecruitSite, RoundPhase, SiteType};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, PlayerId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::RuleOverride;
-use mk_types::state::{GameState, PlayerFlags, PlayerState, PlayerUnit, Site};
+use mk_types::state::{
+    GameState, PlayerFlags, PlayerState, PlayerUnit, Site, VolkareCoopPhase,
+};
 
 use crate::mana::can_afford_basic_mana;
 
@@ -92,14 +94,34 @@ pub(crate) fn site_interaction_blocked_by_reputation(
     player_idx: usize,
 ) -> bool {
     if !is_blocked_by_x_space_reputation(state, player_idx)
+        || state.phase != GamePhase::Round
+        || state.game_ended
+        || state.round_phase != RoundPhase::PlayerTurns
+        || !crate::legal_actions::is_active_player(state, player_idx)
+        || crate::legal_actions::immediate_blocking_pending_player_idx(state).is_some()
+        || state.pending_volkare_attack.is_some()
+        || state.pending_ghostly_attack.is_some()
+        || state.pending_cooperative_assault.is_some()
+        || state.pending_cooperative_assault_end_turn.is_some()
+        || state.pending_volkare_coop.as_ref().is_some_and(|c| {
+            matches!(
+                c.phase,
+                VolkareCoopPhase::Proposing | VolkareCoopPhase::AwaitingResponses
+            )
+        })
+        || crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx)
+        || crate::volkare_coop::is_in_pre_move(state, player_idx)
         || non_reputation_interaction_block(state, player_idx, true).is_some()
     {
         return false;
     }
     let player = &state.players[player_idx];
-    if player
-        .flags
-        .intersects(PlayerFlags::KNOCKED_OUT | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING)
+    if player.pending.active.is_some()
+        || player.maze_entry.is_some()
+        || player.has_immediate_spend_mana()
+        || player
+            .flags
+            .intersects(PlayerFlags::KNOCKED_OUT | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING)
         || crate::legal_actions::utils::must_forfeit_or_announce(state, player)
         || crate::legal_actions::utils::all_wounds_blocks_turn(state, player)
     {

@@ -1358,7 +1358,7 @@ fn burn_monastery_deducts_reputation() {
     assert!(res.events.iter().any(|ev| matches!(
         ev,
         mk_types::events::GameEvent::ActionTaken { action_type, .. }
-            if action_type == "BurnMonastery"
+            if action_type == crate::action_pipeline::event_synthesis::ACTION_TYPE_BURN_MONASTERY
     )));
 }
 

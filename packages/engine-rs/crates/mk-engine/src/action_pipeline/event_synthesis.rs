@@ -18,6 +18,8 @@ use mk_types::state::{Crystals, GameState, PlayerFlags, PlayerState};
 use crate::movement::player_site_type;
 use crate::scoring::count_player_wounds;
 
+pub(crate) const ACTION_TYPE_BURN_MONASTERY: &str = "BurnMonastery";
+
 use super::ApplyResult;
 
 const INTERACTION_HEAL: &str = "Heal";
@@ -869,7 +871,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::SelectArtifact { .. } => "SelectArtifact".to_string(),
         LegalAction::BuySpell { .. } => "BuySpell".to_string(),
         LegalAction::LearnAdvancedAction { .. } => "LearnAdvancedAction".to_string(),
-        LegalAction::BurnMonastery => "BurnMonastery".to_string(),
+        LegalAction::BurnMonastery => ACTION_TYPE_BURN_MONASTERY.to_string(),
         LegalAction::ActivateMagicalGlade { .. } => "ActivateMagicalGlade".to_string(),
         LegalAction::PerformIncantation => "PerformIncantation".to_string(),
         LegalAction::SelectReward { .. } => "SelectReward".to_string(),
