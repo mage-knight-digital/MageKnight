@@ -52,11 +52,12 @@ export {
 } from "./terrain.js";
 
 // Levels
-export type { LevelUpType } from "./levels.js";
+export type { LevelStats, LevelUpType } from "./levels.js";
 export {
   LEVEL_THRESHOLDS,
   LEVEL_UP_TYPE_ODD,
   LEVEL_UP_TYPE_EVEN,
+  getLevelStats,
 } from "./levels.js";
 
 // Shared state constants/types

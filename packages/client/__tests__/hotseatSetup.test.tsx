@@ -1009,7 +1009,9 @@ describe("day / night sequence setup", () => {
       click("Balanced Development");
       click("Take your seats");
       click("Review the muster");
-      expect(dom.container.innerHTML).toContain("<dt>Variant</dt><dd>Balanced Development</dd>");
+      expect(dom.query('[data-testid="march-active-rules"]')?.textContent).toContain(
+        "Balanced Development"
+      );
       click("March out");
       expect(launched).toHaveLength(2);
       expect(launched[1]?.scenarioId).toBe(SCENARIO_FULL_COOPERATION_2P);
@@ -1151,8 +1153,8 @@ describe("day / night sequence setup", () => {
       click("Just Fame (no faction tokens)");
       click("Take your seats");
       click("Review the muster");
-      expect(dom.container.innerHTML).toContain(
-        "<dt>Variant</dt><dd>Just Fame (no faction tokens)</dd>"
+      expect(dom.query('[data-testid="march-active-rules"]')?.textContent).toContain(
+        "Just Fame (no faction tokens)"
       );
       click("March out");
       expect(launched).toHaveLength(2);
@@ -1210,8 +1212,8 @@ describe("day / night sequence setup", () => {
       localControls.click("Take your seats");
       localControls.click("Arythea");
       localControls.click("Review the muster");
-      expect(localDom.container.innerHTML).toContain(
-        `<dt>Variant</dt><dd>${VARIANT_LABEL_RANDOM_CITIES}</dd>`
+      expect(localDom.query('[data-testid="march-active-rules"]')?.textContent).toContain(
+        VARIANT_LABEL_RANDOM_CITIES
       );
       localControls.click("March out");
       expect(launched).toHaveLength(1);
@@ -1293,8 +1295,8 @@ describe("day / night sequence setup", () => {
       localControls.click("Take your seats");
       localControls.click("Arythea");
       localControls.click("Review the muster");
-      expect(localDom.container.innerHTML).toContain(
-        `<dt>Variant</dt><dd>${VARIANT_LABEL_RANDOM_TILE_ORIENTATION}</dd>`
+      expect(localDom.query('[data-testid="march-active-rules"]')?.textContent).toContain(
+        VARIANT_LABEL_RANDOM_TILE_ORIENTATION
       );
       localControls.click("March out");
       expect(launched).toHaveLength(1);
@@ -1374,8 +1376,8 @@ describe("day / night sequence setup", () => {
       localControls.click("Take your seats");
       localControls.click("Arythea");
       localControls.click("Review the muster");
-      expect(localDom.container.innerHTML).toContain(
-        `<dt>Variant</dt><dd>${VARIANT_LABEL_AMBUSH_FULL}</dd>`
+      expect(localDom.query('[data-testid="march-active-rules"]')?.textContent).toContain(
+        VARIANT_LABEL_AMBUSH_FULL
       );
       localControls.click("March out");
       expect(launched).toHaveLength(1);
@@ -1459,8 +1461,8 @@ describe("day / night sequence setup", () => {
       localControls.click("Take your seats");
       localControls.click("Arythea");
       localControls.click("Review the muster");
-      expect(localDom.container.innerHTML).toContain(
-        `<dt>Variant</dt><dd>${VARIANT_PURSUIT_LABEL}</dd>`
+      expect(localDom.query('[data-testid="march-active-rules"]')?.textContent).toContain(
+        VARIANT_PURSUIT_LABEL
       );
       localControls.click("March out");
       expect(launched).toHaveLength(1);
@@ -1627,8 +1629,8 @@ describe("day / night sequence setup", () => {
       expect(button(VARIANT_LABEL_CONTROL_OVER_OFFERS).getAttribute("aria-pressed")).toBe("true");
       click("Take your seats");
       click("Review the muster");
-      expect(dom.container.innerHTML).toContain(
-        `<dt>Variant</dt><dd>${VARIANT_LABEL_CONTROL_OVER_OFFERS}</dd>`
+      expect(dom.query('[data-testid="march-active-rules"]')?.textContent).toContain(
+        VARIANT_LABEL_CONTROL_OVER_OFFERS
       );
       click("March out");
       expect(launched).toHaveLength(2);
@@ -2104,8 +2106,8 @@ describe("day / night sequence setup", () => {
       localControls.click("Take your seats");
       localControls.click("Arythea");
       localControls.click("Review the muster");
-      expect(localDom.container.innerHTML).toContain(
-        `<dt>Side Quest</dt><dd>${RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_MORE_RAMPAGE]}</dd>`
+      expect(localDom.query('[data-testid="march-active-rules"]')?.textContent).toContain(
+        RAMPAGE_VARIANT_DISPLAY_NAMES[RAMPAGE_VARIANT_MORE_RAMPAGE]
       );
       localControls.click("March out");
       expect(launched).toHaveLength(1);

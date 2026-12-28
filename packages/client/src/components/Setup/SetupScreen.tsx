@@ -179,6 +179,7 @@ import {
 import { AdventureStep } from "./AdventureStep";
 import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
+import { MEGAPOLIS_BLOCKED_BY_VOLKARE_CAMP_REASON } from "./variantCatalog";
 import {
   buildCustomMapPreview,
   defaultSettingsFromScenario,
@@ -1359,6 +1360,7 @@ export function SetupScreen({
   const [megapolisMode, setMegapolisMode] = useState<0 | 1 | 2>(0);
   const [megapolisLevel, setMegapolisLevel] = useState<number>(DEFAULT_MEGAPOLIS_LEVEL);
   const [customMapDraft, setCustomMapDraft] = useState<ResolvedMapSettings | null>(null);
+  const [variantConflictNotice, setVariantConflictNotice] = useState<string | null>(null);
   /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
@@ -1487,10 +1489,13 @@ export function SetupScreen({
   }, [friendlyVariants, playerCount]);
   const cityLevelInfo = getSetupScenarioCityLevelInfo(scenario, playerCount);
   const effectiveCityLevel = cityLevelInfo ? cityLevelOverride : undefined;
-  const megapolisCityCount =
-    effectiveVolkareCampTile === VOLKARE_CAMP_TILE_EXCLUDED
-      ? getMegapolisCityCount(scenarioId)
-      : null;
+  const scenarioMegapolisCityCount = getMegapolisCityCount(scenarioId);
+  const isMegapolisBlockedByVolkareCamp =
+    scenarioMegapolisCityCount !== null &&
+    effectiveVolkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED;
+  const megapolisCityCount = isMegapolisBlockedByVolkareCamp
+    ? null
+    : scenarioMegapolisCityCount;
   const effectiveMegapolis = useMemo<MegapolisConfig | undefined>(() => {
     if (megapolisCityCount === null || megapolisMode === 0) return undefined;
     const count = megapolisMode === 2 && megapolisCityCount === 2 ? 2 : 1;
@@ -1585,6 +1590,7 @@ export function SetupScreen({
       }
       setCityLevelOverride(undefined);
       setCustomMapDraft(null);
+      setVariantConflictNotice(null);
     },
     [playerCount, resizeSeats, isOnlineCreate, enabledExpansions, megapolisMode]
   );
@@ -1645,24 +1651,42 @@ export function SetupScreen({
   }, []);
 
   const handleToggleHigherLevelStart = useCallback(() => {
-    setHigherLevelStartEnabled((prev) => {
-      const next = !prev;
-      if (next) setMagicalSeals(undefined);
-      return next;
-    });
-  }, []);
-
-  const handleMagicalSealsChange = useCallback((variant: MagicalSealsVariant | undefined) => {
-    setMagicalSeals(variant);
-    if (variant !== undefined) {
-      setHigherLevelStartEnabled(false);
-      setGhostlyAttacks(false);
-      setEnvyAndPity(undefined);
+    const next = !higherLevelStartEnabled;
+    setHigherLevelStartEnabled(next);
+    if (next && effectiveMagicalSeals !== undefined) {
+      setMagicalSeals(undefined);
+      setVariantConflictNotice(
+        "Magical Seals turned off because Higher-Level Start is active."
+      );
+    } else {
+      setVariantConflictNotice(null);
     }
-  }, []);
+  }, [higherLevelStartEnabled, effectiveMagicalSeals]);
+
+  const handleMagicalSealsChange = useCallback(
+    (variant: MagicalSealsVariant | undefined) => {
+      setMagicalSeals(variant);
+      if (variant !== undefined) {
+        if (higherLevelStartEnabled) {
+          setHigherLevelStartEnabled(false);
+          setVariantConflictNotice(
+            "Higher-Level Start turned off because Magical Seals is active."
+          );
+        } else {
+          setVariantConflictNotice(null);
+        }
+        setGhostlyAttacks(false);
+        setEnvyAndPity(undefined);
+      } else {
+        setVariantConflictNotice(null);
+      }
+    },
+    [higherLevelStartEnabled]
+  );
 
   const handleGhostlyAttacksChange = useCallback((enabled: boolean) => {
     setGhostlyAttacks(enabled);
+    setVariantConflictNotice(null);
     if (enabled) {
       setMagicalSeals(undefined);
       setEnvyAndPity(undefined);
@@ -1671,10 +1695,50 @@ export function SetupScreen({
 
   const handleEnvyAndPityChange = useCallback((variant: EnvyAndPityVariant | undefined) => {
     setEnvyAndPity(variant);
+    setVariantConflictNotice(null);
     if (variant !== undefined) {
       setMagicalSeals(undefined);
       setGhostlyAttacks(false);
     }
+  }, []);
+
+  const handleVolkareCampTileChange = useCallback(
+    (mode: VolkareCampVariantMode) => {
+      setVolkareCampTile(mode);
+      if (mode !== VOLKARE_CAMP_TILE_EXCLUDED && megapolisMode > 0) {
+        setMegapolisMode(0);
+        setVariantConflictNotice(
+          "Megapolis turned off because Volkare's Camp replaces a city."
+        );
+      } else {
+        setVariantConflictNotice(null);
+      }
+    },
+    [megapolisMode]
+  );
+
+  const handleResetVariants = useCallback(() => {
+    setRampageVariant(RAMPAGE_VARIANT_NONE);
+    setAmbushVariant(false);
+    setPursuitVariant(false);
+    setInteractiveCombatEnabled(false);
+    setMagicalSeals(undefined);
+    setGhostlyAttacks(false);
+    setEnvyAndPity(undefined);
+    setHigherLevelStartEnabled(false);
+    setDraftAtStart(false);
+    setActionUpgrades(false);
+    setAuctionHeroes(false);
+    setControlOverOffers(false);
+    setCityLevelOverride(undefined);
+    setMegapolisMode(0);
+    setVolkareCampTile(VOLKARE_CAMP_TILE_EXCLUDED);
+    setRandomCities(false);
+    setRandomTileOrientation(false);
+    setCustomMapDraft(null);
+    setDayNightSequence({ mode: DAY_NIGHT_MODE_STANDARD });
+    setFriendlyVariants(DEFAULT_FRIENDLY_VARIANTS);
+    setVariantConflictNotice(null);
   }, []);
 
   const handleToggleFriendlyVariant = useCallback((key: FriendlyGameVariantKey) => {
@@ -1711,6 +1775,7 @@ export function SetupScreen({
         setMegapolisMode(1);
       }
       setCustomMapDraft(null);
+      setVariantConflictNotice(null);
     },
     [
       megapolisMode,
@@ -2070,7 +2135,7 @@ export function SetupScreen({
             playerCount >= 2 ? handleToggleInteractiveCombat : undefined
           }
           volkareCampTile={supportsVolkareCamp ? volkareCampTile : undefined}
-          onVolkareCampTileChange={supportsVolkareCamp ? setVolkareCampTile : undefined}
+          onVolkareCampTileChange={supportsVolkareCamp ? handleVolkareCampTileChange : undefined}
           rampageVariant={supportsRampageVariant ? rampageVariant : undefined}
           onRampageVariantChange={supportsRampageVariant ? setRampageVariant : undefined}
           draftAtStart={supportsDraftAtStart ? draftAtStart : undefined}
@@ -2117,11 +2182,16 @@ export function SetupScreen({
           onToggleAuctionHeroes={supportsAuctionHeroes ? handleToggleAuctionHeroes : undefined}
           friendlyVariants={friendlyVariants}
           onToggleFriendlyVariant={handleToggleFriendlyVariant}
-          megapolisCityCount={megapolisCityCount ?? undefined}
-          megapolisMode={megapolisCityCount !== null ? megapolisMode : undefined}
-          megapolisLevel={megapolisCityCount !== null ? megapolisLevel : undefined}
-          onMegapolisModeChange={megapolisCityCount !== null ? setMegapolisMode : undefined}
-          onMegapolisLevelChange={megapolisCityCount !== null ? setMegapolisLevel : undefined}
+          megapolisCityCount={scenarioMegapolisCityCount ?? undefined}
+          megapolisBlockedReason={
+            isMegapolisBlockedByVolkareCamp ? MEGAPOLIS_BLOCKED_BY_VOLKARE_CAMP_REASON : undefined
+          }
+          megapolisMode={scenarioMegapolisCityCount !== null ? megapolisMode : undefined}
+          megapolisLevel={scenarioMegapolisCityCount !== null ? megapolisLevel : undefined}
+          onMegapolisModeChange={scenarioMegapolisCityCount !== null ? setMegapolisMode : undefined}
+          onMegapolisLevelChange={
+            scenarioMegapolisCityCount !== null ? setMegapolisLevel : undefined
+          }
           cityLevelInfo={cityLevelInfo}
           cityLevel={effectiveCityLevel}
           onCityLevelChange={cityLevelInfo ? setCityLevelOverride : undefined}
@@ -2131,6 +2201,8 @@ export function SetupScreen({
           customMapError={customMapError}
           onCustomMapChange={supportsCustomMap ? setCustomMapDraft : undefined}
           onResetCustomMap={supportsCustomMap ? () => setCustomMapDraft(null) : undefined}
+          variantConflictNotice={variantConflictNotice}
+          onResetVariants={handleResetVariants}
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           isSubmitting={isOnlineCreate && effectiveAuctionHeroes ? isCreatingRoom : false}
@@ -2172,6 +2244,9 @@ export function SetupScreen({
           enabledExpansions={effectiveExpansions}
           dayNightSequence={effectiveDayNightSequence}
           balancedDevelopment={effectiveBalanced}
+          revealedMap={supportsRevealedMap && revealedMap}
+          competitiveGlades={supportsCompetitiveGlades && competitiveGlades}
+          epicDruidNights={supportsEpicDruidNights && epicDruidNights}
           justFameVariant={effectiveJustFame}
           randomCities={randomCities}
           randomTileOrientation={randomTileOrientation}
@@ -2180,6 +2255,9 @@ export function SetupScreen({
           actionUpgrades={effectiveActionUpgrades}
           interactiveCombatEnabled={playerCount >= 2 && interactiveCombatEnabled}
           rampageVariant={effectiveRampageVariant}
+          volkareCampTile={effectiveVolkareCampTile}
+          volkareCombatLevel={isVolkareScenario(scenarioId) ? volkareCombatLevel : undefined}
+          volkareRaceLevel={isVolkareScenario(scenarioId) ? volkareRaceLevel : undefined}
           draftAtStart={effectiveDraftAtStart}
           controlOverOffers={effectiveControlOverOffers}
           higherLevelStart={effectiveHigherLevelStart}
