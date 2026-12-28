@@ -1,0 +1,5 @@
+{
+  "autoReview": [],
+  "ignorePatterns": "bun.lock\npackages/engine-rs/Cargo.lock\npackages/client/public/**\npackages/client/src/rust/generated/**\n**/dist/**",
+  "strictness": 2
+}
