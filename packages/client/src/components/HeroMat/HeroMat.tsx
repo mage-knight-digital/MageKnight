@@ -24,7 +24,7 @@ import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { skillImagePath } from "../../utils/skillImagePath";
 import { getSkillDescription } from "../../rust/generated/skillDescriptions";
 import { X_SPACE_REPUTATION } from "../../rust/generated/siteRules";
-import { getTableUnit } from "../../utils/tableLayout";
+import { getCornerPlateUnit } from "../../utils/tableLayout";
 import { extractBorrowedUsableSkills, extractSkillActions, getNextLevelFame } from "./heroMatData";
 import "./HeroMat.css";
 
@@ -154,7 +154,9 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const { state, legalActions, sendAction, epoch } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
-  const unit = getTableUnit(useViewport());
+  const viewport = useViewport();
+  const unit = getCornerPlateUnit(viewport);
+  const tacticHeightUnits = viewport.height <= 720 ? 6.1 : TACTIC_HEIGHT_UNITS;
   const revealState = useIntroReveal(UI_REVEAL_TIMING.heroMat);
 
   const skillActions = useMemo(() => extractSkillActions(legalActions), [legalActions]);
@@ -203,8 +205,10 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const reputation = player.reputation > 0 ? `+${player.reputation}` : `${player.reputation}`;
   const isXSpaceReputation = player.reputation === X_SPACE_REPUTATION;
   const borrowedUsableSkills = extractBorrowedUsableSkills(skillActions.usable, player.skills);
-  const hasSkills =
-    player.skills.length > 0 || borrowedUsableSkills.length > 0 || skillActions.returnable.size > 0;
+  const totalSkillCount =
+    player.skills.length + borrowedUsableSkills.length + skillActions.returnable.size;
+  const hasSkills = totalSkillCount > 0;
+  const isCompactSkills = totalSkillCount >= 5;
 
   return (
     <section
@@ -214,7 +218,10 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
       {tabs && <div className="hero-mat__tabs">{tabs}</div>}
 
       {hasSkills && (
-        <div className="hero-mat__skills">
+        <div
+          className={isCompactSkills ? "hero-mat__skills hero-mat__skills--compact" : "hero-mat__skills"}
+          data-skill-count={totalSkillCount}
+        >
           {player.skills.map((skillId) => {
             const flipAction = skillActions.flippable.get(skillId);
             return (
@@ -321,7 +328,7 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
           <TacticCard
             tacticId={player.selectedTactic as TacticId}
             isFlipped={player.tacticFlipped}
-            height={unit * TACTIC_HEIGHT_UNITS}
+            height={unit * tacticHeightUnits}
             action={tacticAction}
             onUse={handleUse}
           />

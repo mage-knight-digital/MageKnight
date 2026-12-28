@@ -13,6 +13,7 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { CARD_FAN_BASE_SCALE } from "../../utils/cardFanLayout";
+import { observeElementsResize } from "../../utils/observeResize";
 import { getPlayedCardTrayTopY } from "../Hand/playedCards";
 import { getCardStageRect } from "../CardInteraction/cardStageGeometry";
 import { CardInteractionContext } from "../CardInteraction/CardInteractionContext";
@@ -117,11 +118,15 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
   const [hoveredMove, setHoveredMove] = useState<HoveredEnemyMove | null>(null);
   const [measuredPhaseBottom, setMeasuredPhaseBottom] = useState<number | null>(null);
   const [measuredLowerChromeTop, setMeasuredLowerChromeTop] = useState<number | null>(null);
+  const [measuredRoundBoard, setMeasuredRoundBoard] = useState<{
+    readonly right: number;
+    readonly bottom: number;
+  } | null>(null);
   const phaseTrackRef = useRef<HTMLElement | null>(null);
   const detailEnemy = enemies.find((enemy) => enemy.instanceId === detailEnemyId);
 
-  // Measure CombatPhaseTrack bottom and lower corner-plate tabs dynamically so enemy tokens
-  // always clear top HUD by >=24px and enemy buttons stay clear of late-game 6-skill HeroMat tabs.
+  // Measure CombatPhaseTrack, RoundBoard, and lower corner-plate tabs dynamically so enemy tokens
+  // always clear top HUD and enemy buttons stay >= 12px clear of late-game 6-skill HeroMat tabs.
   useEffect(() => {
     const el = phaseTrackRef.current;
     if (!el) return;
@@ -130,7 +135,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
       if (bottom > 0) setMeasuredPhaseBottom((prev) => (prev === bottom ? prev : bottom));
       if (typeof document !== "undefined") {
         let minTop = Infinity;
-        for (const selector of [".hero-mat__tabs", ".activity-feed__toggle"]) {
+        for (const selector of [".hero-mat__tabs", ".hero-mat", ".activity-feed__toggle", ".turn-plate"]) {
           const chrome = document.querySelector(selector);
           if (!chrome) continue;
           const rect = chrome.getBoundingClientRect();
@@ -140,20 +145,45 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         }
         const nextLower = Number.isFinite(minTop) ? minTop : null;
         setMeasuredLowerChromeTop((prev) => (prev === nextLower ? prev : nextLower));
+
+        let rbRight = 0;
+        let rbBottom = 0;
+        for (const selector of [".round-board__plate", ".round-board__utils"]) {
+          const rbEl = document.querySelector(selector);
+          if (!rbEl) continue;
+          const rect = rbEl.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0 && rect.top < 140) {
+            rbRight = Math.max(rbRight, Math.ceil(rect.right));
+            rbBottom = Math.max(rbBottom, Math.ceil(rect.bottom));
+          }
+        }
+        const nextRb = rbRight > 0 && rbBottom > 0 ? { right: rbRight, bottom: rbBottom } : null;
+        setMeasuredRoundBoard((prev) =>
+          prev?.right === nextRb?.right && prev?.bottom === nextRb?.bottom ? prev : nextRb,
+        );
       }
     };
     update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
+    const rafId = typeof window !== "undefined" ? window.requestAnimationFrame(update) : null;
+    const observed: (Element | null)[] = [el];
     if (typeof document !== "undefined") {
-      for (const selector of [".hero-mat", ".turn-plate"]) {
-        const chrome = document.querySelector(selector);
-        if (chrome) observer.observe(chrome);
+      for (const selector of [
+        ".hero-mat",
+        ".hero-mat__tabs",
+        ".turn-plate",
+        ".activity-feed__toggle",
+        ".round-board__plate",
+        ".round-board__utils",
+      ]) {
+        observed.push(document.querySelector(selector));
       }
     }
-    return () => observer.disconnect();
-  }, [phase, combat.isCombatWon, combat.isAtFortifiedSite, combat.isWallFortified, activeFighterLabel, viewport.width, viewport.height]);
+    const stopObserving = observeElementsResize(observed, update);
+    return () => {
+      if (rafId !== null && typeof window !== "undefined") window.cancelAnimationFrame(rafId);
+      stopObserving();
+    };
+  }, [phase, combat.isCombatWon, combat.isAtFortifiedSite, combat.isWallFortified, activeFighterLabel, player?.skills.length, viewport.width, viewport.height]);
 
   // Mutual exclusion: dismiss an open EnemyDetailPanel if the player opens CardStage.
   const prevCardStateTypeRef = useRef(cardInteractionState.type);
@@ -224,11 +254,16 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
       : hasPlayedCards
         ? Math.min(readyHandTop, getPlayedCardTrayTopY(viewport, "ready"))
         : readyHandTop;
-    const lowerObstacleTop =
+    const baseLimit = baseLowerTop - ENEMY_CONTROLS_BOTTOM_GAP;
+    const chromeLimit =
       !isCardStageOpen && measuredLowerChromeTop !== null
-        ? Math.min(baseLowerTop, measuredLowerChromeTop)
-        : baseLowerTop;
-    const bottomLimit = Math.max(phaseTrackBottom + 120, lowerObstacleTop - ENEMY_CONTROLS_BOTTOM_GAP);
+        ? measuredLowerChromeTop - 12
+        : Infinity;
+    const bottomLimit = Math.max(phaseTrackBottom + 120, Math.min(baseLimit, chromeLimit));
+    const estimatedPlateWidth =
+      enemies.length > 1
+        ? Math.min(216, Math.floor((viewport.width * 0.94 - 8 * (enemies.length - 1)) / enemies.length))
+        : 216;
 
     const prepared = enemies.map((enemy) => {
       const moves = getEnemyMoves(enemy, combat, combatActions, hasAttack, combatAccumulator, selectedTargets);
@@ -259,12 +294,15 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
           phase,
           isAtFortifiedSite: combat.isAtFortifiedSite,
           isWallFortified: combat.isWallFortified,
+          plateWidth: estimatedPlateWidth,
           isCompact: false,
         }),
       ),
     );
     const initialRow = getEnemyRow(viewport, enemies.length, {
       phaseTrackBottom,
+      roundBoardBottom: measuredRoundBoard?.bottom,
+      roundBoardRight: measuredRoundBoard?.right,
       bottomLimit,
       plateReserveHeight: fullReserve,
     });
@@ -289,6 +327,8 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     const finalRow = useCompact
       ? getEnemyRow(viewport, enemies.length, {
           phaseTrackBottom,
+          roundBoardBottom: measuredRoundBoard?.bottom,
+          roundBoardRight: measuredRoundBoard?.right,
           bottomLimit,
           plateReserveHeight: finalReserve,
         })
@@ -328,7 +368,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
       }];
     });
     return { row: finalRow, cards: cardList, enemyControlsBottomY: maxControlsBottom };
-  }, [combat, combatAccumulator, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, hasPlayedCards, isCardStageOpen, measuredLowerChromeTop, measuredPhaseBottom, phase, selectedTargets, viewport]);
+  }, [combat, combatAccumulator, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, hasPlayedCards, isCardStageOpen, measuredLowerChromeTop, measuredPhaseBottom, measuredRoundBoard, phase, selectedTargets, viewport]);
 
   const tokens = useMemo(() => cards.map(({ enemy, isTargeted }) => ({ enemy, isTargeted })), [cards]);
   const hoveredTokenPreview = useMemo(() => {

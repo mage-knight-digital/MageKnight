@@ -9,6 +9,7 @@ import {
   isPointOnCard,
 } from "../src/components/Hand/handFan";
 import { calculateZIndex, CARD_FAN_BASE_SCALE } from "../src/utils/cardFanLayout";
+import { getTableMiddle } from "../src/utils/tableLayout";
 import { CARD_ASPECT, getCardStageAsideLayout, getCardStageRect } from "../src/components/CardInteraction/cardStageGeometry";
 
 const VIEWPORT = { width: 1440, height: 900 };
@@ -155,9 +156,9 @@ describe("Wave 3 hand fan clamping and Focus clearance", () => {
     ]) {
       const cardHeight = Math.round(viewport.height * CARD_FAN_BASE_SCALE);
       const cardWidth = Math.round(cardHeight * CARD_ASPECT);
-      const plateWidth = Math.min(Math.max(Math.min(viewport.width * 0.01111, viewport.height * 0.01778), 11), 20) * 25;
-      const middleLeft = plateWidth;
-      const middleRight = viewport.width - plateWidth;
+      const middle = getTableMiddle(viewport);
+      const middleLeft = middle.left;
+      const middleRight = middle.left + middle.width;
       for (const count of [5, 7, 10]) {
         const handWidth = getHandWidth(count, cardWidth, "ready", viewport, cardHeight);
         const placement = getHandPlacement("ready", viewport, handWidth, cardHeight);

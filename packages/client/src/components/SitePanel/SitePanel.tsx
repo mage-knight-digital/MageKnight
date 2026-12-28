@@ -7,7 +7,7 @@
  * - Arrival: Auto-opens when landing on an interactive site
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SiteOptions, TimeOfDay } from "@mage-knight/shared";
 import { getSitePanelInfo, getSiteStatus, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
 import type { ClientHexState } from "../../rust";
@@ -32,6 +32,7 @@ import {
 } from "./SiteFortificationSummary";
 import { SiteScoutingSections } from "./SiteScoutingSections";
 import { SiteArrivalSections } from "./SiteArrivalSections";
+import { observeElementsResize } from "../../utils/observeResize";
 import "./SitePanel.css";
 
 export { getRecruitSiteFromType, getUnitsRecruitableAtSite };
@@ -73,6 +74,8 @@ export function SitePanel({
 }: SitePanelProps) {
   const [isAnimating, setIsAnimating] = useState(false);
   const [shouldRender, setShouldRender] = useState(false);
+  const [canScrollDown, setCanScrollDown] = useState(false);
+  const contentRef = useRef<HTMLDivElement | null>(null);
 
   if (isOpen && !shouldRender) {
     setShouldRender(true);
@@ -97,6 +100,25 @@ export function SitePanel({
       return () => clearTimeout(timer);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!shouldRender) return;
+    const el = contentRef.current;
+    if (!el) return;
+    const syncScroll = () => {
+      const hasMore = el.scrollHeight - el.clientHeight - el.scrollTop > 8;
+      setCanScrollDown((prev) => (prev === hasMore ? prev : hasMore));
+    };
+    syncScroll();
+    const rafId = typeof window !== "undefined" ? window.requestAnimationFrame(syncScroll) : null;
+    el.addEventListener("scroll", syncScroll, { passive: true });
+    const stopObserving = observeElementsResize([el], syncScroll);
+    return () => {
+      if (rafId !== null && typeof window !== "undefined") window.cancelAnimationFrame(rafId);
+      el.removeEventListener("scroll", syncScroll);
+      stopObserving();
+    };
+  }, [shouldRender, isOpen, hex?.site?.siteType, arrivalOptions?.siteType, blockedInteractionReason]);
 
   const site = hex?.site;
   const isUnliberated = site?.requiresLiberation && !site.isConquered;
@@ -190,17 +212,17 @@ export function SitePanel({
         </button>
       </div>
 
-      <div className="site-panel__content">
-        <div className="site-panel__artwork">
-          {siteIconType ? (
+      <div className="site-panel__body">
+      <div
+        className="site-panel__content"
+        ref={contentRef}
+        data-can-scroll-down={canScrollDown ? "true" : undefined}
+      >
+        {siteIconType && (
+          <div className="site-panel__artwork">
             <SiteIcon site={siteIconType} size={160} className="site-panel__artwork-sprite" />
-          ) : (
-            <div className="site-panel__artwork-placeholder">
-              <span className="site-panel__artwork-icon">📍</span>
-              <span className="site-panel__artwork-text">Site Artwork</span>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {fortificationInfo && <FortificationSummary info={fortificationInfo} />}
 
@@ -293,6 +315,12 @@ export function SitePanel({
               </div>
             </section>
           ))}
+      </div>
+      {canScrollDown && (
+        <div className="site-panel__scroll-cue" aria-hidden="true">
+          <span>More details below</span>
+        </div>
+      )}
       </div>
 
       {!site?.isDestroyed && <div className="site-panel__footer">

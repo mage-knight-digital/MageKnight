@@ -26,6 +26,7 @@ interface UsePixiAppLifecycleParams {
   setOverlayLayer: (layer: Container | null) => void;
   hasCenteredOnHeroRef: MutableRefObject<boolean>;
   cameraReadyRef: MutableRefObject<boolean>;
+  onResize?: (width: number, height: number) => void;
   onDestroyed?: () => void;
 }
 
@@ -45,6 +46,7 @@ export function usePixiAppLifecycle({
   setOverlayLayer,
   hasCenteredOnHeroRef,
   cameraReadyRef,
+  onResize,
   onDestroyed,
 }: UsePixiAppLifecycleParams): boolean {
   const [isInitialized, setIsInitialized] = useState(false);
@@ -104,6 +106,7 @@ export function usePixiAppLifecycle({
         if (backgroundRef.current) {
           backgroundRef.current.resize(app.screen.width, app.screen.height);
         }
+        onResize?.(app.screen.width, app.screen.height);
       };
       app.renderer.on("resize", handleResize);
 
@@ -196,6 +199,7 @@ export function usePixiAppLifecycle({
     setOverlayLayer,
     hasCenteredOnHeroRef,
     cameraReadyRef,
+    onResize,
     onDestroyed,
   ]);
 

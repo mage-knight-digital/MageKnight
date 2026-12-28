@@ -697,9 +697,9 @@ describe("PlayerHand unit click with updated playerUnits", () => {
         unit?.click();
       });
 
-      // UnitAbilityMenu should render for Utem Swordsmen (the updated unit), not Peasants.
-      expect(harness.host.querySelector(".unit-ability-menu")?.textContent).toContain("Utem Swordsmen");
-      expect(harness.host.textContent).not.toContain("Peasants");
+      // UnitAbilityMenu portals to document.body at z-index 260 and renders Utem Swordsmen (not Peasants).
+      expect(harness.dom.document.body.querySelector(".unit-ability-menu")?.textContent).toContain("Utem Swordsmen");
+      expect(harness.dom.document.body.textContent).not.toContain("Peasants");
     } finally {
       disposeAllTextures();
       assetsSpy.mockRestore();
@@ -788,12 +788,12 @@ describe("PlayerHand unit click with updated playerUnits", () => {
         expect(findTab(label)?.getAttribute("aria-pressed")).toBe("true");
       }
 
-      // Open Units tab and open the unit ability menu
+      // Open Units tab and open the unit ability menu (portaled to document.body at z-index 260)
       await act(async () => findTab("Units")?.click());
       const unitButton = harness.host.querySelector<HTMLButtonElement>('button[data-unit-instance-id="unit_0"]');
       expect(unitButton).not.toBeNull();
       await act(async () => unitButton?.click());
-      expect(harness.host.querySelector(".unit-ability-menu")).not.toBeNull();
+      expect(harness.dom.document.body.querySelector(".unit-ability-menu")).not.toBeNull();
       expect(harness.host.querySelector('[data-testid="overlay-probe"]')?.textContent).toBe("true");
 
       // Finding 8: Clicking the open unit button (mousedown followed by click) must close, not reopen
@@ -805,11 +805,11 @@ describe("PlayerHand unit click with updated playerUnits", () => {
       await act(async () => {
         unitButton?.click();
       });
-      expect(harness.host.querySelector(".unit-ability-menu") === null).toBe(true);
+      expect(harness.dom.document.body.querySelector(".unit-ability-menu") === null).toBe(true);
 
       // Reopen unit menu, then switch to Hand tab
       await act(async () => unitButton?.click());
-      expect(harness.host.querySelector(".unit-ability-menu")).not.toBeNull();
+      expect(harness.dom.document.body.querySelector(".unit-ability-menu")).not.toBeNull();
       expect(harness.host.querySelector('[data-testid="overlay-probe"]')?.textContent).toBe("true");
 
       // Finding 6: Switching away from Units clears the unit overlay so Hand is interactive
@@ -878,13 +878,18 @@ describe("PlayerHand unit click with updated playerUnits", () => {
       const unitsTab = Array.from(harness.host.querySelectorAll<HTMLButtonElement>(".hero-mat__tab"))
         .find((b) => b.textContent?.startsWith("Units"));
       expect(unitsTab?.textContent).toBe("Units 1 of 2");
-      expect(unitsTab?.title).toBe("Your units, 1 of 2 command tokens used (E)");
+      expect(unitsTab?.title).toBe(
+        "Your units, 1 of 2 command tokens used (E). Room for another Unit."
+      );
 
       await act(async () => unitsTab?.click());
       expect(harness.host.querySelector('[data-testid="unit-bonds-unit_bonds"]')?.textContent).toBe(
         "Bonds of Loyalty"
       );
-      expect(harness.host.querySelector(".unit-row__empty")?.textContent).toBe(
+      // Wave 4 (P0-4): full card-sized .unit-row__empty is omitted once player owns >= 1 unit;
+      // next-slot progress is surfaced via Units tab tooltip & data-next-place.
+      expect(harness.host.querySelector(".unit-row__empty")).toBeNull();
+      expect(harness.host.querySelector(".unit-row")?.getAttribute("data-next-place")).toBe(
         "Room for another Unit"
       );
     } finally {

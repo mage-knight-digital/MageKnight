@@ -21,6 +21,7 @@ import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { useViewport } from "../../hooks/useViewport";
 import type { RecruitActionInfo } from "../../rust/legalActionUtils";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
+import { observeElementsResize } from "../../utils/observeResize";
 import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
 import type { ClientGameState } from "../../rust/types";
 import { ChoicePlates } from "../ChoicePlates";
@@ -133,7 +134,10 @@ function OfferTable({
   const viewport = useViewport();
   const hud = useTopHudGap(!isRewardMode);
   const headerRef = useRef<HTMLDivElement | null>(null);
-  const [headerHeight, setHeaderHeight] = useState(OFFER_HEADER_FALLBACK_HEIGHT);
+  const [headerMetrics, setHeaderMetrics] = useState({
+    height: OFFER_HEADER_FALLBACK_HEIGHT,
+    bottom: OFFER_TOP_SAFE_MIN + OFFER_HEADER_FALLBACK_HEIGHT,
+  });
   const [pane, setPane] = useState<OfferPane>(isRewardMode ? OFFER_PANE_UNITS : initialTab);
   const [selection, setSelection] = useState<DisbandSelection | null>(null);
   const [recruitSlotSelection, setRecruitSlotSelection] =
@@ -184,14 +188,15 @@ function OfferTable({
     const el = headerRef.current;
     if (!el) return;
     const update = () => {
-      const h = Math.ceil(el.getBoundingClientRect().height);
-      if (h > 0) setHeaderHeight((prev) => (prev === h ? prev : h));
+      const rect = el.getBoundingClientRect();
+      const h = Math.ceil(rect.height);
+      const b = Math.ceil(rect.bottom);
+      if (h > 0) {
+        setHeaderMetrics((prev) => (prev.height === h && prev.bottom === b ? prev : { height: h, bottom: b }));
+      }
     };
     update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
+    return observeElementsResize([el], update);
   }, [isRewardMode, pane, viewport.width, viewport.height, hud.gap.width]);
 
   const rawSelectedDisbandUnitId =
@@ -251,18 +256,22 @@ function OfferTable({
     rewardModel.disbandUnits.length > 0;
 
   // Non-reward offers sit under corner plates (z-index 155 vs 160), so constrain
-  // the header into the top gap and the card row between top and bottom plates.
+  // the header into the top gap and size the card row against actual bottomPlatesTop - headerBottom - 24.
   const bottomSafeY = isRewardMode
     ? viewport.height
     : Math.max(OFFER_TOP_SAFE_MIN + OFFER_HEADER_FALLBACK_HEIGHT + 90, hud.bottomPlatesTop - OFFER_EDGE_CLEARANCE);
   const topCornerBottom = isRewardMode
     ? 0
     : Math.max(hud.plateBottom, hud.sourceBottom);
-  const rowTopSafe = OFFER_TOP_SAFE_MIN + headerHeight + 4;
+  const headerBottom = Math.max(OFFER_TOP_SAFE_MIN + headerMetrics.height, headerMetrics.bottom);
+  const rowTopSafe = headerBottom + 4;
   const headerTopGap = isRewardMode ? 0 : Math.max(0, topCornerBottom + OFFER_EDGE_CLEARANCE - rowTopSafe);
   const availableSpreadHeight = isRewardMode
     ? undefined
-    : Math.max(90, bottomSafeY - (rowTopSafe + headerTopGap) - OFFER_EDGE_CLEARANCE);
+    : Math.max(120, hud.bottomPlatesTop - (headerBottom + headerTopGap) - 24);
+  const hasCardCaptions = cards.some(
+    (card) => Boolean(card.acquireLabel || card.indecisiveColor || card.detail || card.isAction),
+  );
 
   const height = getPieceHeight(
     viewport,
@@ -274,7 +283,12 @@ function OfferTable({
         ? [{ kind: PIECE_CARD, count: cards.length, hasHeading: showDisbandRow }]
         : []),
     ],
-    availableSpreadHeight === undefined ? undefined : { maxSpreadHeight: availableSpreadHeight },
+    availableSpreadHeight === undefined
+      ? undefined
+      : {
+          maxSpreadHeight: availableSpreadHeight,
+          captionHeight: hasCardCaptions ? 40 : 16,
+        },
   );
 
   const monasteryAaCount = state?.offers.monasteryAdvancedActions.length ?? 0;

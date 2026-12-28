@@ -156,6 +156,7 @@
 .card-stage__beside .choice-plates {
   box-sizing: border-box;
   max-height: 100%;
+  overflow: hidden;
 }
 
 .card-stage__beside--combat .choice-plates {
@@ -172,6 +173,22 @@
 .card-stage__beside--combat .choice-plates__plate {
   min-height: 2.5rem;
   padding: 0.32rem 0.78rem;
+}
+@media (max-height: 680px) {
+  .card-stage__beside--combat .choice-plates {
+    gap: 0.28rem;
+    padding: 0.52rem 0.8rem 0.56rem;
+  }
+  .card-stage__beside--combat .choice-plates__question {
+    font-size: 1.25rem;
+  }
+  .card-stage__beside--combat .choice-plates__list {
+    gap: 0.26rem;
+  }
+  .card-stage__beside--combat .choice-plates__plate {
+    min-height: 2.25rem;
+    padding: 0.26rem 0.7rem;
+  }
 }
 
 .card-stage__beside--above {
@@ -198,8 +215,10 @@
 .card-stage__beside--narrow .choice-plates__plate { min-width: 0; }
 
 .card-stage__beside--short > * { margin-top: 0; }
-.card-stage__beside--short .choice-plates { max-height: none; }
-.card-stage__beside--short .choice-plates__list { overflow-y: visible; }
+/* Only release inner scroll on ultra-short stacked-above viewports (e.g. 480x240);
+   beside modals keep Undo pinned outside the scrolling choice list. */
+.card-stage__beside--above.card-stage__beside--short .choice-plates { max-height: none; overflow: visible; }
+.card-stage__beside--above.card-stage__beside--short .choice-plates__list { overflow-y: visible; }
 
 .card-stage__sideways {
   display: flex;

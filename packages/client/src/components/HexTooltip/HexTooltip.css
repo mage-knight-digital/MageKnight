@@ -19,18 +19,22 @@
   /* Compact tabletop marginalia scale */
   font-size: clamp(13px, 0.95vw, 14px);
 
-  /* Page unfold animation - includes vertical centering */
-  animation: tooltip-unfold 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  /* Page unfold animation - top/left are exact viewport-clamped outer coordinates */
+  animation: tooltip-unfold 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.hex-tooltip[data-flipped="left"] {
+  transform-origin: right center;
 }
 
 @keyframes tooltip-unfold {
   0% {
     opacity: 0;
-    transform: perspective(400px) rotateX(-15deg) translateY(calc(-50% - 10px)) scale(0.95);
+    transform: perspective(400px) rotateX(-12deg) translateY(-6px) scale(0.96);
   }
   100% {
     opacity: 1;
-    transform: perspective(400px) rotateX(0) translateY(-50%) scale(1);
+    transform: perspective(400px) rotateX(0) translateY(0) scale(1);
   }
 }
 
@@ -41,7 +45,7 @@
   padding: 0.72rem 0.85rem;
   min-width: 210px;
   max-width: 320px;
-  max-height: calc(100vh - 24px);
+  max-height: calc(100vh - 16px);
   overflow-y: auto;
   box-shadow: var(--elev-plate);
 }

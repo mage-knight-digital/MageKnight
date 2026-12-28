@@ -29,6 +29,9 @@ const FOCUS_BOTTOM_GAP = 14;
 const FAN_MIDDLE_MARGIN = 10;
 /** Minimum horizontal spread fraction when clamping very large hands into narrow gaps. */
 const MIN_SPREAD_RATIO = 0.2;
+/** Show a subtle "Expand hand (1)" pill once a hand reaches this size and compresses tightly. */
+export const EXPAND_HAND_MIN_CARDS = 8;
+export const EXPAND_HAND_SPREAD_RATIO = 0.35;
 /** Reference width the fan spacing below was tuned for. */
 const FAN_REFERENCE_WIDTH = 120;
 
@@ -102,6 +105,25 @@ export function getHandWidth(
 ): number {
   if (totalCards === 0) return cardWidth;
   return (totalCards - 1) * getFanSpacing(totalCards, cardWidth, viewMode, viewport, cardHeight).spread + cardWidth;
+}
+
+/**
+ * True when a ready-mode hand has enough cards and narrow enough spread that
+ * offering a direct "Expand hand (1)" pill noticeably improves readability.
+ */
+export function shouldShowExpandHandHint(
+  handLength: number,
+  spreadCardCount: number,
+  cardWidth: number,
+  viewMode: CardFanViewMode,
+  viewport?: Viewport,
+  cardHeight?: number,
+): boolean {
+  if (viewMode !== "ready" || handLength < EXPAND_HAND_MIN_CARDS || spreadCardCount <= 1 || cardWidth <= 0) {
+    return false;
+  }
+  const { spread } = getFanSpacing(spreadCardCount, cardWidth, "ready", viewport, cardHeight);
+  return spread < cardWidth * EXPAND_HAND_SPREAD_RATIO;
 }
 
 export function getRestPoses(
@@ -264,16 +286,24 @@ export function getCompactedRestPoses(
   return poses;
 }
 
+export interface RaisedPoseOptions {
+  /** Minimum top Y allowed in viewport px (e.g. combat enemyControlsBottomY + 6). */
+  readonly minTopY?: number;
+}
+
 /** The hovered card stands up straight, tall enough to read, and stays on screen. */
 export function getRaisedPose(
   rest: CardPose,
   placement: HandPlacement,
   viewport: Viewport,
   card: { readonly width: number; readonly height: number },
+  options: RaisedPoseOptions = {},
 ): CardPose {
+  const effectiveMinTop = Math.max(SCREEN_MARGIN, options.minTopY ?? SCREEN_MARGIN);
+  const availableVerticalSpace = Math.max(1, viewport.height - SCREEN_MARGIN - effectiveMinTop);
   const desiredScale = Math.max(1, (viewport.height * HOVER_HEIGHT_SHARE) / (card.height * placement.scale));
   const maxWidthScale = Math.max(0.1, (viewport.width - SCREEN_MARGIN * 2) / (card.width * placement.scale));
-  const maxHeightScale = Math.max(0.1, (viewport.height - SCREEN_MARGIN * 2) / (card.height * placement.scale));
+  const maxHeightScale = Math.max(0.1, availableVerticalSpace / (card.height * placement.scale));
   const scale = Math.min(desiredScale, maxWidthScale, maxHeightScale);
 
   const halfWidth = (card.width * scale * placement.scale) / 2;
@@ -283,10 +313,10 @@ export function getRaisedPose(
   const restScreenX = placement.x + rest.x * placement.scale;
   const screenX = minX > maxX ? viewport.width / 2 : Math.min(Math.max(restScreenX, minX), maxX);
 
-  const minY = raisedHeight + SCREEN_MARGIN;
+  const minY = raisedHeight + effectiveMinTop;
   const maxY = viewport.height - SCREEN_MARGIN;
   const restScreenY = placement.y + rest.y * placement.scale;
-  const screenY = minY > maxY ? viewport.height / 2 + raisedHeight / 2 : Math.min(Math.max(restScreenY, minY), maxY);
+  const screenY = minY > maxY ? maxY : Math.min(Math.max(restScreenY, minY), maxY);
 
   return {
     x: (screenX - placement.x) / placement.scale,

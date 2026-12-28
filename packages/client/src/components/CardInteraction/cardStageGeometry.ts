@@ -35,6 +35,30 @@ const ASIDE_DEFAULT_MIN_HEIGHT = 260;
 const ASIDE_ABOVE_MIN_HEIGHT = 180;
 /** Floor when clamping beside panel below combat enemy controls so choices remain scrollable. */
 const ASIDE_CLAMPED_MIN_HEIGHT = 120;
+/** Minimum free vertical room before modal ChoicePlates extends over TurnPlate down to 24px above viewport bottom. */
+export const CHOICE_ASIDE_MIN_UNCLIPPED_HEIGHT = 280;
+const CHOICE_MODAL_BOTTOM_CLEARANCE = 24;
+
+/**
+ * Resolve bottom clearance for modal ChoicePlates (z-index 400 over TurnPlate z-index 160).
+ * In combat, or whenever resting above TurnPlate leaves < 280px (e.g. 1280x720, 1024x768,
+ * 960x640, 1280x600), extend down to 24px from viewport bottom so options + Undo never clip.
+ */
+export function resolveChoiceAsideBottomClearance(params: {
+  readonly viewportHeight: number;
+  readonly stageTop: number;
+  readonly bottomClearance: number;
+  readonly minAsideTop?: number;
+  readonly inCombat: boolean;
+}): number {
+  const { viewportHeight, stageTop, bottomClearance, minAsideTop, inCombat } = params;
+  const effectiveTop = Math.max(STAGE_EDGE_MARGIN, minAsideTop ?? stageTop);
+  const defaultRoom = viewportHeight - bottomClearance - effectiveTop;
+  if (inCombat || defaultRoom < CHOICE_ASIDE_MIN_UNCLIPPED_HEIGHT) {
+    return CHOICE_MODAL_BOTTOM_CLEARANCE;
+  }
+  return bottomClearance;
+}
 
 export interface Viewport {
   readonly width: number;

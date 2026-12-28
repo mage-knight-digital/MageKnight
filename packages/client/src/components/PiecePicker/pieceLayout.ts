@@ -29,16 +29,23 @@ export function getRowCount(count: number, pieceWidth: number, spreadWidth: numb
   return Math.ceil(count / perRow);
 }
 
-function getSpreadHeight(groups: readonly PieceCount[], height: number, spreadWidth: number): number {
+function getSpreadHeight(
+  groups: readonly PieceCount[],
+  height: number,
+  spreadWidth: number,
+  captionHeight: number,
+): number {
   return groups.reduce((total, { kind, count, hasHeading }) => {
     const rows = getRowCount(count, height * getPieceAspect(kind), spreadWidth);
-    return total + rows * (height + CAPTION_HEIGHT) + (hasHeading ? GROUP_HEADING_HEIGHT : 0);
+    return total + rows * (height + captionHeight) + (hasHeading ? GROUP_HEADING_HEIGHT : 0);
   }, 0);
 }
 
 export interface PieceHeightOptions {
   readonly maxSpreadWidth?: number;
   readonly maxSpreadHeight?: number;
+  /** Override per-row caption allowance when caller knows actual caption density (default 56px). */
+  readonly captionHeight?: number;
 }
 
 /** One height for every piece on show, so cards of two groups can be compared. */
@@ -48,11 +55,20 @@ export function getPieceHeight(
   options: PieceHeightOptions = {},
 ): number {
   const isSkillsOnly = groups.length > 0 && groups.every(({ kind }) => kind === PIECE_SKILL);
-  const tallest = viewport.height * (isSkillsOnly ? MAX_SKILL_HEIGHT_SHARE : MAX_HEIGHT_SHARE);
+  const captionHeight = options.captionHeight ?? CAPTION_HEIGHT;
+  const baseTallest = viewport.height * (isSkillsOnly ? MAX_SKILL_HEIGHT_SHARE : MAX_HEIGHT_SHARE);
   const spreadWidth = Math.max(1, options.maxSpreadWidth ?? viewport.width * SPREAD_WIDTH_SHARE);
   const spreadHeight = Math.max(MIN_HEIGHT, options.maxSpreadHeight ?? viewport.height * SPREAD_HEIGHT_SHARE);
+  // When caller passes an explicit measured band (e.g. OfferView on 1280x600), allow cards to
+  // use up to 62% of viewport height so short screens don't leave dead void above corner plates.
+  const tallest =
+    !isSkillsOnly && options.maxSpreadHeight !== undefined
+      ? Math.max(baseTallest, Math.min(viewport.height * 0.62, spreadHeight - captionHeight))
+      : baseTallest;
 
   let height = Math.round(tallest);
-  while (height > MIN_HEIGHT && getSpreadHeight(groups, height, spreadWidth) > spreadHeight) height -= HEIGHT_STEP;
+  while (height > MIN_HEIGHT && getSpreadHeight(groups, height, spreadWidth, captionHeight) > spreadHeight) {
+    height -= HEIGHT_STEP;
+  }
   return Math.max(height, MIN_HEIGHT);
 }

@@ -3,14 +3,18 @@ import { PixiFloatingHand, type CardClickInfo } from "./PixiFloatingHand";
 import { PixiPlayArea } from "./PixiPlayArea";
 import { countOwnTurns, getPlayedCardEffectBadges, getPlayedCards, withoutHeldCard } from "./playedCards";
 import { HeroMat } from "../HeroMat";
-import { UnitRow } from "./UnitRow";
+import { describeNextPlace, UnitRow } from "./UnitRow";
 import { TacticRow } from "./TacticRow";
+import { computeHandCompaction, shouldShowExpandHandHint } from "./handFan";
 import type { CardId, ManaColor, PlayableCard, SidewaysAs } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
+import { useViewport } from "../../hooks/useViewport";
 import { useCardInteraction } from "../CardInteraction";
+import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { getHeldPlayedCardId } from "../CardInteraction/cardPlayAnswer";
+import { CARD_FAN_BASE_SCALE } from "../../utils/cardFanLayout";
 import {
   CARD_INTERACTION_STATE_COMPLETING,
   CARD_INTERACTION_STATE_EFFECT_CHOICE,
@@ -59,9 +63,11 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
   const { state, legalActions, epoch, events } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
+  const viewport = useViewport();
   const { state: cardInteractionState, dispatch: cardInteractionDispatch } = useCardInteraction();
   const [menuState, setMenuState] = useState<MenuState>({ type: "none" });
   const [handView, setHandView] = useState<HandView>("ready");
+  const [isHandCardHovered, setIsHandCardHovered] = useState(false);
   const [showDraftedAas, setShowDraftedAas] = useState(false);
   // Default to tactics - most game loads are at round start with tactic selection
   // Render-time synchronization moves to cards when no tactic is pending.
@@ -175,10 +181,23 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     return map;
   }, [cardActions]);
 
+  // Pre-warm the Unit offer sprite sheet on game start so opening Offers renders immediately.
+  const stateOffers = state?.offers;
+  useEffect(() => {
+    if (!stateOffers) return;
+    warmOfferPaneSheets(OFFER_PANE_UNITS, stateOffers);
+  }, [stateOffers]);
+
   // Memoized hand array for stable reference across PixiJS renders
   const handArray = useMemo(
     () => player?.hand ?? [],
     [player?.hand]
+  );
+
+  const playableIndices = useMemo(() => new Set(playableCardMap.keys()), [playableCardMap]);
+  const handCompaction = useMemo(
+    () => computeHandCompaction(handArray, playableIndices, handView),
+    [handArray, playableIndices, handView],
   );
 
   // Derive unit activations from legalActions
@@ -253,6 +272,10 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     [isMyTurn]
   );
 
+  const handleHandHoverChange = useCallback((hoveredIndex: number | null) => {
+    setIsHandCardHovered(hoveredIndex !== null);
+  }, []);
+
   const heldCardId = getHeldPlayedCardId(cardInteractionState, epoch);
   const playArea = player?.playArea;
   const playerId = player?.id;
@@ -272,6 +295,31 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
   }
 
   const effectiveCommandTokens = getEffectiveCommandSlots(player);
+  const nextUnitPlace = describeNextPlace(
+    player.units.length,
+    player.commandTokens,
+    effectiveCommandTokens,
+  );
+  const unitsTabTitle = nextUnitPlace
+    ? `Your units, ${player.units.length} of ${effectiveCommandTokens} command tokens used (E). ${nextUnitPlace}.`
+    : `Your units, ${player.units.length} of ${effectiveCommandTokens} command tokens used (E)`;
+
+  const readyCardHeight = Math.round(viewport.height * CARD_FAN_BASE_SCALE);
+  const readyCardWidth = Math.round(readyCardHeight * CARD_ASPECT);
+  const showExpandHandPill =
+    carouselPane === "cards" &&
+    !isOfferViewVisible &&
+    handView === "ready" &&
+    !isHandCardHovered &&
+    cardInteractionState.type === CARD_INTERACTION_STATE_IDLE &&
+    shouldShowExpandHandHint(
+      handArray.length,
+      handCompaction.primaryIndices.length,
+      readyCardWidth,
+      handView,
+      viewport,
+      readyCardHeight,
+    );
 
   return (
     <>
@@ -286,7 +334,20 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
         isActive={carouselPane === "cards" && !isOfferViewVisible}
         inCombat={state.combat != null}
         epoch={epoch}
+        onHoverChange={handleHandHoverChange}
       />
+
+      {showExpandHandPill && (
+        <button
+          type="button"
+          className="hand-expand-pill"
+          data-testid="expand-hand-pill"
+          onClick={() => setHandView("focus")}
+          title="Spread your hand side by side to read every card (1)"
+        >
+          Expand hand (1)
+        </button>
+      )}
 
       {carouselPane === "units" && !isOfferViewVisible && (
         <UnitRow
@@ -337,7 +398,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
               type="button"
               className="hero-mat__tab"
               aria-pressed={!isOfferViewVisible && carouselPane === "units" && handView !== "board"}
-              title={`Your units, ${player.units.length} of ${effectiveCommandTokens} command tokens used (E)`}
+              title={unitsTabTitle}
               onClick={() => showPane("units")}
             >
               {`Units ${player.units.length} of ${effectiveCommandTokens}`}

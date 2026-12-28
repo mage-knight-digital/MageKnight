@@ -90,6 +90,7 @@ import {
   type ResolvedMapSettings,
 } from "./customMapPreview";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
+import { observeElementsResize } from "../../utils/observeResize";
 import type { SetupCityLevelInfo, SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
 const DEFAULT_PREVIEW_ROUNDS = 6;
@@ -275,8 +276,26 @@ export function AdventureStep({
   errorMessage = null,
   onNext,
 }: AdventureStepProps) {
+  const listRef = useRef<HTMLElement | null>(null);
   const featureRef = useRef<HTMLElement | null>(null);
+  const [canScrollListDown, setCanScrollListDown] = useState(false);
   const [canScrollOptionsDown, setCanScrollOptionsDown] = useState(false);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const update = () => {
+      const scrollable = el.scrollHeight - el.clientHeight - el.scrollTop > 8;
+      setCanScrollListDown((prev) => (prev === scrollable ? prev : scrollable));
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const stopObserving = observeElementsResize([el], update);
+    return () => {
+      el.removeEventListener("scroll", update);
+      stopObserving();
+    };
+  }, [scenarios.length]);
 
   useEffect(() => {
     const el = featureRef.current;
@@ -287,14 +306,10 @@ export function AdventureStep({
     };
     update();
     el.addEventListener("scroll", update, { passive: true });
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(update);
-      observer.observe(el);
-    }
+    const stopObserving = observeElementsResize([el], update);
     return () => {
       el.removeEventListener("scroll", update);
-      observer?.disconnect();
+      stopObserving();
     };
   }, [selectedScenarioKey, playerCount, enabledExpansions?.length, higherLevelStartEnabled, dayNightSequence?.mode]);
 
@@ -391,7 +406,12 @@ export function AdventureStep({
     <main className="setup-beat setup-adventure">
       {mapTiles && <ScenarioMapPreview tiles={mapTiles} />}
 
-      <nav className="setup-adventure__list" aria-label="Scenarios">
+      <nav
+        ref={listRef}
+        className="setup-adventure__list"
+        aria-label="Scenarios"
+        data-can-scroll-down={canScrollListDown ? "true" : undefined}
+      >
         {groups.map((group) => {
           const label = categoryLabels[group.category] ?? group.category;
           return (

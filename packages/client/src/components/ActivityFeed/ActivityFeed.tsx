@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type CSSProperties } from "react";
 import {
   formatEntityName,
   narrateRustEvent,
@@ -6,15 +6,33 @@ import {
   type ActivityMessage,
   type NarrationPlayer,
 } from "@mage-knight/shared";
+import { useOptionalOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useViewport } from "../../hooks/useViewport";
 import "./ActivityFeed.css";
 
 const MAX_MESSAGES = 50;
+const COMBAT_CHRONICLE_MIN_HEIGHT = 68;
+const COMBAT_CHRONICLE_CLEARANCE = 12;
 
 const CHRONICLE_PANEL_ID = "activity-feed-chronicle" as const;
 const CHRONICLE_TOGGLE_LABEL = "Chronicle" as const;
 const CHRONICLE_EMPTY = "Nothing to report yet." as const;
+
+/** Compute a combat-safe max-height for the expanded Chronicle so it never occludes enemy buttons. */
+export function computeCombatChronicleMaxHeight(
+  toggleTopY: number,
+  enemyControlsBottomY: number | null,
+): number | undefined {
+  if (enemyControlsBottomY === null || enemyControlsBottomY <= 0 || toggleTopY <= 0) {
+    return undefined;
+  }
+  return Math.max(
+    COMBAT_CHRONICLE_MIN_HEIGHT,
+    Math.floor(toggleTopY - enemyControlsBottomY - COMBAT_CHRONICLE_CLEARANCE),
+  );
+}
 
 function getPendingManaPaymentLabel(
   options: readonly string[] | undefined,
@@ -41,8 +59,19 @@ function getPendingManaPaymentLabel(
 export function ActivityFeed() {
   const { state, events } = useGame();
   const myPlayer = useMyPlayer();
+  const overlay = useOptionalOverlay();
+  const viewport = useViewport();
   const [collapsed, setCollapsed] = useState(true);
+  const [combatMaxHeight, setCombatMaxHeight] = useState<number | undefined>(undefined);
+  const asideRef = useRef<HTMLElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const inCombat = state?.combat != null;
+  // GameView registers activeCombat as a baseline overlay (+1) to suppress map hex tooltips.
+  // Chronicle should still dismiss on Escape during combat unless a higher modal/panel is open.
+  const baselineOverlayCount = inCombat ? 1 : 0;
+  const hasModalAboveTable =
+    (overlay?.overlayCount ?? 0) > baselineOverlayCount ||
+    Boolean(overlay?.hasDismissiblePanel);
 
   const players: NarrationPlayer[] = useMemo(() => {
     if (!state) return [];
@@ -59,9 +88,10 @@ export function ActivityFeed() {
     return result.slice(-MAX_MESSAGES);
   }, [events, players]);
 
+  const pendingOptions = myPlayer?.pending?.options;
   const pendingManaLabel = useMemo(
-    () => getPendingManaPaymentLabel(myPlayer?.pending?.options, events),
-    [myPlayer?.pending?.options, events],
+    () => getPendingManaPaymentLabel(pendingOptions, events),
+    [pendingOptions, events],
   );
 
   useEffect(() => {
@@ -72,8 +102,44 @@ export function ActivityFeed() {
     });
   }, [messages, pendingManaLabel, collapsed]);
 
+  // Measure enemy controls bottom in combat so expanding the Chronicle never covers enemy buttons.
+  useLayoutEffect(() => {
+    if (collapsed || !inCombat || typeof document === "undefined") return;
+    const updateCap = () => {
+      const aside = asideRef.current;
+      if (!aside) return;
+      const toggleTop = aside.getBoundingClientRect().top;
+      const combatEl = document.querySelector('[data-testid="combat-overlay"]');
+      const rawBottom = combatEl?.getAttribute("data-enemy-controls-bottom");
+      const parsedBottom = rawBottom ? Number(rawBottom) : NaN;
+      const next = computeCombatChronicleMaxHeight(
+        toggleTop,
+        Number.isFinite(parsedBottom) && parsedBottom > 0 ? parsedBottom : null,
+      );
+      setCombatMaxHeight((prev) => (prev === next ? prev : next));
+    };
+    updateCap();
+    const observer =
+      typeof MutationObserver !== "undefined" ? new MutationObserver(updateCap) : null;
+    observer?.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-enemy-controls-bottom"],
+    });
+    return () => observer?.disconnect();
+  }, [collapsed, inCombat, viewport.width, viewport.height]);
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      const hasDetailDialog =
+        typeof document !== "undefined" &&
+        document.querySelector(".enemy-detail-backdrop, .hotkey-help__overlay") !== null;
+      if (e.key === "Escape" && !collapsed && !e.defaultPrevented && !hasModalAboveTable && !hasDetailDialog) {
+        e.preventDefault();
+        setCollapsed(true);
+        return;
+      }
       if (
         e.key === "l" &&
         !e.ctrlKey &&
@@ -87,14 +153,36 @@ export function ActivityFeed() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [collapsed, hasModalAboveTable]);
+
+  // Clicking outside an expanded Chronicle collapses it so it never blocks the table or combat.
+  useEffect(() => {
+    if (collapsed) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target;
+      if (target instanceof Node && asideRef.current?.contains(target)) return;
+      setCollapsed(true);
+    };
+    document.addEventListener("mousedown", onPointerDown, true);
+    return () => document.removeEventListener("mousedown", onPointerDown, true);
+  }, [collapsed]);
 
   const toggle = useCallback(() => setCollapsed((c) => !c), []);
 
   const latestMessage = pendingManaLabel ?? messages.at(-1)?.text ?? "";
+  const asideClassName = [
+    "activity-feed",
+    collapsed && "activity-feed--collapsed",
+    inCombat && "activity-feed--combat",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const activeCombatMaxHeight = !collapsed && inCombat ? combatMaxHeight : undefined;
+  const messagesStyle: CSSProperties | undefined =
+    activeCombatMaxHeight !== undefined ? { maxHeight: `${activeCombatMaxHeight}px` } : undefined;
 
   return (
-    <aside className={collapsed ? "activity-feed activity-feed--collapsed" : "activity-feed"} aria-label="Game chronicle">
+    <aside ref={asideRef} className={asideClassName} aria-label="Game chronicle">
       <button
         type="button"
         className="activity-feed__toggle"
@@ -102,7 +190,7 @@ export function ActivityFeed() {
         aria-expanded={!collapsed}
         aria-controls={CHRONICLE_PANEL_ID}
         aria-label={latestMessage ? `${CHRONICLE_TOGGLE_LABEL}: ${latestMessage}` : CHRONICLE_TOGGLE_LABEL}
-        title={collapsed ? "Open the chronicle (L)" : "Close the chronicle (L)"}
+        title={collapsed ? "Open the chronicle (L)" : "Close the chronicle (L or Esc)"}
       >
         <span
           className={
@@ -117,6 +205,7 @@ export function ActivityFeed() {
       <div
         id={CHRONICLE_PANEL_ID}
         className="activity-feed__messages"
+        style={messagesStyle}
         ref={messagesContainerRef}
         role="log"
         aria-live="polite"

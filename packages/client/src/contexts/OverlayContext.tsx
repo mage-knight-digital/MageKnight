@@ -18,6 +18,8 @@ import {
 interface OverlayContextValue {
   /** Whether any blocking modal overlay is currently active */
   isOverlayActive: boolean;
+  /** Number of active overlay registrations (combat baseline is 1; modals above combat raise >= 2) */
+  overlayCount: number;
   /** Whether any non-blocking Escape-dismissible panel (e.g. SitePanel) is open */
   hasDismissiblePanel: boolean;
   /** Register an overlay as active (returns cleanup function) */
@@ -28,7 +30,7 @@ interface OverlayContextValue {
 
 const OverlayContext = createContext<OverlayContextValue | null>(null);
 
-function useOverlayChannel(): readonly [boolean, () => () => void] {
+function useOverlayChannel(): readonly [number, () => () => void] {
   const [count, setCount] = useState(0);
 
   const register = useCallback(() => {
@@ -38,7 +40,7 @@ function useOverlayChannel(): readonly [boolean, () => () => void] {
     };
   }, []);
 
-  return [count > 0, register] as const;
+  return [count, register] as const;
 }
 
 function useRegisterChannel(isActive: boolean, register: () => () => void): void {
@@ -50,22 +52,29 @@ function useRegisterChannel(isActive: boolean, register: () => () => void): void
 }
 
 export function OverlayProvider({ children }: { children: ReactNode }) {
-  const [isOverlayActive, registerOverlay] = useOverlayChannel();
-  const [hasDismissiblePanel, registerDismissiblePanel] = useOverlayChannel();
+  const [overlayCount, registerOverlay] = useOverlayChannel();
+  const [dismissiblePanelCount, registerDismissiblePanel] = useOverlayChannel();
+  const isOverlayActive = overlayCount > 0;
+  const hasDismissiblePanel = dismissiblePanelCount > 0;
 
   const value = useMemo(
     () => ({
       isOverlayActive,
+      overlayCount,
       hasDismissiblePanel,
       registerOverlay,
       registerDismissiblePanel,
     }),
-    [isOverlayActive, hasDismissiblePanel, registerOverlay, registerDismissiblePanel]
+    [isOverlayActive, overlayCount, hasDismissiblePanel, registerOverlay, registerDismissiblePanel]
   );
 
   return (
     <OverlayContext.Provider value={value}>{children}</OverlayContext.Provider>
   );
+}
+
+export function useOptionalOverlay(): OverlayContextValue | null {
+  return useContext(OverlayContext);
 }
 
 export function useOverlay(): OverlayContextValue {

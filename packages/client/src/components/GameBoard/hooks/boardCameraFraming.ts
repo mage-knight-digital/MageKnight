@@ -13,9 +13,46 @@ import { calculateBounds, hexToPixel } from "../pixi/hexMath";
 import type { ExploreTarget } from "../pixi/rendering";
 import { CAMERA_MAX_ZOOM, HEX_SIZE, type CameraState } from "../pixi/types";
 import { getTableUnit } from "../../../utils/tableLayout";
+import { measureTopHudMetrics } from "../../../utils/topGapLayout";
 
 const GRID_PADDING = 400;
 const TILE_PADDING = 450;
+const CAMERA_MIN_ZOOM_MARGIN = 0.85;
+const TOP_HUD_CLEARANCE_PX = 12;
+
+/**
+ * Compute dynamic minimum zoom allowing the player to zoom out enough to frame the
+ * entire explored map bounds cleanly on any aspect ratio (including 1280x600 & 960x640).
+ */
+export function computeCameraMinZoom(
+  screenWidth: number,
+  screenHeight: number,
+  bounds: CameraState["bounds"],
+): number {
+  const boundsW = Math.max(1, bounds.maxX - bounds.minX);
+  const boundsH = Math.max(1, bounds.maxY - bounds.minY);
+  const safeW = Math.max(1, screenWidth);
+  const safeH = Math.max(1, screenHeight);
+  return Math.min(safeW / boundsW, safeH / boundsH) * CAMERA_MIN_ZOOM_MARGIN;
+}
+
+/**
+ * Synchronize camera viewport dimensions, dynamic minZoom, and clamped center when
+ * the Pixi canvas resizes so wheel zoom-out always fits the explored map.
+ */
+export function syncCameraOnResize(
+  camera: CameraState,
+  screenWidth: number,
+  screenHeight: number,
+): void {
+  if (screenWidth <= 0 || screenHeight <= 0) return;
+  camera.screenWidth = screenWidth;
+  camera.screenHeight = screenHeight;
+  camera.minZoom = computeCameraMinZoom(screenWidth, screenHeight, camera.bounds);
+  camera.targetZoom = Math.max(camera.minZoom, Math.min(CAMERA_MAX_ZOOM, camera.targetZoom));
+  camera.zoom = Math.max(camera.minZoom, Math.min(CAMERA_MAX_ZOOM, camera.zoom));
+  clampCameraCenter(camera);
+}
 
 export interface InitializeBoardCameraParams {
   app: Application;
@@ -60,9 +97,19 @@ export function initializeBoardCamera({
     height: currentBounds.height + GRID_PADDING * 2,
   };
 
-  // Account for hex silhouettes around centers and keep northern enemy hexes clear of top/bottom HUD plates.
+  // Account for hex silhouettes around centers and keep northern enemy hexes clear of actual top HUD plates.
   const unit = getTableUnit({ width: app.screen.width, height: app.screen.height });
-  const topSafeInset = Math.round(Math.max(48, unit * 4.5));
+  const measuredTopHud =
+    typeof document !== "undefined"
+      ? measureTopHudMetrics(app.screen.width, app.screen.height)
+      : null;
+  const measuredTopBottom = measuredTopHud
+    ? Math.max(measuredTopHud.plateBottom, measuredTopHud.utilsBottom, measuredTopHud.sourceBottom)
+    : 0;
+  const topSafeInset = Math.max(
+    Math.round(Math.max(48, unit * 4.5)),
+    measuredTopBottom > 0 ? measuredTopBottom + TOP_HUD_CLEARANCE_PX : 0,
+  );
   const baseBottomInset = Math.round(Math.max(128, app.screen.height * 0.22));
   const bottomSafeInset = Math.max(baseBottomInset, bottomClearancePx);
   const usableWidth = Math.max(200, app.screen.width - 32);
@@ -70,9 +117,7 @@ export function initializeBoardCamera({
   const visualBoundsWidth = currentBounds.width + HEX_SIZE * Math.sqrt(3);
   const visualBoundsHeight = currentBounds.height + HEX_SIZE * 2;
 
-  const minZoomX = app.screen.width / paddedBounds.width;
-  const minZoomY = app.screen.height / paddedBounds.height;
-  const dynamicMinZoom = Math.max(minZoomX, minZoomY) * 0.6;
+  const dynamicMinZoom = computeCameraMinZoom(app.screen.width, app.screen.height, paddedBounds);
   const scaleX = usableWidth / visualBoundsWidth;
   const scaleY = usableHeight / visualBoundsHeight;
   const fitZoom = Math.min(scaleX, scaleY) * 0.92;
@@ -167,8 +212,8 @@ export function adjustCameraForBottomClearance({
 }
 
 /**
- * Expand `camera.bounds` around newly explored tile centers so the player can
- * immediately pan to revealed areas.
+ * Expand `camera.bounds` around newly explored tile centers, recompute `camera.minZoom`,
+ * and re-clamp the camera center so the player can immediately pan and zoom out across the full map.
  */
 export function expandCameraBoundsForTiles(
   camera: CameraState,
@@ -181,4 +226,6 @@ export function expandCameraBoundsForTiles(
     camera.bounds.minY = Math.min(camera.bounds.minY, tileCenter.y - TILE_PADDING);
     camera.bounds.maxY = Math.max(camera.bounds.maxY, tileCenter.y + TILE_PADDING);
   }
+  camera.minZoom = computeCameraMinZoom(camera.screenWidth, camera.screenHeight, camera.bounds);
+  clampCameraCenter(camera);
 }

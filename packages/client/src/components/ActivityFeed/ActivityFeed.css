@@ -73,6 +73,10 @@
   scrollbar-color: var(--brass-trim) transparent;
 }
 
+.activity-feed--combat .activity-feed__messages {
+  padding: 0.42em 0.85em 0.52em;
+}
+
 .activity-feed__msg {
   padding: 0.15em 0;
   font-size: max(12px, 1em);

@@ -202,13 +202,16 @@
   display: flex;
   flex-direction: column;
   gap: clamp(0.75rem, 2.6vh, 1.75rem);
-  padding: clamp(0.75rem, 3.5vh, 2.2rem) 0 3.25rem;
+  padding: clamp(0.75rem, 3.5vh, 2.2rem) 0 1.5rem;
   background: rgb(14 18 28 / 0.38);
   border-right: 1px solid var(--day-brass-subtle);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.6rem), rgb(0 0 0 / 0.14) 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.6rem), rgb(0 0 0 / 0.14) 100%);
   scrollbar-width: thin;
   scrollbar-color: var(--day-brass-subtle) transparent;
+}
+.setup-adventure__list[data-can-scroll-down="true"] {
+  padding-bottom: 3.25rem;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.6rem), rgb(0 0 0 / 0.14) 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.6rem), rgb(0 0 0 / 0.14) 100%);
 }
 .setup-adventure__group-label {
   margin: 0 0 0.25rem;
@@ -593,11 +596,20 @@ button.setup-choice:hover:not(.is-selected) {
 
 .setup-feature--hero {
   border-bottom: 0;
-  padding-bottom: 1.25rem;
+  gap: clamp(0.55rem, 1.6vh, 1.15rem);
+  padding-top: clamp(0.5rem, 2vh, 1.5rem);
+  padding-bottom: 0.75rem;
+}
+.setup-feature--hero .setup-feature__title {
+  font-size: clamp(2rem, min(3.6vw, 6.2vh), 3.9rem);
+}
+.setup-feature--hero .setup-feature__premise {
+  font-size: clamp(0.94rem, 1.55vh, 1.06rem);
+  line-height: 1.42;
 }
 .setup-hero__head {
   display: grid;
-  gap: 0.25rem;
+  gap: 0.18rem;
 }
 .setup-hero__state {
   justify-self: start;
@@ -1141,6 +1153,50 @@ button.setup-hex.is-seated:hover:not(:disabled) {
 .setup-lobby__connection { font-size: max(12px, 1rem); color: var(--day-accent); }
 .setup-lobby__connection.is-connected { color: var(--day-text-soft); }
 .setup-lobby__invite { width: 100%; max-width: 30rem; display: grid; justify-items: start; gap: 0.75rem; }
+
+@media (max-height: 680px) {
+  .setup-spine {
+    padding: 0.5rem var(--day-gutter);
+  }
+  .setup-feature--hero {
+    gap: 0.45rem;
+    padding-top: 0.55rem;
+    padding-bottom: 0.45rem;
+  }
+  .setup-feature--hero .setup-feature__title {
+    font-size: clamp(1.85rem, 3.2vw, 2.55rem);
+  }
+  .setup-party__title {
+    margin-top: 0.12rem;
+    font-size: 1.05rem;
+    line-height: 1.2;
+  }
+  .setup-hero__state {
+    margin-bottom: 0.1rem;
+    padding: 0.12rem 0.5rem 0.14rem;
+  }
+  .setup-hero-profile {
+    gap: 0.4rem;
+    padding: 0.52rem 0.8rem 0.58rem;
+  }
+  .setup-hero-profile__stats {
+    gap: 0.35rem 1.05rem;
+    padding-bottom: 0.38rem;
+  }
+  .setup-hero-profile__playstyle {
+    font-size: 0.9rem;
+    line-height: 1.3;
+  }
+  .setup-feature--hero .setup-feature__premise {
+    font-size: 0.92rem;
+    line-height: 1.34;
+  }
+  .setup-party__next {
+    gap: 0.35rem;
+    padding-top: 0.4rem;
+    padding-bottom: 0.65rem;
+  }
+}
 
 /* ---------- reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {

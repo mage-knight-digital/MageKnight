@@ -135,6 +135,15 @@
   color: var(--text-secondary);
 }
 
+@media (max-height: 680px) {
+  .offer-view__tabs {
+    padding-bottom: 0.32rem;
+  }
+  .offer-view__note {
+    margin: 0.2rem 0.75rem 0.35rem;
+  }
+}
+
 .offer-view__disband {
   display: flex;
   flex-direction: column;

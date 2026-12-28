@@ -902,7 +902,7 @@ describe("board renderer lifecycle integration", () => {
       const paddedWidth = expectedBounds.width + GRID_PADDING * 2;
       const paddedHeight = expectedBounds.height + GRID_PADDING * 2;
       const expectedMinZoom =
-        Math.max(app.screen.width / paddedWidth, app.screen.height / paddedHeight) * 0.6;
+        Math.min(app.screen.width / paddedWidth, app.screen.height / paddedHeight) * 0.85;
       // Wave 3: boardCameraFraming reserves top/bottom HUD clearance and hex silhouette padding
       // so northern enemy hexes are not clipped at 1024x768, 960x640, or 1280x600.
       const tableUnit = Math.min(Math.max(Math.min(app.screen.width * 0.01111, app.screen.height * 0.01778), 11), 20);

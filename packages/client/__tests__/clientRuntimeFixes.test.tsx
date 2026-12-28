@@ -102,8 +102,10 @@ describe("issue #1212 client runtime bug fixes", () => {
       </GameContext.Provider>
     );
     try {
-      expect(dom.container.textContent).toContain("Utem Crossbowmen");
-      const abilityButtons = dom.queryAll("button.choice-plates__plate") as HTMLButtonElement[];
+      expect(dom.happyWindow.document.body.textContent).toContain("Utem Crossbowmen");
+      const abilityButtons = Array.from(
+        dom.happyWindow.document.body.querySelectorAll("button.choice-plates__plate")
+      ) as unknown as HTMLButtonElement[];
       expect(abilityButtons).toHaveLength(3);
       expect(abilityButtons[0]?.textContent).toContain("Attack 3");
       expect(abilityButtons[0]?.disabled).toBe(true);
@@ -116,7 +118,7 @@ describe("issue #1212 client runtime bug fixes", () => {
       abilityButtons[1]?.click();
       expect(dispatched).toEqual([]);
 
-      dom.clickText("button", "Ranged Attack 2");
+      abilityButtons[2]?.click();
       expect(dispatched).toEqual([activateAction]);
     } finally {
       dom.unmount();

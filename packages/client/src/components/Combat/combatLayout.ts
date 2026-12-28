@@ -3,8 +3,8 @@ import { getTableUnit } from "../../utils/tableLayout";
 
 const TOKEN_GAP = 32;
 const TOKEN_MIN = 72;
-/** Allows compact tokens when CardStage shares a short viewport (e.g. 1280x600). */
-const TOKEN_VERTICAL_MIN = 52;
+/** Allows compact tokens when CardStage or dense late-game combat shares a short viewport (e.g. 1280x600). */
+const TOKEN_VERTICAL_MIN = 44;
 const TOKEN_MAX = 240;
 const TOKEN_WIDTH_SHARE = 0.16;
 const TOKEN_HEIGHT_SHARE = 0.24;
@@ -12,6 +12,10 @@ const ROW_WIDTH_SHARE = 0.94;
 
 /** Minimum gap between CombatPhaseTrack bottom and the top rim of enemy tokens. */
 export const PHASE_TRACK_TO_TOKEN_GAP = 24;
+/** Minimum gap between RoundBoard bottom and tokens when a wide 5-6 enemy row extends under RoundBoard. */
+export const ROUND_BOARD_TO_TOKEN_GAP = 12;
+/** Horizontal clearance beyond RoundBoard.right before tokens must drop below RoundBoard.bottom. */
+export const ROUND_BOARD_SIDE_GAP = 8;
 /** Extra radius accounted for by the active/targeted stroke around enemy tokens. */
 export const ENEMY_TOKEN_RIM_OFFSET = 6;
 /** Default gap kept clear between bottom of enemy controls and CardStage/hand top. */
@@ -35,6 +39,10 @@ export interface EnemyRow {
 export interface EnemyRowOptions {
   /** Measured bottom Y of CombatPhaseTrack in viewport px. Falls back to a safe estimate. */
   readonly phaseTrackBottom?: number;
+  /** Measured bottom Y of RoundBoard in viewport px (used when wide rows extend beneath RoundBoard). */
+  readonly roundBoardBottom?: number;
+  /** Measured right X of RoundBoard in viewport px. */
+  readonly roundBoardRight?: number;
   /** Maximum Y allowed for the bottom edge of enemy plates/buttons (e.g. CardStage top - gap). */
   readonly bottomLimit?: number;
   /** Pixels reserved below each token center+radius for nameplate, traits, badges, and buttons. */
@@ -61,49 +69,73 @@ export function getEnemyRow(
   const preferredGaps = TOKEN_GAP * (count - 1);
   const widest = (availableWidth - preferredGaps) / count;
 
-  let gap = TOKEN_GAP;
-  let size: number;
+  let baseGap = TOKEN_GAP;
+  let baseSize: number;
   if (widest >= TOKEN_MIN) {
-    size = Math.min(preferred, widest);
+    baseSize = Math.min(preferred, widest);
   } else if (count > 1) {
     const fittedGap = (availableWidth - TOKEN_MIN * count) / (count - 1);
     if (fittedGap >= PLATE_GAP) {
-      size = TOKEN_MIN;
-      gap = fittedGap;
+      baseSize = TOKEN_MIN;
+      baseGap = fittedGap;
     } else {
-      gap = Math.min(PLATE_GAP, Math.max(MIN_TOKEN_GAP, availableWidth / (count * 6)));
-      size = Math.max(1, (availableWidth - gap * (count - 1)) / count);
+      baseGap = Math.min(PLATE_GAP, Math.max(MIN_TOKEN_GAP, availableWidth / (count * 6)));
+      baseSize = Math.max(1, (availableWidth - baseGap * (count - 1)) / count);
     }
   } else {
-    size = Math.max(1, Math.min(preferred, availableWidth));
+    baseSize = Math.max(1, Math.min(preferred, availableWidth));
   }
 
   const phaseBottom = options.phaseTrackBottom ?? estimatePhaseTrackBottom(viewport);
-  const minTokenTop = phaseBottom + PHASE_TRACK_TO_TOKEN_GAP + ENEMY_TOKEN_RIM_OFFSET;
   const plateReserve = options.plateReserveHeight ?? DEFAULT_PLATE_RESERVE;
-  let isCompact = false;
-
-  if (options.bottomLimit !== undefined) {
-    const availableForToken = options.bottomLimit - minTokenTop - plateReserve;
-    if (availableForToken < size) {
-      isCompact = true;
-      size = Math.min(size, Math.max(TOKEN_VERTICAL_MIN, availableForToken));
-    }
-  }
-
-  // Decouple plate width from vertical token shrinking: when spare horizontal
-  // space exists, widen the gap between enemies so names/pills/buttons stay legible.
   const desiredPlateWidth =
     count > 1
       ? Math.min(PLATE_MAX_WIDTH, Math.floor((availableWidth - PLATE_GAP * (count - 1)) / count))
       : PLATE_MAX_WIDTH;
-  if (count > 1 && size + gap - PLATE_GAP < desiredPlateWidth) {
-    const maxGap = Math.max(gap, (availableWidth - size * count) / (count - 1));
-    gap = Math.min(maxGap, desiredPlateWidth + PLATE_GAP - size);
+
+  const fitRowForCeiling = (ceiling: number) => {
+    let size = baseSize;
+    let gap = baseGap;
+    let isCompact = false;
+
+    if (options.bottomLimit !== undefined) {
+      const availableForToken = options.bottomLimit - ceiling - plateReserve;
+      if (availableForToken < size) {
+        isCompact = true;
+        size = Math.min(size, Math.max(TOKEN_VERTICAL_MIN, availableForToken));
+      }
+    }
+
+    // Decouple plate width from vertical token shrinking: when spare horizontal
+    // space exists, widen the gap between enemies so names/pills/buttons stay legible.
+    if (count > 1 && size + gap - PLATE_GAP < desiredPlateWidth) {
+      const maxGap = Math.max(gap, (availableWidth - size * count) / (count - 1));
+      gap = Math.min(maxGap, desiredPlateWidth + PLATE_GAP - size);
+    }
+
+    const rowWidth = size * count + gap * (count - 1);
+    const left = (viewport.width - rowWidth) / 2;
+    return { size, gap, isCompact, left };
+  };
+
+  let minTokenTop = phaseBottom + PHASE_TRACK_TO_TOKEN_GAP + ENEMY_TOKEN_RIM_OFFSET;
+  let fitted = fitRowForCeiling(minTokenTop);
+
+  // For wide rows (e.g., 5-6 enemies in City Assault + Summoner) whose leftmost token reaches
+  // into RoundBoard's horizontal column, push tokens safely below RoundBoard.bottom.
+  if (
+    options.roundBoardBottom !== undefined &&
+    options.roundBoardRight !== undefined &&
+    fitted.left - ENEMY_TOKEN_RIM_OFFSET < options.roundBoardRight + ROUND_BOARD_SIDE_GAP
+  ) {
+    const roundBoardCeiling = options.roundBoardBottom + ROUND_BOARD_TO_TOKEN_GAP + ENEMY_TOKEN_RIM_OFFSET;
+    if (roundBoardCeiling > minTokenTop) {
+      minTokenTop = roundBoardCeiling;
+      fitted = fitRowForCeiling(minTokenTop);
+    }
   }
 
-  const rowWidth = size * count + gap * (count - 1);
-  const left = (viewport.width - rowWidth) / 2;
+  const { size, gap, isCompact, left } = fitted;
 
   // Vertically center in the free band between phase track and bottomLimit when room allows,
   // while NEVER rising closer than PHASE_TRACK_TO_TOKEN_GAP below the phase track.
