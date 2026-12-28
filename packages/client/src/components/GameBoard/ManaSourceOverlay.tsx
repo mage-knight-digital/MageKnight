@@ -213,7 +213,7 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
               style={isRolling ? { animationDelay: `${staggerDelay}ms` } : undefined}
               title={title}
             >
-              <ManaPiece color={die.color} alt={title} />
+              <ManaPiece color={die.color} variant="die" alt={title} />
               {isDormant && (
                 <span
                   className={`mana-source-overlay__dormant-badge ${isNight ? "is-night" : "is-day"}`}

@@ -1,4 +1,5 @@
 import { ALL_MANA_COLORS, type ManaColor } from "@mage-knight/shared";
+import type { ManaPieceVariant } from "../ManaPiece";
 import {
   TABLE_GLYPH_ATTACK,
   TABLE_GLYPH_BLOCK,
@@ -34,4 +35,11 @@ export function getChoicePicture(text: string): ChoicePicture | null {
   const matches = GLYPH_WORDS.filter(([word]) => word.test(text));
   const match = matches[0];
   return match && matches.length === 1 ? { kind: "glyph", name: match[1] } : null;
+}
+
+/** Visually separate faceted crystals from carved dice and loose mana tokens on ChoicePlates. */
+export function getChoiceManaVariant(text: string): ManaPieceVariant {
+  if (/\bcrystal\b/i.test(text)) return "crystal";
+  if (/\bdie\b/i.test(text)) return "die";
+  return "token";
 }

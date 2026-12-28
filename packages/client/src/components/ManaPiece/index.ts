@@ -1,1 +1,1 @@
-export { ManaPiece } from "./ManaPiece";
+export { ManaPiece, type ManaPieceVariant } from "./ManaPiece";

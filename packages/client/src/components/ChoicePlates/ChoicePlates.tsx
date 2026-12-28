@@ -8,7 +8,7 @@
 import { useId } from "react";
 import { ManaPiece } from "../ManaPiece";
 import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
-import { getChoicePicture } from "./choicePicture";
+import { getChoiceManaVariant, getChoicePicture } from "./choicePicture";
 import { getAnswerTexts } from "./answerWords";
 import "./ChoicePlates.css";
 
@@ -29,6 +29,9 @@ export interface ChoicePlate {
 interface ChoicePlatesProps {
   readonly question: string;
   readonly note?: string;
+  /** Optional medallion emblem displayed beside the heading (e.g. crimson wound seal). */
+  readonly medallionSrc?: string;
+  readonly tone?: "default" | "alert";
   readonly plates: readonly ChoicePlate[];
   readonly onSelect: (id: string) => void;
   /** Takes the last play back. Left out when the engine allows no undo. */
@@ -46,7 +49,11 @@ function PlatePicture({ text }: { readonly text: string }) {
   const picture = getChoicePicture(text);
   if (!picture) return null;
   return picture.kind === "mana" ? (
-    <ManaPiece className="choice-plates__picture" color={picture.color} />
+    <ManaPiece
+      className="choice-plates__picture"
+      color={picture.color}
+      variant={getChoiceManaVariant(text)}
+    />
   ) : (
     <TableGlyph name={picture.name} className="choice-plates__picture" />
   );
@@ -55,6 +62,8 @@ function PlatePicture({ text }: { readonly text: string }) {
 export function ChoicePlates({
   question,
   note,
+  medallionSrc,
+  tone = "default",
   plates,
   onSelect,
   onUndo,
@@ -67,10 +76,23 @@ export function ChoicePlates({
   const questionId = useId();
   const isWide = plates.length > SINGLE_COLUMN_LIMIT;
   const answers = getAnswerTexts(plates.map(({ text }) => text));
+  const rootClassName = tone === "alert" ? "choice-plates choice-plates--alert" : "choice-plates";
 
   return (
-    <div className="choice-plates" role="group" aria-labelledby={questionId}>
-      <h2 className="choice-plates__question" id={questionId}>{question}</h2>
+    <div className={rootClassName} role="group" aria-labelledby={questionId}>
+      {medallionSrc ? (
+        <div className="choice-plates__header">
+          <img
+            className="choice-plates__medallion"
+            src={medallionSrc}
+            alt=""
+            aria-hidden="true"
+          />
+          <h2 className="choice-plates__question" id={questionId}>{question}</h2>
+        </div>
+      ) : (
+        <h2 className="choice-plates__question" id={questionId}>{question}</h2>
+      )}
       {note && <p className="choice-plates__note">{note}</p>}
       <div className={`choice-plates__list ${isWide ? "choice-plates__list--wide" : ""}`}>
         {plates.map((plate, index) => (

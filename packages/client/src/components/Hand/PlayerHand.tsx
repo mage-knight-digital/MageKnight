@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, useEffect } from "react";
 import { PixiFloatingHand, type CardClickInfo } from "./PixiFloatingHand";
 import { PixiPlayArea } from "./PixiPlayArea";
-import { countOwnTurns, getPlayedCards, withoutHeldCard } from "./playedCards";
+import { countOwnTurns, getPlayedCardEffectBadges, getPlayedCards, withoutHeldCard } from "./playedCards";
 import { HeroMat } from "../HeroMat";
 import { UnitRow } from "./UnitRow";
 import { TacticRow } from "./TacticRow";
@@ -260,6 +260,10 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     () => (playArea && playerId ? getPlayedCards(playArea, events, playerId) : []),
     [playArea, events, playerId]
   );
+  const playedCardEffects = useMemo(
+    () => (playArea && playerId ? getPlayedCardEffectBadges(playArea, events, playerId) : undefined),
+    [playArea, events, playerId]
+  );
   const cardsOnTable = useMemo(() => withoutHeldCard(playedCards, heldCardId), [playedCards, heldCardId]);
 
   // Early return after all hooks
@@ -300,6 +304,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
 
       <PixiPlayArea
         cards={cardsOnTable}
+        effectBadges={playedCardEffects}
         viewMode={handView}
         isVisible={handView !== "focus" && !isOfferViewVisible}
         inCombat={state.combat != null}

@@ -1,5 +1,6 @@
 import type { SitePanelInfo } from "@mage-knight/shared";
 import type { ClientHexEnemy, ClientPlayer, ClientSite } from "../../rust";
+import { getSiteInteractionIconType } from "../HexTooltip/SiteTooltipContent";
 import { GameIcon } from "../Icons";
 import { MazePathSummary } from "../MazePathSummary";
 import { EnemyDetails } from "./SiteEnemyDetails";
@@ -63,7 +64,11 @@ export function SiteScoutingSections({
       {info.services && info.services.length > 0 && (
         <section className="site-panel__section">
           <h3 className="site-panel__section-title">
-            <GameIcon type="influence" size={20} className="site-panel__section-icon" />
+            <GameIcon
+              type={site ? getSiteInteractionIconType(site.siteType) : "influence"}
+              size={20}
+              className="site-panel__section-icon"
+            />
             Services
           </h3>
           <div className="site-panel__section-content">

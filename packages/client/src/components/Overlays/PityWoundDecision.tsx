@@ -2,6 +2,7 @@
  * PityWoundDecision - Lost Legion Envy & Pity lets the least-famous hero(es) remove 1 Wound before drawing.
  */
 
+import { UI_ART } from "../../assets/ui";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import type { LegalAction } from "../../rust/generated";
@@ -43,6 +44,7 @@ export function PityWoundDecision() {
       <ChoicePlates
         question="Pity: remove a Wound?"
         note="You have the least Fame. You may remove 1 Wound from your deck before drawing your hand."
+        medallionSrc={UI_ART.woundSealMedallion}
         plates={plates}
         onSelect={(id) => {
           const entry = ANSWERS.find((answer) => answer.id === id);

@@ -322,53 +322,62 @@
   border-top: 1px solid var(--brass-subtle);
 }
 
-.hero-mat__crystals li { display: flex; gap: 0.15em; }
+.hero-mat__crystals li {
+  display: flex;
+  gap: 0.14em;
+  padding-bottom: 0.22em;
+  border-bottom: 2px solid color-mix(in srgb, var(--crystal-color) 68%, transparent);
+}
 
-/* Three carved hexagonal sockets per colour: empty sockets read as deep recessed slate pits with a faint rim. */
+/* Three carved hexagonal stone-and-brass sockets per color (128x148 aspect). */
 .hero-mat__crystal-slot {
   position: relative;
   display: grid;
   place-items: center;
-  width: 1.68em;
-  height: 1.94em;
-  overflow: hidden;
-  clip-path: var(--hex-clip);
+  width: 1.76em;
+  height: 2.04em;
 }
 
-.hero-mat__crystal-slot::before {
-  content: "";
+.hero-mat__crystal-socket {
   position: absolute;
-  inset: 1.5px;
-  clip-path: var(--hex-clip);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   pointer-events: none;
 }
 
-.hero-mat__crystal-slot--empty {
-  background: color-mix(in srgb, var(--crystal-color) 34%, #0f141f);
+.hero-mat__crystal-slot--empty .hero-mat__crystal-socket {
+  filter: brightness(0.92);
 }
 
-.hero-mat__crystal-slot--empty::before {
-  background: radial-gradient(circle at 55% 60%, #141b2a 0%, #0a0e18 72%, #060911 100%);
-  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.88);
-}
-
-.hero-mat__crystal-slot--filled {
-  background: color-mix(in srgb, var(--crystal-color) 88%, #f6f1db);
-}
-
-.hero-mat__crystal-slot--filled::before {
+/* Faint color whisper deep in the empty stone pit so color bays read at 0 crystals without looking filled. */
+.hero-mat__crystal-slot--empty::after {
+  content: "";
+  position: absolute;
+  inset: 28% 24%;
+  clip-path: var(--hex-clip);
   background: radial-gradient(
-    circle at 38% 30%,
-    color-mix(in srgb, var(--crystal-color) 52%, #ffffff) 0%,
-    color-mix(in srgb, var(--crystal-color) 42%, var(--table-deep)) 65%,
-    var(--table-deep) 100%
+    circle,
+    color-mix(in srgb, var(--crystal-color) 28%, transparent) 0%,
+    transparent 74%
   );
+  pointer-events: none;
+}
+
+.hero-mat__crystal-slot--filled .hero-mat__crystal-socket {
+  filter: brightness(1.06) drop-shadow(0 0 2px color-mix(in srgb, var(--crystal-color) 48%, transparent));
 }
 
 .hero-mat__crystal {
   position: relative;
-  z-index: 1;
-  filter: drop-shadow(0 1px 2px rgb(4 6 12 / 0.72));
+  z-index: 2;
+  display: block;
+  width: 70%;
+  height: 70%;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 3px rgb(4 6 12 / 0.82));
+  pointer-events: none;
 }
 
 .hero-mat__crystals li[data-color="red"] { --crystal-color: #c83e2f; }

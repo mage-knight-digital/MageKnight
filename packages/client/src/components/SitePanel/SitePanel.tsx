@@ -246,6 +246,7 @@ export function SitePanel({
         {siteOptions && (
           <SiteArrivalSections
             siteOptions={siteOptions}
+            siteType={siteType}
             enemies={effectiveHex?.enemies}
             hasVariantAmbush={hasVariantAmbush}
             recruitableUnits={recruitableUnits}

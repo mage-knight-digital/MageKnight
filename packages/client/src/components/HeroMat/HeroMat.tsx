@@ -9,7 +9,7 @@ import {
   type HeroId,
 } from "@mage-knight/shared";
 import { assetUrl, getHeroTokenUrl } from "../../assets/assetPaths";
-import { UI_ART } from "../../assets/ui";
+import { MANA_CRYSTAL_ART, UI_ART } from "../../assets/ui";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
 import { useGame } from "../../hooks/useGame";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
@@ -19,7 +19,7 @@ import { useViewport } from "../../hooks/useViewport";
 import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractTurnOptions } from "../../rust/legalActionUtils";
 import type { LegalAction, TacticId } from "../../rust/types";
-import { getCrystalSpriteStyle, getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
+import { getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { skillImagePath } from "../../utils/skillImagePath";
 import { getSkillDescription } from "../../rust/generated/skillDescriptions";
@@ -31,7 +31,6 @@ import "./HeroMat.css";
 const CRYSTAL_COLORS = [MANA_RED, MANA_BLUE, MANA_GREEN, MANA_WHITE] as const;
 const CRYSTAL_SLOTS = [1, 2, 3] as const;
 /** In table units, like everything on the mat. */
-const CRYSTAL_HEIGHT_UNITS = 1.6;
 const TACTIC_HEIGHT_UNITS = 7;
 /** Large enough to read its rules. */
 const TACTIC_CLOSE_UP_SCALE = 2.6;
@@ -305,7 +304,6 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
       <ul className="hero-mat__crystals" aria-label="Crystals">
         {CRYSTAL_COLORS.map((color) => {
           const count = player.crystals[color];
-          const sprite = getCrystalSpriteStyle(color, unit * CRYSTAL_HEIGHT_UNITS);
           return (
             <li key={color} data-color={color} title={`${count} of 3 ${color} crystals`}>
               <span className="visually-hidden">{`${color}: ${count}`}</span>
@@ -318,7 +316,20 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
                     data-filled={isFilled ? "true" : "false"}
                     aria-hidden="true"
                   >
-                    {isFilled && sprite && <span className="hero-mat__crystal" style={sprite} />}
+                    <img
+                      className="hero-mat__crystal-socket"
+                      src={UI_ART.crystalSocketHex}
+                      alt=""
+                      aria-hidden="true"
+                    />
+                    {isFilled && (
+                      <img
+                        className="hero-mat__crystal"
+                        src={MANA_CRYSTAL_ART[color]}
+                        alt=""
+                        aria-hidden="true"
+                      />
+                    )}
                   </span>
                 );
               })}

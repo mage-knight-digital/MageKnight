@@ -3,6 +3,7 @@
  */
 
 import { hexKey, SITE_HIDDEN_VALLEY } from "@mage-knight/shared";
+import { UI_ART } from "../../assets/ui";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { actionData, isAction } from "../../rust/types";
@@ -43,6 +44,7 @@ export function GladeWoundDecision() {
       <ChoicePlates
         question="Throw away a Wound?"
         note={note}
+        medallionSrc={UI_ART.woundSealMedallion}
         plates={ANSWERS.filter(({ id }) => findChoice(id) !== undefined)}
         onSelect={(id) => {
           const action = findChoice(id);
