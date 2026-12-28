@@ -31,7 +31,7 @@
   cursor: pointer;
   font-size: max(12px, 0.78rem);
   font-weight: 600;
-  transition: all 0.1s;
+  transition: background-color 0.1s ease, color 0.1s ease, opacity 0.1s ease;
 }
 
 .save-slot__btn:disabled {

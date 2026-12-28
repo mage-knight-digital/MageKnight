@@ -15,20 +15,31 @@ import {
   type ReactNode,
 } from "react";
 
-interface OverlayContextValue {
+interface OverlayFlagsContextValue {
   /** Whether any blocking modal overlay is currently active */
   isOverlayActive: boolean;
-  /** Number of active overlay registrations (combat baseline is 1; modals above combat raise >= 2) */
-  overlayCount: number;
   /** Whether any non-blocking Escape-dismissible panel (e.g. SitePanel) is open */
   hasDismissiblePanel: boolean;
+}
+
+interface OverlayStateContextValue extends OverlayFlagsContextValue {
+  /** Number of active overlay registrations (combat baseline is 1; modals above combat raise >= 2) */
+  overlayCount: number;
+}
+
+interface OverlayActionsContextValue {
   /** Register an overlay as active (returns cleanup function) */
   registerOverlay: () => () => void;
   /** Register a non-blocking Escape-dismissible panel as open (returns cleanup function) */
   registerDismissiblePanel: () => () => void;
 }
 
+interface OverlayContextValue extends OverlayStateContextValue, OverlayActionsContextValue {}
+
 const OverlayContext = createContext<OverlayContextValue | null>(null);
+const OverlayActionsContext = createContext<OverlayActionsContextValue | null>(null);
+const OverlayActiveContext = createContext<boolean | null>(null);
+const OverlayFlagsContext = createContext<OverlayFlagsContextValue | null>(null);
 
 function useOverlayChannel(): readonly [number, () => () => void] {
   const [count, setCount] = useState(0);
@@ -57,7 +68,23 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   const isOverlayActive = overlayCount > 0;
   const hasDismissiblePanel = dismissiblePanelCount > 0;
 
-  const value = useMemo(
+  const actionsValue = useMemo<OverlayActionsContextValue>(
+    () => ({
+      registerOverlay,
+      registerDismissiblePanel,
+    }),
+    [registerOverlay, registerDismissiblePanel]
+  );
+
+  const flagsValue = useMemo<OverlayFlagsContextValue>(
+    () => ({
+      isOverlayActive,
+      hasDismissiblePanel,
+    }),
+    [isOverlayActive, hasDismissiblePanel]
+  );
+
+  const value = useMemo<OverlayContextValue>(
     () => ({
       isOverlayActive,
       overlayCount,
@@ -69,7 +96,13 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <OverlayContext.Provider value={value}>{children}</OverlayContext.Provider>
+    <OverlayActionsContext.Provider value={actionsValue}>
+      <OverlayActiveContext.Provider value={isOverlayActive}>
+        <OverlayFlagsContext.Provider value={flagsValue}>
+          <OverlayContext.Provider value={value}>{children}</OverlayContext.Provider>
+        </OverlayFlagsContext.Provider>
+      </OverlayActiveContext.Provider>
+    </OverlayActionsContext.Provider>
   );
 }
 
@@ -86,11 +119,45 @@ export function useOverlay(): OverlayContextValue {
 }
 
 /**
+ * Subscribe strictly to whether any overlay is active (`overlayCount > 0`).
+ * Does NOT re-render when `overlayCount` changes between positive counts (e.g. 1 -> 2 -> 1
+ * when opening CardStage/OfferView on top of Combat) or when dismissible panels toggle.
+ */
+export function useIsOverlayActive(): boolean {
+  const value = useContext(OverlayActiveContext);
+  if (value === null) {
+    throw new Error("useOverlay must be used within an OverlayProvider");
+  }
+  return value;
+}
+
+/**
+ * Subscribe strictly to the boolean `isOverlayActive` and `hasDismissiblePanel` flags,
+ * avoiding re-renders when `overlayCount` changes between positive values (1 <-> 2).
+ */
+export function useOverlayFlags(): OverlayFlagsContextValue {
+  const context = useContext(OverlayFlagsContext);
+  if (!context) {
+    throw new Error("useOverlay must be used within an OverlayProvider");
+  }
+  return context;
+}
+
+function useOverlayActions(): OverlayActionsContextValue {
+  const context = useContext(OverlayActionsContext);
+  if (!context) {
+    throw new Error("useOverlay must be used within an OverlayProvider");
+  }
+  return context;
+}
+
+/**
  * Hook to register a component as an overlay.
- * Call this in overlays that should disable background interactions.
+ * Subscribes only to stable registration actions so toggling another overlay never
+ * forces this component to re-render.
  */
 export function useRegisterOverlay(isActive: boolean): void {
-  const { registerOverlay } = useOverlay();
+  const { registerOverlay } = useOverlayActions();
   useRegisterChannel(isActive, registerOverlay);
 }
 
@@ -99,6 +166,6 @@ export function useRegisterOverlay(isActive: boolean): void {
  * map prompts yield Escape to it without blocking map clicks or tooltips.
  */
 export function useRegisterDismissiblePanel(isActive: boolean): void {
-  const { registerDismissiblePanel } = useOverlay();
+  const { registerDismissiblePanel } = useOverlayActions();
   useRegisterChannel(isActive, registerDismissiblePanel);
 }

@@ -6,7 +6,7 @@
  * moves are listed in the page for keyboards and screen readers (CombatOverlay).
  */
 
-import { useCallback, useEffect, useId, useRef } from "react";
+import { memo, useCallback, useEffect, useId, useRef } from "react";
 import { Container, Graphics, Text, type TextStyleOptions } from "pixi.js";
 import "@pixi/layout";
 import {
@@ -853,8 +853,84 @@ function createMoveButton(
   return button;
 }
 
-export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: PixiEnemyCardProps) {
+interface RenderedCardEntry {
+  readonly signature: string;
+  readonly container: Container;
+}
+
+function computeEnemyCardSignature(data: EnemyCardData): string {
+  const {
+    enemy,
+    position,
+    tokenRadius,
+    width,
+    isTargeted,
+    isCompact = false,
+    phase,
+    isAtFortifiedSite = false,
+    isWallFortified = false,
+    isEligibleTarget,
+    moves,
+    statusReadout,
+    isNameFocused = false,
+    focusedMoveId,
+  } = data;
+  const movesSig = moves
+    .map((m) =>
+      m.preview
+        ? `${m.id}:${m.label}:${m.isQuiet ? 1 : 0}:${m.preview.tone}:${m.preview.shortBadge}:${m.preview.label}`
+        : `${m.id}:${m.label}:${m.isQuiet ? 1 : 0}`,
+    )
+    .join(";");
+  const statusSig = statusReadout
+    ? `${statusReadout.tone}:${statusReadout.label}:${Math.round(statusReadout.progress * 100)}`
+    : "";
+  return [
+    enemy.instanceId,
+    enemy.name,
+    enemy.armor,
+    enemy.effectiveArmor,
+    enemy.attackElement,
+    enemy.abilities.join(","),
+    (enemy.effectiveResistances ?? enemy.resistances).join(","),
+    enemy.isDefeated ? 1 : 0,
+    enemy.isBlocked ? 1 : 0,
+    isTargeted ? 1 : 0,
+    Math.round(position.x * 10),
+    Math.round(position.y * 10),
+    Math.round(tokenRadius * 10),
+    Math.round(width * 10),
+    isCompact ? 1 : 0,
+    phase ?? "",
+    isAtFortifiedSite ? 1 : 0,
+    isWallFortified ? 1 : 0,
+    isEligibleTarget === undefined ? "" : isEligibleTarget ? 1 : 0,
+    statusSig,
+    isNameFocused ? 1 : 0,
+    focusedMoveId ?? "",
+    movesSig,
+  ].join("|");
+}
+
+export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: PixiEnemyCardProps) {
   const uniqueId = useId();
+  const renderedCardsRef = useRef<Map<string, RenderedCardEntry>>(new Map());
+  const latestCardDataRef = useRef<Map<string, EnemyCardData>>(new Map());
+  const onEnemyClickRef = useRef(onEnemyClick);
+  const onMoveRef = useRef(onMove);
+  const onMoveHoverRef = useRef(onMoveHover);
+  useEffect(() => {
+    onEnemyClickRef.current = onEnemyClick;
+    onMoveRef.current = onMove;
+    onMoveHoverRef.current = onMoveHover;
+  }, [onEnemyClick, onMove, onMoveHover]);
+
+  const handleTeardown = useCallback(() => {
+    renderedCardsRef.current.clear();
+    latestCardDataRef.current.clear();
+    onMoveHoverRef.current?.(null);
+  }, []);
+
   const {
     app,
     overlayLayer,
@@ -863,22 +939,14 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: Pi
     animManagerRef,
     isDestroyedRef,
     scheduleTimeout,
-    clearScheduledTimeouts,
   } = usePixiOverlay({
     label: `enemy-cards-${uniqueId}`,
     zIndex: PIXI_Z_INDEX.ENEMY_CARDS,
+    onTeardown: handleTeardown,
   });
 
   // Enemies whose plate has already faded in, so later redraws don't flicker.
   const arrivedRef = useRef<Set<string>>(new Set());
-  const onEnemyClickRef = useRef(onEnemyClick);
-  const onMoveRef = useRef(onMove);
-  const onMoveHoverRef = useRef(onMoveHover);
-  useEffect(() => {
-    onEnemyClickRef.current = onEnemyClick;
-    onMoveRef.current = onMove;
-    onMoveHoverRef.current = onMoveHover;
-  });
 
   const buildEnemyCard = useCallback((data: EnemyCardData): Container => {
     const {
@@ -919,14 +987,20 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: Pi
       card.addChild(createStatusReadoutBadge(statusReadout, width, badgeHeight));
     }
     for (const move of moves) {
+      const moveId = move.id;
       card.addChild(
         createMoveButton(
           enemy.instanceId,
           move,
           width,
           moveHeight,
-          move.id === focusedMoveId,
-          () => onMoveRef.current?.(enemy, move),
+          moveId === focusedMoveId,
+          () => {
+            // Always dispatch the latest move/enemy snapshot so reused cards never fire stale actions.
+            const latest = latestCardDataRef.current.get(enemy.instanceId);
+            const latestMove = latest?.moves.find((candidate) => candidate.id === moveId) ?? move;
+            onMoveRef.current?.(latest?.enemy ?? enemy, latestMove);
+          },
           (hovered) => onMoveHoverRef.current?.(hovered),
         ),
       );
@@ -934,24 +1008,60 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: Pi
     return card;
   }, []);
 
+  // Diff and reconcile per-enemy cards in place: unchanged enemies keep their rendered
+  // Pixi Text textures, trait pills, and Yoga layout with zero re-rasterization churn.
   useEffect(() => {
     const root = rootContainerRef.current;
     const animationManager = animManagerRef.current;
-    if (!isReady || !root || !animationManager) return;
+    if (!isReady || !root || root.destroyed || !animationManager) return;
     const arrived = arrivedRef.current;
+    const renderedCards = renderedCardsRef.current;
+    const latestData = latestCardDataRef.current;
 
-    clearScheduledTimeouts();
-    animationManager.cancelAll();
-    if (!root.destroyed) {
-      for (const child of root.removeChildren()) {
-        child.destroy({ children: true });
-      }
+    latestData.clear();
+    const activeIds = new Set<string>();
+    for (const data of enemies) {
+      activeIds.add(data.enemy.instanceId);
+      latestData.set(data.enemy.instanceId, data);
     }
 
+    for (const [id, entry] of renderedCards.entries()) {
+      if (activeIds.has(id)) continue;
+      animationManager.cancel(`card-entry-${id}`);
+      if (!entry.container.destroyed) {
+        entry.container.parent?.removeChild(entry.container);
+        entry.container.destroy({ children: true });
+      }
+      renderedCards.delete(id);
+    }
+
+    let rebuiltAny = false;
     for (const data of enemies) {
+      const id = data.enemy.instanceId;
+      const signature = computeEnemyCardSignature(data);
+      const existing = renderedCards.get(id);
+      if (
+        existing &&
+        !existing.container.destroyed &&
+        existing.container.parent === root &&
+        existing.signature === signature
+      ) {
+        continue;
+      }
+
+      rebuiltAny = true;
+      if (existing) {
+        animationManager.cancel(`card-entry-${id}`);
+        if (!existing.container.destroyed) {
+          existing.container.parent?.removeChild(existing.container);
+          existing.container.destroy({ children: true });
+        }
+        renderedCards.delete(id);
+      }
+
       const card = buildEnemyCard(data);
       root.addChild(card);
-      const id = data.enemy.instanceId;
+      renderedCards.set(id, { signature, container: card });
       if (arrived.has(id) || prefersReducedMotion()) continue;
 
       card.alpha = 0;
@@ -966,16 +1076,9 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: Pi
       }, ENTRY_DELAY_MS);
     }
 
-    return () => {
-      clearScheduledTimeouts();
-      animationManager.cancelAll();
+    if (rebuiltAny) {
       onMoveHoverRef.current?.(null);
-      if (!root.destroyed) {
-        for (const child of root.removeChildren()) {
-          child.destroy({ children: true });
-        }
-      }
-    };
+    }
   }, [
     app,
     overlayLayer,
@@ -984,10 +1087,9 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: Pi
     animManagerRef,
     isDestroyedRef,
     scheduleTimeout,
-    clearScheduledTimeouts,
     enemies,
     buildEnemyCard,
   ]);
 
   return null;
-}
+});

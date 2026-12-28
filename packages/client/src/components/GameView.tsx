@@ -8,7 +8,7 @@ import { isAtlasLoaded, subscribeAtlasLoaded } from "../utils/cardAtlas";
 import { useGame } from "../hooks/useGame";
 import { useMyPlayer } from "../hooks/useMyPlayer";
 import { useCinematic } from "../contexts/CinematicContext";
-import { useOverlay, useRegisterOverlay } from "../contexts/OverlayContext";
+import { useIsOverlayActive, useRegisterOverlay } from "../contexts/OverlayContext";
 import { UnifiedCardMenu } from "./CardInteraction";
 import { WaitingOverlay } from "./WaitingOverlay";
 import { HeroAuctionView } from "./Setup/HeroAuctionView";
@@ -91,7 +91,7 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   const { state, legalActions } = useGame();
   const myPlayer = useMyPlayer();
   const { isInCinematic } = useCinematic();
-  const { isOverlayActive } = useOverlay();
+  const isOverlayActive = useIsOverlayActive();
   const [isOfferViewVisible, setIsOfferViewVisible] = useState(false);
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>(OFFER_PANE_UNITS);
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);

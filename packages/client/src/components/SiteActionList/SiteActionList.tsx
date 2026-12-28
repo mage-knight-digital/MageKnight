@@ -5,7 +5,7 @@
  * adds a key for each and the way to the site's rules.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { SiteActionInfo } from "../../rust/legalActionUtils";
 import { buildSiteActionItems, type SiteAction, type SiteActionItem } from "./siteActionItems";
 import "./SiteActionList.css";
@@ -37,7 +37,7 @@ function isInsideButton(target: EventTarget | null): boolean {
   return typeof candidate?.closest === "function" && candidate.closest("button") !== null;
 }
 
-export function SiteActionList({
+export const SiteActionList = memo(function SiteActionList({
   siteInfo,
   blockedReason = null,
   hasSiteDetails = true,
@@ -135,4 +135,4 @@ export function SiteActionList({
       </ul>
     </>
   );
-}
+});

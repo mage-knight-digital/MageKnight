@@ -17,7 +17,7 @@
  * Phase 5: Particle effects and polish ✓
  */
 
-import { useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
+import { memo, useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type MutableRefObject } from "react";
 import { Application, Container } from "pixi.js";
 import type { HexCoord } from "@mage-knight/shared";
 import { hexKey, isConquerAndHoldScenario, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
@@ -27,7 +27,7 @@ import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useGameIntro } from "../../contexts/GameIntroContext";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
 import { useCinematic } from "../../contexts/CinematicContext";
-import { useOverlay } from "../../contexts/OverlayContext";
+import { useIsOverlayActive } from "../../contexts/OverlayContext";
 import { useDebugDisplay } from "../../contexts/DebugDisplayContext";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useHexHover } from "../../hooks/useHexHover";
@@ -52,7 +52,7 @@ import { useCameraControl } from "./hooks/useCameraControl";
 import { hexToPixel } from "./pixi/hexMath";
 import { HEX_SIZE } from "./pixi/types";
 import { useHexInteraction } from "./hooks/useHexInteraction";
-import { useGameBoardSelectors } from "./hooks/useGameBoardSelectors";
+import { computeHexPathPreview, useGameBoardSelectors } from "./hooks/useGameBoardSelectors";
 import { usePixiAppLifecycle } from "./hooks/usePixiAppLifecycle";
 import { usePixiDomInput } from "./hooks/usePixiDomInput";
 import { useGameBoardRenderer } from "./hooks/useGameBoardRenderer";
@@ -114,10 +114,83 @@ function getDomTimeOfDayServerSnapshot(): string | null {
   return null;
 }
 
+interface HexTooltipBridge {
+  enter: (coord: HexCoord, screenPos: { x: number; y: number }, screenHexRadius: number) => void;
+  leave: () => void;
+}
+
+interface HexTooltipControllerProps {
+  readonly bridgeRef: MutableRefObject<HexTooltipBridge | null>;
+  readonly enabled: boolean;
+  readonly playerPosition: HexCoord | null;
+}
+
+/**
+ * Isolated leaf component owning delayed hex tooltip state so showing/updating a
+ * hex tooltip never re-renders PixiHexGrid, SitePanel, or any Pixi effects.
+ */
+const HexTooltipController = memo(function HexTooltipController({
+  bridgeRef,
+  enabled,
+  playerPosition,
+}: HexTooltipControllerProps) {
+  const { state } = useGame();
+  const {
+    hoveredHex: tooltipHoveredHex,
+    tooltipPosition,
+    screenHexRadius,
+    isTooltipVisible,
+    handleHexMouseEnter,
+    handleHexMouseLeave,
+    handleTooltipMouseEnter,
+    handleTooltipMouseLeave,
+  } = useHexHover({ delay: 650 });
+
+  useEffect(() => {
+    bridgeRef.current = {
+      enter: handleHexMouseEnter,
+      leave: handleHexMouseLeave,
+    };
+    return () => {
+      bridgeRef.current = null;
+    };
+  }, [bridgeRef, handleHexMouseEnter, handleHexMouseLeave]);
+
+  const rawTooltipHex =
+    tooltipHoveredHex && state ? state.map.hexes[hexKey(tooltipHoveredHex)] ?? null : null;
+  const tooltipHex =
+    rawTooltipHex && state
+      ? resolveMegapolisAnchorHex(rawTooltipHex, state.map.hexes)
+      : rawTooltipHex;
+
+  return (
+    <HexTooltip
+      hex={tooltipHex}
+      coord={tooltipHoveredHex}
+      position={tooltipPosition}
+      hexRadius={screenHexRadius}
+      isVisible={isTooltipVisible && enabled}
+      timeOfDay={state?.timeOfDay}
+      players={state?.players}
+      isConquerAndHold={isConquerAndHoldScenario(state?.scenarioId)}
+      portalClosed={state?.portalClosed}
+      ambushVariant={state?.ambushVariant}
+      isSeparatedByWall={hasWallBetween(state?.map.walls, playerPosition, tooltipHoveredHex)}
+      pursuedByPlayerId={
+        tooltipHoveredHex
+          ? state?.volkareCamp?.pursuedHexes[hexKey(tooltipHoveredHex)] ?? null
+          : null
+      }
+      onMouseEnter={handleTooltipMouseEnter}
+      onMouseLeave={handleTooltipMouseLeave}
+    />
+  );
+});
+
 /**
  * PixiJS Hex Grid Component
  */
-export function PixiHexGrid({
+export const PixiHexGrid = memo(function PixiHexGrid({
   onOpenOffer,
   onOpenHealing,
 }: PixiHexGridProps = {}) {
@@ -130,11 +203,12 @@ export function PixiHexGrid({
   const animationManagerRef = useRef<AnimationManager | null>(null);
   const particleManagerRef = useRef<ParticleManager | null>(null);
   const heroContainersRef = useRef<Map<string, Container>>(new Map());
-  const [hoveredHex, setHoveredHex] = useState<HexCoord | null>(null);
+  const tooltipBridgeRef = useRef<HexTooltipBridge | null>(null);
 
   // Camera control hook
   const {
     cameraRef,
+    isDraggingRef,
     hasCenteredOnHeroRef,
     cameraReadyRef,
     handlePointerDown,
@@ -160,7 +234,7 @@ export function PixiHexGrid({
   const { startIntro, isIntroComplete, phase: introPhase } = useGameIntro();
   const { emit: emitAnimationEvent } = useAnimationDispatcher();
   const { playCinematic, isInCinematic } = useCinematic();
-  const { isOverlayActive } = useOverlay();
+  const isOverlayActive = useIsOverlayActive();
   const { settings: debugDisplaySettings } = useDebugDisplay();
   const { setApp, setOverlayLayer } = usePixiApp();
 
@@ -176,6 +250,20 @@ export function PixiHexGrid({
     [cameraRef, cameraReadyRef]
   );
 
+  const handleHexTooltipLeave = useCallback(() => {
+    tooltipBridgeRef.current?.leave();
+  }, []);
+
+  const handlePointerDownWithTooltipDismiss = useCallback(
+    (event: Parameters<typeof handlePointerDown>[0]) => {
+      handlePointerDown(event);
+      if (event.button === 1 || event.button === 2) {
+        tooltipBridgeRef.current?.leave();
+      }
+    },
+    [handlePointerDown]
+  );
+
   const isInitialized = usePixiAppLifecycle({
     containerRef,
     appRef,
@@ -184,7 +272,7 @@ export function PixiHexGrid({
     backgroundRef,
     animationManagerRef,
     particleManagerRef,
-    handlePointerDown,
+    handlePointerDown: handlePointerDownWithTooltipDismiss,
     handlePointerMove,
     handlePointerUp,
     updateCameraTick,
@@ -195,18 +283,6 @@ export function PixiHexGrid({
     onResize: handlePixiResize,
     onDestroyed: handlePixiDestroyed,
   });
-
-  // Tooltip hover hook
-  const {
-    hoveredHex: tooltipHoveredHex,
-    tooltipPosition,
-    screenHexRadius,
-    isTooltipVisible,
-    handleHexMouseEnter: handleHexTooltipEnter,
-    handleHexMouseLeave: handleHexTooltipLeave,
-    handleTooltipMouseEnter,
-    handleTooltipMouseLeave,
-  } = useHexHover({ delay: 650 });
 
 
   const combat = state?.combat;
@@ -394,7 +470,7 @@ export function PixiHexGrid({
     handleKeyUp,
   });
 
-  // Memoized game board selectors
+  // Memoized game board selectors (hoveredHex is handled imperatively below to avoid React re-renders on hover)
   const {
     validMoveTargets,
     reachableHexes,
@@ -405,8 +481,6 @@ export function PixiHexGrid({
     secretSiteHexTargets,
     pvpRetreatTargets,
     exploreTargets,
-    pathPreview,
-    isPathTerminal,
     rustMoveActions,
     rustExploreActions,
     rustChallengeActions,
@@ -417,7 +491,7 @@ export function PixiHexGrid({
     rustPvpRetreatActions,
   } = useGameBoardSelectors({
     state,
-    hoveredHex,
+    hoveredHex: null,
     playerPosition: player?.position ?? null,
     legalActions,
   });
@@ -520,24 +594,31 @@ export function PixiHexGrid({
   }, [isInitialized, inCombat, isIntroComplete]);
 
   /**
-   * Handle tooltip hover events from hex overlays
-   * Disabled when an overlay (card action menu, combat, etc.) is active
+   * Handle tooltip hover events from hex overlays.
+   * Disabled when an overlay is active or while drag-panning the map.
    */
+  const isOverlayActiveRef = useRef(isOverlayActive);
+  useEffect(() => {
+    isOverlayActiveRef.current = isOverlayActive;
+    if (isOverlayActive) {
+      tooltipBridgeRef.current?.leave();
+    }
+  }, [isOverlayActive]);
+
   const handleHexHoverWithPos = useCallback(
     (event: HexHoverEvent | null) => {
-      // Don't show tooltips when an overlay is active
-      if (isOverlayActive) {
-        handleHexTooltipLeave();
+      if (isOverlayActiveRef.current || isDraggingRef.current) {
+        tooltipBridgeRef.current?.leave();
         return;
       }
 
       if (event) {
-        handleHexTooltipEnter(event.coord, event.screenPos, event.screenHexRadius);
+        tooltipBridgeRef.current?.enter(event.coord, event.screenPos, event.screenHexRadius);
       } else {
-        handleHexTooltipLeave();
+        tooltipBridgeRef.current?.leave();
       }
     },
-    [handleHexTooltipEnter, handleHexTooltipLeave, isOverlayActive]
+    [isDraggingRef]
   );
 
 
@@ -550,6 +631,14 @@ export function PixiHexGrid({
     playerPosition: HexCoord | null;
     getMoveHighlight: typeof getMoveHighlight;
   }>({ mapHexes, playerPosition: playerPosition ?? null, getMoveHighlight });
+  const hoverRenderStateRef = useRef({
+    isInitialized,
+    isIntroComplete,
+    playerPosition: playerPosition ?? null,
+    validMoveTargets,
+    reachableHexes,
+    isNight,
+  });
 
   useEffect(() => {
     introStatusRef.current = { phase: introPhase, isIntroComplete, isBoardLoading: isLoading };
@@ -559,13 +648,53 @@ export function PixiHexGrid({
     boardSnapshotRef.current = { mapHexes, playerPosition: playerPosition ?? null, getMoveHighlight };
   }, [mapHexes, playerPosition, getMoveHighlight]);
 
-  const hoveredHexRef = useRef<HexCoord | null>(hoveredHex);
-  const prevHoveredHexRef = useRef<HexCoord | null>(null);
   useEffect(() => {
-    hoveredHexRef.current = hoveredHex;
-  }, [hoveredHex]);
+    hoverRenderStateRef.current = {
+      isInitialized,
+      isIntroComplete,
+      playerPosition: playerPosition ?? null,
+      validMoveTargets,
+      reachableHexes,
+      isNight,
+    };
+  }, [isInitialized, isIntroComplete, playerPosition, validMoveTargets, reachableHexes, isNight]);
 
-  // Heavy topology/legal-action layer rebuild (does NOT rerun on hex hover changes)
+  const hoveredHexRef = useRef<HexCoord | null>(null);
+  const prevHoveredHexRef = useRef<HexCoord | null>(null);
+
+  /**
+   * Imperative Pixi hex hover + path preview handler: updates hover highlight and
+   * route preview directly on the canvas with ZERO React state updates or re-renders.
+   */
+  const handleHexHoverImperative = useCallback(
+    (nextHex: HexCoord | null) => {
+      if (isDraggingRef.current && nextHex !== null) return;
+      const prevHex = hoveredHexRef.current;
+      const prevKey = prevHex ? hexKey(prevHex) : null;
+      const nextKey = nextHex ? hexKey(nextHex) : null;
+      if (prevKey === nextKey) return;
+
+      hoveredHexRef.current = nextHex;
+      const {
+        isInitialized: ready,
+        isIntroComplete: introDone,
+        playerPosition: heroPos,
+        validMoveTargets: moves,
+        reachableHexes: reachable,
+        isNight: night,
+      } = hoverRenderStateRef.current;
+      const layers = layersRef.current;
+      if (!ready || !introDone || !layers) return;
+
+      updateHexOverlayHover(layers, prevHoveredHexRef.current, nextHex);
+      prevHoveredHexRef.current = nextHex;
+      const { path, isTerminal } = computeHexPathPreview(nextHex, heroPos, moves, reachable);
+      renderPathPreview(layers, path, isTerminal, night);
+    },
+    [isDraggingRef]
+  );
+
+  // Heavy topology/legal-action layer rebuild (does NOT rerun on hex hover or tooltip changes)
   useEffect(() => {
     if (!isInitialized || !mapHexes || !layersRef.current) return;
 
@@ -590,7 +719,7 @@ export function PixiHexGrid({
       getMoveHighlight,
       hoveredHexRef.current,
       handleHexClick,
-      setHoveredHex,
+      handleHexHoverImperative,
       handleHexHoverWithPos,
       debugDisplaySettings.showCoordinates,
       excludeHexes,
@@ -617,6 +746,7 @@ export function PixiHexGrid({
     epoch,
     getMoveHighlight,
     handleHexClick,
+    handleHexHoverImperative,
     handleExploreClick,
     exploreTargets,
     reachableHexes,
@@ -632,15 +762,19 @@ export function PixiHexGrid({
     isNight,
   ]);
 
-  // Lightweight hover highlight + path preview update
+  // Keep path preview synchronized if legal movement targets or Day/Night change while hovered
   useEffect(() => {
     if (!isInitialized || !isIntroComplete || !layersRef.current) return;
 
     const layers = layersRef.current;
-    updateHexOverlayHover(layers, prevHoveredHexRef.current, hoveredHex);
-    prevHoveredHexRef.current = hoveredHex;
-    renderPathPreview(layers, pathPreview, isPathTerminal, isNight);
-  }, [isInitialized, isIntroComplete, hoveredHex, pathPreview, isPathTerminal, isNight]);
+    const { path, isTerminal } = computeHexPathPreview(
+      hoveredHexRef.current,
+      playerPosition ?? null,
+      validMoveTargets,
+      reachableHexes,
+    );
+    renderPathPreview(layers, path, isTerminal, isNight);
+  }, [isInitialized, isIntroComplete, playerPosition, validMoveTargets, reachableHexes, isNight]);
 
   useEffect(() => {
     if (!IS_E2E_BRIDGE_ENABLED) return;
@@ -715,15 +849,6 @@ export function PixiHexGrid({
     };
   }, [revealingHexKeysRef]);
 
-  // Get hex data for tooltip (resolve anchor shield tokens and enemies for Megapolis partner hexes)
-  const rawTooltipHex = tooltipHoveredHex && state
-    ? state.map.hexes[hexKey(tooltipHoveredHex)] ?? null
-    : null;
-  const tooltipHex =
-    rawTooltipHex && state
-      ? resolveMegapolisAnchorHex(rawTooltipHex, state.map.hexes)
-      : rawTooltipHex;
-
   return (
     <>
       <div
@@ -774,25 +899,10 @@ export function PixiHexGrid({
         </div>
       )}
 
-      <HexTooltip
-        hex={tooltipHex}
-        coord={tooltipHoveredHex}
-        position={tooltipPosition}
-        hexRadius={screenHexRadius}
-        isVisible={isTooltipVisible && isIntroComplete && !isOverlayActive && !isSitePanelOpen}
-        timeOfDay={state?.timeOfDay}
-        players={state?.players}
-        isConquerAndHold={isConquerAndHoldScenario(state?.scenarioId)}
-        portalClosed={state?.portalClosed}
-        ambushVariant={state?.ambushVariant}
-        isSeparatedByWall={hasWallBetween(state?.map.walls, playerPosition, tooltipHoveredHex)}
-        pursuedByPlayerId={
-          tooltipHoveredHex
-            ? state?.volkareCamp?.pursuedHexes[hexKey(tooltipHoveredHex)] ?? null
-            : null
-        }
-        onMouseEnter={handleTooltipMouseEnter}
-        onMouseLeave={handleTooltipMouseLeave}
+      <HexTooltipController
+        bridgeRef={tooltipBridgeRef}
+        enabled={isIntroComplete && !isOverlayActive && !isSitePanelOpen}
+        playerPosition={playerPosition ?? null}
       />
 
       {/* Site Panel - detailed site information panel (scouting mode — info derived from hex data) */}
@@ -832,4 +942,4 @@ export function PixiHexGrid({
       )}
     </>
   );
-}
+});

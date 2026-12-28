@@ -119,15 +119,17 @@ export class AnimationManager {
    * omit `nowMs` and advance deterministically by `deltaMs`.
    */
   private update(deltaMs: number, nowMs?: number): void {
-    const completed: string[] = [];
-    const cancelled: Array<() => void> = [];
+    if (this.tweens.size === 0) return;
+
+    let completed: string[] | null = null;
+    let cancelled: Array<() => void> | null = null;
 
     for (const [id, tween] of this.tweens) {
       // Guard: skip if container was destroyed (prevents null access errors)
       if (tween.target.destroyed) {
-        completed.push(id);
+        (completed ??= []).push(id);
         if (tween.onCancel) {
-          cancelled.push(tween.onCancel);
+          (cancelled ??= []).push(tween.onCancel);
         }
         continue;
       }
@@ -169,7 +171,7 @@ export class AnimationManager {
 
       // Check if complete
       if (progress >= 1) {
-        completed.push(id);
+        (completed ??= []).push(id);
         if (tween.onComplete) {
           tween.onComplete();
         }
@@ -177,11 +179,15 @@ export class AnimationManager {
     }
 
     // Remove completed tweens before invoking cancellation callbacks
-    for (const id of completed) {
-      this.tweens.delete(id);
+    if (completed) {
+      for (const id of completed) {
+        this.tweens.delete(id);
+      }
     }
-    for (const onCancel of cancelled) {
-      onCancel();
+    if (cancelled) {
+      for (const onCancel of cancelled) {
+        onCancel();
+      }
     }
   }
 

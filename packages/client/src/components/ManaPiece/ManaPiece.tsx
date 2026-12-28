@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { ManaColor } from "@mage-knight/shared";
 import { getManaIconUrl } from "../../assets/assetPaths";
 import { MANA_CRYSTAL_ART, UI_ART } from "../../assets/ui";
@@ -15,7 +16,7 @@ interface ManaPieceProps {
 }
 
 /** A mana symbol on a face it stands out on. Fills the box it is given. */
-export function ManaPiece({ color, alt = "", className, variant = "token" }: ManaPieceProps) {
+export const ManaPiece = memo(function ManaPiece({ color, alt = "", className, variant = "token" }: ManaPieceProps) {
   const classNames = [
     "mana-piece",
     `mana-piece--${color}`,
@@ -48,4 +49,4 @@ export function ManaPiece({ color, alt = "", className, variant = "token" }: Man
       <img src={getManaIconUrl(color)} alt={alt} />
     </span>
   );
-}
+});

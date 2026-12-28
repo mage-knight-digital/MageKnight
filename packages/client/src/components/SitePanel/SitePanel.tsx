@@ -7,14 +7,14 @@
  * - Arrival: Auto-opens when landing on an interactive site
  */
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { SiteOptions, TimeOfDay } from "@mage-knight/shared";
 import { getSitePanelInfo, getSiteStatus, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
 import type { ClientHexState } from "../../rust";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
 import {
-  useOverlay,
+  useIsOverlayActive,
   useRegisterDismissiblePanel,
 } from "../../contexts/OverlayContext";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
@@ -60,7 +60,7 @@ export interface SitePanelProps {
   blockedInteractionReason?: string | null;
 }
 
-export function SitePanel({
+export const SitePanel = memo(function SitePanel({
   isOpen,
   siteOptions: arrivalOptions,
   hex,
@@ -124,7 +124,7 @@ export function SitePanel({
   const isUnliberated = site?.requiresLiberation && !site.isConquered;
   const siteOptions = isUnliberated || site?.isDestroyed ? null : arrivalOptions;
   const isEffectivelyOpen = isOpen && Boolean(siteOptions || site);
-  const { isOverlayActive: isBlockedByOverlay } = useOverlay();
+  const isBlockedByOverlay = useIsOverlayActive();
 
   useRegisterDismissiblePanel(isEffectivelyOpen);
   useEscapeKey(isEffectivelyOpen && !isBlockedByOverlay, onClose);
@@ -334,4 +334,4 @@ export function SitePanel({
       </div>}
     </div>
   );
-}
+});

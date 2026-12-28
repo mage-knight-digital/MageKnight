@@ -11,7 +11,7 @@
  * remain inspectable with the reward banner and forfeit button always visible.
  */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatEntityName } from "@mage-knight/shared";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
@@ -151,14 +151,36 @@ function OfferTable({
   const activeRecruitSlotChoice =
     !isRewardMode && recruitSlotSelection?.epoch === epoch ? recruitSlotSelection : null;
 
-  // Warm every offer tab's atlas sheets as soon as OfferView opens so switching Q/W/E tabs
-  // displays crisp cards immediately without waiting on cold decodes.
+  // Warm the active offer tab immediately, then defer the sibling tabs by one frame so
+  // opening OfferView paints immediately without contending multi-MB sheet decodes on frame 0.
   useEffect(() => {
-    if (!state?.offers) return;
-    warmOfferPaneSheets(OFFER_PANE_UNITS, state.offers);
-    warmOfferPaneSheets(OFFER_PANE_SPELLS, state.offers);
-    warmOfferPaneSheets(OFFER_PANE_ADVANCED_ACTIONS, state.offers);
-  }, [state?.offers]);
+    const offers = state?.offers;
+    if (!offers) return;
+    warmOfferPaneSheets(pane, offers);
+    const otherPanes = (
+      [OFFER_PANE_UNITS, OFFER_PANE_SPELLS, OFFER_PANE_ADVANCED_ACTIONS] as const
+    ).filter((p) => p !== pane);
+    let cancelled = false;
+    const warmSiblings = () => {
+      if (cancelled) return;
+      for (const other of otherPanes) {
+        warmOfferPaneSheets(other, offers);
+      }
+    };
+    const rafId =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(warmSiblings)
+        : null;
+    if (rafId === null) {
+      warmSiblings();
+    }
+    return () => {
+      cancelled = true;
+      if (rafId !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [state?.offers, pane]);
 
   // Always land on Units when entering reward mode or advancing to a new reward epoch,
   // while preserving Q/W/E inspection within the same reward and across reconnects.
@@ -520,6 +542,6 @@ function OfferTable({
   );
 }
 
-export function OfferView({ isVisible, ...props }: OfferViewProps) {
+export const OfferView = memo(function OfferView({ isVisible, ...props }: OfferViewProps) {
   return isVisible ? <OfferTable {...props} /> : null;
-}
+});

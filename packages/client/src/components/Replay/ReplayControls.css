@@ -4,8 +4,7 @@
   left: 0;
   right: 0;
   z-index: 1000;
-  background: rgba(10, 10, 20, 0.9);
-  backdrop-filter: blur(8px);
+  background: rgba(10, 12, 22, 0.94);
   border-top: 1px solid rgba(78, 205, 196, 0.3);
   padding: 0.5rem 1rem;
   display: flex;
@@ -72,7 +71,7 @@
   font-size: 0.85rem;
   padding: 0.3rem 0.6rem;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
   line-height: 1;
 }
 

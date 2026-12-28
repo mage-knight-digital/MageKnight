@@ -5,7 +5,7 @@
  * and (by its tab) your hand stay in reach, since the choice depends on them.
  */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatEntityName, ROUND_PHASE_TACTIC_REMOVAL, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import type { TacticId } from "../../rust/types";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
@@ -98,7 +98,7 @@ function TacticCardButton({
   );
 }
 
-export function TacticRow({ viewMode, isActive }: TacticRowProps) {
+export const TacticRow = memo(function TacticRow({ viewMode, isActive }: TacticRowProps) {
   const { state, legalActions, epoch, sendAction } = useGame();
   const player = useMyPlayer();
   const viewport = useViewport();
@@ -198,4 +198,4 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
       </ul>
     </section>
   );
-}
+});

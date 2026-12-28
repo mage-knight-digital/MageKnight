@@ -6,7 +6,7 @@
  * stay on the turn plate where they are the rest of the game.
  */
 
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ClientCombatEnemy, ClientCombatState, ClientFactionLeaderState } from "../../rust/types";
 import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
@@ -14,6 +14,7 @@ import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { CARD_FAN_BASE_SCALE } from "../../utils/cardFanLayout";
 import { observeElementsResize } from "../../utils/observeResize";
+import { publishCombatEnemyControlsBottom } from "../../utils/combatLayoutSync";
 import { getPlayedCardTrayTopY } from "../Hand/playedCards";
 import { getCardStageRect } from "../CardInteraction/cardStageGeometry";
 import { CardInteractionContext } from "../CardInteraction/CardInteractionContext";
@@ -37,7 +38,7 @@ import { EnemyDetailPanel } from "./EnemyDetailPanel";
 import { getEnemyStatusMathReadout } from "./combatMathPreview";
 import { getAttackDamage, getAttackTargets, getEnemyDamage, getEnemyMoves, getUnmatchedDamage, type EnemyMove } from "./enemyMoves";
 import { estimateEnemyPlateHeight, PixiEnemyCard, type EnemyCardData, type HoveredEnemyMove } from "./PixiEnemyCard";
-import { PixiEnemyTokens } from "./PixiEnemyTokens";
+import { PixiEnemyTokens, type HoveredTokenPreview } from "./PixiEnemyTokens";
 import { PixiScreenEffects } from "./PixiScreenEffects";
 import { useCombatEffects } from "./useCombatEffects";
 import "./InteractiveCombatBanner.css";
@@ -115,7 +116,6 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
   const [detailEnemyId, setDetailEnemyId] = useState<string | null>(null);
   const [focusedDetailEnemyId, setFocusedDetailEnemyId] = useState<string | null>(null);
   const [focusedMove, setFocusedMove] = useState<FocusedMove | null>(null);
-  const [hoveredMove, setHoveredMove] = useState<HoveredEnemyMove | null>(null);
   const [measuredPhaseBottom, setMeasuredPhaseBottom] = useState<number | null>(null);
   const [measuredLowerChromeTop, setMeasuredLowerChromeTop] = useState<number | null>(null);
   const [measuredRoundBoard, setMeasuredRoundBoard] = useState<{
@@ -123,6 +123,8 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     readonly bottom: number;
   } | null>(null);
   const phaseTrackRef = useRef<HTMLElement | null>(null);
+  const hoveredTokenBridgeRef = useRef<((target: HoveredTokenPreview | null) => void) | null>(null);
+  const hoveredPointerMoveRef = useRef<HoveredEnemyMove | null>(null);
   const detailEnemy = enemies.find((enemy) => enemy.instanceId === detailEnemyId);
 
   // Measure CombatPhaseTrack, RoundBoard, and lower corner-plate tabs dynamically so enemy tokens
@@ -371,15 +373,54 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
   }, [combat, combatAccumulator, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, hasPlayedCards, isCardStageOpen, measuredLowerChromeTop, measuredPhaseBottom, measuredRoundBoard, phase, selectedTargets, viewport]);
 
   const tokens = useMemo(() => cards.map(({ enemy, isTargeted }) => ({ enemy, isTargeted })), [cards]);
-  const hoveredTokenPreview = useMemo(() => {
-    if (isCardStageOpen) return null;
-    const active = hoveredMove ?? focusedMove;
-    if (!active) return null;
-    const card = cards.find((c) => c.enemy.instanceId === active.instanceId);
-    const move = card?.moves.find((m) => m.id === active.moveId);
+
+  // Publish enemy controls bottom immediately via shared O(1) pub/sub so PixiFloatingHand,
+  // ActivityFeed, and UnifiedCardMenu update live on resize without document.body MutationObservers.
+  useLayoutEffect(() => {
+    publishCombatEnemyControlsBottom(enemyControlsBottomY);
+  }, [enemyControlsBottomY]);
+
+  useEffect(() => {
+    return () => {
+      publishCombatEnemyControlsBottom(null);
+    };
+  }, []);
+
+  const focusedTokenPreview = useMemo<HoveredTokenPreview | null>(() => {
+    if (isCardStageOpen || !focusedMove) return null;
+    const card = cards.find((c) => c.enemy.instanceId === focusedMove.instanceId);
+    const move = card?.moves.find((m) => m.id === focusedMove.moveId);
     if (!move) return null;
-    return { instanceId: active.instanceId, tone: move.preview?.tone };
-  }, [isCardStageOpen, hoveredMove, focusedMove, cards]);
+    return { instanceId: focusedMove.instanceId, tone: move.preview?.tone };
+  }, [isCardStageOpen, focusedMove, cards]);
+
+  const isCardStageOpenRef = useRef(isCardStageOpen);
+  const focusedTokenPreviewRef = useRef(focusedTokenPreview);
+  useEffect(() => {
+    isCardStageOpenRef.current = isCardStageOpen;
+    focusedTokenPreviewRef.current = focusedTokenPreview;
+    if (isCardStageOpen) {
+      hoveredPointerMoveRef.current = null;
+      hoveredTokenBridgeRef.current?.(null);
+    } else if (hoveredPointerMoveRef.current) {
+      const m = hoveredPointerMoveRef.current;
+      hoveredTokenBridgeRef.current?.({ instanceId: m.instanceId, tone: m.tone });
+    }
+  }, [isCardStageOpen, focusedTokenPreview]);
+
+  // Imperatively push pointer hover highlights straight to PixiEnemyTokens without re-rendering CombatOverlay.
+  const handleMoveHover = useCallback((hovered: HoveredEnemyMove | null) => {
+    hoveredPointerMoveRef.current = hovered;
+    if (isCardStageOpenRef.current) {
+      hoveredTokenBridgeRef.current?.(null);
+      return;
+    }
+    if (hovered) {
+      hoveredTokenBridgeRef.current?.({ instanceId: hovered.instanceId, tone: hovered.tone });
+    } else {
+      hoveredTokenBridgeRef.current?.(focusedTokenPreviewRef.current);
+    }
+  }, []);
 
   const handleMove = useCallback((enemy: ClientCombatEnemy, move: EnemyMove) => {
     if (move.action) {
@@ -472,13 +513,14 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         justBlockedIds={justBlockedIds}
         fameDelta={fameDelta}
         effectKey={count}
-        hoveredTarget={hoveredTokenPreview}
+        hoveredTarget={focusedTokenPreview}
+        hoveredBridgeRef={hoveredTokenBridgeRef}
       />
       <PixiEnemyCard
         enemies={cards}
         onEnemyClick={handleOpenEnemyDetail}
         onMove={handleMove}
-        onMoveHover={setHoveredMove}
+        onMoveHover={handleMoveHover}
       />
 
       {/* The enemies are drawn on the canvas. This is the same row for keyboards and screen readers. */}

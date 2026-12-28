@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   formatEntityName,
   HERO_NAMES,
@@ -54,7 +54,7 @@ interface SkillTokenProps {
 }
 
 /** The token can always be pointed at to read what it does, even when it can't be used. */
-function SkillToken({ skillId, action, label, onUse }: SkillTokenProps) {
+const SkillToken = memo(function SkillToken({ skillId, action, label, onUse }: SkillTokenProps) {
   const textId = useId();
   const src = skillImagePath(skillId);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -83,7 +83,7 @@ function SkillToken({ skillId, action, label, onUse }: SkillTokenProps) {
       </span>
     </span>
   );
-}
+});
 
 interface TacticCardProps {
   readonly tacticId: TacticId;
@@ -93,7 +93,7 @@ interface TacticCardProps {
   readonly onUse: (action: LegalAction) => void;
 }
 
-function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardProps) {
+const TacticCard = memo(function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardProps) {
   const name = formatEntityName(tacticId);
   const spriteData = getTacticSpriteData(tacticId);
   const closeUpHeight = height * TACTIC_CLOSE_UP_SCALE;
@@ -142,7 +142,7 @@ function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardPr
       )}
     </>
   );
-}
+});
 
 interface HeroMatProps {
   /** Index tabs that stick up from the mat's top edge. */
@@ -189,16 +189,26 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
     return () => clearTimeout(timeout);
   }, [spentSlots]);
 
-  if (!player || revealState === REVEAL_HIDDEN) return null;
-
   // Online multiplayer lets non-active players return interactive skills while waiting.
-  const isOwner = !state?.viewerPlayerId || state.viewerPlayerId === player.id;
-  const handleUse = (action: LegalAction) => {
-    if (isMyTurn) sendAction(action, epoch);
-  };
-  const handleReturn = (action: LegalAction) => {
-    if (isOwner) sendAction(action, epoch);
-  };
+  const isOwner = !state?.viewerPlayerId || state.viewerPlayerId === player?.id;
+  const epochRef = useRef(epoch);
+  useEffect(() => {
+    epochRef.current = epoch;
+  }, [epoch]);
+  const handleUse = useCallback(
+    (action: LegalAction) => {
+      if (isMyTurn) sendAction(action, epochRef.current);
+    },
+    [isMyTurn, sendAction],
+  );
+  const handleReturn = useCallback(
+    (action: LegalAction) => {
+      if (isOwner) sendAction(action, epochRef.current);
+    },
+    [isOwner, sendAction],
+  );
+
+  if (!player || revealState === REVEAL_HIDDEN) return null;
 
   const heroName = HERO_NAMES[player.hero as HeroId];
   const nextLevelFame = getNextLevelFame(player.level, player.fame);

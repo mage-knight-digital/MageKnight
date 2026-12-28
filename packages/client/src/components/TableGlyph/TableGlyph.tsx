@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 /**
  * Flat glyphs for the things a Mage Knight spends and does, drawn after the
  * symbols in the corner of every card (boot, head, crossed sword, shield).
@@ -41,7 +43,7 @@ interface TableGlyphProps {
   readonly className?: string;
 }
 
-export function TableGlyph({ name, className }: TableGlyphProps) {
+export const TableGlyph = memo(function TableGlyph({ name, className }: TableGlyphProps) {
   return (
     <svg
       className={className ? `table-glyph ${className}` : "table-glyph"}
@@ -56,4 +58,4 @@ export function TableGlyph({ name, className }: TableGlyphProps) {
       <path d={GLYPH_PATHS[name]} />
     </svg>
   );
-}
+});

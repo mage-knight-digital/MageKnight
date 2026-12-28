@@ -7,7 +7,7 @@
  * answers next to it.
  */
 
-import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
@@ -29,6 +29,7 @@ import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractChoiceOptions, hasAction, type ChoiceOption } from "../../rust/legalActionUtils";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { playSound } from "../../utils/audioManager";
+import { useCombatEnemyControlsBottom } from "../../utils/combatLayoutSync";
 import {
   CARD_CATEGORY_WOUND,
   getCardCategory,
@@ -228,11 +229,19 @@ function WarmedCardSprite({ cardId, height, className, ariaHidden }: WarmedCardS
   );
 }
 
-export function UnifiedCardMenu() {
+export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
   const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { state: interactionState, dispatch } = useCardInteraction();
   const viewport = useViewport();
+  const isStageVisible =
+    interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT ||
+    interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE ||
+    (interactionState.type === CARD_INTERACTION_STATE_COMPLETING && interactionState.isAnswer === true);
+  const inCombat = state?.combat != null;
+  // Wave 4 P2 follow-up: observe data-enemy-controls-bottom live so resizing while ChoicePlates
+  // or CardStage is already open immediately updates beside clearance.
+  const combatEnemyBottomY = useCombatEnemyControlsBottom(isStageVisible && inCombat);
 
   useRegisterOverlay(interactionState.type !== CARD_INTERACTION_STATE_IDLE);
 
@@ -353,7 +362,6 @@ export function UnifiedCardMenu() {
 
   const { cardId } = interactionState;
   const cardName = formatEntityName(cardId);
-  const inCombat = state?.combat != null;
   const stage = getCardStageRect(viewport, { inCombat });
   let bottomClearance = 12;
   let minAsideTop: number | undefined;
@@ -368,11 +376,17 @@ export function UnifiedCardMenu() {
       }
     }
     if (inCombat) {
-      const combatEl = document.querySelector('[data-testid="combat-overlay"]');
-      const rawBottom = combatEl?.getAttribute("data-enemy-controls-bottom");
-      const parsedBottom = rawBottom ? Number(rawBottom) : NaN;
-      if (Number.isFinite(parsedBottom) && parsedBottom > 0) {
-        minAsideTop = parsedBottom + 8;
+      let resolvedBottom = combatEnemyBottomY;
+      if (resolvedBottom === null) {
+        const combatEl = document.querySelector('[data-testid="combat-overlay"]');
+        const rawBottom = combatEl?.getAttribute("data-enemy-controls-bottom");
+        const parsedBottom = rawBottom ? Number(rawBottom) : NaN;
+        if (Number.isFinite(parsedBottom) && parsedBottom > 0) {
+          resolvedBottom = parsedBottom;
+        }
+      }
+      if (resolvedBottom !== null && resolvedBottom > 0) {
+        minAsideTop = resolvedBottom + 8;
       }
     }
   }
@@ -562,4 +576,4 @@ export function UnifiedCardMenu() {
       )}
     </CardStage>
   );
-}
+});

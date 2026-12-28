@@ -94,7 +94,7 @@
   color: var(--text-primary);
   font-size: clamp(1rem, 1.8vw, 1.25rem);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: color 0.2s ease, background-color 0.2s ease;
 }
 
 .site-panel__close:hover {
