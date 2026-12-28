@@ -178,6 +178,10 @@
 }
 
 :is(.hero-mat__skill, .hero-mat__tactic):is(:hover, :focus-visible) + .hero-mat__closer { display: block; }
+.hero-mat__tactic:is(:hover, :focus-visible) + .hero-mat__closer--card {
+  display: flex;
+  align-items: stretch;
+}
 
 .hero-mat__closer-name {
   display: block;
@@ -189,25 +193,39 @@
 }
 
 .hero-mat__closer--card {
-  left: auto;
-  right: 0;
-  width: auto;
-  max-width: min(21em, calc(100vw - 2rem));
+  left: 0;
+  right: auto;
+  width: max-content;
+  max-width: min(29em, calc(100vw - 1.5rem));
   padding: 0;
   overflow: hidden;
+}
+
+.hero-mat__closer--card > .hero-mat__tactic-art {
+  flex: none;
+  align-self: stretch;
 }
 
 .hero-mat__closer-caption {
   display: flex;
   flex-direction: column;
-  gap: 0.18em;
-  padding: 0.55em 0.7em 0.65em;
+  justify-content: center;
+  gap: 0.28em;
+  flex: 1 1 14em;
+  width: 14.5em;
+  min-width: 12em;
+  box-sizing: border-box;
+  padding: 0.65em 0.8em 0.75em;
   background: var(--parchment-surface);
-  border-top: 1px solid var(--brass-rim);
+  border-left: 1px solid var(--brass-rim);
   font-family: var(--font-ui);
   font-size: max(12px, 0.92em);
-  line-height: 1.35;
+  line-height: 1.38;
   color: var(--text-primary);
+}
+
+.hero-mat__closer-caption:only-child {
+  border-left: 0;
 }
 
 .hero-mat__closer-caption-title {
