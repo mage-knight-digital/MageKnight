@@ -323,10 +323,10 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
               type="button"
               className="hero-mat__tab"
               aria-pressed={!isOfferViewVisible && carouselPane === "cards" && handView !== "board"}
-              title="Your hand (W)"
+              title={`Your hand: ${handArray.length} cards, hand limit ${player.handLimit} (W)`}
               onClick={() => showPane("cards")}
             >
-              {`Hand ${handArray.length}`}
+              {`Hand ${handArray.length} / ${player.handLimit}`}
             </button>
             <button
               type="button"

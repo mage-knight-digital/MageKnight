@@ -47,6 +47,13 @@ import {
   hasCustomMapOverride,
 } from "@mage-knight/shared";
 import { HeroHexFace, HeroTile } from "./HeroTile";
+import {
+  HERO_BASE_ARMOR,
+  HERO_BASE_HAND_LIMIT,
+  HERO_STARTING_DECK_SIZE,
+  MANA_LABEL,
+  metaFor,
+} from "./heroMeta";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
 import type { SetupScenarioOption } from "./SetupScreen";
@@ -121,6 +128,9 @@ export function MarchReview({
   const party = seats.filter((seat): seat is HeroId => seat !== null);
   const nonStandardDayNight = getNonStandardDayNightSequence(dayNightSequence);
   const friendlyLabels = formatFriendlyVariantLabels(friendlyVariants);
+  const soloHeroMeta = party.length === 1 && !auctionHeroes ? metaFor(party[0]!) : null;
+  const startingLevel = higherLevelStart?.startingLevel ?? 1;
+  const mapTileCount = mapTiles?.length ?? 0;
 
   return (
     <div className="setup-beat setup-beat--enter setup-march">
@@ -292,24 +302,62 @@ export function MarchReview({
           </p>
         </section>
       ) : (
-        <HeroTile
-          heroes={party}
-          label="Your party"
-          renderHero={(heroId, index, style) => (
-            <div key={heroId} className="setup-hex is-seated" style={style}>
-              <HeroHexFace
-                heroId={heroId}
-                note={
-                  party.length > 1
-                    ? teams?.[index]
-                      ? `${seatName(index)} · ${TEAM_LABELS[teams[index]!]}`
-                      : seatName(index)
-                    : null
-                }
-              />
-            </div>
-          )}
-        />
+        <div className="setup-march__party">
+          <HeroTile
+            heroes={party}
+            label="Your party"
+            renderHero={(heroId, index, style) => (
+              <div key={heroId} className="setup-hex is-seated" style={style}>
+                <HeroHexFace
+                  heroId={heroId}
+                  note={
+                    party.length > 1
+                      ? teams?.[index]
+                        ? `${seatName(index)} · ${TEAM_LABELS[teams[index]!]}`
+                        : seatName(index)
+                      : null
+                  }
+                />
+              </div>
+            )}
+          />
+
+          <section
+            className="setup-march__expedition"
+            aria-label="Expedition summary"
+            data-testid="march-expedition-summary"
+          >
+            <h2 className="setup-march__expedition-title">Expedition summary</h2>
+            <dl className="setup-march__expedition-grid">
+              <div>
+                <dt>{soloHeroMeta ? "Knight" : "Party"}</dt>
+                <dd>
+                  {soloHeroMeta
+                    ? `${soloHeroMeta.name}, ${MANA_LABEL[soloHeroMeta.mana]}`
+                    : `${party.length} Mage Knights`}
+                </dd>
+              </div>
+              <div>
+                <dt>Starting kit</dt>
+                <dd>
+                  {`Level ${startingLevel}, Armor ${HERO_BASE_ARMOR}, Hand limit ${HERO_BASE_HAND_LIMIT}, ${HERO_STARTING_DECK_SIZE} cards`}
+                </dd>
+              </div>
+              {soloHeroMeta && (
+                <div>
+                  <dt>Signatures</dt>
+                  <dd>{soloHeroMeta.signatureCards.map((c) => c.name).join(", ")}</dd>
+                </div>
+              )}
+              {mapTileCount > 0 && (
+                <div>
+                  <dt>Map preview</dt>
+                  <dd>{`${mapTileCount} tiles`}</dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        </div>
       )}
 
       <div className="setup-march__actions">

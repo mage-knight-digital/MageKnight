@@ -149,19 +149,121 @@ export const HERO_COLOR_PALETTE: Record<HeroId, HeroColorPalette> = {
   },
 };
 
+export interface HeroSignatureCard {
+  readonly name: string;
+  readonly expansionNote?: string;
+}
+
+export interface HeroProfile {
+  readonly baseArmor: number;
+  readonly handLimit: number;
+  readonly startingDeckSize: number;
+  readonly signatureCards: readonly [HeroSignatureCard, HeroSignatureCard];
+  readonly playstyle: string;
+}
+
+/** Canonical Level 1 starting profile & signature cards (matches mk-data/src/heroes.rs). */
+export const HERO_BASE_ARMOR = 2 as const;
+export const HERO_BASE_HAND_LIMIT = 5 as const;
+export const HERO_STARTING_DECK_SIZE = 16 as const;
+
+export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
+  [HERO_ARYTHEA]: {
+    baseArmor: HERO_BASE_ARMOR,
+    handLimit: HERO_BASE_HAND_LIMIT,
+    startingDeckSize: HERO_STARTING_DECK_SIZE,
+    signatureCards: [
+      { name: "Battle Versatility" },
+      { name: "Mana Pull", expansionNote: "Lost Legion" },
+    ],
+    playstyle: "Versatile battle-mage who channels dark mana and wounds into raw power.",
+  },
+  [HERO_TOVAK]: {
+    baseArmor: HERO_BASE_ARMOR,
+    handLimit: HERO_BASE_HAND_LIMIT,
+    startingDeckSize: HERO_STARTING_DECK_SIZE,
+    signatureCards: [
+      { name: "Cold Toughness" },
+      { name: "Instinct", expansionNote: "Lost Legion" },
+    ],
+    playstyle: "Stalwart defender with strong elemental blocks and dependable combat turns.",
+  },
+  [HERO_GOLDYX]: {
+    baseArmor: HERO_BASE_ARMOR,
+    handLimit: HERO_BASE_HAND_LIMIT,
+    startingDeckSize: HERO_STARTING_DECK_SIZE,
+    signatureCards: [
+      { name: "Will Focus" },
+      { name: "Crystal Joy", expansionNote: "Lost Legion" },
+    ],
+    playstyle: "Crystal-forging draconum who amplifies cards and builds deep mana reserves.",
+  },
+  [HERO_NOROWAS]: {
+    baseArmor: HERO_BASE_ARMOR,
+    handLimit: HERO_BASE_HAND_LIMIT,
+    startingDeckSize: HERO_STARTING_DECK_SIZE,
+    signatureCards: [
+      { name: "Noble Manners" },
+      { name: "Rejuvenate", expansionNote: "Lost Legion" },
+    ],
+    playstyle: "Elven commander who excels at Influence, healing, and rallying strong units.",
+  },
+  [HERO_WOLFHAWK]: {
+    baseArmor: HERO_BASE_ARMOR,
+    handLimit: HERO_BASE_HAND_LIMIT,
+    startingDeckSize: HERO_STARTING_DECK_SIZE,
+    signatureCards: [
+      { name: "Swift Reflexes" },
+      { name: "Tirelessness" },
+    ],
+    playstyle: "Agile lone blade specializing in swift movement, ranged strikes, and solo tempo.",
+  },
+  [HERO_KRANG]: {
+    baseArmor: HERO_BASE_ARMOR,
+    handLimit: HERO_BASE_HAND_LIMIT,
+    startingDeckSize: HERO_STARTING_DECK_SIZE,
+    signatureCards: [
+      { name: "Savage Harvesting" },
+      { name: "Ruthless Coercion" },
+    ],
+    playstyle: "Fierce orc shaman trading reputation and rough terrain for explosive aggression.",
+  },
+  [HERO_BRAEVALAR]: {
+    baseArmor: HERO_BASE_ARMOR,
+    handLimit: HERO_BASE_HAND_LIMIT,
+    startingDeckSize: HERO_STARTING_DECK_SIZE,
+    signatureCards: [
+      { name: "One with the Land" },
+      { name: "Druidic Paths" },
+    ],
+    playstyle: "Storm druid who bends difficult terrain and nature magic to outmaneuver foes.",
+  },
+};
+
 export interface HeroMeta {
   readonly name: string;
   readonly title: string;
   readonly mana: ManaAffinity;
   readonly flavor: string;
+  readonly baseArmor: number;
+  readonly handLimit: number;
+  readonly startingDeckSize: number;
+  readonly signatureCards: readonly [HeroSignatureCard, HeroSignatureCard];
+  readonly playstyle: string;
 }
 
 export function metaFor(heroId: HeroId): HeroMeta {
+  const profile = HERO_PROFILE[heroId];
   return {
     name: HERO_NAMES[heroId],
     title: HERO_SHORT_TITLE[heroId],
     mana: HERO_MANA[heroId],
     flavor: HERO_LORE[heroId].flavorText,
+    baseArmor: profile.baseArmor,
+    handLimit: profile.handLimit,
+    startingDeckSize: profile.startingDeckSize,
+    signatureCards: profile.signatureCards,
+    playstyle: profile.playstyle,
   };
 }
 

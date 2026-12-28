@@ -9,9 +9,9 @@
   position: fixed;
   top: 0;
   right: 0;
-  width: 50%;
-  min-width: 320px;
-  max-width: 480px;
+  width: min(34vw, 396px);
+  min-width: 300px;
+  max-width: 396px;
   height: 100vh;
   background: var(--plate-surface-raised);
   border-left: 2px solid var(--brass-rim);
@@ -21,7 +21,7 @@
   z-index: 1000;
 
   /* Responsive base font size */
-  font-size: clamp(14px, 1.5vw, 18px);
+  font-size: clamp(14px, 1.35vw, 16px);
 
   /* Slide-in animation */
   transform: translateX(100%);
@@ -131,19 +131,41 @@
   background: var(--border-default);
 }
 
-/* Site artwork container */
+/* Compact cartographic pedestal header for site artwork */
 .site-panel__artwork {
+  position: relative;
   width: 100%;
-  min-height: clamp(140px, 25vw, 200px);
+  min-height: 112px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--table-deep);
+  background:
+    radial-gradient(ellipse 68% 72% at 50% 48%, rgb(212 170 96 / 0.16) 0%, rgb(34 42 58 / 0.65) 56%, rgb(14 19 30 / 0.94) 100%),
+    var(--parchment-surface);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--brass-rim);
+  box-shadow:
+    inset 0 0 0 3px rgb(10 14 22 / 0.52),
+    inset 0 0 0 4px var(--brass-subtle),
+    var(--elev-2);
   overflow: hidden;
-  padding: clamp(12px, 2vw, 20px);
+  padding: 10px 16px;
 }
+
+.site-panel__artwork::before,
+.site-panel__artwork::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  width: 22px;
+  height: 22px;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.site-panel__artwork::before { left: 4px; }
+.site-panel__artwork::after { right: 4px; transform: scaleX(-1); }
 
 .site-panel__artwork-placeholder {
   width: 100%;
@@ -157,7 +179,7 @@
 }
 
 .site-panel__artwork-icon {
-  font-size: clamp(2.5rem, 5vw, 3.5rem);
+  font-size: clamp(2rem, 3.6vw, 2.6rem);
   opacity: 0.5;
 }
 
@@ -168,9 +190,10 @@
 
 .site-panel__artwork-sprite {
   display: block;
-  /* Override inline size for responsive scaling */
-  width: clamp(120px, 35vw, 180px) !important;
-  height: clamp(120px, 35vw, 180px) !important;
+  /* Override inline size for compact pedestal proportions */
+  width: clamp(86px, 10vw, 112px) !important;
+  height: clamp(86px, 10vw, 112px) !important;
+  filter: drop-shadow(0 6px 10px rgb(4 6 14 / 0.72));
 }
 
 /* Fortification Summary - prominent alert box */
@@ -322,6 +345,7 @@
   gap: clamp(4px, 0.6vw, 6px);
   font-weight: 600;
   font-size: clamp(0.95rem, 1.5vw, 1.15rem);
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--text-primary);
 }
 
@@ -636,9 +660,9 @@
   }
 }
 
-/* Large screens */
+/* Large screens: stay neatly within the right corner-plate column so the fanned hand stays clear. */
 @media (min-width: 1200px) {
   .site-panel {
-    max-width: 520px;
+    max-width: 400px;
   }
 }

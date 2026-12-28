@@ -76,8 +76,10 @@ export function useShownHero({ heroes, seats, mySeatIndex }: ShownHeroParams) {
       seats[mySeatIndex] ?? heroes.find((heroId) => !seats.includes(heroId)) ?? heroes[0]!,
     [heroes, mySeatIndex, seats]
   );
+  const activePreviewHeroId = pointedHeroId ?? focusedHeroId;
   return {
-    shownHeroId: pointedHeroId ?? focusedHeroId ?? defaultHeroId,
+    shownHeroId: activePreviewHeroId ?? defaultHeroId,
+    previewHeroId: activePreviewHeroId,
     setPointedHeroId,
     setFocusedHeroId,
   };

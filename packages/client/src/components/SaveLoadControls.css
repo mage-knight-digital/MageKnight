@@ -17,7 +17,8 @@
 }
 
 .save-slot__label {
-  font-size: 0.625rem;
+  font-size: max(12px, 0.78rem);
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--text-faint);
   min-width: 80px;
   text-align: center;
@@ -28,7 +29,7 @@
   border: none;
   border-radius: 3px;
   cursor: pointer;
-  font-size: 0.625rem;
+  font-size: max(12px, 0.78rem);
   font-weight: 600;
   transition: all 0.1s;
 }
@@ -78,5 +79,5 @@
 
 .save-load-controls--compact .save-slot__btn {
   padding: 0.2rem 0.4rem;
-  font-size: 0.6rem;
+  font-size: max(12px, 0.78rem);
 }

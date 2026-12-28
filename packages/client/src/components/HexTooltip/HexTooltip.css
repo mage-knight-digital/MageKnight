@@ -16,8 +16,8 @@
   pointer-events: auto; /* Enable for future interactivity */
   transform-origin: left center;
 
-  /* Responsive font size base - scales with viewport (reduced ~15%) */
-  font-size: clamp(12px, 1.5vw, 24px);
+  /* Compact tabletop marginalia scale */
+  font-size: clamp(13px, 0.95vw, 14px);
 
   /* Page unfold animation - includes vertical centering */
   animation: tooltip-unfold 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
@@ -38,10 +38,11 @@
   background: var(--parchment-surface);
   border: 1px solid var(--brass-rim);
   border-radius: var(--radius-sm);
-  padding: 0.85em;
-  /* Responsive width - scales with viewport for high-DPI displays (reduced ~15%) */
-  min-width: clamp(220px, 24vw, 425px);
-  max-width: clamp(305px, 32vw, 595px);
+  padding: 0.72rem 0.85rem;
+  min-width: 210px;
+  max-width: 320px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   box-shadow: var(--elev-plate);
 }
 
@@ -55,7 +56,7 @@
   border: 1px solid var(--accent);
   background: var(--table-lit);
   color: var(--accent);
-  font-size: clamp(0.85rem, 1.1vw, 0.98rem);
+  font-size: max(12px, 0.85rem);
   font-weight: 700;
   opacity: 0;
   animation: line-appear 0.25s ease-out forwards;
@@ -67,13 +68,13 @@
 .site-tooltip {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.32rem;
 }
 
 .site-tooltip__header {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
 
   /* Staggered animation */
   opacity: 0;
@@ -81,14 +82,17 @@
 }
 
 .site-tooltip__name {
-  font-weight: 700;
-  font-size: clamp(0.95rem, 1.7vw, 1.5rem);
+  font-family: var(--font-title);
+  font-weight: 400;
+  font-size: clamp(14px, 1.05vw, 16px);
+  line-height: 1.15;
   color: var(--text-primary);
 }
 
 .site-tooltip__status {
-  font-size: 0.7em;
-  padding: 0.15em 0.4em;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0.12em 0.45em;
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   background: var(--table-lit);
@@ -97,7 +101,7 @@
 .site-tooltip__divider {
   height: 1px;
   background: var(--border-subtle);
-  margin: 0.3rem 0;
+  margin: 0.22rem 0;
 
   /* Staggered animation */
   opacity: 0;
@@ -107,10 +111,11 @@
 .site-tooltip__line {
   display: flex;
   align-items: flex-start;
-  gap: 0.5em;
-  font-size: clamp(0.9rem, 1.3vw, 1.1rem);
+  gap: 0.45rem;
+  font-size: clamp(12px, 0.92vw, 13.5px);
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--text-secondary);
-  line-height: 1.4;
+  line-height: 1.38;
 
   /* Staggered animation */
   opacity: 0;
@@ -119,23 +124,24 @@
 
 .site-tooltip__line--special {
   color: var(--accent);
-  font-size: clamp(0.9rem, 1.1vw, 0.98rem);
+  font-size: clamp(12px, 0.88vw, 13px);
   font-style: italic;
 }
 
 .site-tooltip__line-icon {
   flex-shrink: 0;
-  width: 1.6em;
+  width: 20px;
   text-align: center;
   display: flex;
   align-items: center;
   justify-content: center;
+  color: var(--brass-trim);
 }
 
-/* Responsive game icons in tooltip lines */
+/* Crisp compact icons in tooltip lines */
 .site-tooltip__line-icon .game-icon {
-  width: clamp(18px, 2.5vw, 36px) !important;
-  height: clamp(18px, 2.5vw, 36px) !important;
+  width: 18px !important;
+  height: 18px !important;
 }
 
 .site-tooltip__line-text {
@@ -205,29 +211,31 @@
 }
 
 .enemy-tooltip__token-back {
-  width: clamp(24px, 3.5vw, 48px);
-  height: clamp(24px, 3.5vw, 48px);
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   object-fit: cover;
   flex-shrink: 0;
 }
 
 .enemy-tooltip__enemy-name {
-  font-weight: 700;
-  font-size: clamp(0.95rem, 1.7vw, 1.5rem);
+  font-family: var(--font-title);
+  font-weight: 400;
+  font-size: clamp(14px, 1.05vw, 16px);
+  line-height: 1.15;
   color: var(--text-primary);
 }
 
 .enemy-tooltip__enemy-stats {
   display: flex;
-  gap: clamp(0.65rem, 1.3vw, 0.85rem);
-  margin-bottom: clamp(0.2rem, 0.5vw, 0.3rem);
+  gap: 0.75rem;
+  margin-bottom: 0.25rem;
 }
 
 .enemy-tooltip__stat {
   display: flex;
   align-items: center;
-  gap: clamp(0.15rem, 0.4vw, 0.3rem);
+  gap: 0.25rem;
 }
 
 .enemy-tooltip__stat-icon {
@@ -235,15 +243,16 @@
   align-items: center;
 }
 
-/* Responsive game icons in enemy stats */
+/* Crisp compact icons in enemy stats */
 .enemy-tooltip__stat-icon .game-icon {
-  width: clamp(18px, 2.5vw, 40px) !important;
-  height: clamp(18px, 2.5vw, 40px) !important;
+  width: 18px !important;
+  height: 18px !important;
 }
 
 .enemy-tooltip__stat-value {
   font-weight: 700;
-  font-size: clamp(0.95rem, 1.7vw, 1.5rem);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--text-primary);
 }
 
@@ -287,8 +296,8 @@
 .enemy-tooltip__ability {
   display: flex;
   align-items: center;
-  gap: clamp(0.35rem, 0.7vw, 0.5rem);
-  font-size: clamp(0.9rem, 1.35vw, 1.15rem);
+  gap: 0.4rem;
+  font-size: 13px;
   color: var(--text-secondary);
   cursor: help;
 }
@@ -299,10 +308,10 @@
   align-items: center;
 }
 
-/* Responsive ability icons */
+/* Compact ability icons */
 .enemy-tooltip__ability-icon .game-icon {
-  width: clamp(17px, 2.1vw, 34px) !important;
-  height: clamp(17px, 2.1vw, 34px) !important;
+  width: 18px !important;
+  height: 18px !important;
 }
 
 .enemy-tooltip__ability-name {
@@ -312,7 +321,7 @@
 
 .enemy-tooltip__ability-desc {
   color: var(--parchment-text-faint);
-  font-size: clamp(0.9rem, 1.1vw, 0.98rem);
+  font-size: 12px;
   margin-left: 0.2rem;
   font-style: italic;
 }
@@ -389,11 +398,12 @@
    Right-click Hint
    ============================================ */
 .hex-tooltip__hint {
-  margin-top: 0.5rem;
-  padding-top: 0.4rem;
+  margin-top: 0.45rem;
+  padding-top: 0.35rem;
   border-top: 1px solid var(--border-subtle);
   color: var(--text-muted);
-  font-size: 0.9em;
+  font-size: 12px;
+  line-height: 1.35;
   text-align: center;
 
   /* Staggered animation */

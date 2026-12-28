@@ -94,6 +94,9 @@
 .offer-view--reward .offer-view__tabs { margin-bottom: 1rem; }
 
 .offer-view__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
   min-height: 32px;
   padding: 0.12rem 0.38rem 0.3rem;
   font-family: var(--font-title);
@@ -106,6 +109,18 @@
   border-bottom: 2px solid transparent;
   cursor: pointer;
   transition: color var(--dur-fast), border-color var(--dur-fast);
+}
+.offer-view__tab-badge {
+  padding: 0.12rem 0.48rem 0.16rem;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.78rem);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.2;
+  color: var(--text-primary);
+  background: var(--parchment-surface);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-xs);
 }
 .offer-view__tab:hover:not([aria-pressed="true"]) { color: var(--text-secondary); border-bottom-color: var(--border-default); }
 .offer-view__tab[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: var(--brass-trim); }
@@ -144,6 +159,23 @@
 /* Clicks between the cards go back to the map (normal mode). */
 .offer-view__row { pointer-events: none; }
 .offer-view__row .piece { pointer-events: auto; }
+
+/* Subtle recessed tabletop card mat sockets grounding each offer piece. */
+.offer-view__slot {
+  padding: 0.38rem;
+  border-radius: 10px;
+  background: rgb(10 14 22 / 0.46);
+  border: 1px solid var(--brass-subtle);
+  box-shadow: inset 0 2px 8px rgb(0 0 0 / 0.56);
+}
+.offer-view__slot--acquirable {
+  border-color: var(--brass-rim);
+  background: rgb(26 24 18 / 0.54);
+}
+.offer-view__slot--monastery {
+  border-color: var(--brass-trim);
+  background: color-mix(in srgb, var(--parchment-tint) 68%, rgb(10 14 22 / 0.6));
+}
 
 .offer-view__footer {
   display: flex;

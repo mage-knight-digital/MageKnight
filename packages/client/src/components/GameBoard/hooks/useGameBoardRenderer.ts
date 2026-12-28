@@ -164,6 +164,7 @@ export function useGameBoardRenderer({
   const flipAnimationInProgressRef = useRef(false);
   const hasDeferredUpdateDuringFlipRef = useRef(false);
   const hasDeferredHeroUpdateDuringIntroRef = useRef(false);
+  const hasSyncedTimeOfDayRef = useRef(false);
   const { sessionIdRef, scheduleTimer, cancelTimer, bumpSession } = useBoardTimers();
 
   const revealingHexKeysRef = useRef<Set<string>>(new Set());
@@ -241,6 +242,7 @@ export function useGameBoardRenderer({
     flipAnimationInProgressRef.current = false;
     hasDeferredUpdateDuringFlipRef.current = false;
     hasDeferredHeroUpdateDuringIntroRef.current = false;
+    hasSyncedTimeOfDayRef.current = false;
     pendingFlipTokenIdsRef.current = new Set();
     pendingFlipTargetsRef.current = [];
     revealedRuinsHexKeysRef.current = new Map();
@@ -255,7 +257,11 @@ export function useGameBoardRenderer({
 
   useEffect(() => {
     if (!isInitialized || !timeOfDay || !backgroundRef.current) return;
-    backgroundRef.current.setNight(timeOfDay === TIME_OF_DAY_NIGHT);
+    const isInitialSync = !hasSyncedTimeOfDayRef.current;
+    hasSyncedTimeOfDayRef.current = true;
+    backgroundRef.current.setNight(timeOfDay === TIME_OF_DAY_NIGHT, {
+      immediate: isInitialSync,
+    });
   }, [isInitialized, timeOfDay, backgroundRef]);
 
   // Map render effect: only re-runs when map structure, tiles, slots, enemies, or shields actually change

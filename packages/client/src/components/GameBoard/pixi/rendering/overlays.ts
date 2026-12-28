@@ -12,9 +12,11 @@ import { Container, Graphics, Polygon, Text, TextStyle } from "pixi.js";
 import type { HexCoord } from "@mage-knight/shared";
 import { hexKey } from "@mage-knight/shared";
 import type { ClientHexState } from "../../../../rust";
+import { PIXI_FONT_UI } from "../../../../utils/pixiFonts";
 import { hexToPixel, getHexVertices, rotatePoint } from "../hexMath";
 import type { WorldLayers, PixelPosition } from "../types";
 import { HEX_SIZE } from "../types";
+import { getCartographicPalette, type CartographicPalette } from "./cartographicPalette";
 
 /**
  * Movement highlight types
@@ -39,25 +41,40 @@ export interface MoveHighlight {
   cost?: number;
 }
 
-/**
- * Colors for movement highlights
- */
-const HIGHLIGHT_COLORS: Record<MoveHighlightType | "hover", number> = {
-  adjacent: 0x00ff00,    // Green - safe move
-  reachable: 0x00ff00,   // Green - safe multi-hop
-  terminal: 0xffa500,    // Orange - triggers combat
-  challenge: 0xff4444,   // Red - challenge rampaging enemies
-  cost_reduction: 0x9966ff, // Purple - terrain cost reduction
-  pursuit_move: 0xff8833, // Amber - pursuing enemy tie-break move
-  underground_travel: 0x33cccc, // Cyan - underground passage travel
-  secret_site: 0xcc66ff, // Magenta - secret dungeon/tomb placement
-  pvp_retreat: 0xff3366, // Crimson - PvP forced retreat destination
-  hover: 0xffffff,       // White - hover highlight
-  none: 0x000000,        // Black - no highlight
-};
+function getHighlightColor(type: MoveHighlightType, palette: CartographicPalette): number {
+  switch (type) {
+    case "adjacent":
+    case "reachable":
+      return palette.reachableFill;
+    case "terminal":
+      return palette.terminal;
+    case "challenge":
+      return palette.challenge;
+    case "cost_reduction":
+      return palette.costReduction;
+    case "pursuit_move":
+      return palette.pursuitMove;
+    case "underground_travel":
+      return palette.undergroundTravel;
+    case "secret_site":
+      return palette.secretSite;
+    case "pvp_retreat":
+      return palette.pvpRetreat;
+    case "none":
+      return 0x000000;
+  }
+}
+
+function getBadgeRimColor(type: MoveHighlightType, palette: CartographicPalette): number {
+  if (type === "adjacent" || type === "reachable") {
+    return palette.costBadgeRim;
+  }
+  return getHighlightColor(type, palette);
+}
 
 const HOVER_BADGE_LABEL = "hex-hover-badge";
 const REACHABILITY_BOUNDARY_LABEL = "reachability-boundary";
+const COST_BADGE_RADIUS = 14;
 
 interface CachedHexOverlay {
   readonly graphics: Graphics;
@@ -66,7 +83,12 @@ interface CachedHexOverlay {
   readonly highlight: MoveHighlight;
 }
 
-const overlayCacheByLayer = new WeakMap<Container, Map<string, CachedHexOverlay>>();
+interface LayerOverlayCache {
+  readonly entries: Map<string, CachedHexOverlay>;
+  readonly isNight: boolean;
+}
+
+const overlayCacheByLayer = new WeakMap<Container, LayerOverlayCache>();
 
 function getHexPolygonPoints(center: PixelPosition, size: number): PixelPosition[] {
   return getHexVertices(size).map((v) => {
@@ -97,13 +119,15 @@ function drawHexOverlayVisual(
   graphics: Graphics,
   points: readonly PixelPosition[],
   highlight: MoveHighlight,
-  isHovered: boolean
+  isHovered: boolean,
+  isNight: boolean
 ): void {
+  const palette = getCartographicPalette(isNight);
   let fillColor = 0x000000;
   let fillAlpha = 0.01;
-  let strokeColor = 0x666666;
+  let strokeColor = 0x5c6678;
   let strokeWidth = 1;
-  let strokeAlpha = 0.3;
+  let strokeAlpha = 0.24;
 
   if (
     highlight.type === "cost_reduction" ||
@@ -114,23 +138,36 @@ function drawHexOverlayVisual(
   ) {
     // Per-hex fill and border so individually selectable targets stand out
     // without merging around excluded interior hexes (e.g. player hex, lakes).
-    const color = HIGHLIGHT_COLORS[highlight.type];
+    const color = getHighlightColor(highlight.type, palette);
     fillColor = color;
     fillAlpha = isHovered ? 0.32 : 0.18;
     strokeColor = color;
     strokeWidth = isHovered ? 3 : 2;
     strokeAlpha = isHovered ? 0.95 : 0.75;
+  } else if (highlight.type === "challenge") {
+    fillColor = palette.challenge;
+    fillAlpha = isHovered ? 0.28 : 0.15;
+    strokeColor = palette.challenge;
+    strokeWidth = isHovered ? 3 : 2;
+    strokeAlpha = isHovered ? 0.95 : 0.78;
+  } else if (highlight.type === "terminal") {
+    fillColor = palette.terminal;
+    fillAlpha = isHovered ? 0.24 : 0.13;
+    strokeColor = palette.terminal;
+    strokeWidth = isHovered ? 2.5 : 0;
+    strokeAlpha = isHovered ? 0.85 : 0;
   } else if (highlight.type !== "none") {
-    fillColor = HIGHLIGHT_COLORS[highlight.type];
-    // Subtle fill - boundary outline handles the main visual
-    fillAlpha = isHovered ? 0.15 : 0.05;
-    // No per-hex stroke - boundary outline handles this
-    strokeColor = 0x000000;
-    strokeAlpha = 0;
+    fillColor = palette.reachableFill;
+    fillAlpha = isHovered ? palette.reachableHoverFillAlpha : palette.reachableFillAlpha;
+    strokeColor = isHovered ? palette.reachableBoundary : 0x000000;
+    strokeWidth = isHovered ? 2 : 0;
+    strokeAlpha = isHovered ? 0.82 : 0;
   } else if (isHovered) {
-    fillAlpha = 0.1;
-    strokeColor = HIGHLIGHT_COLORS.hover;
-    strokeAlpha = 0.5;
+    fillColor = palette.hoverStroke;
+    fillAlpha = 0.08;
+    strokeColor = palette.hoverStroke;
+    strokeWidth = 1.5;
+    strokeAlpha = 0.45;
   }
 
   graphics.clear();
@@ -149,35 +186,52 @@ function clearHoverBadges(layer: Container): void {
 function createCostBadgeElements(
   center: PixelPosition,
   highlight: MoveHighlight,
+  isNight: boolean,
   label?: string
 ): [Graphics, Text] {
+  const palette = getCartographicPalette(isNight);
+  const rimColor = getBadgeRimColor(highlight.type, palette);
   const badgeX = center.x;
-  const badgeY = center.y + HEX_SIZE * 0.5;
+  const badgeY = center.y + HEX_SIZE * 0.48;
 
   const badge = new Graphics();
   if (label !== undefined) badge.label = label;
-  badge.circle(badgeX, badgeY, 12);
-  badge.fill({ color: HIGHLIGHT_COLORS[highlight.type], alpha: 0.9 });
-  badge.stroke({ color: 0x000000, width: 1, alpha: 0.5 });
+  badge.eventMode = "none";
+
+  // Grounded ink contact halo
+  badge.circle(badgeX, badgeY + 1, COST_BADGE_RADIUS + 2);
+  badge.fill({ color: palette.inkHalo, alpha: 0.72 });
+
+  // Slate cartographic medallion with burnished brass/semantic rim
+  badge.circle(badgeX, badgeY, COST_BADGE_RADIUS);
+  badge.fill({ color: palette.costBadgeFill, alpha: 0.96 });
+  badge.stroke({ color: rimColor, width: 2.2, alpha: 0.96 });
 
   const style = new TextStyle({
+    fontFamily: PIXI_FONT_UI,
     fontSize: 14,
     fontWeight: "bold",
-    fill: 0x000000,
+    fill: palette.costBadgeText,
   });
   const costText = new Text({ text: String(highlight.cost), style });
   if (label !== undefined) costText.label = label;
-  costText.anchor.set(0.5, 0.5);
+  costText.eventMode = "none";
+  costText.anchor.set(0.5, 0.52);
   costText.position.set(badgeX, badgeY);
 
   return [badge, costText];
 }
 
-function appendHoverBadge(layer: Container, center: PixelPosition, highlight: MoveHighlight): void {
+function appendHoverBadge(
+  layer: Container,
+  center: PixelPosition,
+  highlight: MoveHighlight,
+  isNight: boolean
+): void {
   // pvp_retreat renders a persistent badge during renderHexOverlays; skip duplicate hover badge.
   if (highlight.type === "pvp_retreat" || highlight.cost === undefined || highlight.cost <= 0) return;
 
-  for (const child of createCostBadgeElements(center, highlight, HOVER_BADGE_LABEL)) {
+  for (const child of createCostBadgeElements(center, highlight, isNight, HOVER_BADGE_LABEL)) {
     layer.addChild(child);
   }
 }
@@ -210,19 +264,19 @@ export function updateHexOverlayHover(
   if (!cache) return;
 
   if (prevKey) {
-    const prev = cache.get(prevKey);
+    const prev = cache.entries.get(prevKey);
     if (prev && !prev.graphics.destroyed) {
-      drawHexOverlayVisual(prev.graphics, prev.points, prev.highlight, false);
+      drawHexOverlayVisual(prev.graphics, prev.points, prev.highlight, false, cache.isNight);
     }
   }
 
   clearHoverBadges(layers.hexOverlays);
 
   if (nextKey) {
-    const next = cache.get(nextKey);
+    const next = cache.entries.get(nextKey);
     if (next && !next.graphics.destroyed) {
-      drawHexOverlayVisual(next.graphics, next.points, next.highlight, true);
-      appendHoverBadge(layers.hexOverlays, next.center, next.highlight);
+      drawHexOverlayVisual(next.graphics, next.points, next.highlight, true, cache.isNight);
+      appendHoverBadge(layers.hexOverlays, next.center, next.highlight, cache.isNight);
     }
   }
 }
@@ -253,7 +307,8 @@ export function renderHexOverlays(
   showCoordinates?: boolean,
   excludeHexKeys?: Set<string>,
   onHexRightClick?: (coord: HexCoord) => void,
-  showTileNames?: boolean
+  showTileNames?: boolean,
+  isNight: boolean = false
 ): void {
   // Reuse existing hex overlay Graphics in place so hover/state re-renders keep
   // valid Pixi v8 relativeGroupTransform/worldTransform values for EventBoundary hit-testing.
@@ -304,7 +359,7 @@ export function renderHexOverlays(
     }
 
     const hexPoints = getHexPolygonPoints({ x, y }, HEX_SIZE);
-    drawHexOverlayVisual(graphics, hexPoints, highlight, isHovered);
+    drawHexOverlayVisual(graphics, hexPoints, highlight, isHovered, isNight);
 
     // Constrain hit-testing strictly to the hex fill boundary so thicker strokes
     // (e.g. cost_reduction) cannot bleed across shared edges into adjacent hexes.
@@ -373,7 +428,7 @@ export function renderHexOverlays(
 
     // Persistent cost badge for PvP forced retreat targets (no HOVER_BADGE_LABEL so clearHoverBadges leaves it intact).
     if (highlight.type === "pvp_retreat" && highlight.cost !== undefined && highlight.cost > 0) {
-      decorations.push(...createCostBadgeElements(hexWorldPos, highlight));
+      decorations.push(...createCostBadgeElements(hexWorldPos, highlight, isNight));
     }
 
     // Add coordinate label if debug option is enabled
@@ -398,7 +453,7 @@ export function renderHexOverlays(
     // Add tile name label if debug option is enabled
     if (showTileNames && hex.tileId) {
       const tileStyle = new TextStyle({
-        fontSize: 10,
+        fontSize: 12,
         fontWeight: "bold",
         fill: 0xffff88,
         stroke: { color: 0x000000, width: 3 },
@@ -415,12 +470,12 @@ export function renderHexOverlays(
     }
   }
 
-  overlayCacheByLayer.set(layers.hexOverlays, nextCache);
+  overlayCacheByLayer.set(layers.hexOverlays, { entries: nextCache, isNight });
 
   for (const decoration of decorations) {
     layers.hexOverlays.addChild(decoration);
   }
   if (hoveredEntry) {
-    appendHoverBadge(layers.hexOverlays, hoveredEntry.center, hoveredEntry.highlight);
+    appendHoverBadge(layers.hexOverlays, hoveredEntry.center, hoveredEntry.highlight, isNight);
   }
 }

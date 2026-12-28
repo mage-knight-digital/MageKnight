@@ -47,24 +47,78 @@
 .mana-source-overlay__dice {
   display: flex;
   align-items: center;
-  gap: 0.45em;
-  padding: 0.45em 0.72em;
+  gap: 0.48em;
+  padding: 0.48em 0.74em;
   background: var(--ui-mana-altar) center / 100% 100% no-repeat;
   filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.58));
 }
 
-.mana-source-overlay__die { display: block; }
+.mana-source-overlay__die {
+  position: relative;
+  display: block;
+  padding: 2px;
+  border-radius: 0.55em;
+  background: rgb(7 10 18 / 0.56);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.78), 0 1px 0 rgb(255 244 214 / 0.1);
+}
 
-/* A die is a mana piece with corners. */
-.mana-source-overlay__die .mana-piece { width: 2.75em; height: 2.75em; border-radius: 0.45em; }
+/* Carved 6-sided cube bevel resting inside the stone trough. */
+.mana-source-overlay__die .mana-piece {
+  width: 2.75em;
+  height: 2.75em;
+  border-radius: 0.45em;
+  border: 1px solid color-mix(in srgb, var(--brass-trim) 58%, #0b0f18);
+  box-shadow:
+    inset 0 2px 2px rgb(255 250 232 / 0.28),
+    inset 0 -3px 4px rgb(6 9 16 / 0.58),
+    0 2px 5px rgb(4 6 12 / 0.75);
+}
 
-/* Black by day and gold by night: still there, but of no use. */
-.mana-source-overlay__die--depleted { opacity: 0.45; }
+/* Black by day and gold by night: dimmed cube face with explicit sun-slash / crescent lock badge. */
+.mana-source-overlay__die--depleted .mana-piece {
+  filter: saturate(0.32) brightness(0.52);
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.72),
+    0 1px 2px rgb(0 0 0 / 0.5);
+}
 
-/* Taken: only its place is left until it is rolled again. */
+.mana-source-overlay__dormant-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 1.25em;
+  height: 1.25em;
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 50%;
+  background: var(--table-deep);
+  border: 1px solid var(--brass-rim);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.82);
+  pointer-events: none;
+}
+
+.mana-source-overlay__dormant-badge.is-day {
+  color: #f6e09a;
+}
+
+.mana-source-overlay__dormant-badge.is-night {
+  color: #a9c7f0;
+  border-color: #7c95c2;
+}
+
+.mana-source-overlay__dormant-svg {
+  display: block;
+  width: 72%;
+  height: 72%;
+}
+
+/* Taken: only its recessed trough slot remains until it is rolled again. */
 .mana-source-overlay__die--gone .mana-piece {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--table-line);
+  background: rgb(10 14 24 / 0.48);
+  border-color: var(--table-line);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.7);
 }
 .mana-source-overlay__die--gone .mana-piece img { opacity: 0.2; }
 

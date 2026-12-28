@@ -18,12 +18,7 @@ import {
 import { hexToPixel, getHexVertices, rotatePoint } from "../hexMath";
 import type { WorldLayers, PixelPosition } from "../types";
 import { HEX_SIZE } from "../types";
-
-/**
- * Colors for boundary outlines
- */
-const BOUNDARY_COLOR_SAFE = 0x00ff00; // Green - safe movement
-const BOUNDARY_COLOR_TERMINAL = 0xffa500; // Orange - triggers combat
+import { getCartographicPalette } from "./cartographicPalette";
 
 /**
  * For a pointy-top hex with y-down screen coordinates,
@@ -152,30 +147,32 @@ function computeBoundaryEdges(
 function renderBoundaryEdges(
   graphics: Graphics,
   edges: BoundaryEdge[],
-  color: number
+  strokeColor: number,
+  glowColor: number,
+  inkHaloColor: number
 ): void {
   if (edges.length === 0) return;
 
-  // Draw outer glow (black shadow)
+  // Dark cartographic ink casing so the perimeter holds on sunlit plains and forest alike
   for (const edge of edges) {
     graphics.moveTo(edge.start.x, edge.start.y);
     graphics.lineTo(edge.end.x, edge.end.y);
   }
-  graphics.stroke({ color: 0x000000, width: 6, alpha: 0.4, cap: "round", join: "round" });
+  graphics.stroke({ color: inkHaloColor, width: 6.5, alpha: 0.62, cap: "round", join: "round" });
 
-  // Draw colored glow
+  // Soft atmospheric halo
   for (const edge of edges) {
     graphics.moveTo(edge.start.x, edge.start.y);
     graphics.lineTo(edge.end.x, edge.end.y);
   }
-  graphics.stroke({ color, width: 4, alpha: 0.6, cap: "round", join: "round" });
+  graphics.stroke({ color: glowColor, width: 4.5, alpha: 0.42, cap: "round", join: "round" });
 
-  // Draw main line
+  // Crisp cartographic brass/celadon outer perimeter
   for (const edge of edges) {
     graphics.moveTo(edge.start.x, edge.start.y);
     graphics.lineTo(edge.end.x, edge.end.y);
   }
-  graphics.stroke({ color, width: 2, alpha: 1.0, cap: "round", join: "round" });
+  graphics.stroke({ color: strokeColor, width: 2.5, alpha: 0.96, cap: "round", join: "round" });
 }
 
 /**
@@ -217,7 +214,8 @@ export function renderReachabilityBoundary(
   reachableHexes: readonly ReachableHex[],
   validMoveTargets: readonly MoveTarget[],
   playerPosition: HexCoord | null,
-  showDebugLabels: boolean = false
+  showDebugLabels: boolean = false,
+  isNight: boolean = false
 ): void {
   // Remove previous boundary graphics
   const existingBoundaries = layers.hexOverlays.children.filter(
@@ -233,6 +231,8 @@ export function renderReachabilityBoundary(
     return;
   }
 
+  const palette = getCartographicPalette(isNight);
+
   // Compute boundary edges (includes player position)
   const edges = computeBoundaryEdges(reachableHexes, validMoveTargets, playerPosition);
 
@@ -240,24 +240,36 @@ export function renderReachabilityBoundary(
   const safeEdges = edges.filter((e) => !e.isTerminal);
   const terminalEdges = edges.filter((e) => e.isTerminal);
 
-  // Render safe boundaries (green)
+  // Render safe boundaries (warm sunlit sage-brass in Day, moonlit celadon-silver in Night)
   if (safeEdges.length > 0) {
     const safeGraphics = new Graphics();
     safeGraphics.label = "reachability-boundary";
     safeGraphics.eventMode = "none"; // Click-through
 
-    renderBoundaryEdges(safeGraphics, safeEdges, BOUNDARY_COLOR_SAFE);
+    renderBoundaryEdges(
+      safeGraphics,
+      safeEdges,
+      palette.reachableBoundary,
+      palette.reachableBoundaryGlow,
+      palette.inkHalo
+    );
 
     layers.hexOverlays.addChild(safeGraphics);
   }
 
-  // Render terminal boundaries (orange)
+  // Render terminal boundaries (ember terracotta)
   if (terminalEdges.length > 0) {
     const terminalGraphics = new Graphics();
     terminalGraphics.label = "reachability-boundary";
     terminalGraphics.eventMode = "none"; // Click-through
 
-    renderBoundaryEdges(terminalGraphics, terminalEdges, BOUNDARY_COLOR_TERMINAL);
+    renderBoundaryEdges(
+      terminalGraphics,
+      terminalEdges,
+      palette.terminal,
+      palette.terminal,
+      palette.inkHalo
+    );
 
     layers.hexOverlays.addChild(terminalGraphics);
   }

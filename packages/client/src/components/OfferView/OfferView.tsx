@@ -147,6 +147,15 @@ function OfferTable({
   const activeRecruitSlotChoice =
     !isRewardMode && recruitSlotSelection?.epoch === epoch ? recruitSlotSelection : null;
 
+  // Warm every offer tab's atlas sheets as soon as OfferView opens so switching Q/W/E tabs
+  // displays crisp cards immediately without waiting on cold decodes.
+  useEffect(() => {
+    if (!state?.offers) return;
+    warmOfferPaneSheets(OFFER_PANE_UNITS, state.offers);
+    warmOfferPaneSheets(OFFER_PANE_SPELLS, state.offers);
+    warmOfferPaneSheets(OFFER_PANE_ADVANCED_ACTIONS, state.offers);
+  }, [state?.offers]);
+
   // Always land on Units when entering reward mode or advancing to a new reward epoch,
   // while preserving Q/W/E inspection within the same reward and across reconnects.
   const currentRewardEpoch = isRewardMode ? epoch : null;
@@ -268,13 +277,16 @@ function OfferTable({
     availableSpreadHeight === undefined ? undefined : { maxSpreadHeight: availableSpreadHeight },
   );
 
+  const monasteryAaCount = state?.offers.monasteryAdvancedActions.length ?? 0;
   const current = OFFERS.find((offer) => offer.pane === pane);
   const noteText =
     cards.length === 0
       ? "Nothing left in this offer."
       : isRewardMode && pane === OFFER_PANE_UNITS
         ? null
-        : current?.note ?? null;
+        : pane === OFFER_PANE_UNITS && monasteryAaCount > 0
+          ? `${current?.note ?? ""} Includes ${monasteryAaCount} Monastery ${monasteryAaCount === 1 ? "Advanced Action" : "Advanced Actions"} (6 Influence at a Monastery).`
+          : current?.note ?? null;
 
   const showForfeit = isRewardMode && rewardModel?.forfeitAction !== undefined;
   const dialogLabel = isRewardMode && rewardModel ? rewardModel.banner.title : "Offers";
@@ -338,6 +350,11 @@ function OfferTable({
               onFocus={() => warmOfferPaneSheets(offer.pane, state?.offers)}
             >
               {offer.name}
+              {offer.pane === OFFER_PANE_UNITS && monasteryAaCount > 0 && (
+                <span className="offer-view__tab-badge" data-testid="offer-monastery-cue">
+                  {`+${monasteryAaCount} Monastery`}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -399,7 +416,17 @@ function OfferTable({
       {/* Keyed by pane so a fresh row is dealt when the offer changes. */}
       <ul className="offer-view__row piece-row" key={pane} style={{ gap: PIECE_GAP }}>
         {cards.map((card, index) => (
-          <li key={`${card.id}-${index}`} style={{ "--deal-order": index } as CSSProperties}>
+          <li
+            key={`${card.id}-${index}`}
+            className={[
+              "offer-view__slot",
+              card.canAcquire && "offer-view__slot--acquirable",
+              card.isAction && "offer-view__slot--monastery",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            style={{ "--deal-order": index } as CSSProperties}
+          >
             <Piece
               kind={pane === OFFER_PANE_UNITS && !card.isAction ? PIECE_UNIT : PIECE_CARD}
               artId={card.id}
@@ -412,6 +439,14 @@ function OfferTable({
                     ? `${card.acquireLabel} · ${state?.volkareQuest ? "Fearful" : "Indecisive"} (${formatEntityName(card.indecisiveColor)})`
                     : `${state?.volkareQuest ? "Fearful" : "Indecisive"} (${formatEntityName(card.indecisiveColor)})`
                   : card.acquireLabel || undefined
+              }
+              detail={
+                card.detail ??
+                (card.isAction
+                  ? card.canAcquire
+                    ? "Monastery offer"
+                    : "6 Influence at a Monastery"
+                  : undefined)
               }
               hasGoldCaption={card.canAcquire}
               isPicked={

@@ -11,27 +11,80 @@ import { HeroHexFace, HeroTile } from "./HeroTile";
 import { MANA_LABEL, metaFor, openingSentences } from "./heroMeta";
 import type { SeatRow } from "./seats";
 
-const LORE_LENGTH = 420;
+const LORE_LENGTH = 280;
 
 /** A click focuses a button too, but then the pointer already says what to show. */
 function isKeyboardFocus(event: FocusEvent<HTMLElement>): boolean {
   return event.currentTarget.matches(":focus-visible");
 }
 
-/** Who the hero is. */
-export function HeroIntro({ heroId }: { readonly heroId: HeroId }) {
+interface HeroIntroProps {
+  readonly heroId: HeroId;
+  /** True when this hero is currently seated for the active player. */
+  readonly isSeated?: boolean;
+  /** True when the player is previewing an unseated hero before committing. */
+  readonly showSelectionState?: boolean;
+}
+
+/** Who the hero is, with mechanical profile and selection status. */
+export function HeroIntro({
+  heroId,
+  isSeated = false,
+  showSelectionState = false,
+}: HeroIntroProps) {
   const hero = metaFor(heroId);
   return (
-    <section className="setup-feature">
-      <div>
+    <section className="setup-feature setup-feature--hero" aria-label={`${hero.name} profile`}>
+      <div className="setup-hero__head">
+        {showSelectionState && (
+          <p
+            className={`setup-hero__state ${isSeated ? "is-chosen" : "is-preview"}`}
+            data-testid="hero-selection-state"
+          >
+            {isSeated ? "Chosen hero" : "Previewing. Click portrait to choose."}
+          </p>
+        )}
         <h1 className="setup-feature__title">{hero.name}</h1>
         <p className="setup-party__title">{hero.title}</p>
       </div>
+
+      <div className="setup-hero-profile" data-testid="hero-profile-strip">
+        <dl className="setup-hero-profile__stats">
+          <div className="setup-hero-profile__stat">
+            <dt>Base armor</dt>
+            <dd>{hero.baseArmor}</dd>
+          </div>
+          <div className="setup-hero-profile__stat">
+            <dt>Hand limit</dt>
+            <dd>{hero.handLimit}</dd>
+          </div>
+          <div className="setup-hero-profile__stat setup-hero-profile__stat--affinity">
+            <dt>Affinity</dt>
+            <dd className="setup-party__mana">
+              <img src={getManaIconUrl(hero.mana, "glossy")} alt="" />
+              <span>{MANA_LABEL[hero.mana]}</span>
+            </dd>
+          </div>
+        </dl>
+
+        <div className="setup-hero-profile__cards">
+          <span className="setup-hero-profile__label">Signature cards</span>
+          <ul className="setup-hero-profile__card-list">
+            {hero.signatureCards.map((card) => (
+              <li key={card.name} className="setup-hero-profile__card">
+                <span>{card.name}</span>
+                {card.expansionNote && (
+                  <span className="setup-hero-profile__card-note">{card.expansionNote}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <p className="setup-hero-profile__playstyle">{hero.playstyle}</p>
+      </div>
+
       <p className="setup-feature__premise">{openingSentences(hero.flavor, LORE_LENGTH)}</p>
-      <p className="setup-party__mana">
-        <img src={getManaIconUrl(hero.mana, "glossy")} alt="" />
-        {MANA_LABEL[hero.mana]}
-      </p>
     </section>
   );
 }
@@ -122,8 +175,8 @@ interface HeroChoicesProps {
   readonly mySeatIndex: number;
   /** Nameplate line for a seated hero. */
   readonly seatNote: (seatIndex: number) => string | null;
-  /** The hero being introduced elsewhere on the screen. */
-  readonly shownHeroId?: HeroId;
+  /** The hero actively hovered or keyboard-focused (null when resting). */
+  readonly shownHeroId?: HeroId | null;
   readonly disabled?: boolean;
   readonly onPick: (heroId: HeroId) => void;
   /** The hero under the pointer, or null once it has left. */
@@ -151,11 +204,14 @@ export function HeroChoices({
         const seat = seats.indexOf(heroId);
         const isSeated = seat >= 0;
         const isTaken = isSeated && seat !== mySeatIndex;
+        const isPreviewed = Boolean(shownHeroId && heroId === shownHeroId && !isSeated);
         const state = [
-          heroId === shownHeroId ? "is-shown" : "",
+          isPreviewed ? "is-shown" : "",
           isSeated ? "is-seated" : "",
           isTaken ? "is-taken" : "",
-        ].join(" ");
+        ]
+          .filter(Boolean)
+          .join(" ");
         return (
           <button
             key={heroId}

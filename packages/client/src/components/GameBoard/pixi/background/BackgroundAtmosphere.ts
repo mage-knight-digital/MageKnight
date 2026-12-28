@@ -43,23 +43,25 @@ interface ColorPalette {
 }
 
 const DAY_PALETTE: ColorPalette = {
-  center: 0x3b4555,
-  edge: 0x1d2431,
-  dust: [0xf6f1db, 0xdcdbd0, 0xb8c1cf, 0x9a8150, 0xf0dfb0],
+  center: 0x2c374b,
+  edge: 0x18202e,
+  dust: [0xf5df9f, 0xe8cc7d, 0xf6f1db, 0xcda75d, 0xf2e2b6],
 };
 
 const NIGHT_PALETTE: ColorPalette = {
-  center: 0x232c4b,
-  edge: 0x0e1222,
-  dust: [0x9eb0d8, 0x6e7fa8, 0xcfd6e6, 0x5c6b96, 0xdfe6f5],
+  center: 0x161f3a,
+  edge: 0x090d1b,
+  dust: [0xc8e0ff, 0x9bb8e8, 0xe8f2ff, 0x80b2de, 0xd8ebff],
 };
 
 const TIME_OF_DAY_ATTR = "data-time-of-day";
 const TABLE_TILE_SCALE = 0.68;
 const DUST_TEXTURE_SIZE = 32;
-const BLEND_SPEED = 0.0055;
-const DAY_VIGNETTE_ALPHA = 0.72;
-const NIGHT_VIGNETTE_ALPHA = 1.0;
+const TRANSITION_DURATION_MS = 240;
+
+export interface SetNightOptions {
+  readonly immediate?: boolean;
+}
 
 /** Configuration for the atmosphere */
 export interface AtmosphereConfig {
@@ -77,22 +79,80 @@ function readDomIsNight(): boolean {
 
 const VIGNETTE_TEXTURE_SIZE = 256;
 
-function createVignetteCanvas(): HTMLCanvasElement {
+function createAtmosphereLightingCanvas(isNight: boolean): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = VIGNETTE_TEXTURE_SIZE;
   canvas.height = VIGNETTE_TEXTURE_SIZE;
   const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const cx = VIGNETTE_TEXTURE_SIZE * 0.44;
-    const cy = VIGNETTE_TEXTURE_SIZE * 0.42;
-    const radius = Math.SQRT2 * VIGNETTE_TEXTURE_SIZE * 0.72;
-    const gradient = ctx.createRadialGradient(cx, cy, radius * 0.18, cx, cy, radius);
-    gradient.addColorStop(0, "rgba(255, 240, 206, 0.05)");
-    gradient.addColorStop(0.55, "rgba(10, 14, 24, 0.10)");
-    gradient.addColorStop(1, "rgba(4, 6, 14, 0.56)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, VIGNETTE_TEXTURE_SIZE, VIGNETTE_TEXTURE_SIZE);
+  if (!ctx) return canvas;
+
+  const size = VIGNETTE_TEXTURE_SIZE;
+  if (isNight) {
+    // Deep nocturnal indigo glaze so Night shifts the entire Pixi canvas cleanly into moonlight.
+    ctx.fillStyle = "rgba(13, 19, 38, 0.44)";
+    ctx.fillRect(0, 0, size, size);
+
+    // Cool top-left moonlight key matching Art Bible Section 3 (rgb(142 174 238 / 0.16)).
+    const moonKey = ctx.createRadialGradient(
+      size * 0.14,
+      size * 0.14,
+      0,
+      size * 0.14,
+      size * 0.14,
+      size * 0.85
+    );
+    moonKey.addColorStop(0, "rgba(142, 174, 238, 0.2)");
+    moonKey.addColorStop(0.55, "rgba(86, 118, 190, 0.06)");
+    moonKey.addColorStop(1, "rgba(6, 10, 24, 0)");
+    ctx.fillStyle = moonKey;
+    ctx.fillRect(0, 0, size, size);
+
+    // Deep obsidian moonlit edge vignette.
+    const vignette = ctx.createRadialGradient(
+      size * 0.46,
+      size * 0.44,
+      size * 0.22,
+      size * 0.48,
+      size * 0.48,
+      Math.SQRT2 * size * 0.66
+    );
+    vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
+    vignette.addColorStop(0.58, "rgba(6, 10, 24, 0.22)");
+    vignette.addColorStop(1, "rgba(3, 5, 14, 0.74)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, size, size);
+  } else {
+    // Warm top-left candlelit key light matching Art Bible Section 3 (rgb(212 170 96 / 0.14)).
+    const candleKey = ctx.createRadialGradient(
+      size * 0.14,
+      size * 0.14,
+      0,
+      size * 0.14,
+      size * 0.14,
+      size * 0.82
+    );
+    candleKey.addColorStop(0, "rgba(212, 170, 96, 0.15)");
+    candleKey.addColorStop(0.55, "rgba(154, 129, 80, 0.04)");
+    candleKey.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = candleKey;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle cool-charcoal lower-right falloff.
+    const vignette = ctx.createRadialGradient(
+      size * 0.44,
+      size * 0.42,
+      size * 0.24,
+      size * 0.46,
+      size * 0.46,
+      Math.SQRT2 * size * 0.68
+    );
+    vignette.addColorStop(0, "rgba(255, 244, 214, 0.03)");
+    vignette.addColorStop(0.6, "rgba(10, 14, 24, 0.12)");
+    vignette.addColorStop(1, "rgba(5, 8, 16, 0.54)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, size, size);
   }
+
   return canvas;
 }
 
@@ -126,8 +186,7 @@ function createCompositedBackdropCanvas(
   height: number,
   tileTexture: Texture | null,
   palette: ColorPalette,
-  vignetteCanvas: HTMLCanvasElement,
-  vignetteAlpha: number
+  lightingCanvas: HTMLCanvasElement
 ): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(width));
@@ -158,10 +217,7 @@ function createCompositedBackdropCanvas(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
-  ctx.save();
-  ctx.globalAlpha = vignetteAlpha;
-  ctx.drawImage(vignetteCanvas, 0, 0, canvas.width, canvas.height);
-  ctx.restore();
+  ctx.drawImage(lightingCanvas, 0, 0, canvas.width, canvas.height);
 
   return canvas;
 }
@@ -192,7 +248,8 @@ export class BackgroundAtmosphere {
   // Borrowed from Pixi Assets cache — never destroyed by this class.
   private dayTileTexture: Texture | null = null;
   private nightTileTexture: Texture | null = null;
-  private vignetteCanvas: HTMLCanvasElement | null = null;
+  private dayLightingCanvas: HTMLCanvasElement | null = null;
+  private nightLightingCanvas: HTMLCanvasElement | null = null;
   private dustContainer: Container;
   private dustTexture: Texture | null = null;
   private dustMotes: DustMote[] = [];
@@ -264,10 +321,18 @@ export class BackgroundAtmosphere {
     this.spawnDustMotes();
   }
 
-  /** Set day/night state (transitions smoothly via alpha cross-fade) */
-  setNight(isNight: boolean): void {
+  getNightBlend(): number {
+    return this.nightBlend;
+  }
+
+  getTargetNightBlend(): number {
+    return this.targetNightBlend;
+  }
+
+  /** Set day/night state (cross-fades smoothly, or snaps immediately in reduced motion / software WebGL / initial sync). */
+  setNight(isNight: boolean, options?: SetNightOptions): void {
     this.targetNightBlend = isNight ? 1 : 0;
-    if (prefersReducedMotion()) {
+    if (options?.immediate || prefersReducedMotion() || isSoftwareWebGLRenderer()) {
       this.nightBlend = this.targetNightBlend;
       this.syncSurfaceAlphas();
       this.updateDustTints();
@@ -280,7 +345,10 @@ export class BackgroundAtmosphere {
     }
     this.domObserver = new MutationObserver(() => {
       if (!this.isDestroyed) {
-        this.setNight(readDomIsNight());
+        const nextIsNight = readDomIsNight();
+        // Snap immediately when DOM attribute is toggled directly while no ticker step has run yet
+        // or when reduced-motion / software WebGL is active.
+        this.setNight(nextIsNight, { immediate: !this.tickerCallback });
       }
     });
     this.domObserver.observe(document.documentElement, {
@@ -318,8 +386,11 @@ export class BackgroundAtmosphere {
   }
 
   private rebuildCompositedBackdrops(): void {
-    if (!this.vignetteCanvas) {
-      this.vignetteCanvas = createVignetteCanvas();
+    if (!this.dayLightingCanvas) {
+      this.dayLightingCanvas = createAtmosphereLightingCanvas(false);
+    }
+    if (!this.nightLightingCanvas) {
+      this.nightLightingCanvas = createAtmosphereLightingCanvas(true);
     }
     this.destroyBackdropSprites();
 
@@ -329,8 +400,7 @@ export class BackgroundAtmosphere {
         this.height,
         this.dayTileTexture,
         DAY_PALETTE,
-        this.vignetteCanvas,
-        DAY_VIGNETTE_ALPHA
+        this.dayLightingCanvas
       ),
       true
     );
@@ -340,8 +410,7 @@ export class BackgroundAtmosphere {
         this.height,
         this.nightTileTexture,
         NIGHT_PALETTE,
-        this.vignetteCanvas,
-        NIGHT_VIGNETTE_ALPHA
+        this.nightLightingCanvas
       ),
       true
     );
@@ -462,11 +531,13 @@ export class BackgroundAtmosphere {
 
   private update(deltaMs: number): void {
     let paletteChanged = false;
-    if (Math.abs(this.nightBlend - this.targetNightBlend) > 0.002) {
-      const step = Math.min(1, BLEND_SPEED * deltaMs);
-      this.nightBlend += (this.targetNightBlend - this.nightBlend) * step;
-      if (Math.abs(this.nightBlend - this.targetNightBlend) <= 0.002) {
+    if (this.nightBlend !== this.targetNightBlend) {
+      const maxDelta = Math.max(0, deltaMs) / TRANSITION_DURATION_MS;
+      const diff = this.targetNightBlend - this.nightBlend;
+      if (Math.abs(diff) <= maxDelta || prefersReducedMotion() || isSoftwareWebGLRenderer()) {
         this.nightBlend = this.targetNightBlend;
+      } else {
+        this.nightBlend += Math.sign(diff) * maxDelta;
       }
       this.syncSurfaceAlphas();
       paletteChanged = true;
@@ -553,10 +624,15 @@ export class BackgroundAtmosphere {
       this.dustTexture = null;
     }
     this.destroyBackdropSprites();
-    if (this.vignetteCanvas) {
-      this.vignetteCanvas.width = 0;
-      this.vignetteCanvas.height = 0;
-      this.vignetteCanvas = null;
+    if (this.dayLightingCanvas) {
+      this.dayLightingCanvas.width = 0;
+      this.dayLightingCanvas.height = 0;
+      this.dayLightingCanvas = null;
+    }
+    if (this.nightLightingCanvas) {
+      this.nightLightingCanvas.width = 0;
+      this.nightLightingCanvas.height = 0;
+      this.nightLightingCanvas = null;
     }
     this.dayTileTexture = null;
     this.nightTileTexture = null;

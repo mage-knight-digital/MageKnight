@@ -21,6 +21,7 @@ import {
   TABLE_GLYPH_FORTIFIED,
   TABLE_GLYPH_HEAL,
   TABLE_GLYPH_INFLUENCE,
+  TABLE_GLYPH_MANA,
   TABLE_GLYPH_UNFORTIFIED,
   type TableGlyphName,
 } from "../TableGlyph";
@@ -35,6 +36,7 @@ export type GameIconType =
   | "heal"
   | "spell"
   | "influence"
+  | "mana"
   | "end_turn"
   // Enemy abilities
   | "swift"
@@ -64,6 +66,7 @@ const GLYPH_TYPES: Partial<Record<GameIconType, TableGlyphName>> = {
   fortified: TABLE_GLYPH_FORTIFIED,
   heal: TABLE_GLYPH_HEAL,
   influence: TABLE_GLYPH_INFLUENCE,
+  mana: TABLE_GLYPH_MANA,
   unfortified: TABLE_GLYPH_UNFORTIFIED,
   vampiric: TABLE_GLYPH_HEAL, // TODO: Add dedicated vampiric icon
 };

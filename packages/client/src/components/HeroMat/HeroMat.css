@@ -55,6 +55,7 @@
   font-family: var(--font-ui);
   font-size: max(12px, 1em);
   font-weight: 500;
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.2;
   color: var(--text-secondary);
   background: var(--plate-surface-raised);
@@ -234,9 +235,17 @@
   color: var(--text-secondary);
 }
 
+.hero-mat__hand-limit {
+  display: block;
+  margin-top: 0.08em;
+  font-size: max(12px, 0.88em);
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--text-muted);
+}
+
 .hero-mat__rep-x {
   display: block;
-  font-size: max(11px, 0.9em);
+  font-size: max(12px, 0.9em);
   font-weight: 600;
   color: var(--resist-fire);
 }
@@ -264,7 +273,7 @@
 .hero-mat__piece--negative { width: auto; min-width: 1.6em; padding: 0 0.2em 0.15em; color: #ffab91; }
 
 .hero-mat__next {
-  font-size: max(11px, 0.85em);
+  font-size: max(12px, 0.85em);
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.2;
   color: var(--text-muted);
@@ -315,22 +324,57 @@
 
 .hero-mat__crystals li { display: flex; gap: 0.15em; }
 
-/* Three places for each colour, as printed on the hero card. */
+/* Three carved hexagonal sockets per colour: empty sockets read as deep recessed slate pits with a faint rim. */
 .hero-mat__crystal-slot {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 1.65em;
-  height: 1.9em;
+  width: 1.68em;
+  height: 1.94em;
   overflow: hidden;
-  background: color-mix(in srgb, var(--crystal-color) 32%, var(--table-deep));
-  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.55);
   clip-path: var(--hex-clip);
 }
 
-.hero-mat__crystals li[data-color="red"] { --crystal-color: var(--mana-red); }
-.hero-mat__crystals li[data-color="blue"] { --crystal-color: var(--mana-blue); }
-.hero-mat__crystals li[data-color="green"] { --crystal-color: var(--mana-green); }
-.hero-mat__crystals li[data-color="white"] { --crystal-color: var(--mana-white); }
+.hero-mat__crystal-slot::before {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  clip-path: var(--hex-clip);
+  pointer-events: none;
+}
+
+.hero-mat__crystal-slot--empty {
+  background: color-mix(in srgb, var(--crystal-color) 34%, #0f141f);
+}
+
+.hero-mat__crystal-slot--empty::before {
+  background: radial-gradient(circle at 55% 60%, #141b2a 0%, #0a0e18 72%, #060911 100%);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.88);
+}
+
+.hero-mat__crystal-slot--filled {
+  background: color-mix(in srgb, var(--crystal-color) 88%, #f6f1db);
+}
+
+.hero-mat__crystal-slot--filled::before {
+  background: radial-gradient(
+    circle at 38% 30%,
+    color-mix(in srgb, var(--crystal-color) 52%, #ffffff) 0%,
+    color-mix(in srgb, var(--crystal-color) 42%, var(--table-deep)) 65%,
+    var(--table-deep) 100%
+  );
+}
+
+.hero-mat__crystal {
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 1px 2px rgb(4 6 12 / 0.72));
+}
+
+.hero-mat__crystals li[data-color="red"] { --crystal-color: #c83e2f; }
+.hero-mat__crystals li[data-color="blue"] { --crystal-color: #2d7fc1; }
+.hero-mat__crystals li[data-color="green"] { --crystal-color: #2e9c5b; }
+.hero-mat__crystals li[data-color="white"] { --crystal-color: #c6d0e0; }
 
 @media (prefers-reduced-motion: reduce) {
   .hero-mat--arriving { animation: none; }
