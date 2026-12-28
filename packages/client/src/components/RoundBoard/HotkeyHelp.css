@@ -247,45 +247,61 @@
 
 @media (max-height: 680px) {
   .hotkey-help__modal {
-    max-height: 94vh;
-    padding: 0.85rem 1.4rem 0;
+    max-height: 95vh;
+    padding: 0.65rem 1.35rem 0;
   }
   .hotkey-help__header {
-    margin-bottom: 0.6rem;
-    padding-bottom: 0.45rem;
+    margin-bottom: 0.42rem;
+    padding-bottom: 0.34rem;
   }
   .hotkey-help__title {
-    font-size: 1.55rem;
+    font-size: 1.4rem;
   }
   .hotkey-help__close {
     width: 2rem;
     height: 2rem;
-    font-size: 1.25rem;
+    font-size: 1.2rem;
   }
   .hotkey-help__content {
-    gap: 0.72rem 1.75rem;
-    padding-bottom: 0.9rem;
+    gap: 0.48rem 1.5rem;
+    padding-bottom: 0.65rem;
   }
   .hotkey-help__section-title {
-    margin-bottom: 0.32rem;
-    font-size: 1.15rem;
+    margin-bottom: 0.22rem;
+    font-size: 1.08rem;
   }
   .hotkey-help__grid {
-    gap: 0.26rem 0.72rem;
+    gap: 0.18rem 0.65rem;
   }
   .hotkey-help__key {
-    padding: 0.08rem 0.44rem 0.14rem;
+    padding: 0.06rem 0.4rem 0.1rem;
     font-size: 12px;
   }
   .hotkey-help__desc {
-    font-size: 13px;
-    line-height: 1.22;
+    font-size: 12.5px;
+    line-height: 1.18;
   }
   .hotkey-help__note {
-    margin-top: 0.42rem;
-    padding-top: 0.32rem;
+    margin-top: 0.28rem;
+    padding-top: 0.22rem;
     font-size: 12px;
-    line-height: 1.25;
+    line-height: 1.2;
+  }
+  .hotkey-help__section--terrain {
+    padding-top: 0.34rem;
+  }
+  .hotkey-help__terrain-grid {
+    gap: 0.2rem 0.48rem;
+  }
+  .hotkey-help__terrain-item {
+    padding: 0.16rem 0.44rem;
+    font-size: 12px;
+  }
+}
+
+@media (max-height: 640px) and (min-width: 900px) {
+  .hotkey-help__terrain-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 

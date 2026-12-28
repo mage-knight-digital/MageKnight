@@ -98,6 +98,7 @@ interface TacticCardProps {
   readonly stolenManaDie: ClientStolenDie | null | undefined;
   readonly isPendingPickEffect: boolean;
   readonly height: number;
+  readonly closeUpScale: number;
   readonly action: LegalAction | undefined;
   readonly onUse: (action: LegalAction) => void;
 }
@@ -108,6 +109,7 @@ const TacticCard = memo(function TacticCard({
   stolenManaDie,
   isPendingPickEffect,
   height,
+  closeUpScale,
   action,
   onUse,
 }: TacticCardProps) {
@@ -121,7 +123,7 @@ const TacticCard = memo(function TacticCard({
     isPendingPickEffect,
   });
   const spriteData = getTacticSpriteData(tacticId);
-  const closeUpHeight = height * TACTIC_CLOSE_UP_SCALE;
+  const closeUpHeight = height * closeUpScale;
   const thumb = useWarmedSpriteCanvas(spriteData, `tactic:${tacticId}`, height, CARD_ASPECT, true, false);
   const closeUp = useWarmedSpriteCanvas(
     spriteData,
@@ -205,6 +207,7 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const viewport = useViewport();
   const unit = getCornerPlateUnit(viewport);
   const tacticHeightUnits = viewport.height <= 720 ? 6.1 : TACTIC_HEIGHT_UNITS;
+  const tacticCloseUpScale = viewport.height <= 640 ? 2.1 : TACTIC_CLOSE_UP_SCALE;
   const revealState = useIntroReveal(UI_REVEAL_TIMING.heroMat);
 
   const skillActions = useMemo(() => extractSkillActions(legalActions), [legalActions]);
@@ -436,6 +439,7 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
             stolenManaDie={player.stolenManaDie}
             isPendingPickEffect={player.pending?.kind === PENDING_KIND_TACTIC_DECISION}
             height={unit * tacticHeightUnits}
+            closeUpScale={tacticCloseUpScale}
             action={tacticAction}
             onUse={handleUse}
           />

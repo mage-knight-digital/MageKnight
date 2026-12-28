@@ -454,10 +454,17 @@
   font-family: var(--font-title);
   font-size: 1.2rem;
   color: var(--accent);
+  white-space: nowrap;
 }
 
 .game-over-minimized__actions {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+.game-over-minimized .game-over__btn {
+  padding: 0.42rem 0.9rem;
+  font-size: max(12px, 0.95rem);
+  white-space: nowrap;
 }
