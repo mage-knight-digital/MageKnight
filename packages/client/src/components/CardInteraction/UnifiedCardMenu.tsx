@@ -32,10 +32,11 @@ import { playSound } from "../../utils/audioManager";
 import {
   CARD_CATEGORY_WOUND,
   getCardCategory,
+  getCardManaColor,
   getCardSpriteData,
   getCardSpriteStyle,
 } from "../../utils/cardAtlas";
-import { ChoicePlates, getChoiceQuestion, getOnlyPayment } from "../ChoicePlates";
+import { ChoicePlates, getAutoResolvableSingleChoice, getChoiceQuestion } from "../ChoicePlates";
 import { ManaPiece } from "../ManaPiece";
 import {
   TableGlyph,
@@ -109,13 +110,16 @@ function getBasicDisabledReason(state: ClientGameState | null): string {
   return NOT_PLAYABLE_NOW;
 }
 
-function getPoweredDisabledReason(
+export function getPoweredDisabledReason(
   state: ClientGameState | null,
   player: ClientPlayer | null,
   basicIsLegal: boolean,
+  cardId?: CardId,
 ): string {
   if (!basicIsLegal) return getBasicDisabledReason(state);
   if (state && state.source.dice.length > 0) {
+    const requiredColor = cardId ? getCardManaColor(cardId) : null;
+    if (requiredColor) return `Needs ${requiredColor} mana`;
     if (!hasUsableMana(state, player)) return "Needs mana";
     return "No matching mana";
   }
@@ -223,13 +227,13 @@ export function UnifiedCardMenu() {
     dispatch(answer);
     if (answer.type !== CARD_INTERACTION_ENGINE_CHOICE_REQUIRED) return;
 
-    // Only auto-pay when there is a single actual payment option and no Undo
-    // choice would be skipped.
-    if (canUndo) return;
-    const payment = getOnlyPayment(getAnswers(choiceOptions, answer.pendingChoice.options));
-    if (!payment) return;
-    if (sendAction(payment.action, epoch) === false) return;
-    dispatch({ type: CARD_INTERACTION_SELECT_CHOICE, choiceIndex: payment.choiceIndex, snapshotEpoch: epoch });
+    const autoChoice = getAutoResolvableSingleChoice(
+      getAnswers(choiceOptions, answer.pendingChoice.options),
+      canUndo,
+    );
+    if (!autoChoice) return;
+    if (sendAction(autoChoice.action, epoch) === false) return;
+    dispatch({ type: CARD_INTERACTION_SELECT_CHOICE, choiceIndex: autoChoice.choiceIndex, snapshotEpoch: epoch });
   }, [interactionState, epoch, choiceOptions, player?.pending, canUndo, dispatch, sendAction]);
 
   // If keyboard Undo or another update clears the pending choice while the card is held up, release it.
@@ -449,7 +453,7 @@ export function UnifiedCardMenu() {
                 >
                   {!option.isLegal && (
                     <span className="card-stage__reason">
-                      {getPoweredDisabledReason(state, player, options.basic.isLegal)}
+                      {getPoweredDisabledReason(state, player, options.basic.isLegal, cardId)}
                     </span>
                   )}
                 </button>

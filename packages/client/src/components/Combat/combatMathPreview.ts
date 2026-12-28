@@ -9,6 +9,7 @@ import {
   ABILITY_FORTIFIED,
   ABILITY_SWIFT,
   COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
   ELEMENT_COLD_FIRE,
   ELEMENT_FIRE,
@@ -35,6 +36,14 @@ export interface EnemyMovePreview {
   readonly label: string;
   /** Compact chip displayed inline on the resting move button when points are accumulated. */
   readonly shortBadge: string;
+  readonly tone: EnemyMovePreviewTone;
+}
+
+export interface EnemyStatusReadout {
+  /** Compact live progress line rendered directly under the enemy card when no move button owns the readout. */
+  readonly label: string;
+  /** 0..1 progress fill ratio for the subtle inline meter bar. */
+  readonly progress: number;
   readonly tone: EnemyMovePreviewTone;
 }
 
@@ -270,4 +279,125 @@ export function getBlockMovePreview(
     shortBadge: `-${short}`,
     tone: "warn",
   };
+}
+
+function getElementShortTag(element: Element): string {
+  switch (element) {
+    case ELEMENT_FIRE:
+      return "Fire";
+    case ELEMENT_ICE:
+      return "Ice";
+    case ELEMENT_COLD_FIRE:
+      return "Cold Fire";
+    case ELEMENT_PHYSICAL:
+      return "";
+  }
+}
+
+/**
+ * Always-visible live math readout shown beneath an enemy card whenever no interactive
+ * block/attack move button already displays its live threshold (e.g., short Block in
+ * Block phase, or Siege-gated enemies in Ranged & Siege).
+ */
+export function getEnemyStatusMathReadout(
+  enemy: ClientCombatEnemy,
+  combat: ClientCombatState,
+  accumulator: ClientCombatAccumulator | undefined,
+  hasInteractiveMathMove: boolean,
+  selectedTargets: readonly number[] | undefined,
+  attackTargets: readonly (ClientCombatEnemy | undefined)[],
+): EnemyStatusReadout | null {
+  if (enemy.isDefeated || hasInteractiveMathMove || !accumulator) return null;
+
+  if (combat.phase === COMBAT_PHASE_BLOCK) {
+    if (enemy.isBlocked) return null;
+    const entry = getEnemyAttacks(enemy)[0];
+    if (!entry) return null;
+
+    const isSwift = enemy.abilities.includes(ABILITY_SWIFT);
+    const required = isSwift ? entry.damage * 2 : entry.damage;
+    if (required <= 0) return null;
+
+    const { effective, wasHalved } = calculateEffectiveBlockPower(
+      accumulator.blockElements,
+      entry.element,
+    );
+    const progress = Math.min(1, effective / required);
+    const swiftTag = isSwift ? " Swift" : "";
+    const elemTag = getElementShortTag(entry.element);
+
+    if (effective >= required) {
+      return {
+        label: `✓ Blocks (${effective}/${required})`,
+        progress: 1,
+        tone: "pass",
+      };
+    }
+
+    if (accumulator.block === 0) {
+      const suffix = swiftTag || (elemTag ? ` ${elemTag}` : " Blk");
+      return {
+        label: `0/${required}${suffix}`,
+        progress: 0,
+        tone: "muted",
+      };
+    }
+
+    const short = required - effective;
+    const qualifier = wasHalved
+      ? elemTag
+        ? ` ½ ${elemTag}`
+        : " ½"
+      : swiftTag;
+    return {
+      label: `${effective}/${required}${qualifier} (-${short})`,
+      progress,
+      tone: "warn",
+    };
+  }
+
+  if (combat.phase === COMBAT_PHASE_RANGED_SIEGE) {
+    const hasFortifiedAbility = enemy.abilities.includes(ABILITY_FORTIFIED);
+    const hasSiteOrWallFort = combat.isAtFortifiedSite || combat.isWallFortified;
+    const isDoubleFortified = hasFortifiedAbility && hasSiteOrWallFort;
+    const isFortified = hasFortifiedAbility || hasSiteOrWallFort;
+
+    if (isDoubleFortified) {
+      return { label: "No Ranged/Siege", progress: 0, tone: "muted" };
+    }
+    if (isFortified && accumulator.attack.siege === 0) {
+      return { label: "Needs Siege", progress: 0, tone: "warn" };
+    }
+  }
+
+  if (combat.phase === COMBAT_PHASE_RANGED_SIEGE || combat.phase === COMBAT_PHASE_ATTACK) {
+    const preview = getAttackMovePreview(enemy, combat, accumulator, selectedTargets, attackTargets);
+    if (!preview) return null;
+    const isRangedPhase = combat.phase === COMBAT_PHASE_RANGED_SIEGE;
+    const isFortified =
+      enemy.abilities.includes(ABILITY_FORTIFIED) ||
+      combat.isAtFortifiedSite ||
+      combat.isWallFortified;
+    const usable = isRangedPhase
+      ? isFortified
+        ? accumulator.attack.siegeElements
+        : addElements(accumulator.attack.rangedElements, accumulator.attack.siegeElements)
+      : addElements(
+          accumulator.attack.normalElements,
+          accumulator.attack.rangedElements,
+          accumulator.attack.siegeElements,
+        );
+    const { effective } = calculateEffectiveAttackPower(
+      usable,
+      enemy.effectiveResistances ?? enemy.resistances,
+    );
+    const armor = Math.max(1, enemy.effectiveArmor);
+    return {
+      label: preview.tone === "muted" ? preview.shortBadge : preview.label,
+      progress: Math.min(1, effective / armor),
+      tone: preview.tone,
+    };
+  }
+
+  return null;
 }

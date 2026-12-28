@@ -15,7 +15,9 @@ import {
   UI_REVEAL_TIMING,
 } from "../../contexts/GameIntroContext";
 import {
+  extractBlockActions,
   extractSiteActions,
+  extractSubsetSelectOptions,
   extractTurnOptions,
   findAction,
   getBlockedSiteInteractionReason,
@@ -29,6 +31,8 @@ import {
   PVP_SUB_PHASE_ASSIGN_DAMAGE,
   PVP_SUB_PHASE_ATTACK,
   PVP_SUB_PHASE_BLOCK,
+  type ClientCombatAccumulator,
+  type ClientCombatState,
   type ClientPvpCombatState,
   type LegalAction,
 } from "../../rust/types";
@@ -62,6 +66,8 @@ export interface TurnSealState {
   readonly label: string;
   readonly title: string;
   readonly disabled: boolean;
+  /** Quiet antique bronze demotion when advancing phase would leave usable Block/Attack unspent. */
+  readonly isDemoted?: boolean;
 }
 
 /**
@@ -100,19 +106,59 @@ export interface CombatSealState extends TurnSealState {
   readonly phaseMove?: { readonly label: string; readonly action: LegalAction };
 }
 
+/**
+ * True when the player holds unspent Block or Attack points AND can legally apply them
+ * against at least one living enemy in the current combat phase.
+ */
+export function hasUnusedCombatPoints(
+  combat: ClientCombatState | null | undefined,
+  legalActions: LegalAction[],
+  accumulator: ClientCombatAccumulator | undefined,
+): boolean {
+  if (!combat || !accumulator || combat.isCombatWon) return false;
+  if (combat.phase === COMBAT_PHASE_BLOCK) {
+    return accumulator.block > 0 && extractBlockActions(legalActions).length > 0;
+  }
+  if (combat.phase === COMBAT_PHASE_RANGED_SIEGE) {
+    return (
+      accumulator.attack.ranged + accumulator.attack.siege > 0 &&
+      (findAction(legalActions, ACTION_RESOLVE_ATTACK) !== undefined ||
+        extractSubsetSelectOptions(legalActions).length > 0)
+    );
+  }
+  if (combat.phase === COMBAT_PHASE_ATTACK) {
+    return (
+      accumulator.attack.normal + accumulator.attack.ranged + accumulator.attack.siege > 0 &&
+      (findAction(legalActions, ACTION_RESOLVE_ATTACK) !== undefined ||
+        extractSubsetSelectOptions(legalActions).length > 0)
+    );
+  }
+  return false;
+}
+
 /** An attack under way comes before moving on: pick, strike, then the next phase. */
 export function resolveCombatSealState(
   phase: CombatPhase,
   legalActions: LegalAction[],
   isMyTurn: boolean,
-  isWon = false
+  isWon = false,
+  hasUnusedPoints = false,
 ): CombatSealState {
   const endPhase = extractTurnOptions(legalActions).endCombatPhaseAction;
   const strike = findAction(legalActions, ACTION_RESOLVE_ATTACK);
   const confirm = findAction(legalActions, ACTION_SUBSET_CONFIRM);
   const attack = strike ?? confirm;
   const phaseSeal = isWon ? PHASE_SEALS[COMBAT_PHASE_ATTACK] : PHASE_SEALS[phase];
-  if (!attack) return { ...phaseSeal, action: endPhase, disabled: !isMyTurn || endPhase == null };
+  if (!attack) {
+    const isDemoted = !isWon && hasUnusedPoints && isMyTurn && endPhase != null;
+    return {
+      label: phaseSeal.label,
+      title: isDemoted ? `Unused points. ${phaseSeal.title}` : phaseSeal.title,
+      action: endPhase,
+      disabled: !isMyTurn || endPhase == null,
+      ...(isDemoted ? { isDemoted: true } : {}),
+    };
+  }
   return {
     ...(strike ? RESOLVE_ATTACK_SEAL : CONFIRM_TARGETS_SEAL),
     action: attack,
@@ -191,6 +237,7 @@ export function TurnSealButton({
       disabled={sealState.disabled}
       type="button"
       data-testid="end-turn-btn"
+      data-demoted={sealState.isDemoted ? "true" : undefined}
       title={sealState.title}
     >
       <img className="end-turn-seal__icon" src={END_TURN_ICON_URL} alt="" />
@@ -276,8 +323,17 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
   const canDeclareRest = turnOptions.canDeclareRest;
   const canEndMovement = turnOptions.canEndMovement;
   const canAnnounceEndOfRound = turnOptions.canAnnounceEndOfRound;
+  const unusedPoints = state?.combat
+    ? hasUnusedCombatPoints(state.combat, legalActions, player?.combatAccumulator)
+    : false;
   const combatSeal = state?.combat
-    ? resolveCombatSealState(state.combat.phase, legalActions, isMyTurn, state.combat.isCombatWon)
+    ? resolveCombatSealState(
+        state.combat.phase,
+        legalActions,
+        isMyTurn,
+        state.combat.isCombatWon,
+        unusedPoints,
+      )
     : null;
   const pvpSeal =
     !combatSeal && state?.pvpCombat
@@ -327,10 +383,11 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
     }
   };
 
-  // Build seal class names based on intro animation state
+  // Build seal class names based on intro animation state and unused combat point demotion
   const sealClassNames = [
     "end-turn-seal",
     sealAnimState === "revealing" && "end-turn-seal--intro-reveal",
+    sealState.isDemoted && "end-turn-seal--demoted",
   ]
     .filter(Boolean)
     .join(" ");

@@ -132,7 +132,12 @@ export function CombatPhaseTrack({
                   aria-hidden="true"
                 />
               )}
-              <span className="phase-track__hex"><TableGlyph name={step.glyph} /></span>
+              <span
+                key={isCurrent ? `${step.phase}-active` : step.phase}
+                className={isCurrent ? "phase-track__hex phase-track__hex--pulse" : "phase-track__hex"}
+              >
+                <TableGlyph name={step.glyph} />
+              </span>
               <span className="phase-track__label">{formatCombatPhase(step.phase)}</span>
             </li>
           );

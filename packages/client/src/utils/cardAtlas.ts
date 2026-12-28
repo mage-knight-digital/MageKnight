@@ -1,3 +1,12 @@
+import {
+  CARD_MARCH,
+  CARD_RAGE,
+  MANA_BLUE,
+  MANA_GREEN,
+  MANA_RED,
+  MANA_WHITE,
+  type BasicManaColor,
+} from "@mage-knight/shared";
 import type { CardId, UnitId, TacticId } from "../rust/types";
 import { assetUrl } from "../assets/assetPaths";
 
@@ -802,6 +811,54 @@ export function getUnitSpriteData(unitId: UnitId): SpriteData | null {
   if (!resolved) return null;
 
   return buildSpriteData(sheet, resolved, position.col);
+}
+
+const BASIC_MANA_COLOR_SET: ReadonlySet<string> = new Set<BasicManaColor>([
+  MANA_RED,
+  MANA_BLUE,
+  MANA_GREEN,
+  MANA_WHITE,
+]);
+
+/** Static fallback colors for standard basic actions before atlas.json finishes loading (or in headless tests). */
+const FALLBACK_CARD_MANA_COLORS: Readonly<Record<string, BasicManaColor>> = {
+  [CARD_MARCH]: MANA_GREEN,
+  tranquility: MANA_GREEN,
+  concentration: MANA_GREEN,
+  swiftness: MANA_WHITE,
+  promise: MANA_WHITE,
+  mana_draw: MANA_WHITE,
+  stamina: MANA_BLUE,
+  crystallize: MANA_BLUE,
+  determination: MANA_BLUE,
+  [CARD_RAGE]: MANA_RED,
+  threaten: MANA_RED,
+  improvisation: MANA_RED,
+};
+
+/**
+ * Look up the printed mana color required to power a card (basic action, advanced action, or spell).
+ * Returns null for artifacts, wounds, or unknown cards without a single basic mana color.
+ */
+export function getCardManaColor(cardId: CardId): BasicManaColor | null {
+  const id = cardId as string;
+  const baseId = stripHeroPrefix(id);
+
+  if (atlasLoaded && storedAtlasData) {
+    const coloredCategories = ["basic_actions", "advanced_actions", "spells"] as const;
+    for (const category of coloredCategories) {
+      const cards = storedAtlasData.cards[category];
+      const position = cards?.[id] || cards?.[baseId];
+      if (position && typeof position === "object" && "color" in position) {
+        const rawColor = position.color.toLowerCase();
+        if (BASIC_MANA_COLOR_SET.has(rawColor)) {
+          return rawColor as BasicManaColor;
+        }
+      }
+    }
+  }
+
+  return FALLBACK_CARD_MANA_COLORS[id] ?? FALLBACK_CARD_MANA_COLORS[baseId] ?? null;
 }
 
 /**

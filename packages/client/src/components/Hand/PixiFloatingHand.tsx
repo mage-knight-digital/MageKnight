@@ -11,11 +11,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Container, Graphics, Sprite } from "pixi.js";
+import { Container, Graphics, Sprite, Text } from "pixi.js";
 import { CARD_WOUND, formatEntityName, type PlayableCard } from "@mage-knight/shared";
 import type { CardId } from "../../rust/types";
 import { getCardTexture, getPlaceholderTexture } from "../../utils/pixiTextureLoader";
 import { calculateZIndex, CARD_FAN_BASE_SCALE, CARD_FAN_HOVER, type CardFanViewMode } from "../../utils/cardFanLayout";
+import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { playSound } from "../../utils/audioManager";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { useOverlay } from "../../contexts/OverlayContext";
@@ -36,12 +37,13 @@ import { IS_E2E_BRIDGE_ENABLED, registerE2EHandProvider } from "../../e2e/bridge
 import { VIEW_MODE_TRANSITION_MS } from "../../utils/carouselViewModes";
 import { shouldIgnoreHandClick } from "./handPointerGuards";
 import {
+  computeHandCompaction,
   findClickedCardIndex,
   findHoveredCardIndex,
+  getCompactedRestPoses,
   getHandPlacement,
   getHandWidth,
   getRaisedPose,
-  getRestPoses,
   type CardPose,
   type HandPlacement,
 } from "./handFan";
@@ -58,6 +60,9 @@ const CARD_EDGE_WIDTH = 3;
 const PLAYABLE_EDGE_COLOR = 0xf6f4d6;
 const IDLE_EDGE_COLOR = 0x1b2438;
 const IDLE_CARD_TINT = 0x9aa5b8;
+const WOUND_BADGE_BG = 0x7a2a31;
+const WOUND_BADGE_EDGE = 0xe89c8a;
+const WOUND_BADGE_TEXT = 0xfff1e6;
 
 const INTERACTIVE_SELECTOR = 'button, [role="button"], input, select, a, [data-interactive="true"]';
 
@@ -183,9 +188,15 @@ export function PixiFloatingHand({
     return maxHeight > 0 ? maxHeight : undefined;
   }, [viewMode, viewport.height]);
 
+  const playableIndices = useMemo(() => new Set(playableCards.keys()), [playableCards]);
+  const compaction = useMemo(
+    () => computeHandCompaction(hand, playableIndices, viewMode),
+    [hand, playableIndices, viewMode],
+  );
+
   const restPoses = useMemo(
-    () => getRestPoses(cardCount, card.width, viewMode, viewport, card.height),
-    [cardCount, card.width, card.height, viewMode, viewport]
+    () => getCompactedRestPoses(hand, compaction, card.width, viewMode, viewport, card.height),
+    [hand, compaction, card.width, card.height, viewMode, viewport],
   );
 
   // Tuck the fanned hand softly downward while a right-docked scouting panel (e.g. SitePanel)
@@ -196,7 +207,7 @@ export function PixiFloatingHand({
     const base = getHandPlacement(
       viewMode,
       viewport,
-      getHandWidth(cardCount, card.width, viewMode, viewport, card.height),
+      getHandWidth(compaction.primaryIndices.length, card.width, viewMode, viewport, card.height),
       card.height,
       focusBottomClearance,
     );
@@ -205,7 +216,7 @@ export function PixiFloatingHand({
       ...base,
       y: base.y + Math.round(card.height * 0.42),
     };
-  }, [viewMode, viewport, cardCount, card, focusBottomClearance, isTuckedForPanel]);
+  }, [viewMode, viewport, compaction.primaryIndices.length, card, focusBottomClearance, isTuckedForPanel]);
 
   const raisedPoses = useMemo(
     () => restPoses.map((pose) => getRaisedPose(pose, placement, viewport, card)),
@@ -294,17 +305,25 @@ export function PixiFloatingHand({
       for (const child of handContainer.removeChildren()) child.destroy({ children: true });
       cardContainersRef.current.clear();
 
+      const computeCardZIndex = (index: number) => {
+        if (compaction.isCompacted && compaction.stackedIndices.has(index)) {
+          return -10 - index;
+        }
+        return calculateZIndex(index, hand.length, topIndexRef.current);
+      };
+
       hand.forEach((cardId, index) => {
         const rest = restPoses[index];
         const raised = raisedPoses[index];
         if (!rest || !raised) return;
         const isPlayable = playableCards.has(index);
+        const isStackedWound = compaction.isCompacted && compaction.stackedIndices.has(index);
 
         const cardContainer = new Container();
         cardContainer.pivot.set(card.width / 2, card.height);
         cardContainer.eventMode = "none";
-        cardContainer.zIndex = calculateZIndex(index, hand.length, topIndexRef.current);
-        applyPose(cardContainer, hoveredIndexRef.current === index ? raised : rest);
+        cardContainer.zIndex = computeCardZIndex(index);
+        applyPose(cardContainer, !isStackedWound && hoveredIndexRef.current === index ? raised : rest);
 
         const radius = card.width * 0.045;
         const shadow = new Graphics();
@@ -315,7 +334,7 @@ export function PixiFloatingHand({
           card.height + CARD_EDGE_WIDTH * 2,
           radius + CARD_EDGE_WIDTH
         );
-        shadow.fill({ color: 0x050810, alpha: 0.36 });
+        shadow.fill({ color: 0x050810, alpha: isStackedWound ? 0.24 : 0.36 });
         cardContainer.addChild(shadow);
 
         const edge = new Graphics();
@@ -333,7 +352,37 @@ export function PixiFloatingHand({
         sprite.width = card.width;
         sprite.height = card.height;
         if (!isPlayable && cardId !== CARD_WOUND) sprite.tint = IDLE_CARD_TINT;
+        if (isStackedWound) sprite.tint = 0xbfc6d4;
         cardContainer.addChild(sprite);
+
+        if (compaction.isCompacted && compaction.anchorIndex === index) {
+          const badge = new Container();
+          badge.label = "hand-wound-stack-badge";
+          const label = new Text({
+            text: `Wounds ×${compaction.woundCount}`,
+            style: {
+              fontFamily: PIXI_FONT_UI,
+              fontSize: Math.max(12, Math.round(card.width * 0.115)),
+              fontWeight: "700",
+              fill: WOUND_BADGE_TEXT,
+            },
+            resolution: Math.max(window.devicePixelRatio ?? 1, 2),
+          });
+          label.anchor.set(0.5);
+          const padX = 8;
+          const badgeW = Math.min(card.width - 8, Math.ceil(label.width) + padX * 2);
+          const badgeH = Math.max(20, Math.ceil(label.height) + 6);
+          const pill = new Graphics();
+          pill.roundRect(-badgeW / 2, -badgeH / 2, badgeW, badgeH, badgeH / 2);
+          pill.fill({ color: WOUND_BADGE_BG, alpha: 0.96 });
+          pill.stroke({ color: WOUND_BADGE_EDGE, width: 1.4 });
+          if (label.width > badgeW - 10) {
+            label.scale.set((badgeW - 10) / label.width);
+          }
+          badge.addChild(pill, label);
+          badge.position.set(card.width / 2, badgeH / 2 + 6);
+          cardContainer.addChild(badge);
+        }
 
         handContainer.addChild(cardContainer);
         cardContainersRef.current.set(index, cardContainer);
@@ -345,18 +394,19 @@ export function PixiFloatingHand({
     return () => {
       isStale = true;
     };
-  }, [app, overlayLayer, hand, restPoses, raisedPoses, card, isAppReady, handContainerRef, isDestroyedRef, playableCards, rebuildCount]);
+  }, [app, overlayLayer, hand, compaction, restPoses, raisedPoses, card, isAppReady, handContainerRef, isDestroyedRef, playableCards, rebuildCount]);
 
   // Raise the hovered card and settle the rest.
   useEffect(() => {
     if (stagedIndexRef.current !== null || isReturningRef.current) return;
     cardContainersRef.current.forEach((container, index) => {
-      container.zIndex = calculateZIndex(index, cardCount, topIndexRef.current);
-      const pose = index === hoveredIndex ? raisedPoses[index] : restPoses[index];
+      const isStackedWound = compaction.isCompacted && compaction.stackedIndices.has(index);
+      container.zIndex = isStackedWound ? -10 - index : calculateZIndex(index, cardCount, topIndexRef.current);
+      const pose = !isStackedWound && index === hoveredIndex ? raisedPoses[index] : restPoses[index];
       if (pose) poseCard(index, pose, HOVER_DURATION_MS);
     });
     handContainerRef.current?.sortChildren();
-  }, [hoveredIndex, cardCount, raisedPoses, restPoses, poseCard, handContainerRef]);
+  }, [hoveredIndex, cardCount, compaction, raisedPoses, restPoses, poseCard, handContainerRef]);
 
   // The stage gave the card back: return it to the fan and lift the rest of the hand.
   useEffect(() => {
@@ -524,12 +574,16 @@ export function PixiFloatingHand({
       cached = {
         cardCount: restPoses.length,
         topIndex,
-        zOrder: restPoses.map((_, index) => calculateZIndex(index, restPoses.length, topIndex)),
+        zOrder: restPoses.map((_, index) =>
+          compaction.isCompacted && compaction.stackedIndices.has(index)
+            ? -10 - index
+            : calculateZIndex(index, restPoses.length, topIndex),
+        ),
       };
       zOrderCacheRef.current = cached;
     }
     return cached.zOrder;
-  }, [restPoses]);
+  }, [restPoses, compaction]);
 
   const toCanvasPoint = useCallback((clientX: number, clientY: number) => {
     const canvas = app?.canvas;
@@ -546,8 +600,12 @@ export function PixiFloatingHand({
     if (restPoses.length === 0) return null;
     const canvasPoint = toCanvasPoint(clientX, clientY);
     const point = { x: (canvasPoint.x - placement.x) / placement.scale, y: (canvasPoint.y - placement.y) / placement.scale };
-    return findHoveredCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, getZOrder(), card);
-  }, [toCanvasPoint, placement, restPoses, raisedPoses, getZOrder, card]);
+    const hit = findHoveredCardIndex(point, restPoses, raisedPoses, hoveredIndexRef.current, getZOrder(), card);
+    if (hit !== null && compaction.isCompacted && compaction.stackedIndices.has(hit)) {
+      return compaction.anchorIndex;
+    }
+    return hit;
+  }, [toCanvasPoint, placement, restPoses, raisedPoses, getZOrder, card, compaction]);
 
   /** The card visibly under a click, testing each card's rendered pose in depth order. */
   const findClickedCardAt = useCallback((clientX: number, clientY: number): number | null => {

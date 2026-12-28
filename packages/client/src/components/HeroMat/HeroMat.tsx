@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import {
   formatEntityName,
   HERO_NAMES,
@@ -160,6 +160,33 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const skillActions = useMemo(() => extractSkillActions(legalActions), [legalActions]);
   const tacticAction = useMemo(() => extractTurnOptions(legalActions).activateTacticAction, [legalActions]);
 
+  // Track spent crystal slots via render-time comparison for a subtle tactile socket pulse.
+  const currentCrystals = player?.crystals;
+  const [prevCrystals, setPrevCrystals] = useState(currentCrystals);
+  const [spentSlots, setSpentSlots] = useState<ReadonlySet<string>>(() => new Set());
+  if (currentCrystals !== prevCrystals) {
+    const newlySpent = new Set<string>();
+    if (prevCrystals && currentCrystals) {
+      for (const color of CRYSTAL_COLORS) {
+        const before = prevCrystals[color];
+        const after = currentCrystals[color];
+        if (after < before) {
+          for (let slot = after + 1; slot <= before; slot++) {
+            newlySpent.add(`${color}-${slot}`);
+          }
+        }
+      }
+    }
+    setPrevCrystals(currentCrystals);
+    if (newlySpent.size > 0) setSpentSlots(newlySpent);
+  }
+
+  useEffect(() => {
+    if (spentSlots.size === 0) return;
+    const timeout = setTimeout(() => setSpentSlots(new Set()), 420);
+    return () => clearTimeout(timeout);
+  }, [spentSlots]);
+
   if (!player || revealState === REVEAL_HIDDEN) return null;
 
   // Online multiplayer lets non-active players return interactive skills while waiting.
@@ -309,10 +336,17 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
               <span className="visually-hidden">{`${color}: ${count}`}</span>
               {CRYSTAL_SLOTS.map((slot) => {
                 const isFilled = slot <= count;
+                const wasJustSpent = !isFilled && spentSlots.has(`${color}-${slot}`);
                 return (
                   <span
                     key={slot}
-                    className={`hero-mat__crystal-slot ${isFilled ? "hero-mat__crystal-slot--filled" : "hero-mat__crystal-slot--empty"}`}
+                    className={[
+                      "hero-mat__crystal-slot",
+                      isFilled ? "hero-mat__crystal-slot--filled" : "hero-mat__crystal-slot--empty",
+                      wasJustSpent && "hero-mat__crystal-slot--spent",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     data-filled={isFilled ? "true" : "false"}
                     aria-hidden="true"
                   >

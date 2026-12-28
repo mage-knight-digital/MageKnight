@@ -12,7 +12,7 @@ import { useCardInteraction } from "../CardInteraction";
 import { CARD_INTERACTION_STATE_IDLE } from "../CardInteraction/types";
 import { extractChoiceOptions, hasAction } from "../../rust/legalActionUtils";
 import { ACTION_UNDO } from "../../rust/types";
-import { ChoicePlates, getChoiceQuestion } from "../ChoicePlates";
+import { ChoicePlates, getAutoResolvableSingleChoice, getChoiceQuestion } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 
 const DEFAULT_QUESTION = "Choose one";
@@ -29,9 +29,19 @@ export function ChoiceSelection() {
     cardInteractionState.type === CARD_INTERACTION_STATE_IDLE &&
     player?.pending?.pvpTargetPicker == null;
 
-  // One option and no way back leaves nothing to decide. With undo available
-  // the player may still prefer to take the play back, so the plate stays.
-  const onlyOption = isAsking && !canUndo && choiceOptions.length === 1 ? choiceOptions[0] : undefined;
+  const pendingOptions = player?.pending?.options;
+  const answers = useMemo(
+    () =>
+      choiceOptions.map((option) => ({
+        ...option,
+        id: String(option.choiceIndex),
+        text: pendingOptions?.[option.choiceIndex] ?? `Option ${option.choiceIndex + 1}`,
+      })),
+    [choiceOptions, pendingOptions],
+  );
+
+  // Skip 1-option non-payment prompts (and single payments without Undo) instead of showing a 1-button modal.
+  const onlyOption = isAsking ? getAutoResolvableSingleChoice(answers, canUndo) : null;
   const isShown = isAsking && !onlyOption;
 
   useEffect(() => {
@@ -47,11 +57,6 @@ export function ChoiceSelection() {
   );
 
   if (!isShown) return null;
-
-  const answers = choiceOptions.map(({ choiceIndex }) => ({
-    id: String(choiceIndex),
-    text: player?.pending?.options[choiceIndex] ?? `Option ${choiceIndex + 1}`,
-  }));
 
   return (
     <TableQuestion>

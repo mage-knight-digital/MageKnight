@@ -115,9 +115,15 @@ export function getEnemyMoves(
   const targetIndex = attackTargets.indexOf(enemy);
   const target = actions.subsetSelectOptions.find((option) => option.index === targetIndex);
   if (target) {
-    // With no ranged or siege attack out, moving on to the block is the likely move.
-    const isQuiet = combat.phase === COMBAT_PHASE_RANGED_SIEGE && !hasAttack;
     const preview = getAttackMovePreview(enemy, combat, accumulator, selectedTargets, attackTargets);
+    const isTargeted =
+      actions.declaredAttackTargets.includes(enemy.instanceId) ||
+      (selectedTargets?.includes(targetIndex) ?? false);
+    // Reserve bright gold strictly for attacks that can defeat a target now (or active selections).
+    // When accumulator is known (live play), zero/short attacks render in quiet slate with their math readout.
+    const isQuiet = accumulator
+      ? !isTargeted && preview?.tone !== "pass"
+      : combat.phase === COMBAT_PHASE_RANGED_SIEGE && !hasAttack;
     moves.push({ id: "target", label: "Attack this enemy", action: target.action, isQuiet, preview });
   }
 

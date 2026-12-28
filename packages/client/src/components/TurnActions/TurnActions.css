@@ -223,8 +223,25 @@
 
 .end-turn-seal:hover:enabled { filter: brightness(1.1) drop-shadow(0 4px 10px rgb(0 0 0 / 0.68)); }
 .end-turn-seal:active:enabled { transform: scale(0.96); }
+/* Quiet antique bronze when unused Block/Attack points can still be applied to an enemy. */
+.end-turn-seal--demoted {
+  color: var(--text-primary);
+  background:
+    linear-gradient(168deg, rgb(66 56 38 / 0.86) 0%, rgb(38 33 25 / 0.92) 100%),
+    var(--ui-end-turn-seal) center / 100% 100% no-repeat;
+  filter: saturate(0.55) drop-shadow(0 2px 6px rgb(0 0 0 / 0.56));
+}
+.end-turn-seal--demoted .end-turn-seal__text {
+  text-shadow: 0 1px 2px rgb(6 9 16 / 0.85);
+}
+.end-turn-seal--demoted .end-turn-seal__icon {
+  opacity: 0.78;
+}
+.end-turn-seal--demoted:hover:enabled {
+  filter: saturate(0.75) brightness(1.12) drop-shadow(0 3px 8px rgb(0 0 0 / 0.66));
+}
 .end-turn-seal:disabled {
-  color: var(--text-faint);
+  color: var(--text-muted);
   background:
     linear-gradient(160deg, rgb(28 34 48 / 0.72), rgb(18 22 32 / 0.8)),
     var(--ui-end-turn-seal) center / 100% 100% no-repeat;
