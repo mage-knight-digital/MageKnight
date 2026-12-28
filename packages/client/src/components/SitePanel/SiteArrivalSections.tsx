@@ -1,10 +1,12 @@
 import type { SiteOptions } from "@mage-knight/shared";
 import type { ClientHexEnemy } from "../../rust";
+import { getSiteInteractionIconType } from "../HexTooltip/SiteTooltipContent";
 import { GameIcon } from "../Icons";
 import { EnemyDetails } from "./SiteEnemyDetails";
 
 export interface SiteArrivalSectionsProps {
   siteOptions: SiteOptions;
+  siteType?: string;
   enemies?: readonly ClientHexEnemy[];
   hasVariantAmbush?: boolean;
   recruitableUnits: Array<{ id: string; name: string }> | null;
@@ -16,6 +18,7 @@ export interface SiteArrivalSectionsProps {
 
 export function SiteArrivalSections({
   siteOptions,
+  siteType,
   enemies,
   hasVariantAmbush = false,
   recruitableUnits,
@@ -85,7 +88,11 @@ export function SiteArrivalSections({
       {siteOptions.canInteract && siteOptions.interactOptions && (
         <section className="site-panel__section">
           <h3 className="site-panel__section-title">
-            <GameIcon type="influence" size={20} className="site-panel__section-icon" />
+            <GameIcon
+              type={getSiteInteractionIconType(siteType ?? siteOptions.siteType)}
+              size={20}
+              className="site-panel__section-icon"
+            />
             Services
           </h3>
           <div className="site-panel__section-content">

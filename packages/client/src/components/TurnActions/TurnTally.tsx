@@ -74,7 +74,7 @@ export function TurnTally({ player, combat, pvpCombat = null }: TurnTallyProps) 
             ))}
             {availableStolenDie && (
               <li title={`${availableStolenDie.color} die kept by Mana Steal`}>
-                <ManaPiece color={availableStolenDie.color} alt={`${availableStolenDie.color} die from Mana Steal`} />
+                <ManaPiece color={availableStolenDie.color} variant="die" alt={`${availableStolenDie.color} die from Mana Steal`} />
               </li>
             )}
           </ul>

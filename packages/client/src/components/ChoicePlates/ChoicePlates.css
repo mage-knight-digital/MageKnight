@@ -26,6 +26,30 @@
 .choice-plates::before { top: 2px; left: 2px; }
 .choice-plates::after { right: 2px; bottom: 2px; transform: rotate(180deg); }
 
+.choice-plates--alert {
+  border-color: color-mix(in srgb, #b84247 68%, var(--brass-rim));
+}
+
+.choice-plates__header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 0.2rem;
+}
+
+.choice-plates__header .choice-plates__question {
+  margin-bottom: 0;
+}
+
+.choice-plates__medallion {
+  flex: none;
+  width: 2.35rem;
+  height: 2.35rem;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 5px rgb(4 6 12 / 0.72));
+  pointer-events: none;
+}
+
 .choice-plates__question {
   margin-bottom: 0.2rem;
   font-family: var(--font-title);
@@ -40,11 +64,17 @@
   margin-bottom: 0.4rem;
   padding: 0.35rem 0.6rem;
   font-size: max(12px, 1.05rem);
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.35;
   color: var(--text-secondary);
   background: var(--parchment-surface);
   border-left: 2px solid var(--brass-rim);
   border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+}
+
+.choice-plates--alert .choice-plates__note {
+  border-left-color: #b84247;
+  color: var(--alert-text);
 }
 
 .choice-plates__list {

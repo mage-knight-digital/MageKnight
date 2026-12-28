@@ -8,6 +8,7 @@
 import { useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { HERO_NAMES, getUnit } from "@mage-knight/shared";
+import { UI_ART } from "../../assets/ui";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { formatUnitDisplayName } from "../../rust/legalActionUtils";
 import type { ClientEnemyAttackDamage, LegalAction } from "../../rust/types";
@@ -115,6 +116,8 @@ export function DamageAssignmentPanel({
       <ChoicePlates
         question={enemyName ? `Who takes the damage from ${enemyName}?` : "Who takes the damage?"}
         note={note || undefined}
+        medallionSrc={UI_ART.woundSealMedallion}
+        tone="alert"
         plates={plates}
         onSelect={handleSelect}
         onCancel={onCancel}

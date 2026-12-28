@@ -12,6 +12,13 @@ const EVENT_CARD_PLAYED = "cardPlayed" as const;
 const EVENT_UNDONE = "undone" as const;
 const MODE_POWERED = "powered" as const;
 
+const SIDEWAYS_BADGE_LABELS: Readonly<Record<string, string>> = {
+  move: "+1 Move",
+  influence: "+1 Infl",
+  attack: "+1 Attack",
+  block: "+1 Block",
+};
+
 /** Standalone reversible non-card actions that push their own undo frame. */
 const OTHER_REVERSIBLE_EVENTS: ReadonlySet<string> = new Set([
   "playerMoved",
@@ -36,6 +43,8 @@ const PLAYED_CARD_HEIGHT_SHARE = 0.13;
 /** Gaps and margins, as shares of a played card's height. */
 const CARD_GAP_SHARE = 0.09;
 const ROW_MARGIN_SHARE = 0.2;
+/** Vertical padding around played cards inside the leather tray mat. */
+export const PLAYED_CARD_TRAY_PAD_Y = 10;
 
 export interface PlayedCard {
   /** Tells copies of the same card apart, and survives other cards joining the row. */
@@ -67,16 +76,17 @@ type UndoStackEntry =
   | { readonly kind: "card"; readonly play: IndexedCardPlay }
   | { readonly kind: "other" };
 
-/**
- * Pair every card in the play area with its surviving play event. Turn
- * boundaries reset the history and undone plays are popped before matching so
- * taking back a second copy cannot overwrite an earlier copy's metadata.
- */
-export function getPlayedCards(
+interface MatchedCardPlay {
+  readonly key: string;
+  readonly cardId: CardId;
+  readonly play: CardPlayedEvent | undefined;
+}
+
+function matchSurvivingCardPlays(
   playArea: readonly CardId[],
   events: readonly RustEvent[],
   playerId: string,
-): PlayedCard[] {
+): MatchedCardPlay[] {
   const stack: UndoStackEntry[] = [];
   const undoneByCard = new Map<string, IndexedCardPlay[]>();
 
@@ -135,15 +145,93 @@ export function getPlayedCards(
   return playArea.map((cardId) => {
     const copy = seen.get(cardId) ?? 0;
     seen.set(cardId, copy + 1);
-    const play = matchedByCard.get(cardId)?.[copy];
     return {
       key: `${cardId}-${copy}`,
       cardId,
-      isSideways: typeof play?.mode === "object",
-      isPowered: play?.mode === MODE_POWERED,
-      manaColor: play?.mana_color,
+      play: matchedByCard.get(cardId)?.[copy],
     };
   });
+}
+
+/** Format a concise yielded-effect badge (e.g. "+2 Move", "+4 Fire Atk", "+1 Block") for a played card. */
+export function formatPlayedCardEffect(
+  effectDescription: string | undefined,
+  mode?: CardPlayedEvent["mode"],
+): string | null {
+  const raw = effectDescription?.trim();
+  if (raw) {
+    const rangedOrSiege = raw.match(/^(Ranged|Siege)\s+Attack\s+(\d+)(?:\s+(Fire|Ice|ColdFire))?$/i);
+    if (rangedOrSiege) {
+      const kind = rangedOrSiege[1]!;
+      const amount = rangedOrSiege[2]!;
+      const elem = rangedOrSiege[3] ? ` ${rangedOrSiege[3]}` : "";
+      return `+${amount}${elem} ${kind}`;
+    }
+
+    const attack = raw.match(/^Attack\s+(\d+)(?:\s+(Fire|Ice|ColdFire))?$/i);
+    if (attack) {
+      const amount = attack[1]!;
+      const elem = attack[2];
+      return elem ? `+${amount} ${elem} Atk` : `+${amount} Attack`;
+    }
+
+    const simpleStat = raw.match(/^(Move|Block|Influence|Healing|Heal)\s+(\d+)$/i);
+    if (simpleStat) {
+      const stat = simpleStat[1]!.toLowerCase();
+      const amount = simpleStat[2]!;
+      if (stat === "influence") return `+${amount} Infl`;
+      if (stat === "healing" || stat === "heal") return `+${amount} Heal`;
+      return `+${amount} ${stat.charAt(0).toUpperCase()}${stat.slice(1)}`;
+    }
+
+    const gain = raw.match(/^Gain\s+(\d+\s+)?(.+)$/i);
+    if (gain) {
+      const rest = `${gain[1] ?? ""}${gain[2] ?? ""}`.trim();
+      if (rest.length <= 14) return `+${rest}`;
+    }
+
+    if (raw.length <= 16) return raw;
+    return `${raw.slice(0, 15).trimEnd()}…`;
+  }
+
+  if (mode && typeof mode === "object" && "sideways" in mode) {
+    return SIDEWAYS_BADGE_LABELS[mode.sideways] ?? "+1 Sideways";
+  }
+
+  return null;
+}
+
+/**
+ * Pair every card in the play area with its surviving play event. Turn
+ * boundaries reset the history and undone plays are popped before matching so
+ * taking back a second copy cannot overwrite an earlier copy's metadata.
+ */
+export function getPlayedCards(
+  playArea: readonly CardId[],
+  events: readonly RustEvent[],
+  playerId: string,
+): PlayedCard[] {
+  return matchSurvivingCardPlays(playArea, events, playerId).map(({ key, cardId, play }) => ({
+    key,
+    cardId,
+    isSideways: typeof play?.mode === "object",
+    isPowered: play?.mode === MODE_POWERED,
+    manaColor: play?.mana_color,
+  }));
+}
+
+/** Derive compact yielded-effect badge text per played card key from surviving play events. */
+export function getPlayedCardEffectBadges(
+  playArea: readonly CardId[],
+  events: readonly RustEvent[],
+  playerId: string,
+): ReadonlyMap<string, string> {
+  const badges = new Map<string, string>();
+  for (const { key, play } of matchSurvivingCardPlays(playArea, events, playerId)) {
+    const label = formatPlayedCardEffect(play?.effect_description, play?.mode);
+    if (label) badges.set(key, label);
+  }
+  return badges;
 }
 
 /** Leave out the card that is still held up on the stage, answering a question. */
@@ -182,8 +270,7 @@ export function getPlayedCardTrayTopY(
     ? Math.max(handHeight, getTableUnit(viewport) * 14)
     : handHeight;
   const centerY = Math.max(margin + baseHeight / 2, viewport.height - bottomClearance - margin - baseHeight / 2);
-  const trayPadY = 8;
-  return Math.max(0, Math.round(centerY - baseHeight / 2 - trayPadY));
+  return Math.max(0, Math.round(centerY - baseHeight / 2 - PLAYED_CARD_TRAY_PAD_Y));
 }
 
 /** One row between the corner plates: just above the hand, or at the table's edge when the hand is away. */

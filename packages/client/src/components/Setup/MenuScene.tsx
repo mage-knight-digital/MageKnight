@@ -1,10 +1,9 @@
 /**
- * The castle from the game's own day board beside a column for a title and
+ * Painted twilight citadel vista beside a column for a title and
  * whatever the player does first: the main menu, or joining a room.
  */
 
 import type { ReactNode } from "react";
-import { assetUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
 
 interface MenuSceneProps {
@@ -19,7 +18,7 @@ export function MenuScene({ title, children }: MenuSceneProps) {
         <div className="setup-menu__scene" aria-hidden="true">
           <div
             className="setup-menu__art"
-            style={{ backgroundImage: `url(${assetUrl("heroes/day_board.png")})` }}
+            style={{ backgroundImage: `url("${UI_ART.menuCitadelVista}")` }}
           />
         </div>
 

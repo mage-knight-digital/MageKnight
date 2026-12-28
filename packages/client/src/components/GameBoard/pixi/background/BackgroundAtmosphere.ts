@@ -55,7 +55,7 @@ const NIGHT_PALETTE: ColorPalette = {
 };
 
 const TIME_OF_DAY_ATTR = "data-time-of-day";
-const TABLE_TILE_SCALE = 0.68;
+const TABLE_TILE_SCALE = 1;
 const DUST_TEXTURE_SIZE = 32;
 const TRANSITION_DURATION_MS = 240;
 

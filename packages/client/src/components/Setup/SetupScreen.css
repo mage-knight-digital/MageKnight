@@ -217,8 +217,29 @@
   font-size: max(12px, 1rem);
   color: var(--day-brass);
 }
-.setup-adventure__map {
+.setup-adventure__map-frame {
   grid-area: map;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.setup-adventure__compass {
+  position: absolute;
+  right: clamp(0.75rem, 2.4vw, 2.25rem);
+  bottom: clamp(0.75rem, 2.6vh, 2.25rem);
+  z-index: 0;
+  width: clamp(132px, 18vw, 224px);
+  height: auto;
+  opacity: 0.22;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 12px rgb(6 9 16 / 0.55));
+}
+.setup-adventure__map {
+  position: relative;
+  z-index: 1;
+  display: block;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -294,15 +315,15 @@ button.setup-choice:hover:not(.is-selected) {
   scrollbar-color: var(--day-brass-rim) transparent;
 }
 .setup-feature[data-can-scroll-down="true"] {
-  padding-bottom: 3.6rem;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 3.2rem), rgb(0 0 0 / 0.08) 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 3.2rem), rgb(0 0 0 / 0.08) 100%);
+  padding-bottom: 4.65rem;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 3.6rem), rgb(0 0 0 / 0.06) 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 3.6rem), rgb(0 0 0 / 0.06) 100%);
 }
 .setup-feature__scroll-cue {
   position: absolute;
   left: 0;
   right: 0.4rem;
-  bottom: 0.35rem;
+  bottom: 0.45rem;
   z-index: 2;
   display: flex;
   justify-content: center;
@@ -912,7 +933,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
     100% 100%
   );
 }
-/* Atmospheric slate-and-candlelight veil softens the cutout seam into the war-table. */
+/* Subtle atmospheric edge vignette framing the custom painted twilight citadel vista. */
 .setup-menu__scene::after {
   content: "";
   position: absolute;
@@ -920,26 +941,23 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   background:
     linear-gradient(
       90deg,
-      rgb(22 28 40 / 0.88) 0%,
-      rgb(24 31 44 / 0.52) 18%,
-      rgb(24 31 44 / 0.14) 44%,
-      rgb(12 16 26 / 0.36) 100%
+      rgb(22 28 40 / 0.48) 0%,
+      rgb(24 31 44 / 0.16) 16%,
+      transparent 38%,
+      rgb(10 14 24 / 0.28) 100%
     ),
-    radial-gradient(ellipse 88% 88% at 70% 46%, transparent 36%, rgb(12 16 26 / 0.56) 100%);
+    radial-gradient(ellipse 88% 88% at 72% 46%, transparent 44%, rgb(10 14 24 / 0.44) 100%);
   pointer-events: none;
 }
-/* The board prints its terrain-cost hexes over the left 44% of the picture.
-   Anchoring right and never letting the scene span more than the other 56%
-   keeps them out of frame at any window shape. */
+/* Custom twilight citadel painting built with a clean #1a212e left fade. */
 .setup-menu__art {
   position: absolute;
-  top: 0;
-  right: 0;
-  width: max(calc(100% / 0.56), calc(100vh * 2000 / 989));
+  inset: 0;
+  width: 100%;
   height: 100%;
   background-size: cover;
-  background-position: right 45%;
-  filter: saturate(0.84) brightness(0.88) contrast(1.04);
+  background-position: 74% 44%;
+  filter: saturate(0.96) brightness(0.95) contrast(1.03);
 }
 .setup-menu__panel {
   position: relative;
@@ -995,44 +1013,76 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   gap: clamp(0.55rem, 1.3vh, 0.85rem);
 }
 .setup-menu__choice {
+  position: relative;
+  isolation: isolate;
   width: 100%;
   display: grid;
-  gap: 0.2rem;
-  padding: clamp(0.65rem, 1.45vh, 0.95rem) 1rem clamp(0.68rem, 1.5vh, 1rem) 1.05rem;
-  border: 1px solid var(--day-brass-subtle);
-  border-left: 3px solid var(--day-brass);
+  gap: 0.22rem;
+  padding: clamp(0.72rem, 1.55vh, 1.02rem) 1.25rem clamp(0.76rem, 1.6vh, 1.08rem) 1.65rem;
+  border: 0;
   border-radius: 3px;
-  background: var(--plate-surface);
-  box-shadow: var(--bevel-highlight), var(--elev-2);
+  background: transparent;
+  box-shadow: none;
   text-align: left;
   cursor: pointer;
-  transition: transform 0.15s var(--ease-out-expo), background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  transition: transform 0.15s var(--ease-out-expo), filter 0.15s;
 }
-.setup-menu__choice--primary {
-  border-color: var(--day-brass-rim);
-  border-left: 4px solid var(--day-accent);
-  background:
-    linear-gradient(108deg, rgb(239 195 55 / 0.16) 0%, rgb(40 50 68 / 0.72) 52%, rgb(20 26 38 / 0.92) 100%),
-    var(--plate-surface);
-  box-shadow:
-    inset 0 1px 0 rgb(255 244 202 / 0.18),
-    inset 0 -1px 0 rgb(0 0 0 / 0.5),
-    0 6px 20px rgb(6 9 16 / 0.66);
+/* 9-slice hammered brass-and-slate plaque keeps the left brass clasp lug undistorted at any width. */
+.setup-menu__choice::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 14px 20px 14px 26px;
+  border-image-source: var(--ui-setup-plaque);
+  border-image-slice: 24 32 24 38 fill;
+  border-image-width: 14px 20px 14px 26px;
+  border-image-repeat: stretch;
+  filter: drop-shadow(0 4px 12px rgb(6 9 16 / 0.6));
+  pointer-events: none;
+  transition: filter 0.15s;
+}
+.setup-menu__choice > * {
+  position: relative;
+  z-index: 1;
+}
+.setup-menu__choice--primary::before {
+  filter:
+    brightness(1.12)
+    saturate(1.16)
+    drop-shadow(0 6px 18px rgb(6 9 16 / 0.72))
+    drop-shadow(0 0 10px rgb(239 195 55 / 0.22));
+}
+.setup-menu__choice--primary::after {
+  content: "";
+  position: absolute;
+  inset: 7px 10px 7px 14px;
+  z-index: 0;
+  background: linear-gradient(102deg, rgb(239 195 55 / 0.18) 0%, rgb(239 195 55 / 0.04) 48%, transparent 100%);
+  border-left: 3px solid var(--day-accent);
+  pointer-events: none;
 }
 .setup-menu__choice:hover,
 .setup-menu__choice:focus-visible {
   transform: translateX(4px);
-  background: var(--plate-surface-raised);
-  border-color: var(--day-brass-rim);
-  border-left-color: var(--day-accent);
-  box-shadow: var(--bevel-highlight), var(--elev-3);
 }
-.setup-menu__choice--primary:hover,
-.setup-menu__choice--primary:focus-visible {
-  background:
-    linear-gradient(108deg, rgb(239 195 55 / 0.24) 0%, rgb(48 60 80 / 0.82) 55%, rgb(24 31 44 / 0.95) 100%),
-    var(--plate-surface-raised);
-  border-color: var(--day-accent);
+.setup-menu__choice:hover::before,
+.setup-menu__choice:focus-visible::before {
+  filter:
+    brightness(1.18)
+    saturate(1.12)
+    drop-shadow(0 8px 20px rgb(6 9 16 / 0.75))
+    drop-shadow(0 0 10px rgb(239 195 55 / 0.24));
+}
+.setup-menu__choice--primary:hover::before,
+.setup-menu__choice--primary:focus-visible::before {
+  filter:
+    brightness(1.24)
+    saturate(1.22)
+    drop-shadow(0 8px 22px rgb(6 9 16 / 0.78))
+    drop-shadow(0 0 14px rgb(239 195 55 / 0.34));
 }
 .setup-menu__choice:focus-visible { outline: 2px solid var(--day-accent); outline-offset: 2px; }
 .setup-menu__choice-head {
@@ -1118,7 +1168,9 @@ button.setup-hex.is-seated:hover:not(:disabled) {
     mask-image: none;
     order: 1;
   }
-  .setup-adventure__map { flex-shrink: 0; height: 34vh; padding: 0.5rem 1rem 0; }
+  .setup-adventure__map-frame { flex-shrink: 0; height: 34vh; }
+  .setup-adventure__map { padding: 0.5rem 1rem 0; }
+  .setup-adventure__compass { width: 112px; opacity: 0.18; }
   .setup-feature-wrap { flex-shrink: 0; order: 2; }
   .setup-feature__scroll-cue { display: none; }
   .setup-feature {
@@ -1157,7 +1209,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   .setup-march__party { padding: 0 var(--day-gutter); }
   .setup-march .setup-heroes { place-items: center; padding: 0; }
   .setup-march .setup-heroes__tile { --hex: min(100cqw / var(--across), max(6.5rem, 32vh / (var(--down) * var(--hex-ratio)))); }
-  .setup-march .setup-adventure__map { order: 2; }
+  .setup-march .setup-adventure__map-frame { order: 2; }
   .setup-menu {
     --menu-column: 100vw;
     display: grid;
@@ -1166,7 +1218,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   }
   .setup-menu::before { display: none; }
   .setup-menu__scene { position: relative; inset: auto; clip-path: none; }
-  .setup-menu__art { width: calc(100% / 0.56); }
+  .setup-menu__art { width: 100%; background-position: 68% 35%; }
   .setup-menu__panel { height: auto; overflow: visible; gap: 1rem; padding-top: 1.25rem; }
   .setup-lobby .setup-feature { order: 0; }
   .setup-lobby .setup-party__seats { order: 1; padding-top: 1.25rem; }

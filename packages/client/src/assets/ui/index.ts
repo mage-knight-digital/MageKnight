@@ -1,9 +1,18 @@
 /**
- * Static ES imports for Wave 2 generated war-table UI assets.
+ * Static ES imports for generated war-table UI assets.
  *
  * Kept out of CSS `url(...)` rules so Bun emits standalone hashed `.webp` files
  * instead of base64-inlining textures into render-blocking CSS bundles.
  */
+import {
+  MANA_BLACK,
+  MANA_BLUE,
+  MANA_GOLD,
+  MANA_GREEN,
+  MANA_RED,
+  MANA_WHITE,
+  type ManaColor,
+} from "@mage-knight/shared";
 import tableSurfaceDay from "./table-surface-day.webp";
 import tableSurfaceNight from "./table-surface-night.webp";
 import plateSlateTexture from "./plate-slate-texture.webp";
@@ -16,6 +25,20 @@ import crestSunDay from "./crest-sun-day.webp";
 import crestMoonNight from "./crest-moon-night.webp";
 import combatVignette from "./combat-vignette.webp";
 import cardTrayDivider from "./card-tray-divider.webp";
+import menuCitadelVista from "./menu-citadel-vista.webp";
+import crystalSocketHex from "./crystal-socket-hex.webp";
+import manaCrystalRed from "./mana-crystal-red.webp";
+import manaCrystalBlue from "./mana-crystal-blue.webp";
+import manaCrystalGreen from "./mana-crystal-green.webp";
+import manaCrystalWhite from "./mana-crystal-white.webp";
+import manaCrystalGold from "./mana-crystal-gold.webp";
+import manaCrystalBlack from "./mana-crystal-black.webp";
+import manaDieBezel from "./mana-die-bezel.webp";
+import brassCompassRose from "./brass-compass-rose.webp";
+import playedCardMat from "./played-card-mat.webp";
+import sitePedestalFrame from "./site-pedestal-frame.webp";
+import woundSealMedallion from "./wound-seal-medallion.webp";
+import setupPlaqueFrame from "./setup-plaque-frame.webp";
 
 export const UI_ART = {
   tableSurfaceDay,
@@ -30,9 +53,32 @@ export const UI_ART = {
   crestMoonNight,
   combatVignette,
   cardTrayDivider,
+  menuCitadelVista,
+  crystalSocketHex,
+  manaCrystalRed,
+  manaCrystalBlue,
+  manaCrystalGreen,
+  manaCrystalWhite,
+  manaCrystalGold,
+  manaCrystalBlack,
+  manaDieBezel,
+  brassCompassRose,
+  playedCardMat,
+  sitePedestalFrame,
+  woundSealMedallion,
+  setupPlaqueFrame,
 } as const;
 
-const CSS_ASSET_VARS: readonly (readonly [string, string])[] = [
+export const MANA_CRYSTAL_ART: Readonly<Record<ManaColor, string>> = {
+  [MANA_RED]: manaCrystalRed,
+  [MANA_BLUE]: manaCrystalBlue,
+  [MANA_GREEN]: manaCrystalGreen,
+  [MANA_WHITE]: manaCrystalWhite,
+  [MANA_GOLD]: manaCrystalGold,
+  [MANA_BLACK]: manaCrystalBlack,
+};
+
+export const UI_CSS_ASSET_VARS: readonly (readonly [string, string])[] = [
   ["--ui-table-day", tableSurfaceDay],
   ["--ui-table-night", tableSurfaceNight],
   ["--ui-plate-slate", plateSlateTexture],
@@ -45,6 +91,14 @@ const CSS_ASSET_VARS: readonly (readonly [string, string])[] = [
   ["--ui-crest-moon", crestMoonNight],
   ["--ui-combat-vignette", combatVignette],
   ["--ui-card-divider", cardTrayDivider],
+  ["--ui-menu-vista", menuCitadelVista],
+  ["--ui-crystal-socket", crystalSocketHex],
+  ["--ui-mana-die-bezel", manaDieBezel],
+  ["--ui-brass-compass", brassCompassRose],
+  ["--ui-played-card-mat", playedCardMat],
+  ["--ui-site-pedestal", sitePedestalFrame],
+  ["--ui-wound-seal", woundSealMedallion],
+  ["--ui-setup-plaque", setupPlaqueFrame],
 ];
 
 let installed = false;
@@ -54,7 +108,7 @@ export function installUiArtCssVars(): void {
   if (installed || typeof document === "undefined") return;
   installed = true;
   const style = document.documentElement.style;
-  for (const [name, url] of CSS_ASSET_VARS) {
+  for (const [name, url] of UI_CSS_ASSET_VARS) {
     style.setProperty(name, `url("${url}")`);
   }
 }
