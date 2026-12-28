@@ -478,6 +478,17 @@ describe("site & unit healing allocation helpers", () => {
     expect(budget.buyableHealingPoints).toBe(0);
     expect(budget.poolHealingPoints).toBe(2);
     expect(budget.canHealHero).toBe(false);
+
+    // When IgnoreReputation lets healing proceed at -7, InteractSite is legal and rep bonus is 0.
+    const disguisedBudget = computeHealingBudget(
+      { ...xSpacePlayer, siteInteractionBlockedByReputation: false },
+      RECRUIT_SITE_MONASTERY,
+      [{ InteractSite: { healing: 1 } }],
+    );
+    expect(disguisedBudget.mode).toBe("site");
+    expect(disguisedBudget.reputationBonusPending).toBe(0);
+    expect(disguisedBudget.effectiveInfluence).toBe(12);
+    expect(disguisedBudget.canHealHero).toBe(true);
   });
 
   it("allows site healing at X-space (-7) when legalActions include InteractSite (IgnoreReputation)", () => {

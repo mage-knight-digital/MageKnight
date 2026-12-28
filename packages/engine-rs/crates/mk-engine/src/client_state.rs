@@ -428,6 +428,12 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
     } else {
         Vec::new()
     };
+    let site_interaction_blocked_by_reputation = is_self
+        && state
+            .players
+            .iter()
+            .position(|p| p.id == player.id)
+            .is_some_and(|idx| crate::commerce::site_interaction_blocked_by_reputation(state, idx));
 
     ClientPlayer {
         id: player.id.clone(),
@@ -525,6 +531,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
         reputation_bonus_applied_this_turn: player
             .flags
             .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN),
+        site_interaction_blocked_by_reputation,
         round_order_token_flipped: player
             .flags
             .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
@@ -4213,5 +4220,211 @@ mod tests {
         );
         let bound_json = serde_json::to_value(&self_view.players[0]).unwrap();
         assert_eq!(bound_json["bondsOfLoyaltyUnitInstanceId"], BOUND_UNIT_INSTANCE);
+    }
+
+    #[test]
+    fn client_player_site_interaction_blocked_by_reputation_matches_engine_rules() {
+        use mk_data::sites::X_SPACE_REPUTATION;
+        use mk_data::skills::SKILL_KRANG_ARCANE_DISGUISE;
+        use mk_data::units::UNIT_MAGIC_FAMILIARS;
+        use mk_types::ids::{ModifierId, UnitId};
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+            RuleOverride,
+        };
+
+        let mut state = create_solo_game(7, Hero::Tovak);
+        crate::setup::place_initial_tiles(&mut state);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        let pos = state.players[0].position.expect("player has starting position");
+        let self_id = state.players[0].id.clone();
+        let other_id = PlayerId::from("spectator");
+
+        let set_site = |state: &mut GameState, site_type: SiteType, is_conquered: bool, is_burned: bool, owner: Option<PlayerId>| {
+            state.map.hexes.get_mut(&pos.key()).unwrap().site = Some(Site {
+                site_type,
+                owner,
+                is_conquered,
+                is_burned,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+                is_secret: false,
+            });
+        };
+
+        // Monastery at -7: flagged for self, omitted for spectator, unflagged at -6 or when burned.
+        state.players[0].reputation = X_SPACE_REPUTATION;
+        set_site(&mut state, SiteType::Monastery, false, false, None);
+        let self_view = to_client_state(&state, &self_id);
+        let other_view = to_client_state(&state, &other_id);
+        assert!(self_view.players[0].site_interaction_blocked_by_reputation);
+        assert!(!other_view.players[0].site_interaction_blocked_by_reputation);
+        let self_json = serde_json::to_value(&self_view.players[0]).unwrap();
+        assert_eq!(self_json["siteInteractionBlockedByReputation"], true);
+
+        state.players[0].reputation = X_SPACE_REPUTATION + 1;
+        let above_floor = to_client_state(&state, &self_id);
+        assert!(!above_floor.players[0].site_interaction_blocked_by_reputation);
+        let above_json = serde_json::to_value(&above_floor.players[0]).unwrap();
+        assert!(above_json.get("siteInteractionBlockedByReputation").is_none());
+
+        state.players[0].reputation = X_SPACE_REPUTATION;
+        set_site(&mut state, SiteType::Monastery, false, true, None);
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        // Inhabited site accessibility matrix.
+        set_site(&mut state, SiteType::Village, false, false, None);
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        set_site(&mut state, SiteType::RefugeeCamp, false, false, None);
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        set_site(&mut state, SiteType::Keep, false, false, None);
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        set_site(&mut state, SiteType::Keep, true, false, Some(self_id.clone()));
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        set_site(&mut state, SiteType::Keep, true, false, Some(other_id.clone()));
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        set_site(&mut state, SiteType::MageTower, false, false, None);
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        set_site(&mut state, SiteType::MageTower, true, false, Some(self_id.clone()));
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        set_site(&mut state, SiteType::City, false, false, None);
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        set_site(&mut state, SiteType::City, true, false, Some(self_id.clone()));
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.scenario_config.destroyed_cities = true;
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.scenario_config.destroyed_cities = false;
+
+        set_site(&mut state, SiteType::Dungeon, false, false, None);
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        // Magical Glade only counts when a glade-recruitable unit is in the offer.
+        set_site(&mut state, SiteType::MagicalGlade, false, false, None);
+        state.offers.units.clear();
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.offers.units.push(UnitId::from(UNIT_MAGIC_FAMILIARS));
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        // Adjacent conquered Volkare's Camp counts even on an empty hex.
+        state.map.hexes.get_mut(&pos.key()).unwrap().site = None;
+        state.volkare_camp = Some(VolkareCampState {
+            coord: mk_types::hex::HexCoord::new(pos.q + 1, pos.r),
+            level: 5,
+            is_conquered: true,
+            pursued_hexes: Default::default(),
+        });
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.volkare_camp = None;
+
+        // Blocking turn flags and IgnoreReputation suppress the flag; mid-interaction still flags.
+        set_site(&mut state, SiteType::Monastery, false, false, None);
+        for flag in [
+            PlayerFlags::IS_RESTING,
+            PlayerFlags::HAS_RESTED_THIS_TURN,
+            PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+            PlayerFlags::KNOCKED_OUT,
+            PlayerFlags::IS_PEACEFUL_MOMENT_HEALING,
+        ] {
+            state.players[0].flags.insert(flag);
+            assert!(
+                !to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation,
+                "flag {flag:?} must suppress site_interaction_blocked_by_reputation"
+            );
+            state.players[0].flags.remove(flag);
+        }
+
+        // Mid-interaction drop to -7: `apply_begin_interaction` sets both flags together.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::IS_INTERACTING | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.players[0]
+            .flags
+            .remove(PlayerFlags::IS_INTERACTING | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+
+        // Playable-hand control vs non-reputation turn restrictions (all-Wounds / forced-forfeit).
+        state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MARCH)];
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)];
+        assert!(crate::legal_actions::utils::all_wounds_blocks_turn(
+            &state,
+            &state.players[0]
+        ));
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        assert!(crate::legal_actions::utils::must_forfeit_or_announce(
+            &state,
+            &state.players[0]
+        ));
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MARCH)];
+
+        // Non-PlayerTurns phase, immediate-spend mana window (e.g. Arythea Invocation),
+        // and blocking pending choice independently suppress interaction.
+        state.round_phase = RoundPhase::TacticsSelection;
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.round_phase = RoundPhase::PlayerTurns;
+
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Immediate,
+            cannot_power_spells: false,
+        });
+        assert!(state.players[0].has_immediate_spend_mana());
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.players[0].pure_mana.clear();
+
+        state.players[0].pending.active = Some(ActivePending::PlunderDecision);
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.players[0].pending.active = None;
+
+        // RuleOverride::IgnoreReputation (Arcane Disguise) lifts the X-space block.
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("mod_ignore_rep"),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from(SKILL_KRANG_ARCANE_DISGUISE),
+                player_id: self_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::IgnoreReputation,
+            },
+            created_at_round: state.round,
+            created_by_player_id: self_id.clone(),
+        });
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+        state.active_modifiers.clear();
+
+        // Shared non-exempt hex in multiplayer blocks interaction regardless of reputation.
+        let mut mp_state = crate::setup::create_two_player_game(7, Hero::Tovak, Hero::Arythea);
+        crate::setup::place_initial_tiles(&mut mp_state);
+        mp_state.phase = GamePhase::Round;
+        mp_state.round_phase = RoundPhase::PlayerTurns;
+        let mp_pos = mp_state.players[0].position.unwrap();
+        let mp_self_id = mp_state.players[0].id.clone();
+        mp_state.players[0].reputation = X_SPACE_REPUTATION;
+        mp_state.players[1].position = Some(mp_pos);
+        mp_state.map.hexes.get_mut(&mp_pos.key()).unwrap().site = Some(Site {
+            site_type: SiteType::Monastery,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+            is_secret: false,
+        });
+        assert!(!to_client_state(&mp_state, &mp_self_id).players[0].site_interaction_blocked_by_reputation);
     }
 }

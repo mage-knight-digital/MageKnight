@@ -6,7 +6,7 @@ use mk_data::cards::{
 use mk_data::enemy_piles::{enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
 use mk_data::offers::take_from_offer;
 use mk_data::pile_helpers::TokenPileStore;
-use mk_data::sites::BURN_MONASTERY_REP_PENALTY;
+use mk_data::sites::{BURN_MONASTERY_REP_PENALTY, MIN_REPUTATION};
 use mk_types::enums::*;
 use arrayvec::ArrayVec;
 use mk_types::events::GameEvent;
@@ -710,9 +710,9 @@ pub(super) fn apply_plunder_site(
     // Village plunder (rulebook): draw 2 cards and −1 reputation only.
     // "Burned" / destroyed is monastery-only (Burn Monastery combat), not plunder.
 
-    // Reputation loss (capped at -7)
+    // Reputation loss (capped at MIN_REPUTATION)
     let player = &mut state.players[player_idx];
-    player.reputation = (player.reputation - 1).max(-7);
+    player.reputation = (player.reputation - 1).max(MIN_REPUTATION);
     player.flags.insert(PlayerFlags::HAS_PLUNDERED_THIS_TURN);
 
     // Draw 2 cards from deck
@@ -841,10 +841,10 @@ pub(super) fn apply_burn_monastery(
         .position
         .ok_or_else(|| ApplyError::InternalError("BurnMonastery: no position".into()))?;
 
-    // Deduct reputation (capped at -7)
+    // Deduct reputation (capped at MIN_REPUTATION)
     let player = &mut state.players[player_idx];
     player.reputation = (player.reputation as i32 - BURN_MONASTERY_REP_PENALTY)
-        .max(-7) as i8;
+        .max(i32::from(MIN_REPUTATION)) as i8;
 
     // Draw 1 violet enemy token
     let token = state

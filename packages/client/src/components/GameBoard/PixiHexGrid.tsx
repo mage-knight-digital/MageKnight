@@ -41,7 +41,12 @@ import {
   type OfferPane,
 } from "../OfferView";
 import { SiteActionList, type SiteAction } from "../SiteActionList";
-import { extractSiteActions } from "../../rust/legalActionUtils";
+import {
+  extractSiteActions,
+  getBlockedSiteInteractionReason,
+  getCurrentSite,
+  getSitePanelBlockedReason,
+} from "../../rust/legalActionUtils";
 
 import { useCameraControl } from "./hooks/useCameraControl";
 import { hexToPixel } from "./pixi/hexMath";
@@ -280,6 +285,11 @@ export function PixiHexGrid({
     () => extractSiteActions(legalActions),
     [legalActions]
   );
+  const currentSite = getCurrentSite(state, player);
+  const blockedSiteReason = isMyTurn
+    ? getBlockedSiteInteractionReason(player, currentSite)
+    : null;
+  const canOpenSiteActionList = siteInfo.hasSiteActions || Boolean(blockedSiteReason);
 
   // Enhanced keyboard handler that intercepts Space for site actions
   const handleGameKeyDown = useCallback((event: KeyboardEvent) => {
@@ -289,7 +299,7 @@ export function PixiHexGrid({
     }
 
     // Space - toggle site action list (only if focus isn't on a native button/control that owns Space)
-    if (event.code === "Space" && isMyTurn && siteInfo.hasSiteActions) {
+    if (event.code === "Space" && isMyTurn && canOpenSiteActionList) {
       const target = event.target as { closest?: (selector: string) => unknown } | null;
       if (
         typeof target?.closest === "function" &&
@@ -315,7 +325,7 @@ export function PixiHexGrid({
     handleKeyDown(event);
   }, [
     isMyTurn,
-    siteInfo.hasSiteActions,
+    canOpenSiteActionList,
     showSiteActionList,
     isOverlayActive,
     isSitePanelOpen,
@@ -760,12 +770,19 @@ export function PixiHexGrid({
           hexKey(sitePanelHex) === hexKey(player.position)
         }
         onOpenHealing={onOpenHealing}
+        blockedInteractionReason={getSitePanelBlockedReason(
+          sitePanelHex,
+          player?.position,
+          blockedSiteReason,
+        )}
       />
 
       {/* Site Action List - compact action menu on Space key */}
-      {showSiteActionList && actionListPosition && siteInfo.hasSiteActions && (
+      {showSiteActionList && actionListPosition && canOpenSiteActionList && (
         <SiteActionList
           siteInfo={siteInfo}
+          blockedReason={blockedSiteReason}
+          hasSiteDetails={currentSite !== null}
           position={actionListPosition}
           onAction={handleSiteAction}
           onClose={handleCloseSiteActionList}

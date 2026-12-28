@@ -1,4 +1,19 @@
-import type { LegalAction, ManaSourceInfo, PursuitTarget } from "../types";
+import {
+  SITE_HIDDEN_VALLEY,
+  SITE_MAGICAL_GLADE,
+  SITE_VOLKARES_CAMP,
+  hexKey,
+  type HexCoord,
+} from "@mage-knight/shared";
+import { SITE_HEALING_COSTS, X_SPACE_REPUTATION } from "../generated/siteRules";
+import type {
+  ClientGameState,
+  ClientPlayer,
+  ClientSite,
+  LegalAction,
+  ManaSourceInfo,
+  PursuitTarget,
+} from "../types";
 
 export interface RecruitActionInfo {
   readonly unitId: string;
@@ -215,4 +230,46 @@ export function extractMazeEntryActions(actions: readonly LegalAction[]): MazeEn
     }
   }
   return { pathOptions, abandonAction };
+}
+
+/** Return the site on the player's current hex, if any. */
+export function getCurrentSite(
+  state: Pick<ClientGameState, "map"> | null | undefined,
+  player: Pick<ClientPlayer, "position"> | null | undefined,
+): ClientSite | null {
+  if (!state || !player?.position) return null;
+  return state.map.hexes[hexKey(player.position)]?.site ?? null;
+}
+
+/** Scope a blocked-interaction reason to the hex currently occupied by the player. */
+export function getSitePanelBlockedReason(
+  sitePanelHex: HexCoord | null,
+  playerPosition: HexCoord | null | undefined,
+  blockedReason: string | null,
+): string | null {
+  if (!sitePanelHex || !playerPosition || !blockedReason) return null;
+  return hexKey(sitePanelHex) === hexKey(playerPosition) ? blockedReason : null;
+}
+
+/**
+ * Explain why site or conquered-camp interaction is blocked at X-space reputation (`-7`).
+ * Returns `null` unless the engine flagged `player.siteInteractionBlockedByReputation`.
+ */
+export function getBlockedSiteInteractionReason(
+  player: Pick<ClientPlayer, "siteInteractionBlockedByReputation"> | null | undefined,
+  site: Pick<ClientSite, "siteType" | "isBurned"> | null | undefined,
+): string | null {
+  if (!player?.siteInteractionBlockedByReputation) return null;
+  const recovery = "Defeat rampaging enemies or raise reputation to interact again.";
+  const repLabel = `${X_SPACE_REPUTATION} (X)`;
+  if (site && !site.isBurned && Object.hasOwn(SITE_HEALING_COSTS, site.siteType)) {
+    return `Cannot interact or buy healing here: reputation is at ${repLabel}, so locals refuse to talk to you. Direct card/skill healing still works. ${recovery}`;
+  }
+  if (site?.siteType === SITE_MAGICAL_GLADE || site?.siteType === SITE_HIDDEN_VALLEY) {
+    return `Cannot recruit units here: reputation is at ${repLabel}, so locals refuse to talk to you. Glade mana and end-of-turn Wound removal still work. ${recovery}`;
+  }
+  if (!site || site.isBurned || site.siteType === SITE_VOLKARES_CAMP) {
+    return `Cannot interact with the camp: reputation is at ${repLabel}, so locals refuse to talk to you. ${recovery}`;
+  }
+  return `Cannot interact: reputation is at ${repLabel}, so locals refuse to talk to you. ${recovery}`;
 }

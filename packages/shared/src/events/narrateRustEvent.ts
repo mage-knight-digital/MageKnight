@@ -186,7 +186,7 @@ function describeAction(actionType: string): string | null {
     case "BuyArtifact":
       return "bought an artifact";
     case "BurnMonastery":
-      return "burned the monastery!";
+      return "attempted to burn the monastery!";
     case "ActivateMagicalGlade":
       return "marked the magical glade!";
     case "PerformIncantation":

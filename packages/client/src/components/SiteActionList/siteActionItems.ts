@@ -3,10 +3,17 @@
  * and for the list that opens beside the hero.
  */
 
+import {
+  BURN_MONASTERY_REP_PENALTY,
+  MIN_REPUTATION,
+} from "../../rust/generated/siteRules";
 import type { SiteActionInfo } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
 
 export const SITE_ITEM_HEAL = "heal" as const;
+
+export const BURN_MONASTERY_DETAIL =
+  `Immediately −${BURN_MONASTERY_REP_PENALTY} Reputation (clamped at ${MIN_REPUTATION}), even if defeated; failing leaves the monastery unburned; no units allowed (except Bonds of Loyalty).`;
 
 export type SiteAction =
   | { kind: "legalAction"; action: LegalAction }
@@ -20,6 +27,7 @@ export interface SiteActionItem {
   readonly id: string;
   readonly label: string;
   readonly shortcut: string;
+  readonly detail?: string;
   readonly siteAction: SiteAction;
 }
 
@@ -71,7 +79,15 @@ export function buildSiteActionItems(info: SiteActionInfo): SiteActionItem[] {
       siteAction: { kind: "legalAction", action: pursuit.action },
     });
   }
-  addMove("burn", "Burn the monastery", "B", info.burnAction);
+  if (info.burnAction) {
+    items.push({
+      id: "burn",
+      label: "Burn the monastery",
+      shortcut: "B",
+      detail: BURN_MONASTERY_DETAIL,
+      siteAction: { kind: "legalAction", action: info.burnAction },
+    });
+  }
   addMove("plunder", "Plunder the village", "P", info.plunderAction);
   for (const [index, glade] of info.activateGladeActions.entries()) {
     items.push({

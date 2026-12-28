@@ -66,25 +66,40 @@ export function FreeMoves({ onOpenOffer }: FreeMovesProps) {
     plunderAction: undefined,
   });
 
-  const buttons = siteItems.flatMap(({ id, label, siteAction }) => {
-    if (siteAction.kind === "legalAction") return [{ id, label, onClick: () => sendAction(siteAction.action) }];
+  const buttons = siteItems.flatMap(({ id, label, detail, siteAction }) => {
+    if (siteAction.kind === "legalAction") {
+      return [{ id, label, detail, onClick: () => sendAction(siteAction.action) }];
+    }
     const pane = SITE_OFFER_PANES[siteAction.kind];
-    return pane && onOpenOffer ? [{ id, label, onClick: () => onOpenOffer(pane) }] : [];
+    return pane && onOpenOffer ? [{ id, label, detail, onClick: () => onOpenOffer(pane) }] : [];
   });
   const free = player ? getFreeMoves(legalActions, player) : [];
   buttons.push(...free.map(({ label, action }, index) => ({
     id: `free-${index}`,
     label,
+    detail: undefined as string | undefined,
     onClick: () => sendAction(action),
   })));
 
   if (buttons.length === 0) return null;
   return (
     <div className="turn-plate__moves">
-      {buttons.map(({ id, label, onClick }) => (
-        <button key={id} className="turn-plate__btn" type="button" onClick={onClick}>
-          {label}
-        </button>
+      {buttons.map(({ id, label, detail, onClick }) => (
+        <div key={id} className="turn-plate__move">
+          <button
+            className="turn-plate__btn"
+            type="button"
+            title={detail}
+            onClick={onClick}
+          >
+            {label}
+          </button>
+          {detail && (
+            <p className="turn-plate__move-detail" data-testid={`move-detail-${id}`}>
+              {detail}
+            </p>
+          )}
+        </div>
       ))}
     </div>
   );

@@ -938,10 +938,10 @@ const SITE_UI: Record<string, SiteUiDefinition> = {
             title: "Burning a Monastery",
             body: [
               "You can try to burn a monastery as your action for the turn.",
-              "If you do, you get −3 Reputation. Draw a random violet enemy token to fight.",
-              "Your units cannot be used in this combat.",
+              "If you do, you immediately lose 3 Reputation (clamped at −7), even if you fail to defeat the enemy. Draw a random violet enemy token to fight.",
+              "Your units cannot be used in this combat (except a unit bound to Bonds of Loyalty).",
               "If you defeat the enemy, mark the space with your Shield and gain an Artifact as reward. The monastery is now destroyed.",
-              "Whether you defeat the enemy or not, discard it afterwards. Next time, a new token will be drawn.",
+              "If you fail, the monastery remains unburned. Whether you defeat the enemy or not, discard it afterwards. Next time, a new token will be drawn.",
             ],
           },
         ],

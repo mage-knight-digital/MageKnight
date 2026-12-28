@@ -516,6 +516,105 @@ describe("PixiHexGrid site action list lifecycle", () => {
       await harness.cleanup();
     }
   });
+
+  it("opens SiteActionList on Space when blocked at -7 with no site actions, and omits DETAILS without a site", async () => {
+    const harness = createPixiDomHarness();
+    const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => createTestTexture());
+    const initSpy = spyMockPixiApplicationInit(1280, 800);
+
+    const renderGrid = (hasSite: boolean) => {
+      const hex: ClientHexState = {
+        coord: { q: 0, r: 0 },
+        terrain: "plains",
+        tileId: "starting_a",
+        site: hasSite
+          ? {
+              siteType: SITE_VILLAGE,
+              owner: null,
+              isConquered: false,
+              isBurned: false,
+              cityColor: null,
+              mineColor: null,
+            }
+          : null,
+        enemies: [],
+        rampagingEnemies: [],
+        ruinsToken: null,
+        shieldTokens: [],
+      };
+      const state = createMinimalState({
+        turnOrder: ["player_0"],
+        players: [
+          createMinimalPlayer({
+            position: { q: 0, r: 0 },
+            reputation: -7,
+            siteInteractionBlockedByReputation: true,
+          }),
+        ],
+        map: {
+          hexes: { "0,0": hex },
+          tiles: [],
+          tileSlots: {},
+        },
+        combat: null,
+      });
+
+      return (
+        <GameContext.Provider value={createMockGameContext(state, ["EndTurn"])}>
+          <AnimationDispatcherProvider>
+            <GameIntroProvider>
+              <CinematicProvider>
+                <OverlayProvider>
+                  <DebugDisplayProvider>
+                    <PixiAppProvider>
+                      <PixiHexGrid />
+                    </PixiAppProvider>
+                  </DebugDisplayProvider>
+                </OverlayProvider>
+              </CinematicProvider>
+            </GameIntroProvider>
+          </AnimationDispatcherProvider>
+        </GameContext.Provider>
+      );
+    };
+
+    const pressSpace = async () => {
+      await act(async () => {
+        harness.dom.window.dispatchEvent(
+          new harness.dom.KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true })
+        );
+      });
+    };
+
+    try {
+      await act(async () => {
+        harness.root.render(renderGrid(true));
+        await Promise.resolve();
+      });
+
+      await pressSpace();
+      expect(harness.host.querySelector(".site-action-list")).not.toBeNull();
+      expect(
+        harness.host.querySelector('[data-testid="site-action-list-blocked-note"]')?.textContent,
+      ).toContain("buy healing");
+      expect(harness.host.textContent).toContain("Read about this site");
+
+      // Empty hex adjacent to a conquered Volkare's Camp: keep the blocked note, omit DETAILS.
+      await act(async () => {
+        harness.root.render(renderGrid(false));
+        await Promise.resolve();
+      });
+      expect(
+        harness.host.querySelector('[data-testid="site-action-list-blocked-note"]')?.textContent,
+      ).toContain("camp");
+      expect(harness.host.textContent).not.toContain("Read about this site");
+    } finally {
+      disposeAllTextures();
+      assetsSpy.mockRestore();
+      initSpy.mockRestore();
+      await harness.cleanup();
+    }
+  });
 });
 
 describe("PlayerHand unit click with updated playerUnits", () => {

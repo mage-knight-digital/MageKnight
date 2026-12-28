@@ -18,6 +18,8 @@ use mk_types::state::{Crystals, GameState, PlayerFlags, PlayerState};
 use crate::movement::player_site_type;
 use crate::scoring::count_player_wounds;
 
+pub(crate) const ACTION_TYPE_BURN_MONASTERY: &str = "BurnMonastery";
+
 use super::ApplyResult;
 
 const INTERACTION_HEAL: &str = "Heal";
@@ -554,6 +556,13 @@ fn capture_action_events(
                 detail: Some(crate::choice_description::ghostly_attack_label(*decision).into()),
             });
         }
+        LegalAction::BurnMonastery => {
+            pre_events.push(GameEvent::ActionTaken {
+                player_id: player_id.clone(),
+                action_type: action_type_label(action),
+                detail: None,
+            });
+        }
         LegalAction::ResolveChoice { choice_index } => {
             let active = state.players[player_idx].pending.active.as_ref();
             let (source_card, source_skill) = match active {
@@ -862,7 +871,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::SelectArtifact { .. } => "SelectArtifact".to_string(),
         LegalAction::BuySpell { .. } => "BuySpell".to_string(),
         LegalAction::LearnAdvancedAction { .. } => "LearnAdvancedAction".to_string(),
-        LegalAction::BurnMonastery => "BurnMonastery".to_string(),
+        LegalAction::BurnMonastery => ACTION_TYPE_BURN_MONASTERY.to_string(),
         LegalAction::ActivateMagicalGlade { .. } => "ActivateMagicalGlade".to_string(),
         LegalAction::PerformIncantation => "PerformIncantation".to_string(),
         LegalAction::SelectReward { .. } => "SelectReward".to_string(),

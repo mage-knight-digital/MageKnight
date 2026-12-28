@@ -38,7 +38,31 @@
 .site-action-list__item:hover { background: var(--table-lit); }
 .site-action-list__item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+.site-action-list__note {
+  padding: 0.4em 0.65em;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.9em);
+  line-height: 1.35;
+  color: var(--resist-fire);
+  background: var(--table-ground);
+  border-radius: var(--radius-xs);
+}
+
+.site-action-list__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  min-width: 0;
+}
+
+.site-action-list__detail {
+  font-size: max(11px, 0.85em);
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
 .site-action-list__key {
+  flex: none;
   font-family: var(--font-ui);
   font-size: 0.9em;
   color: var(--text-secondary);

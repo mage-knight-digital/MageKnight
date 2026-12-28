@@ -41,7 +41,11 @@ draftedAaCount: number, units: Array<ClientPlayerUnit>, attachedBanners: Array<B
 /**
  * Instance ID of the unit bound to Norowas's Bonds of Loyalty slot, if occupied.
  */
-bondsOfLoyaltyUnitInstanceId?: UnitInstanceId, skills: Array<SkillId>, crystals: Crystals, manaTokens: Array<ClientManaToken>, keptEnemyTokens: Array<KeptEnemyToken>, factionTokens: Array<ClientFactionToken>, movePoints: number, influencePoints: number, healingPoints: number, combatAccumulator: ClientCombatAccumulator, selectedTactic: TacticId | null, tacticFlipped: boolean, stolenManaDie: ClientStolenDie | null, hasMovedThisTurn: boolean, hasTakenActionThisTurn: boolean, hasCombattedThisTurn: boolean, usedManaFromSource: boolean, playedCardFromHandThisTurn: boolean, isResting: boolean, knockedOut: boolean, isInteracting: boolean, reputationBonusAppliedThisTurn: boolean, roundOrderTokenFlipped: boolean, eliminated: boolean, pending: ClientPendingInfo | null, 
+bondsOfLoyaltyUnitInstanceId?: UnitInstanceId, skills: Array<SkillId>, crystals: Crystals, manaTokens: Array<ClientManaToken>, keptEnemyTokens: Array<KeptEnemyToken>, factionTokens: Array<ClientFactionToken>, movePoints: number, influencePoints: number, healingPoints: number, combatAccumulator: ClientCombatAccumulator, selectedTactic: TacticId | null, tacticFlipped: boolean, stolenManaDie: ClientStolenDie | null, hasMovedThisTurn: boolean, hasTakenActionThisTurn: boolean, hasCombattedThisTurn: boolean, usedManaFromSource: boolean, playedCardFromHandThisTurn: boolean, isResting: boolean, knockedOut: boolean, isInteracting: boolean, reputationBonusAppliedThisTurn: boolean, 
+/**
+ * True when this player is currently blocked from site or conquered-camp interaction specifically by X-space reputation (`-7`).
+ */
+siteInteractionBlockedByReputation?: boolean, roundOrderTokenFlipped: boolean, eliminated: boolean, pending: ClientPendingInfo | null, 
 /**
  * Pre-combat Move-spending state when entering a Maze or Labyrinth.
  */

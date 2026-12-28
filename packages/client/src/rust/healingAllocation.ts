@@ -7,50 +7,26 @@ import {
   hexKey,
   type UnitState,
 } from "@mage-knight/shared";
+import {
+  MAX_REPUTATION,
+  MIN_REPUTATION,
+  REPUTATION_INFLUENCE_BONUS,
+  SITE_HEALING_COSTS,
+  X_SPACE_REPUTATION,
+} from "./generated/siteRules";
 import { extractSiteActions } from "./selectors/sites";
-import type { ClientGameState, ClientPlayer, LegalAction, UnitId } from "./types";
-
-export const SITE_HEAL_COST_VILLAGE = 3;
-export const SITE_HEAL_COST_MONASTERY = 2;
+import type { ClientGameState, ClientPlayer, LegalAction, SiteType, UnitId } from "./types";
 
 /** Reputation track influence modifier matching mk-engine's table. */
 export function reputationInfluenceBonus(reputation: number): number {
-  const clamped = Math.max(-7, Math.min(7, reputation));
-  switch (clamped) {
-    case -7:
-    case -6:
-      return -5;
-    case -5:
-      return -3;
-    case -4:
-      return -2;
-    case -3:
-    case -2:
-      return -1;
-    case -1:
-    case 0:
-    case 1:
-      return 0;
-    case 2:
-    case 3:
-      return 1;
-    case 4:
-    case 5:
-      return 2;
-    case 6:
-      return 3;
-    case 7:
-      return 5;
-    default:
-      return 0;
-  }
+  const clamped = Math.max(MIN_REPUTATION, Math.min(MAX_REPUTATION, reputation));
+  return REPUTATION_INFLUENCE_BONUS[clamped] ?? 0;
 }
 
 /** Official Mage Knight healing cost per healing point by site type (Village=3, Monastery=2). */
 export function getSiteHealingCost(siteType: string | null | undefined): number | null {
-  if (siteType === RECRUIT_SITE_VILLAGE) return SITE_HEAL_COST_VILLAGE;
-  if (siteType === RECRUIT_SITE_MONASTERY) return SITE_HEAL_COST_MONASTERY;
-  return null;
+  if (!siteType || !Object.hasOwn(SITE_HEALING_COSTS, siteType)) return null;
+  return SITE_HEALING_COSTS[siteType as SiteType] ?? null;
 }
 
 /**
@@ -131,8 +107,8 @@ export function computeHealingBudget(
     !siteIsBurned &&
     healCost !== null &&
     !player.isResting &&
-    (hasLegalSiteHeal || (player.isInteracting && player.reputation !== -7));
-
+    !player.siteInteractionBlockedByReputation &&
+    (hasLegalSiteHeal || (player.isInteracting && player.reputation !== X_SPACE_REPUTATION));
   const poolHealingPoints = Math.max(0, player.healingPoints);
   const heroWoundsInHand = player.hand.filter((card) => card === CARD_WOUND).length;
 
@@ -173,7 +149,8 @@ export function computeHealingBudget(
 
   // At X-space (-7), the engine only emits site-healing actions when RuleOverride::IgnoreReputation
   // is active (effective reputation = 0), so no negative reputation penalty applies.
-  const ignoreReputationInferred = isSiteMode && hasLegalSiteHeal && player.reputation === -7;
+  const ignoreReputationInferred =
+    isSiteMode && hasLegalSiteHeal && player.reputation === X_SPACE_REPUTATION;
   const rawRepPending =
     isSiteMode && !player.reputationBonusAppliedThisTurn && !ignoreReputationInferred
       ? reputationInfluenceBonus(player.reputation)

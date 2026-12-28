@@ -55,6 +55,8 @@ export interface SitePanelProps {
   canHealNow?: boolean;
   /** Callback to open the healing allocation overlay */
   onOpenHealing?: () => void;
+  /** Explanation shown when the player is on this site and blocked by reputation `-7` (`X`) */
+  blockedInteractionReason?: string | null;
 }
 
 export function SitePanel({
@@ -67,6 +69,7 @@ export function SitePanel({
   onNavigateToUnitOffer,
   canHealNow = false,
   onOpenHealing,
+  blockedInteractionReason = null,
 }: SitePanelProps) {
   const [isAnimating, setIsAnimating] = useState(false);
   const [shouldRender, setShouldRender] = useState(false);
@@ -214,6 +217,16 @@ export function SitePanel({
           </div>
         )}
 
+        {blockedInteractionReason && (
+          <div className="site-panel__restriction" role="status" data-testid="site-panel-blocked-reason">
+            <GameIcon type="block" size={24} className="site-panel__restriction-icon" />
+            <div className="site-panel__restriction-text">
+              <strong>Interaction unavailable</strong>
+              <span>{blockedInteractionReason}</span>
+            </div>
+          </div>
+        )}
+
         {scoutingInfo && (
           <SiteScoutingSections
             info={scoutingInfo}
@@ -282,7 +295,9 @@ export function SitePanel({
       </div>
 
       {!site?.isDestroyed && <div className="site-panel__footer">
-        {isArrivalMode ? (
+        {blockedInteractionReason ? (
+          <div className="site-panel__mode-indicator">Interaction unavailable at current reputation</div>
+        ) : isArrivalMode ? (
           <div className="site-panel__mode-indicator">Use radial menu to select action</div>
         ) : (
           <div className="site-panel__mode-indicator">Scouting mode - move here to interact</div>
