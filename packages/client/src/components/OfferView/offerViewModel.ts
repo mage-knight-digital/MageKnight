@@ -14,6 +14,7 @@ import {
   extractSiteActions,
   type RecruitActionInfo,
 } from "../../rust/legalActionUtils";
+import { REPUTATION_INFLUENCE_BONUS, X_SPACE_REPUTATION } from "../../rust/generated/siteRules";
 import {
   PENDING_KIND_SITE_REWARD_CHOICE,
   type ClientGameState,
@@ -36,6 +37,8 @@ export interface OfferCardData {
   readonly canAcquire: boolean;
   /** What taking it does, or a note on why it can't be taken. Empty when there is nothing to add. */
   readonly acquireLabel: string;
+  /** Quiet secondary note (e.g. effective recruitment cost with Reputation modifier, or Monastery AA hint). */
+  readonly detail?: string;
   readonly isElite?: boolean;
   readonly onAcquire?: () => void;
   /** Present when both Normal and Bonds of Loyalty recruitment slots are legal for this card. */
@@ -44,6 +47,51 @@ export interface OfferCardData {
   readonly isAction?: boolean;
   /** Indecisive Unit crystal color marking this unit offer slot (Volkare's Return / Blitz). */
   readonly indecisiveColor?: string;
+}
+
+export interface EffectiveUnitRecruitCost {
+  readonly baseCost: number;
+  readonly effectiveCost: number;
+  readonly reputationModifier: number;
+  readonly isBlockedByXSpace: boolean;
+  readonly label: string;
+}
+
+/**
+ * Compute a unit's effective Influence recruitment cost for the current player's
+ * Reputation track position (respecting reversed-reputation units such as Thugs).
+ */
+export function computeEffectiveUnitRecruitCost(
+  unitId: string,
+  reputation: number,
+): EffectiveUnitRecruitCost | null {
+  const unit = getUnit(unitId);
+  if (!unit) return null;
+  const baseCost = unit.influence;
+  if (reputation === X_SPACE_REPUTATION) {
+    return {
+      baseCost,
+      effectiveCost: baseCost,
+      reputationModifier: 0,
+      isBlockedByXSpace: true,
+      label: `Base ${baseCost} Influence (reputation X)`,
+    };
+  }
+  const repBonus = REPUTATION_INFLUENCE_BONUS[reputation] ?? 0;
+  // Positive reputation bonus adds Influence (lowering card cost); reversed-reputation units invert it.
+  const costDelta = unit.reversedReputation ? repBonus : -repBonus;
+  const effectiveCost = Math.max(0, baseCost + costDelta);
+  const label =
+    costDelta === 0
+      ? `Cost ${baseCost} Influence`
+      : `${effectiveCost} Influence with rep (base ${baseCost})`;
+  return {
+    baseCost,
+    effectiveCost,
+    reputationModifier: costDelta,
+    isBlockedByXSpace: false,
+    label,
+  };
 }
 
 export interface UnitRewardBanner {
@@ -342,6 +390,13 @@ export function buildOfferPaneCards(
       }
 
       const singleRecruit = normalRecruit ?? bondsRecruit;
+      const viewerPlayer =
+        state.players.find((p) => p.id === (state.viewerPlayerId ?? state.currentPlayerId)) ??
+        state.players[0];
+      const costSummary =
+        !singleRecruit && viewerPlayer
+          ? computeEffectiveUnitRecruitCost(unitId, viewerPlayer.reputation)
+          : null;
       return {
         id: unitId,
         canAcquire: Boolean(singleRecruit),
@@ -350,6 +405,7 @@ export function buildOfferPaneCards(
             ? `Recruit for ${singleRecruit.influenceCost} Influence (Bonds)`
             : `Recruit for ${singleRecruit.influenceCost} Influence`
           : "",
+        ...(costSummary ? { detail: costSummary.label } : {}),
         isElite,
         ...markField,
         onAcquire: singleRecruit ? () => sendAction(singleRecruit.action) : undefined,

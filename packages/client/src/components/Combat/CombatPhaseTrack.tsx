@@ -73,13 +73,13 @@ export function getFortificationBadgeLabel(
   isWallFortified: boolean,
 ): string | null {
   if (isAtFortifiedSite && isWallFortified) {
-    return "Fortified Site + Wall";
+    return "Fortified site + wall";
   }
   if (isWallFortified) {
-    return "Wall Fortified";
+    return "Wall fortified";
   }
   if (isAtFortifiedSite) {
-    return "Fortified Site";
+    return "Fortified site";
   }
   return null;
 }

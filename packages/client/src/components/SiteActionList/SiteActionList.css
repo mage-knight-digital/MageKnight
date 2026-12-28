@@ -56,7 +56,8 @@
 }
 
 .site-action-list__detail {
-  font-size: max(11px, 0.85em);
+  font-size: max(12px, 0.85em);
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.3;
   color: var(--text-secondary);
 }
@@ -64,6 +65,7 @@
 .site-action-list__key {
   flex: none;
   font-family: var(--font-ui);
-  font-size: 0.9em;
+  font-size: max(12px, 0.9em);
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--text-secondary);
 }

@@ -6,20 +6,40 @@
  */
 
 import type { TimeOfDay } from "@mage-knight/shared";
-import { getSiteStatus, getSiteTooltipInfo } from "@mage-knight/shared";
+import {
+  SITE_GRAVEYARD,
+  SITE_HIDDEN_VALLEY,
+  SITE_MAGICAL_GLADE,
+  SITE_NECROPOLIS,
+  getSiteStatus,
+  getSiteTooltipInfo,
+} from "@mage-knight/shared";
 import type { ClientHexEnemy, ClientPlayer, ClientSite } from "../../rust";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { MazePathSummary } from "../MazePathSummary";
-import { CrystalIcon, GameIcon } from "../Icons";
+import { CrystalIcon, GameIcon, type GameIconType } from "../Icons";
 import { getShieldAppearance } from "../../utils/cityShields";
 import { getTooltipLineStyle } from "./tooltipAnimation";
-
-const SITE_MAGICAL_GLADE = "magical_glade";
 
 const SITE_MONSTER_DEN = "monster_den";
 const SITE_SPAWNING_GROUNDS = "spawning_grounds";
 const SITE_MINE = "mine";
 const SITE_DEEP_MINE = "deep_mine";
+
+export function getSiteInteractionIconType(siteType: string): GameIconType {
+  if (siteType === SITE_MINE || siteType === SITE_DEEP_MINE) {
+    return "end_turn";
+  }
+  if (
+    siteType === SITE_MAGICAL_GLADE ||
+    siteType === SITE_HIDDEN_VALLEY ||
+    siteType === SITE_NECROPOLIS ||
+    siteType === SITE_GRAVEYARD
+  ) {
+    return "mana";
+  }
+  return "influence";
+}
 
 export interface SiteTooltipContentProps {
   site: ClientSite;
@@ -192,8 +212,8 @@ export function SiteTooltipContent({
         <div className="site-tooltip__line" style={getTooltipLineStyle(interactionIndex, isAnimating)}>
           <span className="site-tooltip__line-icon">
             <GameIcon
-              type={site.siteType === SITE_MINE || site.siteType === SITE_DEEP_MINE ? "end_turn" : "influence"}
-              size={20}
+              type={getSiteInteractionIconType(site.siteType)}
+              size={18}
             />
           </span>
           <span className="site-tooltip__line-text">{info.interaction}</span>

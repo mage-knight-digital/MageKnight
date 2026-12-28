@@ -84,7 +84,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-ui);
-  font-size: max(11px, 0.7rem);
+  font-size: max(12px, 0.78rem);
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;

@@ -14,9 +14,49 @@ import {
   UI_REVEAL_TIMING,
 } from "../../contexts/GameIntroContext";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
-import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
+import { MANA_BLACK, MANA_GOLD, TIME_OF_DAY_NIGHT, type ManaColor, type TimeOfDay } from "@mage-knight/shared";
 import { ManaPiece } from "../ManaPiece";
 import "./ManaSourceOverlay.css";
+
+export function getDormantDieTooltip(color: ManaColor, timeOfDay: TimeOfDay): string {
+  if (color === MANA_BLACK && timeOfDay !== TIME_OF_DAY_NIGHT) {
+    return "Black mana is dormant by day";
+  }
+  if (color === MANA_GOLD && timeOfDay === TIME_OF_DAY_NIGHT) {
+    return "Gold mana is dormant at night";
+  }
+  return `${color.charAt(0).toUpperCase()}${color.slice(1)} mana is dormant ${timeOfDay === TIME_OF_DAY_NIGHT ? "at night" : "by day"}`;
+}
+
+function DormantLockGlyph({ isNight }: { readonly isNight: boolean }) {
+  return (
+    <svg
+      className="mana-source-overlay__dormant-svg"
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {isNight ? (
+        <path
+          fill="currentColor"
+          d="M10.8 2.2a5.8 5.8 0 1 0 3 10.6 4.7 4.7 0 0 1-3-10.6Z"
+        />
+      ) : (
+        <>
+          <circle cx="8" cy="8" r="3.4" fill="currentColor" />
+          <path
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            d="M2.5 13.5 13.5 2.5"
+          />
+        </>
+      )}
+    </svg>
+  );
+}
 
 // Animation durations must match CSS
 const ROLL_ANIMATION_MS = 700;
@@ -144,10 +184,13 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
           const isRolling = rollingDieIds.has(die.id);
           const staggerDelay = Math.max(rollingDieArray.indexOf(die.id), 0) * STAGGER_DELAY_MS;
 
+          const isDormant = !isTaken && die.isDepleted;
+          const isNight = state.timeOfDay === TIME_OF_DAY_NIGHT;
+
           const classNames = [
             "mana-source-overlay__die",
             isTaken && "mana-source-overlay__die--gone",
-            !isTaken && die.isDepleted && "mana-source-overlay__die--depleted",
+            isDormant && "mana-source-overlay__die--depleted",
             isRolling && "mana-source-overlay__die--rolling",
             takenDieIds.has(die.id) && "mana-source-overlay__die--taken",
           ]
@@ -157,8 +200,8 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
           let title = `${die.color} die, free to use`;
           if (isTaken) {
             title = `${die.color} die, taken by ${isTakenByMe ? "you" : "another player"}`;
-          } else if (die.isDepleted) {
-            title = `${die.color} die, no use by ${state.timeOfDay === TIME_OF_DAY_NIGHT ? "night" : "day"}`;
+          } else if (isDormant) {
+            title = getDormantDieTooltip(die.color, state.timeOfDay);
           }
 
           return (
@@ -166,10 +209,20 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
               key={die.id}
               className={classNames}
               data-testid="mana-die"
+              data-dormant={isDormant ? "true" : undefined}
               style={isRolling ? { animationDelay: `${staggerDelay}ms` } : undefined}
               title={title}
             >
               <ManaPiece color={die.color} alt={title} />
+              {isDormant && (
+                <span
+                  className={`mana-source-overlay__dormant-badge ${isNight ? "is-night" : "is-day"}`}
+                  data-testid="mana-die-dormant-badge"
+                  aria-hidden="true"
+                >
+                  <DormantLockGlyph isNight={isNight} />
+                </span>
+              )}
             </span>
           );
         })}

@@ -108,17 +108,18 @@
 
 .hotkey-help__grid {
   display: grid;
-  grid-template-columns: 7rem 1fr;
-  gap: 0.5rem 0.9rem;
+  grid-template-columns: minmax(2.2rem, max-content) 1fr;
+  gap: 0.5rem 0.85rem;
   align-items: center;
   margin: 0;
 }
 .hotkey-help__key {
-  justify-self: start;
-  min-width: 1.2rem;
-  padding: 0.14rem 0.55rem 0.22rem;
-  font-size: max(12px, 1rem);
+  justify-self: end;
+  min-width: 2rem;
+  padding: 0.14rem 0.52rem 0.22rem;
+  font-size: max(12px, 0.96rem);
   font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
   text-align: center;
   white-space: nowrap;
   background: var(--table-deep);

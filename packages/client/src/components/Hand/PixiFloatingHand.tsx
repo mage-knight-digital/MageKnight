@@ -101,7 +101,7 @@ export function PixiFloatingHand({
   inCombat = false,
   epoch,
 }: PixiFloatingHandProps) {
-  const { isOverlayActive } = useOverlay();
+  const { isOverlayActive, hasDismissiblePanel } = useOverlay();
   const { state: cardInteractionState } = useCardInteraction();
 
   const cardContainersRef = useRef<Map<number, Container>>(new Map());
@@ -111,6 +111,7 @@ export function PixiFloatingHand({
   /** The card last hovered stays on top of its neighbours after the pointer leaves. */
   const topIndexRef = useRef<number | null>(null);
   const prevViewModeRef = useRef<HandViewMode>(viewMode);
+  const prevPanelTuckRef = useRef<boolean>(false);
   const prevSelectedIndexRef = useRef<number | null>(null);
   /** Where the hand lay when the staged card last took aim at the stage. */
   const aimedFromRef = useRef<HandPlacement | null>(null);
@@ -187,17 +188,24 @@ export function PixiFloatingHand({
     [cardCount, card.width, card.height, viewMode, viewport]
   );
 
-  const placement = useMemo(
-    () =>
-      getHandPlacement(
-        viewMode,
-        viewport,
-        getHandWidth(cardCount, card.width, viewMode, viewport, card.height),
-        card.height,
-        focusBottomClearance,
-      ),
-    [viewMode, viewport, cardCount, card, focusBottomClearance]
-  );
+  // Tuck the fanned hand softly downward while a right-docked scouting panel (e.g. SitePanel)
+  // is open on tighter screens so cards are never chopped mid-face across the panel border.
+  const isTuckedForPanel = hasDismissiblePanel && !inCombat && viewMode === "ready";
+
+  const placement = useMemo(() => {
+    const base = getHandPlacement(
+      viewMode,
+      viewport,
+      getHandWidth(cardCount, card.width, viewMode, viewport, card.height),
+      card.height,
+      focusBottomClearance,
+    );
+    if (!isTuckedForPanel) return base;
+    return {
+      ...base,
+      y: base.y + Math.round(card.height * 0.42),
+    };
+  }, [viewMode, viewport, cardCount, card, focusBottomClearance, isTuckedForPanel]);
 
   const raisedPoses = useMemo(
     () => restPoses.map((pose) => getRaisedPose(pose, placement, viewport, card)),
@@ -236,8 +244,10 @@ export function PixiFloatingHand({
     // The board may already have torn down the canvas this container was on.
     if (!handContainer || handContainer.destroyed) return;
 
-    const isViewChange = prevViewModeRef.current !== viewMode;
+    const isViewChange =
+      prevViewModeRef.current !== viewMode || prevPanelTuckRef.current !== isTuckedForPanel;
     prevViewModeRef.current = viewMode;
+    prevPanelTuckRef.current = isTuckedForPanel;
     handContainer.visible = isActive && placement.visible;
 
     const animManager = animationManagerRef.current;
@@ -254,7 +264,7 @@ export function PixiFloatingHand({
       handContainer.position.set(placement.x, placement.y);
       handContainer.scale.set(placement.scale);
     }
-  }, [app, overlayLayer, isAppReady, handContainerRef, animationManagerRef, isActive, viewMode, placement]);
+  }, [app, overlayLayer, isAppReady, handContainerRef, animationManagerRef, isActive, viewMode, isTuckedForPanel, placement]);
 
   // Draw the cards.
   useEffect(() => {

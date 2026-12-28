@@ -22,6 +22,12 @@ export { renderRuinsTokens, animateRuinsFlips, type RuinsFlipTarget } from "./ru
 export { TOKEN_DROP_DURATION, TOKEN_BOUNCE_DURATION } from "./circularToken";
 export { renderShieldTokens } from "./shieldTokens";
 export { renderHeroIntoContainer, getOrCreateHeroContainer, cleanupStaleHeroContainers, type HeroRenderOptions } from "./hero";
+export {
+  CARTOGRAPHIC_PALETTE_DAY,
+  CARTOGRAPHIC_PALETTE_NIGHT,
+  getCartographicPalette,
+  type CartographicPalette,
+} from "./cartographicPalette";
 export { renderHexOverlays, updateHexOverlayHover, type MoveHighlight, type MoveHighlightType, type HexHoverEvent } from "./overlays";
 export { renderPathPreview } from "./pathPreview";
 export { renderReachabilityBoundary, DIRECTION_TO_EDGE_VERTICES } from "./boundaryOutline";

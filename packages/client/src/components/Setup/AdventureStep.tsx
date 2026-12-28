@@ -7,6 +7,7 @@
  * are one logical moment that flows into taking seats.
  */
 
+import { useEffect, useRef, useState } from "react";
 import type {
   DayNightMode,
   DayNightSequenceConfig,
@@ -274,6 +275,29 @@ export function AdventureStep({
   errorMessage = null,
   onNext,
 }: AdventureStepProps) {
+  const featureRef = useRef<HTMLElement | null>(null);
+  const [canScrollOptionsDown, setCanScrollOptionsDown] = useState(false);
+
+  useEffect(() => {
+    const el = featureRef.current;
+    if (!el) return;
+    const update = () => {
+      const scrollable = el.scrollHeight - el.clientHeight - el.scrollTop > 8;
+      setCanScrollOptionsDown((prev) => (prev === scrollable ? prev : scrollable));
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(update);
+      observer.observe(el);
+    }
+    return () => {
+      el.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [selectedScenarioKey, playerCount, enabledExpansions?.length, higherLevelStartEnabled, dayNightSequence?.mode]);
+
   const handleSelectDayNightMode = (mode: DayNightMode) => {
     if (!onDayNightSequenceChange) return;
     if (mode === DAY_NIGHT_MODE_CUSTOM) {
@@ -393,7 +417,13 @@ export function AdventureStep({
         })}
       </nav>
 
-      <section className="setup-feature" aria-label="Scenario detail">
+      <div className="setup-feature-wrap" data-can-scroll-down={canScrollOptionsDown ? "true" : undefined}>
+      <section
+        className="setup-feature"
+        ref={featureRef}
+        aria-label="Scenario detail"
+        data-can-scroll-down={canScrollOptionsDown ? "true" : undefined}
+      >
         <h1 className="setup-feature__title">{scenario.title}</h1>
         <p className="setup-feature__premise">{scenario.premise}</p>
 
@@ -1233,6 +1263,12 @@ export function AdventureStep({
           </div>
         )}
       </section>
+      {canScrollOptionsDown && (
+        <div className="setup-feature__scroll-cue" aria-hidden="true">
+          <span>More options below</span>
+        </div>
+      )}
+      </div>
 
       {errorMessage && (
         <div className="setup-alert" role="alert">

@@ -17,10 +17,10 @@
  * Phase 5: Particle effects and polish ✓
  */
 
-import { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import { Application, Container } from "pixi.js";
 import type { HexCoord } from "@mage-knight/shared";
-import { hexKey, isConquerAndHoldScenario } from "@mage-knight/shared";
+import { hexKey, isConquerAndHoldScenario, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -87,6 +87,30 @@ export interface PixiHexGridProps {
   onOpenOffer?: (pane: OfferPane) => void;
   /** Callback when user wants to open the healing allocation overlay */
   onOpenHealing?: () => void;
+}
+
+const TIME_OF_DAY_ATTR = "data-time-of-day";
+
+function subscribeDomTimeOfDay(onStoreChange: () => void): () => void {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
+    return () => {};
+  }
+  const observer = new MutationObserver(onStoreChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: [TIME_OF_DAY_ATTR],
+  });
+  return () => observer.disconnect();
+}
+
+function getDomTimeOfDaySnapshot(): string | null {
+  return typeof document !== "undefined"
+    ? document.documentElement.getAttribute(TIME_OF_DAY_ATTR)
+    : null;
+}
+
+function getDomTimeOfDayServerSnapshot(): string | null {
+  return null;
 }
 
 /**
@@ -175,6 +199,18 @@ export function PixiHexGrid({
   const hexes = state?.map.hexes;
   const inCombat = combat !== null;
   const playerPosition = player?.position;
+
+  // Keep Pixi cartographic overlays synchronized with both game state timeOfDay and direct
+  // DOM data-time-of-day="night" / "day" overrides.
+  const domTimeOfDay = useSyncExternalStore(
+    subscribeDomTimeOfDay,
+    getDomTimeOfDaySnapshot,
+    getDomTimeOfDayServerSnapshot
+  );
+  const isNight =
+    domTimeOfDay !== null
+      ? domTimeOfDay === TIME_OF_DAY_NIGHT
+      : state?.timeOfDay === TIME_OF_DAY_NIGHT;
 
   // Site Panel state (detailed info panel)
   const [isSitePanelOpen, setIsSitePanelOpen] = useState(false);
@@ -562,12 +598,20 @@ export function PixiHexGrid({
       debugDisplaySettings.showCoordinates,
       excludeHexes,
       handleOpenSitePanel,
-      debugDisplaySettings.showTileNames
+      debugDisplaySettings.showTileNames,
+      isNight
     );
     prevHoveredHexRef.current = hoveredHexRef.current;
 
     renderGhostHexes(layers, exploreTargets, handleExploreClick);
-    renderReachabilityBoundary(layers, reachableHexes, validMoveTargets, player?.position ?? null, debugDisplaySettings.showBoundaryEdges);
+    renderReachabilityBoundary(
+      layers,
+      reachableHexes,
+      validMoveTargets,
+      player?.position ?? null,
+      debugDisplaySettings.showBoundaryEdges,
+      isNight
+    );
     renderedEpochRef.current = epoch;
   }, [
     isInitialized,
@@ -588,6 +632,7 @@ export function PixiHexGrid({
     revealingHexKeysRef, // Ref is stable, added for exhaustive-deps compliance
     revealingUpdateCounter, // Force re-run when revealing state changes
     handleOpenSitePanel,
+    isNight,
   ]);
 
   // Lightweight hover highlight + path preview update
@@ -597,8 +642,8 @@ export function PixiHexGrid({
     const layers = layersRef.current;
     updateHexOverlayHover(layers, prevHoveredHexRef.current, hoveredHex);
     prevHoveredHexRef.current = hoveredHex;
-    renderPathPreview(layers, pathPreview, isPathTerminal);
-  }, [isInitialized, isIntroComplete, hoveredHex, pathPreview, isPathTerminal]);
+    renderPathPreview(layers, pathPreview, isPathTerminal, isNight);
+  }, [isInitialized, isIntroComplete, hoveredHex, pathPreview, isPathTerminal, isNight]);
 
   useEffect(() => {
     if (!IS_E2E_BRIDGE_ENABLED) return;

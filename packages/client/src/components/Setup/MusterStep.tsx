@@ -51,7 +51,7 @@ export function MusterStep({
   onToggleRandomizeTeams,
   onNext,
 }: MusterStepProps) {
-  const { shownHeroId, setPointedHeroId, setFocusedHeroId } = useShownHero({
+  const { shownHeroId, previewHeroId, setPointedHeroId, setFocusedHeroId } = useShownHero({
     heroes: availableHeroes,
     seats,
     mySeatIndex: activeSeatIndex,
@@ -62,6 +62,7 @@ export function MusterStep({
   const hasLocalTeams = Boolean(teams && teams.length === seats.length && !isOnlineCreator);
   const canProceed = allSelected && (!hasLocalTeams || teamsBalanced);
   const pointAway = () => setPointedHeroId(null);
+  const isShownHeroSeated = seats[activeSeatIndex] === shownHeroId;
 
   return (
     <div
@@ -105,14 +106,18 @@ export function MusterStep({
         />
       )}
 
-      <HeroIntro heroId={shownHeroId} />
+      <HeroIntro
+        heroId={shownHeroId}
+        isSeated={isShownHeroSeated}
+        showSelectionState
+      />
 
       <HeroChoices
         heroes={availableHeroes}
         seats={seats}
         mySeatIndex={activeSeatIndex}
-        seatNote={(seat) => (isShared ? seatName(seat) : null)}
-        shownHeroId={shownHeroId}
+        seatNote={(seat) => (isShared ? seatName(seat) : "Chosen")}
+        shownHeroId={previewHeroId}
         disabled={isSubmitting}
         onPick={onAssignHero}
         onPointAt={setPointedHeroId}

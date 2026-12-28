@@ -239,6 +239,13 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
             }
           >
             Level {player.level}, reputation {isXSpaceReputation ? `${reputation} (X)` : reputation}
+            <span
+              className="hero-mat__hand-limit"
+              data-testid="hero-mat-hand-limit"
+              title={`Hand limit ${player.handLimit}. Draw back up to ${player.handLimit} cards at end of turn.`}
+            >
+              {`Hand limit ${player.handLimit}`}
+            </span>
             {isXSpaceReputation && (
               <span className="hero-mat__rep-x" data-testid="hero-mat-rep-x">
                 {player.siteInteractionBlockedByReputation ? "No interaction" : "Normally blocks interaction"}
@@ -249,7 +256,7 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
             <span
               className="hero-mat__piece"
               style={{ backgroundImage: `url("${ARMOR_URL}")` }}
-              title={`Armor ${player.armor}`}
+              title={`Armor ${player.armor}. Enemy damage is divided by your Armor (rounded up) to determine Wounds.`}
             >
               <span className="visually-hidden">Armor </span>
               {player.armor}
@@ -265,10 +272,10 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
               style={{ backgroundImage: `url("${FAME_BANNER_URL}")` }}
               title={
                 player.fame < 0
-                  ? `Fame ${player.fame} (track space ${120 + player.fame}). Level up at ${nextLevelFame ?? 3}.`
+                  ? `Fame ${player.fame} (track space ${120 + player.fame}). Next level at ${nextLevelFame ?? 3} Fame.`
                   : nextLevelFame === null
-                    ? `Fame ${player.fame}`
-                    : `Fame ${player.fame}. Level up at ${nextLevelFame}.`
+                    ? `Fame ${player.fame}. Maximum level reached.`
+                    : `Fame ${player.fame}. Next level at ${nextLevelFame} Fame to gain a Skill or Command token.`
               }
             >
               <span className="visually-hidden">Fame </span>
@@ -302,11 +309,19 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
           return (
             <li key={color} data-color={color} title={`${count} of 3 ${color} crystals`}>
               <span className="visually-hidden">{`${color}: ${count}`}</span>
-              {CRYSTAL_SLOTS.map((slot) => (
-                <span key={slot} className="hero-mat__crystal-slot" aria-hidden="true">
-                  {slot <= count && sprite && <span className="hero-mat__crystal" style={sprite} />}
-                </span>
-              ))}
+              {CRYSTAL_SLOTS.map((slot) => {
+                const isFilled = slot <= count;
+                return (
+                  <span
+                    key={slot}
+                    className={`hero-mat__crystal-slot ${isFilled ? "hero-mat__crystal-slot--filled" : "hero-mat__crystal-slot--empty"}`}
+                    data-filled={isFilled ? "true" : "false"}
+                    aria-hidden="true"
+                  >
+                    {isFilled && sprite && <span className="hero-mat__crystal" style={sprite} />}
+                  </span>
+                );
+              })}
             </li>
           );
         })}

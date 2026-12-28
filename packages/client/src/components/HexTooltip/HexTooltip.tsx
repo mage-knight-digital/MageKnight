@@ -10,6 +10,7 @@
  * controlled by user settings later.
  */
 
+import { useLayoutEffect, useRef } from "react";
 import type { HexCoord, TimeOfDay } from "@mage-knight/shared";
 import {
   SITE_GRAVEYARD,
@@ -120,6 +121,9 @@ export interface HexTooltipProps {
   onMouseLeave?: () => void;
 }
 
+const TOOLTIP_MAX_WIDTH = 320;
+const TOOLTIP_VIEWPORT_MARGIN = 12;
+
 export function HexTooltip({
   hex,
   coord,
@@ -138,6 +142,52 @@ export function HexTooltip({
   onMouseEnter,
   onMouseLeave,
 }: HexTooltipProps) {
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+
+  // Position tooltip directly adjacent to the right edge of the hex, flipping left if near the
+  // right viewport edge and clamping vertically so it never clips off short viewports (e.g. 1280x600).
+  const gap = 4;
+  const offset = (hexRadius ?? 73) + gap;
+  const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1440;
+  const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 900;
+  const rawRightLeft = (position?.x ?? 0) + offset;
+  const flippedLeft = (position?.x ?? 0) - offset - TOOLTIP_MAX_WIDTH;
+  const initialLeft =
+    rawRightLeft + TOOLTIP_MAX_WIDTH > viewportWidth - TOOLTIP_VIEWPORT_MARGIN &&
+    flippedLeft >= TOOLTIP_VIEWPORT_MARGIN
+      ? flippedLeft
+      : Math.max(
+          TOOLTIP_VIEWPORT_MARGIN,
+          Math.min(rawRightLeft, viewportWidth - TOOLTIP_MAX_WIDTH - TOOLTIP_VIEWPORT_MARGIN)
+        );
+  const estimatedHalfHeight = Math.min(160, (viewportHeight - TOOLTIP_VIEWPORT_MARGIN * 2) / 2);
+  const initialTop = Math.max(
+    TOOLTIP_VIEWPORT_MARGIN + estimatedHalfHeight,
+    Math.min(position?.y ?? 0, viewportHeight - TOOLTIP_VIEWPORT_MARGIN - estimatedHalfHeight)
+  );
+
+  // Fine-tune position against the actual rendered bounding box so tall enemy+site tooltips stay onscreen.
+  useLayoutEffect(() => {
+    const el = tooltipRef.current;
+    if (!el || !isVisible || !position) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let nextTop = initialTop;
+    if (rect.top < TOOLTIP_VIEWPORT_MARGIN) {
+      nextTop += TOOLTIP_VIEWPORT_MARGIN - rect.top;
+    } else if (rect.bottom > vh - TOOLTIP_VIEWPORT_MARGIN) {
+      nextTop -= rect.bottom - (vh - TOOLTIP_VIEWPORT_MARGIN);
+    }
+    let nextLeft = initialLeft;
+    if (rect.right > vw - TOOLTIP_VIEWPORT_MARGIN) {
+      nextLeft = Math.max(TOOLTIP_VIEWPORT_MARGIN, vw - TOOLTIP_VIEWPORT_MARGIN - rect.width);
+    }
+    el.style.top = `${Math.round(nextTop)}px`;
+    el.style.left = `${Math.round(nextLeft)}px`;
+  }, [isVisible, position, initialLeft, initialTop, coord?.q, coord?.r]);
+
   // Don't render if no data or not visible
   if (!hex || !position || !isVisible) {
     return null;
@@ -157,18 +207,14 @@ export function HexTooltip({
   const enemyStartIndex =
     wallLineOffset + pursuitLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex) : 0);
 
-  // Position tooltip directly adjacent to the right edge of the hex
-  // Use actual hex radius (accounts for zoom) + tiny gap
-  // Vertical centering is handled by CSS animation (translateY(-50%))
-  const gap = 4; // Tiny gap between hex edge and tooltip
-  const offset = (hexRadius ?? 73) + gap; // Fallback to ~73px if no radius provided
   const tooltipStyle: React.CSSProperties = {
-    left: position.x + offset,
-    top: position.y,
+    left: initialLeft,
+    top: initialTop,
   };
 
   return (
     <div
+      ref={tooltipRef}
       key={coord ? `${coord.q},${coord.r}` : undefined}
       className="hex-tooltip hex-tooltip--animating"
       style={tooltipStyle}
@@ -230,7 +276,7 @@ export function HexTooltip({
               enemyStartIndex + (hasEnemies ? hex.enemies.length + 2 : 0)
             )}
           >
-            {!hex.site?.isDestroyed && "Space for actions • "}Right-click for details
+            {!hex.site?.isDestroyed && "Space for actions. "}Right-click for details.
           </div>
         )}
       </div>

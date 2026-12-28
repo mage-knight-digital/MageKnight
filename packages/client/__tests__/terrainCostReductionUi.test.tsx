@@ -42,7 +42,11 @@ import { useGameBoardSelectors } from "../src/components/GameBoard/hooks/useGame
 import { useHexInteraction } from "../src/components/GameBoard/hooks/useHexInteraction";
 import { hexToPixel } from "../src/components/GameBoard/pixi/hexMath";
 import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers";
-import { renderHexOverlays, type MoveHighlight } from "../src/components/GameBoard/pixi/rendering/overlays";
+import {
+  CARTOGRAPHIC_PALETTE_DAY,
+  renderHexOverlays,
+  type MoveHighlight,
+} from "../src/components/GameBoard/pixi/rendering";
 import {
   HexCostReductionOverlay,
   buildHexCostReductionModel,
@@ -1276,7 +1280,7 @@ describe("renderHexOverlays cost_reduction styling", () => {
     expect(costReductionGraphic.cursor).toBe("pointer");
 
     // Contrast against adjacent highlight (relies on boundaryOutline, so subtle fill & 0 strokeAlpha)
-    expect(adjacentStyle.fill?.alpha).toBeCloseTo(0.05, 5);
+    expect(adjacentStyle.fill?.alpha).toBeCloseTo(CARTOGRAPHIC_PALETTE_DAY.reachableFillAlpha, 5);
     expect(adjacentStyle.stroke?.alpha).toBe(0);
     expect(costReductionStyle.fill!.alpha!).toBeGreaterThan(adjacentStyle.fill!.alpha!);
     expect(costReductionStyle.stroke!.alpha!).toBeGreaterThan(adjacentStyle.stroke!.alpha!);
@@ -1393,6 +1397,9 @@ describe("renderHexOverlays cost_reduction styling", () => {
     expect(hillsAfterHover).toBe(hillsBeforeHover);
     expect(boundary.hitTest(hillsScreen.x, hillsScreen.y)).toBe(hillsBeforeHover);
     expect(boundary.hitTest(forestScreen.x, forestScreen.y)).toBe(forestAdded);
-    expect(readGraphicsStyles(hillsAfterHover).fill?.alpha).toBeCloseTo(0.15, 5);
+    expect(readGraphicsStyles(hillsAfterHover).fill?.alpha).toBeCloseTo(
+      CARTOGRAPHIC_PALETTE_DAY.reachableHoverFillAlpha,
+      5,
+    );
   });
 });
