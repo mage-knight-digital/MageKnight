@@ -20,12 +20,16 @@ import {
   ELEMENT_FIRE,
   ELEMENT_PHYSICAL,
   HERO_ARYTHEA,
+  MANA_BLACK,
+  MANA_GOLD,
   MANA_RED,
   RESIST_FIRE,
   RESIST_PHYSICAL,
+  TIME_OF_DAY_DAY,
   UNIT_FIRE_MAGES,
   UNIT_PEASANTS,
   type CardId,
+  type RustEvent,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
@@ -55,6 +59,8 @@ import {
   type CardInteractionState,
 } from "../src/components/CardInteraction";
 import { CARD_INTERACTION_OPEN_MENU } from "../src/components/CardInteraction/types";
+import { ChoiceSelection } from "../src/components/Overlays/ChoiceSelection";
+import { getPlayedCardEffectBadges } from "../src/components/Hand/playedCards";
 import {
   WOUND_COMPACT_THRESHOLD,
   computeHandCompaction,
@@ -547,20 +553,156 @@ describe("Wave 3: Combat Readouts, Consequence Previews, Card Flow & Table Feel"
       }
     });
 
-    it("names the specific required mana color on disabled powered card panels", () => {
-      const stateWithSource = createMinimalState({
+    it("names the specific required mana color on disabled powered card panels when player lacks that color", () => {
+      const stateWithDormantBlack = createMinimalState({
+        timeOfDay: TIME_OF_DAY_DAY,
         source: {
           dice: [
-            { id: "d0", color: MANA_RED, isDepleted: false, takenByPlayerId: null, isStolenByTactic: false },
+            { id: "d0", color: MANA_BLACK, isDepleted: true, takenByPlayerId: null, isStolenByTactic: false },
           ],
         },
       });
       const player = createMinimalPlayer();
 
-      expect(getPoweredDisabledReason(stateWithSource, player, true, CARD_SWIFTNESS)).toBe("Needs white mana");
-      expect(getPoweredDisabledReason(stateWithSource, player, true, CARD_RAGE)).toBe("Needs red mana");
-      expect(getPoweredDisabledReason(stateWithSource, player, true, CARD_DETERMINATION)).toBe("Needs blue mana");
-      expect(getPoweredDisabledReason(stateWithSource, player, true, CARD_MARCH)).toBe("Needs green mana");
+      expect(getPoweredDisabledReason(stateWithDormantBlack, player, true, CARD_SWIFTNESS)).toBe("Needs white mana");
+      expect(getPoweredDisabledReason(stateWithDormantBlack, player, true, CARD_RAGE)).toBe("Needs red mana");
+      expect(getPoweredDisabledReason(stateWithDormantBlack, player, true, CARD_DETERMINATION)).toBe("Needs blue mana");
+      expect(getPoweredDisabledReason(stateWithDormantBlack, player, true, CARD_MARCH)).toBe("Needs green mana");
+    });
+
+    it("[P0] chains Undo cleanly instead of re-resolving a 1-option choice after Undo", () => {
+      const resolveBlock: LegalAction = { ResolveChoice: { choice_index: 0 } };
+      const undo: LegalAction = "Undo";
+      const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+      const sendAction = mock((action: LegalAction, epoch?: number) => {
+        sent.push({ action, epoch });
+        return true;
+      });
+      const playerId = "player_0";
+      const pendingBlock: ClientPendingInfo = {
+        kind: "choice",
+        label: "Choose an option",
+        options: ["Block 2"],
+      };
+      const undoEvents = [
+        {
+          type: "cardPlayed",
+          player_id: playerId,
+          card_id: CARD_DETERMINATION,
+          mode: "basic",
+          effect_description: "Attack 2 OR Block 2",
+        },
+        {
+          type: "choiceResolved",
+          player_id: playerId,
+          card_id: CARD_DETERMINATION,
+          choice_index: 0,
+          chosen_description: "Block 2",
+        },
+        { type: "undone", player_id: playerId },
+      ] as unknown as RustEvent[];
+
+      const dom = mountInDom(
+        <OverlayProvider>
+          <GameContext.Provider
+            value={createMockGameContext(
+              createMinimalState({
+                players: [createMinimalPlayer({ id: playerId, pending: pendingBlock })],
+              }),
+              [resolveBlock, undo],
+              sendAction,
+              { epoch: 4, events: undoEvents },
+            )}
+          >
+            <CardInteractionProvider>
+              <ChoiceSelection />
+            </CardInteractionProvider>
+          </GameContext.Provider>
+        </OverlayProvider>,
+      );
+
+      try {
+        expect(sent).toEqual([{ action: undo, epoch: 4 }]);
+      } finally {
+        dom.unmount();
+      }
+    });
+
+    it("[P1] does not falsely claim 'Needs red mana' for Rage in Block phase when usable Day Gold or Red mana is available", () => {
+      const blockCombat = createCombatState({ phase: COMBAT_PHASE_BLOCK });
+      const stateWithDayGold = createMinimalState({
+        timeOfDay: TIME_OF_DAY_DAY,
+        combat: blockCombat,
+        source: {
+          dice: [
+            { id: "d0", color: MANA_GOLD, isDepleted: false, takenByPlayerId: null, isStolenByTactic: false },
+          ],
+        },
+      });
+      const playerNoCrystals = createMinimalPlayer();
+      const reasonWithGold = getPoweredDisabledReason(stateWithDayGold, playerNoCrystals, true, CARD_RAGE);
+      expect(reasonWithGold).not.toBe("Needs red mana");
+      expect(reasonWithGold).toBe("Block phase only");
+
+      const stateWithRedCrystal = createMinimalState({
+        timeOfDay: TIME_OF_DAY_DAY,
+        combat: blockCombat,
+        source: {
+          dice: [
+            { id: "d0", color: MANA_GOLD, isDepleted: false, takenByPlayerId: "other_player", isStolenByTactic: false },
+          ],
+        },
+      });
+      const playerWithRedCrystal = createMinimalPlayer({
+        crystals: { red: 1, blue: 0, green: 0, white: 0 },
+      });
+      expect(
+        getPoweredDisabledReason(stateWithRedCrystal, playerWithRedCrystal, true, CARD_RAGE),
+      ).toBe("Block phase only");
+    });
+
+    it("[P2] displays the resolved choice badge (+2 Block) instead of truncated 'Attack 2 OR Blo...' on choice cards", () => {
+      const playerId = "player_0";
+      const events = [
+        {
+          type: "cardPlayed",
+          player_id: playerId,
+          card_id: CARD_DETERMINATION,
+          mode: "basic",
+          effect_description: "Attack 2 OR Block 2",
+        },
+        {
+          type: "choiceResolved",
+          player_id: playerId,
+          card_id: CARD_DETERMINATION,
+          choice_index: 0,
+          chosen_description: "Block 2",
+        },
+      ] as unknown as RustEvent[];
+
+      const badges = getPlayedCardEffectBadges([CARD_DETERMINATION], events, playerId);
+      expect(badges.get(`${CARD_DETERMINATION}-0`)).toBe("+2 Block");
+
+      // Mana payment choiceResolved must NOT overwrite a powered card's yielded effect badge
+      const poweredEvents = [
+        {
+          type: "cardPlayed",
+          player_id: playerId,
+          card_id: CARD_SWIFTNESS,
+          mode: "powered",
+          mana_color: "white",
+          effect_description: "Ranged Attack 3",
+        },
+        {
+          type: "choiceResolved",
+          player_id: playerId,
+          card_id: CARD_SWIFTNESS,
+          choice_index: 0,
+          chosen_description: "Spend White Crystal",
+        },
+      ] as unknown as RustEvent[];
+      const poweredBadges = getPlayedCardEffectBadges([CARD_SWIFTNESS], poweredEvents, playerId);
+      expect(poweredBadges.get(`${CARD_SWIFTNESS}-0`)).toBe("+3 Ranged");
     });
 
     it("compacts >= 4 unplayable Wound cards into a single badged stack so playable cards keep wide spacing", () => {

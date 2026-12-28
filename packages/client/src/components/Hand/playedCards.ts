@@ -1,6 +1,6 @@
 /** The cards lying in front of the player this turn, and how each was played. */
 
-import type { BasicManaColor, RustEvent } from "@mage-knight/shared";
+import { parseManaPaymentText, type BasicManaColor, type RustEvent } from "@mage-knight/shared";
 import { RUST_EVENT_ROUND_ENDED, RUST_EVENT_TURN_STARTED, type CardId } from "../../rust/types";
 import type { GameEvent } from "../../rust/generated/GameEvent";
 import { CARD_ASPECT, type Viewport } from "../CardInteraction/cardStageGeometry";
@@ -9,6 +9,7 @@ import { STANDARD_VIEW_MODE_OFFSETS } from "../../utils/carouselViewModes";
 import { getTableMiddle, getTableUnit } from "../../utils/tableLayout";
 
 const EVENT_CARD_PLAYED = "cardPlayed" as const;
+const EVENT_CHOICE_RESOLVED = "choiceResolved" as const;
 const EVENT_UNDONE = "undone" as const;
 const MODE_POWERED = "powered" as const;
 
@@ -35,7 +36,7 @@ const OTHER_REVERSIBLE_EVENTS: ReadonlySet<string> = new Set([
   "restCompleted",
   "subsetSelectionStarted",
   "subsetSelectionConfirmed",
-  "choiceResolved",
+  EVENT_CHOICE_RESOLVED,
   "actionTaken",
 ]);
 
@@ -57,9 +58,14 @@ export interface PlayedCard {
 }
 
 type CardPlayedEvent = Extract<GameEvent, { readonly type: typeof EVENT_CARD_PLAYED }>;
+type ChoiceResolvedEvent = Extract<GameEvent, { readonly type: typeof EVENT_CHOICE_RESOLVED }>;
 
 function isCardPlayedEvent(event: RustEvent): event is CardPlayedEvent {
   return event.type === EVENT_CARD_PLAYED;
+}
+
+function isChoiceResolvedEvent(event: RustEvent): event is ChoiceResolvedEvent {
+  return event.type === EVENT_CHOICE_RESOLVED;
 }
 
 /** How many turns the player has started, going by the events seen so far. */
@@ -70,16 +76,19 @@ export function countOwnTurns(events: readonly RustEvent[], playerId: string | u
 interface IndexedCardPlay {
   readonly seq: number;
   readonly event: CardPlayedEvent;
+  readonly resolvedDescription?: string;
 }
 
 type UndoStackEntry =
   | { readonly kind: "card"; readonly play: IndexedCardPlay }
+  | { readonly kind: "choice"; readonly event: ChoiceResolvedEvent }
   | { readonly kind: "other" };
 
 interface MatchedCardPlay {
   readonly key: string;
   readonly cardId: CardId;
   readonly play: CardPlayedEvent | undefined;
+  readonly resolvedDescription?: string;
 }
 
 function matchSurvivingCardPlays(
@@ -105,6 +114,8 @@ function matchSurvivingCardPlays(
 
     if (isCardPlayedEvent(event)) {
       stack.push({ kind: "card", play: { seq, event } });
+    } else if (isChoiceResolvedEvent(event)) {
+      stack.push({ kind: "choice", event });
     } else if (OTHER_REVERSIBLE_EVENTS.has(event.type)) {
       stack.push({ kind: "other" });
     } else if (event.type === EVENT_UNDONE) {
@@ -117,19 +128,48 @@ function matchSurvivingCardPlays(
     }
   });
 
+  // Pair surviving effect choiceResolved descriptions with the preceding surviving play of that card,
+  // ignoring mana payment choices (e.g. "Spend White Crystal") so the yielded effect badge stays intact.
+  const resolvedByCardSeq = new Map<number, string>();
+  const lastCardSeqById = new Map<string, number>();
+  let lastCardEntry: IndexedCardPlay | null = null;
+  for (const entry of stack) {
+    if (entry.kind === "card") {
+      lastCardSeqById.set(entry.play.event.card_id, entry.play.seq);
+      lastCardEntry = entry.play;
+    } else if (entry.kind === "choice") {
+      const cardId = entry.event.card_id;
+      const chosen = entry.event.chosen_description?.trim();
+      if (!chosen || parseManaPaymentText(chosen) !== null) continue;
+      if (cardId) {
+        const targetSeq = lastCardSeqById.get(cardId);
+        if (targetSeq !== undefined) {
+          resolvedByCardSeq.set(targetSeq, chosen);
+        }
+      } else if (
+        !entry.event.skill_id &&
+        lastCardEntry &&
+        /\bOR\b/i.test(lastCardEntry.event.effect_description ?? "")
+      ) {
+        resolvedByCardSeq.set(lastCardEntry.seq, chosen);
+      }
+    }
+  }
+
   const playsByCard = new Map<string, IndexedCardPlay[]>();
   for (const entry of stack) {
     if (entry.kind !== "card") continue;
     const cardId = entry.play.event.card_id;
     const plays = playsByCard.get(cardId) ?? [];
-    plays.push(entry.play);
+    const resolvedDescription = resolvedByCardSeq.get(entry.play.seq);
+    plays.push(resolvedDescription ? { ...entry.play, resolvedDescription } : entry.play);
     playsByCard.set(cardId, plays);
   }
 
   const copies = new Map<string, number>();
   for (const cardId of playArea) copies.set(cardId, (copies.get(cardId) ?? 0) + 1);
 
-  const matchedByCard = new Map<string, CardPlayedEvent[]>();
+  const matchedByCard = new Map<string, IndexedCardPlay[]>();
   for (const [cardId, needed] of copies) {
     const surviving = [...(playsByCard.get(cardId) ?? [])];
     const restorable = undoneByCard.get(cardId);
@@ -138,17 +178,19 @@ function matchSurvivingCardPlays(
       surviving.push(restorable.pop()!);
     }
     surviving.sort((a, b) => a.seq - b.seq);
-    matchedByCard.set(cardId, surviving.slice(-needed).map((entry) => entry.event));
+    matchedByCard.set(cardId, surviving.slice(-needed));
   }
 
   const seen = new Map<string, number>();
   return playArea.map((cardId) => {
     const copy = seen.get(cardId) ?? 0;
     seen.set(cardId, copy + 1);
+    const matched = matchedByCard.get(cardId)?.[copy];
     return {
       key: `${cardId}-${copy}`,
       cardId,
-      play: matchedByCard.get(cardId)?.[copy],
+      play: matched?.event,
+      resolvedDescription: matched?.resolvedDescription,
     };
   });
 }
@@ -227,8 +269,8 @@ export function getPlayedCardEffectBadges(
   playerId: string,
 ): ReadonlyMap<string, string> {
   const badges = new Map<string, string>();
-  for (const { key, play } of matchSurvivingCardPlays(playArea, events, playerId)) {
-    const label = formatPlayedCardEffect(play?.effect_description, play?.mode);
+  for (const { key, play, resolvedDescription } of matchSurvivingCardPlays(playArea, events, playerId)) {
+    const label = formatPlayedCardEffect(resolvedDescription ?? play?.effect_description, play?.mode);
     if (label) badges.set(key, label);
   }
   return badges;

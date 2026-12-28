@@ -94,11 +94,38 @@ function hasUsableMana(state: ClientGameState | null, player: ClientPlayer | nul
   if (!state || player.usedManaFromSource) return false;
   const isDay = state.timeOfDay === TIME_OF_DAY_DAY;
   return state.source.dice.some((die) => {
-    if (die.isDepleted) return false;
+    if (die.isDepleted || die.takenByPlayerId !== null) return false;
     if (die.color === MANA_GOLD) return isDay;
     if (die.color === MANA_BLACK) return !isDay;
     return true;
   });
+}
+
+function hasUsableManaColor(
+  state: ClientGameState | null,
+  player: ClientPlayer | null,
+  color: BasicManaColor,
+): boolean {
+  if (!player) return false;
+  const isDay = state ? state.timeOfDay === TIME_OF_DAY_DAY : true;
+  if (player.crystals[color] > 0) return true;
+  if (player.manaTokens.some((token) => token.color === color || (isDay && token.color === MANA_GOLD))) {
+    return true;
+  }
+  if (
+    player.stolenManaDie &&
+    !player.stolenManaDie.isUsed &&
+    (player.stolenManaDie.color === color || (isDay && player.stolenManaDie.color === MANA_GOLD))
+  ) {
+    return true;
+  }
+  if (!state || player.usedManaFromSource) return false;
+  return state.source.dice.some(
+    (die) =>
+      !die.isDepleted &&
+      die.takenByPlayerId === null &&
+      (die.color === color || (isDay && die.color === MANA_GOLD)),
+  );
 }
 
 function getBasicDisabledReason(state: ClientGameState | null): string {
@@ -119,9 +146,14 @@ export function getPoweredDisabledReason(
   if (!basicIsLegal) return getBasicDisabledReason(state);
   if (state && state.source.dice.length > 0) {
     const requiredColor = cardId ? getCardManaColor(cardId) : null;
-    if (requiredColor) return `Needs ${requiredColor} mana`;
+    if (requiredColor) {
+      if (!hasUsableManaColor(state, player, requiredColor)) {
+        return `Needs ${requiredColor} mana`;
+      }
+      return state.combat ? getBasicDisabledReason(state) : POWERED_NOT_PLAYABLE_NOW;
+    }
     if (!hasUsableMana(state, player)) return "Needs mana";
-    return "No matching mana";
+    return state.combat ? getBasicDisabledReason(state) : "No matching mana";
   }
   return POWERED_NOT_PLAYABLE_NOW;
 }
