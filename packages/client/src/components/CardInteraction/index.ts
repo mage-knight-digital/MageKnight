@@ -17,4 +17,4 @@ export { CardInteractionProvider } from "./CardInteractionProvider";
 export { useCardInteraction, useCardInteractionOptional } from "./useCardInteraction";
 
 // Playing a held card
-export { UnifiedCardMenu } from "./UnifiedCardMenu";
+export { UnifiedCardMenu, getPoweredDisabledReason } from "./UnifiedCardMenu";

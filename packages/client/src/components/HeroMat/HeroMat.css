@@ -380,11 +380,29 @@
   pointer-events: none;
 }
 
+/* Tactile GPU-composited release pulse when a crystal is spent from its socket. */
+.hero-mat__crystal-slot--spent::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  z-index: 3;
+  clip-path: var(--hex-clip);
+  background: radial-gradient(circle, color-mix(in srgb, var(--crystal-color) 75%, #fff4cc) 0%, transparent 72%);
+  pointer-events: none;
+  animation: crystal-spend-pulse 0.42s var(--ease-out-expo) forwards;
+}
+
+@keyframes crystal-spend-pulse {
+  from { transform: scale(0.72); opacity: 0.92; }
+  to { transform: scale(1.42); opacity: 0; }
+}
+
 .hero-mat__crystals li[data-color="red"] { --crystal-color: #c83e2f; }
 .hero-mat__crystals li[data-color="blue"] { --crystal-color: #2d7fc1; }
 .hero-mat__crystals li[data-color="green"] { --crystal-color: #2e9c5b; }
 .hero-mat__crystals li[data-color="white"] { --crystal-color: #c6d0e0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero-mat--arriving { animation: none; }
+  .hero-mat--arriving,
+  .hero-mat__crystal-slot--spent::before { animation: none; }
 }

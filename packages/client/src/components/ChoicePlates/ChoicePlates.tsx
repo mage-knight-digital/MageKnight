@@ -20,6 +20,9 @@ export interface ChoicePlate {
   readonly text: string;
   /** What it does, in smaller words under the text. */
   readonly detail?: string;
+  /** Optional second line beneath detail (e.g., crimson Knockout warning on Hero damage plate). */
+  readonly secondaryDetail?: string;
+  readonly secondaryDetailTone?: "default" | "danger";
   /** Given for plates that are gathered before confirming. */
   readonly isPicked?: boolean;
   readonly isDisabled?: boolean;
@@ -43,6 +46,21 @@ interface ChoicePlatesProps {
   readonly onCancel?: () => void;
   readonly cancelLabel?: string;
   readonly cancelTestId?: string;
+}
+
+/** Keep "armor N" together on one line without altering plain-text spaces for screen readers or tests. */
+function renderNoOrphanArmorText(text: string) {
+  const parts = text.split(/(\barmor \d+\b)/gi);
+  if (parts.length === 1) return text;
+  return parts.map((part, i) =>
+    /^armor \d+$/i.test(part) ? (
+      <span key={i} className="choice-plates__nowrap">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
 }
 
 function PlatePicture({ text }: { readonly text: string }) {
@@ -106,9 +124,20 @@ export function ChoicePlates({
             data-testid={plate.testId}
           >
             <PlatePicture text={plate.text} />
-            <span>
-              {answers[index]}
+            <span className="choice-plates__plate-text">
+              <span>{renderNoOrphanArmorText(answers[index] ?? plate.text)}</span>
               {plate.detail && <small className="choice-plates__detail">{plate.detail}</small>}
+              {plate.secondaryDetail && (
+                <small
+                  className={
+                    plate.secondaryDetailTone === "danger"
+                      ? "choice-plates__detail choice-plates__detail--danger"
+                      : "choice-plates__detail"
+                  }
+                >
+                  {plate.secondaryDetail}
+                </small>
+              )}
             </span>
           </button>
         ))}

@@ -85,6 +85,13 @@
   color: var(--accent-ink);
   background: var(--accent);
 }
+.phase-track__hex--pulse {
+  animation: phase-hex-beat 0.36s var(--ease-out-expo);
+}
+@keyframes phase-hex-beat {
+  from { transform: scale(1.26); opacity: 0.65; }
+  to { transform: scale(1); opacity: 1; }
+}
 
 .phase-track__sub {
   display: flex;
@@ -147,5 +154,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .phase-track { animation: none; }
+  .phase-track,
+  .phase-track__hex--pulse { animation: none; }
 }

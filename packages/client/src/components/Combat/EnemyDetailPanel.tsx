@@ -6,7 +6,7 @@
  * Uses actual game icons instead of emojis.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { EnemyAbilityType, EnemyDefinition, Element } from "@mage-knight/shared";
 import { ABILITY_DESCRIPTIONS, RESISTANCE_DESCRIPTIONS, ENEMIES } from "@mage-knight/shared";
@@ -70,6 +70,28 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
   const primaryElementInfo = getElementInfo(primaryElement);
   const effectiveArmor = enemy.effectiveArmor;
   const isArmorModified = effectiveArmor !== enemy.armor;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollDown, setCanScrollDown] = useState(false);
+
+  // Track overflow dynamically so long enemy rule sheets display a bottom scroll-fade & cue.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const syncScroll = () => {
+      const hasMore = el.scrollHeight - el.clientHeight - el.scrollTop > 10;
+      setCanScrollDown((prev) => (prev === hasMore ? prev : hasMore));
+    };
+    syncScroll();
+    el.addEventListener("scroll", syncScroll, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncScroll) : null;
+    observer?.observe(el);
+    window.addEventListener("resize", syncScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", syncScroll);
+      observer?.disconnect();
+      window.removeEventListener("resize", syncScroll);
+    };
+  }, [enemy.enemyId, enemy.abilities.length, activeResistances.length, strippedResistances.length]);
 
   // Handle ESC key to close
   useEffect(() => {
@@ -84,7 +106,12 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
 
   return createPortal(
     <div className="enemy-detail-backdrop" onClick={onClose}>
-      <div className="enemy-detail-panel" onClick={(e) => e.stopPropagation()}>
+      <div className="enemy-detail-shell" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="enemy-detail-panel"
+          ref={scrollRef}
+          data-can-scroll-down={canScrollDown ? "true" : undefined}
+        >
         {/* Header with enemy image */}
         <div className="enemy-detail-header">
           <div className="enemy-detail-header-content">
@@ -301,6 +328,12 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
             <p className="enemy-detail-note">
               This enemy has no special abilities or resistances. Standard attacks and blocks are fully effective.
             </p>
+          </div>
+        )}
+        </div>
+        {canScrollDown && (
+          <div className="enemy-detail-scroll-cue" aria-hidden="true">
+            <span>More details below</span>
           </div>
         )}
       </div>

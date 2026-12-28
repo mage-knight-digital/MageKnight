@@ -13,16 +13,34 @@ export interface AnswerOption {
   readonly text: string;
 }
 
-function isPayment(options: readonly AnswerOption[]): boolean {
+export function isManaPaymentChoice(options: readonly AnswerOption[]): boolean {
   return options.length > 0 && options.every(({ text }) => parseManaPaymentText(text) !== null);
 }
 
 /** The question in fewer words than the engine's, when it is about paying. */
 export function getChoiceQuestion(label: string, options: readonly AnswerOption[]): string {
-  return isPayment(options) ? PAYMENT_QUESTION : label;
+  return isManaPaymentChoice(options) ? PAYMENT_QUESTION : label;
 }
 
 /** The single payment option, only when the engine offers exactly one legal payment. */
 export function getOnlyPayment<Option extends AnswerOption>(options: readonly Option[]): Option | null {
-  return isPayment(options) && options.length === 1 ? options[0] ?? null : null;
+  return isManaPaymentChoice(options) && options.length === 1 ? options[0] ?? null : null;
+}
+
+/**
+ * Resolve a single-option choice automatically without interrupting the player with a
+ * 1-button ChoicePlate modal:
+ * - Single mana payments still wait when Undo is available so the player can confirm or back out.
+ * - Single non-payment card/effect outcomes (e.g., Determination basic "Block 2" in Block phase)
+ *   execute directly while TurnPlate's Undo remains available.
+ */
+export function getAutoResolvableSingleChoice<Option extends AnswerOption>(
+  options: readonly Option[],
+  canUndo: boolean,
+): Option | null {
+  if (options.length !== 1) return null;
+  if (isManaPaymentChoice(options)) {
+    return canUndo ? null : (options[0] ?? null);
+  }
+  return options[0] ?? null;
 }

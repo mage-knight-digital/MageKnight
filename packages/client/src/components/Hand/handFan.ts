@@ -4,10 +4,18 @@
  * bottom centre of the fan.
  */
 
+import { CARD_WOUND } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import type { CardFanViewMode } from "../../utils/cardFanLayout";
 import { STANDARD_VIEW_MODE_OFFSETS } from "../../utils/carouselViewModes";
 import { getTableMiddle, getTableUnit } from "../../utils/tableLayout";
 import type { Viewport } from "../CardInteraction/cardStageGeometry";
+
+/** Compact trailing unplayable Wound cards into a single badged stack once a hand holds this many. */
+export const WOUND_COMPACT_THRESHOLD = 4;
+const WOUND_STACK_STEP_X = 4;
+const WOUND_STACK_STEP_Y = 2;
+const WOUND_STACK_VISIBLE_LAYERS = 4;
 
 /** How tall a hovered card stands, as a share of the viewport: enough to read its rules text. */
 const HOVER_HEIGHT_SHARE = 0.5;
@@ -155,6 +163,105 @@ export function getHandPlacement(
     scale,
     visible: config.visible,
   };
+}
+
+export interface HandCompaction {
+  /** True when >= WOUND_COMPACT_THRESHOLD unplayable Wound cards are compacted into a single stack. */
+  readonly isCompacted: boolean;
+  /** Number of unplayable Wound cards in the hand. */
+  readonly woundCount: number;
+  /** Hand index of the top-most unplayable Wound card (carries the "Wounds ×N" badge). */
+  readonly anchorIndex: number | null;
+  /** Hand indices of trailing unplayable Wounds stacked behind the anchor card. */
+  readonly stackedIndices: ReadonlySet<number>;
+  /** Ordered hand indices participating in the primary fan spread. */
+  readonly primaryIndices: readonly number[];
+}
+
+/**
+ * Determine whether unplayable Wound cards should compact into a single badged stack so
+ * playable cards keep generous spacing after a Knockout or heavy combat.
+ */
+export function computeHandCompaction(
+  hand: readonly CardId[],
+  playableIndices: ReadonlySet<number>,
+  viewMode: CardFanViewMode = "ready",
+): HandCompaction {
+  const unplayableWounds: number[] = [];
+  hand.forEach((cardId, index) => {
+    if (cardId === CARD_WOUND && !playableIndices.has(index)) {
+      unplayableWounds.push(index);
+    }
+  });
+
+  if (viewMode !== "ready" || unplayableWounds.length < WOUND_COMPACT_THRESHOLD) {
+    return {
+      isCompacted: false,
+      woundCount: unplayableWounds.length,
+      anchorIndex: null,
+      stackedIndices: new Set<number>(),
+      primaryIndices: hand.map((_, index) => index),
+    };
+  }
+
+  const anchorIndex = unplayableWounds[0]!;
+  const stackedIndices = new Set(unplayableWounds.slice(1));
+  const primaryIndices: number[] = [];
+  hand.forEach((_, index) => {
+    if (!stackedIndices.has(index)) primaryIndices.push(index);
+  });
+
+  return {
+    isCompacted: true,
+    woundCount: unplayableWounds.length,
+    anchorIndex,
+    stackedIndices,
+    primaryIndices,
+  };
+}
+
+/**
+ * Compute resting poses for every card in `hand`, giving full fan spacing to primary cards
+ * while stacking compacted trailing Wounds tightly behind the anchor Wound card.
+ */
+export function getCompactedRestPoses(
+  hand: readonly CardId[],
+  compaction: HandCompaction,
+  cardWidth: number,
+  viewMode: CardFanViewMode,
+  viewport?: Viewport,
+  cardHeight?: number,
+): CardPose[] {
+  if (!compaction.isCompacted || compaction.anchorIndex === null) {
+    return getRestPoses(hand.length, cardWidth, viewMode, viewport, cardHeight);
+  }
+
+  const primaryPoses = getRestPoses(
+    compaction.primaryIndices.length,
+    cardWidth,
+    viewMode,
+    viewport,
+    cardHeight,
+  );
+  const poses: CardPose[] = new Array(hand.length);
+  compaction.primaryIndices.forEach((handIndex, slotIndex) => {
+    poses[handIndex] = primaryPoses[slotIndex]!;
+  });
+
+  const anchorPose = poses[compaction.anchorIndex] ?? { x: 0, y: 0, rotation: 0, scale: 1 };
+  let depth = 0;
+  for (let handIndex = 0; handIndex < hand.length; handIndex++) {
+    if (!compaction.stackedIndices.has(handIndex)) continue;
+    depth += 1;
+    const layer = Math.min(depth, WOUND_STACK_VISIBLE_LAYERS);
+    poses[handIndex] = {
+      x: anchorPose.x + layer * WOUND_STACK_STEP_X,
+      y: anchorPose.y + layer * WOUND_STACK_STEP_Y,
+      rotation: anchorPose.rotation + layer * 0.014,
+      scale: anchorPose.scale,
+    };
+  }
+  return poses;
 }
 
 /** The hovered card stands up straight, tall enough to read, and stays on screen. */

@@ -5,22 +5,43 @@
  * by UnifiedCardMenu.
  */
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import type { RustEvent } from "@mage-knight/shared";
+import { ACTION_LOG_TYPE_ACTION, type ActionLogEntry } from "../../contexts/GameContext";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useCardInteraction } from "../CardInteraction";
 import { CARD_INTERACTION_STATE_IDLE } from "../CardInteraction/types";
 import { extractChoiceOptions, hasAction } from "../../rust/legalActionUtils";
 import { ACTION_UNDO } from "../../rust/types";
-import { ChoicePlates, getChoiceQuestion } from "../ChoicePlates";
+import { ChoicePlates, getAutoResolvableSingleChoice, getChoiceQuestion } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 
 const DEFAULT_QUESTION = "Choose one";
+const EVENT_UNDONE = "undone" as const;
+
+/**
+ * True when the current snapshot arrived immediately from an Undo action.
+ * Used so auto-resolved 1-option choices unwind through Undo instead of re-resolving forever.
+ */
+export function didArriveViaUndo(
+  events: readonly RustEvent[],
+  actionLog: readonly ActionLogEntry[],
+  playerId: string | undefined,
+): boolean {
+  const lastEvent = events.at(-1);
+  if (lastEvent?.type === EVENT_UNDONE) {
+    if (!playerId || lastEvent["player_id"] === playerId) return true;
+  }
+  const lastLog = actionLog.at(-1);
+  return lastLog?.type === ACTION_LOG_TYPE_ACTION && lastLog.data === ACTION_UNDO;
+}
 
 export function ChoiceSelection() {
-  const { sendAction, legalActions, epoch } = useGame();
+  const { sendAction, legalActions, epoch, events, actionLog } = useGame();
   const player = useMyPlayer();
   const { state: cardInteractionState } = useCardInteraction();
+  const lastAutoEpochRef = useRef<number | null>(null);
 
   const choiceOptions = useMemo(() => extractChoiceOptions(legalActions), [legalActions]);
   const canUndo = hasAction(legalActions, ACTION_UNDO);
@@ -29,14 +50,37 @@ export function ChoiceSelection() {
     cardInteractionState.type === CARD_INTERACTION_STATE_IDLE &&
     player?.pending?.pvpTargetPicker == null;
 
-  // One option and no way back leaves nothing to decide. With undo available
-  // the player may still prefer to take the play back, so the plate stays.
-  const onlyOption = isAsking && !canUndo && choiceOptions.length === 1 ? choiceOptions[0] : undefined;
-  const isShown = isAsking && !onlyOption;
+  const pendingOptions = player?.pending?.options;
+  const answers = useMemo(
+    () =>
+      choiceOptions.map((option) => ({
+        ...option,
+        id: String(option.choiceIndex),
+        text: pendingOptions?.[option.choiceIndex] ?? `Option ${option.choiceIndex + 1}`,
+      })),
+    [choiceOptions, pendingOptions],
+  );
+
+  // Skip 1-option non-payment prompts (and single payments without Undo) instead of showing a 1-button modal.
+  const onlyOption = isAsking ? getAutoResolvableSingleChoice(answers, canUndo) : null;
+  const arrivedViaUndo = didArriveViaUndo(events, actionLog, player?.id);
+  const autoAction = onlyOption
+    ? arrivedViaUndo && canUndo
+      ? ACTION_UNDO
+      : onlyOption.action
+    : null;
+  const isShown = isAsking && !autoAction;
 
   useEffect(() => {
-    if (onlyOption) sendAction(onlyOption.action, epoch);
-  }, [onlyOption, sendAction, epoch]);
+    if (!autoAction) {
+      lastAutoEpochRef.current = null;
+      return;
+    }
+    if (lastAutoEpochRef.current === epoch) return;
+    if (sendAction(autoAction, epoch) !== false) {
+      lastAutoEpochRef.current = epoch;
+    }
+  }, [autoAction, sendAction, epoch]);
 
   const handleSelect = useCallback(
     (id: string) => {
@@ -47,11 +91,6 @@ export function ChoiceSelection() {
   );
 
   if (!isShown) return null;
-
-  const answers = choiceOptions.map(({ choiceIndex }) => ({
-    id: String(choiceIndex),
-    text: player?.pending?.options[choiceIndex] ?? `Option ${choiceIndex + 1}`,
-  }));
 
   return (
     <TableQuestion>

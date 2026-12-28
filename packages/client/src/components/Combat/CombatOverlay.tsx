@@ -33,6 +33,7 @@ import {
 } from "./combatLayout";
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
+import { getEnemyStatusMathReadout } from "./combatMathPreview";
 import { getAttackDamage, getAttackTargets, getEnemyDamage, getEnemyMoves, getUnmatchedDamage, type EnemyMove } from "./enemyMoves";
 import { estimateEnemyPlateHeight, PixiEnemyCard, type EnemyCardData, type HoveredEnemyMove } from "./PixiEnemyCard";
 import { PixiEnemyTokens } from "./PixiEnemyTokens";
@@ -115,22 +116,42 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
   const [focusedMove, setFocusedMove] = useState<FocusedMove | null>(null);
   const [hoveredMove, setHoveredMove] = useState<HoveredEnemyMove | null>(null);
   const [measuredPhaseBottom, setMeasuredPhaseBottom] = useState<number | null>(null);
+  const [measuredLowerChromeTop, setMeasuredLowerChromeTop] = useState<number | null>(null);
   const phaseTrackRef = useRef<HTMLElement | null>(null);
   const detailEnemy = enemies.find((enemy) => enemy.instanceId === detailEnemyId);
 
-  // Measure CombatPhaseTrack height dynamically so enemy tokens always clear it by >=24px
-  // even when instructions wrap or fortification/coop badges are visible.
+  // Measure CombatPhaseTrack bottom and lower corner-plate tabs dynamically so enemy tokens
+  // always clear top HUD by >=24px and enemy buttons stay clear of late-game 6-skill HeroMat tabs.
   useEffect(() => {
     const el = phaseTrackRef.current;
     if (!el) return;
     const update = () => {
       const bottom = Math.ceil(el.getBoundingClientRect().bottom);
       if (bottom > 0) setMeasuredPhaseBottom((prev) => (prev === bottom ? prev : bottom));
+      if (typeof document !== "undefined") {
+        let minTop = Infinity;
+        for (const selector of [".hero-mat__tabs", ".activity-feed__toggle"]) {
+          const chrome = document.querySelector(selector);
+          if (!chrome) continue;
+          const rect = chrome.getBoundingClientRect();
+          if (rect.height > 0 && rect.top > 0 && rect.top < viewport.height) {
+            minTop = Math.min(minTop, Math.floor(rect.top));
+          }
+        }
+        const nextLower = Number.isFinite(minTop) ? minTop : null;
+        setMeasuredLowerChromeTop((prev) => (prev === nextLower ? prev : nextLower));
+      }
     };
     update();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
     observer.observe(el);
+    if (typeof document !== "undefined") {
+      for (const selector of [".hero-mat", ".turn-plate"]) {
+        const chrome = document.querySelector(selector);
+        if (chrome) observer.observe(chrome);
+      }
+    }
     return () => observer.disconnect();
   }, [phase, combat.isCombatWon, combat.isAtFortifiedSite, combat.isWallFortified, activeFighterLabel, viewport.width, viewport.height]);
 
@@ -148,14 +169,6 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     }
   }, [cardInteractionState.type, detailEnemyId]);
 
-  // Mutual exclusion: close CardStage (only before an action is sent) when opening EnemyDetailPanel.
-  const handleOpenEnemyDetail = useCallback((instanceId: string) => {
-    if (cardInteractionState.type === CARD_INTERACTION_STATE_ACTION_SELECT) {
-      cardInteractionDispatch?.({ type: CARD_INTERACTION_CLOSE_MENU });
-    }
-    setDetailEnemyId(instanceId);
-  }, [cardInteractionState.type, cardInteractionDispatch]);
-
   // Kept with its phase and attack, and cleared as soon as that attack is no longer the one
   // awaiting assignment (fully taken, moved on to the next attack, or the phase changed), so
   // undoing back into it later never reopens an old prompt. While the session has no legal
@@ -166,6 +179,15 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     instanceId: string;
     attackIndex: number;
   } | null>(null);
+
+  // Mutual exclusion: close CardStage (only before an action is sent) and DamageAssignmentPanel when opening EnemyDetailPanel.
+  const handleOpenEnemyDetail = useCallback((instanceId: string) => {
+    if (cardInteractionState.type === CARD_INTERACTION_STATE_ACTION_SELECT) {
+      cardInteractionDispatch?.({ type: CARD_INTERACTION_CLOSE_MENU });
+    }
+    setDamageQuestion(null);
+    setDetailEnemyId(instanceId);
+  }, [cardInteractionState.type, cardInteractionDispatch]);
   const damagingEnemy = damageQuestion?.phase === phase
     ? enemies.find((enemy) => enemy.instanceId === damageQuestion.instanceId)
     : undefined;
@@ -179,6 +201,9 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     () => getUnmatchedDamage(combat, combatActions),
     [combat, combatActions],
   );
+  // Mutual exclusion: never stack EnemyDetailPanel underneath an active DamageAssignmentPanel.
+  const isDamagePanelOpen = Boolean((damage && damagingEnemy) || (!damage && unmatchedDamage));
+  const visibleDetailEnemy = isDamagePanelOpen ? undefined : detailEnemy;
 
   // Targets still being picked are numbered; declared ones are named.
   const selectedTargets = combatActions.isSelectingTargets ? player?.pending?.selected : undefined;
@@ -194,21 +219,38 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     const eligibleSet = new Set(combat.eligibleAttackTargets ?? []);
     const phaseTrackBottom = measuredPhaseBottom ?? estimatePhaseTrackBottom(viewport);
     const readyHandTop = viewport.height - Math.round(viewport.height * CARD_FAN_BASE_SCALE);
-    const lowerObstacleTop = isCardStageOpen
+    const baseLowerTop = isCardStageOpen
       ? getCardStageRect(viewport, { inCombat: true }).top
       : hasPlayedCards
         ? Math.min(readyHandTop, getPlayedCardTrayTopY(viewport, "ready"))
         : readyHandTop;
+    const lowerObstacleTop =
+      !isCardStageOpen && measuredLowerChromeTop !== null
+        ? Math.min(baseLowerTop, measuredLowerChromeTop)
+        : baseLowerTop;
     const bottomLimit = Math.max(phaseTrackBottom + 120, lowerObstacleTop - ENEMY_CONTROLS_BOTTOM_GAP);
 
-    const prepared = enemies.map((enemy) => ({
-      enemy,
-      isTargeted:
-        combatActions.declaredAttackTargets.includes(enemy.instanceId) ||
-        (selectedTargets?.some((target) => targets[target] === enemy) ?? false),
-      isEligibleTarget: combat.eligibleAttackTargets ? eligibleSet.has(enemy.instanceId) : undefined,
-      moves: getEnemyMoves(enemy, combat, combatActions, hasAttack, combatAccumulator, selectedTargets),
-    }));
+    const prepared = enemies.map((enemy) => {
+      const moves = getEnemyMoves(enemy, combat, combatActions, hasAttack, combatAccumulator, selectedTargets);
+      const hasInteractiveMathMove = moves.some((move) => move.preview !== undefined);
+      const statusReadout = getEnemyStatusMathReadout(
+        enemy,
+        combat,
+        combatAccumulator,
+        hasInteractiveMathMove,
+        selectedTargets,
+        targets,
+      );
+      return {
+        enemy,
+        isTargeted:
+          combatActions.declaredAttackTargets.includes(enemy.instanceId) ||
+          (selectedTargets?.some((target) => targets[target] === enemy) ?? false),
+        isEligibleTarget: combat.eligibleAttackTargets ? eligibleSet.has(enemy.instanceId) : undefined,
+        moves,
+        statusReadout,
+      };
+    });
     const fullReserve = Math.max(
       96,
       ...prepared.map((item) =>
@@ -238,6 +280,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
               phase,
               isAtFortifiedSite: combat.isAtFortifiedSite,
               isWallFortified: combat.isWallFortified,
+              plateWidth: initialRow.plateWidth,
               isCompact: true,
             }),
           ),
@@ -260,6 +303,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         phase,
         isAtFortifiedSite: combat.isAtFortifiedSite,
         isWallFortified: combat.isWallFortified,
+        plateWidth: finalRow.plateWidth,
         isCompact: useCompact,
       });
       maxControlsBottom = Math.max(
@@ -278,12 +322,13 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         isWallFortified: combat.isWallFortified,
         isEligibleTarget: item.isEligibleTarget,
         moves: item.moves,
+        statusReadout: item.statusReadout,
         isNameFocused: focusedDetailEnemyId === item.enemy.instanceId,
         focusedMoveId: focusedMove?.instanceId === item.enemy.instanceId ? focusedMove.moveId : undefined,
       }];
     });
     return { row: finalRow, cards: cardList, enemyControlsBottomY: maxControlsBottom };
-  }, [combat, combatAccumulator, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, hasPlayedCards, isCardStageOpen, measuredPhaseBottom, phase, selectedTargets, viewport]);
+  }, [combat, combatAccumulator, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, hasPlayedCards, isCardStageOpen, measuredLowerChromeTop, measuredPhaseBottom, phase, selectedTargets, viewport]);
 
   const tokens = useMemo(() => cards.map(({ enemy, isTargeted }) => ({ enemy, isTargeted })), [cards]);
   const hoveredTokenPreview = useMemo(() => {
@@ -304,6 +349,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     const assignment = getEnemyDamage(enemy, combat, combatActions);
     if (!assignment) return;
     if (shouldOpenDamageAssignmentPanel(assignment, combatActions.thugsDamagePayment.length)) {
+      setDetailEnemyId(null);
       setDamageQuestion({ phase, instanceId: enemy.instanceId, attackIndex: assignment.attackIndex });
     } else if (assignment.heroAction) {
       sendAction(assignment.heroAction);
@@ -397,7 +443,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
 
       {/* The enemies are drawn on the canvas. This is the same row for keyboards and screen readers. */}
       <ul className="visually-hidden" aria-label="Enemies">
-        {cards.map(({ enemy, isTargeted, moves }) => (
+        {cards.map(({ enemy, isTargeted, moves, statusReadout }) => (
           <li key={enemy.instanceId}>
             <button
               type="button"
@@ -407,6 +453,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
             >
               {describeEnemy(enemy, isTargeted)}
             </button>
+            {statusReadout && <span>{statusReadout.label}</span>}
             {moves.map((move) => (
               <button
                 key={move.id}
@@ -424,10 +471,10 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         ))}
       </ul>
 
-      {detailEnemy && (
+      {visibleDetailEnemy && (
         <EnemyDetailPanel
-          enemy={detailEnemy}
-          markedLevels={getMarkedLeaderLevels(state?.factionLeaders, detailEnemy)}
+          enemy={visibleDetailEnemy}
+          markedLevels={getMarkedLeaderLevels(state?.factionLeaders, visibleDetailEnemy)}
           onClose={() => setDetailEnemyId(null)}
         />
       )}
@@ -436,6 +483,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         <DamageAssignmentPanel
           enemyName={damagingEnemy.name}
           attackDamage={getAttackDamage(damagingEnemy, damage.attackIndex)}
+          priorWoundsThisCombat={combat.woundsThisCombat}
           heroAction={damage.heroAction}
           unitActions={damage.unitActions}
           thugsPaymentActions={combatActions.thugsDamagePayment}
@@ -452,6 +500,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
 
       {!damage && unmatchedDamage && (
         <DamageAssignmentPanel
+          priorWoundsThisCombat={combat.woundsThisCombat}
           heroAction={unmatchedDamage.heroAction}
           unitActions={unmatchedDamage.unitActions}
           thugsPaymentActions={combatActions.thugsDamagePayment}

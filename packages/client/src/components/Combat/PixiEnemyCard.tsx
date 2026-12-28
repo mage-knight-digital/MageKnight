@@ -10,7 +10,21 @@ import { useCallback, useEffect, useId, useRef } from "react";
 import { Container, Graphics, Text, type TextStyleOptions } from "pixi.js";
 import "@pixi/layout";
 import {
+  ABILITY_AMBUSH,
+  ABILITY_ARCANE_IMMUNITY,
+  ABILITY_ASSASSINATION,
+  ABILITY_BRUTAL,
+  ABILITY_CUMBERSOME,
+  ABILITY_DEFEND,
+  ABILITY_ELUSIVE,
   ABILITY_FORTIFIED,
+  ABILITY_PARALYZE,
+  ABILITY_POISON,
+  ABILITY_SUMMON,
+  ABILITY_SUMMON_GREEN,
+  ABILITY_SWIFT,
+  ABILITY_UNFORTIFIED,
+  ABILITY_VAMPIRIC,
   COMBAT_PHASE_RANGED_SIEGE,
   ELEMENT_COLD_FIRE,
   ELEMENT_FIRE,
@@ -20,6 +34,7 @@ import {
   RESIST_ICE,
   RESIST_PHYSICAL,
   type CombatPhase,
+  type EnemyAbilityType,
 } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../../rust/types";
 import type { ResistanceElement } from "../../rust/generated/ResistanceElement";
@@ -29,7 +44,7 @@ import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { enemyCardBadgeLayout, enemyCardRootLayout } from "../../utils/pixiLayout";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { Easing } from "../GameBoard/pixi/animations";
-import type { EnemyMovePreviewTone } from "./combatMathPreview";
+import type { EnemyMovePreviewTone, EnemyStatusReadout } from "./combatMathPreview";
 import type { EnemyMove } from "./enemyMoves";
 
 const COLORS = {
@@ -42,8 +57,9 @@ const COLORS = {
   ARMOR_INCREASED: 0xd4a574,
   MOVE: 0xefc337,
   MOVE_HOVER: 0xffd95c,
-  MOVE_QUIET: 0x323c4e,
-  MOVE_QUIET_HOVER: 0x45536b,
+  MOVE_QUIET: 0x2a3346,
+  MOVE_QUIET_HOVER: 0x3b4861,
+  MOVE_QUIET_EDGE: 0x7a88a0,
   MOVE_TEXT: 0x191f2b,
   MOVE_FOCUS: 0xfffdf0,
   PREVIEW_PASS_BG: 0x163829,
@@ -52,13 +68,21 @@ const COLORS = {
   PREVIEW_WARN_BG: 0x4d271c,
   PREVIEW_WARN_EDGE: 0xe89c54,
   PREVIEW_WARN_TEXT: 0xfff0df,
-  PREVIEW_MUTED_BG: 0x273144,
-  PREVIEW_MUTED_EDGE: 0x8c9cb8,
-  PREVIEW_MUTED_TEXT: 0xeaf0fa,
+  PREVIEW_MUTED_BG: 0x222b3d,
+  PREVIEW_MUTED_EDGE: 0x8697b5,
+  PREVIEW_MUTED_TEXT: 0xe8eef8,
   TAG_FORTIFIED_BG: 0x2d2821,
   TAG_FORTIFIED_EDGE: 0x9a8150,
   TAG_SIEGE_BG: 0x5a2228,
   TAG_SIEGE_EDGE: 0xd98070,
+  TAG_LETHAL_BG: 0x4b1d24,
+  TAG_LETHAL_EDGE: 0xe07878,
+  TAG_POISON_BG: 0x1d3625,
+  TAG_POISON_EDGE: 0x7bd18c,
+  TAG_SWIFT_BG: 0x352b18,
+  TAG_SWIFT_EDGE: 0xe5be64,
+  TAG_ARCANE_BG: 0x2a233d,
+  TAG_ARCANE_EDGE: 0xb79ae6,
   TAG_FIRE_BG: 0x3d221c,
   TAG_FIRE_EDGE: 0xf0a78f,
   TAG_ICE_BG: 0x1c2f3f,
@@ -67,6 +91,8 @@ const COLORS = {
   TAG_COLD_FIRE_EDGE: 0xc9b2f0,
   TAG_PHYS_BG: 0x252b36,
   TAG_PHYS_EDGE: 0x8d97a8,
+  TAG_TACTICAL_BG: 0x222c3d,
+  TAG_TACTICAL_EDGE: 0x9ab0cf,
 };
 
 const PREVIEW_PALETTES: Record<
@@ -83,9 +109,15 @@ const NAME_HEIGHT = 28;
 const NAME_HEIGHT_COMPACT = 22;
 const BADGE_HEIGHT = 22;
 const BADGE_HEIGHT_COMPACT = 18;
-const TRAIT_HEIGHT = 20;
-const TRAIT_HEIGHT_COMPACT = 18;
+const TRAIT_FONT_SIZE = 12;
+const TRAIT_HEIGHT = 22;
+const TRAIT_HEIGHT_COMPACT = 20;
 const TRAIT_GAP = 4;
+const TRAIT_ROW_GAP = 4;
+const TRAIT_ICON_SIZE = 8;
+const TRAIT_PILL_PAD_X = 6;
+const TRAIT_ICON_GAP = 3;
+const TRAIT_MAX_ROWS = 2;
 const ROW_GAP = 6;
 const ROW_GAP_COMPACT = 4;
 const BADGE_MIN_WIDTH = 92;
@@ -99,8 +131,30 @@ const TOKEN_TO_PLATE_GAP_COMPACT = 5;
 const ENTRY_DELAY_MS = 200;
 const ENTRY_DURATION_MS = 300;
 
+export type EnemyTraitIconKind =
+  | "fortified"
+  | "siege"
+  | "swift"
+  | "brutal"
+  | "poison"
+  | "paralyze"
+  | "assassination"
+  | "arcane"
+  | "fire"
+  | "ice"
+  | "cold_fire"
+  | "physical"
+  | "defend"
+  | "summon"
+  | "elusive"
+  | "cumbersome"
+  | "vampiric"
+  | "ambush"
+  | "unfortified";
+
 export interface EnemyTraitTag {
   readonly label: string;
+  readonly icon: EnemyTraitIconKind;
   readonly fill: number;
   readonly stroke: number;
   readonly textColor: number;
@@ -124,6 +178,8 @@ export interface EnemyCardData {
   readonly isWallFortified?: boolean;
   readonly isEligibleTarget?: boolean;
   readonly moves: readonly EnemyMove[];
+  /** Always-visible live effective math readout when no interactive move button displays it. */
+  readonly statusReadout?: EnemyStatusReadout | null;
   /** Whether the enemy details button has keyboard focus in the page. */
   readonly isNameFocused?: boolean;
   /** The move that has keyboard focus in the page. */
@@ -164,52 +220,199 @@ export function fitBadgeWidth(contentWidth: number, maxWidth: number): { width: 
 }
 
 const RESISTANCE_TAGS: Record<ResistanceElement, EnemyTraitTag> = {
-  [RESIST_FIRE]: { label: "Fire Res", fill: COLORS.TAG_FIRE_BG, stroke: COLORS.TAG_FIRE_EDGE, textColor: 0xf4c2b2 },
-  [RESIST_ICE]: { label: "Ice Res", fill: COLORS.TAG_ICE_BG, stroke: COLORS.TAG_ICE_EDGE, textColor: 0xbfe2f5 },
-  [RESIST_PHYSICAL]: { label: "Phys Res", fill: COLORS.TAG_PHYS_BG, stroke: COLORS.TAG_PHYS_EDGE, textColor: 0xd0d6df },
+  [RESIST_FIRE]: {
+    label: "Fire Res",
+    icon: "fire",
+    fill: COLORS.TAG_FIRE_BG,
+    stroke: COLORS.TAG_FIRE_EDGE,
+    textColor: 0xf4c2b2,
+  },
+  [RESIST_ICE]: {
+    label: "Ice Res",
+    icon: "ice",
+    fill: COLORS.TAG_ICE_BG,
+    stroke: COLORS.TAG_ICE_EDGE,
+    textColor: 0xbfe2f5,
+  },
+  [RESIST_PHYSICAL]: {
+    label: "Phys Res",
+    icon: "physical",
+    fill: COLORS.TAG_PHYS_BG,
+    stroke: COLORS.TAG_PHYS_EDGE,
+    textColor: 0xd0d6df,
+  },
 };
 
-/** Compact status pills rendered beneath an enemy's nameplate so players see walls, siege gates, and resistances at a glance. */
-export function getEnemyTraitTags(data: Pick<EnemyCardData, "enemy" | "phase" | "isAtFortifiedSite" | "isWallFortified" | "isEligibleTarget">): EnemyTraitTag[] {
+/** Priority-ordered lethality & combat-modifier abilities shown directly on enemy plates. */
+const LETHAL_PRIORITY_ABILITIES: ReadonlyArray<readonly [EnemyAbilityType, EnemyTraitTag]> = [
+  [
+    ABILITY_SWIFT,
+    { label: "Swift", icon: "swift", fill: COLORS.TAG_SWIFT_BG, stroke: COLORS.TAG_SWIFT_EDGE, textColor: 0xfae3a2 },
+  ],
+  [
+    ABILITY_BRUTAL,
+    { label: "Brutal", icon: "brutal", fill: COLORS.TAG_LETHAL_BG, stroke: COLORS.TAG_LETHAL_EDGE, textColor: 0xffd6d6 },
+  ],
+  [
+    ABILITY_POISON,
+    { label: "Poison", icon: "poison", fill: COLORS.TAG_POISON_BG, stroke: COLORS.TAG_POISON_EDGE, textColor: 0xc8f5d2 },
+  ],
+  [
+    ABILITY_PARALYZE,
+    { label: "Paralyze", icon: "paralyze", fill: COLORS.TAG_LETHAL_BG, stroke: COLORS.TAG_LETHAL_EDGE, textColor: 0xffd6d6 },
+  ],
+  [
+    ABILITY_ASSASSINATION,
+    { label: "Assassination", icon: "assassination", fill: COLORS.TAG_LETHAL_BG, stroke: COLORS.TAG_LETHAL_EDGE, textColor: 0xffd6d6 },
+  ],
+  [
+    ABILITY_ARCANE_IMMUNITY,
+    { label: "Arcane Immune", icon: "arcane", fill: COLORS.TAG_ARCANE_BG, stroke: COLORS.TAG_ARCANE_EDGE, textColor: 0xe3d6fa },
+  ],
+];
+
+const SECONDARY_TACTICAL_ABILITIES: ReadonlyArray<readonly [EnemyAbilityType, EnemyTraitTag]> = [
+  [
+    ABILITY_DEFEND,
+    { label: "Defend", icon: "defend", fill: COLORS.TAG_TACTICAL_BG, stroke: COLORS.TAG_TACTICAL_EDGE, textColor: 0xdbe6f8 },
+  ],
+  [
+    ABILITY_SUMMON,
+    { label: "Summoner", icon: "summon", fill: COLORS.TAG_ARCANE_BG, stroke: COLORS.TAG_ARCANE_EDGE, textColor: 0xe3d6fa },
+  ],
+  [
+    ABILITY_SUMMON_GREEN,
+    { label: "Summoner", icon: "summon", fill: COLORS.TAG_POISON_BG, stroke: COLORS.TAG_POISON_EDGE, textColor: 0xc8f5d2 },
+  ],
+  [
+    ABILITY_ELUSIVE,
+    { label: "Elusive", icon: "elusive", fill: COLORS.TAG_TACTICAL_BG, stroke: COLORS.TAG_TACTICAL_EDGE, textColor: 0xdbe6f8 },
+  ],
+  [
+    ABILITY_CUMBERSOME,
+    { label: "Cumbersome", icon: "cumbersome", fill: COLORS.TAG_TACTICAL_BG, stroke: COLORS.TAG_TACTICAL_EDGE, textColor: 0xdbe6f8 },
+  ],
+  [
+    ABILITY_VAMPIRIC,
+    { label: "Vampiric", icon: "vampiric", fill: COLORS.TAG_LETHAL_BG, stroke: COLORS.TAG_LETHAL_EDGE, textColor: 0xffd6d6 },
+  ],
+  [
+    ABILITY_AMBUSH,
+    { label: "Ambush", icon: "ambush", fill: COLORS.TAG_SWIFT_BG, stroke: COLORS.TAG_SWIFT_EDGE, textColor: 0xfae3a2 },
+  ],
+];
+
+/**
+ * All gameplay-critical status pills rendered beneath an enemy's nameplate in priority order
+ * (zero `.slice(0, 3)` truncation so lethal traits like Poison, Brutal, Swift, Paralyze,
+ * Assassination, and Arcane Immune are never hidden).
+ */
+export function getEnemyTraitTags(
+  data: Pick<EnemyCardData, "enemy" | "phase" | "isAtFortifiedSite" | "isWallFortified" | "isEligibleTarget">,
+): EnemyTraitTag[] {
   const { enemy, phase, isAtFortifiedSite = false, isWallFortified = false, isEligibleTarget } = data;
   if (enemy.isDefeated) return [];
   const tags: EnemyTraitTag[] = [];
+  const seenLabels = new Set<string>();
+  const pushUnique = (tag: EnemyTraitTag) => {
+    if (seenLabels.has(tag.label)) return;
+    seenLabels.add(tag.label);
+    tags.push(tag);
+  };
+
   const hasFortifiedAbility = enemy.abilities.includes(ABILITY_FORTIFIED);
   const hasSiteOrWallFort = isAtFortifiedSite || isWallFortified;
   const isDoubleFortified = hasFortifiedAbility && hasSiteOrWallFort;
   const isFortified = hasFortifiedAbility || hasSiteOrWallFort;
   if (isFortified) {
-    tags.push({
+    pushUnique({
       label: isDoubleFortified ? "Fortified ×2" : "Fortified",
+      icon: "fortified",
       fill: COLORS.TAG_FORTIFIED_BG,
       stroke: COLORS.TAG_FORTIFIED_EDGE,
       textColor: 0xf6e6be,
     });
+  } else if (enemy.abilities.includes(ABILITY_UNFORTIFIED)) {
+    pushUnique({
+      label: "Unfortified",
+      icon: "unfortified",
+      fill: COLORS.TAG_TACTICAL_BG,
+      stroke: COLORS.TAG_TACTICAL_EDGE,
+      textColor: 0xdbe6f8,
+    });
   }
   // In Ranged & Siege, flag living fortified enemies that Rust marks ineligible (Siege required, or blocked if double-fortified).
   if (phase === COMBAT_PHASE_RANGED_SIEGE && isFortified && isEligibleTarget === false) {
-    tags.push({
+    pushUnique({
       label: isDoubleFortified ? "No Ranged/Siege" : "Needs Siege",
+      icon: "siege",
       fill: COLORS.TAG_SIEGE_BG,
       stroke: COLORS.TAG_SIEGE_EDGE,
       textColor: 0xffe6df,
     });
   }
+
+  for (const [ability, tag] of LETHAL_PRIORITY_ABILITIES) {
+    if (enemy.abilities.includes(ability)) pushUnique(tag);
+  }
+
   const resistances = enemy.effectiveResistances ?? enemy.resistances;
   for (const res of resistances) {
     const tag = RESISTANCE_TAGS[res];
-    if (tag) tags.push(tag);
+    if (tag) pushUnique(tag);
   }
+
   if (enemy.attackElement !== ELEMENT_PHYSICAL) {
     if (enemy.attackElement === ELEMENT_FIRE) {
-      tags.push({ label: "Fire Atk", fill: COLORS.TAG_FIRE_BG, stroke: COLORS.TAG_FIRE_EDGE, textColor: 0xf4c2b2 });
+      pushUnique({ label: "Fire Atk", icon: "fire", fill: COLORS.TAG_FIRE_BG, stroke: COLORS.TAG_FIRE_EDGE, textColor: 0xf4c2b2 });
     } else if (enemy.attackElement === ELEMENT_ICE) {
-      tags.push({ label: "Ice Atk", fill: COLORS.TAG_ICE_BG, stroke: COLORS.TAG_ICE_EDGE, textColor: 0xbfe2f5 });
+      pushUnique({ label: "Ice Atk", icon: "ice", fill: COLORS.TAG_ICE_BG, stroke: COLORS.TAG_ICE_EDGE, textColor: 0xbfe2f5 });
     } else if (enemy.attackElement === ELEMENT_COLD_FIRE) {
-      tags.push({ label: "Cold Fire", fill: COLORS.TAG_COLD_FIRE_BG, stroke: COLORS.TAG_COLD_FIRE_EDGE, textColor: 0xdfd0f8 });
+      pushUnique({ label: "Cold Fire", icon: "cold_fire", fill: COLORS.TAG_COLD_FIRE_BG, stroke: COLORS.TAG_COLD_FIRE_EDGE, textColor: 0xdfd0f8 });
     }
   }
-  return tags.slice(0, 3);
+
+  for (const [ability, tag] of SECONDARY_TACTICAL_ABILITIES) {
+    if (enemy.abilities.includes(ability)) pushUnique(tag);
+  }
+
+  return tags;
+}
+
+function estimateTraitPillWidth(label: string): number {
+  return Math.ceil(label.length * 5.5) + TRAIT_ICON_SIZE + TRAIT_ICON_GAP + TRAIT_PILL_PAD_X * 2;
+}
+
+/**
+ * Group trait pills into up to `TRAIT_MAX_ROWS` legible >= 12px rows (never shrinking text below 12px).
+ * If a rare 6+ trait enemy exceeds 2 rows at a narrow width, overflows gently into a 3rd row so
+ * zero lethal traits are ever silently dropped.
+ */
+export function partitionTraitRows(
+  tags: readonly EnemyTraitTag[],
+  maxWidth: number,
+  measureWidth: (tag: EnemyTraitTag) => number = (tag) => estimateTraitPillWidth(tag.label),
+): EnemyTraitTag[][] {
+  if (tags.length === 0) return [];
+  const budget = Math.max(120, maxWidth);
+  const rows: EnemyTraitTag[][] = [];
+  let current: EnemyTraitTag[] = [];
+  let currentWidth = 0;
+
+  for (const tag of tags) {
+    const w = measureWidth(tag);
+    const nextWidth = current.length === 0 ? w : currentWidth + TRAIT_GAP + w;
+    if (current.length > 0 && nextWidth > budget) {
+      rows.push(current);
+      current = [tag];
+      currentWidth = w;
+    } else {
+      current.push(tag);
+      currentWidth = nextWidth;
+    }
+  }
+  if (current.length > 0) rows.push(current);
+  return rows;
 }
 
 /** Exact maximum height of an enemy card plate stack below its token rim, used by combatLayout vertical budgeting. */
@@ -221,6 +424,8 @@ export function estimateEnemyPlateHeight(data: {
   readonly isAtFortifiedSite?: boolean;
   readonly isWallFortified?: boolean;
   readonly isEligibleTarget?: boolean;
+  readonly statusReadout?: EnemyStatusReadout | null;
+  readonly plateWidth?: number;
   readonly isCompact?: boolean;
 }): number {
   const compact = Boolean(data.isCompact);
@@ -231,11 +436,110 @@ export function estimateEnemyPlateHeight(data: {
   const moveH = compact ? MOVE_HEIGHT_COMPACT : MOVE_HEIGHT;
   const rowGap = compact ? ROW_GAP_COMPACT : ROW_GAP;
   let total = gap + nameH;
-  if (getEnemyTraitTags(data).length > 0) total += rowGap + traitH;
+  const traitTags = getEnemyTraitTags(data);
+  if (traitTags.length > 0) {
+    const traitRowCount = Math.min(
+      Math.max(1, partitionTraitRows(traitTags, data.plateWidth ?? 216).length),
+      TRAIT_MAX_ROWS + 1,
+    );
+    total += rowGap + traitRowCount * traitH + Math.max(0, traitRowCount - 1) * TRAIT_ROW_GAP;
+  }
   if (!data.enemy.isDefeated && data.enemy.effectiveArmor !== data.enemy.armor) total += rowGap + badgeH;
   if (data.enemy.isDefeated || data.isTargeted || data.enemy.isBlocked) total += rowGap + badgeH;
+  if (data.statusReadout) total += rowGap + badgeH;
   for (let i = 0; i < data.moves.length; i++) total += rowGap + moveH;
   return total;
+}
+
+function drawTraitGlyph(icon: EnemyTraitIconKind, color: number): Graphics {
+  const g = new Graphics();
+  const s = TRAIT_ICON_SIZE;
+  const half = s / 2;
+  switch (icon) {
+    case "fortified":
+    case "unfortified":
+      // Battlement crenellations
+      g.rect(0.5, 3, s - 1, s - 3.5);
+      g.rect(0.5, 0.5, 2.2, 2.5);
+      g.rect(3.4, 0.5, 2.2, 2.5);
+      g.rect(6.3, 0.5, 2.2, 2.5);
+      g.fill({ color });
+      break;
+    case "siege":
+      // Aimed diamond crosshair
+      g.moveTo(half, 0.5).lineTo(s - 0.5, half).lineTo(half, s - 0.5).lineTo(0.5, half).closePath();
+      g.stroke({ color, width: 1.4 });
+      g.circle(half, half, 1.4).fill({ color });
+      break;
+    case "swift":
+      // Twin speed chevrons
+      g.moveTo(1, 1.5).lineTo(4.5, half).lineTo(1, s - 1.5);
+      g.moveTo(4.5, 1.5).lineTo(8, half).lineTo(4.5, s - 1.5);
+      g.stroke({ color, width: 1.5 });
+      break;
+    case "brutal":
+    case "vampiric":
+      // Twin fangs / crossed blades
+      g.moveTo(1.5, 1).lineTo(3.5, s - 1).lineTo(4.5, 3.5);
+      g.moveTo(7.5, 1).lineTo(5.5, s - 1).lineTo(4.5, 3.5);
+      g.stroke({ color, width: 1.4 });
+      break;
+    case "poison":
+      // Venom droplet
+      g.moveTo(half, 0.5)
+        .quadraticCurveTo(s - 0.5, 4.5, half, s - 0.5)
+        .quadraticCurveTo(0.5, 4.5, half, 0.5);
+      g.fill({ color });
+      break;
+    case "paralyze":
+      // Lightning bolt
+      g.moveTo(5.5, 0.5).lineTo(1.5, 5).lineTo(4.5, 5).lineTo(3.5, s - 0.5).lineTo(7.5, 4).lineTo(4.5, 4).closePath();
+      g.fill({ color });
+      break;
+    case "assassination":
+      // Dagger blade
+      g.moveTo(7.5, 1).lineTo(2, 6.5).lineTo(1, 8).lineTo(2.5, 7).lineTo(8, 1.5);
+      g.stroke({ color, width: 1.5 });
+      g.moveTo(1.5, 5.2).lineTo(3.8, 7.5).stroke({ color, width: 1.3 });
+      break;
+    case "arcane":
+    case "summon":
+      // Arcane star ring
+      g.circle(half, half, 3.4).stroke({ color, width: 1.3 });
+      g.circle(half, half, 1.3).fill({ color });
+      break;
+    case "fire":
+      // Flame
+      g.moveTo(half, 0.5).lineTo(s - 1, 5.8).lineTo(half, s - 0.5).lineTo(1, 5.8).closePath();
+      g.fill({ color });
+      break;
+    case "ice":
+      // Six-spoke frost star
+      g.moveTo(half, 0.5).lineTo(half, s - 0.5);
+      g.moveTo(0.8, 2.6).lineTo(s - 0.8, s - 2.6);
+      g.moveTo(s - 0.8, 2.6).lineTo(0.8, s - 2.6);
+      g.stroke({ color, width: 1.3 });
+      break;
+    case "cold_fire":
+      // Split crystal diamond
+      g.moveTo(half, 0.5).lineTo(s - 0.5, half).lineTo(half, s - 0.5).lineTo(0.5, half).closePath();
+      g.fill({ color });
+      break;
+    case "physical":
+    case "defend":
+      // Heater shield
+      g.moveTo(1.2, 1).lineTo(s - 1.2, 1).lineTo(s - 1.2, 5.2).lineTo(half, s - 0.5).lineTo(1.2, 5.2).closePath();
+      g.stroke({ color, width: 1.4 });
+      break;
+    case "elusive":
+    case "cumbersome":
+    case "ambush":
+      // Diamond pip
+      g.moveTo(half, 1).lineTo(s - 1, half).lineTo(half, s - 1).lineTo(1, half).closePath();
+      g.stroke({ color, width: 1.4 });
+      break;
+  }
+  return g;
 }
 
 function createNamePlate(
@@ -270,34 +574,94 @@ function createNamePlate(
   return section;
 }
 
-function createTraitRow(tags: readonly EnemyTraitTag[], maxWidth: number, traitHeight: number = TRAIT_HEIGHT): Container {
-  const row = new Container();
-  row.label = "trait-badges";
-  row.layout = { ...enemyCardBadgeLayout(), width: maxWidth, height: traitHeight };
-
-  const pills = tags.map((tag) => {
-    const label = createText(tag.label, { fontSize: 11, fontWeight: "600", fill: tag.textColor });
-    const pillWidth = Math.ceil(label.width + 12);
-    return { tag, label, pillWidth };
-  });
-  const naturalWidth = pills.reduce((sum, pill) => sum + pill.pillWidth, 0) + TRAIT_GAP * Math.max(0, pills.length - 1);
-  const scale = naturalWidth > maxWidth ? Math.max(0.5, maxWidth / naturalWidth) : 1;
-  const totalWidth = naturalWidth * scale;
-  let x = (maxWidth - totalWidth) / 2;
-  for (const { tag, label, pillWidth } of pills) {
-    const w = pillWidth * scale;
-    const pill = new Graphics();
-    pill.roundRect(x, 0, w, traitHeight, traitHeight / 2);
-    pill.fill({ color: tag.fill });
-    pill.stroke({ color: tag.stroke, width: 1 });
-    row.addChild(pill);
-    label.anchor.set(0.5);
-    label.scale.set(scale);
-    label.position.set(x + w / 2, traitHeight / 2);
-    row.addChild(label);
-    x += w + TRAIT_GAP * scale;
+function createTraitRows(tags: readonly EnemyTraitTag[], maxWidth: number, traitHeight: number = TRAIT_HEIGHT): Container {
+  const measured = new Map<EnemyTraitTag, { label: Text; pillWidth: number }>();
+  for (const tag of tags) {
+    const label = createText(tag.label, {
+      fontSize: TRAIT_FONT_SIZE,
+      fontWeight: "600",
+      fill: tag.textColor,
+    });
+    const pillWidth = Math.ceil(label.width + TRAIT_ICON_SIZE + TRAIT_ICON_GAP + TRAIT_PILL_PAD_X * 2);
+    measured.set(tag, { label, pillWidth });
   }
-  return row;
+
+  const rows = partitionTraitRows(tags, maxWidth, (tag) => measured.get(tag)?.pillWidth ?? estimateTraitPillWidth(tag.label));
+  const totalHeight = rows.length * traitHeight + Math.max(0, rows.length - 1) * TRAIT_ROW_GAP;
+
+  const container = new Container();
+  container.label = "trait-badges";
+  container.layout = { ...enemyCardBadgeLayout(), width: maxWidth, height: totalHeight };
+
+  rows.forEach((rowTags, rowIndex) => {
+    const rowY = rowIndex * (traitHeight + TRAIT_ROW_GAP);
+    const items = rowTags.map((tag) => {
+      const entry = measured.get(tag)!;
+      const clampedW = Math.min(maxWidth, entry.pillWidth);
+      return { tag, label: entry.label, pillWidth: clampedW };
+    });
+    const rowWidth =
+      items.reduce((sum, item) => sum + item.pillWidth, 0) + TRAIT_GAP * Math.max(0, items.length - 1);
+    let x = Math.max(0, (maxWidth - rowWidth) / 2);
+
+    for (const { tag, label, pillWidth } of items) {
+      const pill = new Graphics();
+      pill.roundRect(x, rowY, pillWidth, traitHeight, traitHeight / 2);
+      pill.fill({ color: tag.fill });
+      pill.stroke({ color: tag.stroke, width: 1 });
+      container.addChild(pill);
+
+      const glyph = drawTraitGlyph(tag.icon, tag.stroke);
+      glyph.position.set(x + TRAIT_PILL_PAD_X, rowY + (traitHeight - TRAIT_ICON_SIZE) / 2);
+      container.addChild(glyph);
+
+      const textX = x + TRAIT_PILL_PAD_X + TRAIT_ICON_SIZE + TRAIT_ICON_GAP;
+      const textBudget = Math.max(24, pillWidth - (TRAIT_PILL_PAD_X * 2 + TRAIT_ICON_SIZE + TRAIT_ICON_GAP));
+      label.anchor.set(0, 0.5);
+      // Preserve >= 12px legibility; only clamp horizontally if a single long tag exceeds full plate width.
+      if (label.width > textBudget) {
+        label.scale.set(Math.max(0.88, textBudget / label.width));
+      }
+      label.position.set(textX, rowY + traitHeight / 2);
+      container.addChild(label);
+
+      x += pillWidth + TRAIT_GAP;
+    }
+  });
+
+  return container;
+}
+
+/** Live effective Block / Attack progress pill shown when no interactive button carries the math. */
+function createStatusReadoutBadge(
+  readout: EnemyStatusReadout,
+  width: number,
+  height: number,
+): Container {
+  const palette = PREVIEW_PALETTES[readout.tone];
+  const badge = new Container();
+  badge.label = "math-readout-badge";
+  badge.layout = { ...enemyCardBadgeLayout(), width, height };
+  badge.addChild(createPlate(width, height, palette.bg, palette.edge, 1));
+
+  if (readout.progress > 0) {
+    const fillW = Math.max(4, Math.round((width - 2) * Math.min(1, readout.progress)));
+    const bar = new Graphics();
+    bar.roundRect(1, 1, fillW, height - 2, Math.max(1, PLATE_RADIUS - 1));
+    bar.fill({ color: palette.edge, alpha: 0.24 });
+    badge.addChild(bar);
+  }
+
+  const label = createText(readout.label, {
+    fontSize: 12,
+    fontWeight: "700",
+    fill: palette.text,
+  });
+  label.anchor.set(0.5);
+  label.scale.set(Math.min(1, (width - 12) / Math.max(label.width, 1)));
+  label.position.set(width / 2, height / 2);
+  badge.addChild(label);
+  return badge;
 }
 
 /** Shows the printed armor struck out beside what it is worth now. */
@@ -378,10 +742,11 @@ function createMoveButton(
   const preview = move.preview;
   const labelFontSize = height <= MOVE_HEIGHT_COMPACT ? 13 : 15;
   const restColor = move.isQuiet ? COLORS.MOVE_QUIET : COLORS.MOVE;
+  const restStroke = move.isQuiet ? COLORS.MOVE_QUIET_EDGE : undefined;
 
   if (!preview) {
-    const rest = createPlate(width, height, isFocused ? COLORS.MOVE_FOCUS : restColor);
-    const hover = createPlate(width, height, move.isQuiet ? COLORS.MOVE_QUIET_HOVER : COLORS.MOVE_HOVER);
+    const rest = createPlate(width, height, isFocused ? COLORS.MOVE_FOCUS : restColor, restStroke);
+    const hover = createPlate(width, height, move.isQuiet ? COLORS.MOVE_QUIET_HOVER : COLORS.MOVE_HOVER, restStroke);
     hover.visible = false;
     const text = createText(move.label, {
       fontSize: labelFontSize,
@@ -410,11 +775,11 @@ function createMoveButton(
   }
 
   const previewPalette = PREVIEW_PALETTES[preview.tone];
-  const showRestBadge = preview.tone === "pass" || preview.tone === "warn";
+  const showRestBadge = true;
 
   const restLayer = new Container();
-  restLayer.addChild(createPlate(width, height, restColor));
-  if (showRestBadge) {
+  restLayer.addChild(createPlate(width, height, restColor, restStroke));
+  if (preview.tone === "pass" || preview.tone === "warn") {
     const accentBar = new Graphics();
     accentBar.roundRect(0, 0, 4, height, 2);
     accentBar.fill({ color: previewPalette.edge });
@@ -425,9 +790,9 @@ function createMoveButton(
   const restText = createText(move.label, { fontSize: labelFontSize, fill: textColor });
   restText.anchor.set(0.5);
 
-  if (showRestBadge && width >= 156) {
+  if (showRestBadge && width >= 140) {
     const badgeLabel = createText(preview.shortBadge, {
-      fontSize: 11,
+      fontSize: 12,
       fontWeight: "700",
       fill: previewPalette.text,
     });
@@ -516,7 +881,17 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: Pi
   });
 
   const buildEnemyCard = useCallback((data: EnemyCardData): Container => {
-    const { enemy, position, tokenRadius, width, moves, isCompact = false, isNameFocused = false, focusedMoveId } = data;
+    const {
+      enemy,
+      position,
+      tokenRadius,
+      width,
+      moves,
+      statusReadout,
+      isCompact = false,
+      isNameFocused = false,
+      focusedMoveId,
+    } = data;
     const plateGap = isCompact ? TOKEN_TO_PLATE_GAP_COMPACT : TOKEN_TO_PLATE_GAP;
     const nameHeight = isCompact ? NAME_HEIGHT_COMPACT : NAME_HEIGHT;
     const badgeHeight = isCompact ? BADGE_HEIGHT_COMPACT : BADGE_HEIGHT;
@@ -532,7 +907,7 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: Pi
 
     const traitTags = getEnemyTraitTags(data);
     if (traitTags.length > 0) {
-      card.addChild(createTraitRow(traitTags, width, traitHeight));
+      card.addChild(createTraitRows(traitTags, width, traitHeight));
     }
     const effectiveArmor = enemy.effectiveArmor;
     if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
@@ -540,6 +915,9 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: Pi
     }
     const standing = getStanding(data);
     if (standing) card.addChild(createStandingBadge(standing, width, badgeHeight));
+    if (statusReadout) {
+      card.addChild(createStatusReadoutBadge(statusReadout, width, badgeHeight));
+    }
     for (const move of moves) {
       card.addChild(
         createMoveButton(
