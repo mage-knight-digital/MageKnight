@@ -1506,7 +1506,10 @@ describe("remaining legal-action workflows (#1230)", () => {
     try {
       const badge = domOpen.query('[data-testid="unit-bonds-unit_1"]');
       expect(badge?.textContent).toBe("Bonds of Loyalty");
-      expect(domOpen.query(".unit-row__empty")?.textContent).toBe("Room for another Unit");
+      expect(domOpen.query(".unit-row__empty")).toBeNull();
+      expect(domOpen.query(".unit-row")?.getAttribute("data-next-place")).toBe(
+        "Room for another Unit",
+      );
     } finally {
       domOpen.unmount();
     }
@@ -1548,7 +1551,8 @@ describe("remaining legal-action workflows (#1230)", () => {
       expect(domFull.query('[data-testid="unit-bonds-unit_2"]')?.textContent).toBe(
         "Bonds of Loyalty",
       );
-      expect(domFull.query(".unit-row__empty")?.textContent).toBe(
+      expect(domFull.query(".unit-row__empty")).toBeNull();
+      expect(domFull.query(".unit-row")?.getAttribute("data-next-place")).toBe(
         "Room for another Unit at level 3",
       );
     } finally {

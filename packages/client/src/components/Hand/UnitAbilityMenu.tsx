@@ -5,7 +5,7 @@
  * another moment. The engine says which can be used now.
  */
 
-import { useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
   getUnit,
@@ -152,6 +152,63 @@ function describeAbility({ name, value, element }: UnitAbilityItem): string {
   return [element && ELEMENT_WORDS[element], name, value].filter((word) => word !== undefined).join(" ");
 }
 
+const UNIT_MENU_VIEWPORT_MARGIN = 12;
+const UNIT_MENU_PLATE_GAP = 8;
+const UNIT_MENU_ANCHOR_GAP = 12;
+
+export interface UnitAbilityMenuPosition {
+  readonly mode: "anchored" | "viewport";
+  readonly left: number;
+  readonly top: number;
+}
+
+/**
+ * Position a portaled UnitAbilityMenu above its unit button while clamping horizontally
+ * inside `[max(12, heroMatRight + 8), min(W - 12, turnPlateLeft - 8) - menuWidth]`.
+ * Falls back to viewport-centered positioning when the middle corridor is narrower than the menu.
+ */
+export function computeUnitAbilityMenuPosition(params: {
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly anchorRect: { readonly left: number; readonly top: number; readonly width: number };
+  readonly menuSize: { readonly width: number; readonly height: number };
+  readonly heroMatRight?: number | null;
+  readonly turnPlateLeft?: number | null;
+}): UnitAbilityMenuPosition {
+  const { viewport, anchorRect, menuSize, heroMatRight, turnPlateLeft } = params;
+  const menuW = Math.min(menuSize.width, Math.max(1, viewport.width - UNIT_MENU_VIEWPORT_MARGIN * 2));
+  const menuH = Math.min(menuSize.height, Math.max(1, viewport.height - UNIT_MENU_VIEWPORT_MARGIN * 2));
+
+  const leftBound = Math.max(
+    UNIT_MENU_VIEWPORT_MARGIN,
+    heroMatRight != null && heroMatRight > 0 ? Math.ceil(heroMatRight) + UNIT_MENU_PLATE_GAP : UNIT_MENU_VIEWPORT_MARGIN,
+  );
+  const rightBound = Math.min(
+    viewport.width - UNIT_MENU_VIEWPORT_MARGIN,
+    turnPlateLeft != null && turnPlateLeft < viewport.width
+      ? Math.floor(turnPlateLeft) - UNIT_MENU_PLATE_GAP
+      : viewport.width - UNIT_MENU_VIEWPORT_MARGIN,
+  );
+
+  if (rightBound - leftBound >= menuW) {
+    const desiredLeft = anchorRect.left + anchorRect.width / 2 - menuW / 2;
+    const left = Math.round(Math.max(leftBound, Math.min(desiredLeft, rightBound - menuW)));
+    const desiredTop = anchorRect.top - UNIT_MENU_ANCHOR_GAP - menuH;
+    const top = Math.round(
+      Math.max(
+        UNIT_MENU_VIEWPORT_MARGIN,
+        Math.min(desiredTop, viewport.height - UNIT_MENU_VIEWPORT_MARGIN - menuH),
+      ),
+    );
+    return { mode: "anchored", left, top };
+  }
+
+  return {
+    mode: "viewport",
+    left: Math.round(Math.max(UNIT_MENU_VIEWPORT_MARGIN, (viewport.width - menuW) / 2)),
+    top: Math.round(Math.max(UNIT_MENU_VIEWPORT_MARGIN, (viewport.height - menuH) / 2)),
+  };
+}
+
 export function UnitAbilityMenu({
   unitInstanceId,
   unitId,
@@ -168,6 +225,48 @@ export function UnitAbilityMenu({
     () => buildUnitAbilityItems(unitId, activations),
     [unitId, activations]
   );
+
+  // Position the portaled menu above the clicked unit button while clamping strictly clear
+  // of HeroMat (left) and TurnPlate (right) at z-index 260.
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el || placement === "viewport" || typeof document === "undefined") return;
+
+    const updatePosition = () => {
+      const anchor = Array.from(
+        document.querySelectorAll<HTMLElement>("button[data-unit-instance-id]"),
+      ).find((btn) => btn.getAttribute("data-unit-instance-id") === unitInstanceId);
+      const anchorRect = anchor?.getBoundingClientRect();
+      const menuW = el.offsetWidth || Math.ceil(el.getBoundingClientRect().width);
+      const menuH = el.offsetHeight || Math.ceil(el.getBoundingClientRect().height);
+      if (!anchorRect || anchorRect.width <= 0 || menuW <= 0 || menuH <= 0) return;
+
+      const heroRect = document.querySelector(".hero-mat")?.getBoundingClientRect();
+      const turnRect = document.querySelector(".turn-plate")?.getBoundingClientRect();
+      const pos = computeUnitAbilityMenuPosition({
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        anchorRect,
+        menuSize: { width: menuW, height: menuH },
+        heroMatRight: heroRect && heroRect.width > 0 ? heroRect.right : null,
+        turnPlateLeft: turnRect && turnRect.width > 0 ? turnRect.left : null,
+      });
+
+      el.style.left = `${pos.left}px`;
+      el.style.top = `${pos.top}px`;
+      el.style.bottom = "auto";
+      el.style.transform = "none";
+      el.dataset["placement"] = pos.mode === "viewport" ? "viewport" : "above";
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updatePosition) : null;
+    observer?.observe(el);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      observer?.disconnect();
+    };
+  }, [placement, unitInstanceId, abilityItems.length]);
 
   // Handle clicking outside to close
   useEffect(() => {
@@ -214,7 +313,9 @@ export function UnitAbilityMenu({
   if (!unitDef) return null;
 
   const menuClassName =
-    placement === "viewport" ? "unit-ability-menu unit-ability-menu--viewport" : "unit-ability-menu";
+    placement === "viewport"
+      ? "unit-ability-menu unit-ability-menu--viewport"
+      : "unit-ability-menu unit-ability-menu--portal";
   const menuStyle = maxHeight !== undefined
     ? ({ "--unit-menu-max-height": `${maxHeight}px` } as CSSProperties)
     : undefined;
@@ -240,7 +341,5 @@ export function UnitAbilityMenu({
     </div>
   );
 
-  return placement === "viewport" && typeof document !== "undefined"
-    ? createPortal(menu, document.body)
-    : menu;
+  return typeof document !== "undefined" ? createPortal(menu, document.body) : menu;
 }

@@ -7,6 +7,7 @@
   max-width: min(34rem, 92vw);
   max-height: 80vh;
   padding: 1rem 1.15rem 1.1rem;
+  overflow: hidden;
   background: var(--plate-surface-raised);
   border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
@@ -78,10 +79,27 @@
   color: var(--alert-text);
 }
 
+.choice-plates__header,
+.choice-plates__question,
+.choice-plates__note,
+.choice-plates__plate--confirm,
+.choice-plates__undo {
+  flex: none;
+}
+
 .choice-plates__list {
+  flex: 1 1 auto;
+  min-height: 0;
   display: grid;
   gap: 0.4rem;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brass-trim) transparent;
+}
+.choice-plates__list[data-can-scroll-down="true"] {
+  padding-bottom: 0.9rem;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 1.8rem), rgb(0 0 0 / 0.12) 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 1.8rem), rgb(0 0 0 / 0.12) 100%);
 }
 .choice-plates__list--wide { grid-template-columns: 1fr 1fr; }
 

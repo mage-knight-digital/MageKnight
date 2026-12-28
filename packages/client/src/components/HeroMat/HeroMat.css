@@ -8,7 +8,8 @@
   box-sizing: border-box;
   width: 25em;
   padding: 0.8em 1em 0.8em 0.9em;
-  font-size: var(--table-unit);
+  /* Lockstep with CORNER_PLATE_MAX_UNIT (15.6px * 25 = 390px max width) in utils/tableLayout.ts. */
+  font-size: min(var(--table-unit), 15.6px);
   color: var(--text-primary);
   background: var(--plate-surface);
   border-top: 1px solid var(--brass-rim);
@@ -89,6 +90,12 @@
   margin-bottom: 0.7em;
 }
 
+/* Keep 5-7 late-game skills on one compact row so HeroMat + tabs never push into combat enemies. */
+.hero-mat__skills--compact {
+  gap: 0.22em;
+  margin-bottom: 0.42em;
+}
+
 .hero-mat__skill {
   width: 4.2em;
   height: 2.8em;
@@ -98,6 +105,11 @@
   border-radius: var(--radius-xs);
   box-shadow: 0 0 0 1px var(--brass-subtle), var(--elev-1);
   cursor: pointer;
+}
+
+.hero-mat__skills--compact .hero-mat__skill {
+  width: 3.1em;
+  height: 2.05em;
 }
 
 .hero-mat__skill img {
@@ -401,6 +413,37 @@
 .hero-mat__crystals li[data-color="blue"] { --crystal-color: #2d7fc1; }
 .hero-mat__crystals li[data-color="green"] { --crystal-color: #2e9c5b; }
 .hero-mat__crystals li[data-color="white"] { --crystal-color: #c6d0e0; }
+
+@media (max-height: 720px) {
+  .hero-mat {
+    padding: 0.52em 0.85em 0.56em 0.8em;
+  }
+
+  .hero-mat__skills {
+    gap: 0.22em;
+    margin-bottom: 0.34em;
+  }
+
+  .hero-mat__skill {
+    width: 3.1em;
+    height: 2.05em;
+  }
+
+  .hero-mat__portrait {
+    width: 5.3em;
+    height: 6.12em;
+  }
+
+  .hero-mat__crystals {
+    margin-top: 0.42em;
+    padding-top: 0.28em;
+  }
+
+  .hero-mat__crystal-slot {
+    width: 1.62em;
+    height: 1.88em;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .hero-mat--arriving,

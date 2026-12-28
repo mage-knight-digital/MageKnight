@@ -68,6 +68,10 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   );
 }
 
+export function useOptionalOverlay(): OverlayContextValue | null {
+  return useContext(OverlayContext);
+}
+
 export function useOverlay(): OverlayContextValue {
   const context = useContext(OverlayContext);
   if (!context) {

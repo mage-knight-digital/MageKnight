@@ -138,6 +138,50 @@
   color: var(--text-muted);
 }
 
+@media (max-height: 680px) {
+  .hotkey-help__modal {
+    max-height: 94vh;
+    padding: 0.85rem 1.4rem 0;
+  }
+  .hotkey-help__header {
+    margin-bottom: 0.6rem;
+    padding-bottom: 0.45rem;
+  }
+  .hotkey-help__title {
+    font-size: 1.55rem;
+  }
+  .hotkey-help__close {
+    width: 2rem;
+    height: 2rem;
+    font-size: 1.25rem;
+  }
+  .hotkey-help__content {
+    gap: 0.72rem 1.75rem;
+    padding-bottom: 0.9rem;
+  }
+  .hotkey-help__section-title {
+    margin-bottom: 0.32rem;
+    font-size: 1.15rem;
+  }
+  .hotkey-help__grid {
+    gap: 0.26rem 0.72rem;
+  }
+  .hotkey-help__key {
+    padding: 0.08rem 0.44rem 0.14rem;
+    font-size: 12px;
+  }
+  .hotkey-help__desc {
+    font-size: 13px;
+    line-height: 1.22;
+  }
+  .hotkey-help__note {
+    margin-top: 0.42rem;
+    padding-top: 0.32rem;
+    font-size: 12px;
+    line-height: 1.25;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hotkey-help__overlay { animation: none; }
 }

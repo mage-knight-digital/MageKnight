@@ -28,10 +28,91 @@ const MENU_GAP = 13;
 const VIEWPORT_MARGIN = 12;
 const MENU_MIN_ABOVE_HEIGHT = 320;
 const UNIT_GAP = 10;
+const ROW_EDGE_MARGIN = 10;
+/** Minimum readable unit card width in ready mode before gracefully overlapping cards. */
+export const MIN_READY_UNIT_WIDTH = 88;
+const MIN_EMPTY_SLOT_WIDTH = 110;
 
 export interface UnitAbilityMenuLayout {
   readonly placement: "above" | "viewport";
   readonly maxHeight: number;
+}
+
+export interface UnitRowLayout {
+  readonly width: number;
+  readonly height: number;
+  /** Positive flex gap when cards fit side-by-side; negative margin overlap when 4-5 units crowd narrow gaps. */
+  readonly stepGap: number;
+  /** Total rendered row width in px. */
+  readonly totalWidth: number;
+}
+
+/**
+ * Compute legible unit card dimensions and spacing inside the center gap between HeroMat
+ * and TurnPlate. Keeps ready-mode unit cards >= 88px wide via graceful overlap when 4-5
+ * units exceed middleWidth, ensuring 0px overlap with corner plates.
+ */
+export function computeUnitRowLayout(
+  viewport: { readonly width: number; readonly height: number },
+  unitCount: number,
+  isFocus: boolean,
+): UnitRowLayout {
+  const count = Math.max(1, unitCount);
+  const middleWidth = getTableMiddle(viewport).width;
+  const tallest = viewport.height * (isFocus ? FOCUS_HEIGHT_SHARE : CARD_FAN_BASE_SCALE);
+  const preferredWidth = Math.max(1, Math.round(tallest * CARD_ASPECT));
+
+  if (isFocus) {
+    const rowBudget = Math.max(MIN_READY_UNIT_WIDTH, viewport.width * 0.94);
+    const maxCardWidth = Math.max(1, Math.floor((rowBudget - UNIT_GAP * (count - 1)) / count));
+    const width = Math.min(preferredWidth, maxCardWidth);
+    const height = Math.max(1, Math.round(width / CARD_ASPECT));
+    return {
+      width,
+      height,
+      stepGap: UNIT_GAP,
+      totalWidth: width * count + UNIT_GAP * (count - 1),
+    };
+  }
+
+  const availableWidth =
+    middleWidth >= MIN_READY_UNIT_WIDTH * 1.5
+      ? Math.max(MIN_READY_UNIT_WIDTH, middleWidth - ROW_EDGE_MARGIN * 2)
+      : Math.max(MIN_READY_UNIT_WIDTH, viewport.width * 0.94);
+
+  if (unitCount === 0) {
+    const width = Math.min(availableWidth, Math.max(MIN_EMPTY_SLOT_WIDTH, preferredWidth));
+    const height = Math.max(1, Math.round(width / CARD_ASPECT));
+    return { width, height, stepGap: UNIT_GAP, totalWidth: width };
+  }
+
+  const nonOverlappingWidth = Math.floor((availableWidth - UNIT_GAP * (count - 1)) / count);
+  if (nonOverlappingWidth >= MIN_READY_UNIT_WIDTH) {
+    const width = Math.min(preferredWidth, nonOverlappingWidth);
+    const height = Math.max(1, Math.round(width / CARD_ASPECT));
+    return {
+      width,
+      height,
+      stepGap: UNIT_GAP,
+      totalWidth: width * count + UNIT_GAP * (count - 1),
+    };
+  }
+
+  // Graceful overlap mode: preserve legible >= 88px cards while fitting strictly inside availableWidth.
+  const targetWidth = Math.min(
+    preferredWidth,
+    availableWidth,
+    Math.max(MIN_READY_UNIT_WIDTH, Math.round(preferredWidth * 0.85)),
+  );
+  const height = Math.max(1, Math.round(targetWidth / CARD_ASPECT));
+  const step = count > 1 ? (availableWidth - targetWidth) / (count - 1) : targetWidth;
+  const stepGap = Math.floor(step - targetWidth);
+  return {
+    width: targetWidth,
+    height,
+    stepGap,
+    totalWidth: Math.min(availableWidth, targetWidth + Math.max(0, count - 1) * (targetWidth + stepGap)),
+  };
 }
 
 /** Keep the ability menu inside the viewport; fall back to viewport centering in focus mode or short screens. */
@@ -72,7 +153,8 @@ function describeCondition(unit: ClientPlayerUnit & { readonly woundCount?: numb
   return wound ?? (isSpent ? "Spent" : null);
 }
 
-function describeNextPlace(
+/** Describe the next Command-slot status for empty-row invite and the Units tab tooltip. */
+export function describeNextPlace(
   unitCount: number,
   commandTokens: number,
   effectiveCommandTokens: number,
@@ -107,19 +189,27 @@ export function UnitRow({
   }
 
   const nextPlace = describeNextPlace(units.length, commandTokens, effectiveCommandTokens);
-  const places = units.length + (nextPlace ? 1 : 0);
   const isFocus = viewMode === "focus";
-  const middleWidth = getTableMiddle(viewport).width;
-  const rowWidth = isFocus || middleWidth <= UNIT_GAP * places ? viewport.width * 0.94 : middleWidth;
-  const widest = Math.max(1, rowWidth / Math.max(places, 1) - UNIT_GAP);
-  const tallest = viewport.height * (isFocus ? FOCUS_HEIGHT_SHARE : CARD_FAN_BASE_SCALE);
-  const height = Math.max(1, Math.round(Math.min(tallest, widest / CARD_ASPECT)));
-  const size = { height, width: Math.max(1, Math.round(height * CARD_ASPECT)) };
+  const layout = computeUnitRowLayout(viewport, units.length, isFocus);
+  const { width, height, stepGap } = layout;
+  const size = { height, width };
+  const isOverlapping = stepGap < 0;
   const menuLayout = getUnitAbilityMenuLayout(viewport, isFocus, height);
 
   return (
-    <ul className={`unit-row ${isFocus ? "unit-row--focus" : ""}`} aria-label="Your units" style={{ gap: UNIT_GAP }}>
-      {units.map((unit) => {
+    <ul
+      className={[
+        "unit-row",
+        isFocus && "unit-row--focus",
+        isOverlapping && "unit-row--overlapping",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      aria-label="Your units"
+      data-next-place={nextPlace ?? undefined}
+      style={{ gap: isOverlapping ? 0 : stepGap }}
+    >
+      {units.map((unit, index) => {
         const unitActivations = activations.get(unit.instanceId) ?? [];
         const unitBanners = bannersByUnit.get(unit.instanceId) ?? [];
         const canAct = unitActivations.length > 0;
@@ -149,7 +239,11 @@ export function UnitRow({
           isOpen && "unit-row__unit--open",
         ].filter(Boolean).join(" ");
         return (
-          <li key={unit.instanceId} className={raisedId === unit.instanceId ? "unit-row__place--raised" : undefined}>
+          <li
+            key={unit.instanceId}
+            className={raisedId === unit.instanceId || isOpen ? "unit-row__place--raised" : undefined}
+            style={isOverlapping && index > 0 ? { marginInlineStart: stepGap } : undefined}
+          >
             {isOpen && (
               <UnitAbilityMenu
                 unitInstanceId={unit.instanceId}
@@ -169,6 +263,8 @@ export function UnitRow({
               data-unit-instance-id={unit.instanceId}
               onPointerEnter={() => setRaisedId(unit.instanceId)}
               onPointerLeave={() => setRaisedId(null)}
+              onFocus={() => setRaisedId(unit.instanceId)}
+              onBlur={() => setRaisedId((current) => (current === unit.instanceId ? null : current))}
               onClick={() => canAct && onOpenChange(isOpen ? null : unit.instanceId)}
             >
               {isBondsUnit && (
@@ -178,9 +274,9 @@ export function UnitRow({
               )}
               {unitBanners.length > 0 && (
                 <span className="unit-row__banners" data-testid={`unit-banners-${unit.instanceId}`}>
-                  {unitBanners.map(({ bannerId, isUsedThisRound }, index) => (
+                  {unitBanners.map(({ bannerId, isUsedThisRound }, bannerIndex) => (
                     <span
-                      key={`${bannerId}-${index}`}
+                      key={`${bannerId}-${bannerIndex}`}
                       className={isUsedThisRound ? "unit-row__banner unit-row__banner--spent" : "unit-row__banner"}
                     >
                       {formatEntityName(bannerId)}
@@ -193,7 +289,7 @@ export function UnitRow({
           </li>
         );
       })}
-      {nextPlace && <li className="unit-row__empty" style={size}>{nextPlace}</li>}
+      {units.length === 0 && nextPlace && <li className="unit-row__empty" style={size}>{nextPlace}</li>}
     </ul>
   );
 }

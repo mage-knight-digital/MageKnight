@@ -5,7 +5,7 @@
  * come from skills, units and sites. The wording is the engine's, shortened.
  */
 
-import { useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ManaPiece } from "../ManaPiece";
 import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import { getChoiceManaVariant, getChoicePicture } from "./choicePicture";
@@ -92,9 +92,28 @@ export function ChoicePlates({
   cancelTestId,
 }: ChoicePlatesProps) {
   const questionId = useId();
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollDown, setCanScrollDown] = useState(false);
   const isWide = plates.length > SINGLE_COLUMN_LIMIT;
   const answers = getAnswerTexts(plates.map(({ text }) => text));
   const rootClassName = tone === "alert" ? "choice-plates choice-plates--alert" : "choice-plates";
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const sync = () => {
+      const hasMore = el.scrollHeight - el.clientHeight - el.scrollTop > 4;
+      setCanScrollDown((prev) => (prev === hasMore ? prev : hasMore));
+    };
+    sync();
+    el.addEventListener("scroll", sync, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", sync);
+      observer?.disconnect();
+    };
+  }, [plates.length, question]);
 
   return (
     <div className={rootClassName} role="group" aria-labelledby={questionId}>
@@ -112,7 +131,11 @@ export function ChoicePlates({
         <h2 className="choice-plates__question" id={questionId}>{question}</h2>
       )}
       {note && <p className="choice-plates__note">{note}</p>}
-      <div className={`choice-plates__list ${isWide ? "choice-plates__list--wide" : ""}`}>
+      <div
+        ref={listRef}
+        className={`choice-plates__list ${isWide ? "choice-plates__list--wide" : ""}`}
+        data-can-scroll-down={canScrollDown ? "true" : undefined}
+      >
         {plates.map((plate, index) => (
           <button
             key={plate.id}

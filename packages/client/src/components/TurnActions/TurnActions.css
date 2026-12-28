@@ -8,7 +8,8 @@
   box-sizing: border-box;
   width: 25em;
   padding: 0.7em 0.7em 0.8em 0.8em;
-  font-size: var(--table-unit);
+  /* Lockstep with CORNER_PLATE_MAX_UNIT (15.6px * 25 = 390px max width) in utils/tableLayout.ts. */
+  font-size: min(var(--table-unit), 15.6px);
   color: var(--text-primary);
   background: var(--plate-surface);
   border-top: 1px solid var(--brass-rim);
@@ -270,6 +271,27 @@
   text-shadow: 0 1px 0 rgb(255 244 202 / 0.35);
 }
 .end-turn-seal:disabled .end-turn-seal__text { text-shadow: none; }
+
+@media (max-height: 720px) {
+  .turn-plate {
+    padding: 0.5em 0.65em 0.56em 0.75em;
+  }
+
+  .turn-tally {
+    min-height: 3.1em;
+    margin-bottom: 0.42em;
+  }
+
+  .turn-plate__moves,
+  .turn-plate__announce {
+    margin-bottom: 0.45em;
+  }
+
+  .end-turn-seal {
+    width: 5.8em;
+    height: 6.45em;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .turn-tally__points--changed,

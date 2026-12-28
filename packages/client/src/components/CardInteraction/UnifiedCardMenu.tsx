@@ -376,11 +376,16 @@ export function UnifiedCardMenu() {
     }
   }
 
-  const buildAsideMeta = (minHeight?: number) => {
-    const layout = getCardStageAsideLayout(viewport, stage, bottomClearance, {
-      minHeight,
-      minTop: minAsideTop,
-    });
+  const buildAsideMeta = (minHeight?: number, overrideBottomClearance?: number) => {
+    const layout = getCardStageAsideLayout(
+      viewport,
+      stage,
+      overrideBottomClearance ?? bottomClearance,
+      {
+        minHeight,
+        minTop: minAsideTop,
+      },
+    );
     const className = [
       "card-stage__beside",
       inCombat && "card-stage__beside--combat",
@@ -410,7 +415,14 @@ export function UnifiedCardMenu() {
   if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE) {
     const pendingChoice = player?.pending ?? interactionState.pendingChoice;
     const answers = getAnswers(choiceOptions, pendingChoice.options);
-    const { className: asideClassName, style: asideStyle } = buildAsideMeta();
+    // CardStage is a z-index 400 modal over TurnPlate (z-index 160); on short viewports
+    // (<= 680px, e.g. 1280x600 & 960x640) extend down to 24px above the viewport bottom
+    // so all ChoicePlates options and Undo remain visible with 0px clipping.
+    const choiceBottomClearance = viewport.height <= 680 ? 24 : bottomClearance;
+    const { className: asideClassName, style: asideStyle } = buildAsideMeta(
+      undefined,
+      choiceBottomClearance,
+    );
     return (
       <CardStage label={cardName}>
         <div className="card-stage__card" style={{ ...stage }}>

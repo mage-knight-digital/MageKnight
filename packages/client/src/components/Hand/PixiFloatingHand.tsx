@@ -157,9 +157,38 @@ export function PixiFloatingHand({
   });
 
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [combatEnemyBottomY, setCombatEnemyBottomY] = useState<number | null>(null);
   const viewport = useViewport();
   /** Bumped to redraw the hand once a staged card has left it. */
   const [rebuildCount, setRebuildCount] = useState(0);
+
+  // Track CombatOverlay's enemy controls ceiling so hovered hand cards never occlude enemy buttons.
+  useEffect(() => {
+    if (!inCombat || typeof document === "undefined") return;
+    const readBottom = () => {
+      const combatEl = document.querySelector('[data-testid="combat-overlay"]');
+      const raw = combatEl?.getAttribute("data-enemy-controls-bottom");
+      const parsed = raw ? Number(raw) : NaN;
+      const next = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      setCombatEnemyBottomY((prev) => (prev === next ? prev : next));
+    };
+    readBottom();
+    const rafId = typeof window !== "undefined" ? window.requestAnimationFrame(readBottom) : null;
+    const observer =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver(readBottom)
+        : null;
+    observer?.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-enemy-controls-bottom"],
+    });
+    return () => {
+      if (rafId !== null && typeof window !== "undefined") window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+    };
+  }, [inCombat, viewport.width, viewport.height]);
 
   const cardCount = hand.length;
 
@@ -219,8 +248,17 @@ export function PixiFloatingHand({
   }, [viewMode, viewport, compaction.primaryIndices.length, card, focusBottomClearance, isTuckedForPanel]);
 
   const raisedPoses = useMemo(
-    () => restPoses.map((pose) => getRaisedPose(pose, placement, viewport, card)),
-    [restPoses, placement, viewport, card]
+    () =>
+      restPoses.map((pose) =>
+        getRaisedPose(
+          pose,
+          placement,
+          viewport,
+          card,
+          inCombat && combatEnemyBottomY !== null ? { minTopY: combatEnemyBottomY + 6 } : undefined,
+        ),
+      ),
+    [restPoses, placement, viewport, card, inCombat, combatEnemyBottomY]
   );
 
   const poseCard = useCallback(
@@ -705,6 +743,7 @@ export function PixiFloatingHand({
   // These buttons leave while a card is held up, and the keyboard with them.
   const handRef = useRef<HTMLDivElement>(null);
   const cardFromKeyboard = useRef<{ readonly cardId: CardId; readonly index: number } | null>(null);
+  const suppressFocusHoverRef = useRef(false);
   useEffect(() => {
     const handlePointerDismiss = () => {
       cardFromKeyboard.current = null;
@@ -729,7 +768,10 @@ export function PixiFloatingHand({
       `[data-card-id="${cardId}"][data-card-index="${index}"]`
     );
     const fallback = handRef.current?.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`);
+    // Restore keyboard focus cleanly after CardStage Escape without leaving the card stuck raised.
+    suppressFocusHoverRef.current = true;
     (exact ?? fallback ?? handRef.current)?.focus();
+    suppressFocusHoverRef.current = false;
   }, [ignoresPointer, hoverCard]);
 
   if (ignoresPointer) return null;
@@ -742,7 +784,12 @@ export function PixiFloatingHand({
             // Two copies of a card are told apart by their place in the hand.
             key={`${cardId}-${index}`}
             type="button"
-            onFocus={() => hoverCard(index)}
+            onFocus={(event) => {
+              if (suppressFocusHoverRef.current) return;
+              if (event.currentTarget.matches(":focus-visible")) {
+                hoverCard(index);
+              }
+            }}
             onBlur={() => hoverCard(null)}
             onClick={() => {
               if (stageCard(index)) {

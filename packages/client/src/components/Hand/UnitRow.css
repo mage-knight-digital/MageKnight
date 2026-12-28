@@ -13,8 +13,8 @@
 }
 .unit-row--focus { bottom: 24vh; }
 
-.unit-row > li { position: relative; }
-.unit-row__place--raised { z-index: 1; }
+.unit-row > li { position: relative; flex: none; }
+.unit-row__place--raised { z-index: 3; }
 
 .unit-row__unit {
   display: block;
@@ -109,8 +109,9 @@
   display: grid;
   place-items: center;
   box-sizing: border-box;
-  padding: 0.6rem;
-  font-size: 1rem;
+  overflow: hidden;
+  padding: 0.45rem;
+  font-size: max(12px, 0.9rem);
   line-height: 1.25;
   text-align: center;
   text-wrap: balance;
@@ -121,11 +122,11 @@
 }
 
 .unit-ability-menu {
-  position: absolute;
-  bottom: calc(100% + 0.8rem);
+  position: fixed;
+  top: 50%;
   left: 50%;
-  z-index: 2;
-  transform: translateX(-50%);
+  z-index: 260;
+  transform: translate(-50%, -50%);
 }
 .unit-ability-menu--viewport {
   position: fixed;
@@ -137,6 +138,41 @@
 }
 .unit-ability-menu .choice-plates {
   max-height: var(--unit-menu-max-height, 80vh);
+}
+
+/* Subtle bottom-center pill shown when a crowded 8+ card fan compresses tightly. */
+.hand-expand-pill {
+  position: fixed;
+  bottom: 6px;
+  left: 50%;
+  z-index: 162;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 28px;
+  padding: 0.18rem 0.72rem 0.22rem;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.82rem);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.2;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--table-deep) 92%, transparent);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight), var(--elev-2);
+  transform: translateX(-50%);
+  cursor: pointer;
+  transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast);
+}
+.hand-expand-pill:hover {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.hand-expand-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {

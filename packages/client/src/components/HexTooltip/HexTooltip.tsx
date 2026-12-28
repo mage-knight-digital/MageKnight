@@ -122,7 +122,60 @@ export interface HexTooltipProps {
 }
 
 const TOOLTIP_MAX_WIDTH = 320;
-const TOOLTIP_VIEWPORT_MARGIN = 12;
+const TOOLTIP_VIEWPORT_MARGIN = 8;
+const TOOLTIP_HEX_GAP = 4;
+const TOOLTIP_DEFAULT_HEX_RADIUS = 73;
+const TOOLTIP_ESTIMATED_HEIGHT = 240;
+
+export interface HexTooltipPositionResult {
+  readonly left: number;
+  readonly top: number;
+  readonly flippedLeft: boolean;
+}
+
+/**
+ * Compute viewport-clamped top-left coordinates for a HexTooltip.
+ * Anchors adjacent to the hex's right edge, flips to the left edge on easternmost hexes,
+ * and strictly clamps all four edges inside `[margin, W - margin] × [margin, H - margin]`.
+ */
+export function computeHexTooltipPosition(params: {
+  readonly position: { readonly x: number; readonly y: number };
+  readonly hexRadius?: number | null;
+  readonly tooltipSize: { readonly width: number; readonly height: number };
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly margin?: number;
+}): HexTooltipPositionResult {
+  const { position, hexRadius, tooltipSize, viewport, margin = TOOLTIP_VIEWPORT_MARGIN } = params;
+  const offset = (hexRadius ?? TOOLTIP_DEFAULT_HEX_RADIUS) + TOOLTIP_HEX_GAP;
+  const width = Math.max(1, Math.min(tooltipSize.width, Math.max(1, viewport.width - margin * 2)));
+  const height = Math.max(1, Math.min(tooltipSize.height, Math.max(1, viewport.height - margin * 2)));
+
+  const rightCandidate = position.x + offset;
+  const leftCandidate = position.x - offset - width;
+  const maxLeft = Math.max(margin, viewport.width - margin - width);
+
+  let left: number;
+  let flippedLeft = false;
+  if (rightCandidate + width <= viewport.width - margin) {
+    left = Math.max(margin, rightCandidate);
+  } else if (leftCandidate >= margin) {
+    left = leftCandidate;
+    flippedLeft = true;
+  } else {
+    left = Math.max(margin, Math.min(rightCandidate, maxLeft));
+    flippedLeft = left + width <= position.x;
+  }
+
+  const maxTop = Math.max(margin, viewport.height - margin - height);
+  const centeredTop = position.y - height / 2;
+  const top = Math.max(margin, Math.min(centeredTop, maxTop));
+
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    flippedLeft,
+  };
+}
 
 export function HexTooltip({
   hex,
@@ -144,49 +197,45 @@ export function HexTooltip({
 }: HexTooltipProps) {
   const tooltipRef = useRef<HTMLDivElement | null>(null);
 
-  // Position tooltip directly adjacent to the right edge of the hex, flipping left if near the
-  // right viewport edge and clamping vertically so it never clips off short viewports (e.g. 1280x600).
-  const gap = 4;
-  const offset = (hexRadius ?? 73) + gap;
   const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1440;
   const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 900;
-  const rawRightLeft = (position?.x ?? 0) + offset;
-  const flippedLeft = (position?.x ?? 0) - offset - TOOLTIP_MAX_WIDTH;
-  const initialLeft =
-    rawRightLeft + TOOLTIP_MAX_WIDTH > viewportWidth - TOOLTIP_VIEWPORT_MARGIN &&
-    flippedLeft >= TOOLTIP_VIEWPORT_MARGIN
-      ? flippedLeft
-      : Math.max(
-          TOOLTIP_VIEWPORT_MARGIN,
-          Math.min(rawRightLeft, viewportWidth - TOOLTIP_MAX_WIDTH - TOOLTIP_VIEWPORT_MARGIN)
-        );
-  const estimatedHalfHeight = Math.min(160, (viewportHeight - TOOLTIP_VIEWPORT_MARGIN * 2) / 2);
-  const initialTop = Math.max(
-    TOOLTIP_VIEWPORT_MARGIN + estimatedHalfHeight,
-    Math.min(position?.y ?? 0, viewportHeight - TOOLTIP_VIEWPORT_MARGIN - estimatedHalfHeight)
-  );
+  const initialPos = computeHexTooltipPosition({
+    position: position ?? { x: 0, y: 0 },
+    hexRadius,
+    tooltipSize: {
+      width: TOOLTIP_MAX_WIDTH,
+      height: Math.min(TOOLTIP_ESTIMATED_HEIGHT, viewportHeight - TOOLTIP_VIEWPORT_MARGIN * 2),
+    },
+    viewport: { width: viewportWidth, height: viewportHeight },
+  });
 
-  // Fine-tune position against the actual rendered bounding box so tall enemy+site tooltips stay onscreen.
+  // Measure the true un-transformed layout box (offsetWidth/offsetHeight, immune to CSS unfold
+  // scale/rotateX keyframes) and clamp all 4 edges inside [8, W-8] x [8, H-8].
   useLayoutEffect(() => {
     const el = tooltipRef.current;
     if (!el || !isVisible || !position) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.height <= 0) return;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let nextTop = initialTop;
-    if (rect.top < TOOLTIP_VIEWPORT_MARGIN) {
-      nextTop += TOOLTIP_VIEWPORT_MARGIN - rect.top;
-    } else if (rect.bottom > vh - TOOLTIP_VIEWPORT_MARGIN) {
-      nextTop -= rect.bottom - (vh - TOOLTIP_VIEWPORT_MARGIN);
-    }
-    let nextLeft = initialLeft;
-    if (rect.right > vw - TOOLTIP_VIEWPORT_MARGIN) {
-      nextLeft = Math.max(TOOLTIP_VIEWPORT_MARGIN, vw - TOOLTIP_VIEWPORT_MARGIN - rect.width);
-    }
-    el.style.top = `${Math.round(nextTop)}px`;
-    el.style.left = `${Math.round(nextLeft)}px`;
-  }, [isVisible, position, initialLeft, initialTop, coord?.q, coord?.r]);
+
+    const applyPosition = () => {
+      const width = el.offsetWidth || Math.ceil(el.getBoundingClientRect().width);
+      const height = el.offsetHeight || Math.ceil(el.getBoundingClientRect().height);
+      if (width <= 0 || height <= 0) return;
+      const next = computeHexTooltipPosition({
+        position,
+        hexRadius,
+        tooltipSize: { width, height },
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      });
+      el.style.left = `${next.left}px`;
+      el.style.top = `${next.top}px`;
+      el.dataset["flipped"] = next.flippedLeft ? "left" : "right";
+    };
+
+    applyPosition();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(applyPosition);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isVisible, position, hexRadius, coord?.q, coord?.r]);
 
   // Don't render if no data or not visible
   if (!hex || !position || !isVisible) {
@@ -208,8 +257,8 @@ export function HexTooltip({
     wallLineOffset + pursuitLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex) : 0);
 
   const tooltipStyle: React.CSSProperties = {
-    left: initialLeft,
-    top: initialTop,
+    left: initialPos.left,
+    top: initialPos.top,
   };
 
   return (
@@ -217,6 +266,7 @@ export function HexTooltip({
       ref={tooltipRef}
       key={coord ? `${coord.q},${coord.r}` : undefined}
       className="hex-tooltip hex-tooltip--animating"
+      data-flipped={initialPos.flippedLeft ? "left" : "right"}
       style={tooltipStyle}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

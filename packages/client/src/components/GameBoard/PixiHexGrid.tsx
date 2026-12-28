@@ -56,7 +56,8 @@ import { useGameBoardSelectors } from "./hooks/useGameBoardSelectors";
 import { usePixiAppLifecycle } from "./hooks/usePixiAppLifecycle";
 import { usePixiDomInput } from "./hooks/usePixiDomInput";
 import { useGameBoardRenderer } from "./hooks/useGameBoardRenderer";
-import { adjustCameraForBottomClearance } from "./hooks/boardCameraFraming";
+import { adjustCameraForBottomClearance, syncCameraOnResize } from "./hooks/boardCameraFraming";
+import { applyCamera } from "./pixi/camera";
 import { getPlayedCardTrayTopY } from "../Hand/playedCards";
 import type { WorldLayers } from "./pixi/types";
 import { AnimationManager } from "./pixi/animations";
@@ -163,6 +164,18 @@ export function PixiHexGrid({
   const { settings: debugDisplaySettings } = useDebugDisplay();
   const { setApp, setOverlayLayer } = usePixiApp();
 
+  const handlePixiResize = useCallback(
+    (width: number, height: number) => {
+      syncCameraOnResize(cameraRef.current, width, height);
+      const app = appRef.current;
+      const world = worldRef.current;
+      if (app && world && cameraReadyRef.current) {
+        applyCamera(app, world, cameraRef.current);
+      }
+    },
+    [cameraRef, cameraReadyRef]
+  );
+
   const isInitialized = usePixiAppLifecycle({
     containerRef,
     appRef,
@@ -179,6 +192,7 @@ export function PixiHexGrid({
     setOverlayLayer,
     hasCenteredOnHeroRef,
     cameraReadyRef,
+    onResize: handlePixiResize,
     onDestroyed: handlePixiDestroyed,
   });
 
@@ -442,23 +456,6 @@ export function PixiHexGrid({
   useEffect(() => {
     resetRendererRef.current = resetRenderer;
   }, [resetRenderer]);
-
-  // Keep camera screen bounds aligned when the Pixi canvas resizes.
-  useEffect(() => {
-    const app = appRef.current;
-    const renderer = app?.renderer;
-    if (!isInitialized || !app || !renderer) return;
-    const handleCameraResize = () => {
-      cameraRef.current.screenWidth = app.screen.width;
-      cameraRef.current.screenHeight = app.screen.height;
-    };
-    renderer.on("resize", handleCameraResize);
-    return () => {
-      if (app.renderer) {
-        app.renderer.off("resize", handleCameraResize);
-      }
-    };
-  }, [isInitialized, cameraRef]);
 
   // Gently lift the map when played cards populate the bottom tray so the hero hex stays uncovered.
   const hasPlayedCards = (player?.playArea.length ?? 0) > 0;
