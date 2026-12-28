@@ -22,6 +22,8 @@ const SCREEN_MARGIN = 8;
 
 export interface SiteActionListProps {
   siteInfo: SiteActionInfo;
+  /** Optional explanation when site interaction is currently blocked (e.g. reputation `-7` / `X`). */
+  blockedReason?: string | null;
   /** Screen position for the list, near the hero. */
   position: { x: number; y: number };
   onAction: (action: SiteAction) => void;
@@ -33,7 +35,7 @@ function isInsideButton(target: EventTarget | null): boolean {
   return typeof candidate?.closest === "function" && candidate.closest("button") !== null;
 }
 
-export function SiteActionList({ siteInfo, position, onAction, onClose }: SiteActionListProps) {
+export function SiteActionList({ siteInfo, blockedReason = null, position, onAction, onClose }: SiteActionListProps) {
   const items = useMemo(() => [...buildSiteActionItems(siteInfo), DETAILS], [siteInfo]);
 
   const handleKeyDown = useCallback(
@@ -90,10 +92,27 @@ export function SiteActionList({ siteInfo, position, onAction, onClose }: SiteAc
           }
         }}
       >
-        {items.map(({ id, label, shortcut, siteAction }) => (
+        {blockedReason && (
+          <li className="site-action-list__note" role="status" data-testid="site-action-list-blocked-note">
+            {blockedReason}
+          </li>
+        )}
+        {items.map(({ id, label, shortcut, detail, siteAction }) => (
           <li key={id}>
-            <button type="button" className="site-action-list__item" onClick={() => onAction(siteAction)}>
-              <span>{label}</span>
+            <button
+              type="button"
+              className="site-action-list__item"
+              title={detail}
+              onClick={() => onAction(siteAction)}
+            >
+              <span className="site-action-list__text">
+                <span>{label}</span>
+                {detail && (
+                  <span className="site-action-list__detail" data-testid={`site-action-detail-${id}`}>
+                    {detail}
+                  </span>
+                )}
+              </span>
               <kbd className="site-action-list__key">{shortcut}</kbd>
             </button>
           </li>

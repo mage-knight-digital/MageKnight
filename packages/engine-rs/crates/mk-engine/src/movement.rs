@@ -2107,7 +2107,7 @@ pub fn execute_move(
         assault = true;
         if !state.scenario_config.no_rep_loss_for_keeps_and_towers {
             let player = &mut state.players[player_idx];
-            player.reputation = (player.reputation - 1).max(-7);
+            player.reputation = (player.reputation - 1).max(mk_data::sites::MIN_REPUTATION);
         }
         crate::pvp::enter_pvp_combat(state, player_idx, owner_idx, target, Some(from), true);
     } else if let Some(info) = detect_assault(state, player_idx, target) {
@@ -2176,7 +2176,7 @@ pub fn execute_move(
                 && matches!(info.site_type, SiteType::Keep | SiteType::MageTower));
         if !skip_rep_loss {
             let player = &mut state.players[player_idx];
-            player.reputation = (player.reputation - 1).max(-7);
+            player.reputation = (player.reputation - 1).max(mk_data::sites::MIN_REPUTATION);
         }
 
         // Collect site defender entries (required for conquest, linked to anchor hex)

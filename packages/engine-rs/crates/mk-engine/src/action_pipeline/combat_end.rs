@@ -471,8 +471,10 @@ fn reconcile_combat_tokens(
                 }
                 if rampaging_rep_delta > 0 {
                     state.players[player_idx].reputation =
-                        (state.players[player_idx].reputation as i32 + rampaging_rep_delta)
-                            .clamp(-7, 7) as i8;
+                        (state.players[player_idx].reputation as i32 + rampaging_rep_delta).clamp(
+                            i32::from(mk_data::sites::MIN_REPUTATION),
+                            i32::from(mk_data::sites::MAX_REPUTATION),
+                        ) as i8;
                 }
             }
         }
@@ -556,8 +558,10 @@ fn reconcile_combat_tokens(
         }
         if rampaging_rep_delta > 0 {
             state.players[player_idx].reputation =
-                (state.players[player_idx].reputation as i32 + rampaging_rep_delta).clamp(-7, 7)
-                    as i8;
+                (state.players[player_idx].reputation as i32 + rampaging_rep_delta).clamp(
+                    i32::from(mk_data::sites::MIN_REPUTATION),
+                    i32::from(mk_data::sites::MAX_REPUTATION),
+                ) as i8;
         }
         discard_unless_held(&mut state.enemy_tokens, &to_discard);
     }
@@ -1007,7 +1011,10 @@ fn claim_single_shield_site(
     }
     if conquered_mine_rep > 0 {
         state.players[player_idx].reputation =
-            (state.players[player_idx].reputation as i32 + conquered_mine_rep).clamp(-7, 7) as i8;
+            (state.players[player_idx].reputation as i32 + conquered_mine_rep).clamp(
+                i32::from(mk_data::sites::MIN_REPUTATION),
+                i32::from(mk_data::sites::MAX_REPUTATION),
+            ) as i8;
     }
     conquered_site_type
 }

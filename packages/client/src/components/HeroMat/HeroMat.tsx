@@ -23,6 +23,7 @@ import { getCrystalSpriteStyle, getTacticSpriteData, getTacticSpriteStyle } from
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { skillImagePath } from "../../utils/skillImagePath";
 import { getSkillDescription } from "../../rust/generated/skillDescriptions";
+import { X_SPACE_REPUTATION } from "../../rust/generated/siteRules";
 import { getTableUnit } from "../../utils/tableLayout";
 import { extractBorrowedUsableSkills, extractSkillActions, getNextLevelFame } from "./heroMatData";
 import "./HeroMat.css";
@@ -174,6 +175,7 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const heroName = HERO_NAMES[player.hero as HeroId];
   const nextLevelFame = getNextLevelFame(player.level, player.fame);
   const reputation = player.reputation > 0 ? `+${player.reputation}` : `${player.reputation}`;
+  const isXSpaceReputation = player.reputation === X_SPACE_REPUTATION;
   const borrowedUsableSkills = extractBorrowedUsableSkills(skillActions.usable, player.skills);
   const hasSkills =
     player.skills.length > 0 || borrowedUsableSkills.length > 0 || skillActions.returnable.size > 0;
@@ -228,8 +230,20 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
 
         <div className="hero-mat__facts">
           <h2 className="hero-mat__name">{heroName}</h2>
-          <p className="hero-mat__level">
-            Level {player.level}, reputation {reputation}
+          <p
+            className="hero-mat__level"
+            title={
+              isXSpaceReputation
+                ? `Reputation ${X_SPACE_REPUTATION} (X): locals refuse to interact. Defeat rampaging enemies or raise reputation to interact again.`
+                : undefined
+            }
+          >
+            Level {player.level}, reputation {isXSpaceReputation ? `${reputation} (X)` : reputation}
+            {isXSpaceReputation && (
+              <span className="hero-mat__rep-x" data-testid="hero-mat-rep-x">
+                No interaction
+              </span>
+            )}
           </p>
           <div className="hero-mat__pieces">
             <span

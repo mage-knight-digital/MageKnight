@@ -71,6 +71,53 @@ pub const MONASTERY_AA_PURCHASE_COST: u32 = 6;
 /// Reputation penalty for burning a monastery.
 pub const BURN_MONASTERY_REP_PENALTY: i32 = 3;
 
+/// Lowest space on the Reputation track (the `X` space, which blocks site interaction).
+pub const MIN_REPUTATION: i8 = -7;
+
+/// Highest space on the Reputation track.
+pub const MAX_REPUTATION: i8 = 7;
+
+/// Reputation space that blocks inhabited-site and conquered-camp interaction.
+pub const X_SPACE_REPUTATION: i8 = MIN_REPUTATION;
+
+/// Reputation influence bonus table (asymmetric, per rulebook).
+///
+/// | Rep | Bonus |
+/// |-----|-------|
+/// | -7  | -5 (X)|
+/// | -6  | -5    |
+/// | -5  | -3    |
+/// | -4  | -2    |
+/// | -3  | -1    |
+/// | -2  | -1    |
+/// | -1  |  0    |
+/// |  0  |  0    |
+/// |  1  |  0    |
+/// |  2  | +1    |
+/// |  3  | +1    |
+/// |  4  | +2    |
+/// |  5  | +2    |
+/// |  6  | +3    |
+/// |  7  | +5    |
+pub fn reputation_influence_bonus(reputation: i8) -> i32 {
+    match reputation.clamp(MIN_REPUTATION, MAX_REPUTATION) {
+        -7 => -5, // X space (blocked before reaching commerce)
+        -6 => -5,
+        -5 => -3,
+        -4 => -2,
+        -3 => -1,
+        -2 => -1,
+        -1..=1 => 0,
+        2 => 1,
+        3 => 1,
+        4 => 2,
+        5 => 2,
+        6 => 3,
+        7 => 5,
+        _ => unreachable!(),
+    }
+}
+
 /// Influence cost to buy an artifact at a conquered red city.
 pub const CITY_ARTIFACT_PURCHASE_COST: u32 = 12;
 

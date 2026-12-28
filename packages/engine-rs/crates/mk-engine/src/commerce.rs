@@ -9,8 +9,9 @@ use mk_data::levels::get_level_stats;
 use mk_data::sites::{
     acts_as_magical_glade, healing_cost, is_inhabited, CITY_AA_PURCHASE_COST,
     CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST,
-    SPELL_PURCHASE_COST,
+    SPELL_PURCHASE_COST, X_SPACE_REPUTATION,
 };
+pub(crate) use mk_data::sites::reputation_influence_bonus;
 use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
 use mk_types::enums::{BasicManaColor, RecruitSite, SiteType};
@@ -21,8 +22,6 @@ use mk_types::modifier::RuleOverride;
 use mk_types::state::{GameState, PlayerFlags, PlayerState, PlayerUnit, Site};
 
 use crate::mana::can_afford_basic_mana;
-
-const X_SPACE_REPUTATION: i8 = -7;
 
 // =============================================================================
 // Reputation & city shield influence bonus
@@ -47,42 +46,55 @@ pub(crate) fn is_blocked_by_x_space_reputation(state: &GameState, player_idx: us
     effective_reputation(state, player_idx) == X_SPACE_REPUTATION
 }
 
-/// Reputation influence bonus table (asymmetric, per rulebook).
+/// Whether `player_idx` is currently on a hex where site or conquered-camp
+/// interaction would be available except for standing on the X space (`-7`).
 ///
-/// | Rep | Bonus |
-/// |-----|-------|
-/// | -7  | -5 (X)|
-/// | -6  | -5    |
-/// | -5  | -3    |
-/// | -4  | -2    |
-/// | -3  | -1    |
-/// | -2  | -1    |
-/// | -1  |  0    |
-/// |  0  |  0    |
-/// |  1  |  0    |
-/// |  2  | +1    |
-/// |  3  | +1    |
-/// |  4  | +2    |
-/// |  5  | +2    |
-/// |  6  | +3    |
-/// |  7  | +5    |
-pub(crate) fn reputation_influence_bonus(reputation: i8) -> i32 {
-    match reputation.clamp(-7, 7) {
-        -7 => -5, // X space (blocked before reaching commerce)
-        -6 => -5,
-        -5 => -3,
-        -4 => -2,
-        -3 => -1,
-        -2 => -1,
-        -1..=1 => 0,
-        2 => 1,
-        3 => 1,
-        4 => 2,
-        5 => 2,
-        6 => 3,
-        7 => 5,
-        _ => unreachable!(),
+/// Mirrors the interaction guards in `legal_actions::sites` and
+/// `legal_actions::units`, including `RuleOverride::IgnoreReputation`,
+/// combat/resting/shared-hex guards, conquered Volkare's Camp adjacency, and
+/// Magical Glade / Hidden Valley unit recruitment.
+pub(crate) fn site_interaction_blocked_by_reputation(
+    state: &GameState,
+    player_idx: usize,
+) -> bool {
+    if !is_blocked_by_x_space_reputation(state, player_idx) {
+        return false;
     }
+    if crate::pvp::is_in_any_combat(state)
+        || crate::pvp::is_sharing_non_exempt_hex(state, player_idx)
+    {
+        return false;
+    }
+    let player = &state.players[player_idx];
+    if player.flags.intersects(
+        PlayerFlags::IS_RESTING
+            | PlayerFlags::HAS_RESTED_THIS_TURN
+            | PlayerFlags::KNOCKED_OUT
+            | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING,
+    ) {
+        return false;
+    }
+    let Some(pos) = player.position else {
+        return false;
+    };
+    let Some(hex_state) = state.map.hexes.get(&pos.key()) else {
+        return false;
+    };
+    let site = hex_state.site.as_ref();
+    if player.flags.contains(PlayerFlags::IS_INTERACTING) {
+        let camp_adjacent =
+            crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos).is_some();
+        let has_accessible_site = site.is_some_and(|s| {
+            !s.is_burned
+                && ((is_inhabited(s.site_type)
+                    && site_accessible_for_interaction(state, &player.id, s))
+                    || (acts_as_magical_glade(s.site_type)
+                        && site_accessible_for_recruitment_at(state, pos, s, &player.id)
+                        && has_glade_recruitable_unit_in_offer(state)))
+        });
+        return has_accessible_site || camp_adjacent;
+    }
+    can_begin_interaction_at(state, player, pos, site)
 }
 
 /// Reputation cost modifier (negation of [`reputation_influence_bonus`]).

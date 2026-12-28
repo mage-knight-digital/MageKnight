@@ -365,6 +365,9 @@ pub struct ClientPlayer {
     pub is_interacting: bool,
     #[serde(default)]
     pub reputation_bonus_applied_this_turn: bool,
+    /// True when this player is currently blocked from site or conquered-camp interaction specifically by X-space reputation (`-7`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub site_interaction_blocked_by_reputation: bool,
     #[serde(default)]
     pub round_order_token_flipped: bool,
     #[serde(default)]

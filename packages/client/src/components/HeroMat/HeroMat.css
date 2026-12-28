@@ -232,7 +232,13 @@
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.25;
   color: var(--text-secondary);
-  white-space: nowrap;
+}
+
+.hero-mat__rep-x {
+  display: block;
+  font-size: max(11px, 0.9em);
+  font-weight: 600;
+  color: var(--resist-fire);
 }
 
 .hero-mat__pieces { display: flex; align-items: center; gap: 0.35em; }

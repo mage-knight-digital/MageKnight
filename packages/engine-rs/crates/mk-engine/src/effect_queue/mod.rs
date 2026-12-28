@@ -118,10 +118,7 @@ pub(crate) use self::meditation::{
 };
 pub(crate) use self::tome_of_all_spells::{apply_resolve_tome_of_all_spells, enumerate_tome_choices};
 
-/// Maximum reputation value.
-const MAX_REPUTATION: i8 = 7;
-/// Minimum reputation value.
-const MIN_REPUTATION: i8 = -7;
+use mk_data::sites::{MAX_REPUTATION, MIN_REPUTATION};
 
 /// Maximum crystals per color.
 const MAX_CRYSTALS_PER_COLOR: u8 = 3;

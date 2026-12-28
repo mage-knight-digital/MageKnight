@@ -4,6 +4,7 @@ import {
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
+  hexKey,
   type CombatPhase,
 } from "@mage-knight/shared";
 import { assetUrl } from "../../assets/assetPaths";
@@ -18,6 +19,7 @@ import {
   extractSiteActions,
   extractTurnOptions,
   findAction,
+  getBlockedSiteInteractionReason,
   type TurnOptions,
 } from "../../rust/legalActionUtils";
 import {
@@ -340,10 +342,23 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
   // Don't render the seal at all until we're ready to show it (always show during combat).
   const showSeal = inCombat || sealAnimState !== "hidden";
 
+  const currentSite =
+    state && player?.position
+      ? state.map.hexes[hexKey(player.position)]?.site ?? null
+      : null;
+  const blockedInteractionReason = isMyTurn
+    ? getBlockedSiteInteractionReason(player, currentSite)
+    : null;
+
   return (
     <section className="turn-plate" aria-label="Your turn">
       {chronicle}
       {showSeal && <TurnTally player={player} combat={state.combat} pvpCombat={state.pvpCombat ?? null} />}
+      {showSeal && !activeSeal && !areOffersOpen && blockedInteractionReason && (
+        <p className="turn-tally__note" role="status" data-testid="blocked-site-interaction-note">
+          {blockedInteractionReason}
+        </p>
+      )}
       {showSeal && (activeSeal ? <CombatMoves phaseMove={activeSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} />)}
       {showSeal && isMyTurn && (activeSeal || !areOffersOpen) && (
         <MagicalSealControls

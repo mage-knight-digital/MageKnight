@@ -994,7 +994,10 @@ pub(crate) fn settle_defeated_enemies(
         player.keepable_enemy_tokens.extend(keepable_tokens);
     }
     if rep_delta != 0 {
-        player.reputation = (player.reputation as i32 + rep_delta).clamp(-7, 7) as i8;
+        player.reputation = (player.reputation as i32 + rep_delta).clamp(
+            i32::from(mk_data::sites::MIN_REPUTATION),
+            i32::from(mk_data::sites::MAX_REPUTATION),
+        ) as i8;
     }
 
     let mut faction_tokens_drawn = 0u32;
