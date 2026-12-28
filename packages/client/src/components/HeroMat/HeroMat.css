@@ -97,6 +97,9 @@
 }
 
 .hero-mat__skill {
+  display: block;
+  /* Inherit --table-unit from .hero-mat so button UA font-size (13.33px) never inflates em widths at 11px. */
+  font-size: 1em;
   width: 4.2em;
   height: 2.8em;
   padding: 0;

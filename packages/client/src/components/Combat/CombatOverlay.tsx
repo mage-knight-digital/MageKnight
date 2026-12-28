@@ -13,6 +13,7 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { CARD_FAN_BASE_SCALE } from "../../utils/cardFanLayout";
+import { observeElementsResize } from "../../utils/observeResize";
 import { getPlayedCardTrayTopY } from "../Hand/playedCards";
 import { getCardStageRect } from "../CardInteraction/cardStageGeometry";
 import { CardInteractionContext } from "../CardInteraction/CardInteractionContext";
@@ -164,13 +165,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     };
     update();
     const rafId = typeof window !== "undefined" ? window.requestAnimationFrame(update) : null;
-    if (typeof ResizeObserver === "undefined") {
-      return () => {
-        if (rafId !== null && typeof window !== "undefined") window.cancelAnimationFrame(rafId);
-      };
-    }
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
+    const observed: (Element | null)[] = [el];
     if (typeof document !== "undefined") {
       for (const selector of [
         ".hero-mat",
@@ -180,13 +175,13 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         ".round-board__plate",
         ".round-board__utils",
       ]) {
-        const chrome = document.querySelector(selector);
-        if (chrome) observer.observe(chrome);
+        observed.push(document.querySelector(selector));
       }
     }
+    const stopObserving = observeElementsResize(observed, update);
     return () => {
       if (rafId !== null && typeof window !== "undefined") window.cancelAnimationFrame(rafId);
-      observer.disconnect();
+      stopObserving();
     };
   }, [phase, combat.isCombatWon, combat.isAtFortifiedSite, combat.isWallFortified, activeFighterLabel, player?.skills.length, viewport.width, viewport.height]);
 

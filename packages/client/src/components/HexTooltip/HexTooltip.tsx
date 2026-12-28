@@ -24,6 +24,7 @@ import type { ClientHexState, ClientPlayer, ClientSite } from "../../rust";
 import { SiteTooltipContent } from "./SiteTooltipContent";
 import { EnemyTooltipContent } from "./EnemyTooltipContent";
 import { getTooltipLineStyle } from "./tooltipAnimation";
+import { observeElementsResize } from "../../utils/observeResize";
 import "./HexTooltip.css";
 
 /**
@@ -231,10 +232,21 @@ export function HexTooltip({
     };
 
     applyPosition();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(applyPosition);
-    observer.observe(el);
-    return () => observer.disconnect();
+    let resizeRafId: number | null = null;
+    const handleWindowResize = () => {
+      if (resizeRafId !== null) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = null;
+        applyPosition();
+      });
+    };
+    window.addEventListener("resize", handleWindowResize, { passive: true });
+    const stopObserving = observeElementsResize([el], applyPosition);
+    return () => {
+      if (resizeRafId !== null) window.cancelAnimationFrame(resizeRafId);
+      window.removeEventListener("resize", handleWindowResize);
+      stopObserving();
+    };
   }, [isVisible, position, hexRadius, coord?.q, coord?.r]);
 
   // Don't render if no data or not visible

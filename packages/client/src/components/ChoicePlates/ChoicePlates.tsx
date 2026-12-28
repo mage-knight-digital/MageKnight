@@ -10,6 +10,7 @@ import { ManaPiece } from "../ManaPiece";
 import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import { getChoiceManaVariant, getChoicePicture } from "./choicePicture";
 import { getAnswerTexts } from "./answerWords";
+import { observeElementsResize } from "../../utils/observeResize";
 import "./ChoicePlates.css";
 
 /** Past this many options the plates stand in two columns. */
@@ -107,11 +108,10 @@ export function ChoicePlates({
     };
     sync();
     el.addEventListener("scroll", sync, { passive: true });
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
-    observer?.observe(el);
+    const stopObserving = observeElementsResize([el], sync);
     return () => {
       el.removeEventListener("scroll", sync);
-      observer?.disconnect();
+      stopObserving();
     };
   }, [plates.length, question]);
 

@@ -54,6 +54,7 @@ import {
   getCardPanels,
   getCardStageAsideLayout,
   getCardStageRect,
+  resolveChoiceAsideBottomClearance,
   type CardPanel,
 } from "./cardStageGeometry";
 import { useCardInteraction } from "./useCardInteraction";
@@ -415,10 +416,16 @@ export function UnifiedCardMenu() {
   if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE) {
     const pendingChoice = player?.pending ?? interactionState.pendingChoice;
     const answers = getAnswers(choiceOptions, pendingChoice.options);
-    // CardStage is a z-index 400 modal over TurnPlate (z-index 160); on short viewports
-    // (<= 680px, e.g. 1280x600 & 960x640) extend down to 24px above the viewport bottom
-    // so all ChoicePlates options and Undo remain visible with 0px clipping.
-    const choiceBottomClearance = viewport.height <= 680 ? 24 : bottomClearance;
+    // CardStage is a z-index 400 modal over TurnPlate (z-index 160); extend down to 24px
+    // above viewport bottom in combat or whenever TurnPlate clearance leaves < 280px
+    // so options and pinned Undo never clip on 1280x720, 1024x768, 960x640, or 1280x600.
+    const choiceBottomClearance = resolveChoiceAsideBottomClearance({
+      viewportHeight: viewport.height,
+      stageTop: stage.top,
+      bottomClearance,
+      minAsideTop,
+      inCombat,
+    });
     const { className: asideClassName, style: asideStyle } = buildAsideMeta(
       undefined,
       choiceBottomClearance,

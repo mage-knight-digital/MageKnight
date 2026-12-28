@@ -15,6 +15,7 @@ import type { ClientCombatEnemy } from "../../rust";
 import { GameIcon, type GameIconType } from "../Icons";
 import { TABLE_GLYPH_FORTIFIED, TABLE_GLYPH_UNFORTIFIED } from "../TableGlyph";
 import { getElementInfo, getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
+import { observeElementsResize } from "../../utils/observeResize";
 import { assetUrl, getEnemyImageUrl } from "../../assets/assetPaths";
 import "./EnemyDetailPanel.css";
 
@@ -83,12 +84,11 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
     };
     syncScroll();
     el.addEventListener("scroll", syncScroll, { passive: true });
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncScroll) : null;
-    observer?.observe(el);
+    const stopObserving = observeElementsResize([el], syncScroll);
     window.addEventListener("resize", syncScroll, { passive: true });
     return () => {
       el.removeEventListener("scroll", syncScroll);
-      observer?.disconnect();
+      stopObserving();
       window.removeEventListener("resize", syncScroll);
     };
   }, [enemy.enemyId, enemy.abilities.length, activeResistances.length, strippedResistances.length]);

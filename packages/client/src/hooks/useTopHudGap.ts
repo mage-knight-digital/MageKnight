@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useViewport } from "./useViewport";
+import { observeElementsResize } from "../utils/observeResize";
 import { measureTopHudMetrics, type TopHudMetrics } from "../utils/topGapLayout";
 
 const OBSERVED_SELECTORS = [
@@ -48,14 +49,10 @@ export function useTopHudGap(enabled = true): TopHudMetrics {
     update();
     const rafId = window.requestAnimationFrame(update);
 
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(update);
-      for (const selector of OBSERVED_SELECTORS) {
-        const el = document.querySelector(selector);
-        if (el) resizeObserver.observe(el);
-      }
-    }
+    const stopObserving = observeElementsResize(
+      OBSERVED_SELECTORS.map((selector) => document.querySelector(selector)),
+      update,
+    );
 
     // DebugPanel portals its toggle into .round-board__utils after initial mount.
     let mutationObserver: MutationObserver | null = null;
@@ -67,7 +64,7 @@ export function useTopHudGap(enabled = true): TopHudMetrics {
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      resizeObserver?.disconnect();
+      stopObserving();
       mutationObserver?.disconnect();
     };
   }, [enabled, viewport.width, viewport.height]);

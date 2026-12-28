@@ -4,6 +4,7 @@
 
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
+import { observeElementsResize } from "../../utils/observeResize";
 import "./HotkeyHelp.css";
 
 interface KeyGroup {
@@ -102,14 +103,10 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
     };
     update();
     el.addEventListener("scroll", update, { passive: true });
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(update);
-      observer.observe(el);
-    }
+    const stopObserving = observeElementsResize([el], update);
     return () => {
       el.removeEventListener("scroll", update);
-      observer?.disconnect();
+      stopObserving();
     };
   }, []);
 

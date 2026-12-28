@@ -67,6 +67,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
   const { state: cardInteractionState, dispatch: cardInteractionDispatch } = useCardInteraction();
   const [menuState, setMenuState] = useState<MenuState>({ type: "none" });
   const [handView, setHandView] = useState<HandView>("ready");
+  const [isHandCardHovered, setIsHandCardHovered] = useState(false);
   const [showDraftedAas, setShowDraftedAas] = useState(false);
   // Default to tactics - most game loads are at round start with tactic selection
   // Render-time synchronization moves to cards when no tactic is pending.
@@ -271,6 +272,10 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     [isMyTurn]
   );
 
+  const handleHandHoverChange = useCallback((hoveredIndex: number | null) => {
+    setIsHandCardHovered(hoveredIndex !== null);
+  }, []);
+
   const heldCardId = getHeldPlayedCardId(cardInteractionState, epoch);
   const playArea = player?.playArea;
   const playerId = player?.id;
@@ -305,6 +310,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     carouselPane === "cards" &&
     !isOfferViewVisible &&
     handView === "ready" &&
+    !isHandCardHovered &&
     cardInteractionState.type === CARD_INTERACTION_STATE_IDLE &&
     shouldShowExpandHandHint(
       handArray.length,
@@ -328,6 +334,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
         isActive={carouselPane === "cards" && !isOfferViewVisible}
         inCombat={state.combat != null}
         epoch={epoch}
+        onHoverChange={handleHandHoverChange}
       />
 
       {showExpandHandPill && (

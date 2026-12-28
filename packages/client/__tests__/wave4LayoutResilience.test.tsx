@@ -24,13 +24,15 @@ import { SKILL_DESCRIPTIONS } from "../src/rust/generated/skillDescriptions";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameContext } from "../src/contexts/GameContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
-import { OverlayProvider } from "../src/contexts/OverlayContext";
+import { OverlayProvider, useRegisterOverlay } from "../src/contexts/OverlayContext";
 import { ActivityFeed, computeCombatChronicleMaxHeight } from "../src/components/ActivityFeed/ActivityFeed";
 import {
   CARD_ASPECT,
   getCardStageAsideLayout,
   getCardStageRect,
+  resolveChoiceAsideBottomClearance,
 } from "../src/components/CardInteraction/cardStageGeometry";
+import { observeElementsResize } from "../src/utils/observeResize";
 import {
   ENEMY_TOKEN_RIM_OFFSET,
   getEnemyRow,
@@ -132,6 +134,7 @@ describe("Wave 4 scaling, viewport resilience & zero-overlap invariants", () => 
     expect(heroCss).toContain("font-size: min(var(--table-unit), 15.6px)");
     expect(turnCss).toContain("font-size: min(var(--table-unit), 15.6px)");
     expect(heroCss).toContain(".hero-mat__skills--compact");
+    expect(heroCss).toContain("font-size: 1em;");
     expect(heroCss).toContain("@media (max-height: 720px)");
   });
 
@@ -174,18 +177,52 @@ describe("Wave 4 scaling, viewport resilience & zero-overlap invariants", () => 
     expect(tokenTop).toBeGreaterThanOrEqual(118 + ROUND_BOARD_TO_TOKEN_GAP + ENEMY_TOKEN_RIM_OFFSET - 0.1);
   });
 
-  it("P0-2: gives short-viewport combat ChoicePlates >=250px height with pinned Undo and scroll fade CSS", () => {
-    for (const vp of [
-      { width: 1280, height: 600 },
-      { width: 960, height: 640 },
-    ]) {
+  it("P0-2: gives combat ChoicePlates >=250px height across ALL 6 viewports (incl. 1280x720 & 1024x768) with pinned Undo and scroll fade CSS", () => {
+    const enemyBottomByVp: Record<string, number> = {
+      "1920x1080": 420,
+      "1440x900": 366,
+      "1280x720": 325,
+      "1024x768": 340,
+      "960x640": 300,
+      "1280x600": 276,
+    };
+    const turnPlateClearanceByVp: Record<string, number> = {
+      "1920x1080": 280,
+      "1440x900": 287,
+      "1280x720": 200,
+      "1024x768": 200,
+      "960x640": 191,
+      "1280x600": 191,
+    };
+    for (const vp of ALL_SIX_VIEWPORTS) {
       const stage = getCardStageRect(vp, { inCombat: true });
-      const minAsideTop = Math.min(stage.top, 290);
-      const aside = getCardStageAsideLayout(vp, stage, 24, { minTop: minAsideTop });
+      const minAsideTop = enemyBottomByVp[vp.name]! + 8;
+      const resolvedClearance = resolveChoiceAsideBottomClearance({
+        viewportHeight: vp.height,
+        stageTop: stage.top,
+        bottomClearance: turnPlateClearanceByVp[vp.name]!,
+        minAsideTop,
+        inCombat: true,
+      });
+      expect(resolvedClearance).toBe(24);
+      const aside = getCardStageAsideLayout(vp, stage, resolvedClearance, { minTop: minAsideTop });
       expect(aside.placement).toBe("beside");
-      expect(aside.maxHeight).toBeGreaterThanOrEqual(250);
+      expect(aside.maxHeight).toBeGreaterThanOrEqual(260);
+      if (vp.name === "1280x720" || vp.name === "1024x768") {
+        expect(aside.maxHeight).toBeGreaterThanOrEqual(340);
+      }
       expect(aside.top + aside.maxHeight).toBeLessThanOrEqual(vp.height - 24);
     }
+
+    // Outside combat, short viewports where defaultRoom < 280px also relax to 24px
+    expect(
+      resolveChoiceAsideBottomClearance({
+        viewportHeight: 720,
+        stageTop: 343,
+        bottomClearance: 200,
+        inCombat: false,
+      }),
+    ).toBe(24);
 
     const choiceCss = readFileSync(resolve(CLIENT_SRC, "components/ChoicePlates/ChoicePlates.css"), "utf8");
     const menuCss = readFileSync(resolve(CLIENT_SRC, "components/CardInteraction/UnifiedCardMenu.css"), "utf8");
@@ -539,5 +576,138 @@ describe("Wave 4 scaling, viewport resilience & zero-overlap invariants", () => 
     );
     expect(offerHeight).toBeGreaterThanOrEqual(290);
     expect(offerHeight + 16).toBeLessThanOrEqual(330);
+  });
+
+  it("P0 QA fix: observeElementsResize coalesces resize bursts into deferred RAF and cancels cleanly on cleanup", () => {
+    const origResizeObserver = globalThis.ResizeObserver;
+    const origWindow = globalThis.window;
+    const triggerRef: { current: (() => void) | null } = { current: null };
+    let disconnected = false;
+    const queuedFrames = new Map<number, () => void>();
+    let nextRafId = 1;
+    const cancelledIds: number[] = [];
+
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        triggerRef.current = () => cb([], this as unknown as ResizeObserver);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        disconnected = true;
+      }
+    }
+
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    globalThis.window = {
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const id = nextRafId++;
+        queuedFrames.set(id, () => cb(0));
+        return id;
+      },
+      cancelAnimationFrame: (id: number) => {
+        cancelledIds.push(id);
+        queuedFrames.delete(id);
+      },
+    } as unknown as Window & typeof globalThis;
+
+    try {
+      let calls = 0;
+      const stop = observeElementsResize([{} as Element], () => {
+        calls += 1;
+      });
+      // Burst of 3 resize notifications must NOT fire synchronously and must coalesce into 1 RAF
+      triggerRef.current?.();
+      triggerRef.current?.();
+      triggerRef.current?.();
+      expect(calls).toBe(0);
+      expect(queuedFrames.size).toBe(1);
+
+      const frame = Array.from(queuedFrames.values())[0];
+      queuedFrames.clear();
+      frame?.();
+      expect(calls).toBe(1);
+
+      // Pending RAF is cancelled and observer disconnected on cleanup
+      triggerRef.current?.();
+      expect(queuedFrames.size).toBe(1);
+      stop();
+      expect(disconnected).toBe(true);
+      expect(cancelledIds).toHaveLength(1);
+      expect(queuedFrames.size).toBe(0);
+    } finally {
+      globalThis.ResizeObserver = origResizeObserver;
+      globalThis.window = origWindow;
+    }
+  });
+
+  it("P1 QA fix: ActivityFeed collapses on Escape during activeCombat while yielding when a modal sits above combat", () => {
+    function CombatOverlayRegistration({ extraModal }: { readonly extraModal: boolean }) {
+      // Mirrors GameView.tsx:176 baseline combat overlay registration + optional higher modal (e.g. CardStage)
+      useRegisterOverlay(true);
+      useRegisterOverlay(extraModal);
+      return null;
+    }
+
+    const combatState = createMinimalState({
+      combat: {
+        phase: COMBAT_PHASE_RANGED_SIEGE,
+        enemies: [],
+        woundsThisCombat: 0,
+        isAtFortifiedSite: false,
+        isWallFortified: false,
+        isCombatWon: false,
+      } as unknown as ReturnType<typeof createMinimalState>["combat"],
+    });
+
+    // 1. Baseline combat overlay active -> Escape MUST collapse expanded Chronicle
+    const domCombat = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(combatState, [])}>
+          <CombatOverlayRegistration extraModal={false} />
+          <ActivityFeed />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      const toggle = domCombat.query(".activity-feed__toggle") as HTMLButtonElement | null;
+      act(() => {
+        toggle?.click();
+      });
+      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+      act(() => {
+        domCombat.happyWindow.dispatchEvent(
+          new domCombat.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+      });
+      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      domCombat.unmount();
+    }
+
+    // 2. Higher modal open above combat (e.g. CardStage / UnitAbilityMenu) -> Chronicle yields Escape
+    const domModal = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(combatState, [])}>
+          <CombatOverlayRegistration extraModal={true} />
+          <ActivityFeed />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      const toggle = domModal.query(".activity-feed__toggle") as HTMLButtonElement | null;
+      act(() => {
+        toggle?.click();
+      });
+      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+      act(() => {
+        domModal.happyWindow.dispatchEvent(
+          new domModal.happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+      });
+      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    } finally {
+      domModal.unmount();
+    }
   });
 });

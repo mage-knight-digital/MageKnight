@@ -21,6 +21,7 @@ import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { useViewport } from "../../hooks/useViewport";
 import type { RecruitActionInfo } from "../../rust/legalActionUtils";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
+import { observeElementsResize } from "../../utils/observeResize";
 import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
 import type { ClientGameState } from "../../rust/types";
 import { ChoicePlates } from "../ChoicePlates";
@@ -195,10 +196,7 @@ function OfferTable({
       }
     };
     update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
+    return observeElementsResize([el], update);
   }, [isRewardMode, pane, viewport.width, viewport.height, hud.gap.width]);
 
   const rawSelectedDisbandUnitId =

@@ -33,6 +33,7 @@ import type { UnitActivation } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
 import { playSound } from "../../utils/audioManager";
 import { ELEMENT_DISPLAY_NAMES } from "../../utils/elementDisplay";
+import { observeElementsResize } from "../../utils/observeResize";
 import { ChoicePlates } from "../ChoicePlates";
 
 export interface UnitAbilityItem {
@@ -259,12 +260,20 @@ export function UnitAbilityMenu({
     };
 
     updatePosition();
-    window.addEventListener("resize", updatePosition, { passive: true });
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updatePosition) : null;
-    observer?.observe(el);
+    let resizeRafId: number | null = null;
+    const handleWindowResize = () => {
+      if (resizeRafId !== null) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = null;
+        updatePosition();
+      });
+    };
+    window.addEventListener("resize", handleWindowResize, { passive: true });
+    const stopObserving = observeElementsResize([el], updatePosition);
     return () => {
-      window.removeEventListener("resize", updatePosition);
-      observer?.disconnect();
+      if (resizeRafId !== null) window.cancelAnimationFrame(resizeRafId);
+      window.removeEventListener("resize", handleWindowResize);
+      stopObserving();
     };
   }, [placement, unitInstanceId, abilityItems.length]);
 

@@ -32,6 +32,7 @@ import {
 } from "./SiteFortificationSummary";
 import { SiteScoutingSections } from "./SiteScoutingSections";
 import { SiteArrivalSections } from "./SiteArrivalSections";
+import { observeElementsResize } from "../../utils/observeResize";
 import "./SitePanel.css";
 
 export { getRecruitSiteFromType, getUnitsRecruitableAtSite };
@@ -111,12 +112,11 @@ export function SitePanel({
     syncScroll();
     const rafId = typeof window !== "undefined" ? window.requestAnimationFrame(syncScroll) : null;
     el.addEventListener("scroll", syncScroll, { passive: true });
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncScroll) : null;
-    observer?.observe(el);
+    const stopObserving = observeElementsResize([el], syncScroll);
     return () => {
       if (rafId !== null && typeof window !== "undefined") window.cancelAnimationFrame(rafId);
       el.removeEventListener("scroll", syncScroll);
-      observer?.disconnect();
+      stopObserving();
     };
   }, [shouldRender, isOpen, hex?.site?.siteType, arrivalOptions?.siteType, blockedInteractionReason]);
 

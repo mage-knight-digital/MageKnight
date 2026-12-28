@@ -90,6 +90,7 @@ import {
   type ResolvedMapSettings,
 } from "./customMapPreview";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
+import { observeElementsResize } from "../../utils/observeResize";
 import type { SetupCityLevelInfo, SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
 const DEFAULT_PREVIEW_ROUNDS = 6;
@@ -289,14 +290,10 @@ export function AdventureStep({
     };
     update();
     el.addEventListener("scroll", update, { passive: true });
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(update);
-      observer.observe(el);
-    }
+    const stopObserving = observeElementsResize([el], update);
     return () => {
       el.removeEventListener("scroll", update);
-      observer?.disconnect();
+      stopObserving();
     };
   }, [scenarios.length]);
 
@@ -309,14 +306,10 @@ export function AdventureStep({
     };
     update();
     el.addEventListener("scroll", update, { passive: true });
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(update);
-      observer.observe(el);
-    }
+    const stopObserving = observeElementsResize([el], update);
     return () => {
       el.removeEventListener("scroll", update);
-      observer?.disconnect();
+      stopObserving();
     };
   }, [selectedScenarioKey, playerCount, enabledExpansions?.length, higherLevelStartEnabled, dayNightSequence?.mode]);
 

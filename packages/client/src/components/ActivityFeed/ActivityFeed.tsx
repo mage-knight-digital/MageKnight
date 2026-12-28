@@ -59,13 +59,19 @@ function getPendingManaPaymentLabel(
 export function ActivityFeed() {
   const { state, events } = useGame();
   const myPlayer = useMyPlayer();
-  const isOverlayActive = useOptionalOverlay()?.isOverlayActive ?? false;
+  const overlay = useOptionalOverlay();
   const viewport = useViewport();
   const [collapsed, setCollapsed] = useState(true);
   const [combatMaxHeight, setCombatMaxHeight] = useState<number | undefined>(undefined);
   const asideRef = useRef<HTMLElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inCombat = state?.combat != null;
+  // GameView registers activeCombat as a baseline overlay (+1) to suppress map hex tooltips.
+  // Chronicle should still dismiss on Escape during combat unless a higher modal/panel is open.
+  const baselineOverlayCount = inCombat ? 1 : 0;
+  const hasModalAboveTable =
+    (overlay?.overlayCount ?? 0) > baselineOverlayCount ||
+    Boolean(overlay?.hasDismissiblePanel);
 
   const players: NarrationPlayer[] = useMemo(() => {
     if (!state) return [];
@@ -126,7 +132,10 @@ export function ActivityFeed() {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !collapsed && !isOverlayActive) {
+      const hasDetailDialog =
+        typeof document !== "undefined" &&
+        document.querySelector(".enemy-detail-backdrop, .hotkey-help__overlay") !== null;
+      if (e.key === "Escape" && !collapsed && !e.defaultPrevented && !hasModalAboveTable && !hasDetailDialog) {
         e.preventDefault();
         setCollapsed(true);
         return;
@@ -144,7 +153,7 @@ export function ActivityFeed() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [collapsed, isOverlayActive]);
+  }, [collapsed, hasModalAboveTable]);
 
   // Clicking outside an expanded Chronicle collapses it so it never blocks the table or combat.
   useEffect(() => {

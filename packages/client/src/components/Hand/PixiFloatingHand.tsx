@@ -35,6 +35,7 @@ import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { canvasPointToViewportPoint, viewportPointToCanvasPoint } from "../../utils/pixiCoordinates";
 import { IS_E2E_BRIDGE_ENABLED, registerE2EHandProvider } from "../../e2e/bridge";
 import { VIEW_MODE_TRANSITION_MS } from "../../utils/carouselViewModes";
+import { observeElementsResize } from "../../utils/observeResize";
 import { shouldIgnoreHandClick } from "./handPointerGuards";
 import {
   computeHandCompaction,
@@ -84,6 +85,8 @@ interface PixiFloatingHandProps {
   inCombat?: boolean;
   /** Latest engine snapshot epoch rendered onto the Pixi hand (used by E2E bridge). */
   epoch?: number;
+  /** Notifies parent when pointer/keyboard hover changes so overlays like Expand Hand yield cleanly. */
+  onHoverChange?: (hoveredIndex: number | null) => void;
 }
 
 function animationDuration(durationMs: number): number {
@@ -105,6 +108,7 @@ export function PixiFloatingHand({
   isActive = true,
   inCombat = false,
   epoch,
+  onHoverChange,
 }: PixiFloatingHandProps) {
   const { isOverlayActive, hasDismissiblePanel } = useOverlay();
   const { state: cardInteractionState } = useCardInteraction();
@@ -284,8 +288,15 @@ export function PixiFloatingHand({
     if (hoveredIndexRef.current === null) playSound("cardHover");
     hoveredIndexRef.current = index;
     setHoveredIndex(index);
+    onHoverChange?.(index);
     if (index !== null) topIndexRef.current = index;
-  }, []);
+  }, [onHoverChange]);
+
+  useEffect(() => {
+    return () => {
+      onHoverChange?.(null);
+    };
+  }, [onHoverChange]);
 
   // Place the hand for the current view, sliding there when the view changes.
   useEffect(() => {
@@ -594,12 +605,11 @@ export function PixiFloatingHand({
       canvasRectRef.current = canvas.getBoundingClientRect();
     };
     updateRect();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateRect) : null;
-    ro?.observe(canvas);
+    const stopObserving = observeElementsResize([canvas], updateRect);
     window.addEventListener("resize", updateRect, { passive: true });
     window.addEventListener("scroll", updateRect, { passive: true, capture: true });
     return () => {
-      ro?.disconnect();
+      stopObserving();
       window.removeEventListener("resize", updateRect);
       window.removeEventListener("scroll", updateRect, true);
     };
@@ -711,6 +721,14 @@ export function PixiFloatingHand({
     inCombat,
     cardInteractionType: cardInteractionState.type,
   });
+
+  useEffect(() => {
+    if (!ignoresPointer) return;
+    if (hoveredIndexRef.current !== null) {
+      hoveredIndexRef.current = null;
+      onHoverChange?.(null);
+    }
+  }, [ignoresPointer, onHoverChange]);
 
   useEffect(() => {
     if (!isAppReady || ignoresPointer) return;
