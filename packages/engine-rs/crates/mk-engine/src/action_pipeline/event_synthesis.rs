@@ -554,6 +554,13 @@ fn capture_action_events(
                 detail: Some(crate::choice_description::ghostly_attack_label(*decision).into()),
             });
         }
+        LegalAction::BurnMonastery => {
+            pre_events.push(GameEvent::ActionTaken {
+                player_id: player_id.clone(),
+                action_type: action_type_label(action),
+                detail: None,
+            });
+        }
         LegalAction::ResolveChoice { choice_index } => {
             let active = state.players[player_idx].pending.active.as_ref();
             let (source_card, source_skill) = match active {

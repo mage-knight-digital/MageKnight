@@ -24,6 +24,8 @@ export interface SiteActionListProps {
   siteInfo: SiteActionInfo;
   /** Optional explanation when site interaction is currently blocked (e.g. reputation `-7` / `X`). */
   blockedReason?: string | null;
+  /** Whether the player's current hex has a site whose details panel can be opened. */
+  hasSiteDetails?: boolean;
   /** Screen position for the list, near the hero. */
   position: { x: number; y: number };
   onAction: (action: SiteAction) => void;
@@ -35,8 +37,21 @@ function isInsideButton(target: EventTarget | null): boolean {
   return typeof candidate?.closest === "function" && candidate.closest("button") !== null;
 }
 
-export function SiteActionList({ siteInfo, blockedReason = null, position, onAction, onClose }: SiteActionListProps) {
-  const items = useMemo(() => [...buildSiteActionItems(siteInfo), DETAILS], [siteInfo]);
+export function SiteActionList({
+  siteInfo,
+  blockedReason = null,
+  hasSiteDetails = true,
+  position,
+  onAction,
+  onClose,
+}: SiteActionListProps) {
+  const items = useMemo(
+    () =>
+      hasSiteDetails
+        ? [...buildSiteActionItems(siteInfo), DETAILS]
+        : buildSiteActionItems(siteInfo),
+    [siteInfo, hasSiteDetails],
+  );
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {

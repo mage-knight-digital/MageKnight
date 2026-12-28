@@ -46,32 +46,63 @@ pub(crate) fn is_blocked_by_x_space_reputation(state: &GameState, player_idx: us
     effective_reputation(state, player_idx) == X_SPACE_REPUTATION
 }
 
+/// Non-reputation guard that prevents site and conquered-camp interaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NonRepInteractionBlock {
+    InCombat,
+    SharingNonExemptHex,
+    Resting,
+}
+
+/// Shared non-reputation gate for inhabited-site and conquered-camp interaction.
+pub(crate) fn non_reputation_interaction_block(
+    state: &GameState,
+    player_idx: usize,
+    include_pvp_combat: bool,
+) -> Option<NonRepInteractionBlock> {
+    let in_combat = if include_pvp_combat {
+        crate::pvp::is_in_any_combat(state)
+    } else {
+        state.combat.is_some()
+    };
+    if in_combat {
+        return Some(NonRepInteractionBlock::InCombat);
+    }
+    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        return Some(NonRepInteractionBlock::SharingNonExemptHex);
+    }
+    if state.players[player_idx]
+        .flags
+        .intersects(PlayerFlags::IS_RESTING | PlayerFlags::HAS_RESTED_THIS_TURN)
+    {
+        return Some(NonRepInteractionBlock::Resting);
+    }
+    None
+}
+
 /// Whether `player_idx` is currently on a hex where site or conquered-camp
 /// interaction would be available except for standing on the X space (`-7`).
 ///
 /// Mirrors the interaction guards in `legal_actions::sites` and
 /// `legal_actions::units`, including `RuleOverride::IgnoreReputation`,
-/// combat/resting/shared-hex guards, conquered Volkare's Camp adjacency, and
-/// Magical Glade / Hidden Valley unit recruitment.
+/// combat/resting/shared-hex/turn-eligibility guards, conquered Volkare's Camp
+/// adjacency, and Magical Glade / Hidden Valley unit recruitment.
 pub(crate) fn site_interaction_blocked_by_reputation(
     state: &GameState,
     player_idx: usize,
 ) -> bool {
-    if !is_blocked_by_x_space_reputation(state, player_idx) {
-        return false;
-    }
-    if crate::pvp::is_in_any_combat(state)
-        || crate::pvp::is_sharing_non_exempt_hex(state, player_idx)
+    if !is_blocked_by_x_space_reputation(state, player_idx)
+        || non_reputation_interaction_block(state, player_idx, true).is_some()
     {
         return false;
     }
     let player = &state.players[player_idx];
-    if player.flags.intersects(
-        PlayerFlags::IS_RESTING
-            | PlayerFlags::HAS_RESTED_THIS_TURN
-            | PlayerFlags::KNOCKED_OUT
-            | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING,
-    ) {
+    if player
+        .flags
+        .intersects(PlayerFlags::KNOCKED_OUT | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING)
+        || crate::legal_actions::utils::must_forfeit_or_announce(state, player)
+        || crate::legal_actions::utils::all_wounds_blocks_turn(state, player)
+    {
         return false;
     }
     let Some(pos) = player.position else {
@@ -271,6 +302,8 @@ pub(crate) fn can_begin_interaction_at(
         || player
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        || crate::legal_actions::utils::must_forfeit_or_announce(state, player)
+        || crate::legal_actions::utils::all_wounds_blocks_turn(state, player)
     {
         return false;
     }
@@ -298,23 +331,23 @@ fn validate_commerce_context<'a>(
     player_idx: usize,
     action_name: &str,
 ) -> Result<CommerceSiteContext<'a>, String> {
-    if state.combat.is_some() {
-        return Err(format!("{action_name}: cannot interact during combat"));
+    match non_reputation_interaction_block(state, player_idx, false) {
+        Some(NonRepInteractionBlock::InCombat) => {
+            return Err(format!("{action_name}: cannot interact during combat"));
+        }
+        Some(NonRepInteractionBlock::SharingNonExemptHex) => {
+            return Err(format!(
+                "{action_name}: cannot interact while sharing a non-exempt hex"
+            ));
+        }
+        Some(NonRepInteractionBlock::Resting) => {
+            return Err(format!(
+                "{action_name}: cannot interact with locals while resting"
+            ));
+        }
+        None => {}
     }
-    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
-        return Err(format!(
-            "{action_name}: cannot interact while sharing a non-exempt hex"
-        ));
-    }
-
     let player = &state.players[player_idx];
-    if player.flags.contains(PlayerFlags::IS_RESTING)
-        || player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
-    {
-        return Err(format!(
-            "{action_name}: cannot interact with locals while resting"
-        ));
-    }
     if is_blocked_by_x_space_reputation(state, player_idx) {
         return Err(format!("{action_name}: blocked by X-space reputation"));
     }

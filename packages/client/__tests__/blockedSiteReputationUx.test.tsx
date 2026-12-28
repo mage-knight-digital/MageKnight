@@ -36,6 +36,7 @@ import {
 import {
   extractSiteActions,
   getBlockedSiteInteractionReason,
+  getSitePanelBlockedReason,
 } from "../src/rust/selectors/sites";
 import {
   createMinimalState,
@@ -265,6 +266,18 @@ describe("blocked site interaction at X-space reputation (-7)", () => {
 
       dom.render(
         renderAtSite(makeSite(RECRUIT_SITE_MONASTERY, { isBurned: true }), {
+          siteInteractionBlockedByReputation: true,
+        }),
+      );
+      expect(dom.query('[data-testid="blocked-site-interaction-note"]')?.textContent).toContain(
+        "camp",
+      );
+      expect(dom.query('[data-testid="blocked-site-interaction-note"]')?.textContent).not.toContain(
+        "buy healing",
+      );
+
+      dom.render(
+        renderAtSite(makeSite(RECRUIT_SITE_MONASTERY, { isBurned: true }), {
           siteInteractionBlockedByReputation: false,
         }),
       );
@@ -353,6 +366,14 @@ describe("blocked site interaction at X-space reputation (-7)", () => {
     } finally {
       dom.unmount();
     }
+
+    // Scouting a different hex while standing on a blocked site must not surface the banner.
+    expect(
+      getSitePanelBlockedReason({ q: 0, r: 0 }, MONASTERY_COORD, blockedMsg),
+    ).toBeNull();
+    expect(
+      getSitePanelBlockedReason(MONASTERY_COORD, MONASTERY_COORD, blockedMsg),
+    ).toBe(blockedMsg);
   });
 
   it("aligns shared Monastery panel copy and BurnMonastery event narration with engine rules", () => {

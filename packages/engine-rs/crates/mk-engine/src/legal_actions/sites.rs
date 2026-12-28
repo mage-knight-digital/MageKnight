@@ -31,12 +31,7 @@ pub(super) fn enumerate_site_actions(
     };
 
     // Common guards: no combat, not resting, not sharing a non-exempt hex with another player
-    if state.combat.is_some() || crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
-        return;
-    }
-    if player.flags.contains(PlayerFlags::IS_RESTING)
-        || player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
-    {
+    if commerce::non_reputation_interaction_block(state, player_idx, false).is_some() {
         return;
     }
 

@@ -41,7 +41,12 @@ import {
   type OfferPane,
 } from "../OfferView";
 import { SiteActionList, type SiteAction } from "../SiteActionList";
-import { extractSiteActions, getBlockedSiteInteractionReason } from "../../rust/legalActionUtils";
+import {
+  extractSiteActions,
+  getBlockedSiteInteractionReason,
+  getCurrentSite,
+  getSitePanelBlockedReason,
+} from "../../rust/legalActionUtils";
 
 import { useCameraControl } from "./hooks/useCameraControl";
 import { hexToPixel } from "./pixi/hexMath";
@@ -280,8 +285,7 @@ export function PixiHexGrid({
     () => extractSiteActions(legalActions),
     [legalActions]
   );
-  const currentSite =
-    playerPosition && hexes ? hexes[hexKey(playerPosition)]?.site ?? null : null;
+  const currentSite = getCurrentSite(state, player);
   const blockedSiteReason = isMyTurn
     ? getBlockedSiteInteractionReason(player, currentSite)
     : null;
@@ -766,13 +770,11 @@ export function PixiHexGrid({
           hexKey(sitePanelHex) === hexKey(player.position)
         }
         onOpenHealing={onOpenHealing}
-        blockedInteractionReason={
-          sitePanelHex != null &&
-          player?.position != null &&
-          hexKey(sitePanelHex) === hexKey(player.position)
-            ? blockedSiteReason
-            : null
-        }
+        blockedInteractionReason={getSitePanelBlockedReason(
+          sitePanelHex,
+          player?.position,
+          blockedSiteReason,
+        )}
       />
 
       {/* Site Action List - compact action menu on Space key */}
@@ -780,6 +782,7 @@ export function PixiHexGrid({
         <SiteActionList
           siteInfo={siteInfo}
           blockedReason={blockedSiteReason}
+          hasSiteDetails={currentSite !== null}
           position={actionListPosition}
           onAction={handleSiteAction}
           onClose={handleCloseSiteActionList}

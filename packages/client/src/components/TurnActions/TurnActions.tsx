@@ -4,7 +4,6 @@ import {
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
-  hexKey,
   type CombatPhase,
 } from "@mage-knight/shared";
 import { assetUrl } from "../../assets/assetPaths";
@@ -20,6 +19,7 @@ import {
   extractTurnOptions,
   findAction,
   getBlockedSiteInteractionReason,
+  getCurrentSite,
   type TurnOptions,
 } from "../../rust/legalActionUtils";
 import {
@@ -342,12 +342,8 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
   // Don't render the seal at all until we're ready to show it (always show during combat).
   const showSeal = inCombat || sealAnimState !== "hidden";
 
-  const currentSite =
-    state && player?.position
-      ? state.map.hexes[hexKey(player.position)]?.site ?? null
-      : null;
   const blockedInteractionReason = isMyTurn
-    ? getBlockedSiteInteractionReason(player, currentSite)
+    ? getBlockedSiteInteractionReason(player, getCurrentSite(state, player))
     : null;
 
   return (

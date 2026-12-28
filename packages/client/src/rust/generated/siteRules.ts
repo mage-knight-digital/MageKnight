@@ -7,15 +7,6 @@ export const MAX_REPUTATION = 7 as const;
 export const X_SPACE_REPUTATION = -7 as const;
 export const BURN_MONASTERY_REP_PENALTY = 3 as const;
 
-export const INHABITED_SITE_TYPES: readonly SiteType[] = [
-  "village",
-  "monastery",
-  "keep",
-  "mage_tower",
-  "city",
-  "refugee_camp",
-] as const;
-
 export const SITE_HEALING_COSTS: Readonly<Partial<Record<SiteType, number>>> = {
   village: 3,
   monastery: 2,

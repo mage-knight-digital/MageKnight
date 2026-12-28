@@ -15,8 +15,8 @@ use mk_data::cards::{get_card, CARD_STOUT_RESOLVE};
 use mk_data::heroes::ALL_HEROES;
 use mk_data::scenarios::{get_scenario, ALL_SCENARIO_IDS};
 use mk_data::sites::{
-    healing_cost, is_inhabited, reputation_influence_bonus, BURN_MONASTERY_REP_PENALTY,
-    MAX_REPUTATION, MIN_REPUTATION, X_SPACE_REPUTATION,
+    healing_cost, reputation_influence_bonus, BURN_MONASTERY_REP_PENALTY, MAX_REPUTATION,
+    MIN_REPUTATION, X_SPACE_REPUTATION,
 };
 use mk_data::skills::{
     get_hero_skill_ids, get_skill, get_skill_description, SkillPhaseRestriction, SkillUsageType,
@@ -209,7 +209,7 @@ fn discard_for_bonus_effects_file() -> Result<String, String> {
     Ok(body)
 }
 
-/// Static reputation bounds, inhabited sites, healing costs, and influence bonus table from `mk_data::sites`.
+/// Static reputation bounds, healing costs, and influence bonus table from `mk_data::sites`.
 fn site_rules_file() -> String {
     let mut body = String::from(PROTOCOL_VERSION_HEADER);
     body.push_str(&format!(
@@ -218,15 +218,8 @@ fn site_rules_file() -> String {
          export const MAX_REPUTATION = {MAX_REPUTATION} as const;\n\
          export const X_SPACE_REPUTATION = {X_SPACE_REPUTATION} as const;\n\
          export const BURN_MONASTERY_REP_PENALTY = {BURN_MONASTERY_REP_PENALTY} as const;\n\n\
-         export const INHABITED_SITE_TYPES: readonly SiteType[] = [\n"
+         export const SITE_HEALING_COSTS: Readonly<Partial<Record<SiteType, number>>> = {{\n"
     ));
-    for site_type in ALL_SITE_TYPES {
-        if is_inhabited(site_type) {
-            body.push_str(&format!("  \"{}\",\n", site_type.as_str()));
-        }
-    }
-    body.push_str("] as const;\n\n");
-    body.push_str("export const SITE_HEALING_COSTS: Readonly<Partial<Record<SiteType, number>>> = {\n");
     for site_type in ALL_SITE_TYPES {
         if let Some(cost) = healing_cost(site_type) {
             body.push_str(&format!("  {}: {cost},\n", site_type.as_str()));
@@ -689,14 +682,6 @@ mod tests {
         assert!(site_rules.contains(&format!(
             "export const BURN_MONASTERY_REP_PENALTY = {BURN_MONASTERY_REP_PENALTY} as const;"
         )));
-        for site_type in ALL_SITE_TYPES {
-            let entry = format!("  \"{}\",\n", site_type.as_str());
-            assert_eq!(
-                site_rules.contains(&entry),
-                is_inhabited(site_type),
-                "INHABITED_SITE_TYPES mismatch for {site_type:?}:\n{site_rules}"
-            );
-        }
         assert!(site_rules.contains("  village: 3,\n"));
         assert!(site_rules.contains("  monastery: 2,\n"));
         for rep in MIN_REPUTATION..=MAX_REPUTATION {

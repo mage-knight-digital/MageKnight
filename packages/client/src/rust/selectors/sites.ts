@@ -2,9 +2,18 @@ import {
   SITE_HIDDEN_VALLEY,
   SITE_MAGICAL_GLADE,
   SITE_VOLKARES_CAMP,
+  hexKey,
+  type HexCoord,
 } from "@mage-knight/shared";
 import { SITE_HEALING_COSTS, X_SPACE_REPUTATION } from "../generated/siteRules";
-import type { ClientPlayer, ClientSite, LegalAction, ManaSourceInfo, PursuitTarget } from "../types";
+import type {
+  ClientGameState,
+  ClientPlayer,
+  ClientSite,
+  LegalAction,
+  ManaSourceInfo,
+  PursuitTarget,
+} from "../types";
 
 export interface RecruitActionInfo {
   readonly unitId: string;
@@ -221,6 +230,25 @@ export function extractMazeEntryActions(actions: readonly LegalAction[]): MazeEn
     }
   }
   return { pathOptions, abandonAction };
+}
+
+/** Return the site on the player's current hex, if any. */
+export function getCurrentSite(
+  state: Pick<ClientGameState, "map"> | null | undefined,
+  player: Pick<ClientPlayer, "position"> | null | undefined,
+): ClientSite | null {
+  if (!state || !player?.position) return null;
+  return state.map.hexes[hexKey(player.position)]?.site ?? null;
+}
+
+/** Scope a blocked-interaction reason to the hex currently occupied by the player. */
+export function getSitePanelBlockedReason(
+  sitePanelHex: HexCoord | null,
+  playerPosition: HexCoord | null | undefined,
+  blockedReason: string | null,
+): string | null {
+  if (!sitePanelHex || !playerPosition || !blockedReason) return null;
+  return hexKey(sitePanelHex) === hexKey(playerPosition) ? blockedReason : null;
 }
 
 /**

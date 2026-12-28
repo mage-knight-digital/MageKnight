@@ -4341,6 +4341,27 @@ mod tests {
         assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
         state.players[0].flags.remove(PlayerFlags::IS_INTERACTING);
 
+        // Playable-hand control vs non-reputation turn restrictions (all-Wounds / forced-forfeit).
+        state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MARCH)];
+        assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)];
+        assert!(crate::legal_actions::utils::all_wounds_blocks_turn(
+            &state,
+            &state.players[0]
+        ));
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        assert!(crate::legal_actions::utils::must_forfeit_or_announce(
+            &state,
+            &state.players[0]
+        ));
+        assert!(!to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
+
+        state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MARCH)];
+
         // RuleOverride::IgnoreReputation (Arcane Disguise) lifts the X-space block.
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("mod_ignore_rep"),
