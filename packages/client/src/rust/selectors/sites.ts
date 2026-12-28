@@ -266,7 +266,7 @@ export function getBlockedSiteInteractionReason(
     return `Cannot interact or buy healing here: reputation is at ${repLabel}, so locals refuse to talk to you. Direct card/skill healing still works. ${recovery}`;
   }
   if (site?.siteType === SITE_MAGICAL_GLADE || site?.siteType === SITE_HIDDEN_VALLEY) {
-    return `Cannot recruit units here: reputation is at ${repLabel}, so locals refuse to talk to you. Glade mana and wound-healing effects still work. ${recovery}`;
+    return `Cannot recruit units here: reputation is at ${repLabel}, so locals refuse to talk to you. Glade mana and end-of-turn Wound removal still work. ${recovery}`;
   }
   if (!site || site.isBurned || site.siteType === SITE_VOLKARES_CAMP) {
     return `Cannot interact with the camp: reputation is at ${repLabel}, so locals refuse to talk to you. ${recovery}`;

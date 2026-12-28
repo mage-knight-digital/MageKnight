@@ -126,7 +126,7 @@ describe("blocked site interaction at X-space reputation (-7)", () => {
     for (const gladeType of [SITE_MAGICAL_GLADE, SITE_HIDDEN_VALLEY] as const) {
       const gladeMsg = getBlockedSiteInteractionReason(blocked, makeSite(gladeType));
       expect(gladeMsg).toContain("recruit units");
-      expect(gladeMsg).toContain("Glade mana and wound-healing effects still work");
+      expect(gladeMsg).toContain("Glade mana and end-of-turn Wound removal still work");
     }
 
     for (const campSite of [

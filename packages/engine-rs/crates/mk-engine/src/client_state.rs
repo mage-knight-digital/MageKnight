@@ -4339,9 +4339,14 @@ mod tests {
             state.players[0].flags.remove(flag);
         }
 
-        state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+        // Mid-interaction drop to -7: `apply_begin_interaction` sets both flags together.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::IS_INTERACTING | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
         assert!(to_client_state(&state, &self_id).players[0].site_interaction_blocked_by_reputation);
-        state.players[0].flags.remove(PlayerFlags::IS_INTERACTING);
+        state.players[0]
+            .flags
+            .remove(PlayerFlags::IS_INTERACTING | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
         // Playable-hand control vs non-reputation turn restrictions (all-Wounds / forced-forfeit).
         state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MARCH)];
