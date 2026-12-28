@@ -1,5 +1,6 @@
 import type { ManaColor } from "@mage-knight/shared";
 import {
+  ACTION_ACTIVATE_TACTIC,
   ACTION_DISCARD_FACTION_TOKEN_FOR_BONUS,
   ACTION_END_MOVEMENT,
   ACTION_REMOVE_MAGICAL_SEAL,
@@ -88,7 +89,7 @@ export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
     } else if (action === ACTION_UNDO) {
       result.canUndo = true;
       result.undoAction = action;
-    } else if (action === "ActivateTactic") {
+    } else if (action === ACTION_ACTIVATE_TACTIC) {
       result.canActivateTactic = true;
       result.activateTacticAction = action;
     } else if (action === "EndCombatPhase") {

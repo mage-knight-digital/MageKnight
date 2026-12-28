@@ -10,6 +10,7 @@ import { Container, Graphics, Text, TextStyle } from "pixi.js";
 import { hexKey } from "@mage-knight/shared";
 import type { ClientHexState, ClientPlayer } from "../../../../rust";
 import { getConqueredCityLeaderId, getShieldAppearance } from "../../../../utils/cityShields";
+import { SITE_MARKER_LABEL_PREFIX } from "./siteMarkers";
 import { hexToPixel } from "../hexMath";
 import type { WorldLayers } from "../types";
 import { HEX_SIZE } from "../types";
@@ -81,8 +82,11 @@ export function renderShieldTokens(
   hexes: Record<string, ClientHexState>,
   players?: readonly Pick<ClientPlayer, "id" | "hero">[]
 ): void {
-  const previous = layers.shields.removeChildren();
+  const previous = layers.shields.children.filter(
+    (child) => !child.label?.startsWith(SITE_MARKER_LABEL_PREFIX),
+  );
   for (const child of previous) {
+    layers.shields.removeChild(child);
     child.destroy({ children: true });
   }
 

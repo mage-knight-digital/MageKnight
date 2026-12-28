@@ -17,7 +17,12 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { formatEntityName, parseDarknessCheckEvent } from "@mage-knight/shared";
+import {
+  HERO_NAMES,
+  TIME_OF_DAY_NIGHT,
+  formatEntityName,
+  parseDarknessCheckEvent,
+} from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
 import { formatPlayerHeroName, formatPvpPhaseLabel } from "../components/Pvp/pvpDisplayUtils";
 import {
@@ -36,13 +41,18 @@ import {
 } from "../rust";
 import "./TurnNotificationToast.css";
 
-/** Duration in ms before toast auto-dismisses */
+/** Duration in ms before standard toast auto-dismisses */
 const TOAST_DURATION = 3000;
+/** Longer reading duration for Day/Night round transitions and final-turn alerts */
+const ROUND_TRANSITION_DURATION = 4800;
+const DUMMY_ANNOUNCER_ID = "__dummy__" as const;
 
 /** Notification type for turn changes */
 export const NOTIFICATION_TURN_CHANGE = "turn-change" as const;
-/** Notification type for round endings */
+/** Notification type for round endings and Day/Night transitions */
 export const NOTIFICATION_ROUND_END = "round-end" as const;
+/** Notification type for final-turn announcement alerts */
+export const NOTIFICATION_FINAL_TURN = "final-turn" as const;
 /** Notification type for permanent nightfall in Darkness is Coming */
 export const NOTIFICATION_DARKNESS_FALLEN = "darkness-fallen" as const;
 /** Notification type for PvP combat outcome (retreat victory or draw) */
@@ -53,12 +63,14 @@ export const NOTIFICATION_PVP_ALERT = "pvp-alert" as const;
 export type NotificationType =
   | typeof NOTIFICATION_TURN_CHANGE
   | typeof NOTIFICATION_ROUND_END
+  | typeof NOTIFICATION_FINAL_TURN
   | typeof NOTIFICATION_DARKNESS_FALLEN
   | typeof NOTIFICATION_PVP_OUTCOME
   | typeof NOTIFICATION_PVP_ALERT;
 
 export interface DerivedTurnNotification {
   readonly message: string;
+  readonly detail?: string;
   readonly type: NotificationType;
 }
 
@@ -67,6 +79,8 @@ interface TurnNotification {
   id: number;
   /** Message to display */
   message: string;
+  /** Optional 1-line rules reminder or alert context */
+  detail?: string;
   /** Type affects styling */
   type: NotificationType;
 }
@@ -246,6 +260,33 @@ export function deriveTurnNotification(
     }
   }
 
+  // Round transition takes priority over turnStarted/turnEnded in the same batch
+  // (e.g., solo Day -> Night emits [turnEnded, roundEnded, turnStarted] together).
+  for (let i = newEvents.length - 1; i >= 0; i--) {
+    const rec = asEventRecord(newEvents[i]);
+    if (!rec || rec["type"] !== RUST_EVENT_ROUND_ENDED) continue;
+    const endedRound = rec["round"];
+    if (!state.gameEnded && typeof endedRound === "number" && state.round > endedRound) {
+      const roundSpan = state.totalRounds ? `Round ${state.round} of ${state.totalRounds}` : `Round ${state.round}`;
+      if (state.timeOfDay === TIME_OF_DAY_NIGHT) {
+        return {
+          message: `Night falls: ${roundSpan}`,
+          detail: "Forest costs 5, Desert costs 3. Black mana is active and gold mana is depleted.",
+          type: NOTIFICATION_ROUND_END,
+        };
+      }
+      return {
+        message: `Day breaks: ${roundSpan}`,
+        detail: "Forest costs 3, Desert costs 5. Gold mana is wild and garrisons reveal at range 1.",
+        type: NOTIFICATION_ROUND_END,
+      };
+    }
+    return {
+      message: typeof endedRound === "number" ? `Round ${endedRound} ended` : "Round ended",
+      type: NOTIFICATION_ROUND_END,
+    };
+  }
+
   // Prefer explicit Rust "turnStarted" (latest in batch wins, e.g. after dummy player turn)
   for (let i = newEvents.length - 1; i >= 0; i--) {
     const rec = asEventRecord(newEvents[i]);
@@ -284,20 +325,45 @@ export function deriveTurnNotification(
     }
   }
 
-  // Round-end notification when no turnStarted accompanied roundEnded
-  for (let i = newEvents.length - 1; i >= 0; i--) {
-    const rec = asEventRecord(newEvents[i]);
-    if (!rec) continue;
-    if (rec["type"] === RUST_EVENT_ROUND_ENDED) {
-      const round = rec["round"];
-      return {
-        message: typeof round === "number" ? `Round ${round} ended` : "Round ended",
-        type: NOTIFICATION_ROUND_END,
-      };
-    }
-  }
-
   return null;
+}
+
+/**
+ * Derive an immediate final-turn alert whenever `endOfRoundAnnouncedBy` transitions
+ * from `null` to a non-null announcer mid-round.
+ */
+export function deriveFinalTurnNotification(
+  prevAnnouncedBy: string | null,
+  state: ClientGameState,
+  myPlayerId: string,
+): DerivedTurnNotification | null {
+  const nextAnnouncedBy = state.endOfRoundAnnouncedBy;
+  if (prevAnnouncedBy !== null || nextAnnouncedBy === null || state.gameEnded) {
+    return null;
+  }
+  if (nextAnnouncedBy === DUMMY_ANNOUNCER_ID) {
+    const dummyHero = state.dummyPlayer?.hero;
+    const dummyName = dummyHero ? HERO_NAMES[dummyHero] ?? formatEntityName(dummyHero) : "player";
+    return {
+      message: "Final turn of the round",
+      detail: `Dummy ${dummyName} ran out of cards`,
+      type: NOTIFICATION_FINAL_TURN,
+    };
+  }
+  if (nextAnnouncedBy === myPlayerId) {
+    return {
+      message: "Final turn of the round",
+      detail: "You announced end of round",
+      type: NOTIFICATION_FINAL_TURN,
+    };
+  }
+  const announcer = state.players.find((p) => p.id === nextAnnouncedBy);
+  const heroName = announcer ? HERO_NAMES[announcer.hero] ?? formatEntityName(announcer.hero) : nextAnnouncedBy;
+  return {
+    message: "Final turn of the round",
+    detail: `${heroName} announced end of round`,
+    type: NOTIFICATION_FINAL_TURN,
+  };
 }
 
 export function TurnNotificationProvider({ children }: { children: ReactNode }) {
@@ -306,6 +372,7 @@ export function TurnNotificationProvider({ children }: { children: ReactNode }) 
     null
   );
   const lastProcessedEventCount = useRef(0);
+  const prevAnnouncedByRef = useRef<string | null>(null);
   const dismissTimeoutRef = useRef<number | null>(null);
 
   // Dismiss the notification
@@ -317,19 +384,34 @@ export function TurnNotificationProvider({ children }: { children: ReactNode }) 
     }
   }, []);
 
-  // Process new events to show turn notifications
+  // Process new events and end-of-round announcements to show turn notifications
   useEffect(() => {
-    if (events.length < lastProcessedEventCount.current) {
-      lastProcessedEventCount.current = 0;
-    }
-    if (!state || events.length === lastProcessedEventCount.current) {
+    if (!state) {
+      prevAnnouncedByRef.current = null;
       return;
     }
+    if (events.length < lastProcessedEventCount.current) {
+      lastProcessedEventCount.current = 0;
+      prevAnnouncedByRef.current = null;
+    }
 
-    const newEvents = events.slice(lastProcessedEventCount.current);
+    const prevAnnouncedBy = prevAnnouncedByRef.current;
+    prevAnnouncedByRef.current = state.endOfRoundAnnouncedBy;
+
+    const newEvents =
+      events.length > lastProcessedEventCount.current
+        ? events.slice(lastProcessedEventCount.current)
+        : [];
     lastProcessedEventCount.current = events.length;
 
-    const derived = deriveTurnNotification(newEvents, state, myPlayerId);
+    const eventDerived = deriveTurnNotification(newEvents, state, myPlayerId);
+    const finalTurnDerived = deriveFinalTurnNotification(prevAnnouncedBy, state, myPlayerId);
+    const derived =
+      eventDerived?.type === NOTIFICATION_ROUND_END ||
+      eventDerived?.type === NOTIFICATION_DARKNESS_FALLEN
+        ? eventDerived
+        : (finalTurnDerived ?? eventDerived);
+
     if (!derived) {
       return;
     }
@@ -341,16 +423,21 @@ export function TurnNotificationProvider({ children }: { children: ReactNode }) 
     const newNotification: TurnNotification = {
       id: ++notificationId,
       message: derived.message,
+      ...(derived.detail ? { detail: derived.detail } : {}),
       type: derived.type,
     };
     setNotification(newNotification);
 
+    const duration =
+      derived.type === NOTIFICATION_ROUND_END || derived.type === NOTIFICATION_FINAL_TURN
+        ? ROUND_TRANSITION_DURATION
+        : TOAST_DURATION;
     dismissTimeoutRef.current = window.setTimeout(() => {
       setNotification((current) =>
         current?.id === newNotification.id ? null : current
       );
       dismissTimeoutRef.current = null;
-    }, TOAST_DURATION);
+    }, duration);
   }, [events, state, myPlayerId]);
 
   // Cleanup timeout on unmount
@@ -403,11 +490,17 @@ function TurnNotificationToast() {
     <div
       className={`turn-notification-toast turn-notification-toast--${notification.type}`}
       onClick={dismiss}
+      role="status"
       data-testid="turn-notification-toast"
     >
       <span className="turn-notification-toast__message">
         {notification.message}
       </span>
+      {notification.detail && (
+        <span className="turn-notification-toast__detail" data-testid="turn-notification-detail">
+          {notification.detail}
+        </span>
+      )}
     </div>
   );
 }

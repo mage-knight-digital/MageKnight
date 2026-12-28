@@ -17,15 +17,22 @@ import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
-import { extractTurnOptions } from "../../rust/legalActionUtils";
-import type { LegalAction, TacticId } from "../../rust/types";
+import { extractManaSearchOptions, extractTurnOptions } from "../../rust/legalActionUtils";
+import type { ClientStolenDie, LegalAction, TacticId } from "../../rust/types";
 import { getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
+import { getTacticMetadata, resolveHeldTacticStatus } from "../Hand/tacticCatalog";
+import { PENDING_KIND_TACTIC_DECISION } from "../Overlays/tacticDecision";
 import { skillImagePath } from "../../utils/skillImagePath";
 import { getSkillDescription } from "../../rust/generated/skillDescriptions";
 import { X_SPACE_REPUTATION } from "../../rust/generated/siteRules";
 import { getCornerPlateUnit } from "../../utils/tableLayout";
-import { extractBorrowedUsableSkills, extractSkillActions, getNextLevelFame } from "./heroMatData";
+import {
+  extractBorrowedUsableSkills,
+  extractSkillActions,
+  getLevelProgressionInfo,
+  getNextLevelFame,
+} from "./heroMatData";
 import "./HeroMat.css";
 
 const CRYSTAL_COLORS = [MANA_RED, MANA_BLUE, MANA_GREEN, MANA_WHITE] as const;
@@ -88,13 +95,31 @@ const SkillToken = memo(function SkillToken({ skillId, action, label, onUse }: S
 interface TacticCardProps {
   readonly tacticId: TacticId;
   readonly isFlipped: boolean;
+  readonly stolenManaDie: ClientStolenDie | null | undefined;
+  readonly isPendingPickEffect: boolean;
   readonly height: number;
   readonly action: LegalAction | undefined;
   readonly onUse: (action: LegalAction) => void;
 }
 
-const TacticCard = memo(function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardProps) {
-  const name = formatEntityName(tacticId);
+const TacticCard = memo(function TacticCard({
+  tacticId,
+  isFlipped,
+  stolenManaDie,
+  isPendingPickEffect,
+  height,
+  action,
+  onUse,
+}: TacticCardProps) {
+  const meta = getTacticMetadata(tacticId);
+  const name = meta?.name ?? formatEntityName(tacticId);
+  const status = resolveHeldTacticStatus({
+    tacticId,
+    tacticFlipped: isFlipped,
+    stolenManaDie,
+    canActivateNow: Boolean(action),
+    isPendingPickEffect,
+  });
   const spriteData = getTacticSpriteData(tacticId);
   const closeUpHeight = height * TACTIC_CLOSE_UP_SCALE;
   const thumb = useWarmedSpriteCanvas(spriteData, `tactic:${tacticId}`, height, CARD_ASPECT, true, false);
@@ -112,14 +137,14 @@ const TacticCard = memo(function TacticCard({ tacticId, isFlipped, height, actio
   const closeUpStyle = closeUp.useWarmedCanvas || closeUp.isAwaitingSheet
     ? { width: `${closeUp.displayWidth}px`, height: `${closeUpHeight}px` }
     : getTacticSpriteStyle(tacticId, closeUpHeight);
-  const className = isFlipped ? "hero-mat__tactic hero-mat__tactic--spent" : "hero-mat__tactic";
+  const className = status.isSpent ? "hero-mat__tactic hero-mat__tactic--spent" : "hero-mat__tactic";
   return (
     <>
       <button
         type="button"
         className={className}
         aria-disabled={!action}
-        aria-label={action ? `Use ${name}` : `Your tactic: ${name}`}
+        aria-label={action ? `Use ${name}` : `Your tactic: ${name} (${status.label})`}
         onClick={() => action && onUse(action)}
       >
         {spriteStyle && (
@@ -129,15 +154,38 @@ const TacticCard = memo(function TacticCard({ tacticId, isFlipped, height, actio
             )}
           </span>
         )}
-        {action && <span className="hero-mat__tactic-use">Use</span>}
+        <span
+          className={[
+            "hero-mat__tactic-status",
+            status.isActionable && "hero-mat__tactic-status--ready",
+            status.isSpent && "hero-mat__tactic-status--spent",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          data-testid="hero-mat-tactic-status"
+        >
+          {status.label}
+        </span>
       </button>
-      {closeUpStyle && (
+      {(closeUpStyle || meta) && (
         <span className="hero-mat__closer hero-mat__closer--card" aria-hidden="true">
-          <span className="hero-mat__tactic-art" style={closeUpStyle} data-sprite-src={closeUp.spriteSrc}>
-            {closeUp.useWarmedCanvas && (
-              <canvas ref={closeUp.canvasRef} style={{ display: "block", width: "100%", height: "100%" }} />
-            )}
-          </span>
+          {closeUpStyle && (
+            <span className="hero-mat__tactic-art" style={closeUpStyle} data-sprite-src={closeUp.spriteSrc}>
+              {closeUp.useWarmedCanvas && (
+                <canvas ref={closeUp.canvasRef} style={{ display: "block", width: "100%", height: "100%" }} />
+              )}
+            </span>
+          )}
+          {meta && (
+            <span className="hero-mat__closer-caption" data-testid="hero-mat-tactic-closer-caption">
+              <strong className="hero-mat__closer-caption-title">
+                #{meta.order} {meta.name}
+              </strong>
+              <span className="hero-mat__closer-caption-meta">{meta.timingLabel}</span>
+              <span className="hero-mat__closer-caption-rules">{meta.summary}</span>
+              <span className="hero-mat__closer-caption-status">{status.detail}</span>
+            </span>
+          )}
         </span>
       )}
     </>
@@ -160,7 +208,12 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const revealState = useIntroReveal(UI_REVEAL_TIMING.heroMat);
 
   const skillActions = useMemo(() => extractSkillActions(legalActions), [legalActions]);
-  const tacticAction = useMemo(() => extractTurnOptions(legalActions).activateTacticAction, [legalActions]);
+  const tacticAction = useMemo(
+    () =>
+      extractTurnOptions(legalActions).activateTacticAction ??
+      extractManaSearchOptions(legalActions).initiateAction,
+    [legalActions],
+  );
 
   // Track spent crystal slots via render-time comparison for a subtle tactile socket pulse.
   const currentCrystals = player?.crystals;
@@ -212,6 +265,7 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
 
   const heroName = HERO_NAMES[player.hero as HeroId];
   const nextLevelFame = getNextLevelFame(player.level, player.fame);
+  const progression = getLevelProgressionInfo(player.level, player.fame);
   const reputation = player.reputation > 0 ? `+${player.reputation}` : `${player.reputation}`;
   const isXSpaceReputation = player.reputation === X_SPACE_REPUTATION;
   const borrowedUsableSkills = extractBorrowedUsableSkills(skillActions.usable, player.skills);
@@ -332,12 +386,55 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
               </span>
             )}
           </div>
+          {progression.nextLevel !== null && (
+            <div className="hero-mat__progress">
+              <div
+                className="hero-mat__fame-bar"
+                data-testid="hero-mat-fame-bar"
+                role="progressbar"
+                aria-label="Fame toward next level"
+                aria-valuemin={progression.currentFloor}
+                aria-valuemax={progression.nextThreshold ?? progression.currentFloor}
+                aria-valuenow={Math.max(
+                  progression.currentFloor,
+                  Math.min(player.fame, progression.nextThreshold ?? player.fame),
+                )}
+              >
+                <span
+                  className={
+                    progression.pendingLevelUps > 0
+                      ? "hero-mat__fame-fill hero-mat__fame-fill--ready"
+                      : "hero-mat__fame-fill"
+                  }
+                  style={{ width: `${Math.round(progression.progressFraction * 100)}%` }}
+                />
+              </div>
+              <p
+                className={
+                  progression.pendingLevelUps > 0
+                    ? "hero-mat__level-forecast hero-mat__level-forecast--ready"
+                    : "hero-mat__level-forecast"
+                }
+                data-testid="hero-mat-level-forecast"
+              >
+                {progression.pendingLevelUps > 0
+                  ? progression.pendingLevelUps === 1
+                    ? `Level ${progression.nextLevel} ready at end of turn`
+                    : `${progression.pendingLevelUps} levels ready at end of turn`
+                  : progression.nextUnlockLabel
+                    ? `Lv ${progression.nextLevel}: ${progression.nextUnlockLabel}`
+                    : null}
+              </p>
+            </div>
+          )}
         </div>
 
         {player.selectedTactic && (
           <TacticCard
             tacticId={player.selectedTactic as TacticId}
             isFlipped={player.tacticFlipped}
+            stolenManaDie={player.stolenManaDie}
+            isPendingPickEffect={player.pending?.kind === PENDING_KIND_TACTIC_DECISION}
             height={unit * tacticHeightUnits}
             action={tacticAction}
             onUse={handleUse}

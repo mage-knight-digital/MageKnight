@@ -1,9 +1,16 @@
-import { formatEntityName } from "@mage-knight/shared";
-import type { ClientPlayer } from "../../rust/types";
+import { formatEntityName, TACTIC_MANA_SEARCH } from "@mage-knight/shared";
+import {
+  ACTION_ACTIVATE_TACTIC,
+  ACTION_INITIATE_MANA_SEARCH,
+  actionData,
+  actionType,
+  type ClientPlayer,
+  type LegalAction,
+} from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractSiteActions, formatUnitDisplayName } from "../../rust/legalActionUtils";
-import { actionData, actionType, type LegalAction } from "../../rust/types";
+import { getTacticMetadata } from "../Hand/tacticCatalog";
 import {
   OFFER_PANE_ADVANCED_ACTIONS,
   OFFER_PANE_SPELLS,
@@ -19,7 +26,12 @@ const SITE_OFFER_PANES: Partial<Record<SiteAction["kind"], OfferPane>> = {
   openAAOffer: OFFER_PANE_ADVANCED_ACTIONS,
 };
 
-type Describe = (data: Readonly<Record<string, unknown>>, player: ClientPlayer) => string;
+interface FreeMoveDescriptor {
+  readonly label: string;
+  readonly detail?: string;
+}
+
+type Describe = (data: Readonly<Record<string, unknown>>, player: ClientPlayer) => FreeMoveDescriptor;
 
 function nameUnit(player: ClientPlayer, instanceId: unknown): string {
   const unit = player.units.find((entry) => entry.instanceId === instanceId);
@@ -29,24 +41,45 @@ function nameUnit(player: ClientPlayer, instanceId: unknown): string {
 const FREE_MOVES: Readonly<Record<string, Describe>> = {
   AltarTribute: (data) => {
     const sources = data["mana_sources"] as readonly { readonly color: string }[];
-    return `Pay ${sources.map(({ color }) => color).join(", ")} mana at the altar`;
+    return { label: `Pay ${sources.map(({ color }) => color).join(", ")} mana at the altar` };
   },
-  AssignBanner: (data, player) =>
-    `Give ${formatEntityName(String(data["card_id"]))} to ${nameUnit(player, data["unit_instance_id"])}`,
-  UseBannerCourage: (data, player) => `Ready ${nameUnit(player, data["unit_instance_id"])} with Banner of Courage`,
-  BeginPeacefulMomentHealing: () => "Turn Influence into Healing",
-  RotateMasterOfChaosFree: () => "Master of Chaos (free advance)",
+  AssignBanner: (data, player) => ({
+    label: `Give ${formatEntityName(String(data["card_id"]))} to ${nameUnit(player, data["unit_instance_id"])}`,
+  }),
+  UseBannerCourage: (data, player) => ({
+    label: `Ready ${nameUnit(player, data["unit_instance_id"])} with Banner of Courage`,
+  }),
+  BeginPeacefulMomentHealing: () => ({ label: "Turn Influence into Healing" }),
+  RotateMasterOfChaosFree: () => ({ label: "Master of Chaos (free advance)" }),
+  [ACTION_ACTIVATE_TACTIC]: (_data, player) => {
+    const meta = getTacticMetadata(player.selectedTactic);
+    const name = meta?.name ?? (player.selectedTactic ? formatEntityName(player.selectedTactic) : "Tactic");
+    return {
+      label: `Use ${name}`,
+      detail: meta?.actionDetail ?? meta?.summary,
+    };
+  },
+  [ACTION_INITIATE_MANA_SEARCH]: () => {
+    const meta = getTacticMetadata(TACTIC_MANA_SEARCH);
+    return {
+      label: `Use ${meta?.name ?? "Mana Search"}`,
+      detail: meta?.actionDetail ?? "Reroll up to 2 Source dice",
+    };
+  },
 };
 
-interface FreeMove {
+export interface FreeMove {
   readonly label: string;
+  readonly detail?: string;
   readonly action: LegalAction;
 }
 
 export function getFreeMoves(legalActions: readonly LegalAction[], player: ClientPlayer): FreeMove[] {
   return legalActions.flatMap((action) => {
     const describe = FREE_MOVES[actionType(action)];
-    return describe ? [{ label: describe(actionData(action) ?? {}, player), action }] : [];
+    if (!describe) return [];
+    const described = describe(actionData(action) ?? {}, player);
+    return [{ label: described.label, detail: described.detail, action }];
   });
 }
 
@@ -88,10 +121,10 @@ export function FreeMoves({ onOpenOffer, isParleyTrayVisible = false }: FreeMove
     return pane && onOpenOffer ? [{ id, label, detail, onClick: () => onOpenOffer(pane) }] : [];
   });
   const free = player ? getFreeMoves(legalActions, player) : [];
-  buttons.push(...free.map(({ label, action }, index) => ({
+  buttons.push(...free.map(({ label, detail, action }, index) => ({
     id: `free-${index}`,
     label,
-    detail: undefined as string | undefined,
+    detail,
     onClick: () => sendAction(action),
   })));
 

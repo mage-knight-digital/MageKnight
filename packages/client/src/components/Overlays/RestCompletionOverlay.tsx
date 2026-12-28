@@ -117,17 +117,17 @@ export function RestCompletionOverlay({ onOpenHealing, isHealingOpen = false }: 
     );
   }
 
-  const isSlowRecovery = hand.every((cardId) => cardId === CARD_WOUND);
+  const woundCount = hand.filter((cardId) => cardId === CARD_WOUND).length;
+  const isSlowRecovery = hand.length > 0 && woundCount === hand.length;
+  const restNote = isSlowRecovery
+    ? "You hold only Wounds, so you discard one Wound instead of acting."
+    : woundCount > 0
+      ? `Discard one non-Wound card first, then discard any of your ${woundCount} ${woundCount === 1 ? "Wound" : "Wounds"}. You will still draw up to your hand limit at end of turn.`
+      : "Discard one card instead of acting. You will draw back up to your hand limit at end of turn.";
   return (
     <PiecePicker
-      question={isSlowRecovery ? "Rest: discard one Wound" : "Rest: discard one card"}
-      note={
-        isSlowRecovery
-          ? "You hold nothing but Wounds, so you recover slowly."
-          : hand.includes(CARD_WOUND)
-            ? "After that you can discard any of your Wounds too."
-            : undefined
-      }
+      question={isSlowRecovery ? "Slow Recovery: discard one Wound" : "Standard Rest: discard one card"}
+      note={restNote}
       groups={[{ id: ACTION_COMPLETE_REST, pieces }]}
       extraAction={healUnitButton}
       undo={undo}

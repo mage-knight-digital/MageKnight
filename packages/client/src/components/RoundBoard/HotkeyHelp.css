@@ -18,7 +18,7 @@
   max-height: 88vh;
   padding: 1.4rem 1.8rem 0;
   overflow: hidden;
-  background: var(--plate-surface-raised);
+  background: var(--table-ground);
   border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
   box-shadow: var(--elev-3);
@@ -136,6 +136,91 @@
   font-style: italic;
   line-height: 1.35;
   color: var(--text-muted);
+}
+
+.hotkey-help__section--terrain {
+  grid-column: 1 / -1;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--brass-subtle);
+}
+
+.hotkey-help__terrain-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.4rem 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hotkey-help__terrain-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--brass-subtle);
+  background: var(--table-deep);
+  font-size: max(12px, 0.92rem);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.25;
+}
+
+.hotkey-help__terrain-item--shift {
+  border-color: var(--brass-rim);
+}
+
+.hotkey-help__terrain-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.hotkey-help__terrain-cost {
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.hotkey-help__terrain-item--shift .hotkey-help__terrain-cost {
+  color: var(--accent);
+}
+
+.hotkey-help__terrain-impassable {
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+@media (max-height: 760px) {
+  .hotkey-help__modal {
+    max-height: 92vh;
+    padding: 0.95rem 1.5rem 0;
+  }
+  .hotkey-help__header {
+    margin-bottom: 0.7rem;
+    padding-bottom: 0.5rem;
+  }
+  .hotkey-help__title {
+    font-size: 1.6rem;
+  }
+  .hotkey-help__content {
+    gap: 0.85rem 1.85rem;
+    padding-bottom: 1rem;
+  }
+  .hotkey-help__section-title {
+    margin-bottom: 0.36rem;
+    font-size: 1.2rem;
+  }
+  .hotkey-help__grid {
+    gap: 0.3rem 0.75rem;
+  }
+  .hotkey-help__terrain-grid {
+    gap: 0.28rem 0.55rem;
+  }
+  .hotkey-help__terrain-item {
+    padding: 0.22rem 0.52rem;
+    font-size: 12px;
+  }
 }
 
 @media (max-height: 680px) {

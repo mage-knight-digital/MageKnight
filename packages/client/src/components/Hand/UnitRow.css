@@ -75,11 +75,50 @@
   pointer-events: none;
 }
 
-.unit-row__banners {
+.unit-row__bonds--below-condition {
+  top: 1.75rem;
+}
+
+.unit-row__footer-stack {
   position: absolute;
   right: 0.25rem;
   bottom: 0.25rem;
   left: 0.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  pointer-events: none;
+}
+
+.unit-row__resistances {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.16rem;
+}
+
+.unit-row__resist {
+  padding: 0.08rem 0.3rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--brass-subtle);
+  background: color-mix(in srgb, var(--table-deep) 92%, transparent);
+  font-size: max(12px, 0.72rem);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.unit-row__resist--fire {
+  border-color: color-mix(in srgb, var(--resist-fire) 65%, transparent);
+  color: var(--resist-fire);
+}
+
+.unit-row__resist--ice {
+  border-color: color-mix(in srgb, var(--resist-ice) 65%, transparent);
+  color: var(--resist-ice);
+}
+
+.unit-row__banners {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
@@ -105,16 +144,32 @@
   background: var(--table-deep);
 }
 
+/* Crisp top status ribbon so printed unit names and middle art are never covered. */
 .unit-row__condition {
   position: absolute;
-  top: 46%;
+  top: 0;
   right: 0;
   left: 0;
-  padding: 0.15rem 0.3rem 0.25rem;
-  font-size: max(12px, 0.95rem);
+  padding: 0.18rem 0.3rem 0.22rem;
+  border-radius: 8px 8px 0 0;
+  font-size: max(12px, 0.82rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.15;
   text-align: center;
+  pointer-events: none;
+}
+
+.unit-row__condition--wounded {
+  background: var(--alert-bg);
+  color: var(--alert-text);
+  border-bottom: 1px solid color-mix(in srgb, var(--alert-text) 30%, transparent);
+}
+
+.unit-row__condition--spent {
   background: var(--table-deep);
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--brass-subtle);
 }
 
 .unit-row__empty {

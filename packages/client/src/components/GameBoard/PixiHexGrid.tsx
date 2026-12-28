@@ -19,7 +19,7 @@
 
 import { memo, useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type MutableRefObject } from "react";
 import { Application, Container } from "pixi.js";
-import type { HexCoord } from "@mage-knight/shared";
+import type { HexCoord, MoveTarget } from "@mage-knight/shared";
 import { hexKey, isConquerAndHoldScenario, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -32,6 +32,7 @@ import { useDebugDisplay } from "../../contexts/DebugDisplayContext";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useHexHover } from "../../hooks/useHexHover";
 import { HexTooltip } from "../HexTooltip";
+import { classifyMoveRisk } from "./moveRiskPreview";
 import { SitePanel } from "../SitePanel";
 import { resolveMegapolisAnchorHex } from "../SitePanel/sitePresentation";
 import {
@@ -123,7 +124,12 @@ interface HexTooltipControllerProps {
   readonly bridgeRef: MutableRefObject<HexTooltipBridge | null>;
   readonly enabled: boolean;
   readonly playerPosition: HexCoord | null;
+  readonly localPlayerId: string | null;
+  readonly validMoveTargets: readonly MoveTarget[];
 }
+
+const TOOLTIP_DEFAULT_DELAY_MS = 550;
+const TOOLTIP_RISK_DELAY_MS = 220;
 
 /**
  * Isolated leaf component owning delayed hex tooltip state so showing/updating a
@@ -133,8 +139,26 @@ const HexTooltipController = memo(function HexTooltipController({
   bridgeRef,
   enabled,
   playerPosition,
+  localPlayerId,
+  validMoveTargets,
 }: HexTooltipControllerProps) {
   const { state } = useGame();
+  const legalMoveByKey = useMemo(() => {
+    const map = new Map<string, MoveTarget>();
+    for (const target of validMoveTargets) {
+      map.set(hexKey(target.hex), target);
+    }
+    return map;
+  }, [validMoveTargets]);
+
+  const getHoverDelay = useCallback(
+    (coord: HexCoord): number => {
+      const target = legalMoveByKey.get(hexKey(coord));
+      return target?.isTerminal ? TOOLTIP_RISK_DELAY_MS : TOOLTIP_DEFAULT_DELAY_MS;
+    },
+    [legalMoveByKey],
+  );
+
   const {
     hoveredHex: tooltipHoveredHex,
     tooltipPosition,
@@ -144,7 +168,7 @@ const HexTooltipController = memo(function HexTooltipController({
     handleHexMouseLeave,
     handleTooltipMouseEnter,
     handleTooltipMouseLeave,
-  } = useHexHover({ delay: 650 });
+  } = useHexHover({ delay: TOOLTIP_DEFAULT_DELAY_MS, getDelay: getHoverDelay });
 
   useEffect(() => {
     bridgeRef.current = {
@@ -162,6 +186,11 @@ const HexTooltipController = memo(function HexTooltipController({
     rawTooltipHex && state
       ? resolveMegapolisAnchorHex(rawTooltipHex, state.map.hexes)
       : rawTooltipHex;
+  const legalMoveTarget = tooltipHoveredHex ? legalMoveByKey.get(hexKey(tooltipHoveredHex)) : undefined;
+  const moveRisk =
+    tooltipHoveredHex && state && playerPosition && legalMoveTarget
+      ? classifyMoveRisk(state, playerPosition, tooltipHoveredHex, localPlayerId)
+      : null;
 
   return (
     <HexTooltip
@@ -176,6 +205,8 @@ const HexTooltipController = memo(function HexTooltipController({
       portalClosed={state?.portalClosed}
       ambushVariant={state?.ambushVariant}
       isSeparatedByWall={hasWallBetween(state?.map.walls, playerPosition, tooltipHoveredHex)}
+      legalMoveCost={legalMoveTarget?.cost ?? null}
+      moveRisk={moveRisk}
       pursuedByPlayerId={
         tooltipHoveredHex
           ? state?.volkareCamp?.pursuedHexes[hexKey(tooltipHoveredHex)] ?? null
@@ -903,6 +934,8 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         bridgeRef={tooltipBridgeRef}
         enabled={isIntroComplete && !isOverlayActive && !isSitePanelOpen}
         playerPosition={playerPosition ?? null}
+        localPlayerId={myPlayerId}
+        validMoveTargets={validMoveTargets}
       />
 
       {/* Site Panel - detailed site information panel (scouting or on-site inspection) */}

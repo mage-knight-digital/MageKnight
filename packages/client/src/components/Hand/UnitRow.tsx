@@ -7,7 +7,15 @@
  */
 
 import { memo, useState, type CSSProperties } from "react";
-import { formatEntityName, UNIT_STATE_READY, getUnit } from "@mage-knight/shared";
+import {
+  formatEntityName,
+  getUnit,
+  RESIST_FIRE,
+  RESIST_ICE,
+  RESIST_PHYSICAL,
+  UNIT_STATE_READY,
+  type ResistanceType,
+} from "@mage-knight/shared";
 import type { BannerAttachment } from "../../rust/generated/BannerAttachment";
 import type { ClientPlayerUnit } from "../../rust/types";
 import { useViewport } from "../../hooks/useViewport";
@@ -147,6 +155,12 @@ interface UnitRowProps {
   readonly onOpenChange: (unitInstanceId: string | null) => void;
 }
 
+const RESISTANCE_BADGE_LABELS: Readonly<Record<ResistanceType, string>> = {
+  [RESIST_PHYSICAL]: "Phys",
+  [RESIST_FIRE]: "Fire",
+  [RESIST_ICE]: "Ice",
+};
+
 function describeCondition(unit: ClientPlayerUnit & { readonly woundCount?: number }): string | null {
   const isSpent = unit.state !== UNIT_STATE_READY;
   const wound = !unit.wounded ? null : (unit.woundCount ?? 1) > 1 ? "2 Wounds" : "Wounded";
@@ -176,6 +190,7 @@ interface UnitCardButtonProps {
   readonly isOpen: boolean;
   readonly isBondsUnit: boolean;
   readonly condition: string | null;
+  readonly resistances: readonly ResistanceType[];
   readonly ariaLabel: string;
   readonly className: string;
   readonly unitBanners: readonly BannerAttachment[];
@@ -192,6 +207,7 @@ const UnitCardButton = memo(function UnitCardButton({
   isOpen,
   isBondsUnit,
   condition,
+  resistances,
   ariaLabel,
   className,
   unitBanners,
@@ -212,6 +228,10 @@ const UnitCardButton = memo(function UnitCardButton({
     useWarmedCanvas || isAwaitingSheet
       ? { width: `${displayWidth || width}px`, height: `${height}px` }
       : getPieceStyle(PIECE_UNIT, unit.unitId, height);
+  const conditionClassName = unit.wounded
+    ? "unit-row__condition unit-row__condition--wounded"
+    : "unit-row__condition unit-row__condition--spent";
+  const hasFooterItems = resistances.length > 0 || unitBanners.length > 0;
 
   return (
     <button
@@ -229,24 +249,47 @@ const UnitCardButton = memo(function UnitCardButton({
       onClick={onToggleOpen}
     >
       {useWarmedCanvas && <canvas ref={canvasRef} className="unit-row__canvas" />}
+      {condition && (
+        <span className={conditionClassName} data-testid={`unit-condition-${unit.instanceId}`}>
+          {condition}
+        </span>
+      )}
       {isBondsUnit && (
-        <span className="unit-row__bonds" data-testid={`unit-bonds-${unit.instanceId}`}>
+        <span
+          className={condition ? "unit-row__bonds unit-row__bonds--below-condition" : "unit-row__bonds"}
+          data-testid={`unit-bonds-${unit.instanceId}`}
+        >
           Bonds of Loyalty
         </span>
       )}
-      {unitBanners.length > 0 && (
-        <span className="unit-row__banners" data-testid={`unit-banners-${unit.instanceId}`}>
-          {unitBanners.map(({ bannerId, isUsedThisRound }, bannerIndex) => (
-            <span
-              key={`${bannerId}-${bannerIndex}`}
-              className={isUsedThisRound ? "unit-row__banner unit-row__banner--spent" : "unit-row__banner"}
-            >
-              {formatEntityName(bannerId)}
+      {hasFooterItems && (
+        <span className="unit-row__footer-stack">
+          {resistances.length > 0 && (
+            <span className="unit-row__resistances" data-testid={`unit-resistances-${unit.instanceId}`}>
+              {resistances.map((resist) => (
+                <span
+                  key={resist}
+                  className={`unit-row__resist unit-row__resist--${resist}`}
+                >
+                  {RESISTANCE_BADGE_LABELS[resist]}
+                </span>
+              ))}
             </span>
-          ))}
+          )}
+          {unitBanners.length > 0 && (
+            <span className="unit-row__banners" data-testid={`unit-banners-${unit.instanceId}`}>
+              {unitBanners.map(({ bannerId, isUsedThisRound }, bannerIndex) => (
+                <span
+                  key={`${bannerId}-${bannerIndex}`}
+                  className={isUsedThisRound ? "unit-row__banner unit-row__banner--spent" : "unit-row__banner"}
+                >
+                  {formatEntityName(bannerId)}
+                </span>
+              ))}
+            </span>
+          )}
         </span>
       )}
-      {condition && <span className="unit-row__condition">{condition}</span>}
     </button>
   );
 });
@@ -300,7 +343,13 @@ export const UnitRow = memo(function UnitRow({
         const canAct = unitActivations.length > 0;
         const isOpen = openUnitId === unit.instanceId;
         const condition = describeCondition(unit);
-        const name = getUnit(unit.unitId)?.name ?? formatEntityName(unit.unitId);
+        const unitDef = getUnit(unit.unitId);
+        const name = unitDef?.name ?? formatEntityName(unit.unitId);
+        const resistances = unitDef?.resistances ?? [];
+        const resistanceSummary =
+          resistances.length > 0
+            ? `Resists ${resistances.map((r) => RESISTANCE_BADGE_LABELS[r]).join(", ")}`
+            : null;
         const bannerSummary = unitBanners.length > 0
           ? unitBanners
               .map(({ bannerId, isUsedThisRound }) =>
@@ -313,6 +362,7 @@ export const UnitRow = memo(function UnitRow({
           name,
           isBondsUnit ? "Bonds of Loyalty" : null,
           condition,
+          resistanceSummary,
           bannerSummary,
         ]
           .filter(Boolean)
@@ -348,6 +398,7 @@ export const UnitRow = memo(function UnitRow({
               isOpen={isOpen}
               isBondsUnit={isBondsUnit}
               condition={condition}
+              resistances={resistances}
               ariaLabel={ariaLabel}
               className={className}
               unitBanners={unitBanners}

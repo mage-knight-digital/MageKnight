@@ -24,18 +24,121 @@
   max-height: calc(100vh - 6rem);
   display: flex;
   flex-direction: column;
-  background: var(--table-ground);
-  border: 1px solid var(--table-line);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
   border-radius: var(--radius-lg);
-  box-shadow: var(--elev-3);
+  box-shadow: inset 0 2px 0 var(--brass-trim), var(--elev-3);
   color: var(--text-primary);
   overflow: hidden;
 }
 
 .game-over-card__header {
-  padding: 1.5rem 2rem 1.1rem;
+  padding: 1.35rem 2rem 1.05rem;
   text-align: center;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--brass-subtle);
+  background: color-mix(in srgb, var(--table-deep) 45%, transparent);
+}
+
+.game-over-card__hero-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.15rem;
+  flex-wrap: wrap;
+}
+
+.game-over-hero-medallion {
+  position: relative;
+  flex: none;
+  width: 4.4rem;
+  height: 5.08rem;
+  background: var(--table-deep);
+  clip-path: var(--hex-clip);
+  box-shadow: var(--elev-2);
+}
+
+.game-over-hero-medallion img:first-child {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  clip-path: var(--hex-clip);
+  transform: scale(1.1);
+}
+
+.game-over-hero-medallion__bezel {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  object-fit: fill;
+  pointer-events: none;
+}
+
+.game-over-card__title-block {
+  min-width: 0;
+  text-align: left;
+}
+
+.game-over-total-medallion {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 6.2rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--brass-rim);
+  background: var(--table-deep);
+  box-shadow: var(--elev-1);
+}
+
+.game-over-total-medallion__label {
+  font-size: max(12px, 0.78rem);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.game-over-total-medallion__value {
+  font-family: var(--font-title);
+  font-size: 2rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.05;
+  color: var(--accent);
+}
+
+.game-over-expedition-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem 0.9rem;
+  margin: 0.85rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--brass-subtle);
+  background: var(--table-deep);
+}
+
+.game-over-expedition-strip__item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.game-over-expedition-strip__item dt {
+  font-size: max(12px, 0.82rem);
+  color: var(--text-muted);
+}
+
+.game-over-expedition-strip__item dd {
+  margin: 0;
+  font-size: max(13px, 0.95rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--text-primary);
 }
 
 .game-over-card__banner {
@@ -116,7 +219,20 @@
 
 .game-over-table__num {
   text-align: right !important;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.game-over-achievement-name {
+  display: block;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.game-over-achievement-subtitle {
+  display: block;
+  margin-top: 0.08rem;
+  font-size: max(12px, 0.82rem);
+  color: var(--text-muted);
 }
 
 .game-over-table__rank {
@@ -160,8 +276,9 @@
   padding: 0.1rem 0.45rem;
   border-radius: var(--radius-pill);
   font-family: var(--font-ui);
-  font-size: 0.85rem;
+  font-size: max(12px, 0.85rem);
   font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .game-over-badge--winner {

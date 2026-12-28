@@ -17,10 +17,12 @@ import {
   SITE_HIDDEN_VALLEY,
   SITE_NECROPOLIS,
   SITE_VOLKARES_CAMP,
+  TIME_OF_DAY_NIGHT,
   getSiteTooltipInfo,
   isStartingTile,
 } from "@mage-knight/shared";
 import type { ClientHexState, ClientPlayer, ClientSite } from "../../rust";
+import { getBaseTerrainCosts, type MoveRiskPreview } from "../GameBoard/moveRiskPreview";
 import { SiteTooltipContent } from "./SiteTooltipContent";
 import { EnemyTooltipContent } from "./EnemyTooltipContent";
 import { getTooltipLineStyle } from "./tooltipAnimation";
@@ -110,6 +112,10 @@ export interface HexTooltipProps {
   ambushVariant?: boolean;
   /** True when a Lost Legion wall separates the local hero from this adjacent hex */
   isSeparatedByWall?: boolean;
+  /** Exact canonical engine move cost when hovering a currently legal Move target */
+  legalMoveCost?: number | null;
+  /** Pre-move combat/reputation risk preview when hovering a currently legal Move target */
+  moveRisk?: MoveRiskPreview | null;
   /** Player ID whose Hunting Stragglers pursuit shield marks this hex (#499) */
   pursuedByPlayerId?: string | null;
   /** Show site information (default true) */
@@ -190,6 +196,8 @@ export const HexTooltip = memo(function HexTooltip({
   portalClosed,
   ambushVariant,
   isSeparatedByWall = false,
+  legalMoveCost = null,
+  moveRisk = null,
   pursuedByPlayerId = null,
   showSite = true,
   showEnemies = true,
@@ -256,17 +264,23 @@ export const HexTooltip = memo(function HexTooltip({
 
   const hasSite = showSite && !!hex.site;
   const hasEnemies = showEnemies && hex.enemies && hex.enemies.length > 0;
+  const hasRiskWarning = Boolean(moveRisk?.isTerminal && moveRisk.headline);
+  const terrainInfo = getBaseTerrainCosts(hex.terrain);
+  const isNight = timeOfDay === TIME_OF_DAY_NIGHT;
+  const currentTerrainCost = isNight ? terrainInfo.nightCost : terrainInfo.dayCost;
+  const otherTerrainCost = isNight ? terrainInfo.dayCost : terrainInfo.nightCost;
 
-  // Don't show empty tooltip
-  if (!hasSite && !hasEnemies && !isSeparatedByWall && !pursuedByPlayerId) {
-    return null;
-  }
-
-  // Calculate starting index for enemy content (after wall badge and site lines)
+  // Calculate staggered line offsets: risk banner + wall + pursuit + site -> enemies
+  // The compact terrain strip appears immediately at index 0 alongside the site header so
+  // site-to-enemy stagger timing stays seamless.
+  const riskLineOffset = hasRiskWarning ? 1 : 0;
   const wallLineOffset = isSeparatedByWall ? 1 : 0;
   const pursuitLineOffset = pursuedByPlayerId ? 1 : 0;
   const enemyStartIndex =
-    wallLineOffset + pursuitLineOffset + (hasSite && hex.site ? countSiteLines(hex.site, hex) : 0);
+    riskLineOffset +
+    wallLineOffset +
+    pursuitLineOffset +
+    (hasSite && hex.site ? countSiteLines(hex.site, hex) : 0);
 
   const tooltipStyle: React.CSSProperties = {
     left: initialPos.left,
@@ -284,11 +298,52 @@ export const HexTooltip = memo(function HexTooltip({
       onMouseLeave={onMouseLeave}
     >
       <div className="hex-tooltip__content">
+        {hasRiskWarning && moveRisk?.headline && (
+          <div
+            className="hex-tooltip__risk-banner"
+            data-testid="hex-tooltip-risk-warning"
+            role="alert"
+            style={getTooltipLineStyle(0)}
+          >
+            <strong className="hex-tooltip__risk-headline">{moveRisk.headline}</strong>
+            {moveRisk.detail && (
+              <span className="hex-tooltip__risk-detail">{moveRisk.detail}</span>
+            )}
+          </div>
+        )}
+        <div
+          className="hex-tooltip__terrain"
+          data-testid="hex-tooltip-terrain"
+          style={getTooltipLineStyle(riskLineOffset)}
+        >
+          <span className="hex-tooltip__terrain-name">{terrainInfo.label}</span>
+          {legalMoveCost !== null ? (
+            <span
+              className="hex-tooltip__terrain-cost hex-tooltip__terrain-cost--legal"
+              data-testid="hex-tooltip-legal-move-cost"
+            >
+              Move cost: {legalMoveCost}
+            </span>
+          ) : terrainInfo.isImpassable ? (
+            <span className="hex-tooltip__terrain-cost hex-tooltip__terrain-cost--impassable">
+              Impassable
+            </span>
+          ) : (
+            <span className="hex-tooltip__terrain-cost">
+              {currentTerrainCost} Move
+              {terrainInfo.differsByTimeOfDay && otherTerrainCost !== null && (
+                <span className="hex-tooltip__terrain-alt">
+                  {isNight ? ` (${otherTerrainCost} Day)` : ` (${otherTerrainCost} Night)`}
+                </span>
+              )}
+            </span>
+          )}
+        </div>
         {isSeparatedByWall && (
           <div
             className="hex-tooltip__wall-badge"
             data-testid="hex-tooltip-wall-badge"
-            style={getTooltipLineStyle(0)}
+            style={getTooltipLineStyle(riskLineOffset)}
           >
             Wall: normally +1 Move / Fortified
           </div>
@@ -297,7 +352,7 @@ export const HexTooltip = memo(function HexTooltip({
           <div
             className="hex-tooltip__pursuit-badge"
             data-testid="hex-tooltip-pursuit-badge"
-            style={getTooltipLineStyle(wallLineOffset)}
+            style={getTooltipLineStyle(riskLineOffset + wallLineOffset)}
           >
             Stragglers Pursued ({players?.find((p) => p.id === pursuedByPlayerId)?.hero ?? pursuedByPlayerId})
           </div>

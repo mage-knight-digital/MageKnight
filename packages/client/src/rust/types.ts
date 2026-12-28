@@ -68,6 +68,7 @@ export type {
   PvpUnitContribution,
   ClientRuinsToken,
   ClientSite,
+  ClientStolenDie,
   ClientTilePlacement,
   ClientTileSlot,
   ClientVolkareCampState,
@@ -181,6 +182,8 @@ export const VOLKARE_COOP_PHASE_AWAITING_ATTENTION = "awaiting_attention" as con
 export const VOLKARE_COOP_PHASE_PRE_MOVE = "pre_move" as const;
 export const VOLKARE_COOP_PHASE_IN_COMBAT = "in_combat" as const;
 export const ACTION_UNDO = "Undo" as const;
+export const ACTION_ACTIVATE_TACTIC = "ActivateTactic" as const;
+export const ACTION_INITIATE_MANA_SEARCH = "InitiateManaSearch" as const;
 export const ACTION_SUBSET_CONFIRM = "SubsetConfirm" as const;
 export const ACTION_RESOLVE_ATTACK = "ResolveAttack" as const;
 export const ACTION_END_COMBAT_PHASE = "EndCombatPhase" as const;

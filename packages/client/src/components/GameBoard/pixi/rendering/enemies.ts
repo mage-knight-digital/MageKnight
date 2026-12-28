@@ -75,6 +75,7 @@ export async function renderEnemies(
         position: enemyPos,
         tokenSize: ENEMY_TOKEN_SIZE,
         shouldAnimate: shouldAnimateThisHex,
+        unrevealedGlyph: shouldShowRevealed ? undefined : "?",
       });
     }
   }

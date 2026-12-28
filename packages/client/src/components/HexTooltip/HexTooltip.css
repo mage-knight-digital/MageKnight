@@ -50,6 +50,83 @@
   box-shadow: var(--elev-plate);
 }
 
+.hex-tooltip__risk-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  margin-bottom: 0.5rem;
+  padding: 0.42rem 0.6rem;
+  border-radius: var(--radius-xs);
+  border-left: 3px solid var(--alert-text);
+  background: var(--alert-bg);
+  color: var(--alert-text);
+  font-size: max(12px, 0.88rem);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.32;
+  opacity: 0;
+  animation: line-appear 0.2s ease-out forwards;
+}
+
+.hex-tooltip__risk-headline {
+  font-weight: 700;
+}
+
+.hex-tooltip__risk-detail {
+  font-size: max(12px, 0.84rem);
+  font-weight: 500;
+}
+
+.hex-tooltip__terrain {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.32rem;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: max(12px, 0.88rem);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.25;
+  opacity: 0;
+  animation: line-appear 0.22s ease-out forwards;
+}
+
+.hex-tooltip__terrain:last-child {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.hex-tooltip__terrain-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.hex-tooltip__terrain-cost {
+  padding: 0.1rem 0.44rem;
+  border-radius: var(--radius-xs);
+  background: var(--table-deep);
+  border: 1px solid var(--brass-subtle);
+  color: var(--text-secondary);
+  font-size: max(12px, 0.84rem);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hex-tooltip__terrain-cost--legal {
+  border-color: var(--brass-rim);
+  color: var(--accent);
+}
+
+.hex-tooltip__terrain-cost--impassable {
+  color: var(--text-muted);
+}
+
+.hex-tooltip__terrain-alt {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
 .hex-tooltip__wall-badge {
   display: inline-flex;
   align-items: center;

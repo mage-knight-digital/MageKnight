@@ -9,7 +9,9 @@ import {
   ACHIEVEMENT_MODE_COOP_LOWEST_ONLY,
   ALL_ACHIEVEMENT_CATEGORIES,
   BASE_SCORE_VICTORY_POINTS,
+  CARD_WOUND,
   HERO_NAMES,
+  hexKey,
   OBJECTIVE_CITIES_CONQUERED,
   OBJECTIVE_FACTION_LEADERS_DEFEATED,
   OBJECTIVE_GRAVEYARDS_SEALED,
@@ -28,12 +30,15 @@ import {
 } from "@mage-knight/shared";
 import type {
   AchievementCategory,
+  ClientHexState,
   ClientPlayer,
   FinalScoreResult,
   PlayerScoreResult,
   ScoringModuleType,
   TeamScoreResult,
 } from "../../rust";
+import { getHeroTokenUrl } from "../../assets/assetPaths";
+import { UI_ART } from "../../assets/ui";
 import { useGame } from "../../hooks/useGame";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import "./GameOverOverlay.css";
@@ -45,6 +50,15 @@ const ACHIEVEMENT_LABELS: Record<AchievementCategory, string> = {
   [ACHIEVEMENT_GREATEST_CONQUEROR]: "Greatest Conqueror",
   [ACHIEVEMENT_GREATEST_ADVENTURER]: "Greatest Adventurer",
   [ACHIEVEMENT_GREATEST_BEATING]: "Greatest Beating",
+};
+
+const ACHIEVEMENT_SUBTITLES: Record<AchievementCategory, string> = {
+  [ACHIEVEMENT_GREATEST_KNOWLEDGE]: "Spells and Advanced Actions",
+  [ACHIEVEMENT_GREATEST_LOOT]: "Crystals and Artifacts",
+  [ACHIEVEMENT_GREATEST_LEADER]: "Recruited Units",
+  [ACHIEVEMENT_GREATEST_CONQUEROR]: "Conquered Shields",
+  [ACHIEVEMENT_GREATEST_ADVENTURER]: "Adventure Sites",
+  [ACHIEVEMENT_GREATEST_BEATING]: "Wounds in Deck",
 };
 
 const MODULE_LABELS: Record<ScoringModuleType, string> = {
@@ -161,6 +175,30 @@ function formatObjectiveBanner(
   };
 }
 
+function countConqueredSitesForPlayer(
+  mapHexes: Record<string, ClientHexState> | undefined,
+  playerId: string,
+): number {
+  if (!mapHexes) return 0;
+  let count = 0;
+  const seenPairs = new Set<string>();
+  for (const hex of Object.values(mapHexes)) {
+    const site = hex.site;
+    if (!site || !site.isConquered) continue;
+    const ownsSite = site.owner === playerId || hex.shieldTokens.includes(playerId);
+    if (!ownsSite) continue;
+    if (site.partnerCoord) {
+      const a = hexKey(hex.coord);
+      const b = hexKey(site.partnerCoord);
+      const pairKey = a < b ? `${a}|${b}` : `${b}|${a}`;
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+    }
+    count += 1;
+  }
+  return count;
+}
+
 export function GameOverOverlay({ onReturnToMenu }: GameOverOverlayProps = {}) {
   const { state, myPlayerId } = useGame();
 
@@ -171,6 +209,7 @@ export function GameOverOverlay({ onReturnToMenu }: GameOverOverlayProps = {}) {
   return (
     <GameOverScoreboard
       players={state.players}
+      mapHexes={state.map?.hexes}
       winningPlayerId={state.winningPlayerId ?? null}
       finalScore={state.finalScoreResult}
       isPortalReturn={isOneToReturnScenario(state.scenarioId)}
@@ -183,6 +222,7 @@ export function GameOverOverlay({ onReturnToMenu }: GameOverOverlayProps = {}) {
 
 interface GameOverScoreboardProps {
   readonly players: readonly ClientPlayer[];
+  readonly mapHexes?: Record<string, ClientHexState>;
   readonly winningPlayerId: string | null;
   readonly finalScore: FinalScoreResult | undefined;
   readonly isPortalReturn?: boolean;
@@ -197,6 +237,7 @@ const RECONNECT_OVERLAY_SELECTOR = ".online-reconnect-overlay";
 
 function GameOverScoreboard({
   players,
+  mapHexes,
   winningPlayerId,
   finalScore,
   isPortalReturn = false,
@@ -463,6 +504,36 @@ function GameOverScoreboard({
         moduleResults: entry.score.moduleResults,
       }));
 
+  const featuredPlayer =
+    (winningPlayerId && !isTeamMode && !isSoloFailure
+      ? players.find((p) => p.id === winningPlayerId)
+      : null) ??
+    players.find((p) => p.id === myPlayerId) ??
+    players[0] ??
+    null;
+
+  const featuredScoreTotal = isTeamMode
+    ? rankedTeamEntries[0]?.teamResult.totalScore ?? null
+    : featuredPlayer
+      ? (rankedEntries.find((entry) => entry.playerId === featuredPlayer.id)?.score.totalScore ??
+          rankedEntries[0]?.score.totalScore ??
+          null)
+      : (rankedEntries[0]?.score.totalScore ?? null);
+
+  const featuredScoreRecord = featuredPlayer
+    ? rankedEntries.find((entry) => entry.playerId === featuredPlayer.id)?.score ?? null
+    : null;
+  const beatingScore = featuredScoreRecord?.achievements?.categoryScores.find(
+    (entry) => entry.category === ACHIEVEMENT_GREATEST_BEATING,
+  );
+  const featuredWoundsCount =
+    beatingScore && beatingScore.basePoints <= 0
+      ? Math.round(Math.abs(beatingScore.basePoints) / 2)
+      : (featuredPlayer?.hand.filter((card) => card === CARD_WOUND).length ?? 0);
+  const featuredConqueredSites = featuredPlayer
+    ? countConqueredSitesForPlayer(mapHexes, featuredPlayer.id)
+    : 0;
+
   return (
     <div
       ref={dialogRef}
@@ -488,14 +559,61 @@ function GameOverScoreboard({
               {objectiveBanner.text}
             </div>
           )}
-          <h1
-            id="game-over-headline"
-            className="game-over-card__headline"
-            data-testid="game-over-headline"
-          >
-            {headline}
-          </h1>
-          {subheadline && <p className="game-over-card__subheadline">{subheadline}</p>}
+          <div className="game-over-card__hero-row">
+            {featuredPlayer && (
+              <div className="game-over-hero-medallion" data-testid="game-over-hero-portrait">
+                <img src={getHeroTokenUrl(featuredPlayer.hero)} alt="" />
+                <img
+                  className="game-over-hero-medallion__bezel"
+                  src={UI_ART.heroHexBezel}
+                  alt=""
+                  aria-hidden="true"
+                />
+              </div>
+            )}
+            <div className="game-over-card__title-block">
+              <h1
+                id="game-over-headline"
+                className="game-over-card__headline"
+                data-testid="game-over-headline"
+              >
+                {headline}
+              </h1>
+              {subheadline && <p className="game-over-card__subheadline">{subheadline}</p>}
+            </div>
+            {featuredScoreTotal !== null && (
+              <div className="game-over-total-medallion" data-testid="game-over-total-medallion">
+                <span className="game-over-total-medallion__label">
+                  {isTeamMode ? "Winning Score" : "Total Score"}
+                </span>
+                <strong className="game-over-total-medallion__value">{featuredScoreTotal}</strong>
+              </div>
+            )}
+          </div>
+          {featuredPlayer && (
+            <dl className="game-over-expedition-strip" data-testid="game-over-expedition-summary">
+              <div className="game-over-expedition-strip__item">
+                <dt>Level</dt>
+                <dd>{featuredPlayer.level}</dd>
+              </div>
+              <div className="game-over-expedition-strip__item">
+                <dt>Fame</dt>
+                <dd>{featuredPlayer.fame}</dd>
+              </div>
+              <div className="game-over-expedition-strip__item">
+                <dt>Units</dt>
+                <dd>{featuredPlayer.units.length}</dd>
+              </div>
+              <div className="game-over-expedition-strip__item">
+                <dt>Conquered Sites</dt>
+                <dd>{featuredConqueredSites}</dd>
+              </div>
+              <div className="game-over-expedition-strip__item">
+                <dt>Wounds</dt>
+                <dd>{featuredWoundsCount}</dd>
+              </div>
+            </dl>
+          )}
         </header>
 
         {rankedEntries.length > 0 ? (
@@ -663,7 +781,14 @@ function GameOverScoreboard({
                         .find((name): name is string => Boolean(name));
                       return (
                       <tr key={category}>
-                        <td>{overrideTitle ?? ACHIEVEMENT_LABELS[category]}</td>
+                        <td>
+                          <span className="game-over-achievement-name">
+                            {overrideTitle ?? ACHIEVEMENT_LABELS[category]}
+                          </span>
+                          <span className="game-over-achievement-subtitle">
+                            {ACHIEVEMENT_SUBTITLES[category]}
+                          </span>
+                        </td>
                         {displayColumns.map((col) => {
                           const catScore = col.achievements?.categoryScores.find(
                             (c) => c.category === category

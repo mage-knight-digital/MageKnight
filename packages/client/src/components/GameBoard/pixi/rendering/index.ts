@@ -21,6 +21,15 @@ export { renderEnemies, renderPursuingEnemies, animateEnemyFlips, type EnemyFlip
 export { renderRuinsTokens, animateRuinsFlips, type RuinsFlipTarget } from "./ruinsTokens";
 export { TOKEN_DROP_DURATION, TOKEN_BOUNCE_DURATION } from "./circularToken";
 export { renderShieldTokens } from "./shieldTokens";
+export {
+  renderSiteMarkers,
+  clearSiteMarkers,
+  collectSiteMarkerDescriptors,
+  computeSiteMarkersSignature,
+  SITE_MARKER_LABEL_PREFIX,
+  type SiteMarkerDescriptor,
+  type SiteMarkerKind,
+} from "./siteMarkers";
 export { renderHeroIntoContainer, getOrCreateHeroContainer, cleanupStaleHeroContainers, type HeroRenderOptions } from "./hero";
 export {
   CARTOGRAPHIC_PALETTE_DAY,

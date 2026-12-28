@@ -19,9 +19,15 @@ import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
+import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { SITE_TYPE_KEEP } from "../../rust/types";
+import { getTacticMetadata } from "../Hand/tacticCatalog";
 import { PlayerListPanel } from "../PlayerList";
 import { HotkeyHelp } from "./HotkeyHelp";
 import "./RoundBoard.css";
+
+const DUMMY_PLAYER_ANNOUNCER_ID = "__dummy__" as const;
+const SITE_TYPE_CITY = "city" as const;
 
 interface ConcedeConfirmDialogProps {
   readonly onCancel: () => void;
@@ -117,7 +123,8 @@ export interface RoundBoardProps {
 
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
 export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
-  const { state, concedeGame } = useGame();
+  const { state, myPlayerId, concedeGame } = useGame();
+  const myPlayer = useMyPlayer();
   const revealState = useIntroReveal(UI_REVEAL_TIMING.topBar);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isConcedeOpen, setIsConcedeOpen] = useState(false);
@@ -189,6 +196,50 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
   const formatGhostlyEnemies = (enemyIds: readonly string[]): string =>
     enemyIds.map((enemyId) => enemyLookup[enemyId]?.name ?? formatEntityName(enemyId)).join(", ");
 
+  const dummyPlayer = state.dummyPlayer;
+  const dummyHeroName = dummyPlayer ? HERO_NAMES[dummyPlayer.hero] ?? formatEntityName(dummyPlayer.hero) : null;
+  const dummyTacticMeta = dummyPlayer?.tacticId ? getTacticMetadata(dummyPlayer.tacticId) : null;
+  const dummyLowDeck = dummyPlayer !== null && dummyPlayer.deckCount > 0 && dummyPlayer.deckCount <= 3;
+
+  const finalTurnCause = (() => {
+    const announcedBy = state.endOfRoundAnnouncedBy;
+    if (!announcedBy) return null;
+    if (announcedBy === DUMMY_PLAYER_ANNOUNCER_ID) {
+      return dummyHeroName ? `Dummy ${dummyHeroName} ended the round` : "Dummy player ended the round";
+    }
+    if (announcedBy === myPlayerId || announcedBy === myPlayer?.id) {
+      return "You announced end of round";
+    }
+    const announcer = state.players.find((entry) => entry.id === announcedBy);
+    const announcerName = announcer ? HERO_NAMES[announcer.hero] ?? formatEntityName(announcer.hero) : announcedBy;
+    return `${announcerName} announced end of round`;
+  })();
+
+  // Map standing: revealed Cities (conquered / total) and Keeps owned by local player.
+  let revealedCities = 0;
+  let conqueredCities = 0;
+  let ownedKeeps = 0;
+  const countedMegapolisAnchors = new Set<string>();
+  for (const hex of Object.values(state.map.hexes)) {
+    const site = hex.site;
+    if (!site || site.isDestroyed) continue;
+    if (site.siteType === SITE_TYPE_CITY) {
+      // Avoid double-counting 2-hex Megapolis cities.
+      if (site.partnerCoord) {
+        const keyA = `${hex.coord.q},${hex.coord.r}`;
+        const keyB = `${site.partnerCoord.q},${site.partnerCoord.r}`;
+        const canonical = keyA < keyB ? keyA : keyB;
+        if (countedMegapolisAnchors.has(canonical)) continue;
+        countedMegapolisAnchors.add(canonical);
+      }
+      revealedCities += 1;
+      if (site.isConquered) conqueredCities += 1;
+    } else if (site.siteType === SITE_TYPE_KEEP && site.isConquered && myPlayer && site.owner === myPlayer.id) {
+      ownedKeeps += 1;
+    }
+  }
+  const showMapStanding = revealedCities > 0 || ownedKeeps > 0;
+
   return (
     <>
       <header className={revealState === REVEAL_REVEALING ? "round-board round-board--arriving" : "round-board"}>
@@ -257,6 +308,69 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
               })}
             </ol>
           ) : null}
+          {finalTurnCause && !state.gameEnded && (
+            <div
+              className="round-board__final-turn"
+              role="status"
+              data-testid="round-board-final-turn"
+            >
+              <span className="round-board__final-turn-title">Final turn of the round</span>
+              <span className="round-board__final-turn-cause">{finalTurnCause}</span>
+            </div>
+          )}
+          {dummyPlayer && dummyHeroName && (
+            <div
+              className="round-board__dummy"
+              data-testid="round-board-dummy-clock"
+              data-low-deck={dummyLowDeck ? "true" : undefined}
+              title={
+                dummyLowDeck
+                  ? "Dummy deck nearly empty. Next dummy turn may end the round."
+                  : dummyPlayer.deckCount === 0
+                    ? "Dummy deck is empty. Round ends after your final turn."
+                    : `Dummy ${dummyHeroName} acts as the solo round timer`
+              }
+            >
+              <div className="round-board__dummy-header">
+                <span className="round-board__dummy-name">{`Dummy ${dummyHeroName}`}</span>
+                <span className="round-board__dummy-deck">
+                  {dummyPlayer.deckCount === 0
+                    ? "Deck empty"
+                    : `Deck ${dummyPlayer.deckCount} / Used ${dummyPlayer.discardCount}`}
+                </span>
+              </div>
+              {dummyPlayer.tacticId && (
+                <div className="round-board__dummy-tactic" data-testid="round-board-dummy-tactic">
+                  {dummyTacticMeta
+                    ? `#${dummyTacticMeta.order} ${dummyTacticMeta.name}`
+                    : formatEntityName(dummyPlayer.tacticId)}
+                </div>
+              )}
+            </div>
+          )}
+          {showMapStanding && (
+            <div
+              className="round-board__standing"
+              data-testid="round-board-map-standing"
+            >
+              {revealedCities > 0 && (
+                <span
+                  className="round-board__standing-pill"
+                  title={`${conqueredCities} of ${revealedCities} revealed ${revealedCities === 1 ? "city" : "cities"} conquered`}
+                >
+                  {`Cities ${conqueredCities} / ${revealedCities}`}
+                </span>
+              )}
+              {ownedKeeps > 0 && (
+                <span
+                  className="round-board__standing-pill"
+                  title={`You own ${ownedKeeps} ${ownedKeeps === 1 ? "Keep" : "Keeps"}. Ending your turn on or adjacent to an owned Keep raises your hand limit by +1 per owned Keep.`}
+                >
+                  {`Keeps ${ownedKeeps}`}
+                </span>
+              )}
+            </div>
+          )}
           {lowestSeal && (
             <div
               className="round-board__seals"

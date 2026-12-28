@@ -44,6 +44,8 @@ import {
   renderPursuingEnemies,
   renderRuinsTokens,
   renderShieldTokens,
+  renderSiteMarkers,
+  computeSiteMarkersSignature,
   renderBoardShape,
   type ExploreTarget,
   type EnemyFlipTarget,
@@ -172,11 +174,16 @@ export function useGameBoardRenderer({
   const [postFlipUpdateCounter, setPostFlipUpdateCounter] = useState(0);
   const [postIntroHeroCounter, setPostIntroHeroCounter] = useState(0);
 
+  const isNight = timeOfDay === TIME_OF_DAY_NIGHT;
   const mapSignatures = useMemo(
     () => computeMapRenderSignatures(map, pursuingEnemies),
     [map, pursuingEnemies]
   );
   const mapRenderSignature = mapSignatures.combined;
+  const siteMarkersSignature = useMemo(
+    () => computeSiteMarkersSignature(map, isNight),
+    [map, isNight]
+  );
   const shieldRenderKey = useMemo(
     () => computeShieldRenderKey(mapSignatures.shields, players),
     [mapSignatures.shields, players]
@@ -189,6 +196,7 @@ export function useGameBoardRenderer({
 
   // Store latest non-triggering values in refs so map/hero effects only run when their visual signatures change
   const latestMapRef = useRef(map);
+  const latestIsNightRef = useRef(isNight);
   const latestMapSignaturesRef = useRef(mapSignatures);
   const latestShieldRenderKeyRef = useRef(shieldRenderKey);
   const latestPlayersRef = useRef(players);
@@ -203,6 +211,7 @@ export function useGameBoardRenderer({
   // Sync refs in an effect declared before the map/hero effects so they see fresh values on commit
   useEffect(() => {
     latestMapRef.current = map;
+    latestIsNightRef.current = isNight;
     latestMapSignaturesRef.current = mapSignatures;
     latestShieldRenderKeyRef.current = shieldRenderKey;
     latestPlayersRef.current = players;
@@ -215,6 +224,7 @@ export function useGameBoardRenderer({
     hasHeroRightClickRef.current = hasHeroRightClick;
   }, [
     map,
+    isNight,
     mapSignatures,
     shieldRenderKey,
     players,
@@ -445,6 +455,7 @@ export function useGameBoardRenderer({
       if (didRenderShields) {
         renderShieldTokens(layers, currentMap.hexes, playersForShields);
       }
+      renderSiteMarkers(layers, currentMap.hexes, latestIsNightRef.current, revealingHexKeysRef.current);
       lastRenderedShieldKeyRef.current = resolvePostRenderShieldKey(
         lastRenderedShieldKeyRef.current,
         targetShieldKey,
@@ -850,6 +861,18 @@ export function useGameBoardRenderer({
     cameraReadyRef,
     heroContainersRef,
   ]);
+
+  useEffect(() => {
+    const layers = layersRef.current;
+    const currentMap = latestMapRef.current;
+    if (!isInitialized || !layers || !currentMap || !introPlayedRef.current) return;
+    renderSiteMarkers(
+      layers,
+      currentMap.hexes,
+      latestIsNightRef.current,
+      revealingHexKeysRef.current,
+    );
+  }, [isInitialized, siteMarkersSignature, revealingUpdateCounter, layersRef]);
 
   useHeroTokenRenderer({
     isInitialized,
