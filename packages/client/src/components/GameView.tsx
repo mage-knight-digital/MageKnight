@@ -6,10 +6,12 @@ import {
 } from "../rust/types";
 import { isAtlasLoaded, subscribeAtlasLoaded } from "../utils/cardAtlas";
 import { useGame } from "../hooks/useGame";
+import { useIsMyTurn } from "../hooks/useIsMyTurn";
 import { useMyPlayer } from "../hooks/useMyPlayer";
 import { useCinematic } from "../contexts/CinematicContext";
 import { useIsOverlayActive, useRegisterOverlay } from "../contexts/OverlayContext";
-import { UnifiedCardMenu } from "./CardInteraction";
+import { UnifiedCardMenu, useCardInteraction } from "./CardInteraction";
+import { CARD_INTERACTION_STATE_IDLE } from "./CardInteraction/types";
 import { WaitingOverlay } from "./WaitingOverlay";
 import { HeroAuctionView } from "./Setup/HeroAuctionView";
 import { PixiHexGrid } from "./GameBoard/PixiHexGrid";
@@ -74,6 +76,7 @@ import {
 } from "./Overlays/tacticDecision";
 import { PENDING_KIND_PLUNDER, PVP_PHASE_DEFENDER_ATTENDANCE } from "../rust/types";
 import { isUnitRewardActive, OFFER_PANE_UNITS, OfferView, type OfferPane } from "./OfferView";
+import { buildSiteParleyModel, SiteParleyBar, SiteParleyTray } from "./SiteParley";
 import { ReplayControls, PolicyInfoPanel } from "./Replay";
 import { ActivityFeed } from "./ActivityFeed/ActivityFeed";
 
@@ -88,13 +91,17 @@ export interface GameViewProps {
 export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {}) {
   // Re-render once when atlas.json finishes loading in parallel with Menu mount.
   useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
-  const { state, legalActions } = useGame();
+  const { state, legalActions, sendAction, epoch } = useGame();
   const myPlayer = useMyPlayer();
+  const isMyTurn = useIsMyTurn();
+  const { state: cardInteractionState } = useCardInteraction();
   const { isInCinematic } = useCinematic();
   const isOverlayActive = useIsOverlayActive();
   const [isOfferViewVisible, setIsOfferViewVisible] = useState(false);
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>(OFFER_PANE_UNITS);
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
+  const [isParleyTrayCollapsed, setIsParleyTrayCollapsed] = useState(false);
+  const [wasParleying, setWasParleying] = useState(false);
   const [assaultLauncherHost, setAssaultLauncherHost] = useState<HTMLElement | null>(null);
   const [preAttendanceTacticSessionKey, setPreAttendanceTacticSessionKey] = useState<string | null>(null);
 
@@ -163,6 +170,31 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   // Show combat overlay whenever state.combat is active, including during pending choice
   // resolution when combat actions may be temporarily paused while the player chooses.
   const activeCombat = state?.combat ?? null;
+
+  const isParleyActive = Boolean(
+    state &&
+      myPlayer &&
+      isMyTurn &&
+      myPlayer.isInteracting &&
+      activeCombat === null &&
+      state.pvpCombat == null &&
+      !effectiveOfferViewVisible,
+  );
+  if (wasParleying !== isParleyActive) {
+    setWasParleying(isParleyActive);
+    if (isParleyActive) {
+      setIsParleyTrayCollapsed(false);
+    }
+  }
+  const parleyModel = useMemo(
+    () => (isParleyActive && state && myPlayer ? buildSiteParleyModel(state, myPlayer, legalActions) : null),
+    [isParleyActive, state, myPlayer, legalActions],
+  );
+  const isParleyTrayVisible = isParleyActive && !isParleyTrayCollapsed && !isHealingOverlayOpen;
+  const isCardStaged = cardInteractionState.type !== CARD_INTERACTION_STATE_IDLE;
+  const handleToggleParleyTray = useCallback(() => {
+    setIsParleyTrayCollapsed((prev) => !prev);
+  }, []);
 
   // The whole table changes colour with the sky
   const timeOfDay = state?.timeOfDay;
@@ -308,6 +340,24 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
       <RoundBoard debugToggleRef={debugToggleRef} />
       <ManaSourceOverlay />
 
+      {parleyModel && (
+        <SiteParleyBar
+          model={parleyModel}
+          isTrayCollapsed={isParleyTrayCollapsed}
+          onToggleTray={handleToggleParleyTray}
+          onOpenOffer={handleOpenOffer}
+        />
+      )}
+      {parleyModel && isParleyTrayVisible && (
+        <SiteParleyTray
+          model={parleyModel}
+          epoch={epoch}
+          isYielding={isCardStaged || hasPending}
+          onDispatch={sendAction}
+          onOpenHealing={handleOpenHealing}
+        />
+      )}
+
       {/* Offer View - the three offers, laid out over the map (auto-opened for unit rewards) */}
       <OfferView
         isVisible={effectiveOfferViewVisible}
@@ -331,6 +381,7 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
         onOpenHealing={handleOpenHealing}
         onOpenOffer={handleOpenOffer}
         areOffersOpen={effectiveOfferViewVisible}
+        isParleyTrayVisible={isParleyTrayVisible}
         chronicle={chronicleNode}
         assaultLauncherRef={setAssaultLauncherHost}
       />

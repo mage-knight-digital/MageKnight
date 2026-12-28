@@ -16,6 +16,7 @@ import {
   formatEntityName,
   MANA_BLACK,
   MANA_GOLD,
+  PLAY_SIDEWAYS_AS_INFLUENCE,
   TIME_OF_DAY_DAY,
   type BasicManaColor,
   type SidewaysAs,
@@ -76,6 +77,7 @@ import "./UnifiedCardMenu.css";
 
 const UNANSWERED_PLAY_MS = 5000;
 const NOT_PLAYABLE_NOW = "Can't use now";
+const NOT_USABLE_DURING_PARLEY = "Not usable during parley";
 const POWERED_NOT_PLAYABLE_NOW = "Can't power now";
 /** A sideways card beside the stage is this share of the held card's height. */
 const SIDEWAYS_CARD_SHARE = 0.3;
@@ -130,12 +132,18 @@ function hasUsableManaColor(
   );
 }
 
-function getBasicDisabledReason(state: ClientGameState | null): string {
+export function getBasicDisabledReason(
+  state: ClientGameState | null,
+  player?: ClientPlayer | null,
+): string {
   const phase = state?.combat?.phase;
   if (phase === COMBAT_PHASE_RANGED_SIEGE) return "Ranged & Siege only";
   if (phase === COMBAT_PHASE_BLOCK) return "Block phase only";
   if (phase === COMBAT_PHASE_ASSIGN_DAMAGE) return "Not during damage";
   if (phase === COMBAT_PHASE_ATTACK) return "Attack phase only";
+  if (player?.isInteracting && !state?.combat && !state?.pvpCombat) {
+    return NOT_USABLE_DURING_PARLEY;
+  }
   return NOT_PLAYABLE_NOW;
 }
 
@@ -145,7 +153,7 @@ export function getPoweredDisabledReason(
   basicIsLegal: boolean,
   cardId?: CardId,
 ): string {
-  if (!basicIsLegal) return getBasicDisabledReason(state);
+  if (!basicIsLegal) return getBasicDisabledReason(state, player);
   if (state && state.source.dice.length > 0) {
     const requiredColor = cardId ? getCardManaColor(cardId) : null;
     if (requiredColor) {
@@ -501,7 +509,7 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
               aria-label="Play the basic effect"
             >
               {!options.basic.isLegal && (
-                <span className="card-stage__reason">{getBasicDisabledReason(state)}</span>
+                <span className="card-stage__reason">{getBasicDisabledReason(state, player)}</span>
               )}
             </button>
 
@@ -550,11 +558,21 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
             {options.sideways.map((option) => {
               const sideways = option.sidewaysAs && SIDEWAYS_LABELS[option.sidewaysAs];
               if (!sideways) return null;
+              const isParleyInfluenceSideways =
+                Boolean(player?.isInteracting) &&
+                !inCombat &&
+                state?.pvpCombat == null &&
+                option.sidewaysAs === PLAY_SIDEWAYS_AS_INFLUENCE;
               return (
                 <button
                   key={option.id}
                   type="button"
-                  className="card-stage__sideways-play"
+                  className={
+                    isParleyInfluenceSideways
+                      ? "card-stage__sideways-play card-stage__sideways-play--parley"
+                      : "card-stage__sideways-play"
+                  }
+                  data-parley-sideways={isParleyInfluenceSideways ? "true" : undefined}
                   style={{ width: sidewaysWidth, height: sidewaysHeight }}
                   onClick={() => handlePlay(option)}
                 >

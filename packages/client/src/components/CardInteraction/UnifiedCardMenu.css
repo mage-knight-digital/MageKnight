@@ -250,6 +250,13 @@
   cursor: pointer;
   transition: transform var(--dur-fast), box-shadow var(--dur-fast);
 }
+.card-stage__sideways-play--parley {
+  box-shadow: 0 0 0 2.5px var(--brass-rim), 0 0 0 4px var(--table-ink), var(--elev-3);
+}
+.card-stage__sideways-play--parley .card-stage__sideways-label {
+  border-top-color: var(--brass-rim);
+  color: var(--accent);
+}
 .card-stage__sideways-play:hover,
 .card-stage__sideways-play:focus-visible {
   outline: none;

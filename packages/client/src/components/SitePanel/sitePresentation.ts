@@ -8,6 +8,7 @@ import {
   RECRUIT_SITE_MAGE_TOWER,
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_CITY,
+  RECRUIT_SITE_CAMP,
   RECRUIT_SITE_MAGICAL_GLADE,
   SITE_GRAVEYARD,
   SITE_HIDDEN_VALLEY,
@@ -65,6 +66,7 @@ export function getRecruitSiteFromType(siteType: string): RecruitSite | null {
     case "mage_tower": return RECRUIT_SITE_MAGE_TOWER;
     case "monastery": return RECRUIT_SITE_MONASTERY;
     case "city": return RECRUIT_SITE_CITY;
+    case "refugee_camp": return RECRUIT_SITE_CAMP;
     case SITE_MAGICAL_GLADE:
     case SITE_HIDDEN_VALLEY:
       return RECRUIT_SITE_MAGICAL_GLADE;
@@ -79,11 +81,14 @@ export function getUnitsRecruitableAtSite(
   unitOffer: readonly string[],
   recruitSite: RecruitSite,
   isConquerAndHold = false,
+  isWhiteCity = false,
 ): Array<{ id: string; name: string }> {
   return unitOffer.flatMap((unitId) => {
     const unit = getUnit(unitId);
     if (!unit) return [];
     const eligible =
+      recruitSite === RECRUIT_SITE_CAMP ||
+      (recruitSite === RECRUIT_SITE_CITY && isWhiteCity) ||
       canRecruitAt(unit, recruitSite) ||
       (isConquerAndHold &&
         ((recruitSite === RECRUIT_SITE_KEEP && canRecruitAt(unit, RECRUIT_SITE_VILLAGE)) ||
@@ -136,7 +141,9 @@ export function formatSiteName(
  */
 export function getSiteIconType(siteType: string, cityColor?: string | null): SiteIconType | null {
   switch (siteType) {
-    case SITE_VOLKARES_CAMP: return "camp";
+    case SITE_VOLKARES_CAMP:
+    case "refugee_camp":
+      return "camp";
     case "dungeon": return "dungeon";
     case "tomb": return "tomb";
     case "monster_den": return "monster_den";

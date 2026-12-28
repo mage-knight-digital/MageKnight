@@ -86,6 +86,11 @@
   color: var(--resist-fire);
 }
 
+.turn-tally__note--parley {
+  margin: 0 0 0.5em;
+  color: var(--text-secondary);
+}
+
 .turn-tally__entry--none .turn-tally__points { color: var(--table-line); }
 
 .turn-tally__mana {

@@ -38,6 +38,7 @@ import {
 } from "../../rust/types";
 import { DeckDiscardIndicator } from "../Hand/DeckDiscardIndicator";
 import type { OfferPane } from "../OfferView";
+import { computeEffectiveParleyInfluence, hasUnspentParleyPurchases } from "../SiteParley";
 import { TableGlyph, TABLE_GLYPH_HEAL, TABLE_GLYPH_REST, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import { CombatMoves } from "./CombatMoves";
 import { FactionTokenControls } from "./FactionTokenControls";
@@ -55,6 +56,8 @@ export interface TurnActionsProps {
   onOpenOffer?: (pane: OfferPane) => void;
   /** The offers are on show, so the site's moves make way for the prices beside the plate */
   areOffersOpen?: boolean;
+  /** True when the diegetic SiteParleyTray is expanded (omits duplicate site commerce buttons in FreeMoves). */
+  isParleyTrayVisible?: boolean;
   /** The chronicle, which hangs on the plate's top edge */
   chronicle?: ReactNode;
   /** Receives the slot where CooperativeAssaultOverlay and VolkareCoopOverlay put their buttons */
@@ -77,15 +80,23 @@ export interface TurnSealState {
 export function resolveTurnSealState(
   turnOptions: TurnOptions,
   isMyTurn: boolean,
-  hasTactic: boolean
+  hasTactic: boolean,
+  hasUnspentParley = false,
 ): TurnSealState {
   const isForfeit = turnOptions.canForfeitTurn && turnOptions.forfeitTurnAction != null;
   const action = isForfeit ? turnOptions.forfeitTurnAction : turnOptions.endTurnAction;
+  const disabled = !isMyTurn || !hasTactic || action == null;
+  const isDemoted = !isForfeit && !disabled && hasUnspentParley;
   return {
     action,
     label: isForfeit ? "Forfeit" : "End Turn",
-    title: isForfeit ? "Forfeit your turn" : "End your turn",
-    disabled: !isMyTurn || !hasTactic || action == null,
+    title: isForfeit
+      ? "Forfeit your turn"
+      : isDemoted
+        ? "You can still spend Influence here. End your turn"
+        : "End your turn",
+    disabled,
+    ...(isDemoted ? { isDemoted: true } : {}),
   };
 }
 
@@ -246,7 +257,7 @@ export function TurnSealButton({
   );
 }
 
-export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false, chronicle, assaultLauncherRef }: TurnActionsProps = {}) {
+export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false, isParleyTrayVisible = false, chronicle, assaultLauncherRef }: TurnActionsProps = {}) {
   const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { isIntroComplete } = useGameIntro();
@@ -340,7 +351,11 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
       ? resolvePvpCombatSealState(state.pvpCombat, legalActions, isMyTurn)
       : null;
   const activeSeal = combatSeal ?? pvpSeal;
-  const sealState = activeSeal ?? resolveTurnSealState(turnOptions, isMyTurn, hasTactic);
+  const unspentParleyPurchases =
+    !activeSeal && hasUnspentParleyPurchases(player, siteActions);
+  const sealState =
+    activeSeal ??
+    resolveTurnSealState(turnOptions, isMyTurn, hasTactic, unspentParleyPurchases);
 
   // Ctrl+Z / Cmd+Z keyboard shortcut for undo
   useEffect(() => {
@@ -402,17 +417,37 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
   const blockedInteractionReason = isMyTurn
     ? getBlockedSiteInteractionReason(player, getCurrentSite(state, player))
     : null;
+  const effectiveParleyInfluence =
+    player.isInteracting && !state.combat && state.pvpCombat == null
+      ? computeEffectiveParleyInfluence(state, player, legalActions).effectiveInfluence
+      : undefined;
+  const showParleyEndTurnHint =
+    showSeal &&
+    !activeSeal &&
+    isMyTurn &&
+    hasTactic &&
+    !areOffersOpen &&
+    player.isInteracting &&
+    sealState.disabled &&
+    !player.playedCardFromHandThisTurn;
 
   return (
     <section className="turn-plate" aria-label="Your turn">
       {chronicle}
-      {showSeal && <TurnTally player={player} combat={state.combat} pvpCombat={state.pvpCombat ?? null} />}
+      {showSeal && (
+        <TurnTally
+          player={player}
+          combat={state.combat}
+          pvpCombat={state.pvpCombat ?? null}
+          effectiveParleyInfluence={effectiveParleyInfluence}
+        />
+      )}
       {showSeal && !activeSeal && !areOffersOpen && blockedInteractionReason && (
         <p className="turn-tally__note" role="status" data-testid="blocked-site-interaction-note">
           {blockedInteractionReason}
         </p>
       )}
-      {showSeal && (activeSeal ? <CombatMoves phaseMove={activeSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} />)}
+      {showSeal && (activeSeal ? <CombatMoves phaseMove={activeSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} isParleyTrayVisible={isParleyTrayVisible} />)}
       {showSeal && isMyTurn && (activeSeal || !areOffersOpen) && (
         <MagicalSealControls
           magicalSeals={state.magicalSeals}
@@ -442,6 +477,16 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
         >
           Announce the end of the round
         </button>
+      )}
+
+      {showParleyEndTurnHint && (
+        <p
+          className="turn-tally__note turn-tally__note--parley"
+          role="status"
+          data-testid="parley-end-turn-hint"
+        >
+          Play a card to finish, or Undo to leave parley.
+        </p>
       )}
 
       <div className="turn-plate__body">

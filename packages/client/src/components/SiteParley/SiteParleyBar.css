@@ -1,0 +1,212 @@
+/* Top-center tabletop plate during Site Parley Mode (spatial twin of CombatPhaseTrack). */
+.parley-bar {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  z-index: 160;
+  box-sizing: border-box;
+  max-width: min(92vw, 62em);
+  padding: 0.42em 1.1em 0.48em;
+  font-size: var(--table-unit);
+  color: var(--text-primary);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  box-shadow: var(--elev-plate);
+  transform: translateX(-50%);
+  animation: parley-bar-arrive 0.28s var(--ease-out-expo);
+}
+
+@keyframes parley-bar-arrive {
+  from {
+    transform: translate(-50%, -100%);
+  }
+}
+
+.parley-bar__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em 0.85em;
+}
+
+.parley-bar__identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42em;
+  min-width: 0;
+}
+
+.parley-bar__icon {
+  flex: none;
+}
+
+.parley-bar__title {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: max(14px, 1.32em);
+  font-weight: 400;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+/* Status pill (non-interactive): rounded capsule + parchment surface distinguishes it from buttons. */
+.parley-bar__influence {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.34em;
+  padding: 0.16em 0.7em 0.2em;
+  border-radius: 999px;
+  border: 1px solid var(--brass-trim);
+  background: var(--parchment-surface);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.25;
+}
+
+.parley-bar__influence-glyph {
+  flex: none;
+  color: var(--accent);
+}
+
+.parley-bar__influence-value {
+  display: inline-block;
+  font-size: max(13px, 1.02em);
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.parley-bar__influence-value--changed {
+  animation: parley-influence-land 0.34s var(--ease-out-expo);
+}
+
+@keyframes parley-influence-land {
+  from {
+    transform: scale(1.24);
+    color: var(--accent);
+  }
+}
+
+.parley-bar__breakdown {
+  font-size: max(12px, 0.85em);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.parley-bar__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42em;
+}
+
+/* Square-cut tabletop utility button matching TurnPlate buttons. */
+.parley-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0.2em 0.62em 0.24em;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.88em);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--text-primary);
+  background: var(--table-lit);
+  border: 1px solid var(--iron-edge);
+  border-radius: var(--radius-xs);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
+  cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+}
+
+.parley-bar__btn:hover {
+  background: color-mix(in srgb, var(--table-lit) 78%, var(--table-line));
+  border-color: var(--brass-trim);
+}
+
+.parley-bar__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.parley-bar__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0.18em 0.45em;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.86em);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: color var(--dur-fast), border-color var(--dur-fast), background var(--dur-fast);
+}
+
+.parley-bar__link:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--table-lit) 65%, transparent);
+  border-color: var(--brass-subtle);
+}
+
+.parley-bar__link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.parley-bar__instruction {
+  margin: 0.24em 0 0;
+  font-size: max(12px, 0.92em);
+  line-height: 1.25;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--text-secondary);
+}
+
+.parley-bar--compact {
+  padding: 0.34em 0.65em 0.38em;
+}
+
+.parley-bar--compact .parley-bar__row {
+  gap: 0.25em 0.5em;
+}
+
+.parley-bar--compact .parley-bar__title {
+  font-size: max(13px, 1.12em);
+}
+
+.parley-bar--compact .parley-bar__influence {
+  padding: 0.12em 0.54em 0.14em;
+}
+
+.parley-bar--compact .parley-bar__instruction {
+  margin-top: 0.18em;
+  font-size: max(12px, 0.86em);
+}
+
+@media (max-height: 760px) {
+  .parley-bar {
+    padding: 0.3em 0.85em 0.34em;
+  }
+
+  .parley-bar__instruction {
+    margin-top: 0.16em;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .parley-bar,
+  .parley-bar__influence-value--changed {
+    animation: none;
+  }
+}

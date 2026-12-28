@@ -11,6 +11,7 @@ import {
   type OfferPane,
 } from "../OfferView";
 import { buildSiteActionItems, type SiteAction } from "../SiteActionList";
+import { describeSiteArrivalPreview, PARLEY_HOSTED_SITE_ITEM_IDS } from "../SiteParley";
 
 const SITE_OFFER_PANES: Partial<Record<SiteAction["kind"], OfferPane>> = {
   openUnitOffer: OFFER_PANE_UNITS,
@@ -51,20 +52,33 @@ export function getFreeMoves(legalActions: readonly LegalAction[], player: Clien
 
 interface FreeMovesProps {
   readonly onOpenOffer?: (pane: OfferPane) => void;
+  /** Suppress site-commerce buttons already hosted by the expanded SiteParleyTray. */
+  readonly isParleyTrayVisible?: boolean;
 }
 
 /**
  * Moves outside a fight: what the site under your hero offers, and what belongs
  * to no card in your hand. Healing has a button of its own on the plate.
  */
-export function FreeMoves({ onOpenOffer }: FreeMovesProps) {
-  const { legalActions, sendAction } = useGame();
+export function FreeMoves({ onOpenOffer, isParleyTrayVisible = false }: FreeMovesProps) {
+  const { state, legalActions, sendAction } = useGame();
   const player = useMyPlayer();
   // Plundering is asked at the start of the turn, by PlunderDecisionOverlay.
-  const siteItems = buildSiteActionItems({
+  const rawSiteItems = buildSiteActionItems({
     ...extractSiteActions(legalActions as LegalAction[]),
     plunderAction: undefined,
   });
+  const arrivalPreview =
+    state && player && rawSiteItems.some((item) => item.id === "interact")
+      ? describeSiteArrivalPreview(state, player)
+      : null;
+  const siteItems = rawSiteItems
+    .filter((item) => !(isParleyTrayVisible && PARLEY_HOSTED_SITE_ITEM_IDS.has(item.id)))
+    .map((item) =>
+      item.id === "interact" && arrivalPreview
+        ? { ...item, detail: arrivalPreview }
+        : item,
+    );
 
   const buttons = siteItems.flatMap(({ id, label, detail, siteAction }) => {
     if (siteAction.kind === "legalAction") {

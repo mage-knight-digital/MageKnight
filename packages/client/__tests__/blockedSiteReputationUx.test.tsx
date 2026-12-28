@@ -363,7 +363,7 @@ describe("blocked site interaction at X-space reputation (-7)", () => {
 
       dom.render(renderPanel(null));
       expect(dom.query('[data-testid="site-panel-blocked-reason"]')).toBeNull();
-      expect(dom.container.textContent).toContain("Scouting mode - move here to interact");
+      expect(dom.container.textContent).toContain("Scouting mode. Move here to interact.");
     } finally {
       dom.unmount();
     }
