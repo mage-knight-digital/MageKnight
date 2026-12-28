@@ -234,14 +234,14 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
             className="hero-mat__level"
             title={
               isXSpaceReputation
-                ? `Reputation ${X_SPACE_REPUTATION} (X): locals refuse to interact. Defeat rampaging enemies or raise reputation to interact again.`
+                ? `Reputation ${X_SPACE_REPUTATION} (X): normally blocks site interaction unless reputation is ignored. Defeat rampaging enemies or raise reputation to interact again.`
                 : undefined
             }
           >
             Level {player.level}, reputation {isXSpaceReputation ? `${reputation} (X)` : reputation}
             {isXSpaceReputation && (
               <span className="hero-mat__rep-x" data-testid="hero-mat-rep-x">
-                No interaction
+                {player.siteInteractionBlockedByReputation ? "No interaction" : "Normally blocks interaction"}
               </span>
             )}
           </p>

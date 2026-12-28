@@ -164,7 +164,13 @@ describe("blocked site interaction at X-space reputation (-7)", () => {
     try {
       expect(dom.container.textContent).toContain(`reputation ${X_SPACE_REPUTATION} (X)`);
       expect(dom.query('[data-testid="hero-mat-rep-x"]')?.textContent).toBe("No interaction");
-      expect(dom.query(".hero-mat__level")?.getAttribute("title")).toContain("raise reputation");
+      expect(dom.query(".hero-mat__level")?.getAttribute("title")).toContain("unless reputation is ignored");
+
+      dom.render(renderHeroMat(makeBlockedPlayer({
+        siteInteractionBlockedByReputation: false,
+      })));
+      expect(dom.container.textContent).toContain(`reputation ${X_SPACE_REPUTATION} (X)`);
+      expect(dom.query('[data-testid="hero-mat-rep-x"]')?.textContent).toBe("Normally blocks interaction");
 
       dom.render(renderHeroMat(makeBlockedPlayer({
         reputation: X_SPACE_REPUTATION + 1,
