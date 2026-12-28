@@ -336,12 +336,24 @@ describe("Setup Variants Encyclopedia & Flow Clarity (Pass 2 Wave 1)", () => {
   it("frames Catch-up rules, announces Higher-Level Start and Magical Seals switches, and keeps Megapolis visible when blocked by Volkare's Camp", () => {
     const dom = mountInDom(<SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} />);
     try {
-      // 1. Catch-up rules sub-ledger groups Magical Seals, Ghostly Attacks, and Envy & Pity
+      // 1. Catch-up rules sub-ledger groups Magical Seals, Ghostly Attacks (Off/On segmented), and Envy & Pity
       const catchup = dom.query('[data-testid="catch-up-rules-group"]');
       expect(catchup).not.toBeNull();
       expect(catchup?.textContent).toContain(CATCHUP_GROUP_CAPTION);
       expect(catchup?.querySelector('[data-testid="magical-seals-option-mild"]')).not.toBeNull();
-      expect(catchup?.querySelector('[data-testid="ghostly-attacks-toggle"]')).not.toBeNull();
+      const ghostlyOff = catchup?.querySelector(
+        '[data-testid="ghostly-attacks-option-off"]'
+      ) as HTMLButtonElement | null;
+      const ghostlyOn = catchup?.querySelector(
+        '[data-testid="ghostly-attacks-option-on"]'
+      ) as HTMLButtonElement | null;
+      expect(ghostlyOff?.getAttribute("aria-pressed")).toBe("true");
+      expect(ghostlyOn?.getAttribute("aria-pressed")).toBe("false");
+      act(() => ghostlyOn?.click());
+      expect(ghostlyOn?.getAttribute("aria-pressed")).toBe("true");
+      expect(ghostlyOff?.getAttribute("aria-pressed")).toBe("false");
+      act(() => ghostlyOff?.click());
+      expect(ghostlyOff?.getAttribute("aria-pressed")).toBe("true");
       expect(catchup?.querySelector('[data-testid="envy-and-pity-option-normal"]')).not.toBeNull();
 
       // 2. Higher-Level Start <-> Magical Seals inline conflict note and polite live notice
@@ -469,10 +481,13 @@ describe("Setup Variants Encyclopedia & Flow Clarity (Pass 2 Wave 1)", () => {
         "two-hex Double City"
       );
 
-      // Clicking "Show rule notes" expands full recall list
+      // Clicking "Show rule notes" expands full recall list without clipping
       act(() => toggle.click());
       expect(toggle.textContent).toBe("Hide rule notes");
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      const expandedList = dom.query(".setup-march__rules-list");
+      expect(expandedList).not.toBeNull();
+      expect(expandedList?.classList.contains("is-scrollable")).toBe(false);
       expect(dom.query('[data-testid="march-active-rules"]')?.textContent).toContain(
         VARIANT_LABEL_RANDOM_CITIES
       );
@@ -481,6 +496,39 @@ describe("Setup Variants Encyclopedia & Flow Clarity (Pass 2 Wave 1)", () => {
       );
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("omits Players selector on Solo Volkare's Return and provides compact Volkare Combat/Race inspection", () => {
+    const soloDom = mountInDom(<SetupScreen scenarioFilter={SETUP_FILTER_SOLO} />);
+    try {
+      act(() => findButton(soloDom, "Volkare's Return").click());
+      expect(soloDom.query('[aria-label="Number of players"]') === null).toBe(true);
+      const combatRulesBtn = soloDom.query(
+        `[data-testid="variant-rules-btn-${VARIANT_KEY_VOLKARE_COMBAT_LEVEL}"]`
+      ) as HTMLButtonElement;
+      expect(combatRulesBtn).not.toBeNull();
+      act(() => combatRulesBtn.click());
+      expect(soloDom.query('[data-testid="variant-detail-card"]')?.textContent).toContain(
+        "Legendary"
+      );
+      const raceRulesBtn = soloDom.query(
+        `[data-testid="variant-rules-btn-${VARIANT_KEY_VOLKARE_RACE_LEVEL}"]`
+      ) as HTMLButtonElement;
+      act(() => raceRulesBtn.click());
+      expect(soloDom.query('[data-testid="variant-detail-card"]')?.textContent).toContain(
+        "Thrilling"
+      );
+    } finally {
+      soloDom.unmount();
+    }
+
+    const hotseatDom = mountInDom(<SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} />);
+    try {
+      act(() => findButton(hotseatDom, "Volkare's Return").click());
+      expect(hotseatDom.query('[aria-label="Number of players"]')).not.toBeNull();
+    } finally {
+      hotseatDom.unmount();
     }
   });
 });

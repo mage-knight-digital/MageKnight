@@ -269,6 +269,7 @@ interface AdventureStepProps {
   readonly selectedScenarioKey: SetupScenarioKey;
   readonly scenario: SetupScenarioOption;
   readonly playerCount: number;
+  readonly allowMultiplePlayers?: boolean;
   readonly mapTiles?: readonly ScenarioMapTile[];
   readonly isLaunchable: boolean;
   readonly nextLabel?: string;
@@ -359,6 +360,7 @@ export function AdventureStep({
   selectedScenarioKey,
   scenario,
   playerCount,
+  allowMultiplePlayers = true,
   mapTiles,
   isLaunchable,
   nextLabel = "Take your seats",
@@ -1032,21 +1034,27 @@ export function AdventureStep({
               ))}
             </dl>
 
-            {playerCounts.length > 1 && (
-              <div className="setup-feature__option" role="group" aria-label="Number of players">
+            {allowMultiplePlayers && playerCounts.length > 1 && (
+              <div
+                className="setup-feature__option setup-feature__option--inline"
+                role="group"
+                aria-label="Number of players"
+              >
                 <span className="setup-feature__option-label">Players</span>
-                {playerCounts.map((count) => (
-                  <button
-                    key={`count-${count}`}
-                    type="button"
-                    className={`setup-toggle setup-toggle--count ${playerCount === count ? "is-on" : ""}`}
-                    onClick={() => onPlayerCountChange(count)}
-                    aria-pressed={playerCount === count}
-                    aria-label={`${count} players`}
-                  >
-                    {count}
-                  </button>
-                ))}
+                <div className="setup-feature__option-controls">
+                  {playerCounts.map((count) => (
+                    <button
+                      key={`count-${count}`}
+                      type="button"
+                      className={`setup-toggle setup-toggle--count ${playerCount === count ? "is-on" : ""}`}
+                      onClick={() => onPlayerCountChange(count)}
+                      aria-pressed={playerCount === count}
+                      aria-label={`${count} players`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1108,50 +1116,81 @@ export function AdventureStep({
                   onVolkareCombatLevelChange &&
                   onVolkareRaceLevelChange && (
                     <div
-                      className="setup-scenario-options__stack"
+                      className="setup-volkare-difficulty"
                       role="group"
                       aria-label="Volkare difficulty"
                     >
-                      <VariantRow
-                        variantKey={VARIANT_KEY_VOLKARE_COMBAT_LEVEL}
-                        rowLabel="Combat Level"
-                        isActive={volkareCombatLevel !== "heroic"}
-                        isInspected={inspectedVariantKey === VARIANT_KEY_VOLKARE_COMBAT_LEVEL}
-                        isPinned={pinnedVariantKey === VARIANT_KEY_VOLKARE_COMBAT_LEVEL}
-                        {...sharedRowHandlers}
+                      <div
+                        className={`setup-volkare-difficulty__row ${inspectedVariantKey === VARIANT_KEY_VOLKARE_COMBAT_LEVEL ? "is-inspected" : ""}`}
+                        data-variant-row={VARIANT_KEY_VOLKARE_COMBAT_LEVEL}
+                        onMouseEnter={() => handleRowMouseEnter(VARIANT_KEY_VOLKARE_COMBAT_LEVEL)}
+                        onMouseLeave={handleRowMouseLeave}
+                        onFocus={() => handleRowFocus(VARIANT_KEY_VOLKARE_COMBAT_LEVEL)}
+                        onBlur={(event) => handleRowBlur(VARIANT_KEY_VOLKARE_COMBAT_LEVEL, event)}
                       >
-                        {VOLKARE_COMBAT_LEVELS.map((level) => (
-                          <button
-                            key={level}
-                            type="button"
-                            className={`setup-toggle ${volkareCombatLevel === level ? "is-on" : ""}`}
-                            onClick={() => onVolkareCombatLevelChange(level)}
-                            aria-pressed={volkareCombatLevel === level}
-                          >
-                            {formatVolkareDifficultyLabel(level)}
-                          </button>
-                        ))}
-                      </VariantRow>
-                      <VariantRow
-                        variantKey={VARIANT_KEY_VOLKARE_RACE_LEVEL}
-                        rowLabel="Race Level"
-                        isActive={volkareRaceLevel !== "fair"}
-                        isInspected={inspectedVariantKey === VARIANT_KEY_VOLKARE_RACE_LEVEL}
-                        isPinned={pinnedVariantKey === VARIANT_KEY_VOLKARE_RACE_LEVEL}
-                        {...sharedRowHandlers}
+                        <span className="setup-volkare-difficulty__label">Combat Level</span>
+                        <div className="setup-volkare-difficulty__controls">
+                          {VOLKARE_COMBAT_LEVELS.map((level) => (
+                            <button
+                              key={level}
+                              type="button"
+                              className={`setup-toggle setup-toggle--compact-option ${volkareCombatLevel === level ? "is-on" : ""}`}
+                              onClick={() => onVolkareCombatLevelChange(level)}
+                              aria-pressed={volkareCombatLevel === level}
+                            >
+                              {formatVolkareDifficultyLabel(level)}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          className={`setup-variant-row__rules-btn setup-variant-row__rules-btn--icon ${pinnedVariantKey === VARIANT_KEY_VOLKARE_COMBAT_LEVEL ? "is-pinned" : ""}`}
+                          aria-label="Read rules for Volkare Combat Level"
+                          aria-pressed={pinnedVariantKey === VARIANT_KEY_VOLKARE_COMBAT_LEVEL}
+                          data-testid={`variant-rules-btn-${VARIANT_KEY_VOLKARE_COMBAT_LEVEL}`}
+                          onClick={() => handleTogglePin(VARIANT_KEY_VOLKARE_COMBAT_LEVEL)}
+                        >
+                          ?
+                        </button>
+                      </div>
+
+                      <div
+                        className={`setup-volkare-difficulty__row ${inspectedVariantKey === VARIANT_KEY_VOLKARE_RACE_LEVEL ? "is-inspected" : ""}`}
+                        data-variant-row={VARIANT_KEY_VOLKARE_RACE_LEVEL}
+                        onMouseEnter={() => handleRowMouseEnter(VARIANT_KEY_VOLKARE_RACE_LEVEL)}
+                        onMouseLeave={handleRowMouseLeave}
+                        onFocus={() => handleRowFocus(VARIANT_KEY_VOLKARE_RACE_LEVEL)}
+                        onBlur={(event) => handleRowBlur(VARIANT_KEY_VOLKARE_RACE_LEVEL, event)}
                       >
-                        {VOLKARE_RACE_LEVELS.map((level) => (
-                          <button
-                            key={level}
-                            type="button"
-                            className={`setup-toggle ${volkareRaceLevel === level ? "is-on" : ""}`}
-                            onClick={() => onVolkareRaceLevelChange(level)}
-                            aria-pressed={volkareRaceLevel === level}
-                          >
-                            {formatVolkareDifficultyLabel(level)}
-                          </button>
-                        ))}
-                      </VariantRow>
+                        <span className="setup-volkare-difficulty__label">Race Level</span>
+                        <div className="setup-volkare-difficulty__controls">
+                          {VOLKARE_RACE_LEVELS.map((level) => (
+                            <button
+                              key={level}
+                              type="button"
+                              className={`setup-toggle setup-toggle--compact-option ${volkareRaceLevel === level ? "is-on" : ""}`}
+                              onClick={() => onVolkareRaceLevelChange(level)}
+                              aria-pressed={volkareRaceLevel === level}
+                            >
+                              {formatVolkareDifficultyLabel(level)}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          className={`setup-variant-row__rules-btn setup-variant-row__rules-btn--icon ${pinnedVariantKey === VARIANT_KEY_VOLKARE_RACE_LEVEL ? "is-pinned" : ""}`}
+                          aria-label="Read rules for Volkare Race Level"
+                          aria-pressed={pinnedVariantKey === VARIANT_KEY_VOLKARE_RACE_LEVEL}
+                          data-testid={`variant-rules-btn-${VARIANT_KEY_VOLKARE_RACE_LEVEL}`}
+                          onClick={() => handleTogglePin(VARIANT_KEY_VOLKARE_RACE_LEVEL)}
+                        >
+                          ?
+                        </button>
+                      </div>
+
+                      <p className="setup-volkare-difficulty__subtitle">
+                        Sets City and Volkare army strength, march pace, and final score multiplier.
+                      </p>
                     </div>
                   )}
 
@@ -1460,15 +1499,25 @@ export function AdventureStep({
                                 className="setup-variant-row__segment-group"
                                 role="group"
                                 aria-label={VARIANT_LABEL_GHOSTLY_ATTACKS}
+                                data-testid="ghostly-attacks-toggle"
                               >
+                                <button
+                                  type="button"
+                                  className={`setup-toggle ${!ghostlyAttacks ? "is-on" : ""}`}
+                                  aria-pressed={!ghostlyAttacks}
+                                  data-testid="ghostly-attacks-option-off"
+                                  onClick={() => onGhostlyAttacksChange(false)}
+                                >
+                                  Off
+                                </button>
                                 <button
                                   type="button"
                                   className={`setup-toggle ${ghostlyAttacks ? "is-on" : ""}`}
                                   aria-pressed={ghostlyAttacks}
-                                  data-testid="ghostly-attacks-toggle"
-                                  onClick={() => onGhostlyAttacksChange(!ghostlyAttacks)}
+                                  data-testid="ghostly-attacks-option-on"
+                                  onClick={() => onGhostlyAttacksChange(true)}
                                 >
-                                  {ghostlyAttacks ? "On" : "Off"}
+                                  On
                                 </button>
                               </div>
                             </VariantRow>

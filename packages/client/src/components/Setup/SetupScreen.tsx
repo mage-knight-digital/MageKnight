@@ -2083,6 +2083,7 @@ export function SetupScreen({
           selectedScenarioKey={selectedScenarioKey}
           scenario={scenario}
           playerCount={playerCount}
+          allowMultiplePlayers={scenarioFilter !== SETUP_FILTER_SOLO}
           mapTiles={mapTiles}
           isLaunchable={isLaunchable}
           nextLabel={

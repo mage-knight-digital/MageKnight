@@ -190,7 +190,7 @@
    ============================================================ */
 .setup-adventure {
   display: grid;
-  grid-template-columns: clamp(14rem, 19.5vw, 20.5rem) clamp(21.5rem, 33vw, 33.5rem) minmax(0, 1fr);
+  grid-template-columns: clamp(13.5rem, 19vw, 20rem) clamp(23rem, 35vw, 35rem) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   grid-template-areas: "list detail map" "list next map";
   column-gap: clamp(0.85rem, 1.8vw, 1.85rem);
@@ -407,12 +407,15 @@ button.setup-choice:hover:not(.is-selected) {
 .setup-feature__facts dd { margin: 0; color: var(--day-text); font-weight: 500; }
 .setup-feature__option { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 .setup-feature__option-label { flex-basis: 100%; font-family: var(--day-font-text); font-size: max(13px, 0.92rem); color: var(--day-brass); }
+.setup-feature__option--inline { flex-wrap: nowrap; gap: 0.55rem; }
+.setup-feature__option--inline .setup-feature__option-label { flex-basis: auto; flex-shrink: 0; }
+.setup-feature__option-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 
 /* Expansions row with integrated inspection trigger (works even on required/disabled chips). */
 .setup-expansions-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.34rem;
+  gap: 0.3rem;
 }
 .setup-expansion-chip {
   display: inline-flex;
@@ -420,16 +423,17 @@ button.setup-choice:hover:not(.is-selected) {
   border-radius: 3px;
 }
 .setup-expansion-chip .setup-toggle {
-  min-height: 30px;
-  padding: 0.26rem 0.56rem;
-  font-size: max(12px, 0.88rem);
+  gap: 0.32rem;
+  min-height: 29px;
+  padding: 0.22rem 0.44rem;
+  font-size: max(12px, 0.83rem);
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
 .setup-expansion-chip__rules {
-  min-width: 24px;
-  min-height: 30px;
-  padding: 0 0.38rem;
+  min-width: 22px;
+  min-height: 29px;
+  padding: 0 0.32rem;
   border: 1px solid var(--day-brass-subtle);
   border-left: 0;
   border-radius: 0 3px 3px 0;
@@ -467,8 +471,57 @@ button.setup-choice:hover:not(.is-selected) {
   background: color-mix(in srgb, var(--table-deep) 60%, transparent);
   overflow: hidden;
 }
-.setup-scenario-options__stack {
+.setup-volkare-difficulty {
   display: grid;
+  gap: 0;
+}
+.setup-volkare-difficulty__row {
+  display: grid;
+  grid-template-columns: 5.3rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.52rem;
+  border-left: 2px solid transparent;
+  transition: background 0.15s, border-color 0.15s;
+}
+.setup-volkare-difficulty__row + .setup-volkare-difficulty__row {
+  border-top: 1px solid var(--day-brass-subtle);
+}
+.setup-volkare-difficulty__row.is-inspected {
+  background: color-mix(in srgb, var(--table-lit) 52%, transparent);
+  border-left-color: var(--day-brass);
+}
+.setup-volkare-difficulty__label {
+  font-family: var(--day-font-text);
+  font-size: max(12px, 0.84rem);
+  font-weight: 600;
+  color: var(--day-text);
+  white-space: nowrap;
+}
+.setup-volkare-difficulty__controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.24rem;
+}
+.setup-toggle--compact-option {
+  min-height: 27px;
+  padding: 0.16rem 0.56rem;
+  font-size: max(12px, 0.84rem);
+}
+.setup-variant-row__rules-btn--icon {
+  min-width: 24px;
+  padding: 0.1rem 0.34rem;
+  font-weight: 600;
+}
+.setup-volkare-difficulty__subtitle {
+  margin: 0;
+  padding: 0.24rem 0.52rem 0.3rem;
+  border-top: 1px solid rgb(154 129 80 / 0.2);
+  font-family: var(--day-font-text);
+  font-size: max(12px, 0.8rem);
+  line-height: 1.28;
+  color: var(--text-secondary);
 }
 
 /* Collapsible Variants Encyclopedia */
@@ -1029,7 +1082,7 @@ button.setup-choice:hover:not(.is-selected) {
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
 }
-.setup-toggle:not(.setup-toggle--count):not(.setup-day-night__step):not(.setup-day-night__slot):not(.setup-toggle--compact)::before {
+.setup-toggle:not(.setup-toggle--count):not(.setup-day-night__step):not(.setup-day-night__slot):not(.setup-toggle--compact):not(.setup-toggle--compact-option)::before {
   content: "";
   flex: none;
   width: 0.72rem;
@@ -1054,7 +1107,7 @@ button.setup-choice:hover:not(.is-selected) {
     inset 0 1px 0 rgb(255 244 202 / 0.24),
     0 2px 6px rgb(6 9 16 / 0.45);
 }
-.setup-toggle.is-on:not(.setup-toggle--count):not(.setup-day-night__step):not(.setup-day-night__slot):not(.setup-toggle--compact)::before {
+.setup-toggle.is-on:not(.setup-toggle--count):not(.setup-day-night__step):not(.setup-day-night__slot):not(.setup-toggle--compact):not(.setup-toggle--compact-option)::before {
   background: var(--day-accent);
   border-color: #fff4cc;
   box-shadow: inset 0 0 0 2px var(--day-accent-ink);
@@ -1329,10 +1382,15 @@ button.setup-choice:hover:not(.is-selected) {
 
 .setup-march {
   grid-template-columns: clamp(24rem, 44vw, 46rem) minmax(0, 1fr);
-  /* Brief and party size naturally with zero overlap; row 3 absorbs remaining viewport height for the map. */
-  grid-template-rows: auto auto 1fr;
+  /* Explicit max-content tracks guarantee row 2 never shrinks under row 3 actions when expanded. */
+  grid-template-rows: max-content max-content minmax(max-content, 1fr);
   grid-template-areas: "brief map" "heroes map" "actions map";
   overflow-y: auto;
+}
+.setup-march .setup-adventure__map-frame {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 4rem);
 }
 .setup-march__brief { grid-area: brief; display: grid; gap: clamp(0.45rem, 1.2vh, 0.85rem); padding: clamp(0.5rem, 1.8vh, 1.45rem) 0 clamp(0.4rem, 1.1vh, 0.8rem) var(--day-gutter); }
 .setup-march .setup-feature__title {
@@ -1402,13 +1460,6 @@ button.setup-choice:hover:not(.is-selected) {
   list-style: none;
   display: grid;
   gap: 0.36rem;
-}
-.setup-march__rules-list.is-scrollable {
-  max-height: min(24vh, 13rem);
-  overflow-y: auto;
-  padding-right: 0.3rem;
-  scrollbar-width: thin;
-  scrollbar-color: var(--day-brass-rim) transparent;
 }
 .setup-march__rule-item {
   display: grid;
@@ -1480,7 +1531,7 @@ button.setup-choice:hover:not(.is-selected) {
 }
 .setup-march__party {
   grid-area: heroes;
-  min-height: min-content;
+  min-height: max-content;
   display: flex;
   flex-direction: column;
   gap: clamp(0.45rem, 1.2vh, 0.8rem);
@@ -1488,6 +1539,7 @@ button.setup-choice:hover:not(.is-selected) {
 }
 .setup-march .setup-heroes {
   flex: 0 0 clamp(7.8rem, 18vh, 12.2rem);
+  min-height: clamp(7.8rem, 18vh, 12.2rem);
   height: clamp(7.8rem, 18vh, 12.2rem);
   place-items: start;
   padding: 0;
@@ -1907,6 +1959,41 @@ button.setup-hex.is-seated:hover:not(:disabled) {
 .setup-lobby__connection { font-size: max(12px, 1rem); color: var(--day-accent); }
 .setup-lobby__connection.is-connected { color: var(--day-text-soft); }
 .setup-lobby__invite { width: 100%; max-width: 30rem; display: grid; justify-items: start; gap: 0.75rem; }
+
+@media (max-height: 760px) {
+  .setup-feature {
+    padding-top: 0.45rem;
+    padding-bottom: 0.65rem;
+  }
+  .setup-feature[data-can-scroll-down="true"] {
+    padding-bottom: 1.5rem;
+  }
+  .setup-feature__body {
+    gap: 0.44rem;
+  }
+  .setup-feature__title {
+    font-size: clamp(1.75rem, 4.6vh, 2.35rem);
+  }
+  .setup-feature__premise {
+    font-size: max(12px, 0.88rem);
+    line-height: 1.32;
+  }
+  .setup-feature__facts {
+    padding: 0.28rem 0.72rem;
+    font-size: max(12px, 0.88rem);
+  }
+  .setup-feature__facts div {
+    padding: 0.16rem 0;
+  }
+  .setup-variant-group__summary {
+    min-height: 31px;
+    padding: 0.26rem 0.62rem;
+  }
+  .setup-adventure__next {
+    margin-top: 0.42rem;
+    margin-bottom: 0.55rem;
+  }
+}
 
 @media (max-height: 680px) {
   .setup-spine {

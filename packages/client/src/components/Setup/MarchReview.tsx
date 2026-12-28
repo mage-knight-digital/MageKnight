@@ -485,13 +485,7 @@ export function MarchReview({
                 )}
               </div>
             ) : (
-              <ul
-                className={
-                  activeRules.length >= COMPACT_RULES_THRESHOLD
-                    ? "setup-march__rules-list is-scrollable"
-                    : "setup-march__rules-list"
-                }
-              >
+              <ul className="setup-march__rules-list">
                 {activeRules.map((rule) => (
                   <li key={rule.id} className="setup-march__rule-item">
                     <strong className="setup-march__rule-name">{rule.label}</strong>
