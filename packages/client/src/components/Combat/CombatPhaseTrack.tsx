@@ -1,4 +1,4 @@
-import type { CSSProperties, Ref } from "react";
+import { memo, type CSSProperties, type Ref } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
@@ -85,7 +85,7 @@ export function getFortificationBadgeLabel(
 }
 
 /** The four steps of a fight, along the top edge of the table, and what to do in this one. */
-export function CombatPhaseTrack({
+export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   phase,
   isWon = false,
   activeFighterLabel,
@@ -157,4 +157,4 @@ export function CombatPhaseTrack({
       </div>
     </section>
   );
-}
+});

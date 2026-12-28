@@ -6,16 +6,17 @@
  * the next Command token.
  */
 
-import { useState, type CSSProperties } from "react";
+import { memo, useState, type CSSProperties } from "react";
 import { formatEntityName, UNIT_STATE_READY, getUnit } from "@mage-knight/shared";
 import type { BannerAttachment } from "../../rust/generated/BannerAttachment";
 import type { ClientPlayerUnit } from "../../rust/types";
 import { useViewport } from "../../hooks/useViewport";
+import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import type { UnitActivation } from "../../rust/legalActionUtils";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
 import { getTableMiddle } from "../../utils/tableLayout";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
-import { getPieceStyle, PIECE_UNIT } from "../PiecePicker/pieceFace";
+import { getPieceSpriteData, getPieceStyle, PIECE_UNIT } from "../PiecePicker/pieceFace";
 import { UnitAbilityMenu } from "./UnitAbilityMenu";
 import "./UnitRow.css";
 
@@ -166,7 +167,91 @@ export function describeNextPlace(
   return level === undefined ? null : `Room for another Unit at level ${level}`;
 }
 
-export function UnitRow({
+interface UnitCardButtonProps {
+  readonly unit: ClientPlayerUnit;
+  readonly width: number;
+  readonly height: number;
+  readonly isFocus: boolean;
+  readonly canAct: boolean;
+  readonly isOpen: boolean;
+  readonly isBondsUnit: boolean;
+  readonly condition: string | null;
+  readonly ariaLabel: string;
+  readonly className: string;
+  readonly unitBanners: readonly BannerAttachment[];
+  readonly onRaise: (instanceId: string | null) => void;
+  readonly onToggleOpen: () => void;
+}
+
+const UnitCardButton = memo(function UnitCardButton({
+  unit,
+  width,
+  height,
+  isFocus,
+  canAct,
+  isOpen,
+  isBondsUnit,
+  condition,
+  ariaLabel,
+  className,
+  unitBanners,
+  onRaise,
+  onToggleOpen,
+}: UnitCardButtonProps) {
+  const spriteData = getPieceSpriteData(PIECE_UNIT, unit.unitId);
+  const { useWarmedCanvas, isAwaitingSheet, spriteSrc, displayWidth, canvasRef } =
+    useWarmedSpriteCanvas(
+      spriteData,
+      `unit:${unit.unitId}`,
+      height,
+      CARD_ASPECT,
+      false,
+      true,
+    );
+  const artStyle: CSSProperties =
+    useWarmedCanvas || isAwaitingSheet
+      ? { width: `${displayWidth || width}px`, height: `${height}px` }
+      : getPieceStyle(PIECE_UNIT, unit.unitId, height);
+
+  return (
+    <button
+      type="button"
+      className={className}
+      style={{ ...artStyle, "--raise-by": isFocus ? 1 : 1.75 } as CSSProperties}
+      aria-label={ariaLabel}
+      aria-expanded={canAct ? isOpen : undefined}
+      data-unit-instance-id={unit.instanceId}
+      data-sprite-src={spriteSrc}
+      onPointerEnter={() => onRaise(unit.instanceId)}
+      onPointerLeave={() => onRaise(null)}
+      onFocus={() => onRaise(unit.instanceId)}
+      onBlur={() => onRaise(null)}
+      onClick={onToggleOpen}
+    >
+      {useWarmedCanvas && <canvas ref={canvasRef} className="unit-row__canvas" />}
+      {isBondsUnit && (
+        <span className="unit-row__bonds" data-testid={`unit-bonds-${unit.instanceId}`}>
+          Bonds of Loyalty
+        </span>
+      )}
+      {unitBanners.length > 0 && (
+        <span className="unit-row__banners" data-testid={`unit-banners-${unit.instanceId}`}>
+          {unitBanners.map(({ bannerId, isUsedThisRound }, bannerIndex) => (
+            <span
+              key={`${bannerId}-${bannerIndex}`}
+              className={isUsedThisRound ? "unit-row__banner unit-row__banner--spent" : "unit-row__banner"}
+            >
+              {formatEntityName(bannerId)}
+            </span>
+          ))}
+        </span>
+      )}
+      {condition && <span className="unit-row__condition">{condition}</span>}
+    </button>
+  );
+});
+
+export const UnitRow = memo(function UnitRow({
   units,
   attachedBanners = [],
   commandTokens,
@@ -254,42 +339,25 @@ export function UnitRow({
                 onClose={() => onOpenChange(null)}
               />
             )}
-            <button
-              type="button"
+            <UnitCardButton
+              unit={unit}
+              width={width}
+              height={height}
+              isFocus={isFocus}
+              canAct={canAct}
+              isOpen={isOpen}
+              isBondsUnit={isBondsUnit}
+              condition={condition}
+              ariaLabel={ariaLabel}
               className={className}
-              style={{ ...getPieceStyle(PIECE_UNIT, unit.unitId, height), "--raise-by": isFocus ? 1 : 1.75 } as CSSProperties}
-              aria-label={ariaLabel}
-              aria-expanded={canAct ? isOpen : undefined}
-              data-unit-instance-id={unit.instanceId}
-              onPointerEnter={() => setRaisedId(unit.instanceId)}
-              onPointerLeave={() => setRaisedId(null)}
-              onFocus={() => setRaisedId(unit.instanceId)}
-              onBlur={() => setRaisedId((current) => (current === unit.instanceId ? null : current))}
-              onClick={() => canAct && onOpenChange(isOpen ? null : unit.instanceId)}
-            >
-              {isBondsUnit && (
-                <span className="unit-row__bonds" data-testid={`unit-bonds-${unit.instanceId}`}>
-                  Bonds of Loyalty
-                </span>
-              )}
-              {unitBanners.length > 0 && (
-                <span className="unit-row__banners" data-testid={`unit-banners-${unit.instanceId}`}>
-                  {unitBanners.map(({ bannerId, isUsedThisRound }, bannerIndex) => (
-                    <span
-                      key={`${bannerId}-${bannerIndex}`}
-                      className={isUsedThisRound ? "unit-row__banner unit-row__banner--spent" : "unit-row__banner"}
-                    >
-                      {formatEntityName(bannerId)}
-                    </span>
-                  ))}
-                </span>
-              )}
-              {condition && <span className="unit-row__condition">{condition}</span>}
-            </button>
+              unitBanners={unitBanners}
+              onRaise={setRaisedId}
+              onToggleOpen={() => canAct && onOpenChange(isOpen ? null : unit.instanceId)}
+            />
           </li>
         );
       })}
       {units.length === 0 && nextPlace && <li className="unit-row__empty" style={size}>{nextPlace}</li>}
     </ul>
   );
-}
+});

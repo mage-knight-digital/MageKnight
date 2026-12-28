@@ -5,7 +5,7 @@
  * by UnifiedCardMenu.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import type { RustEvent } from "@mage-knight/shared";
 import { ACTION_LOG_TYPE_ACTION, type ActionLogEntry } from "../../contexts/GameContext";
 import { useGame } from "../../hooks/useGame";
@@ -37,7 +37,7 @@ export function didArriveViaUndo(
   return lastLog?.type === ACTION_LOG_TYPE_ACTION && lastLog.data === ACTION_UNDO;
 }
 
-export function ChoiceSelection() {
+export const ChoiceSelection = memo(function ChoiceSelection() {
   const { sendAction, legalActions, epoch, events, actionLog } = useGame();
   const player = useMyPlayer();
   const { state: cardInteractionState } = useCardInteraction();
@@ -102,4 +102,4 @@ export function ChoiceSelection() {
       />
     </TableQuestion>
   );
-}
+});

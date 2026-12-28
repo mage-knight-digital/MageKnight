@@ -1,9 +1,9 @@
-import { useEffect, useCallback, type ChangeEvent } from "react";
+import { memo, useEffect, useCallback, type ChangeEvent } from "react";
 import { useReplay } from "../../hooks/useReplay";
 import { SPEED_OPTIONS } from "../../contexts/ReplayProvider";
 import "./ReplayControls.css";
 
-export function ReplayControls() {
+export const ReplayControls = memo(function ReplayControls() {
   const replay = useReplay();
 
   // Keyboard shortcuts
@@ -153,4 +153,4 @@ export function ReplayControls() {
       </div>
     </div>
   );
-}
+});

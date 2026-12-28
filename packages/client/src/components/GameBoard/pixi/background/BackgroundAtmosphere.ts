@@ -58,6 +58,8 @@ const TIME_OF_DAY_ATTR = "data-time-of-day";
 const TABLE_TILE_SCALE = 1;
 const DUST_TEXTURE_SIZE = 32;
 const TRANSITION_DURATION_MS = 240;
+/** Ambient dust drifts ~3px/s; updating at 30fps halves idle GPU redraws with zero visual loss. */
+const AMBIENT_DUST_STEP_MS = 32;
 
 export interface SetNightOptions {
   readonly immediate?: boolean;
@@ -263,6 +265,7 @@ export class BackgroundAtmosphere {
   // Day/night blending (0 = full day, 1 = full night)
   private nightBlend: number = 0;
   private targetNightBlend: number = 0;
+  private dustAccumMs: number = 0;
 
   constructor(config: Partial<AtmosphereConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -548,24 +551,37 @@ export class BackgroundAtmosphere {
       return;
     }
 
+    // Skip ambient dust math completely while the backdrop is hidden (e.g. during combat).
+    if (!this.container.visible) {
+      if (paletteChanged) this.updateDustTints();
+      return;
+    }
+
+    this.dustAccumMs += deltaMs;
+    if (!paletteChanged && this.dustAccumMs < AMBIENT_DUST_STEP_MS) {
+      return;
+    }
+    const stepMs = this.dustAccumMs;
+    this.dustAccumMs = 0;
+
     const palette = paletteChanged ? this.getCurrentPalette() : null;
 
     for (const mote of this.dustMotes) {
-      mote.phase += mote.phaseSpeed * deltaMs;
-      mote.twinklePhase += mote.twinkleSpeed * deltaMs;
+      mote.phase += mote.phaseSpeed * stepMs;
+      mote.twinklePhase += mote.twinkleSpeed * stepMs;
 
       const wobbleX = Math.sin(mote.phase) * 0.4;
       const wobbleY = Math.cos(mote.phase * 0.7) * 0.25;
 
-      mote.x += (mote.vx + wobbleX) * deltaMs * 0.016;
-      mote.y += (mote.vy + wobbleY) * deltaMs * 0.016;
+      mote.x += (mote.vx + wobbleX) * stepMs * 0.016;
+      mote.y += (mote.vy + wobbleY) * stepMs * 0.016;
 
       const dx = mote.x - mote.baseX;
       const dy = mote.y - mote.baseY;
       const dist = Math.sqrt(dx * dx + dy * dy);
 
       if (dist > mote.driftRadius) {
-        const pullStrength = 0.00008 * deltaMs;
+        const pullStrength = 0.00008 * stepMs;
         mote.vx -= dx * pullStrength;
         mote.vy -= dy * pullStrength;
       }

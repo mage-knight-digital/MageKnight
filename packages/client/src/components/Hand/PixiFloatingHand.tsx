@@ -10,7 +10,7 @@
  * visually hidden button each, for the keyboard and for screen readers.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Container, Graphics, Sprite, Text } from "pixi.js";
 import { CARD_WOUND, formatEntityName, type PlayableCard } from "@mage-knight/shared";
 import type { CardId } from "../../rust/types";
@@ -19,7 +19,7 @@ import { calculateZIndex, CARD_FAN_BASE_SCALE, CARD_FAN_HOVER, type CardFanViewM
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { playSound } from "../../utils/audioManager";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
-import { useOverlay } from "../../contexts/OverlayContext";
+import { useOverlayFlags } from "../../contexts/OverlayContext";
 import { useViewport } from "../../hooks/useViewport";
 import { useCardInteraction } from "../CardInteraction";
 import {
@@ -36,6 +36,7 @@ import { canvasPointToViewportPoint, viewportPointToCanvasPoint } from "../../ut
 import { IS_E2E_BRIDGE_ENABLED, registerE2EHandProvider } from "../../e2e/bridge";
 import { VIEW_MODE_TRANSITION_MS } from "../../utils/carouselViewModes";
 import { observeElementsResize } from "../../utils/observeResize";
+import { useCombatEnemyControlsBottom } from "../../utils/combatLayoutSync";
 import { shouldIgnoreHandClick } from "./handPointerGuards";
 import {
   computeHandCompaction,
@@ -99,7 +100,7 @@ function applyPose(container: Container, pose: CardPose): void {
   container.scale.set(pose.scale);
 }
 
-export function PixiFloatingHand({
+export const PixiFloatingHand = memo(function PixiFloatingHand({
   hand,
   playableCards,
   selectedIndex,
@@ -110,7 +111,7 @@ export function PixiFloatingHand({
   epoch,
   onHoverChange,
 }: PixiFloatingHandProps) {
-  const { isOverlayActive, hasDismissiblePanel } = useOverlay();
+  const { isOverlayActive, hasDismissiblePanel } = useOverlayFlags();
   const { state: cardInteractionState } = useCardInteraction();
 
   const cardContainersRef = useRef<Map<number, Container>>(new Map());
@@ -160,39 +161,10 @@ export function PixiFloatingHand({
     onTeardown: handleTeardown,
   });
 
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [combatEnemyBottomY, setCombatEnemyBottomY] = useState<number | null>(null);
+  const combatEnemyBottomY = useCombatEnemyControlsBottom(inCombat);
   const viewport = useViewport();
   /** Bumped to redraw the hand once a staged card has left it. */
   const [rebuildCount, setRebuildCount] = useState(0);
-
-  // Track CombatOverlay's enemy controls ceiling so hovered hand cards never occlude enemy buttons.
-  useEffect(() => {
-    if (!inCombat || typeof document === "undefined") return;
-    const readBottom = () => {
-      const combatEl = document.querySelector('[data-testid="combat-overlay"]');
-      const raw = combatEl?.getAttribute("data-enemy-controls-bottom");
-      const parsed = raw ? Number(raw) : NaN;
-      const next = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-      setCombatEnemyBottomY((prev) => (prev === next ? prev : next));
-    };
-    readBottom();
-    const rafId = typeof window !== "undefined" ? window.requestAnimationFrame(readBottom) : null;
-    const observer =
-      typeof MutationObserver !== "undefined"
-        ? new MutationObserver(readBottom)
-        : null;
-    observer?.observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["data-enemy-controls-bottom"],
-    });
-    return () => {
-      if (rafId !== null && typeof window !== "undefined") window.cancelAnimationFrame(rafId);
-      observer?.disconnect();
-    };
-  }, [inCombat, viewport.width, viewport.height]);
 
   const cardCount = hand.length;
 
@@ -283,14 +255,53 @@ export function PixiFloatingHand({
     [animationManagerRef]
   );
 
-  const hoverCard = useCallback((index: number | null) => {
-    if (hoveredIndexRef.current === index) return;
-    if (hoveredIndexRef.current === null) playSound("cardHover");
-    hoveredIndexRef.current = index;
-    setHoveredIndex(index);
-    onHoverChange?.(index);
-    if (index !== null) topIndexRef.current = index;
-  }, [onHoverChange]);
+  const hoverPoseStateRef = useRef({
+    cardCount,
+    compaction,
+    raisedPoses,
+    restPoses,
+  });
+  useLayoutEffect(() => {
+    hoverPoseStateRef.current = {
+      cardCount,
+      compaction,
+      raisedPoses,
+      restPoses,
+    };
+  }, [cardCount, compaction, raisedPoses, restPoses]);
+
+  /** Imperatively animate hovered/settled cards on the Pixi layer with zero React re-renders. */
+  const applyHoverAnimations = useCallback(
+    (nextHovered: number | null) => {
+      if (stagedIndexRef.current !== null || isReturningRef.current) return;
+      const {
+        cardCount: count,
+        compaction: comp,
+        raisedPoses: raised,
+        restPoses: rest,
+      } = hoverPoseStateRef.current;
+      cardContainersRef.current.forEach((container, index) => {
+        const isStackedWound = comp.isCompacted && comp.stackedIndices.has(index);
+        container.zIndex = isStackedWound ? -10 - index : calculateZIndex(index, count, topIndexRef.current);
+        const pose = !isStackedWound && index === nextHovered ? raised[index] : rest[index];
+        if (pose) poseCard(index, pose, HOVER_DURATION_MS);
+      });
+      handContainerRef.current?.sortChildren();
+    },
+    [poseCard, handContainerRef],
+  );
+
+  const hoverCard = useCallback(
+    (index: number | null) => {
+      if (hoveredIndexRef.current === index) return;
+      if (hoveredIndexRef.current === null) playSound("cardHover");
+      hoveredIndexRef.current = index;
+      if (index !== null) topIndexRef.current = index;
+      applyHoverAnimations(index);
+      onHoverChange?.(index);
+    },
+    [applyHoverAnimations, onHoverChange],
+  );
 
   useEffect(() => {
     return () => {
@@ -445,17 +456,11 @@ export function PixiFloatingHand({
     };
   }, [app, overlayLayer, hand, compaction, restPoses, raisedPoses, card, isAppReady, handContainerRef, isDestroyedRef, playableCards, rebuildCount]);
 
-  // Raise the hovered card and settle the rest.
+  // Re-sync hover poses if card geometry changes while a card is already hovered.
   useEffect(() => {
-    if (stagedIndexRef.current !== null || isReturningRef.current) return;
-    cardContainersRef.current.forEach((container, index) => {
-      const isStackedWound = compaction.isCompacted && compaction.stackedIndices.has(index);
-      container.zIndex = isStackedWound ? -10 - index : calculateZIndex(index, cardCount, topIndexRef.current);
-      const pose = !isStackedWound && index === hoveredIndex ? raisedPoses[index] : restPoses[index];
-      if (pose) poseCard(index, pose, HOVER_DURATION_MS);
-    });
-    handContainerRef.current?.sortChildren();
-  }, [hoveredIndex, cardCount, compaction, raisedPoses, restPoses, poseCard, handContainerRef]);
+    if (hoveredIndexRef.current === null) return;
+    applyHoverAnimations(hoveredIndexRef.current);
+  }, [cardCount, compaction, raisedPoses, restPoses, applyHoverAnimations]);
 
   // The stage gave the card back: return it to the fan and lift the rest of the hand.
   useEffect(() => {
@@ -823,4 +828,4 @@ export function PixiFloatingHand({
       )}
     </div>
   );
-}
+});

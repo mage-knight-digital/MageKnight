@@ -10,7 +10,7 @@
  * controlled by user settings later.
  */
 
-import { useLayoutEffect, useRef } from "react";
+import { memo, useLayoutEffect, useRef } from "react";
 import type { HexCoord, TimeOfDay } from "@mage-knight/shared";
 import {
   SITE_GRAVEYARD,
@@ -178,7 +178,7 @@ export function computeHexTooltipPosition(params: {
   };
 }
 
-export function HexTooltip({
+export const HexTooltip = memo(function HexTooltip({
   hex,
   coord,
   position,
@@ -344,4 +344,4 @@ export function HexTooltip({
       </div>
     </div>
   );
-}
+});

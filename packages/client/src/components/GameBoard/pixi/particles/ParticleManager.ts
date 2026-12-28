@@ -54,6 +54,16 @@ export class ParticleManager {
   }
 
   private update(deltaMs: number, nowMs?: number): void {
+    if (
+      this.emitters.size === 0 &&
+      this.tracers.size === 0 &&
+      this.dustEffects.size === 0 &&
+      this.miniDustEffects.size === 0 &&
+      this.portalEffects.size === 0
+    ) {
+      return;
+    }
+
     // Update emitters
     for (const emitter of this.emitters) {
       if (!emitter.update(deltaMs)) {

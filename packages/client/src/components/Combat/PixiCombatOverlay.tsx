@@ -5,7 +5,7 @@
  * enemies, the hand and the played cards stay crisp and un-tinted above it.
  */
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Assets, Sprite, Texture } from "pixi.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "@mage-knight/shared";
 import { UI_ART } from "../../assets/ui";
@@ -83,7 +83,7 @@ function fitCover(sprite: Sprite, texture: Texture, viewport: Viewport): void {
   );
 }
 
-export function PixiCombatOverlay() {
+export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
   const { app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
     label: "battleground",
     zIndex: PIXI_Z_INDEX.COMBAT_BACKGROUND,
@@ -175,4 +175,4 @@ export function PixiCombatOverlay() {
   }, [app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef, timeOfDay, viewport]);
 
   return null;
-}
+});

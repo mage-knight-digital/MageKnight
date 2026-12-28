@@ -4,7 +4,7 @@
  * Their names and buttons are drawn under them by PixiEnemyCard.
  */
 
-import { useEffect, useRef, useId, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useId, useState, type MutableRefObject } from "react";
 import { Container, Graphics, Sprite, Texture, Assets, Text } from "pixi.js";
 import type { ClientCombatEnemy } from "../../rust";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
@@ -63,6 +63,13 @@ interface PixiEnemyTokensProps {
   fameDelta?: number;
   effectKey?: number;
   hoveredTarget?: HoveredTokenPreview | null;
+  /** Optional imperative hover channel to update rim highlights with zero React re-renders. */
+  hoveredBridgeRef?: MutableRefObject<((target: HoveredTokenPreview | null) => void) | null>;
+}
+
+interface RenderedTokenEntry {
+  readonly signature: string;
+  readonly container: Container;
 }
 
 function drawRim(border: Graphics, radius: number, color: number, width: number): void {
@@ -72,7 +79,7 @@ function drawRim(border: Graphics, radius: number, color: number, width: number)
   border.stroke({ color, width });
 }
 
-export function PixiEnemyTokens({
+export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   enemies,
   row,
   onEnemyClick,
@@ -81,8 +88,20 @@ export function PixiEnemyTokens({
   fameDelta = 0,
   effectKey = 0,
   hoveredTarget = null,
+  hoveredBridgeRef,
 }: PixiEnemyTokensProps) {
   const uniqueId = useId();
+  const renderedTokensRef = useRef<Map<string, RenderedTokenEntry>>(new Map());
+  const rimRecordsRef = useRef<Map<string, RimRecord>>(new Map());
+  const tokenAnimIdsRef = useRef<Set<string>>(new Set());
+  const activeHoveredTargetRef = useRef<HoveredTokenPreview | null>(hoveredTarget);
+
+  const handleTeardown = useCallback(() => {
+    renderedTokensRef.current.clear();
+    rimRecordsRef.current.clear();
+    tokenAnimIdsRef.current.clear();
+  }, []);
+
   const {
     app,
     overlayLayer,
@@ -96,6 +115,7 @@ export function PixiEnemyTokens({
     label: `enemy-tokens-${uniqueId}`,
     zIndex: PIXI_Z_INDEX.ENEMY_TOKENS,
     sortableChildren: true,
+    onTeardown: handleTeardown,
   });
   const viewport = useViewport();
   const textureKey = enemies.map((enemy) => enemy.enemy.enemyId).join("|");
@@ -103,8 +123,6 @@ export function PixiEnemyTokens({
   const texturesLoaded = loadedTextureKey === textureKey;
   // Track which enemies have already played their entry animation
   const animatedEnemiesRef = useRef<Set<string>>(new Set());
-  const rimRecordsRef = useRef<Map<string, RimRecord>>(new Map());
-  const tokenAnimIdsRef = useRef<Set<string>>(new Set());
   const fxLayerRef = useRef<Container | null>(null);
   const lastPlayedEffectKeyRef = useRef<number>(0);
 
@@ -171,31 +189,46 @@ export function PixiEnemyTokens({
     };
   }, [enemies, textureKey]);
 
-  // Build the enemy tokens
+  const applyHoveredRimHighlight = useCallback((target: HoveredTokenPreview | null) => {
+    activeHoveredTargetRef.current = target;
+    for (const [instanceId, record] of rimRecordsRef.current.entries()) {
+      if (record.border.destroyed) continue;
+      if (target && target.instanceId === instanceId && !record.isDefeated) {
+        const hoverColor =
+          target.tone === "pass"
+            ? COLORS.RIM_PASS
+            : target.tone === "warn"
+              ? COLORS.RIM_WARN
+              : COLORS.RIM_TARGETED;
+        drawRim(record.border, record.radius, hoverColor, HOVER_RIM_WIDTH);
+      } else {
+        drawRim(record.border, record.radius, record.baseColor, record.baseWidth);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hoveredBridgeRef) return;
+    hoveredBridgeRef.current = applyHoveredRimHighlight;
+    return () => {
+      hoveredBridgeRef.current = null;
+    };
+  }, [hoveredBridgeRef, applyHoveredRimHighlight]);
+
+  // Diff and reconcile enemy tokens in place: unchanged enemies keep their existing
+  // Container/Sprite/Mask/listeners across combat state updates with zero rebuild churn.
   useEffect(() => {
     const rootContainer = rootContainerRef.current;
     const animManager = animManagerRef.current;
-    if (!isReady || !texturesLoaded || !rootContainer || !animManager) return;
+    if (!isReady || !texturesLoaded || !rootContainer || rootContainer.destroyed || !animManager) return;
 
     const rimRecords = rimRecordsRef.current;
+    const renderedTokens = renderedTokensRef.current;
     const tokenAnimIds = tokenAnimIdsRef.current;
     const trackTokenAnim = (id: string) => {
       tokenAnimIds.add(id);
       return id;
     };
-    const cancelTokenAnims = () => {
-      for (const id of tokenAnimIds) animManager.cancel(id);
-      tokenAnimIds.clear();
-    };
-
-    clearScheduledTimeouts();
-    cancelTokenAnims();
-    rimRecords.clear();
-    if (!rootContainer.destroyed) {
-      for (const child of rootContainer.removeChildren()) {
-        child.destroy({ children: true });
-      }
-    }
 
     const { centers, tokenRadius: radius } = row ?? getEnemyRow(viewport, enemies.length);
     const impact = impactRef.current;
@@ -211,11 +244,68 @@ export function PixiEnemyTokens({
     const blockedBurstSet = new Set(shouldPlayBurst ? impact.justBlockedIds : []);
     const fxLayer = fxLayerRef.current;
 
-    // Create each enemy token
+    const activeIds = new Set(enemies.map((e) => e.enemy.instanceId));
+    for (const [id, entry] of renderedTokens.entries()) {
+      if (activeIds.has(id)) continue;
+      animManager.cancel(`hover-${id}`);
+      animManager.cancel(`entry-${id}`);
+      animManager.cancel(`defeat-shade-${id}`);
+      animManager.cancel(`defeat-punch-${id}`);
+      animManager.cancel(`block-shade-${id}`);
+      if (!entry.container.destroyed) {
+        entry.container.parent?.removeChild(entry.container);
+        entry.container.destroy({ children: true });
+      }
+      renderedTokens.delete(id);
+      rimRecords.delete(id);
+    }
+
+    let rebuiltAny = false;
+
+    // Create or reuse each enemy token
     enemies.forEach((data, index) => {
       const { enemy, isTargeted } = data;
       const pos = centers[index];
       if (!pos) return;
+
+      const signature = [
+        enemy.instanceId,
+        enemy.enemyId,
+        Math.round(pos.x * 10),
+        Math.round(pos.y * 10),
+        Math.round(radius * 10),
+        isTargeted ? 1 : 0,
+        enemy.isBlocked ? 1 : 0,
+        enemy.isDefeated ? 1 : 0,
+      ].join("|");
+
+      const needsBurst =
+        defeatedBurstSet.has(enemy.instanceId) || blockedBurstSet.has(enemy.instanceId);
+      const existing = renderedTokens.get(enemy.instanceId);
+      if (
+        existing &&
+        !existing.container.destroyed &&
+        existing.container.parent === rootContainer &&
+        existing.signature === signature &&
+        !needsBurst
+      ) {
+        return;
+      }
+
+      rebuiltAny = true;
+      if (existing) {
+        animManager.cancel(`hover-${enemy.instanceId}`);
+        animManager.cancel(`entry-${enemy.instanceId}`);
+        animManager.cancel(`defeat-shade-${enemy.instanceId}`);
+        animManager.cancel(`defeat-punch-${enemy.instanceId}`);
+        animManager.cancel(`block-shade-${enemy.instanceId}`);
+        if (!existing.container.destroyed) {
+          existing.container.parent?.removeChild(existing.container);
+          existing.container.destroy({ children: true });
+        }
+        renderedTokens.delete(enemy.instanceId);
+        rimRecords.delete(enemy.instanceId);
+      }
 
       const tokenContainer = new Container();
       tokenContainer.label = `enemy-${enemy.instanceId}`;
@@ -436,18 +526,12 @@ export function PixiEnemyTokens({
       }
 
       rootContainer.addChild(tokenContainer);
+      renderedTokens.set(enemy.instanceId, { signature, container: tokenContainer });
     });
 
-    return () => {
-      clearScheduledTimeouts();
-      cancelTokenAnims();
-      rimRecords.clear();
-      if (!rootContainer.destroyed) {
-        for (const child of rootContainer.removeChildren()) {
-          child.destroy({ children: true });
-        }
-      }
-    };
+    if (rebuiltAny && activeHoveredTargetRef.current) {
+      applyHoveredRimHighlight(activeHoveredTargetRef.current);
+    }
   }, [
     app,
     overlayLayer,
@@ -461,25 +545,13 @@ export function PixiEnemyTokens({
     row,
     texturesLoaded,
     viewport,
+    applyHoveredRimHighlight,
   ]);
 
   // Update hovered token rim color in place (zero texture or sprite rebuilds).
   useEffect(() => {
-    for (const [instanceId, record] of rimRecordsRef.current.entries()) {
-      if (record.border.destroyed) continue;
-      if (hoveredTarget && hoveredTarget.instanceId === instanceId && !record.isDefeated) {
-        const hoverColor =
-          hoveredTarget.tone === "pass"
-            ? COLORS.RIM_PASS
-            : hoveredTarget.tone === "warn"
-              ? COLORS.RIM_WARN
-              : COLORS.RIM_TARGETED;
-        drawRim(record.border, record.radius, hoverColor, HOVER_RIM_WIDTH);
-      } else {
-        drawRim(record.border, record.radius, record.baseColor, record.baseWidth);
-      }
-    }
-  }, [hoveredTarget, enemies]);
+    applyHoveredRimHighlight(hoveredTarget);
+  }, [hoveredTarget, applyHoveredRimHighlight]);
 
   return null;
-}
+});

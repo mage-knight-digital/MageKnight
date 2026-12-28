@@ -44,7 +44,7 @@
   border-radius: 12px;
   background: transparent;
   color: #4ecdc4;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, transform 0.2s ease;
 }
 
 .replay-load-screen__file-button:hover {
@@ -114,7 +114,7 @@
   border-radius: 12px;
   color: var(--surface-ground);
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
   box-shadow: 0 4px 16px rgba(78, 205, 196, 0.4);
   margin-top: 0.5rem;
   width: 100%;
@@ -160,7 +160,7 @@
   border: none;
   border-radius: 8px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, transform 0.2s ease;
   white-space: nowrap;
 }
 

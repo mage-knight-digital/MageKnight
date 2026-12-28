@@ -8,6 +8,7 @@ import { ParticleManager } from "../pixi/particles";
 import { BackgroundAtmosphere } from "../pixi/background";
 import { setGhostHexTicker, cleanupGhostHexEffects } from "../pixi/rendering";
 import { createWorldLayers } from "../pixi/worldLayers";
+import { attachDemandDrivenRender, type DemandDrivenRenderController } from "../pixi/renderScheduler";
 import { isSoftwareWebGLRenderer } from "../../../utils/webglCapabilities";
 
 interface UsePixiAppLifecycleParams {
@@ -57,6 +58,7 @@ export function usePixiAppLifecycle({
     const container = containerRef.current;
     let destroyed = false;
     let handleResize: (() => void) | null = null;
+    let renderController: DemandDrivenRenderController | null = null;
 
     const initPixi = async () => {
       // Fresh initialization
@@ -75,7 +77,7 @@ export function usePixiAppLifecycle({
           autoUpdate: true,
           enableDebug: false, // Set to true to visualize layout boxes during development
           debugModificationCount: 0,
-          throttle: 100,
+          throttle: 0,
         } as unknown as import("@pixi/layout").LayoutSystemOptions,
       });
 
@@ -102,11 +104,14 @@ export function usePixiAppLifecycle({
 
       world.visible = false;
 
+      renderController = attachDemandDrivenRender(app);
+
       handleResize = () => {
         if (backgroundRef.current) {
           backgroundRef.current.resize(app.screen.width, app.screen.height);
         }
         onResize?.(app.screen.width, app.screen.height);
+        renderController?.requestRender(2);
       };
       app.renderer.on("resize", handleResize);
 
@@ -166,6 +171,8 @@ export function usePixiAppLifecycle({
         appRef.current.renderer.off("resize", handleResize);
         handleResize = null;
       }
+      renderController?.detach();
+      renderController = null;
       if (backgroundRef.current && appRef.current) {
         backgroundRef.current.detach(appRef.current.ticker);
         backgroundRef.current.destroy();

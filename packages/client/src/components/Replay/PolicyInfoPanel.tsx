@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { memo, useState, useEffect, useCallback } from "react";
 import { useReplay } from "../../hooks/useReplay";
 import { formatAction } from "../../utils/formatAction";
 import "./PolicyInfoPanel.css";
 
-export function PolicyInfoPanel() {
+export const PolicyInfoPanel = memo(function PolicyInfoPanel() {
   const replay = useReplay();
   const [collapsed, setCollapsed] = useState(false);
 
@@ -95,4 +95,4 @@ export function PolicyInfoPanel() {
       </div>
     </div>
   );
-}
+});

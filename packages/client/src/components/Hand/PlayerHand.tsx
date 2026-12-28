@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { memo, useState, useCallback, useMemo, useEffect, useSyncExternalStore } from "react";
 import { PixiFloatingHand, type CardClickInfo } from "./PixiFloatingHand";
 import { PixiPlayArea } from "./PixiPlayArea";
 import { countOwnTurns, getPlayedCardEffectBadges, getPlayedCards, withoutHeldCard } from "./playedCards";
@@ -29,7 +29,8 @@ import {
 import { getEffectiveCommandSlots } from "../../rust/types";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { formatEntityName } from "@mage-knight/shared";
-import { getCardSpriteStyle } from "../../utils/cardAtlas";
+import { getCardSpriteStyle, getUnitSpriteData } from "../../utils/cardAtlas";
+import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
 import { OFFER_PANE_UNITS, warmOfferPaneSheets } from "../OfferView";
 import "../Overlays/DraftAtStartOverlay.css";
 
@@ -59,7 +60,75 @@ export interface PlayerHandProps {
   onOfferViewChange?: (isVisible: boolean) => void;
 }
 
-export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: PlayerHandProps = {}) {
+interface HandHoverStore {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getSnapshot: () => boolean;
+  readonly setHovered: (hovered: boolean) => void;
+}
+
+function createHandHoverStore(): HandHoverStore {
+  let hovered = false;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot() {
+      return hovered;
+    },
+    setHovered(next) {
+      if (hovered === next) return;
+      hovered = next;
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+  };
+}
+
+function getServerHandHoverSnapshot(): boolean {
+  return false;
+}
+
+/**
+ * Isolated leaf for the bottom-center "Expand hand (1)" pill so hovering a hand
+ * card hides/restores only this button without re-rendering PlayerHand, HeroMat,
+ * TacticRow, PixiPlayArea, or PixiFloatingHand.
+ */
+const ExpandHandPill = memo(function ExpandHandPill({
+  store,
+  canShow,
+  onExpand,
+}: {
+  readonly store: HandHoverStore;
+  readonly canShow: boolean;
+  readonly onExpand: () => void;
+}) {
+  const isHovered = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    getServerHandHoverSnapshot,
+  );
+
+  if (!canShow || isHovered) return null;
+
+  return (
+    <button
+      type="button"
+      className="hand-expand-pill"
+      data-testid="expand-hand-pill"
+      onClick={onExpand}
+      title="Spread your hand side by side to read every card (1)"
+    >
+      Expand hand (1)
+    </button>
+  );
+});
+
+export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: PlayerHandProps = {}) {
   const { state, legalActions, epoch, events } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
@@ -67,7 +136,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
   const { state: cardInteractionState, dispatch: cardInteractionDispatch } = useCardInteraction();
   const [menuState, setMenuState] = useState<MenuState>({ type: "none" });
   const [handView, setHandView] = useState<HandView>("ready");
-  const [isHandCardHovered, setIsHandCardHovered] = useState(false);
+  const [handHoverStore] = useState<HandHoverStore>(() => createHandHoverStore());
   const [showDraftedAas, setShowDraftedAas] = useState(false);
   // Default to tactics - most game loads are at round start with tactic selection
   // Render-time synchronization moves to cards when no tactic is pending.
@@ -188,6 +257,20 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     warmOfferPaneSheets(OFFER_PANE_UNITS, stateOffers);
   }, [stateOffers]);
 
+  // Pre-warm the player's own unit sprite sheets so clicking the Units tab renders via warmed canvas immediately.
+  const playerUnits = player?.units;
+  useEffect(() => {
+    if (!playerUnits || playerUnits.length === 0) return;
+    const srcs = new Set<string>();
+    for (const unit of playerUnits) {
+      const sprite = getUnitSpriteData(unit.unitId);
+      if (sprite?.src) srcs.add(sprite.src);
+    }
+    for (const src of srcs) {
+      void loadWarmedSheetSource(src);
+    }
+  }, [playerUnits]);
+
   // Memoized hand array for stable reference across PixiJS renders
   const handArray = useMemo(
     () => player?.hand ?? [],
@@ -273,8 +356,112 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
   );
 
   const handleHandHoverChange = useCallback((hoveredIndex: number | null) => {
-    setIsHandCardHovered(hoveredIndex !== null);
+    handHoverStore.setHovered(hoveredIndex !== null);
+  }, [handHoverStore]);
+
+  const handleExpandHand = useCallback(() => {
+    setHandView("focus");
   }, []);
+
+  const handleToggleOffers = useCallback(() => {
+    onOfferViewChange?.(!isOfferViewVisible);
+  }, [onOfferViewChange, isOfferViewVisible]);
+
+  const handleWarmUnitOffers = useCallback(() => {
+    if (stateOffers) warmOfferPaneSheets(OFFER_PANE_UNITS, stateOffers);
+  }, [stateOffers]);
+
+  const handleToggleDraftedAas = useCallback(() => {
+    setShowDraftedAas((prev) => !prev);
+  }, []);
+
+  const effectiveCommandTokens = player ? getEffectiveCommandSlots(player) : 0;
+  const playerUnitCount = player?.units.length ?? 0;
+  const playerCommandTokens = player?.commandTokens ?? 0;
+  const playerHandLimit = player?.handLimit ?? 0;
+  const draftedAaCount = player?.draftedAaCards?.length ?? 0;
+  const heroMatTabs = useMemo(() => {
+    const nextUnitPlace = describeNextPlace(
+      playerUnitCount,
+      playerCommandTokens,
+      effectiveCommandTokens,
+    );
+    const unitsTabTitle = nextUnitPlace
+      ? `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E). ${nextUnitPlace}.`
+      : `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E)`;
+    return (
+      <>
+        {needsTacticSelection && (
+          <button
+            type="button"
+            className="hero-mat__tab"
+            aria-pressed={!isOfferViewVisible && carouselPane === "tactics" && handView !== "board"}
+            title="The tactics to choose from (Q)"
+            onClick={() => showPane("tactics")}
+          >
+            Tactics
+          </button>
+        )}
+        <button
+          type="button"
+          className="hero-mat__tab"
+          aria-pressed={!isOfferViewVisible && carouselPane === "cards" && handView !== "board"}
+          title={`Your hand: ${handArray.length} cards, hand limit ${playerHandLimit} (W)`}
+          onClick={() => showPane("cards")}
+        >
+          {`Hand ${handArray.length} / ${playerHandLimit}`}
+        </button>
+        <button
+          type="button"
+          className="hero-mat__tab"
+          aria-pressed={!isOfferViewVisible && carouselPane === "units" && handView !== "board"}
+          title={unitsTabTitle}
+          onClick={() => showPane("units")}
+        >
+          {`Units ${playerUnitCount} of ${effectiveCommandTokens}`}
+        </button>
+        <button
+          type="button"
+          className="hero-mat__tab"
+          aria-pressed={isOfferViewVisible}
+          title="Units, spells and advanced actions on offer (4)"
+          onClick={handleToggleOffers}
+          onMouseEnter={handleWarmUnitOffers}
+          onFocus={handleWarmUnitOffers}
+        >
+          Offers
+        </button>
+        {draftedAaCount > 0 && (
+          <button
+            type="button"
+            className="hero-mat__tab"
+            data-testid="drafted-aas-toggle"
+            aria-pressed={showDraftedAas}
+            title="Your secret drafted Advanced Action cards"
+            onClick={handleToggleDraftedAas}
+          >
+            {`Drafted AAs (${draftedAaCount})`}
+          </button>
+        )}
+      </>
+    );
+  }, [
+    needsTacticSelection,
+    isOfferViewVisible,
+    carouselPane,
+    handView,
+    showPane,
+    handArray.length,
+    playerHandLimit,
+    playerUnitCount,
+    playerCommandTokens,
+    effectiveCommandTokens,
+    handleToggleOffers,
+    handleWarmUnitOffers,
+    draftedAaCount,
+    showDraftedAas,
+    handleToggleDraftedAas,
+  ]);
 
   const heldCardId = getHeldPlayedCardId(cardInteractionState, epoch);
   const playArea = player?.playArea;
@@ -294,23 +481,12 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     return null;
   }
 
-  const effectiveCommandTokens = getEffectiveCommandSlots(player);
-  const nextUnitPlace = describeNextPlace(
-    player.units.length,
-    player.commandTokens,
-    effectiveCommandTokens,
-  );
-  const unitsTabTitle = nextUnitPlace
-    ? `Your units, ${player.units.length} of ${effectiveCommandTokens} command tokens used (E). ${nextUnitPlace}.`
-    : `Your units, ${player.units.length} of ${effectiveCommandTokens} command tokens used (E)`;
-
   const readyCardHeight = Math.round(viewport.height * CARD_FAN_BASE_SCALE);
   const readyCardWidth = Math.round(readyCardHeight * CARD_ASPECT);
-  const showExpandHandPill =
+  const canShowExpandHandPill =
     carouselPane === "cards" &&
     !isOfferViewVisible &&
     handView === "ready" &&
-    !isHandCardHovered &&
     cardInteractionState.type === CARD_INTERACTION_STATE_IDLE &&
     shouldShowExpandHandHint(
       handArray.length,
@@ -337,17 +513,11 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
         onHoverChange={handleHandHoverChange}
       />
 
-      {showExpandHandPill && (
-        <button
-          type="button"
-          className="hand-expand-pill"
-          data-testid="expand-hand-pill"
-          onClick={() => setHandView("focus")}
-          title="Spread your hand side by side to read every card (1)"
-        >
-          Expand hand (1)
-        </button>
-      )}
+      <ExpandHandPill
+        store={handHoverStore}
+        canShow={canShowExpandHandPill}
+        onExpand={handleExpandHand}
+      />
 
       {carouselPane === "units" && !isOfferViewVisible && (
         <UnitRow
@@ -371,64 +541,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
         inCombat={state.combat != null}
       />
 
-      <HeroMat
-        tabs={
-          <>
-            {needsTacticSelection && (
-              <button
-                type="button"
-                className="hero-mat__tab"
-                aria-pressed={!isOfferViewVisible && carouselPane === "tactics" && handView !== "board"}
-                title="The tactics to choose from (Q)"
-                onClick={() => showPane("tactics")}
-              >
-                Tactics
-              </button>
-            )}
-            <button
-              type="button"
-              className="hero-mat__tab"
-              aria-pressed={!isOfferViewVisible && carouselPane === "cards" && handView !== "board"}
-              title={`Your hand: ${handArray.length} cards, hand limit ${player.handLimit} (W)`}
-              onClick={() => showPane("cards")}
-            >
-              {`Hand ${handArray.length} / ${player.handLimit}`}
-            </button>
-            <button
-              type="button"
-              className="hero-mat__tab"
-              aria-pressed={!isOfferViewVisible && carouselPane === "units" && handView !== "board"}
-              title={unitsTabTitle}
-              onClick={() => showPane("units")}
-            >
-              {`Units ${player.units.length} of ${effectiveCommandTokens}`}
-            </button>
-            <button
-              type="button"
-              className="hero-mat__tab"
-              aria-pressed={isOfferViewVisible}
-              title="Units, spells and advanced actions on offer (4)"
-              onClick={() => onOfferViewChange?.(!isOfferViewVisible)}
-              onMouseEnter={() => warmOfferPaneSheets(OFFER_PANE_UNITS, state.offers)}
-              onFocus={() => warmOfferPaneSheets(OFFER_PANE_UNITS, state.offers)}
-            >
-              Offers
-            </button>
-            {(player.draftedAaCards?.length ?? 0) > 0 && (
-              <button
-                type="button"
-                className="hero-mat__tab"
-                data-testid="drafted-aas-toggle"
-                aria-pressed={showDraftedAas}
-                title="Your secret drafted Advanced Action cards"
-                onClick={() => setShowDraftedAas((prev) => !prev)}
-              >
-                {`Drafted AAs (${player.draftedAaCards?.length ?? 0})`}
-              </button>
-            )}
-          </>
-        }
-      />
+      <HeroMat tabs={heroMatTabs} />
 
       {showDraftedAas && (player.draftedAaCards?.length ?? 0) > 0 && (
         <div
@@ -471,4 +584,4 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
       )}
     </>
   );
-}
+});

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -21,7 +22,7 @@ import "./WaitingOverlay.css";
  *
  * Uses pointer-events: none to allow viewing the game state without interaction.
  */
-export function WaitingOverlay() {
+export const WaitingOverlay = memo(function WaitingOverlay() {
   const { state, legalActions } = useGame();
   const isMyTurn = useIsMyTurn();
   const myPlayer = useMyPlayer();
@@ -87,4 +88,4 @@ export function WaitingOverlay() {
       </div>
     </div>
   );
-}
+});

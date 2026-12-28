@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type CSSProperties } from "react";
+import { memo, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type CSSProperties } from "react";
 import {
   formatEntityName,
   narrateRustEvent,
@@ -10,6 +10,7 @@ import { useOptionalOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
+import { useCombatEnemyControlsBottom } from "../../utils/combatLayoutSync";
 import "./ActivityFeed.css";
 
 const MAX_MESSAGES = 50;
@@ -56,7 +57,7 @@ function getPendingManaPaymentLabel(
   return "Choosing mana source…";
 }
 
-export function ActivityFeed() {
+export const ActivityFeed = memo(function ActivityFeed() {
   const { state, events } = useGame();
   const myPlayer = useMyPlayer();
   const overlay = useOptionalOverlay();
@@ -66,6 +67,7 @@ export function ActivityFeed() {
   const asideRef = useRef<HTMLElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inCombat = state?.combat != null;
+  const combatEnemyBottomY = useCombatEnemyControlsBottom(!collapsed && inCombat);
   // GameView registers activeCombat as a baseline overlay (+1) to suppress map hex tooltips.
   // Chronicle should still dismiss on Escape during combat unless a higher modal/panel is open.
   const baselineOverlayCount = inCombat ? 1 : 0;
@@ -104,31 +106,13 @@ export function ActivityFeed() {
 
   // Measure enemy controls bottom in combat so expanding the Chronicle never covers enemy buttons.
   useLayoutEffect(() => {
-    if (collapsed || !inCombat || typeof document === "undefined") return;
-    const updateCap = () => {
-      const aside = asideRef.current;
-      if (!aside) return;
-      const toggleTop = aside.getBoundingClientRect().top;
-      const combatEl = document.querySelector('[data-testid="combat-overlay"]');
-      const rawBottom = combatEl?.getAttribute("data-enemy-controls-bottom");
-      const parsedBottom = rawBottom ? Number(rawBottom) : NaN;
-      const next = computeCombatChronicleMaxHeight(
-        toggleTop,
-        Number.isFinite(parsedBottom) && parsedBottom > 0 ? parsedBottom : null,
-      );
-      setCombatMaxHeight((prev) => (prev === next ? prev : next));
-    };
-    updateCap();
-    const observer =
-      typeof MutationObserver !== "undefined" ? new MutationObserver(updateCap) : null;
-    observer?.observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["data-enemy-controls-bottom"],
-    });
-    return () => observer?.disconnect();
-  }, [collapsed, inCombat, viewport.width, viewport.height]);
+    if (collapsed || !inCombat) return;
+    const aside = asideRef.current;
+    if (!aside) return;
+    const toggleTop = aside.getBoundingClientRect().top;
+    const next = computeCombatChronicleMaxHeight(toggleTop, combatEnemyBottomY);
+    setCombatMaxHeight((prev) => (prev === next ? prev : next));
+  }, [collapsed, inCombat, combatEnemyBottomY, viewport.width, viewport.height]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -237,4 +221,4 @@ export function ActivityFeed() {
       </div>
     </aside>
   );
-}
+});

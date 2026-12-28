@@ -50,7 +50,15 @@ export function useHexHover(options: UseHexHoverOptions = {}): HexHoverState {
   const delayTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const currentHexRef = useRef<HexCoord | null>(null);
+  const pendingPositionRef = useRef<{ x: number; y: number } | null>(null);
+  const pendingRadiusRef = useRef<number | null>(null);
+  const isTooltipVisibleRef = useRef(false);
+  const hasCommittedStateRef = useRef(false);
   const isOverTooltipRef = useRef<boolean>(false);
+  const onHoverChangeRef = useRef(onHoverChange);
+  useEffect(() => {
+    onHoverChangeRef.current = onHoverChange;
+  }, [onHoverChange]);
 
   // Clear any pending timer
   const clearDelayTimer = useCallback(() => {
@@ -96,67 +104,95 @@ export function useHexHover(options: UseHexHoverOptions = {}): HexHoverState {
         return;
       }
 
-      // If tooltip is already visible, just update to new hex instantly
-      // This allows smooth transition when moving between hexes
-      if (isTooltipVisible) {
-        currentHexRef.current = coord;
+      currentHexRef.current = coord;
+      pendingPositionRef.current = screenPos;
+      pendingRadiusRef.current = hexRadius;
+      onHoverChangeRef.current?.(coord);
+
+      // If tooltip is already visible, update immediately so moving across hexes stays fluid.
+      if (isTooltipVisibleRef.current) {
+        hasCommittedStateRef.current = true;
         setHoveredHex(coord);
         setTooltipPosition(screenPos);
         setScreenHexRadius(hexRadius);
-        onHoverChange?.(coord);
         return;
       }
 
-      // New hover - start fresh
+      // Defer committing React tooltip state until the hover delay actually elapses so
+      // rapid pointer sweeps across the hex grid trigger zero React re-renders.
       clearDelayTimer();
-      currentHexRef.current = coord;
-      setHoveredHex(coord);
-      setTooltipPosition(screenPos);
-      setScreenHexRadius(hexRadius);
-      setIsTooltipVisible(false);
-
-      onHoverChange?.(coord);
-
-      // Start delay timer for tooltip visibility
       if (delay > 0) {
         delayTimerRef.current = window.setTimeout(() => {
+          delayTimerRef.current = null;
+          if (!currentHexRef.current) return;
+          isTooltipVisibleRef.current = true;
+          hasCommittedStateRef.current = true;
+          setHoveredHex(currentHexRef.current);
+          setTooltipPosition(pendingPositionRef.current);
+          setScreenHexRadius(pendingRadiusRef.current);
           setIsTooltipVisible(true);
         }, delay);
       } else {
+        isTooltipVisibleRef.current = true;
+        hasCommittedStateRef.current = true;
+        setHoveredHex(coord);
+        setTooltipPosition(screenPos);
+        setScreenHexRadius(hexRadius);
         setIsTooltipVisible(true);
       }
     },
-    [delay, clearDelayTimer, clearCloseTimer, onHoverChange, isTooltipVisible]
+    [delay, clearDelayTimer, clearCloseTimer]
   );
 
   // Actually close the tooltip (called after delay or immediately)
   const doClose = useCallback(() => {
+    const hadHex = currentHexRef.current !== null;
     currentHexRef.current = null;
-    setHoveredHex(null);
-    setTooltipPosition(null);
-    setScreenHexRadius(null);
-    setIsTooltipVisible(false);
-    onHoverChange?.(null);
-  }, [onHoverChange]);
+    pendingPositionRef.current = null;
+    pendingRadiusRef.current = null;
+    isTooltipVisibleRef.current = false;
+    if (hasCommittedStateRef.current) {
+      hasCommittedStateRef.current = false;
+      setHoveredHex(null);
+      setTooltipPosition(null);
+      setScreenHexRadius(null);
+      setIsTooltipVisible(false);
+    }
+    if (hadHex) {
+      onHoverChangeRef.current?.(null);
+    }
+  }, []);
 
   const handleHexMouseLeave = useCallback(() => {
     clearDelayTimer();
 
-    // Don't close immediately - give time to move cursor to tooltip
-    // Use a short delay to check if mouse entered the tooltip
+    // If no tooltip is visible yet, clear pending refs immediately without scheduling a timer or state update.
+    if (!isTooltipVisibleRef.current && !hasCommittedStateRef.current) {
+      if (currentHexRef.current !== null) {
+        currentHexRef.current = null;
+        pendingPositionRef.current = null;
+        pendingRadiusRef.current = null;
+        onHoverChangeRef.current?.(null);
+      }
+      return;
+    }
+
+    // Give time to move cursor onto an already-visible tooltip
     clearCloseTimer();
     closeTimerRef.current = window.setTimeout(() => {
-      // Only close if mouse is not over the tooltip
       if (!isOverTooltipRef.current) {
         doClose();
       }
-    }, 100); // 100ms grace period to move to tooltip
+    }, 100);
   }, [clearDelayTimer, clearCloseTimer, doClose]);
 
   const handleHexMouseMove = useCallback((screenPos: { x: number; y: number }) => {
     // Only update position if not in static mode
     if (!isStatic) {
-      setTooltipPosition(screenPos);
+      pendingPositionRef.current = screenPos;
+      if (isTooltipVisibleRef.current) {
+        setTooltipPosition(screenPos);
+      }
     }
   }, [isStatic]);
 

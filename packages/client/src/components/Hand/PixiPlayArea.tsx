@@ -5,7 +5,7 @@
  * hand passes over them. A newly played card arrives from the card stage.
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
 import { Assets, Container, Graphics, NineSliceSprite, Sprite, Text, type Texture } from "pixi.js";
 import {
   formatEntityName,
@@ -245,7 +245,7 @@ interface TrayVisuals {
   mat: NineSliceSprite | null;
 }
 
-export function PixiPlayArea({
+export const PixiPlayArea = memo(function PixiPlayArea({
   cards,
   effectBadges,
   viewMode,
@@ -520,4 +520,4 @@ export function PixiPlayArea({
       ))}
     </ul>
   );
-}
+});

@@ -7,9 +7,9 @@
  * remain directly clickable alongside the banner buttons.
  */
 
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { formatEntityName, hexKey, type HexCoord } from "@mage-knight/shared";
-import { useOverlay } from "../../contexts/OverlayContext";
+import { useOverlayFlags } from "../../contexts/OverlayContext";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -100,10 +100,10 @@ export function buildRampagingChallengeModel(
   };
 }
 
-export function RampagingChallengeOverlay() {
+export const RampagingChallengeOverlay = memo(function RampagingChallengeOverlay() {
   const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
-  const { isOverlayActive, hasDismissiblePanel } = useOverlay();
+  const { isOverlayActive, hasDismissiblePanel } = useOverlayFlags();
 
   const model = useMemo(
     () => buildRampagingChallengeModel(state, player, legalActions),
@@ -181,4 +181,4 @@ export function RampagingChallengeOverlay() {
       </div>
     </div>
   );
-}
+});

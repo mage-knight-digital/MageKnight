@@ -58,6 +58,43 @@ interface UseGameBoardSelectorsReturn {
   rustPvpRetreatActions: Map<string, LegalAction>;
 }
 
+export interface HexPathPreview {
+  readonly path: HexCoord[];
+  readonly isTerminal: boolean;
+}
+
+/** Pure path preview calculation shared by imperative hover updates and selector callers. */
+export function computeHexPathPreview(
+  hoveredHex: HexCoord | null,
+  playerPosition: HexCoord | null,
+  validMoveTargets: readonly MoveTarget[],
+  reachableHexes: readonly ReachableHex[],
+): HexPathPreview {
+  if (!hoveredHex || !playerPosition) {
+    return { path: [], isTerminal: false };
+  }
+  const isAdjacent = validMoveTargets.some(
+    (t) => t.hex.q === hoveredHex.q && t.hex.r === hoveredHex.r,
+  );
+  const isReachable = reachableHexes.some(
+    (r) => r.hex.q === hoveredHex.q && r.hex.r === hoveredHex.r,
+  );
+  if (!isAdjacent && !isReachable) {
+    return { path: [], isTerminal: false };
+  }
+  const path = findPath(playerPosition, hoveredHex, reachableHexes, validMoveTargets);
+  if (path.length === 0) {
+    return { path, isTerminal: false };
+  }
+  const endHex = path[path.length - 1];
+  if (!endHex) {
+    return { path, isTerminal: false };
+  }
+  const reachable = reachableHexes.find((r) => r.hex.q === endHex.q && r.hex.r === endHex.r);
+  const adjacent = validMoveTargets.find((t) => t.hex.q === endHex.q && t.hex.r === endHex.r);
+  return { path, isTerminal: Boolean(reachable?.isTerminal || adjacent?.isTerminal) };
+}
+
 export function useGameBoardSelectors({
   state: _state,
   hoveredHex,

@@ -3,7 +3,7 @@
  * red and shaking for a wound, pale blue for a block, gold for a kill.
  */
 
-import { useEffect, useId } from "react";
+import { memo, useEffect, useId } from "react";
 import { Container, Graphics } from "pixi.js";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { Easing } from "../GameBoard/pixi/animations";
@@ -28,7 +28,7 @@ interface PixiScreenEffectsProps {
   effectKey: number;
 }
 
-export function PixiScreenEffects({ activeEffect, effectKey }: PixiScreenEffectsProps) {
+export const PixiScreenEffects = memo(function PixiScreenEffects({ activeEffect, effectKey }: PixiScreenEffectsProps) {
   const uniqueId = useId();
   const { app, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
     label: `screen-effects-${uniqueId}`,
@@ -147,4 +147,4 @@ export function PixiScreenEffects({ activeEffect, effectKey }: PixiScreenEffects
   }, [activeEffect, effectKey, app, rootContainerRef, animManagerRef, isDestroyedRef]);
 
   return null;
-}
+});

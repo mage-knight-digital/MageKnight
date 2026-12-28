@@ -210,7 +210,6 @@ body {
   flex: 1;
   min-height: 0; /* Allow shrinking below content size */
   overflow: hidden;
-  transition: filter 0.3s ease;
 }
 
 .app__board {

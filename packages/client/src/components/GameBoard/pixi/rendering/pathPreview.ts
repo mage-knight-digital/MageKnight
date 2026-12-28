@@ -57,15 +57,32 @@ export function renderPathPreview(
   isTerminal: boolean,
   isNight: boolean = false
 ): void {
-  for (const child of layers.pathPreview.removeChildren()) {
-    child.destroy({ children: true });
+  if (path.length < 2) {
+    for (const child of layers.pathPreview.removeChildren()) {
+      child.destroy({ children: true });
+    }
+    return;
   }
 
-  if (path.length < 2) return;
-
-  const graphics = new Graphics();
-  graphics.label = "path-line";
-  graphics.eventMode = "none";
+  // Reuse existing path-line Graphics in place on hex-to-hex hover transitions so
+  // sweeping across reachable hexes avoids Graphics object & GPU buffer churn.
+  let graphics: Graphics | null = null;
+  for (const child of [...layers.pathPreview.children]) {
+    if (!graphics && child instanceof Graphics && child.label === "path-line" && !child.destroyed) {
+      graphics = child;
+    } else {
+      layers.pathPreview.removeChild(child);
+      child.destroy({ children: true });
+    }
+  }
+  const isNew = graphics === null;
+  if (!graphics) {
+    graphics = new Graphics();
+    graphics.label = "path-line";
+    graphics.eventMode = "none";
+  } else {
+    graphics.clear();
+  }
 
   const palette = getCartographicPalette(isNight);
   const lineColor = isTerminal ? palette.terminal : palette.pathLine;
@@ -74,7 +91,10 @@ export function renderPathPreview(
   const firstPoint = points[0];
   const lastPoint = points[points.length - 1];
   const prevPoint = points[points.length - 2];
-  if (!firstPoint || !lastPoint || !prevPoint) return;
+  if (!firstPoint || !lastPoint || !prevPoint) {
+    if (isNew) graphics.destroy();
+    return;
+  }
 
   // Pull route line slightly back from arrowhead tip so ink casing stays crisp behind the dart.
   const angle = Math.atan2(lastPoint.y - prevPoint.y, lastPoint.x - prevPoint.x);
@@ -127,5 +147,7 @@ export function renderPathPreview(
     .fill({ color: lineColor, alpha: 0.98 })
     .stroke({ color: palette.inkHalo, width: 2.4, alpha: 0.88, join: "round" });
 
-  layers.pathPreview.addChild(graphics);
+  if (isNew) {
+    layers.pathPreview.addChild(graphics);
+  }
 }
