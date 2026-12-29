@@ -118,7 +118,7 @@ pub struct EntityIndexMap {
 }
 
 /// Encoded action features and entity pointers for v2 observations (#1702).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ActionFeaturesV2 {
     /// `[action_type_id, source_id, card_id, unit_id, enemy_id, skill_id]` per action.
     pub action_ids: Vec<[u16; 6]>,
@@ -136,6 +136,21 @@ pub struct ActionFeaturesV2 {
     pub target_entity_offsets: Vec<u32>,
     /// Flat CSR list of `0..E_i` entity pointers for multi-target actions.
     pub target_entity_indices: Vec<i32>,
+}
+
+impl Default for ActionFeaturesV2 {
+    fn default() -> Self {
+        Self {
+            action_ids: Vec::new(),
+            action_scalars: Vec::new(),
+            action_target_offsets: vec![0],
+            action_target_ids: Vec::new(),
+            target_entity_idx: Vec::new(),
+            secondary_entity_idx: Vec::new(),
+            target_entity_offsets: vec![0],
+            target_entity_indices: Vec::new(),
+        }
+    }
 }
 
 /// Complete v2 decision step: state observation + encoded legal actions.

@@ -788,6 +788,7 @@ fn hand_deck_discard_duplicate_cards_and_degenerate_empty_edge_cases() {
     assert_eq!(empty_step.actions.target_entity_offsets, vec![0]);
     assert!(empty_step.actions.action_target_ids.is_empty());
     assert!(empty_step.actions.target_entity_indices.is_empty());
+    assert_eq!(empty_step.actions, ActionFeaturesV2::default());
 
     // 5. Degenerate empty EntityIndexMap / empty entities -> all -1, no panics
     let empty_map = mk_features::v2::EntityIndexMap::default();
