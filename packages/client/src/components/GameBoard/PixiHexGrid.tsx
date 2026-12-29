@@ -905,13 +905,24 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         playerPosition={playerPosition ?? null}
       />
 
-      {/* Site Panel - detailed site information panel (scouting mode — info derived from hex data) */}
+      {/* Site Panel - detailed site information panel (scouting or on-site inspection) */}
       <SitePanel
         isOpen={isSitePanelOpen}
         siteOptions={null}
         hex={sitePanelHex ? state?.map.hexes[hexKey(sitePanelHex)] ?? null : null}
         onClose={handleCloseSitePanel}
         isArrivalMode={false}
+        isPlayerHere={
+          sitePanelHex != null &&
+          player?.position != null &&
+          hexKey(sitePanelHex) === hexKey(player.position)
+        }
+        isInteractingHere={
+          sitePanelHex != null &&
+          player?.position != null &&
+          hexKey(sitePanelHex) === hexKey(player.position) &&
+          Boolean(player.isInteracting)
+        }
         timeOfDay={state?.timeOfDay}
         onNavigateToUnitOffer={handleOpenUnitOffer}
         canHealNow={

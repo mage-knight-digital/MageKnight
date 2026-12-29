@@ -9,10 +9,18 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import type { SiteOptions, TimeOfDay } from "@mage-knight/shared";
-import { getSitePanelInfo, getSiteStatus, isConquerAndHoldScenario, isStartingTile } from "@mage-knight/shared";
+import {
+  CITY_COLOR_WHITE,
+  getSitePanelInfo,
+  getSiteStatus,
+  isConquerAndHoldScenario,
+  isStartingTile,
+} from "@mage-knight/shared";
 import type { ClientHexState } from "../../rust";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
+import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { computeEffectiveUnitRecruitCost } from "../OfferView";
 import {
   useIsOverlayActive,
   useRegisterDismissiblePanel,
@@ -56,6 +64,10 @@ export interface SitePanelProps {
   canHealNow?: boolean;
   /** Callback to open the healing allocation overlay */
   onOpenHealing?: () => void;
+  /** Whether the hero is standing on this inspected hex right now */
+  isPlayerHere?: boolean;
+  /** Whether the hero is actively parleying at this inspected hex right now */
+  isInteractingHere?: boolean;
   /** Explanation shown when the player is on this site and blocked by reputation `-7` (`X`) */
   blockedInteractionReason?: string | null;
 }
@@ -70,6 +82,8 @@ export const SitePanel = memo(function SitePanel({
   onNavigateToUnitOffer,
   canHealNow = false,
   onOpenHealing,
+  isPlayerHere = false,
+  isInteractingHere = false,
   blockedInteractionReason = null,
 }: SitePanelProps) {
   const [isAnimating, setIsAnimating] = useState(false);
@@ -85,6 +99,7 @@ export const SitePanel = memo(function SitePanel({
   }
 
   const { state } = useGame();
+  const viewerPlayer = useMyPlayer();
 
   useEffect(() => {
     if (isOpen) {
@@ -190,10 +205,23 @@ export const SitePanel = memo(function SitePanel({
   );
 
   const recruitSite = site?.isDestroyed ? null : getRecruitSiteFromType(siteType);
-  const recruitableUnits =
+  const isWhiteCity =
+    site?.cityColor === CITY_COLOR_WHITE || site?.partnerCityColor === CITY_COLOR_WHITE;
+  const rawRecruitableUnits =
     !isUnliberated && recruitSite && state?.offers.units
-      ? getUnitsRecruitableAtSite(state.offers.units, recruitSite, isConquerAndHold)
+      ? getUnitsRecruitableAtSite(state.offers.units, recruitSite, isConquerAndHold, isWhiteCity)
       : null;
+  const playerReputation = viewerPlayer?.reputation ?? 0;
+  const recruitableUnits = rawRecruitableUnits
+    ? rawRecruitableUnits.map((unit) => {
+        const costInfo = computeEffectiveUnitRecruitCost(unit.id, playerReputation);
+        if (!costInfo) return unit;
+        const costLabel = costInfo.isBlockedByXSpace
+          ? `${costInfo.baseCost} Influence, rep X`
+          : `${costInfo.effectiveCost} Influence`;
+        return { ...unit, costLabel };
+      })
+    : null;
 
   return (
     <div className={`site-panel ${isOpen && isAnimating ? "site-panel--open" : ""}`}>
@@ -326,10 +354,14 @@ export const SitePanel = memo(function SitePanel({
       {!site?.isDestroyed && <div className="site-panel__footer">
         {blockedInteractionReason ? (
           <div className="site-panel__mode-indicator">Interaction unavailable at current reputation</div>
-        ) : isArrivalMode ? (
-          <div className="site-panel__mode-indicator">Use radial menu to select action</div>
+        ) : isInteractingHere ? (
+          <div className="site-panel__mode-indicator">Parley in progress at this site</div>
+        ) : isPlayerHere || isArrivalMode ? (
+          <div className="site-panel__mode-indicator">
+            You are standing here. Use your turn plate or press Space to act.
+          </div>
         ) : (
-          <div className="site-panel__mode-indicator">Scouting mode - move here to interact</div>
+          <div className="site-panel__mode-indicator">Scouting mode. Move here to interact.</div>
         )}
       </div>}
     </div>

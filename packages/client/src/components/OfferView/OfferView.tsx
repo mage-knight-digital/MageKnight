@@ -19,15 +19,16 @@ import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { useViewport } from "../../hooks/useViewport";
-import type { RecruitActionInfo } from "../../rust/legalActionUtils";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { observeElementsResize } from "../../utils/observeResize";
 import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
 import type { ClientGameState } from "../../rust/types";
-import { ChoicePlates } from "../ChoicePlates";
 import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT, type PieceKind } from "../PiecePicker";
 import { getPieceSpriteData } from "../PiecePicker/pieceFace";
-import { TableQuestion } from "../TableQuestion";
+import {
+  RecruitSlotDialog,
+  type RecruitSlotSelection,
+} from "./RecruitSlotDialog";
 import {
   buildOfferPaneCards,
   buildUnitRewardViewModel,
@@ -91,12 +92,6 @@ interface OfferDescription {
 interface DisbandSelection {
   readonly unitInstanceId: string;
   readonly playerId: string;
-  readonly epoch: number;
-}
-
-interface RecruitSlotSelection {
-  readonly unitId: string;
-  readonly options: readonly RecruitActionInfo[];
   readonly epoch: number;
 }
 
@@ -509,34 +504,16 @@ function OfferTable({
       )}
       </div>
       {activeRecruitSlotChoice && (
-        <TableQuestion testId="bonds-recruit-slot-dialog">
-          <ChoicePlates
-            question={`Recruit ${getUnitDisplayName(activeRecruitSlotChoice.unitId)}`}
-            note="Choose which Command token this Unit occupies."
-            plates={activeRecruitSlotChoice.options.map((opt) => ({
-              id: opt.useBondsOfLoyalty ? "bonds" : "normal",
-              text: opt.useBondsOfLoyalty
-                ? `Bonds of Loyalty slot — ${opt.influenceCost} Influence`
-                : `Normal command slot — ${opt.influenceCost} Influence`,
-              detail: opt.useBondsOfLoyalty
-                ? "-5 Influence discount, usable in dungeons, cannot be disbanded"
-                : "Keeps Bonds of Loyalty open; can be disbanded later",
-              testId: opt.useBondsOfLoyalty ? "recruit-slot-bonds" : "recruit-slot-normal",
-            }))}
-            onSelect={(id) => {
-              const picked = activeRecruitSlotChoice.options.find(
-                (opt) => (opt.useBondsOfLoyalty ? "bonds" : "normal") === id,
-              );
-              const selectionEpoch = activeRecruitSlotChoice.epoch;
-              setRecruitSlotSelection(null);
-              if (picked) {
-                sendAction(picked.action, selectionEpoch);
-                onClose();
-              }
-            }}
-            onCancel={() => setRecruitSlotSelection(null)}
-          />
-        </TableQuestion>
+        <RecruitSlotDialog
+          selection={activeRecruitSlotChoice}
+          handleEscape={false}
+          onPick={(option, selectionEpoch) => {
+            setRecruitSlotSelection(null);
+            sendAction(option.action, selectionEpoch);
+            onClose();
+          }}
+          onCancel={() => setRecruitSlotSelection(null)}
+        />
       )}
     </>
   );

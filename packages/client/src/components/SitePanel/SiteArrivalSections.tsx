@@ -9,7 +9,7 @@ export interface SiteArrivalSectionsProps {
   siteType?: string;
   enemies?: readonly ClientHexEnemy[];
   hasVariantAmbush?: boolean;
-  recruitableUnits: Array<{ id: string; name: string }> | null;
+  recruitableUnits: Array<{ id: string; name: string; costLabel?: string }> | null;
   onNavigateToUnitOffer?: () => void;
   canHealNow: boolean;
   onOpenHealing?: () => void;
@@ -129,7 +129,9 @@ export function SiteArrivalSections({
                       </span>
                       <ul className="site-panel__unit-list">
                         {recruitableUnits.map((unit) => (
-                          <li key={unit.id}>{unit.name}</li>
+                          <li key={unit.id}>
+                            {unit.costLabel ? `${unit.name} (${unit.costLabel})` : unit.name}
+                          </li>
                         ))}
                       </ul>
                       {onNavigateToUnitOffer && (

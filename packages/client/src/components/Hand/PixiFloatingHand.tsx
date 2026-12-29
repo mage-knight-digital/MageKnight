@@ -37,6 +37,8 @@ import { IS_E2E_BRIDGE_ENABLED, registerE2EHandProvider } from "../../e2e/bridge
 import { VIEW_MODE_TRANSITION_MS } from "../../utils/carouselViewModes";
 import { observeElementsResize } from "../../utils/observeResize";
 import { useCombatEnemyControlsBottom } from "../../utils/combatLayoutSync";
+import { useSiteParleyBottom } from "../../utils/parleyLayoutSync";
+import type { ParleyCardMode } from "../SiteParley";
 import { shouldIgnoreHandClick } from "./handPointerGuards";
 import {
   computeHandCompaction,
@@ -59,9 +61,14 @@ const LOWERED_HAND_SHARE = 0.5;
 const STAGED_CARD_Z_INDEX = 1000;
 
 const CARD_EDGE_WIDTH = 3;
+const PARLEY_DIRECT_EDGE_WIDTH = 3.5;
 const PLAYABLE_EDGE_COLOR = 0xf6f4d6;
+const PARLEY_DIRECT_EDGE_COLOR = 0xefc337;
 const IDLE_EDGE_COLOR = 0x1b2438;
 const IDLE_CARD_TINT = 0x9aa5b8;
+const PARLEY_PILL_BG = 0x171e2c;
+const PARLEY_PILL_TEXT = 0xf6f1db;
+const PARLEY_SIDEWAYS_EDGE = 0x9a8150;
 const WOUND_BADGE_BG = 0x7a2a31;
 const WOUND_BADGE_EDGE = 0xe89c8a;
 const WOUND_BADGE_TEXT = 0xfff1e6;
@@ -84,6 +91,10 @@ interface PixiFloatingHandProps {
   isActive?: boolean;
   /** Combat counts as an overlay for the map, but the hand stays in play */
   inCombat?: boolean;
+  /** True during Site Parley Mode: show non-dimming Influence & +1 Infl badges and clear the tray on hover. */
+  isParleying?: boolean;
+  /** Per-hand-index playability classification during Parley. */
+  parleyCardModes?: ReadonlyMap<number, ParleyCardMode>;
   /** Latest engine snapshot epoch rendered onto the Pixi hand (used by E2E bridge). */
   epoch?: number;
   /** Notifies parent when pointer/keyboard hover changes so overlays like Expand Hand yield cleanly. */
@@ -108,6 +119,8 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
   viewMode,
   isActive = true,
   inCombat = false,
+  isParleying = false,
+  parleyCardModes,
   epoch,
   onHoverChange,
 }: PixiFloatingHandProps) {
@@ -162,6 +175,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
   });
 
   const combatEnemyBottomY = useCombatEnemyControlsBottom(inCombat);
+  const parleyTrayBottomY = useSiteParleyBottom(isParleying && !inCombat);
   const viewport = useViewport();
   /** Bumped to redraw the hand once a staged card has left it. */
   const [rebuildCount, setRebuildCount] = useState(0);
@@ -223,19 +237,23 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     };
   }, [viewMode, viewport, compaction.primaryIndices.length, card, focusBottomClearance, isTuckedForPanel]);
 
-  const raisedPoses = useMemo(
-    () =>
-      restPoses.map((pose) =>
-        getRaisedPose(
-          pose,
-          placement,
-          viewport,
-          card,
-          inCombat && combatEnemyBottomY !== null ? { minTopY: combatEnemyBottomY + 6 } : undefined,
-        ),
+  const raisedPoses = useMemo(() => {
+    const minTopY =
+      inCombat && combatEnemyBottomY !== null
+        ? combatEnemyBottomY + 6
+        : isParleying && parleyTrayBottomY !== null
+          ? parleyTrayBottomY + 6
+          : undefined;
+    return restPoses.map((pose) =>
+      getRaisedPose(
+        pose,
+        placement,
+        viewport,
+        card,
+        minTopY !== undefined ? { minTopY } : undefined,
       ),
-    [restPoses, placement, viewport, card, inCombat, combatEnemyBottomY]
-  );
+    );
+  }, [restPoses, placement, viewport, card, inCombat, combatEnemyBottomY, isParleying, parleyTrayBottomY]);
 
   const poseCard = useCallback(
     (index: number, pose: Partial<CardPose> & { readonly alpha?: number }, durationMs: number, onComplete?: () => void) => {
@@ -378,6 +396,9 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         if (!rest || !raised) return;
         const isPlayable = playableCards.has(index);
         const isStackedWound = compaction.isCompacted && compaction.stackedIndices.has(index);
+        const parleyMode = isParleying ? parleyCardModes?.get(index) : undefined;
+        const isParleyDirect = parleyMode === "direct";
+        const edgeWidth = isParleyDirect ? PARLEY_DIRECT_EDGE_WIDTH : CARD_EDGE_WIDTH;
 
         const cardContainer = new Container();
         cardContainer.pivot.set(card.width / 2, card.height);
@@ -388,24 +409,30 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         const radius = card.width * 0.045;
         const shadow = new Graphics();
         shadow.roundRect(
-          -CARD_EDGE_WIDTH - 3,
-          -CARD_EDGE_WIDTH + 3,
-          card.width + CARD_EDGE_WIDTH * 2,
-          card.height + CARD_EDGE_WIDTH * 2,
-          radius + CARD_EDGE_WIDTH
+          -edgeWidth - 3,
+          -edgeWidth + 3,
+          card.width + edgeWidth * 2,
+          card.height + edgeWidth * 2,
+          radius + edgeWidth
         );
         shadow.fill({ color: 0x050810, alpha: isStackedWound ? 0.24 : 0.36 });
         cardContainer.addChild(shadow);
 
         const edge = new Graphics();
         edge.roundRect(
-          -CARD_EDGE_WIDTH,
-          -CARD_EDGE_WIDTH,
-          card.width + CARD_EDGE_WIDTH * 2,
-          card.height + CARD_EDGE_WIDTH * 2,
-          radius + CARD_EDGE_WIDTH
+          -edgeWidth,
+          -edgeWidth,
+          card.width + edgeWidth * 2,
+          card.height + edgeWidth * 2,
+          radius + edgeWidth
         );
-        edge.fill({ color: isPlayable ? PLAYABLE_EDGE_COLOR : IDLE_EDGE_COLOR });
+        edge.fill({
+          color: isParleyDirect
+            ? PARLEY_DIRECT_EDGE_COLOR
+            : isPlayable
+              ? PLAYABLE_EDGE_COLOR
+              : IDLE_EDGE_COLOR,
+        });
         cardContainer.addChild(edge);
 
         const sprite = new Sprite(textures[index] ?? getPlaceholderTexture());
@@ -414,6 +441,40 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         if (!isPlayable && cardId !== CARD_WOUND) sprite.tint = IDLE_CARD_TINT;
         if (isStackedWound) sprite.tint = 0xbfc6d4;
         cardContainer.addChild(sprite);
+
+        if (parleyMode && !isStackedWound) {
+          const badge = new Container();
+          badge.label = "parley-card-badge";
+          const isDirect = parleyMode === "direct";
+          const label = new Text({
+            text: isDirect ? "Play" : "+1 Infl",
+            style: {
+              fontFamily: PIXI_FONT_UI,
+              fontSize: Math.max(12, Math.min(13, Math.round(card.width * 0.095))),
+              fontWeight: "700",
+              fill: PARLEY_PILL_TEXT,
+            },
+            resolution: Math.max(window.devicePixelRatio ?? 1, 2),
+          });
+          label.anchor.set(0.5);
+          const padX = 6;
+          const badgeW = Math.min(card.width - 10, Math.ceil(label.width) + padX * 2);
+          const badgeH = Math.max(19, Math.ceil(label.height) + 4);
+          const pill = new Graphics();
+          pill.roundRect(-badgeW / 2, -badgeH / 2, badgeW, badgeH, 5);
+          pill.fill({ color: PARLEY_PILL_BG, alpha: 0.96 });
+          pill.stroke({
+            color: isDirect ? PARLEY_DIRECT_EDGE_COLOR : PARLEY_SIDEWAYS_EDGE,
+            width: isDirect ? 1.4 : 1.1,
+          });
+          if (label.width > badgeW - 8) {
+            label.scale.set((badgeW - 8) / label.width);
+          }
+          badge.addChild(pill, label);
+          // Straddle the top frame edge so printed card artwork and mana gems remain unobstructed.
+          badge.position.set(card.width / 2, badgeH / 2 - 4);
+          cardContainer.addChild(badge);
+        }
 
         if (compaction.isCompacted && compaction.anchorIndex === index) {
           const badge = new Container();
@@ -454,7 +515,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     return () => {
       isStale = true;
     };
-  }, [app, overlayLayer, hand, compaction, restPoses, raisedPoses, card, isAppReady, handContainerRef, isDestroyedRef, playableCards, rebuildCount]);
+  }, [app, overlayLayer, hand, compaction, restPoses, raisedPoses, card, isAppReady, handContainerRef, isDestroyedRef, playableCards, isParleying, parleyCardModes, rebuildCount]);
 
   // Re-sync hover poses if card geometry changes while a card is already hovered.
   useEffect(() => {
@@ -503,6 +564,8 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       const container = cardContainersRef.current.get(index);
       if (container && !container.destroyed) {
         container.zIndex = calculateZIndex(index, cardCount, topIndexRef.current);
+        const badge = container.getChildByLabel("parley-card-badge");
+        if (badge) badge.visible = true;
       }
       const onComplete = canAttachOnReturn && index === returnedIndex ? triggerRebuild : undefined;
       if (onComplete) rebuildAttached = true;
@@ -553,6 +616,8 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     const spriteHeight = drawnCardHeightRef.current || card.height;
 
     container.zIndex = STAGED_CARD_Z_INDEX;
+    const parleyBadge = container.getChildByLabel("parley-card-badge");
+    if (parleyBadge) parleyBadge.visible = false;
     handContainer.sortChildren();
     poseCard(
       index,

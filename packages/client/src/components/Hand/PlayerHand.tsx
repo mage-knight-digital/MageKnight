@@ -32,6 +32,7 @@ import { formatEntityName } from "@mage-knight/shared";
 import { getCardSpriteStyle, getUnitSpriteData } from "../../utils/cardAtlas";
 import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
 import { OFFER_PANE_UNITS, warmOfferPaneSheets } from "../OfferView";
+import { getParleyCardModes } from "../SiteParley";
 import "../Overlays/DraftAtStartOverlay.css";
 
 // Menu state types
@@ -224,6 +225,18 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
   const cardActions = useMemo(
     () => groupCardActions(legalActions),
     [legalActions]
+  );
+
+  const isParleying = Boolean(
+    isMyTurn &&
+      player?.isInteracting &&
+      state?.combat == null &&
+      state?.pvpCombat == null &&
+      !isOfferViewVisible,
+  );
+  const parleyCardModes = useMemo(
+    () => (isParleying ? getParleyCardModes(cardActions) : undefined),
+    [isParleying, cardActions],
   );
 
   // Get playable cards — convert CardActionGroup to a strictly typed PlayableCard map
@@ -509,6 +522,8 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
         viewMode={handView}
         isActive={carouselPane === "cards" && !isOfferViewVisible}
         inCombat={state.combat != null}
+        isParleying={isParleying}
+        parleyCardModes={parleyCardModes}
         epoch={epoch}
         onHoverChange={handleHandHoverChange}
       />

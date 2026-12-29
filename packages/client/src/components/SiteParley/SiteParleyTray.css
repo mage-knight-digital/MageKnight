@@ -1,0 +1,272 @@
+/* Non-blocking upper-center tabletop strip for Site Parley services and filtered offers. */
+.parley-tray {
+  position: fixed;
+  left: 50%;
+  z-index: 155;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  transform: translateX(-50%);
+  pointer-events: none;
+  transition: opacity var(--dur-fast);
+  animation: parley-tray-arrive 0.24s var(--ease-out-expo);
+}
+
+@keyframes parley-tray-arrive {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+}
+
+/* Yield cleanly behind staged UnifiedCardMenu (z: 400) or RecruitSlotDialog (z: 400). */
+.parley-tray--yielding {
+  opacity: 0.35;
+}
+
+.parley-tray--yielding .parley-tray__services,
+.parley-tray--yielding .parley-tray__offers {
+  pointer-events: none;
+}
+
+/* --- Row A: Direct site services --- */
+.parley-tray__services {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.parley-service {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 40px;
+  padding: 0.36rem 0.82rem 0.4rem 0.68rem;
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums lining-nums;
+  text-align: left;
+  color: var(--text-primary);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elev-2);
+  transition: background var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast);
+}
+
+.parley-service--available {
+  background: var(--table-lit);
+  border-color: var(--brass-trim);
+  box-shadow: var(--bevel-highlight), var(--elev-2);
+  cursor: pointer;
+}
+
+.parley-service--available:hover {
+  background: color-mix(in srgb, var(--table-lit) 76%, var(--table-line));
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.parley-service--available:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.parley-service--unavailable {
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--plate-surface) 92%, transparent);
+  border-color: var(--brass-subtle);
+  cursor: default;
+}
+
+.parley-service__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-size: 1.15rem;
+  color: var(--text-muted);
+}
+
+.parley-service--available .parley-service__icon {
+  color: var(--accent);
+}
+
+.parley-service__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  min-width: 0;
+}
+
+.parley-service__title {
+  font-size: max(13px, 0.92rem);
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.parley-service--unavailable .parley-service__title {
+  color: var(--text-secondary);
+}
+
+.parley-service__meta {
+  font-size: max(12px, 0.8rem);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-secondary);
+}
+
+.parley-service--available .parley-service__meta {
+  color: var(--accent);
+}
+
+/* --- Row B: Filtered eligible site offers --- */
+.parley-tray__offers {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.parley-tray__tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.32rem;
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elev-2);
+}
+
+.parley-tray__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 28px;
+  padding: 0.18rem 0.65rem;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.86rem);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+}
+
+.parley-tray__tab:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--table-lit) 70%, transparent);
+}
+
+.parley-tray__tab--active {
+  color: var(--text-primary);
+  background: var(--table-lit);
+  border-color: var(--brass-trim);
+}
+
+.parley-tray__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.parley-tray__tab-ready {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  padding: 0.04rem 0.32rem;
+  font-size: max(12px, 0.75rem);
+  font-weight: 700;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: 999px;
+}
+
+.parley-tray__row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+  max-width: 100%;
+  margin: 0;
+  padding: 0.18rem 0.25rem;
+  overflow-x: auto;
+  list-style: none;
+}
+
+/* Subtle recessed tabletop sockets grounding each full-brightness card piece. */
+.parley-tray__slot {
+  flex: none;
+  padding: 0.34rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--table-deep) 82%, transparent);
+  border: 1px solid var(--brass-subtle);
+  box-shadow: inset 0 2px 8px rgb(0 0 0 / 0.48), var(--elev-2);
+}
+
+.parley-tray__slot--affordable {
+  border-color: var(--brass-trim);
+  background: color-mix(in srgb, var(--parchment-surface) 88%, var(--table-deep));
+}
+
+.parley-tray__slot--monastery {
+  border-color: var(--brass-rim);
+  background: color-mix(in srgb, var(--parchment-tint) 72%, var(--table-deep));
+}
+
+/* Compact captions inside the parley strip so pieces stay legible on 1280x720 without vertical bloat. */
+.parley-tray__slot .piece__caption {
+  margin-top: 0.32rem;
+  padding: 0.24rem 0.32rem 0.28rem;
+  font-size: max(12px, 0.84rem);
+  line-height: 1.18;
+  color: var(--text-primary);
+}
+
+.parley-tray__slot .piece__caption--gold {
+  color: var(--accent-ink);
+}
+
+.parley-tray__slot .piece__detail {
+  margin-top: 0.14rem;
+  padding: 0 0.24rem;
+  font-size: max(12px, 0.78rem);
+  line-height: 1.2;
+  color: var(--text-secondary);
+}
+
+.parley-tray__empty {
+  margin: 0;
+  padding: 0.45rem 0.9rem;
+  font-size: max(12px, 0.88rem);
+  line-height: 1.3;
+  color: var(--text-secondary);
+  background: var(--parchment-surface);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elev-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .parley-tray,
+  .parley-service {
+    animation: none;
+    transition: none;
+  }
+}
