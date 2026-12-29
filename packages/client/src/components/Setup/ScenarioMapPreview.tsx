@@ -1,6 +1,6 @@
 /** The engine's example map for a scenario, drawn from the real map tiles. */
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { getTileImageUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
@@ -11,7 +11,13 @@ import { TILE_HEIGHT, TILE_WIDTH } from "../GameBoard/pixi/types";
 const MIN_FRAME_WIDTH = TILE_WIDTH * 3.1;
 const MIN_FRAME_HEIGHT = TILE_HEIGHT * 4.6;
 
-export function ScenarioMapPreview({ tiles }: { readonly tiles: readonly ScenarioMapTile[] }) {
+export function ScenarioMapPreview({
+  tiles,
+  children,
+}: {
+  readonly tiles: readonly ScenarioMapTile[];
+  readonly children?: ReactNode;
+}) {
   const placed = useMemo(
     () => tiles.map(({ tileId, center }) => ({ tileId, ...hexToPixel(center) })),
     [tiles]
@@ -25,7 +31,7 @@ export function ScenarioMapPreview({ tiles }: { readonly tiles: readonly Scenari
   const height = Math.max(bottom - top, MIN_FRAME_HEIGHT);
 
   return (
-    <div className="setup-adventure__map-frame" aria-hidden="true">
+    <div className="setup-adventure__map-frame">
       <img
         className="setup-adventure__compass"
         src={UI_ART.brassCompassRose}
@@ -49,6 +55,7 @@ export function ScenarioMapPreview({ tiles }: { readonly tiles: readonly Scenari
           />
         ))}
       </svg>
+      {children}
     </div>
   );
 }

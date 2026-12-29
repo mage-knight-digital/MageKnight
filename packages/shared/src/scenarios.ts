@@ -201,7 +201,7 @@ export const RAMPAGE_VARIANT_DISPLAY_NAMES: Record<RampageVariant, string> = {
 
 export const RAMPAGE_VARIANT_LABEL = "Rampage!" as const;
 export const RAMPAGE_VARIANT_DESCRIPTION =
-  "Start with lower Reputation (-2 or -4); defeated rampaging hexes roll a mana die at round end to respawn (with an extra Brown enemy on Gold/Black, or on warm/cold colors in More Rampage!)." as const;
+  "Rampage! starts at -2 Reputation with a 50% round-end respawn chance (Day: Red, Green, or Gold; Night: White, Blue, or Black) and adds an extra Brown enemy on Gold or Black. More Rampage! starts at -4 Reputation, always respawns cleared rampagers, and adds an extra Brown enemy on any Day or Night trigger color." as const;
 
 export type ScenarioId =
   | typeof SCENARIO_FIRST_RECONNAISSANCE

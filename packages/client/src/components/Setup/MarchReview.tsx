@@ -1,10 +1,11 @@
 /**
  * Beat III — March Out.
  *
- * The party on the left, the land they are heading into on the right, and one
- * button to begin.
+ * The party and active rules recall on the left, the land they are heading into
+ * on the right, and one button to begin.
  */
 
+import { useMemo, useState } from "react";
 import type {
   CustomMapConfig,
   DayNightSequenceConfig,
@@ -13,51 +14,89 @@ import type {
   FriendlyGameVariants,
   HeroId,
   MagicalSealsVariant,
+  MegapolisConfig,
   RampageVariant,
   TeamId,
+  VolkareCampVariantMode,
+  VolkareCombatLevel,
+  VolkareRaceLevel,
 } from "@mage-knight/shared";
 import {
+  DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   EXPANSION_DISPLAY_NAMES,
   RAMPAGE_VARIANT_DISPLAY_NAMES,
   RAMPAGE_VARIANT_NONE,
   TEAM_LABELS,
+  VARIANT_INTERACTIVE_COMBAT_LABEL,
   VARIANT_LABEL_ACTION_UPGRADES,
   VARIANT_LABEL_AMBUSH_FULL,
   VARIANT_LABEL_AUCTION_HEROES,
   VARIANT_LABEL_CONTROL_OVER_OFFERS,
-  VARIANT_LABEL_GHOSTLY_ATTACKS,
-  VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_DRAFT_AT_START,
   VARIANT_LABEL_ENVY_AND_PITY,
+  VARIANT_LABEL_GHOSTLY_ATTACKS,
+  VARIANT_LABEL_HIGHER_LEVEL_START,
   VARIANT_LABEL_MAGICAL_SEALS,
   VARIANT_LABEL_MEGAPOLIS,
-  DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
   VARIANT_LABEL_RANDOM_CITIES,
   VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
-  VARIANT_INTERACTIVE_COMBAT_LABEL,
   VARIANT_PURSUIT_LABEL,
-  type MegapolisConfig,
+  VARIANT_VOLKARE_CAMP_LABEL,
+  VARIANT_VOLKARE_CAMP_OPTIONS,
+  VOLKARE_CAMP_TILE_EXCLUDED,
   formatCustomMapSummary,
   formatDayNightSequenceSummary,
   formatEnvyAndPityLabel,
   formatFriendlyVariantLabels,
   formatMagicalSealsLabel,
   formatScenarioRounds,
+  getLevelStats,
   getNonStandardDayNightSequence,
   hasCustomMapOverride,
 } from "@mage-knight/shared";
-import { HeroHexFace, HeroTile } from "./HeroTile";
-import {
-  HERO_BASE_ARMOR,
-  HERO_BASE_HAND_LIMIT,
-  HERO_STARTING_DECK_SIZE,
-  MANA_LABEL,
-  metaFor,
-} from "./heroMeta";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
+import { HeroHexFace, HeroTile } from "./HeroTile";
+import { HERO_STARTING_DECK_SIZE, MANA_LABEL, metaFor } from "./heroMeta";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
 import type { SetupScenarioOption } from "./SetupScreen";
 import { seatName } from "./seats";
+import {
+  VARIANT_KEY_ACTION_UPGRADES,
+  VARIANT_KEY_AMBUSH,
+  VARIANT_KEY_AUCTION_HEROES,
+  VARIANT_KEY_BALANCED_DEVELOPMENT,
+  VARIANT_KEY_COMPETITIVE_GLADES,
+  VARIANT_KEY_CONTROL_OVER_OFFERS,
+  VARIANT_KEY_DRAFT_AT_START,
+  VARIANT_KEY_EPIC_DRUID_NIGHTS,
+  VARIANT_KEY_FRIENDLY_MANA,
+  VARIANT_KEY_GHOSTLY_ATTACKS,
+  VARIANT_KEY_INTERACTIVE_COMBAT,
+  VARIANT_KEY_JUST_FAME,
+  VARIANT_KEY_NO_INTERACTIVE_SKILLS,
+  VARIANT_KEY_NO_INTERACTIVE_SPELLS,
+  VARIANT_KEY_NO_PVP_COMBAT,
+  VARIANT_KEY_PURSUIT,
+  VARIANT_KEY_RANDOM_CITIES,
+  VARIANT_KEY_RANDOM_TILE_ORIENTATION,
+  VARIANT_KEY_REVEALED_MAP,
+  formatVolkareDifficultyLabel,
+  getEnvyAndPityMarchRecall,
+  getHigherLevelMarchRecall,
+  getMagicalSealsMarchRecall,
+  getMegapolisMarchRecall,
+  getRampageMarchRecall,
+  getVariantCatalogEntry,
+  getVolkareCampMarchRecall,
+} from "./variantCatalog";
+
+const COMPACT_RULES_THRESHOLD = 4;
+
+interface MarchActiveRule {
+  readonly id: string;
+  readonly label: string;
+  readonly recall: string;
+}
 
 interface MarchReviewProps {
   readonly scenario: SetupScenarioOption;
@@ -67,6 +106,9 @@ interface MarchReviewProps {
   readonly enabledExpansions?: readonly ExpansionId[];
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly balancedDevelopment?: boolean;
+  readonly revealedMap?: boolean;
+  readonly competitiveGlades?: boolean;
+  readonly epicDruidNights?: boolean;
   readonly justFameVariant?: boolean;
   readonly randomCities?: boolean;
   readonly randomTileOrientation?: boolean;
@@ -75,6 +117,9 @@ interface MarchReviewProps {
   readonly actionUpgrades?: boolean;
   readonly interactiveCombatEnabled?: boolean;
   readonly rampageVariant?: RampageVariant;
+  readonly volkareCampTile?: VolkareCampVariantMode;
+  readonly volkareCombatLevel?: VolkareCombatLevel;
+  readonly volkareRaceLevel?: VolkareRaceLevel;
   readonly controlOverOffers?: boolean;
   readonly higherLevelStart?: {
     readonly startingLevel: number;
@@ -102,6 +147,9 @@ export function MarchReview({
   enabledExpansions = [],
   dayNightSequence,
   balancedDevelopment = false,
+  revealedMap = false,
+  competitiveGlades = false,
+  epicDruidNights = false,
   justFameVariant = false,
   randomCities = false,
   randomTileOrientation = false,
@@ -110,6 +158,9 @@ export function MarchReview({
   actionUpgrades = false,
   interactiveCombatEnabled = false,
   rampageVariant = RAMPAGE_VARIANT_NONE,
+  volkareCampTile = VOLKARE_CAMP_TILE_EXCLUDED,
+  volkareCombatLevel,
+  volkareRaceLevel,
   controlOverOffers = false,
   higherLevelStart,
   draftAtStart = false,
@@ -125,12 +176,213 @@ export function MarchReview({
   onBack,
   onLaunch,
 }: MarchReviewProps) {
+  const [showAllRuleNotes, setShowAllRuleNotes] = useState(false);
+  const [inspectedRuleId, setInspectedRuleId] = useState<string | null>(null);
+
   const party = seats.filter((seat): seat is HeroId => seat !== null);
   const nonStandardDayNight = getNonStandardDayNightSequence(dayNightSequence);
   const friendlyLabels = formatFriendlyVariantLabels(friendlyVariants);
   const soloHeroMeta = party.length === 1 && !auctionHeroes ? metaFor(party[0]!) : null;
   const startingLevel = higherLevelStart?.startingLevel ?? 1;
+  const startingStats = getLevelStats(startingLevel);
   const mapTileCount = mapTiles?.length ?? 0;
+
+  const activeRules = useMemo<readonly MarchActiveRule[]>(() => {
+    const rules: MarchActiveRule[] = [];
+    if (balancedDevelopment) {
+      const entry = getVariantCatalogEntry(VARIANT_KEY_BALANCED_DEVELOPMENT);
+      rules.push({ id: entry.id, label: entry.title, recall: entry.marchRecall });
+    }
+    if (revealedMap) {
+      const entry = getVariantCatalogEntry(VARIANT_KEY_REVEALED_MAP);
+      rules.push({ id: entry.id, label: entry.title, recall: entry.marchRecall });
+    }
+    if (competitiveGlades) {
+      const entry = getVariantCatalogEntry(VARIANT_KEY_COMPETITIVE_GLADES);
+      rules.push({ id: entry.id, label: entry.title, recall: entry.marchRecall });
+    }
+    if (epicDruidNights) {
+      const entry = getVariantCatalogEntry(VARIANT_KEY_EPIC_DRUID_NIGHTS);
+      rules.push({ id: entry.id, label: entry.title, recall: entry.marchRecall });
+    }
+    if (justFameVariant) {
+      const entry = getVariantCatalogEntry(VARIANT_KEY_JUST_FAME);
+      rules.push({ id: entry.id, label: entry.title, recall: entry.marchRecall });
+    }
+    if (rampageVariant !== RAMPAGE_VARIANT_NONE) {
+      rules.push({
+        id: "rampageVariant",
+        label: RAMPAGE_VARIANT_DISPLAY_NAMES[rampageVariant],
+        recall: getRampageMarchRecall(rampageVariant),
+      });
+    }
+    if (ambushVariant) {
+      rules.push({
+        id: VARIANT_KEY_AMBUSH,
+        label: VARIANT_LABEL_AMBUSH_FULL,
+        recall: getVariantCatalogEntry(VARIANT_KEY_AMBUSH).marchRecall,
+      });
+    }
+    if (pursuitVariant) {
+      rules.push({
+        id: VARIANT_KEY_PURSUIT,
+        label: VARIANT_PURSUIT_LABEL,
+        recall: getVariantCatalogEntry(VARIANT_KEY_PURSUIT).marchRecall,
+      });
+    }
+    if (interactiveCombatEnabled) {
+      rules.push({
+        id: VARIANT_KEY_INTERACTIVE_COMBAT,
+        label: VARIANT_INTERACTIVE_COMBAT_LABEL,
+        recall: getVariantCatalogEntry(VARIANT_KEY_INTERACTIVE_COMBAT).marchRecall,
+      });
+    }
+    if (magicalSeals) {
+      rules.push({
+        id: "magicalSeals",
+        label: `${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(magicalSeals)})`,
+        recall: getMagicalSealsMarchRecall(magicalSeals),
+      });
+    }
+    if (ghostlyAttacks) {
+      rules.push({
+        id: VARIANT_KEY_GHOSTLY_ATTACKS,
+        label: VARIANT_LABEL_GHOSTLY_ATTACKS,
+        recall: getVariantCatalogEntry(VARIANT_KEY_GHOSTLY_ATTACKS).marchRecall,
+      });
+    }
+    if (envyAndPity) {
+      rules.push({
+        id: "envyAndPity",
+        label: `${VARIANT_LABEL_ENVY_AND_PITY} (${formatEnvyAndPityLabel(envyAndPity)})`,
+        recall: getEnvyAndPityMarchRecall(envyAndPity),
+      });
+    }
+    if (higherLevelStart) {
+      const influencePerLevel =
+        higherLevelStart.influencePerLevel ?? DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL;
+      rules.push({
+        id: "higherLevelStart",
+        label: `${VARIANT_LABEL_HIGHER_LEVEL_START} (Level ${higherLevelStart.startingLevel}, ${influencePerLevel} Inf/lvl)`,
+        recall: getHigherLevelMarchRecall(higherLevelStart.startingLevel, influencePerLevel),
+      });
+    }
+    if (draftAtStart) {
+      rules.push({
+        id: VARIANT_KEY_DRAFT_AT_START,
+        label: VARIANT_LABEL_DRAFT_AT_START,
+        recall: getVariantCatalogEntry(VARIANT_KEY_DRAFT_AT_START).marchRecall,
+      });
+    }
+    if (actionUpgrades) {
+      rules.push({
+        id: VARIANT_KEY_ACTION_UPGRADES,
+        label: VARIANT_LABEL_ACTION_UPGRADES,
+        recall: getVariantCatalogEntry(VARIANT_KEY_ACTION_UPGRADES).marchRecall,
+      });
+    }
+    if (auctionHeroes) {
+      rules.push({
+        id: VARIANT_KEY_AUCTION_HEROES,
+        label: VARIANT_LABEL_AUCTION_HEROES,
+        recall: getVariantCatalogEntry(VARIANT_KEY_AUCTION_HEROES).marchRecall,
+      });
+    }
+    if (controlOverOffers) {
+      rules.push({
+        id: VARIANT_KEY_CONTROL_OVER_OFFERS,
+        label: VARIANT_LABEL_CONTROL_OVER_OFFERS,
+        recall: getVariantCatalogEntry(VARIANT_KEY_CONTROL_OVER_OFFERS).marchRecall,
+      });
+    }
+    if (megapolis) {
+      const countText = megapolis.count === 2 ? "Two Megapolises" : "1 Megapolis";
+      const secondLevelText =
+        megapolis.count === 2 && megapolis.secondLevel !== undefined
+          ? ` and Level ${megapolis.secondLevel}`
+          : "";
+      rules.push({
+        id: "megapolis",
+        label: `${VARIANT_LABEL_MEGAPOLIS} (${countText}, Level ${megapolis.level}${secondLevelText})`,
+        recall: getMegapolisMarchRecall(megapolis),
+      });
+    }
+    if (volkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED) {
+      const optionLabel =
+        VARIANT_VOLKARE_CAMP_OPTIONS.find((opt) => opt.value === volkareCampTile)?.label ??
+        volkareCampTile;
+      rules.push({
+        id: "volkareCampTile",
+        label: `${VARIANT_VOLKARE_CAMP_LABEL} (${optionLabel})`,
+        recall: getVolkareCampMarchRecall(volkareCampTile),
+      });
+    }
+    if (randomCities) {
+      rules.push({
+        id: VARIANT_KEY_RANDOM_CITIES,
+        label: VARIANT_LABEL_RANDOM_CITIES,
+        recall: getVariantCatalogEntry(VARIANT_KEY_RANDOM_CITIES).marchRecall,
+      });
+    }
+    if (randomTileOrientation) {
+      rules.push({
+        id: VARIANT_KEY_RANDOM_TILE_ORIENTATION,
+        label: VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+        recall: getVariantCatalogEntry(VARIANT_KEY_RANDOM_TILE_ORIENTATION).marchRecall,
+      });
+    }
+    if (friendlyLabels.length > 0 && friendlyVariants) {
+      const recalls: string[] = [];
+      if (friendlyVariants.friendlyMana) {
+        recalls.push(getVariantCatalogEntry(VARIANT_KEY_FRIENDLY_MANA).marchRecall);
+      }
+      if (friendlyVariants.noInteractiveSpells) {
+        recalls.push(getVariantCatalogEntry(VARIANT_KEY_NO_INTERACTIVE_SPELLS).marchRecall);
+      }
+      if (friendlyVariants.noInteractiveSkills) {
+        recalls.push(getVariantCatalogEntry(VARIANT_KEY_NO_INTERACTIVE_SKILLS).marchRecall);
+      }
+      if (friendlyVariants.noPvpCombat) {
+        recalls.push(getVariantCatalogEntry(VARIANT_KEY_NO_PVP_COMBAT).marchRecall);
+      }
+      rules.push({
+        id: "friendlyVariants",
+        label: `Friendly Rules (${friendlyLabels.join(", ")})`,
+        recall: recalls.join(" "),
+      });
+    }
+    return rules;
+  }, [
+    actionUpgrades,
+    ambushVariant,
+    auctionHeroes,
+    balancedDevelopment,
+    competitiveGlades,
+    controlOverOffers,
+    draftAtStart,
+    envyAndPity,
+    epicDruidNights,
+    friendlyLabels,
+    friendlyVariants,
+    ghostlyAttacks,
+    higherLevelStart,
+    interactiveCombatEnabled,
+    justFameVariant,
+    magicalSeals,
+    megapolis,
+    pursuitVariant,
+    rampageVariant,
+    randomCities,
+    randomTileOrientation,
+    revealedMap,
+    volkareCampTile,
+  ]);
+
+  const useCompactChips = activeRules.length >= COMPACT_RULES_THRESHOLD && !showAllRuleNotes;
+  const inspectedRule = useMemo(
+    () => activeRules.find((rule) => rule.id === inspectedRuleId) ?? activeRules[0] ?? null,
+    [activeRules, inspectedRuleId]
+  );
 
   return (
     <div className="setup-beat setup-beat--enter setup-march">
@@ -151,132 +403,19 @@ export function MarchReview({
               <dd>{enabledExpansions.map((id) => EXPANSION_DISPLAY_NAMES[id]).join(", ")}</dd>
             </div>
           )}
+          {volkareCombatLevel && volkareRaceLevel && (
+            <div data-testid="march-volkare-difficulty">
+              <dt>Volkare</dt>
+              <dd>
+                Combat {formatVolkareDifficultyLabel(volkareCombatLevel)}, Race{" "}
+                {formatVolkareDifficultyLabel(volkareRaceLevel)}
+              </dd>
+            </div>
+          )}
           {nonStandardDayNight && (
             <div>
               <dt>Cycle</dt>
               <dd>{formatDayNightSequenceSummary(nonStandardDayNight)}</dd>
-            </div>
-          )}
-          {balancedDevelopment && (
-            <div>
-              <dt>Variant</dt>
-              <dd>Balanced Development</dd>
-            </div>
-          )}
-          {justFameVariant && (
-            <div>
-              <dt>Variant</dt>
-              <dd>Just Fame (no faction tokens)</dd>
-            </div>
-          )}
-          {randomCities && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_LABEL_RANDOM_CITIES}</dd>
-            </div>
-          )}
-          {randomTileOrientation && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_LABEL_RANDOM_TILE_ORIENTATION}</dd>
-            </div>
-          )}
-          {ambushVariant && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_LABEL_AMBUSH_FULL}</dd>
-            </div>
-          )}
-          {pursuitVariant && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_PURSUIT_LABEL}</dd>
-            </div>
-          )}
-          {actionUpgrades && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_LABEL_ACTION_UPGRADES}</dd>
-            </div>
-          )}
-          {interactiveCombatEnabled && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_INTERACTIVE_COMBAT_LABEL}</dd>
-            </div>
-          )}
-          {rampageVariant !== RAMPAGE_VARIANT_NONE && (
-            <div>
-              <dt>Side Quest</dt>
-              <dd>{RAMPAGE_VARIANT_DISPLAY_NAMES[rampageVariant]}</dd>
-            </div>
-          )}
-          {controlOverOffers && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_LABEL_CONTROL_OVER_OFFERS}</dd>
-            </div>
-          )}
-          {higherLevelStart && (
-            <div>
-              <dt>Variant</dt>
-              <dd>
-                {VARIANT_LABEL_HIGHER_LEVEL_START} (Level {higherLevelStart.startingLevel},{" "}
-                {higherLevelStart.influencePerLevel ?? DEFAULT_HIGHER_LEVEL_INFLUENCE_PER_LEVEL}{" "}
-                Inf/lvl)
-              </dd>
-            </div>
-          )}
-          {draftAtStart && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_LABEL_DRAFT_AT_START}</dd>
-            </div>
-          )}
-          {magicalSeals && (
-            <div>
-              <dt>Variant</dt>
-              <dd>
-                {VARIANT_LABEL_MAGICAL_SEALS} ({formatMagicalSealsLabel(magicalSeals)})
-              </dd>
-            </div>
-          )}
-          {ghostlyAttacks && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_LABEL_GHOSTLY_ATTACKS}</dd>
-            </div>
-          )}
-          {envyAndPity && (
-            <div>
-              <dt>Variant</dt>
-              <dd>
-                {VARIANT_LABEL_ENVY_AND_PITY} ({formatEnvyAndPityLabel(envyAndPity)})
-              </dd>
-            </div>
-          )}
-          {auctionHeroes && (
-            <div>
-              <dt>Variant</dt>
-              <dd>{VARIANT_LABEL_AUCTION_HEROES}</dd>
-            </div>
-          )}
-          {megapolis && (
-            <div>
-              <dt>{VARIANT_LABEL_MEGAPOLIS}</dt>
-              <dd>
-                {megapolis.count === 2 ? "Two Megapolises" : "1 Megapolis"} (Level {megapolis.level}
-                {megapolis.count === 2 && megapolis.secondLevel !== undefined
-                  ? ` / Level ${megapolis.secondLevel}`
-                  : ""}
-                )
-              </dd>
-            </div>
-          )}
-          {friendlyLabels.length > 0 && (
-            <div>
-              <dt>Friendly Rules</dt>
-              <dd>{friendlyLabels.join(", ")}</dd>
             </div>
           )}
           {cityLevel !== undefined && (
@@ -292,6 +431,71 @@ export function MarchReview({
             </div>
           )}
         </dl>
+
+        {activeRules.length > 0 && (
+          <section
+            className="setup-march__rules"
+            aria-label="Active rules"
+            data-testid="march-active-rules"
+          >
+            <div className="setup-march__rules-head">
+              <h2 className="setup-march__rules-title">
+                Active rules
+                {activeRules.length >= COMPACT_RULES_THRESHOLD && (
+                  <span className="setup-march__rules-count">{activeRules.length}</span>
+                )}
+              </h2>
+              {activeRules.length >= COMPACT_RULES_THRESHOLD && (
+                <button
+                  type="button"
+                  className="setup-march__rules-toggle"
+                  aria-expanded={showAllRuleNotes}
+                  data-testid="march-rules-toggle"
+                  onClick={() => setShowAllRuleNotes((prev) => !prev)}
+                >
+                  {showAllRuleNotes ? "Hide rule notes" : "Show rule notes"}
+                </button>
+              )}
+            </div>
+
+            {useCompactChips ? (
+              <div className="setup-march__rules-compact">
+                <div className="setup-march__rule-chips" role="list">
+                  {activeRules.map((rule) => {
+                    const isSelected = inspectedRule?.id === rule.id;
+                    return (
+                      <button
+                        key={rule.id}
+                        type="button"
+                        role="listitem"
+                        className={`setup-march__rule-chip ${isSelected ? "is-selected" : ""}`}
+                        onMouseEnter={() => setInspectedRuleId(rule.id)}
+                        onFocus={() => setInspectedRuleId(rule.id)}
+                        onClick={() => setInspectedRuleId(rule.id)}
+                      >
+                        {rule.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {inspectedRule && (
+                  <p className="setup-march__rule-preview" data-testid="march-rule-preview">
+                    <strong>{inspectedRule.label}:</strong> {inspectedRule.recall}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <ul className="setup-march__rules-list">
+                {activeRules.map((rule) => (
+                  <li key={rule.id} className="setup-march__rule-item">
+                    <strong className="setup-march__rule-name">{rule.label}</strong>
+                    <span className="setup-march__rule-recall">{rule.recall}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
       </section>
 
       {auctionHeroes ? (
@@ -313,7 +517,7 @@ export function MarchReview({
                   note={
                     party.length > 1
                       ? teams?.[index]
-                        ? `${seatName(index)} · ${TEAM_LABELS[teams[index]!]}`
+                        ? `${seatName(index)}, ${TEAM_LABELS[teams[index]!]}`
                         : seatName(index)
                       : null
                   }
@@ -340,7 +544,7 @@ export function MarchReview({
               <div>
                 <dt>Starting kit</dt>
                 <dd>
-                  {`Level ${startingLevel}, Armor ${HERO_BASE_ARMOR}, Hand limit ${HERO_BASE_HAND_LIMIT}, ${HERO_STARTING_DECK_SIZE} cards`}
+                  {`Level ${startingLevel}, Armor ${startingStats.armor}, Hand limit ${startingStats.handLimit}, ${HERO_STARTING_DECK_SIZE} cards`}
                 </dd>
               </div>
               {soloHeroMeta && (
