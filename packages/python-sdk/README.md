@@ -111,7 +111,9 @@ returns exact linear-space expectations `sum_k softmax(logits)_k * c_k` at
 inference, GAE, and MCTS boundaries with zero clipping on `350+` Solo Conquest
 scores and sub-point resolution on low-score drills. Opt-in uncentered RMS
 reward scaling (`sqrt(var + mean^2)`, without mean subtraction) remains
-available via `--reward-norm rms`.
+available via `--reward-norm rms`; `--resume` automatically restores `"rms"`
+mode when the checkpoint contains saved RMS state unless `--reward-norm none`
+is explicitly passed.
 `reward_breakdown/terminal_fame_raw` records the additive terminal-fame reward
 in environment units, while `reward_breakdown/terminal_fame_normalized` records
 its post-scaling contribution (`raw` when `--reward-norm none`, or `raw / rms`

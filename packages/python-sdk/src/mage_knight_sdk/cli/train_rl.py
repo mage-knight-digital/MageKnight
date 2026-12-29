@@ -203,7 +203,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--expansions", nargs="*", default=None, help="Optional expansion names to enable on top of scenario defaults (e.g. lost_legion krang)")
 
     parser.add_argument("--learning-rate", type=float, default=3e-4, help="Adam learning rate")
-    parser.add_argument("--gamma", type=float, default=0.99, help="Turn-boundary discount factor (default: 0.99)")
+    parser.add_argument("--gamma", type=float, default=None, help="Discount factor: applied at turn boundaries in vectorized --curriculum training and per-action in native PPO / sequential REINFORCE (default: 0.99)")
     parser.add_argument("--gamma-intra", type=float, default=None, help="Intra-turn discount factor for vectorized --curriculum training (default: 1.0)")
     parser.add_argument("--entropy-coef", type=float, default=0.03, help="Entropy regularization coefficient")
     parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
@@ -402,11 +402,13 @@ def main(argv: list[str] | None = None) -> int:
     explicit_episodes = args.episodes
     explicit_max_steps = args.max_steps
     explicit_rollout_steps = args.rollout_steps
+    explicit_gamma = args.gamma
     explicit_gamma_intra = args.gamma_intra
     explicit_reward_norm = args.reward_norm
     args.episodes = explicit_episodes if explicit_episodes is not None else 100
     args.max_steps = explicit_max_steps if explicit_max_steps is not None else 10000
     args.rollout_steps = explicit_rollout_steps if explicit_rollout_steps is not None else DEFAULT_ROLLOUT_STEPS
+    args.gamma = explicit_gamma if explicit_gamma is not None else 0.99
     args.gamma_intra = explicit_gamma_intra if explicit_gamma_intra is not None else 1.0
 
     if args.episodes < 1:
@@ -497,6 +499,22 @@ def main(argv: list[str] | None = None) -> int:
         except (FileNotFoundError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
+        if explicit_gamma is not None or explicit_gamma_intra is not None:
+            try:
+                policy.config = replace(
+                    policy.config,
+                    gamma=explicit_gamma if explicit_gamma is not None else policy.config.gamma,
+                    gamma_intra=(
+                        explicit_gamma_intra
+                        if explicit_gamma_intra is not None
+                        else policy.config.gamma_intra
+                    ),
+                )
+            except ValueError as error:
+                print(f"error: {error}", file=sys.stderr)
+                return 2
+        args.gamma = policy.config.gamma
+        args.gamma_intra = policy.config.gamma_intra
         resume_episode_offset = resume_meta.get("episode", 0)
         saved_reward_normalizer = resume_meta.get("reward_normalizer")
         if isinstance(saved_reward_normalizer, dict):

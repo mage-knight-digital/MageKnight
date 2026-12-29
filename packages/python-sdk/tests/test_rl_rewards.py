@@ -1769,6 +1769,7 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         self.assertEqual(parsed.max_critic_loss, 0.0)
         self.assertIsNone(parsed.reward_norm)
         self.assertEqual(parsed.num_value_bins, 65)
+        self.assertIsNone(parsed.gamma)
         self.assertIsNone(parsed.gamma_intra)
 
     def test_cli_rejects_gamma_intra_in_non_curriculum_native_mode(self) -> None:
@@ -1789,6 +1790,83 @@ class CurriculumHeroValidationTest(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertIn("--gamma-intra requires vectorized --curriculum training", stderr.getvalue())
             self.assertFalse(run_dir.exists())
+
+    def test_cli_resume_preserves_and_overrides_discount_factors(self) -> None:
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32,
+            embedding_dim=8,
+            d_model=32,
+            gamma=0.95,
+            gamma_intra=0.98,
+            device="cpu",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "discount_ckpt.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 3})
+
+            # 1. Omitted --gamma / --gamma-intra preserves checkpoint values.
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_cur:
+                rc_keep = main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "1",
+                    "--resume", str(ckpt),
+                    "--checkpoint-dir", str(root / "keep_discounts"),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_keep, 0)
+            kept_args = mock_cur.call_args.args[0]
+            kept_policy = mock_cur.call_args.args[1]
+            self.assertAlmostEqual(kept_policy.config.gamma, 0.95)
+            self.assertAlmostEqual(kept_policy.config.gamma_intra, 0.98)
+            self.assertAlmostEqual(kept_args.gamma, 0.95)
+            self.assertAlmostEqual(kept_args.gamma_intra, 0.98)
+
+            # 2. Explicit --gamma / --gamma-intra overrides checkpoint values.
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_cur:
+                rc_override = main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "1",
+                    "--gamma", "0.92",
+                    "--gamma-intra", "0.99",
+                    "--resume", str(ckpt),
+                    "--checkpoint-dir", str(root / "override_discounts"),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_override, 0)
+            ov_args = mock_cur.call_args.args[0]
+            ov_policy = mock_cur.call_args.args[1]
+            self.assertAlmostEqual(ov_policy.config.gamma, 0.92)
+            self.assertAlmostEqual(ov_policy.config.gamma_intra, 0.99)
+            self.assertAlmostEqual(ov_args.gamma, 0.92)
+            self.assertAlmostEqual(ov_args.gamma_intra, 0.99)
+
+            # 3. Invalid override on --resume fails fast with exit code 2 before creating run dir.
+            bad_dir = root / "bad_override"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc_bad = main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "1",
+                    "--gamma", "1.5",
+                    "--resume", str(ckpt),
+                    "--checkpoint-dir", str(bad_dir),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_bad, 2)
+            self.assertIn("gamma", stderr.getvalue())
+            self.assertFalse(bad_dir.exists())
 
     def test_cli_reward_norm_default_none_vs_opt_in_rms_and_value_bins(self) -> None:
         import contextlib
