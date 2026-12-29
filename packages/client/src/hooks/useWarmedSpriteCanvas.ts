@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getInsetSpriteSourceRect, type SpriteData } from "../utils/cardAtlas";
 import { getWarmedSheetSource, loadWarmedSheetSource } from "../utils/pixiTextureLoader";
-import { drawWarmedSprite } from "../utils/warmedSpriteCanvas";
+import {
+  drawCroppedSpriteBitmap,
+  drawWarmedSprite,
+  getCachedCroppedSprite,
+  requestCroppedSprite,
+  shouldUseOffThreadSpriteCrop,
+} from "../utils/warmedSpriteCanvas";
 
 interface FailedCanvasDraw {
   readonly key: string;
@@ -19,11 +25,13 @@ export interface WarmedSpriteCanvasState {
 
 /**
  * Shared warmed-canvas state machine for DOM sprite components (`Piece`,
- * `TacticRow`, `HeroMat`, `UnifiedCardMenu`). Draws from an already-warmed
- * PixiJS atlas sheet when available and falls back to CSS background-image
- * artwork if canvas context creation or `drawImage` fails. When
- * `preferCanvasBlit` is true, unwarmed sheets decode off-main-thread via
- * `loadWarmedSheetSource` instead of triggering a CSS multi-MB sheet decode.
+ * `TacticRow`, `HeroMat`, `UnifiedCardMenu`, `UnitRow`). Draws from an
+ * already-warmed PixiJS atlas sheet when available and falls back to CSS
+ * background-image artwork if canvas context creation or `drawImage` fails.
+ *
+ * For large atlas sheets (>= 1024px), crops & resizes the target card/unit
+ * tile off the main thread via `requestCroppedSprite` (0.5–2ms) instead of
+ * calling synchronous full-atlas `drawImage(..., "high")` (60–760ms Skia stall).
  */
 export function useWarmedSpriteCanvas(
   spriteData: SpriteData | null,
@@ -40,6 +48,7 @@ export function useWarmedSpriteCanvas(
   const warmedSource =
     cachedSource ?? (loadedSheet && loadedSheet.src === sheetSrc ? loadedSheet.source : null);
   const isSheetFailed = sheetSrc !== null && failedSheetSrc === sheetSrc;
+  const mountedCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     if (!preferCanvasBlit || !sheetSrc || cachedSource || isSheetFailed) return;
@@ -78,9 +87,87 @@ export function useWarmedSpriteCanvas(
   const rawWidth = height * (insetRect?.aspectRatio ?? fallbackAspect);
   const displayWidth = roundWidth ? Math.round(rawWidth) : rawWidth;
 
+  // Off-main-thread crop for large multi-MB sprite sheets: draws straight into the
+  // mounted canvas element as soon as the tiny (~200x280) ImageBitmap resolves with
+  // zero extra React commits and zero Skia main-thread mipmap stalls.
+  useEffect(() => {
+    if (!useWarmedCanvas || !warmedSource || !drawKey) return;
+    if (!shouldUseOffThreadSpriteCrop(warmedSource)) return;
+    const cached = getCachedCroppedSprite(warmedSource, sx, sy, sw, sh, displayWidth, height);
+    if (cached) {
+      const canvas = mountedCanvasRef.current;
+      if (canvas) {
+        const drawn = drawCroppedSpriteBitmap(
+          canvas,
+          warmedSource,
+          cached,
+          sx,
+          sy,
+          sw,
+          sh,
+          displayWidth,
+          height,
+        );
+        if (!drawn) {
+          setFailedDraw({ key: drawKey, source: warmedSource });
+        }
+      }
+      return;
+    }
+
+    let cancelled = false;
+    void requestCroppedSprite(warmedSource, sx, sy, sw, sh, displayWidth, height).then((bitmap) => {
+      if (cancelled) return;
+      const canvas = mountedCanvasRef.current;
+      if (!canvas) return;
+      const drawn = bitmap
+        ? drawCroppedSpriteBitmap(
+            canvas,
+            warmedSource,
+            bitmap,
+            sx,
+            sy,
+            sw,
+            sh,
+            displayWidth,
+            height,
+          )
+        : drawWarmedSprite(canvas, warmedSource, sx, sy, sw, sh, displayWidth, height);
+      if (!drawn) {
+        setFailedDraw({ key: drawKey, source: warmedSource });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [useWarmedCanvas, warmedSource, drawKey, sx, sy, sw, sh, displayWidth, height]);
+
   const canvasRef = useCallback(
     (canvas: HTMLCanvasElement | null) => {
+      mountedCanvasRef.current = canvas;
       if (!canvas || !useWarmedCanvas || !warmedSource || !drawKey) return;
+      if (shouldUseOffThreadSpriteCrop(warmedSource)) {
+        const cached = getCachedCroppedSprite(warmedSource, sx, sy, sw, sh, displayWidth, height);
+        if (!cached) {
+          // Off-thread crop effect will populate this canvas in ~0.5–2ms without blocking rAF.
+          return;
+        }
+        const drawn = drawCroppedSpriteBitmap(
+          canvas,
+          warmedSource,
+          cached,
+          sx,
+          sy,
+          sw,
+          sh,
+          displayWidth,
+          height,
+        );
+        if (!drawn) {
+          setFailedDraw({ key: drawKey, source: warmedSource });
+        }
+        return;
+      }
       const drawn = drawWarmedSprite(
         canvas,
         warmedSource,

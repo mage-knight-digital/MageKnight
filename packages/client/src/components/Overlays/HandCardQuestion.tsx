@@ -3,6 +3,7 @@
  * hand: Decompose and Maximal Effect.
  */
 
+import { memo } from "react";
 import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -23,7 +24,7 @@ const QUESTIONS = [
   },
 ] as const;
 
-export function HandCardQuestion() {
+export const HandCardQuestion = memo(function HandCardQuestion() {
   const { legalActions, sendAction } = useGame();
   const player = useMyPlayer();
 
@@ -54,4 +55,4 @@ export function HandCardQuestion() {
       undo={undoAction && { label: "Undo", onClick: () => sendAction(undoAction) }}
     />
   );
-}
+});

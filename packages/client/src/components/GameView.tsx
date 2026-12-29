@@ -1,8 +1,9 @@
-import { useState, useCallback, useEffect, useMemo, useSyncExternalStore, type Ref } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useSyncExternalStore, type Ref } from "react";
 import { GAME_PHASE_SETUP } from "@mage-knight/shared";
 import {
   ACTION_RESOLVE_GHOSTLY_ATTACK,
   ACTION_RESOLVE_VOLKARE_ATTACK,
+  SESSION_MODE_REPLAY,
 } from "../rust/types";
 import { isAtlasLoaded, subscribeAtlasLoaded } from "../utils/cardAtlas";
 import { useGame } from "../hooks/useGame";
@@ -10,10 +11,8 @@ import { useIsMyTurn } from "../hooks/useIsMyTurn";
 import { useMyPlayer } from "../hooks/useMyPlayer";
 import { useCinematic } from "../contexts/CinematicContext";
 import { useIsOverlayActive, useRegisterOverlay } from "../contexts/OverlayContext";
-import { UnifiedCardMenu, useCardInteraction } from "./CardInteraction";
-import { CARD_INTERACTION_STATE_IDLE } from "./CardInteraction/types";
+import { UnifiedCardMenu } from "./CardInteraction";
 import { WaitingOverlay } from "./WaitingOverlay";
-import { HeroAuctionView } from "./Setup/HeroAuctionView";
 import { PixiHexGrid } from "./GameBoard/PixiHexGrid";
 import { ManaSourceOverlay } from "./GameBoard/ManaSourceOverlay";
 import { RoundBoard } from "./RoundBoard";
@@ -57,15 +56,7 @@ import { HigherLevelDraftOverlay } from "./Overlays/HigherLevelDraftOverlay";
 import { ActionUpgradesOverlay } from "./Overlays/ActionUpgradesOverlay";
 import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
 import { CooperativeAssaultOverlay } from "./Overlays/CooperativeAssaultOverlay";
-import { GameOverOverlay } from "./Overlays/GameOverOverlay";
-import { CombatOverlay, PixiCombatOverlay } from "./Combat";
-import {
-  PvpAssignDamagePanel,
-  PvpAttendanceModal,
-  PvpCombatHud,
-  PvpInitiationPrompt,
-  PvpTargetPicker,
-} from "./Pvp";
+import { PvpInitiationPrompt } from "./Pvp/PvpInitiationPrompt";
 import { extractPvpAttendanceActions } from "../rust/legalActionUtils";
 import {
   DECISION_MANA_STEAL,
@@ -77,8 +68,18 @@ import {
 import { PENDING_KIND_PLUNDER, PVP_PHASE_DEFENDER_ATTENDANCE } from "../rust/types";
 import { isUnitRewardActive, OFFER_PANE_UNITS, OfferView, type OfferPane } from "./OfferView";
 import { buildSiteParleyModel, SiteParleyBar, SiteParleyTray } from "./SiteParley";
-import { ReplayControls, PolicyInfoPanel } from "./Replay";
 import { ActivityFeed } from "./ActivityFeed/ActivityFeed";
+
+const loadCombatStage = () => import("./Combat/CombatStage");
+const LazyCombatStage = lazy(loadCombatStage);
+const LazyGameOverOverlay = lazy(() =>
+  import("./Overlays/GameOverOverlay").then((m) => ({ default: m.GameOverOverlay })),
+);
+const LazyHeroAuctionView = lazy(() =>
+  import("./Setup/HeroAuctionView").then((m) => ({ default: m.HeroAuctionView })),
+);
+const LazyPvpCombatOverlays = lazy(() => import("./Pvp/PvpCombatOverlays"));
+const LazyReplayHudOverlays = lazy(() => import("./Replay/ReplayHudOverlays"));
 
 /** Read by the night palette in styles/index.css. */
 const TIME_OF_DAY_ATTRIBUTE = "data-time-of-day";
@@ -91,12 +92,26 @@ export interface GameViewProps {
 export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {}) {
   // Re-render once when atlas.json finishes loading in parallel with Menu mount.
   useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
-  const { state, legalActions, sendAction, epoch } = useGame();
+  const { state, legalActions, sendAction, epoch, sessionMode } = useGame();
   const myPlayer = useMyPlayer();
   const isMyTurn = useIsMyTurn();
-  const { state: cardInteractionState } = useCardInteraction();
   const { isInCinematic } = useCinematic();
   const isOverlayActive = useIsOverlayActive();
+
+  // Politely prefetch CombatStage after initial tabletop paint so entering combat has zero delay.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(() => {
+        void loadCombatStage();
+      }, { timeout: 2500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(() => {
+      void loadCombatStage();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [isOfferViewVisible, setIsOfferViewVisible] = useState(false);
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>(OFFER_PANE_UNITS);
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
@@ -191,7 +206,6 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
     [isParleyActive, state, myPlayer, legalActions],
   );
   const isParleyTrayVisible = isParleyActive && !isParleyTrayCollapsed && !isHealingOverlayOpen;
-  const isCardStaged = cardInteractionState.type !== CARD_INTERACTION_STATE_IDLE;
   const handleToggleParleyTray = useCallback(() => {
     setIsParleyTrayCollapsed((prev) => !prev);
   }, []);
@@ -240,7 +254,11 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   }
 
   if (state.phase === GAME_PHASE_SETUP && state.heroAuction) {
-    return <HeroAuctionView state={state} auction={state.heroAuction} />;
+    return (
+      <Suspense fallback={<div className="loading">Loading hero auction...</div>}>
+        <LazyHeroAuctionView state={state} auction={state.heroAuction} />
+      </Suspense>
+    );
   }
 
   const hasPending = myPlayer?.pending != null;
@@ -315,26 +333,26 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
           onClose={handleCloseHealing}
         />
       )}
-      <PvpInitiationPrompt />
+      {state.players.length > 1 && <PvpInitiationPrompt />}
       {state.pvpCombat != null && (
-        <>
-          <PvpAttendanceModal
+        <Suspense fallback={null}>
+          <LazyPvpCombatOverlays
             isSuspended={isShowingPreAttendanceTactic}
             hasOtherPreAttendanceTactic={hasOtherPreAttendanceTactic}
             preAttendanceTacticLabel={preAttendanceTacticLabel}
             onOpenPreAttendanceTactic={() => setPreAttendanceTacticSessionKey(preAttendanceSessionKey)}
           />
-          <PvpCombatHud />
-          <PvpAssignDamagePanel />
-          <PvpTargetPicker />
-        </>
+        </Suspense>
       )}
-      {state.gameEnded && <GameOverOverlay onReturnToMenu={onReturnToMenu} />}
+      {state.gameEnded && (
+        <Suspense fallback={null}>
+          <LazyGameOverOverlay onReturnToMenu={onReturnToMenu} />
+        </Suspense>
+      )}
       {activeCombat && (
-        <>
-          <PixiCombatOverlay />
-          <CombatOverlay combat={activeCombat} />
-        </>
+        <Suspense fallback={null}>
+          <LazyCombatStage combat={activeCombat} />
+        </Suspense>
       )}
 
       <RoundBoard debugToggleRef={debugToggleRef} />
@@ -352,7 +370,7 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
         <SiteParleyTray
           model={parleyModel}
           epoch={epoch}
-          isYielding={isCardStaged || hasPending}
+          isYielding={hasPending}
           onDispatch={sendAction}
           onOpenHealing={handleOpenHealing}
         />
@@ -375,7 +393,6 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
         </div>
       </main>
 
-      <PolicyInfoPanel />
       <PlayerHand isOfferViewVisible={effectiveOfferViewVisible} onOfferViewChange={handleOfferViewChange} />
       <TurnActions
         onOpenHealing={handleOpenHealing}
@@ -385,7 +402,11 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
         chronicle={chronicleNode}
         assaultLauncherRef={setAssaultLauncherHost}
       />
-      <ReplayControls />
+      {sessionMode === SESSION_MODE_REPLAY && (
+        <Suspense fallback={null}>
+          <LazyReplayHudOverlays />
+        </Suspense>
+      )}
     </div>
   );
 }

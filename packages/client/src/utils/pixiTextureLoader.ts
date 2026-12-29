@@ -25,6 +25,8 @@ import {
   type SpriteData,
 } from "./cardAtlas";
 import { shouldSkipSpeculativeAssetWarming } from "./webglCapabilities";
+import { clearCroppedSpriteCache } from "./warmedSpriteCanvas";
+import { disposeCircularTokenTextures } from "./circularTokenTexture";
 
 // ============================================================================
 // Types
@@ -303,6 +305,8 @@ export function disposeAllTextures(): void {
   loadingTextures.clear();
   inFlightSheetLoads.clear();
   failedSheetLoads.clear();
+  clearCroppedSpriteCache();
+  disposeCircularTokenTextures();
 
   // Dispose placeholder texture and canvas
   if (placeholderTexture) {

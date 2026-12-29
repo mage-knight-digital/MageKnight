@@ -7,7 +7,7 @@
  * `PixiPlayArea` + `PixiFloatingHand` stay 100% live below it.
  */
 
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useOverlayFlags } from "../../contexts/OverlayContext";
 import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { useViewport } from "../../hooks/useViewport";
@@ -19,6 +19,8 @@ import {
 } from "../../utils/parleyLayoutSync";
 import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
+import { CardInteractionContext } from "../CardInteraction/CardInteractionContext";
+import { CARD_INTERACTION_STATE_IDLE } from "../CardInteraction/types";
 import { getPlayedCardTrayTopY } from "../Hand/playedCards";
 import { RecruitSlotDialog, type RecruitSlotSelection } from "../OfferView/RecruitSlotDialog";
 import { Piece, PIECE_CARD, PIECE_UNIT } from "../PiecePicker";
@@ -119,6 +121,10 @@ export const SiteParleyTray = memo(function SiteParleyTray({
   const viewport = useViewport();
   const hud = useTopHudGap(true);
   const { hasDismissiblePanel } = useOverlayFlags();
+  const cardInteraction = useContext(CardInteractionContext);
+  const isCardStaged =
+    cardInteraction !== null &&
+    cardInteraction.state.type !== CARD_INTERACTION_STATE_IDLE;
   const barBottom = useSiteParleyBarBottom(true);
   const trayRef = useRef<HTMLDivElement | null>(null);
 
@@ -164,7 +170,7 @@ export const SiteParleyTray = memo(function SiteParleyTray({
 
   // Collapse/tuck automatically when right-docked SitePanel is open on narrow screens (< 1360px).
   const isTuckedForSitePanel = hasDismissiblePanel && viewport.width < SITE_PANEL_TUCK_WIDTH_PX;
-  const effectiveYielding = isYielding || activeRecruitSlotChoice !== null;
+  const effectiveYielding = isYielding || isCardStaged || activeRecruitSlotChoice !== null;
 
   // Publish live tray bottom Y so PixiFloatingHand hover clears the tray cleanly.
   useEffect(() => {

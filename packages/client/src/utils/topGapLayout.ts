@@ -60,6 +60,20 @@ function getVisibleRect(selector: string): DOMRect | null {
   return rect.width > 0 && rect.height > 0 ? rect : null;
 }
 
+export function createFallbackTopHudMetrics(
+  viewportWidth: number,
+  viewportHeight: number,
+  gap: number = TOP_HUD_SIDE_GAP,
+): TopHudMetrics {
+  return {
+    gap: computeTopGapBounds(viewportWidth, 0, viewportWidth, gap),
+    plateBottom: 0,
+    utilsBottom: 0,
+    sourceBottom: 0,
+    bottomPlatesTop: Math.floor(viewportHeight),
+  };
+}
+
 export function measureTopHudMetrics(
   viewportWidth: number,
   viewportHeight: number,

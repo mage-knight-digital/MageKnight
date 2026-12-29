@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   HERO_NAMES,
@@ -721,7 +721,9 @@ interface CooperativeAssaultOverlayProps {
   readonly launcherHost?: HTMLElement | null;
 }
 
-export function CooperativeAssaultOverlay({ launcherHost }: CooperativeAssaultOverlayProps = {}) {
+export const CooperativeAssaultOverlay = memo(function CooperativeAssaultOverlay({
+  launcherHost,
+}: CooperativeAssaultOverlayProps = {}) {
   const { state, legalActions, sendAction, epoch, sessionMode } = useGame();
   const player = useMyPlayer();
   const [openAtEpoch, setOpenAtEpoch] = useState<number | null>(null);
@@ -766,4 +768,4 @@ export function CooperativeAssaultOverlay({ launcherHost }: CooperativeAssaultOv
       launcherHost={launcherHost}
     />
   );
-}
+});

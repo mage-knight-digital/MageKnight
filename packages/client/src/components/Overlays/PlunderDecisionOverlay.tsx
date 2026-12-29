@@ -2,6 +2,7 @@
  * PlunderDecisionOverlay - you start your turn in a village and may plunder it.
  */
 
+import { memo } from "react";
 import { useGame } from "../../hooks/useGame";
 import { findAction } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
@@ -11,7 +12,7 @@ import { TableQuestion } from "../TableQuestion";
 const ACTION_PLUNDER = "PlunderSite";
 const ACTION_DECLINE = "DeclinePlunder";
 
-export function PlunderDecisionOverlay() {
+export const PlunderDecisionOverlay = memo(function PlunderDecisionOverlay() {
   const { legalActions, sendAction } = useGame();
 
   const answers: readonly { id: string; text: string; detail?: string; action: LegalAction | undefined }[] = [
@@ -39,4 +40,4 @@ export function PlunderDecisionOverlay() {
       />
     </TableQuestion>
   );
-}
+});

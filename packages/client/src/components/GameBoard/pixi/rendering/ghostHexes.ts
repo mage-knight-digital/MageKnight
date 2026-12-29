@@ -103,6 +103,7 @@ class ExploreHoverEffect {
   private isFadingOut = false;
   private fadeAlpha = 0;
   private vertices: { x: number; y: number }[];
+  private worldVertices: { x: number; y: number }[];
   private center: { x: number; y: number };
   private palette: ExploreGhostPalette;
   private tickerCallback: ((ticker: Ticker) => void) | null = null;
@@ -115,9 +116,13 @@ class ExploreHoverEffect {
     this.center = center;
     this.palette = palette;
 
-    // Get tile outline vertices
+    // Get tile outline vertices and pre-compute world coordinates once
     const rawVertices = get7HexClusterVertices(HEX_SIZE);
     this.vertices = rawVertices.map((v) => rotatePoint(v.x, v.y));
+    this.worldVertices = this.vertices.map((v) => ({
+      x: this.center.x + v.x,
+      y: this.center.y + v.y,
+    }));
   }
 
   setPalette(palette: ExploreGhostPalette): void {
@@ -274,12 +279,7 @@ class ExploreHoverEffect {
 
     // Subtle pulse for the glow
     const pulse = 0.9 + 0.1 * Math.sin(this.time * 2.5);
-
-    // Build the full outline path
-    const worldVertices = this.vertices.map((v) => ({
-      x: this.center.x + v.x,
-      y: this.center.y + v.y,
-    }));
+    const worldVertices = this.worldVertices;
 
     // Draw glowing outline (outer to inner layers)
     // Outer glow

@@ -43,6 +43,7 @@ import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { enemyCardBadgeLayout, enemyCardRootLayout } from "../../utils/pixiLayout";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import { Easing } from "../GameBoard/pixi/animations";
 import type { EnemyMovePreviewTone, EnemyStatusReadout } from "./combatMathPreview";
 import type { EnemyMove } from "./enemyMoves";
@@ -232,11 +233,16 @@ interface PixiEnemyCardProps {
   onMoveHover?: (hovered: HoveredEnemyMove | null) => void;
 }
 
+function getPixiTextResolution(): number {
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio ?? 1 : 1;
+  return isSoftwareWebGLRenderer() ? dpr : Math.max(dpr, 2);
+}
+
 function createText(text: string, style: TextStyleOptions): Text {
   return new Text({
     text,
     style: { fontFamily: PIXI_FONT_UI, fontSize: 15, fontWeight: "600", fill: COLORS.TEXT, ...style },
-    resolution: Math.max(window.devicePixelRatio ?? 1, 2),
+    resolution: getPixiTextResolution(),
   });
 }
 
@@ -492,95 +498,130 @@ export function estimateEnemyPlateHeight(data: {
   return total;
 }
 
-function drawTraitGlyph(icon: EnemyTraitIconKind, color: number): Graphics {
-  const g = new Graphics();
+function drawTraitGlyphAt(
+  g: Graphics,
+  icon: EnemyTraitIconKind,
+  color: number,
+  ox: number,
+  oy: number,
+): void {
   const s = TRAIT_ICON_SIZE;
   const half = s / 2;
   switch (icon) {
     case "fortified":
     case "unfortified":
       // Battlement crenellations
-      g.rect(0.5, 3, s - 1, s - 3.5);
-      g.rect(0.5, 0.5, 2.2, 2.5);
-      g.rect(3.4, 0.5, 2.2, 2.5);
-      g.rect(6.3, 0.5, 2.2, 2.5);
+      g.rect(ox + 0.5, oy + 3, s - 1, s - 3.5);
+      g.rect(ox + 0.5, oy + 0.5, 2.2, 2.5);
+      g.rect(ox + 3.4, oy + 0.5, 2.2, 2.5);
+      g.rect(ox + 6.3, oy + 0.5, 2.2, 2.5);
       g.fill({ color });
       break;
     case "siege":
       // Aimed diamond crosshair
-      g.moveTo(half, 0.5).lineTo(s - 0.5, half).lineTo(half, s - 0.5).lineTo(0.5, half).closePath();
+      g.moveTo(ox + half, oy + 0.5)
+        .lineTo(ox + s - 0.5, oy + half)
+        .lineTo(ox + half, oy + s - 0.5)
+        .lineTo(ox + 0.5, oy + half)
+        .closePath();
       g.stroke({ color, width: 1.4 });
-      g.circle(half, half, 1.4).fill({ color });
+      g.circle(ox + half, oy + half, 1.4).fill({ color });
       break;
     case "swift":
       // Twin speed chevrons
-      g.moveTo(1, 1.5).lineTo(4.5, half).lineTo(1, s - 1.5);
-      g.moveTo(4.5, 1.5).lineTo(8, half).lineTo(4.5, s - 1.5);
+      g.moveTo(ox + 1, oy + 1.5).lineTo(ox + 4.5, oy + half).lineTo(ox + 1, oy + s - 1.5);
+      g.moveTo(ox + 4.5, oy + 1.5).lineTo(ox + 8, oy + half).lineTo(ox + 4.5, oy + s - 1.5);
       g.stroke({ color, width: 1.5 });
       break;
     case "brutal":
     case "vampiric":
       // Twin fangs / crossed blades
-      g.moveTo(1.5, 1).lineTo(3.5, s - 1).lineTo(4.5, 3.5);
-      g.moveTo(7.5, 1).lineTo(5.5, s - 1).lineTo(4.5, 3.5);
+      g.moveTo(ox + 1.5, oy + 1).lineTo(ox + 3.5, oy + s - 1).lineTo(ox + 4.5, oy + 3.5);
+      g.moveTo(ox + 7.5, oy + 1).lineTo(ox + 5.5, oy + s - 1).lineTo(ox + 4.5, oy + 3.5);
       g.stroke({ color, width: 1.4 });
       break;
     case "poison":
       // Venom droplet
-      g.moveTo(half, 0.5)
-        .quadraticCurveTo(s - 0.5, 4.5, half, s - 0.5)
-        .quadraticCurveTo(0.5, 4.5, half, 0.5);
+      g.moveTo(ox + half, oy + 0.5)
+        .quadraticCurveTo(ox + s - 0.5, oy + 4.5, ox + half, oy + s - 0.5)
+        .quadraticCurveTo(ox + 0.5, oy + 4.5, ox + half, oy + 0.5);
       g.fill({ color });
       break;
     case "paralyze":
       // Lightning bolt
-      g.moveTo(5.5, 0.5).lineTo(1.5, 5).lineTo(4.5, 5).lineTo(3.5, s - 0.5).lineTo(7.5, 4).lineTo(4.5, 4).closePath();
+      g.moveTo(ox + 5.5, oy + 0.5)
+        .lineTo(ox + 1.5, oy + 5)
+        .lineTo(ox + 4.5, oy + 5)
+        .lineTo(ox + 3.5, oy + s - 0.5)
+        .lineTo(ox + 7.5, oy + 4)
+        .lineTo(ox + 4.5, oy + 4)
+        .closePath();
       g.fill({ color });
       break;
     case "assassination":
       // Dagger blade
-      g.moveTo(7.5, 1).lineTo(2, 6.5).lineTo(1, 8).lineTo(2.5, 7).lineTo(8, 1.5);
+      g.moveTo(ox + 7.5, oy + 1)
+        .lineTo(ox + 2, oy + 6.5)
+        .lineTo(ox + 1, oy + 8)
+        .lineTo(ox + 2.5, oy + 7)
+        .lineTo(ox + 8, oy + 1.5);
       g.stroke({ color, width: 1.5 });
-      g.moveTo(1.5, 5.2).lineTo(3.8, 7.5).stroke({ color, width: 1.3 });
+      g.moveTo(ox + 1.5, oy + 5.2).lineTo(ox + 3.8, oy + 7.5).stroke({ color, width: 1.3 });
       break;
     case "arcane":
     case "summon":
       // Arcane star ring
-      g.circle(half, half, 3.4).stroke({ color, width: 1.3 });
-      g.circle(half, half, 1.3).fill({ color });
+      g.circle(ox + half, oy + half, 3.4).stroke({ color, width: 1.3 });
+      g.circle(ox + half, oy + half, 1.3).fill({ color });
       break;
     case "fire":
       // Flame
-      g.moveTo(half, 0.5).lineTo(s - 1, 5.8).lineTo(half, s - 0.5).lineTo(1, 5.8).closePath();
+      g.moveTo(ox + half, oy + 0.5)
+        .lineTo(ox + s - 1, oy + 5.8)
+        .lineTo(ox + half, oy + s - 0.5)
+        .lineTo(ox + 1, oy + 5.8)
+        .closePath();
       g.fill({ color });
       break;
     case "ice":
       // Six-spoke frost star
-      g.moveTo(half, 0.5).lineTo(half, s - 0.5);
-      g.moveTo(0.8, 2.6).lineTo(s - 0.8, s - 2.6);
-      g.moveTo(s - 0.8, 2.6).lineTo(0.8, s - 2.6);
+      g.moveTo(ox + half, oy + 0.5).lineTo(ox + half, oy + s - 0.5);
+      g.moveTo(ox + 0.8, oy + 2.6).lineTo(ox + s - 0.8, oy + s - 2.6);
+      g.moveTo(ox + s - 0.8, oy + 2.6).lineTo(ox + 0.8, oy + s - 2.6);
       g.stroke({ color, width: 1.3 });
       break;
     case "cold_fire":
       // Split crystal diamond
-      g.moveTo(half, 0.5).lineTo(s - 0.5, half).lineTo(half, s - 0.5).lineTo(0.5, half).closePath();
+      g.moveTo(ox + half, oy + 0.5)
+        .lineTo(ox + s - 0.5, oy + half)
+        .lineTo(ox + half, oy + s - 0.5)
+        .lineTo(ox + 0.5, oy + half)
+        .closePath();
       g.fill({ color });
       break;
     case "physical":
     case "defend":
       // Heater shield
-      g.moveTo(1.2, 1).lineTo(s - 1.2, 1).lineTo(s - 1.2, 5.2).lineTo(half, s - 0.5).lineTo(1.2, 5.2).closePath();
+      g.moveTo(ox + 1.2, oy + 1)
+        .lineTo(ox + s - 1.2, oy + 1)
+        .lineTo(ox + s - 1.2, oy + 5.2)
+        .lineTo(ox + half, oy + s - 0.5)
+        .lineTo(ox + 1.2, oy + 5.2)
+        .closePath();
       g.stroke({ color, width: 1.4 });
       break;
     case "elusive":
     case "cumbersome":
     case "ambush":
       // Diamond pip
-      g.moveTo(half, 1).lineTo(s - 1, half).lineTo(half, s - 1).lineTo(1, half).closePath();
+      g.moveTo(ox + half, oy + 1)
+        .lineTo(ox + s - 1, oy + half)
+        .lineTo(ox + half, oy + s - 1)
+        .lineTo(ox + 1, oy + half)
+        .closePath();
       g.stroke({ color, width: 1.4 });
       break;
   }
-  return g;
 }
 
 function createNamePlate(
@@ -639,6 +680,11 @@ function createTraitRows(tags: readonly EnemyTraitTag[], maxWidth: number, trait
   container.label = "trait-badges";
   container.layout = { ...enemyCardBadgeLayout(), width: maxWidth, height: totalHeight };
 
+  // Merge all trait pill backgrounds and glyphs into a single Graphics object
+  // (collapsing 2*N Graphics draw calls down to 1 per enemy card).
+  const batchGraphics = new Graphics();
+  container.addChild(batchGraphics);
+
   rows.forEach((rowTags, rowIndex) => {
     const rowY = rowIndex * (traitHeight + TRAIT_ROW_GAP);
     const items = rowTags.map((tag) => {
@@ -651,15 +697,17 @@ function createTraitRows(tags: readonly EnemyTraitTag[], maxWidth: number, trait
     let x = Math.max(0, (maxWidth - rowWidth) / 2);
 
     for (const { tag, label, pillWidth } of items) {
-      const pill = new Graphics();
-      pill.roundRect(x, rowY, pillWidth, traitHeight, traitHeight / 2);
-      pill.fill({ color: tag.fill });
-      pill.stroke({ color: tag.stroke, width: 1 });
-      container.addChild(pill);
+      batchGraphics.roundRect(x, rowY, pillWidth, traitHeight, traitHeight / 2);
+      batchGraphics.fill({ color: tag.fill });
+      batchGraphics.stroke({ color: tag.stroke, width: 1 });
 
-      const glyph = drawTraitGlyph(tag.icon, tag.stroke);
-      glyph.position.set(x + TRAIT_PILL_PAD_X, rowY + (traitHeight - TRAIT_ICON_SIZE) / 2);
-      container.addChild(glyph);
+      drawTraitGlyphAt(
+        batchGraphics,
+        tag.icon,
+        tag.stroke,
+        x + TRAIT_PILL_PAD_X,
+        rowY + (traitHeight - TRAIT_ICON_SIZE) / 2,
+      );
 
       const textX = x + TRAIT_PILL_PAD_X + TRAIT_ICON_SIZE + TRAIT_ICON_GAP;
       const textBudget = Math.max(24, pillWidth - (TRAIT_PILL_PAD_X * 2 + TRAIT_ICON_SIZE + TRAIT_ICON_GAP));
@@ -874,21 +922,32 @@ function createMoveButton(
     restLayer.addChild(restText);
   }
 
-  const hoverLayer = new Container();
-  hoverLayer.addChild(createPlate(width, height, previewPalette.bg, previewPalette.edge, 2));
-  const previewText = createText(preview.label, {
-    fontSize: height <= MOVE_HEIGHT_COMPACT ? 12 : 13,
-    fontWeight: "700",
-    fill: previewPalette.text,
-  });
-  previewText.anchor.set(0.5);
-  previewText.scale.set(Math.min(1, (width - 14) / Math.max(previewText.width, 1)));
-  previewText.position.set(width / 2, height / 2);
-  hoverLayer.addChild(previewText);
+  // Lazily construct the hover preview plate & Text texture on first hover (or immediately
+  // when keyboard-focused) so combat phase transitions don't rasterize hidden preview texts.
+  let hoverLayer: Container | null = null;
+  const ensureHoverLayer = (): Container => {
+    if (hoverLayer) return hoverLayer;
+    const layer = new Container();
+    layer.addChild(createPlate(width, height, previewPalette.bg, previewPalette.edge, 2));
+    const previewText = createText(preview.label, {
+      fontSize: height <= MOVE_HEIGHT_COMPACT ? 12 : 13,
+      fontWeight: "700",
+      fill: previewPalette.text,
+    });
+    previewText.anchor.set(0.5);
+    previewText.scale.set(Math.min(1, (width - 14) / Math.max(previewText.width, 1)));
+    previewText.position.set(width / 2, height / 2);
+    layer.addChild(previewText);
+    button.addChild(layer);
+    hoverLayer = layer;
+    return layer;
+  };
 
   restLayer.visible = !isFocused;
-  hoverLayer.visible = isFocused;
-  button.addChild(restLayer, hoverLayer);
+  button.addChild(restLayer);
+  if (isFocused) {
+    ensureHoverLayer().visible = true;
+  }
 
   button.eventMode = "static";
   button.cursor = "pointer";
@@ -898,13 +957,13 @@ function createMoveButton(
   });
   button.on("pointerenter", () => {
     restLayer.visible = false;
-    hoverLayer.visible = true;
+    ensureHoverLayer().visible = true;
     onHover?.({ instanceId, moveId: move.id, tone: preview.tone });
   });
   button.on("pointerleave", () => {
     if (!isFocused) {
       restLayer.visible = true;
-      hoverLayer.visible = false;
+      if (hoverLayer) hoverLayer.visible = false;
     }
     onHover?.(null);
   });

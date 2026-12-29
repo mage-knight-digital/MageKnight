@@ -1,17 +1,5 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
 import { GameProvider, type OnlineSessionParams } from "./contexts/GameProvider";
-import { ReplayProvider, type ArtifactData } from "./contexts/ReplayProvider";
-import { CardInteractionProvider } from "./components/CardInteraction";
-import { GameIntroProvider } from "./contexts/GameIntroContext";
-import { AnimationDispatcherProvider } from "./contexts/AnimationDispatcherContext";
-import { CinematicProvider } from "./contexts/CinematicContext";
-import { OverlayProvider } from "./contexts/OverlayContext";
-import { DebugDisplayProvider } from "./contexts/DebugDisplayContext";
-import { PixiAppProvider } from "./contexts/PixiAppContext";
-import { TurnNotificationProvider } from "./contexts/TurnNotificationContext";
-import { GameView } from "./components/GameView";
-import { DebugPanel } from "./components/DebugPanel";
-import { ReplayLoadScreen } from "./components/Replay";
 import {
   JoinGame,
   MainMenu,
@@ -107,29 +95,9 @@ function resolveViewFromLocation(): AppView {
 
 const RUNTIME_RUST_CONFIG = getRuntimeRustConfig();
 
-function GameShell({ onReturnToMenu }: { readonly onReturnToMenu?: () => void }) {
-  const [debugToggleHost, setDebugToggleHost] = useState<HTMLElement | null>(null);
-  return (
-    <TurnNotificationProvider>
-      <AnimationDispatcherProvider>
-        <GameIntroProvider>
-          <CinematicProvider>
-            <OverlayProvider>
-              <DebugDisplayProvider>
-                <PixiAppProvider>
-                  <CardInteractionProvider>
-                    <GameView onReturnToMenu={onReturnToMenu} debugToggleRef={setDebugToggleHost} />
-                    <DebugPanel toggleHost={debugToggleHost} />
-                  </CardInteractionProvider>
-                </PixiAppProvider>
-              </DebugDisplayProvider>
-            </OverlayProvider>
-          </CinematicProvider>
-        </GameIntroProvider>
-      </AnimationDispatcherProvider>
-    </TurnNotificationProvider>
-  );
-}
+const loadGameShell = () => import("./components/GameShell");
+const LazyGameShell = lazy(loadGameShell);
+const LazyReplayModeShell = lazy(() => import("./components/Replay/ReplayModeShell"));
 
 export function App() {
   const [view, setView] = useState<AppView>(() => resolveViewFromLocation());
@@ -139,9 +107,14 @@ export function App() {
 
   // Replay mode state
   const [isReplayMode, setIsReplayMode] = useState<boolean>(() => isReplayModeRequested());
-  const [replayArtifact, setReplayArtifact] = useState<ArtifactData | null>(null);
-  const [replayPlayerId, setReplayPlayerId] = useState<string | null>(null);
-  const [replayArtifactName, setReplayArtifactName] = useState<string | null>(null);
+
+  // Prefetch the PixiJS tabletop GameShell chunk as soon as the user enters Setup/Join
+  // so clicking "March out" transitions immediately with zero chunk-load delay or flicker.
+  useEffect(() => {
+    if (view.kind !== "menu" && !isReplayMode) {
+      void loadGameShell();
+    }
+  }, [view.kind, isReplayMode]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -155,17 +128,8 @@ export function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
-  const handleReplayLoad = useCallback((artifact: ArtifactData, playerId: string, artifactName: string) => {
-    setReplayArtifact(artifact);
-    setReplayPlayerId(playerId);
-    setReplayArtifactName(artifactName);
-  }, []);
-
   const handleExitReplay = useCallback(() => {
     window.history.pushState(null, "", buildRootPath(window.location.search));
-    setReplayArtifact(null);
-    setReplayPlayerId(null);
-    setReplayArtifactName(null);
     setIsReplayMode(false);
     setView({ kind: "menu" });
   }, []);
@@ -293,15 +257,12 @@ export function App() {
     });
   }, []);
 
-  // Replay mode: load artifact, then play back through existing UI
+  // Replay mode: lazy-load artifact picker and playback shell on demand
   if (isReplayMode) {
-    if (!replayArtifact || !replayPlayerId) {
-      return <ReplayLoadScreen onLoad={handleReplayLoad} onBackToMenu={handleExitReplay} />;
-    }
     return (
-      <ReplayProvider artifact={replayArtifact} playerId={replayPlayerId} artifactName={replayArtifactName ?? undefined}>
-        <GameShell />
-      </ReplayProvider>
+      <Suspense fallback={<div className="loading">Loading replay viewer...</div>}>
+        <LazyReplayModeShell onExitReplay={handleExitReplay} />
+      </Suspense>
     );
   }
 
@@ -385,7 +346,9 @@ export function App() {
         onExitOnline={handleExitOnline}
         onInvalidOnlineSession={handleInvalidOnlineSession}
       >
-        <GameShell onReturnToMenu={handleExitOnline} />
+        <Suspense fallback={<div className="loading">Loading game table...</div>}>
+          <LazyGameShell onReturnToMenu={handleExitOnline} />
+        </Suspense>
       </GameProvider>
     );
   }
@@ -399,7 +362,9 @@ export function App() {
       playerId={RUNTIME_RUST_CONFIG.playerId}
       onExitLocal={navigateToMenu}
     >
-      <GameShell onReturnToMenu={navigateToMenu} />
+      <Suspense fallback={<div className="loading">Loading game table...</div>}>
+        <LazyGameShell onReturnToMenu={navigateToMenu} />
+      </Suspense>
     </GameProvider>
   );
 }

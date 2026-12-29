@@ -20,6 +20,7 @@ import { ClientStateTab } from "./ClientStateTab";
 import { DisplayTab } from "./DisplayTab";
 import { EventLogTab } from "./EventLogTab";
 import { PlaytestTab } from "./PlaytestTab";
+import "./DebugToggle.css";
 import "./DebugPanel.css";
 
 const DEBUG_TAB = {
@@ -45,14 +46,28 @@ export interface DebugPanelProps {
   readonly devEnabled?: boolean;
   /** Slot inside RoundBoard's top utility strip; pass null while RoundBoard is hidden. */
   readonly toggleHost?: HTMLElement | null;
+  /** Start opened immediately (used by LazyDebugPanel after toggle click). */
+  readonly defaultOpen?: boolean;
+  /** Optional callback invoked when the panel closes. */
+  readonly onClose?: () => void;
 }
 
-export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV), toggleHost }: DebugPanelProps = {}) {
+export function DebugPanel({
+  devEnabled = Boolean(import.meta.env.DEV),
+  toggleHost,
+  defaultOpen = false,
+  onClose,
+}: DebugPanelProps = {}) {
   const { state, sessionMode } = useGame();
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   const [activeTab, setActiveTab] = useState<TabId>(DEBUG_TAB.CLIENT_STATE);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   useOptionalRegisterOverlay(Boolean(state) && isOpen);
+
+  const closePanel = () => {
+    setIsOpen(false);
+    onClose?.();
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -61,11 +76,12 @@ export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV), toggleHo
         event.preventDefault();
         event.stopPropagation();
         setIsOpen(false);
+        onClose?.();
       }
     };
     window.addEventListener("keydown", handleEscape, true);
     return () => window.removeEventListener("keydown", handleEscape, true);
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   if (!state) return null;
 
@@ -129,7 +145,7 @@ export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV), toggleHo
         <h3>Debug Panel</h3>
         <button
           type="button"
-          onClick={() => setIsOpen(false)}
+          onClick={closePanel}
           aria-label="Close Debug Panel"
         >
           ×

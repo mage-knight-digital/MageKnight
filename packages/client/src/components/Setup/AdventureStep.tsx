@@ -7,6 +7,7 @@
  */
 
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -194,7 +195,7 @@ interface VariantRowProps {
   readonly extraContent?: ReactNode;
 }
 
-function VariantRow({
+const VariantRow = memo(function VariantRow({
   variantKey,
   isActive,
   isDisabled = false,
@@ -261,7 +262,7 @@ function VariantRow({
       {extraContent}
     </div>
   );
-}
+});
 
 interface AdventureStepProps {
   readonly scenarios: readonly SetupScenarioOption[];

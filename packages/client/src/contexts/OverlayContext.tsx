@@ -12,7 +12,10 @@ import {
   useCallback,
   useMemo,
   useEffect,
+  useLayoutEffect,
+  useRef,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 interface OverlayFlagsContextValue {
@@ -36,10 +39,16 @@ interface OverlayActionsContextValue {
 
 interface OverlayContextValue extends OverlayStateContextValue, OverlayActionsContextValue {}
 
+interface OverlayLiveCounts {
+  overlayCount: number;
+  hasDismissiblePanel: boolean;
+}
+
 const OverlayContext = createContext<OverlayContextValue | null>(null);
 const OverlayActionsContext = createContext<OverlayActionsContextValue | null>(null);
 const OverlayActiveContext = createContext<boolean | null>(null);
 const OverlayFlagsContext = createContext<OverlayFlagsContextValue | null>(null);
+const OverlayLiveCountsRefContext = createContext<RefObject<OverlayLiveCounts> | null>(null);
 
 function useOverlayChannel(): readonly [number, () => () => void] {
   const [count, setCount] = useState(0);
@@ -67,6 +76,14 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   const [dismissiblePanelCount, registerDismissiblePanel] = useOverlayChannel();
   const isOverlayActive = overlayCount > 0;
   const hasDismissiblePanel = dismissiblePanelCount > 0;
+  const liveCountsRef = useRef<OverlayLiveCounts>({
+    overlayCount,
+    hasDismissiblePanel,
+  });
+  useLayoutEffect(() => {
+    liveCountsRef.current.overlayCount = overlayCount;
+    liveCountsRef.current.hasDismissiblePanel = hasDismissiblePanel;
+  }, [overlayCount, hasDismissiblePanel]);
 
   const actionsValue = useMemo<OverlayActionsContextValue>(
     () => ({
@@ -97,13 +114,23 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
 
   return (
     <OverlayActionsContext.Provider value={actionsValue}>
-      <OverlayActiveContext.Provider value={isOverlayActive}>
-        <OverlayFlagsContext.Provider value={flagsValue}>
-          <OverlayContext.Provider value={value}>{children}</OverlayContext.Provider>
-        </OverlayFlagsContext.Provider>
-      </OverlayActiveContext.Provider>
+      <OverlayLiveCountsRefContext.Provider value={liveCountsRef}>
+        <OverlayActiveContext.Provider value={isOverlayActive}>
+          <OverlayFlagsContext.Provider value={flagsValue}>
+            <OverlayContext.Provider value={value}>{children}</OverlayContext.Provider>
+          </OverlayFlagsContext.Provider>
+        </OverlayActiveContext.Provider>
+      </OverlayLiveCountsRefContext.Provider>
     </OverlayActionsContext.Provider>
   );
+}
+
+/**
+ * Read live overlay counts via a stable ref without subscribing to re-renders
+ * when sibling modals open/close (ideal for event listeners like Escape / hotkeys).
+ */
+export function useOptionalOverlayCountsRef(): RefObject<OverlayLiveCounts> | null {
+  return useContext(OverlayLiveCountsRefContext);
 }
 
 export function useOptionalOverlay(): OverlayContextValue | null {

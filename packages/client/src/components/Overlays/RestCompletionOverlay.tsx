@@ -6,6 +6,7 @@
  * - If you healed your last card away while resting, there is nothing to discard.
  */
 
+import { memo } from "react";
 import { CARD_WOUND, formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -36,7 +37,10 @@ function describeWoundDiscard(count: number): string {
   return count === 1 ? "Discard one Wound" : `Discard ${count} Wounds`;
 }
 
-export function RestCompletionOverlay({ onOpenHealing, isHealingOpen = false }: RestCompletionOverlayProps = {}) {
+export const RestCompletionOverlay = memo(function RestCompletionOverlay({
+  onOpenHealing,
+  isHealingOpen = false,
+}: RestCompletionOverlayProps = {}) {
   const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
   if (!player || isHealingOpen) return null;
@@ -133,4 +137,4 @@ export function RestCompletionOverlay({ onOpenHealing, isHealingOpen = false }: 
       undo={undo}
     />
   );
-}
+});
