@@ -5,10 +5,16 @@ use std::collections::BTreeMap;
 use mk_types::enums::Hero;
 use mk_types::hex::HexCoord;
 
-use crate::types::ACTION_SCALAR_DIM;
+use crate::types::{ACTION_ID_COUNT, ACTION_SCALAR_DIM};
 
 /// Number of global scalar features per v2 state observation.
 pub const STATE_SCALAR_DIM_V2: usize = 188;
+
+/// Number of categorical IDs in `StateFeaturesV2.ids`.
+pub const STATE_ID_COUNT_V2: usize = 5;
+
+/// Number of categorical IDs per `EntityTokenV2.vocab_ids`.
+pub const ENTITY_ID_COUNT_V2: usize = 3;
 
 /// Fixed scalar width per pre-unified entity token in v2.
 pub const ENTITY_SCALAR_DIM_V2: usize = 64;
@@ -77,7 +83,7 @@ pub enum OfferKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityTokenV2 {
     pub entity_type: EntityType,
-    pub vocab_ids: [u16; 3],
+    pub vocab_ids: [u16; ENTITY_ID_COUNT_V2],
     pub scalars: [f32; ENTITY_SCALAR_DIM_V2],
 }
 
@@ -86,7 +92,7 @@ pub struct EntityTokenV2 {
 pub struct StateFeaturesV2 {
     pub scalars: Vec<f32>,
     /// `[mode_id, current_terrain_id, current_site_type_id, hero_id (1..=7), active_tactic_card_id]`
-    pub ids: [u16; 5],
+    pub ids: [u16; STATE_ID_COUNT_V2],
     pub entities: Vec<EntityTokenV2>,
     /// Exclusive prefix-sum offsets into `entities` for each of the 11 canonical pools.
     pub pool_offsets: [u32; NUM_POOLS_V2 + 1],
@@ -121,7 +127,7 @@ pub struct EntityIndexMap {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActionFeaturesV2 {
     /// `[action_type_id, source_id, card_id, unit_id, enemy_id, skill_id]` per action.
-    pub action_ids: Vec<[u16; 6]>,
+    pub action_ids: Vec<[u16; ACTION_ID_COUNT]>,
     /// `ACTION_SCALAR_DIM` (34) scalars per action.
     pub action_scalars: Vec<[f32; ACTION_SCALAR_DIM]>,
     /// CSR offsets (length `num_actions + 1`) into `action_target_ids`.

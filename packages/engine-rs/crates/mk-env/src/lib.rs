@@ -4,6 +4,7 @@
 //! observations for efficient neural network forward passes.
 
 pub mod batch_output;
+pub mod batch_output_v2;
 pub mod training_scenario;
 
 use std::collections::BTreeMap;
@@ -31,7 +32,7 @@ use mk_engine::scoring::{
     count_player_deed_card_types,
 };
 use mk_engine::undo::UndoStack;
-use mk_features::EncodedStep;
+use mk_features::{EncodedStep, EncodedStepV2};
 use mk_types::enums::{Hero, UnitState};
 use mk_types::legal_action::{LegalAction, LegalActionSet};
 use mk_types::scoring::{AchievementCategory, ExpansionId};
@@ -49,6 +50,17 @@ fn filter_undo(mut action_set: LegalActionSet) -> LegalActionSet {
 }
 
 use batch_output::BatchOutput;
+use batch_output_v2::BatchOutputV2;
+
+/// Feature encoder version emitted by [`VecEnv`] batching and truncation bootstraps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EncoderVersion {
+    /// Legacy v1 per-pool feature layout (`FEATURE_ENCODING_VERSION`).
+    #[default]
+    V1,
+    /// Pre-unified flat entity sequence + entity-pointer layout (`FEATURE_ENCODING_VERSION_V2`).
+    V2,
+}
 
 /// Episode is still active after the step.
 pub const TERMINATION_CAUSE_ONGOING: i32 = 0;
@@ -619,6 +631,10 @@ impl SingleEnv {
         mk_features::encode_step(&self.state, 0, &self.action_set)
     }
 
+    fn encode_v2(&self) -> EncodedStepV2 {
+        mk_features::encode_step_v2(&self.state, 0, &self.action_set.actions)
+    }
+
     /// Apply an action by index. Returns (game_ended, panicked, clamped_index).
     fn step(&mut self, action_index: usize) -> (bool, bool, usize) {
         let idx = action_index.min(self.action_set.actions.len().saturating_sub(1));
@@ -912,8 +928,10 @@ pub struct StepResult {
     pub truncated: Vec<bool>,
     /// (N,) — stable termination-cause code; zero while the episode remains active.
     pub termination_causes: Vec<i32>,
-    /// Pre-reset observations for artificially truncated environments only.
+    /// Pre-reset v1 observations for artificially truncated environments only.
     pub bootstrap_batch: Option<BatchOutput>,
+    /// Pre-reset v2 observations for artificially truncated environments when `encoder_version == V2`.
+    pub bootstrap_batch_v2: Option<BatchOutputV2>,
     /// Original environment index for each row in `bootstrap_batch`.
     pub bootstrap_indices: Vec<i32>,
     /// (N,) — whether scenario end condition was triggered
@@ -1006,6 +1024,7 @@ pub struct VecEnvConfig {
     pub combat_oracle: bool,
     pub commerce_oracle: bool,
     pub early_term_fame_step: u64,
+    pub encoder_version: EncoderVersion,
 }
 
 impl Default for VecEnvConfig {
@@ -1021,6 +1040,7 @@ impl Default for VecEnvConfig {
             combat_oracle: false,
             commerce_oracle: false,
             early_term_fame_step: 0,
+            encoder_version: EncoderVersion::V1,
         }
     }
 }
@@ -1063,6 +1083,7 @@ struct ParallelStepOutcome {
 pub struct VecEnv {
     envs: Vec<SingleEnv>,
     next_seed: u32,
+    encoder_version: EncoderVersion,
     /// Standalone hypothetical states. These never alias or mutate `envs`.
     search_states: BTreeMap<SearchHandle, SearchState>,
 }
@@ -1084,6 +1105,7 @@ impl VecEnv {
         Ok(Self {
             envs,
             next_seed: config.base_seed.wrapping_add(config.num_envs as u32),
+            encoder_version: config.encoder_version,
             search_states: BTreeMap::new(),
         })
     }
@@ -1097,6 +1119,10 @@ impl VecEnv {
 
     pub fn num_envs(&self) -> usize {
         self.envs.len()
+    }
+
+    pub fn encoder_version(&self) -> EncoderVersion {
+        self.encoder_version
     }
 
     /// Get the current seed for each environment.
@@ -1187,7 +1213,7 @@ impl VecEnv {
         Ok(child_handles)
     }
 
-    /// Encode hypothetical states in handle order with normal feature/padding semantics.
+    /// Encode hypothetical states in handle order with normal v1 feature/padding semantics.
     pub fn encode_search_batch(
         &self,
         handles: &[SearchHandle],
@@ -1210,6 +1236,29 @@ impl VecEnv {
         Ok(BatchOutput::pack(&steps, &fames))
     }
 
+    /// Encode hypothetical states in handle order with v2 feature/tail-padding semantics.
+    pub fn encode_search_batch_v2(
+        &self,
+        handles: &[SearchHandle],
+    ) -> Result<BatchOutputV2, SearchStateError> {
+        if handles.is_empty() {
+            return Err(SearchStateError::EmptyBatch);
+        }
+        let encoded: Vec<Result<(EncodedStepV2, i32), SearchStateError>> = handles.par_iter()
+            .map(|&handle| {
+                let search_state = self.search_states.get(&handle)
+                    .ok_or(SearchStateError::UnknownHandle(handle))?;
+                let step = mk_features::encode_step_v2(
+                    &search_state.state, 0, &search_state.action_set.actions,
+                );
+                Ok((step, search_state.state.players[0].fame))
+            })
+            .collect();
+        let encoded: Vec<(EncodedStepV2, i32)> = encoded.into_iter().collect::<Result<_, _>>()?;
+        let (steps, fames): (Vec<EncodedStepV2>, Vec<i32>) = encoded.into_iter().unzip();
+        Ok(BatchOutputV2::pack(&steps, &fames))
+    }
+
     /// Release hypothetical states. Unknown/already-dropped handles are ignored.
     pub fn drop_search_states(&mut self, handles: &[SearchHandle]) -> usize {
         handles.iter()
@@ -1222,7 +1271,7 @@ impl VecEnv {
         self.search_states.len()
     }
 
-    /// Encode all environments in parallel, returning padded batch output.
+    /// Encode all environments in parallel, returning v1 padded batch output.
     pub fn encode_batch(&self) -> BatchOutput {
         let (steps, fames): (Vec<EncodedStep>, Vec<i32>) = self
             .envs
@@ -1231,6 +1280,17 @@ impl VecEnv {
             .unzip();
 
         BatchOutput::pack(&steps, &fames)
+    }
+
+    /// Encode all environments in parallel, returning v2 tail-padded batch output.
+    pub fn encode_batch_v2(&self) -> BatchOutputV2 {
+        let (steps, fames): (Vec<EncodedStepV2>, Vec<i32>) = self
+            .envs
+            .par_iter()
+            .map(|env| (env.encode_v2(), env.fame()))
+            .unzip();
+
+        BatchOutputV2::pack(&steps, &fames)
     }
 
     /// Step all environments in parallel with the given action indices.
@@ -1489,17 +1549,31 @@ impl VecEnv {
                 .then_some(index)
             })
             .collect();
-        let bootstrap_batch = if bootstrap_indices.is_empty() {
-            None
+        let (bootstrap_batch, bootstrap_batch_v2) = if bootstrap_indices.is_empty() {
+            (None, None)
         } else {
-            let (steps, fames): (Vec<EncodedStep>, Vec<i32>) = bootstrap_indices
-                .par_iter()
-                .map(|&index| {
-                    let env = &self.envs[index];
-                    (env.encode(), env.fame())
-                })
-                .unzip();
-            Some(BatchOutput::pack(&steps, &fames))
+            match self.encoder_version {
+                EncoderVersion::V1 => {
+                    let (steps, fames): (Vec<EncodedStep>, Vec<i32>) = bootstrap_indices
+                        .par_iter()
+                        .map(|&index| {
+                            let env = &self.envs[index];
+                            (env.encode(), env.fame())
+                        })
+                        .unzip();
+                    (Some(BatchOutput::pack(&steps, &fames)), None)
+                }
+                EncoderVersion::V2 => {
+                    let (steps, fames): (Vec<EncodedStepV2>, Vec<i32>) = bootstrap_indices
+                        .par_iter()
+                        .map(|&index| {
+                            let env = &self.envs[index];
+                            (env.encode_v2(), env.fame())
+                        })
+                        .unzip();
+                    (None, Some(BatchOutputV2::pack(&steps, &fames)))
+                }
+            }
         };
         let bootstrap_indices = bootstrap_indices
             .into_iter()
@@ -1523,6 +1597,7 @@ impl VecEnv {
             truncated,
             termination_causes,
             bootstrap_batch,
+            bootstrap_batch_v2,
             bootstrap_indices,
             scenario_end_triggered,
             new_hexes,
@@ -2773,5 +2848,225 @@ mod tests {
         assert_eq!(step2.advanced_action_counts, vec![1]);
         assert_eq!(step2.artifact_counts, vec![1]);
         assert_eq!(step2.total_rounds, vec![6]);
+    }
+
+    // =========================================================================
+    // BatchOutputV2 & EncoderVersion tests (#1703)
+    // =========================================================================
+
+    #[test]
+    fn batch_output_v2_pack_handles_zero_entities_and_zero_actions() {
+        use mk_features::{
+            ActionFeaturesV2, EncodedStepV2, StateFeaturesV2, ENTITY_SCALAR_DIM_V2,
+            NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
+        };
+
+        let empty_step = EncodedStepV2 {
+            state: StateFeaturesV2 {
+                scalars: vec![0.25; STATE_SCALAR_DIM_V2],
+                ids: [1, 2, 3, 4, 5],
+                entities: Vec::new(),
+                pool_offsets: [0; NUM_POOLS_V2 + 1],
+            },
+            actions: ActionFeaturesV2::default(),
+        };
+
+        let batch = BatchOutputV2::pack(&[empty_step.clone(), empty_step], &[10, 20]);
+        assert_eq!(batch.num_envs, 2);
+        assert_eq!(batch.max_entities, 0);
+        assert_eq!(batch.max_actions, 0);
+        assert_eq!(batch.state_scalars.len(), 2 * STATE_SCALAR_DIM_V2);
+        assert_eq!(batch.state_ids, vec![1, 2, 3, 4, 5, 1, 2, 3, 4, 5]);
+        assert!(batch.entity_types.is_empty());
+        assert!(batch.entity_ids.is_empty());
+        assert!(batch.entity_scalars.is_empty());
+        assert_eq!(batch.entity_counts, vec![0, 0]);
+        assert_eq!(batch.pool_offsets, vec![0; 2 * (NUM_POOLS_V2 + 1)]);
+        assert!(batch.action_ids.is_empty());
+        assert!(batch.action_scalars.is_empty());
+        assert!(batch.action_target_entity_idx.is_empty());
+        assert!(batch.action_secondary_entity_idx.is_empty());
+        assert_eq!(batch.action_counts, vec![0, 0]);
+        assert_eq!(batch.action_target_offsets, vec![0, 0]);
+        assert!(batch.action_target_ids.is_empty());
+        assert_eq!(batch.action_target_entity_offsets, vec![0, 0]);
+        assert!(batch.action_target_entity_indices.is_empty());
+        assert_eq!(batch.fames, vec![10, 20]);
+        let _ = ENTITY_SCALAR_DIM_V2;
+    }
+
+    #[test]
+    fn batch_output_v2_pack_tail_pads_entities_actions_and_csr_offsets() {
+        use mk_features::{
+            ActionFeaturesV2, EncodedStepV2, EntityTokenV2, EntityType, StateFeaturesV2,
+            ACTION_SCALAR_DIM, ENTITY_SCALAR_DIM_V2, NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
+        };
+
+        let step0 = EncodedStepV2 {
+            state: StateFeaturesV2 {
+                scalars: vec![1.0; STATE_SCALAR_DIM_V2],
+                ids: [10, 20, 30, 1, 40],
+                entities: vec![
+                    EntityTokenV2 {
+                        entity_type: EntityType::HandCard,
+                        vocab_ids: [7, 8, 9],
+                        scalars: [0.5; ENTITY_SCALAR_DIM_V2],
+                    },
+                    EntityTokenV2 {
+                        entity_type: EntityType::CombatEnemy,
+                        vocab_ids: [11, 12, 13],
+                        scalars: [1.5; ENTITY_SCALAR_DIM_V2],
+                    },
+                ],
+                pool_offsets: [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2, 2],
+            },
+            actions: ActionFeaturesV2 {
+                action_ids: vec![[1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]],
+                action_scalars: vec![[0.25; ACTION_SCALAR_DIM], [0.75; ACTION_SCALAR_DIM]],
+                action_target_offsets: vec![0, 2, 3],
+                action_target_ids: vec![100, 101, 102],
+                target_entity_idx: vec![0, 1],
+                secondary_entity_idx: vec![-1, 0],
+                target_entity_offsets: vec![0, 1, 3],
+                target_entity_indices: vec![1, 0, 1],
+            },
+        };
+
+        let step1 = EncodedStepV2 {
+            state: StateFeaturesV2 {
+                scalars: vec![2.0; STATE_SCALAR_DIM_V2],
+                ids: [15, 25, 35, 2, 45],
+                entities: vec![EntityTokenV2 {
+                    entity_type: EntityType::Hex,
+                    vocab_ids: [5, 0, 0],
+                    scalars: [2.5; ENTITY_SCALAR_DIM_V2],
+                }],
+                pool_offsets: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            },
+            actions: ActionFeaturesV2 {
+                action_ids: vec![[21, 22, 23, 24, 25, 26]],
+                action_scalars: vec![[0.5; ACTION_SCALAR_DIM]],
+                action_target_offsets: vec![0, 1],
+                action_target_ids: vec![200],
+                target_entity_idx: vec![0],
+                secondary_entity_idx: vec![-1],
+                target_entity_offsets: vec![0, 1],
+                target_entity_indices: vec![0],
+            },
+        };
+
+        let batch = BatchOutputV2::pack(&[step0, step1], &[4, 9]);
+        assert_eq!(batch.max_entities, 2);
+        assert_eq!(batch.max_actions, 2);
+        assert_eq!(batch.entity_counts, vec![2, 1]);
+        assert_eq!(batch.action_counts, vec![2, 1]);
+
+        // Env 1 entity tail at slot 1 is 0-padded
+        assert_eq!(
+            batch.entity_types,
+            vec![
+                EntityType::HandCard.as_i32(),
+                EntityType::CombatEnemy.as_i32(),
+                EntityType::Hex.as_i32(),
+                0,
+            ]
+        );
+        assert_eq!(&batch.entity_ids[9..12], &[0, 0, 0]);
+        assert_eq!(
+            &batch.entity_scalars[3 * ENTITY_SCALAR_DIM_V2..4 * ENTITY_SCALAR_DIM_V2],
+            &vec![0.0; ENTITY_SCALAR_DIM_V2][..]
+        );
+
+        // Env 1 action tail at slot 1 is -1-padded for entity pointers, 0-padded for ids/scalars
+        assert_eq!(batch.action_target_entity_idx, vec![0, 1, 0, -1]);
+        assert_eq!(batch.action_secondary_entity_idx, vec![-1, 0, -1, -1]);
+        assert_eq!(&batch.action_ids[3 * 6..4 * 6], &[0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            &batch.action_scalars[3 * ACTION_SCALAR_DIM..4 * ACTION_SCALAR_DIM],
+            &vec![0.0; ACTION_SCALAR_DIM][..]
+        );
+
+        // Per-env CSR offsets match v1 layout: env 0 [0, 2, 3], env 1 [3, 4, 4]
+        assert_eq!(batch.action_target_offsets, vec![0, 2, 3, 3, 4, 4]);
+        assert_eq!(batch.action_target_ids, vec![100, 101, 102, 200]);
+        assert_eq!(batch.action_target_entity_offsets, vec![0, 1, 3, 3, 4, 4]);
+        assert_eq!(batch.action_target_entity_indices, vec![1, 0, 1, 0]);
+        assert_eq!(batch.pool_offsets.len(), 2 * (NUM_POOLS_V2 + 1));
+    }
+
+    #[test]
+    fn vec_env_v2_encode_search_and_truncation_bootstrap() {
+        use mk_data::scenarios::SCENARIO_SOLO_CONQUEST;
+
+        let mut env_v2 = VecEnv::try_new(VecEnvConfig {
+            num_envs: 2,
+            base_seed: 100,
+            max_steps: 1,
+            scenario_id: SCENARIO_SOLO_CONQUEST.to_string(),
+            encoder_version: EncoderVersion::V2,
+            ..VecEnvConfig::default()
+        })
+        .expect("v2 VecEnv should initialize");
+        assert_eq!(env_v2.encoder_version(), EncoderVersion::V2);
+
+        // 1. Live batch matches single-env encode_step_v2 and preserves pointer bounds.
+        let batch_v2 = env_v2.encode_batch_v2();
+        assert_eq!(batch_v2.num_envs, 2);
+        for (i, single) in env_v2.envs.iter().enumerate() {
+            let expected = mk_features::encode_step_v2(&single.state, 0, &single.action_set.actions);
+            let ec = expected.state.entities.len();
+            let mc = expected.actions.action_ids.len();
+            assert_eq!(batch_v2.entity_counts[i] as usize, ec);
+            assert_eq!(batch_v2.action_counts[i] as usize, mc);
+            for j in 0..mc {
+                let p = batch_v2.action_target_entity_idx[i * batch_v2.max_actions + j];
+                assert!(p == -1 || (0..ec as i32).contains(&p));
+                let s = batch_v2.action_secondary_entity_idx[i * batch_v2.max_actions + j];
+                assert!(s == -1 || (0..ec as i32).contains(&s));
+            }
+        }
+
+        // 2. Search batch v2 matches live batch v2 on forked roots.
+        let roots = env_v2.fork_roots(&[0, 1]).unwrap();
+        let search_v2 = env_v2.encode_search_batch_v2(&roots).unwrap();
+        assert_eq!(search_v2, batch_v2);
+        assert_eq!(env_v2.drop_search_states(&roots), 2);
+
+        // 3. Truncation step emits pre-reset bootstrap_batch_v2 and leaves bootstrap_batch None.
+        let mut control = VecEnv::try_new(VecEnvConfig {
+            num_envs: 2,
+            base_seed: 100,
+            max_steps: 10,
+            scenario_id: SCENARIO_SOLO_CONQUEST.to_string(),
+            encoder_version: EncoderVersion::V2,
+            ..VecEnvConfig::default()
+        })
+        .unwrap();
+        let _ = control.step_batch(&[0, 0]);
+        let expected_pre_reset = control.encode_batch_v2();
+
+        let step_res = env_v2.step_batch(&[0, 0]);
+        assert!(step_res.truncated.iter().all(|&t| t));
+        assert!(step_res.bootstrap_batch.is_none());
+        let boot_v2 = step_res
+            .bootstrap_batch_v2
+            .expect("v2 VecEnv must populate bootstrap_batch_v2 on truncation");
+        assert_eq!(boot_v2, expected_pre_reset);
+
+        // Post-reset live encoding differs from pre-reset bootstrap (new seeds 102, 103).
+        assert_ne!(env_v2.encode_batch_v2(), boot_v2);
+
+        // 4. Default EncoderVersion::V1 continues populating bootstrap_batch (not v2).
+        let mut env_v1 = VecEnv::try_new(VecEnvConfig {
+            num_envs: 1,
+            base_seed: 100,
+            max_steps: 1,
+            ..VecEnvConfig::default()
+        })
+        .unwrap();
+        assert_eq!(env_v1.encoder_version(), EncoderVersion::V1);
+        let step_v1 = env_v1.step_batch(&[0]);
+        assert!(step_v1.bootstrap_batch.is_some());
+        assert!(step_v1.bootstrap_batch_v2.is_none());
     }
 }

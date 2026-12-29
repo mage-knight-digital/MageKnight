@@ -15,6 +15,6 @@ pub use action_encoder::{
 pub use state_encoder::encode_state_v2;
 pub use types::{
     encode_hero, ActionFeaturesV2, EncodedStepV2, EntityIndexMap, EntityTokenV2, EntityType,
-    OfferKind, StateFeaturesV2, ENTITY_SCALAR_DIM_V2, NUM_ENTITY_TYPES_V2, NUM_POOLS_V2,
-    STATE_SCALAR_DIM_V2,
+    OfferKind, StateFeaturesV2, ENTITY_ID_COUNT_V2, ENTITY_SCALAR_DIM_V2, NUM_ENTITY_TYPES_V2,
+    NUM_POOLS_V2, STATE_ID_COUNT_V2, STATE_SCALAR_DIM_V2,
 };
