@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "suite_id": "mk-solo-conquest-v1",
+  "suite_hash": "ef01db517f1b3fda330d7096475a6392fa35eda68a5ba8c6291401743912504b",
+  "action_selection": "greedy_argmax",
+  "combat_oracle": false,
+  "commerce_oracle": false,
+  "baselines": {
+    "random": {
+      "policy_type": "uniform_random",
+      "oracles": {
+        "combat": false,
+        "commerce": false
+      },
+      "result": "results/mk-solo-conquest-v1/random-20261229T170807Z"
+    },
+    "random-oracle": {
+      "policy_type": "uniform_random_oracle",
+      "reference_anchor_only": true,
+      "oracles": {
+        "combat": true,
+        "commerce": true
+      },
+      "result": "results/mk-solo-conquest-v1/random-oracle-20261229T171107Z"
+    }
+  }
+}

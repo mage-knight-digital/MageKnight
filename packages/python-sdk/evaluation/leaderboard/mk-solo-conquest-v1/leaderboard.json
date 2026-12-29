@@ -1,0 +1,85 @@
+{
+  "baseline_policy_id": "random",
+  "champion_is_pure_neural": false,
+  "champion_policy_id": "random-oracle",
+  "regression_thresholds": {
+    "max_core_completion_drop": 0.05,
+    "max_core_mean_score_drop": 2.0,
+    "max_overall_paired_loss_rate": 0.55
+  },
+  "rows": [
+    {
+      "core_city_1_conquest_rate": 0.0,
+      "core_city_2_conquest_rate": 0.0,
+      "core_mean_fame": 2.267857142857143,
+      "core_mean_score": -1.9285714285714286,
+      "core_mean_wounds": 2.8660714285714284,
+      "core_success_rate": 0.0,
+      "is_champion": true,
+      "is_oracle_anchor": true,
+      "overall_success_rate": 0.4875,
+      "policy_id": "random-oracle",
+      "policy_type": "uniform_random_oracle",
+      "rank": 1,
+      "regression_gate": {
+        "failed_checks": [],
+        "passed": true,
+        "reference": "champion"
+      },
+      "result_dir": "evaluation/results/mk-solo-conquest-v1/random-oracle-20261229T171107Z",
+      "vs_baseline": {
+        "losses": 6,
+        "mean_fame_delta": 6.816666666666666,
+        "mean_score_delta": 15.383333333333333,
+        "mean_wound_delta": -3.8875,
+        "missing_from_baseline": [],
+        "missing_from_candidate": [],
+        "paired_cases": 240,
+        "ties": 7,
+        "win_rate_excluding_ties": 0.9742489270386266,
+        "wins": 227
+      }
+    },
+    {
+      "core_city_1_conquest_rate": 0.0,
+      "core_city_2_conquest_rate": 0.0,
+      "core_mean_fame": 0.026785714285714284,
+      "core_mean_score": -19.258928571428573,
+      "core_mean_wounds": 9.883928571428571,
+      "core_success_rate": 0.0,
+      "is_champion": false,
+      "is_oracle_anchor": false,
+      "overall_success_rate": 0.0125,
+      "policy_id": "random",
+      "policy_type": "uniform_random",
+      "rank": 2,
+      "regression_gate": {
+        "core_completion_drop": 0.0,
+        "core_mean_score_drop": 17.330357142857146,
+        "failed_checks": [
+          "core_score",
+          "paired_losses"
+        ],
+        "mean_wound_increase": 3.8875,
+        "paired_loss_rate": 0.9458333333333333,
+        "passed": false
+      },
+      "result_dir": "evaluation/results/mk-solo-conquest-v1/random-20261229T170807Z",
+      "vs_champion": {
+        "losses": 227,
+        "mean_fame_delta": -6.816666666666666,
+        "mean_score_delta": -15.383333333333333,
+        "mean_wound_delta": 3.8875,
+        "missing_from_baseline": [],
+        "missing_from_candidate": [],
+        "paired_cases": 240,
+        "ties": 7,
+        "win_rate_excluding_ties": 0.02575107296137339,
+        "wins": 6
+      }
+    }
+  ],
+  "schema_version": 1,
+  "suite_hash": "ef01db517f1b3fda330d7096475a6392fa35eda68a5ba8c6291401743912504b",
+  "suite_id": "mk-solo-conquest-v1"
+}
