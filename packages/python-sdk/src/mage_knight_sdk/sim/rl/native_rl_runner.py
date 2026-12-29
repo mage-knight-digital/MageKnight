@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..native_runner import DEFAULT_SCENARIO_ID
-from .features import ActionFeatures, EncodedStep, StateFeatures
 from .policy_gradient import OptimizationStats, ReinforcePolicy, Transition
 from .rewards import (
     TERMINATION_ENGINE_FAILURE,
@@ -66,50 +65,10 @@ class NativeRunResult:
     reward_breakdown: RewardBreakdown = field(default_factory=RewardBreakdown)
 
 
-def py_encoded_to_encoded_step(py_encoded: Any) -> EncodedStep:
-    """Convert PyO3 PyEncodedStep → Python EncodedStep dataclass."""
-    state = StateFeatures(
-        scalars=py_encoded.state_scalars(),
-        mode_id=py_encoded.mode_id(),
-        hand_card_ids=py_encoded.hand_card_ids(),
-        deck_card_ids=py_encoded.deck_card_ids(),
-        discard_card_ids=py_encoded.discard_card_ids(),
-        unit_ids=py_encoded.unit_ids(),
-        unit_scalars=py_encoded.unit_scalars(),
-        current_terrain_id=py_encoded.current_terrain_id(),
-        current_site_type_id=py_encoded.current_site_type_id(),
-        combat_enemy_ids=py_encoded.combat_enemy_ids(),
-        combat_enemy_scalars=py_encoded.combat_enemy_scalars(),
-        skill_ids=py_encoded.skill_ids(),
-        visible_site_ids=py_encoded.visible_site_ids(),
-        visible_site_scalars=py_encoded.visible_site_scalars(),
-        map_enemy_ids=py_encoded.map_enemy_ids(),
-        map_enemy_scalars=py_encoded.map_enemy_scalars(),
-        revealed_hex_terrain_ids=py_encoded.revealed_hex_terrain_ids(),
-        revealed_hex_scalars=py_encoded.revealed_hex_scalars(),
-    )
-    type_ids = py_encoded.action_type_ids()
-    source_ids = py_encoded.action_source_ids()
-    card_ids = py_encoded.action_card_ids()
-    unit_ids = py_encoded.action_unit_ids()
-    enemy_ids = py_encoded.action_enemy_ids()
-    skill_ids = py_encoded.action_skill_ids()
-    all_scalars = py_encoded.action_scalars()
-    n = py_encoded.action_count()
-
-    actions = []
-    for i in range(n):
-        actions.append(ActionFeatures(
-            action_type_id=type_ids[i],
-            source_id=source_ids[i],
-            card_id=card_ids[i],
-            unit_id=unit_ids[i],
-            enemy_id=enemy_ids[i],
-            skill_id=skill_ids[i],
-            target_enemy_ids=py_encoded.action_target_enemy_ids(i),
-            scalars=all_scalars[i],
-        ))
-    return EncodedStep(state=state, actions=actions)
+def _hex_count_v2(py_encoded: Any) -> int:
+    """Number of revealed hex entities (pool 0) in a v2 encoded step."""
+    offsets = py_encoded.pool_offsets()
+    return int(offsets[1] - offsets[0])
 
 
 def _compute_native_step_reward(
@@ -123,7 +82,7 @@ def _compute_native_step_reward(
     wounds_before: int,
 ) -> tuple[Any, int, float]:
     """Encode post-step state and compute shared per-step reward."""
-    next_py_encoded = engine.encode_step()
+    next_py_encoded = engine.encode_step_v2()
 
     pos = engine.player_position()
     new_hexes = 0
@@ -131,7 +90,7 @@ def _compute_native_step_reward(
         visited_hexes.add(pos)
         new_hexes = 1
 
-    next_hexes_count = len(next_py_encoded.revealed_hex_terrain_ids())
+    next_hexes_count = _hex_count_v2(next_py_encoded)
     new_tiles = 1 if next_hexes_count > prev_hexes_count else 0
 
     reward = accumulator.record_step(
@@ -151,8 +110,10 @@ def _compute_native_step_reward(
 
 
 def _non_wound_hand_size(engine: Any, py_encoded: Any) -> int:
-    """Count non-wound cards in hand using the latest encoded observation."""
-    return max(0, len(py_encoded.hand_card_ids()) - engine.wound_count())
+    """Count non-wound cards in hand (pool 2) using the latest v2 encoded observation."""
+    offsets = py_encoded.pool_offsets()
+    hand_size = int(offsets[3] - offsets[2])
+    return max(0, hand_size - engine.wound_count())
 
 
 def run_native_rl_game(
@@ -196,16 +157,14 @@ def run_native_rl_game(
         visited_hexes.add(start_pos)
 
     try:
-        py_encoded = engine.encode_step()
-        hexes_count = len(py_encoded.revealed_hex_terrain_ids())
+        py_encoded = engine.encode_step_v2()
+        hexes_count = _hex_count_v2(py_encoded)
         while step < max_steps and not engine.is_game_ended():
-            encoded_step = py_encoded_to_encoded_step(py_encoded)
-
             fame_before = engine.fame()
             wounds_before = engine.wound_count()
 
-            # Policy forward pass (takes EncodedStep directly)
-            action_index = policy.choose_action_from_encoded(encoded_step, rng)
+            # Policy forward pass (takes PyEncodedStepV2 directly)
+            action_index = policy.choose_action_from_encoded(py_encoded, rng)
 
             # Apply action in Rust engine
             game_ended = engine.apply_action(action_index)
@@ -316,15 +275,13 @@ def run_native_rl_game_ppo(
         visited_hexes.add(start_pos)
 
     try:
-        py_encoded = engine.encode_step()
-        hexes_count = len(py_encoded.revealed_hex_terrain_ids())
+        py_encoded = engine.encode_step_v2()
+        hexes_count = _hex_count_v2(py_encoded)
         while step < max_steps and not engine.is_game_ended():
-            encoded_step = py_encoded_to_encoded_step(py_encoded)
-
             fame_before = engine.fame()
             wounds_before = engine.wound_count()
 
-            action_index = policy.choose_action_from_encoded(encoded_step, rng)
+            action_index = policy.choose_action_from_encoded(py_encoded, rng)
             step_info = policy.last_step_info
 
             game_ended = engine.apply_action(action_index)
@@ -362,8 +319,7 @@ def run_native_rl_game_ppo(
             )
             bootstrap_value = None
             if outcome != "ended":
-                final_encoded = py_encoded_to_encoded_step(py_encoded)
-                bootstrap_value = policy.evaluate_encoded_value(final_encoded)
+                bootstrap_value = policy.evaluate_encoded_value(py_encoded)
             terminal = accumulator.record_terminal(
                 reward_config,
                 termination_cause,

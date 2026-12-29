@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import numpy as np
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -117,3 +120,35 @@ class DistributionalValueHead(nn.Module):
         if reduction == "mean":
             return per_sample.mean()
         raise ValueError(f"Unsupported reduction: {reduction!r}")
+
+
+def _read_step_field(step: Any, name: str) -> Any:
+    attr = getattr(step, name)
+    return attr() if callable(attr) else attr
+
+
+def encoded_step_to_batch_dict(step: Any) -> dict[str, Any]:
+    """Pack a single ``PyEncodedStepV2`` or ``EncodedStepV2`` into a ``B=1`` v2 batch dict."""
+    entity_types = _read_step_field(step, "entity_types")
+    action_ids = _read_step_field(step, "action_ids")
+    max_entities = int(entity_types.shape[0])
+    max_actions = int(action_ids.shape[0])
+    return {
+        "state_scalars": _read_step_field(step, "state_scalars")[None, :],
+        "state_ids": _read_step_field(step, "state_ids")[None, :],
+        "entity_types": entity_types[None, :],
+        "entity_ids": _read_step_field(step, "entity_ids")[None, :, :],
+        "entity_scalars": _read_step_field(step, "entity_scalars")[None, :, :],
+        "entity_counts": np.array([max_entities], dtype=np.int32),
+        "action_ids": action_ids,
+        "action_scalars": _read_step_field(step, "action_scalars"),
+        "action_target_entity_idx": _read_step_field(step, "action_target_entity_idx"),
+        "action_secondary_entity_idx": _read_step_field(step, "action_secondary_entity_idx"),
+        "action_counts": np.array([max_actions], dtype=np.int32),
+        "action_target_offsets": _read_step_field(step, "action_target_offsets"),
+        "action_target_ids": _read_step_field(step, "action_target_ids"),
+        "action_target_entity_offsets": _read_step_field(step, "action_target_entity_offsets"),
+        "action_target_entity_indices": _read_step_field(step, "action_target_entity_indices"),
+        "max_entities": max_entities,
+        "max_actions": max_actions,
+    }

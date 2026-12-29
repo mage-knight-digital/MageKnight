@@ -1,12 +1,11 @@
 """Reinforcement-learning utilities for Mage Knight simulation training."""
 
-from .entity_transformer import DistributionalValueHead
-from .features import ActionFeatures, EncodedStep, StateFeatures
+from .entity_transformer import DistributionalValueHead, encoded_step_to_batch_dict
+from .features import ActionFeatures, EncodedStep, EncodedStepV2, StateFeatures
 from .mcts import BatchedMCTS, MCTSConfig, MCTSNode, MCTSSearchReport, MCTSTree
 from .native_rl_runner import (
     EpisodeTrainingStats,
     NativeRunResult,
-    py_encoded_to_encoded_step,
     run_native_rl_game,
     run_native_rl_game_ppo,
 )
@@ -49,6 +48,7 @@ __all__ = [
     "DistributionalValueHead",
     "ENEMY_VOCAB",
     "EncodedStep",
+    "EncodedStepV2",
     "EpisodeRewardAccumulator",
     "EpisodeTrainingStats",
     "MODE_VOCAB",
@@ -74,7 +74,7 @@ __all__ = [
     "UNIT_VOCAB",
     "Vocabulary",
     "compute_gae",
-    "py_encoded_to_encoded_step",
+    "encoded_step_to_batch_dict",
     "run_native_rl_game",
     "run_native_rl_game_ppo",
     "validate_reward_config_for_native",

@@ -1065,6 +1065,7 @@ def _train_curriculum(
             ),
             scenario_id=scenario_id,
             enabled_expansions=enabled_expansions,
+            encoder_version=2,
         )
 
         tracker = EpisodeTracker()
