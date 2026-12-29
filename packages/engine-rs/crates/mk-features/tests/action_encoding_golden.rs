@@ -219,7 +219,7 @@ fn volkare_attack_encodes_defender_and_distinguishes_responses() {
 
 #[test]
 fn golden_v2_slot_indices_are_pinned_independently_of_encoder() {
-    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 4);
+    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 5);
     assert_eq!(ACTION_SCALAR_DIM, 34);
 
     // Pin every scalar slot index to its exact v2 wire position so swapping any

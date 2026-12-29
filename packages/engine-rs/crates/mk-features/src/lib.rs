@@ -38,7 +38,11 @@ pub use vocab::{
 ///   SelectCombatEnemy, and UnitAbilityChoice including Altem Mages mana costs) (#1233)
 /// - v4: Magic Talent offer-spell Basic/Powered mode flags (`SLOT_IS_BASIC`/`SLOT_IS_POWERED`)
 ///   and colored-card discard choice encoding (#1315)
-pub const FEATURE_ENCODING_VERSION: u32 = 4;
+/// - v5: delegate combat attack/block progress to `mk_engine::combat_resolution`,
+///   exclude defeated/hidden enemies from combat totals, rescale Fame `/ 100.0`,
+///   deduplicate rampaging map enemies, and eliminate action-encoding collisions
+///   across combat/unit/explore/subset/commerce/catch-all variants (#1671)
+pub const FEATURE_ENCODING_VERSION: u32 = 5;
 
 use mk_types::legal_action::LegalActionSet;
 use mk_types::state::GameState;

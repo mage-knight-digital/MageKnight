@@ -55,8 +55,8 @@ use crate::vocab::{
 // Action scalar slot layout (ACTION_SCALAR_DIM = 34)
 // =============================================================================
 //
-// Preserves the 34-slot v2 wire layout while bumping choice-enrichment semantics
-// to v4 (`FEATURE_ENCODING_VERSION = 4`).
+// Preserves the 34-slot v2 wire layout while bumping encoding semantics
+// to v5 (`FEATURE_ENCODING_VERSION = 5`).
 //
 // Disjoint slot reuse (`24..=26`):
 // - Spatial hex/terrain actions (`Move`, `ForcePvpRetreat`, `ResolveHexCostReduction`,
