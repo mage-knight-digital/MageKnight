@@ -284,8 +284,7 @@ pub(crate) fn on_skill_acquired(
     let already_owned = state.players[player_idx].skills.contains(skill_id);
     debug_assert!(
         !already_owned,
-        "on_skill_acquired: player {} already owns skill {}",
-        player_idx,
+        "on_skill_acquired: duplicate skill acquisition ({})",
         skill_id.as_str()
     );
     if already_owned {
