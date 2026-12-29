@@ -6,7 +6,9 @@
 
 use mk_data::cards::CARD_MARCH;
 use mk_engine::action_pipeline::push_passive_skill_modifiers;
-use mk_engine::combat::{execute_enter_combat, CombatError, EnterCombatOptions};
+use mk_engine::combat::{
+    execute_enter_combat_entries, CombatEnemyEntry, CombatError, EnterCombatOptions,
+};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{
     create_solo_game_with_scenario, generate_tile_slots, place_initial_tiles,
@@ -478,17 +480,21 @@ fn try_setup_combat_drill(
         }
     }
 
-    // Convert token strings to EnemyTokenId and enter combat.
-    let token_ids: Vec<EnemyTokenId> = config.enemy_tokens
+    // Convert token strings to CombatEnemyEntry and enter combat.
+    // When `city_color` is set, mark drill enemies `is_required_for_conquest = true`
+    // so `effective_city_colors_for_enemy()` applies authentic city bonuses.
+    let is_city_garrison = config.city_color.is_some();
+    let entries: Vec<CombatEnemyEntry> = config
+        .enemy_tokens
         .iter()
-        .map(|s| EnemyTokenId::from(s.as_str()))
+        .map(|s| CombatEnemyEntry::encounter_only(EnemyTokenId::from(s.as_str()), is_city_garrison))
         .collect();
 
     let combat_hex = state.players[0].position;
-    execute_enter_combat(
+    execute_enter_combat_entries(
         &mut state,
         0,
-        &token_ids,
+        &entries,
         config.is_fortified,
         combat_hex,
         EnterCombatOptions {

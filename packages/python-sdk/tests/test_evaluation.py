@@ -52,7 +52,7 @@ class TestEvaluationSuite(unittest.TestCase):
         self.assertTrue(conquest.locked)
         self.assertEqual(
             conquest.content_hash,
-            "ef01db517f1b3fda330d7096475a6392fa35eda68a5ba8c6291401743912504b",
+            "8f5f30c4ee33d3f907f0df1ee8648930e7ebbde76794d9fa288079cd83db7361",
         )
         self.assertEqual(len(cases), 240)
         self.assertEqual(sum(case.adaptive_eligible for case in cases), 128)
@@ -127,15 +127,17 @@ class TestEvaluationSuite(unittest.TestCase):
             "buckets": [base_bucket],
         })
         self.assertEqual(valid.buckets[0].scenario_id, "solo_conquest")
-        self.assertNotIn("scenario_id", {
-            **base_bucket,
-            "scenario_id": "first_reconnaissance",
-        } and valid.from_dict({
+        legacy_dict = EvaluationSuite.from_dict({
             "schema_version": 1,
             "suite_id": "legacy",
             "locked": True,
-            "buckets": [{**base_bucket, "scenario_id": "first_reconnaissance", "success_metric": "scenario_triggered"}],
-        }).to_dict()["buckets"][0])
+            "buckets": [{
+                **base_bucket,
+                "scenario_id": "first_reconnaissance",
+                "success_metric": "scenario_triggered",
+            }],
+        }).to_dict()
+        self.assertNotIn("scenario_id", legacy_dict["buckets"][0])
 
         for bad_seed in (1, 2**31 - 1, 2**32):
             with self.assertRaises(ValueError):

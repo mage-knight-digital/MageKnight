@@ -17,7 +17,7 @@
       "core_success_rate": 0.0,
       "is_champion": true,
       "is_oracle_anchor": true,
-      "overall_success_rate": 0.4875,
+      "overall_success_rate": 0.48333333333333334,
       "policy_id": "random-oracle",
       "policy_type": "uniform_random_oracle",
       "rank": 1,
@@ -26,12 +26,12 @@
         "passed": true,
         "reference": "champion"
       },
-      "result_dir": "evaluation/results/mk-solo-conquest-v1/random-oracle-20261229T171107Z",
+      "result_dir": "evaluation/results/mk-solo-conquest-v1/random-oracle-20261229T174029Z",
       "vs_baseline": {
         "losses": 6,
-        "mean_fame_delta": 6.816666666666666,
-        "mean_score_delta": 15.383333333333333,
-        "mean_wound_delta": -3.8875,
+        "mean_fame_delta": 6.866666666666666,
+        "mean_score_delta": 16.0625,
+        "mean_wound_delta": -4.233333333333333,
         "missing_from_baseline": [],
         "missing_from_candidate": [],
         "paired_cases": 240,
@@ -60,16 +60,16 @@
           "core_score",
           "paired_losses"
         ],
-        "mean_wound_increase": 3.8875,
+        "mean_wound_increase": 4.233333333333333,
         "paired_loss_rate": 0.9458333333333333,
         "passed": false
       },
-      "result_dir": "evaluation/results/mk-solo-conquest-v1/random-20261229T170807Z",
+      "result_dir": "evaluation/results/mk-solo-conquest-v1/random-20261229T174028Z",
       "vs_champion": {
         "losses": 227,
-        "mean_fame_delta": -6.816666666666666,
-        "mean_score_delta": -15.383333333333333,
-        "mean_wound_delta": 3.8875,
+        "mean_fame_delta": -6.866666666666666,
+        "mean_score_delta": -16.0625,
+        "mean_wound_delta": 4.233333333333333,
         "missing_from_baseline": [],
         "missing_from_candidate": [],
         "paired_cases": 240,
@@ -80,6 +80,6 @@
     }
   ],
   "schema_version": 1,
-  "suite_hash": "ef01db517f1b3fda330d7096475a6392fa35eda68a5ba8c6291401743912504b",
+  "suite_hash": "8f5f30c4ee33d3f907f0df1ee8648930e7ebbde76794d9fa288079cd83db7361",
   "suite_id": "mk-solo-conquest-v1"
 }

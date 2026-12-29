@@ -114,16 +114,15 @@
         "is_fortified": true,
         "player_level": 5,
         "city_color": "white",
-        "units": ["utem_crossbowmen", "utem_swordsmen", "red_cape_monks"],
+        "units": ["catapults", "utem_swordsmen", "red_cape_monks"],
         "extra_cards": [
-          "blood_rage", "blood_rage", "blood_rage",
+          "fireball", "fireball", "snowstorm", "snowstorm",
+          "sword_of_justice", "horn_of_wrath", "blood_rage", "blood_rage", "blood_rage",
           "fire_bolt", "fire_bolt", "ice_bolt", "ice_bolt",
           "crushing_bolt", "crushing_bolt", "swift_bolt", "swift_bolt",
-          "fireball", "fireball", "into_the_heat", "into_the_heat",
-          "ambush", "ambush", "ritual_attack", "ritual_attack",
-          "shield_bash", "ice_shield", "counterattack"
+          "into_the_heat", "into_the_heat", "ambush", "ambush", "ritual_attack"
         ],
-        "crystals": {"red": 3, "blue": 2, "green": 1, "white": 2}
+        "crystals": {"red": 3, "blue": 3, "green": 1, "white": 2}
       },
       "training_reward": {"fame_delta_scale": 5.0, "wound_penalty": -2.0, "cards_remaining_bonus": 0.3}
     },
@@ -148,12 +147,13 @@
         "city_color": "blue",
         "units": ["red_cape_monks", "fire_mages", "catapults"],
         "extra_cards": [
+          "fireball", "fireball", "fireball", "snowstorm", "snowstorm",
+          "sword_of_justice", "horn_of_wrath", "flame_wall", "flame_wall",
           "fire_bolt", "fire_bolt", "into_the_heat", "into_the_heat",
-          "fireball", "fireball", "fireball", "flame_wall", "flame_wall",
           "crushing_bolt", "crushing_bolt", "blood_rage", "blood_rage",
           "ambush", "ambush", "ritual_attack"
         ],
-        "crystals": {"red": 3, "blue": 2, "green": 1, "white": 2}
+        "crystals": {"red": 3, "blue": 3, "green": 1, "white": 2}
       },
       "training_reward": {"fame_delta_scale": 5.0, "wound_penalty": -2.0, "cards_remaining_bonus": 0.3}
     },

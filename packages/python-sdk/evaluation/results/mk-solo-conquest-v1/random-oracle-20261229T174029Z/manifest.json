@@ -1,17 +1,17 @@
 {
   "complete_suite": true,
-  "created_at": "2026-12-29T17:08:07.883349+00:00",
+  "created_at": "2026-12-29T17:46:12.859167+00:00",
   "git": {
-    "commit": "25444c17c96cc8754883459e816b0c23eb24fe10",
-    "dirty": false
+    "commit": "c39206e8e35fc0619f801905bde1ab5b0cfa0606",
+    "dirty": true
   },
   "oracles": {
-    "combat": false,
-    "commerce": false
+    "combat": true,
+    "commerce": true
   },
   "policy": {
-    "policy_id": "random",
-    "policy_type": "uniform_random"
+    "policy_id": "random-oracle",
+    "policy_type": "uniform_random_oracle"
   },
   "regression_thresholds": {
     "max_core_completion_drop": 0.05,
@@ -19,9 +19,9 @@
     "max_overall_paired_loss_rate": 0.55
   },
   "runtime": {
-    "active_transitions": 27353,
-    "transitions_per_second": 31697.8799116044,
-    "wall_seconds": 0.8629283749032766
+    "active_transitions": 21807,
+    "transitions_per_second": 63.598364506063255,
+    "wall_seconds": 342.88617591606453
   },
   "schema_version": 1,
   "score_version": "engine_score_v1",
@@ -42,7 +42,7 @@
     "combat_fortified_guardsmen",
     "combat_multi_prowlers"
   ],
-  "suite_hash": "ef01db517f1b3fda330d7096475a6392fa35eda68a5ba8c6291401743912504b",
+  "suite_hash": "8f5f30c4ee33d3f907f0df1ee8648930e7ebbde76794d9fa288079cd83db7361",
   "suite_id": "mk-solo-conquest-v1",
   "suite_locked": true
 }
