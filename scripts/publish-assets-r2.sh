@@ -5,10 +5,20 @@ ASSETS_DIR="${ASSETS_DIR:-packages/client/public/assets}"
 R2_BUCKET="${R2_BUCKET:-mageknight-assets-prod}"
 R2_PREFIX="${R2_PREFIX:-mageknight/v1/assets}"
 INCLUDE_MUSIC="${INCLUDE_MUSIC:-0}"
+SUBPATH="${SUBPATH:-}"
 
 if [ ! -d "$ASSETS_DIR" ]; then
   echo "Assets directory not found: $ASSETS_DIR" >&2
   exit 1
+fi
+
+if [ -n "$SUBPATH" ]; then
+  SUBPATH="${SUBPATH#/}"
+  SUBPATH="${SUBPATH%/}"
+  if [ ! -e "$ASSETS_DIR/$SUBPATH" ]; then
+    echo "SUBPATH not found under $ASSETS_DIR: $SUBPATH" >&2
+    exit 1
+  fi
 fi
 
 if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
@@ -20,25 +30,35 @@ ATLAS_MANIFEST_REL="atlas.json"
 STATIC_CACHE_CONTROL="public, max-age=604800"
 MANIFEST_CACHE_CONTROL="no-cache"
 
+SEARCH_ROOT="$ASSETS_DIR"
+if [ -n "$SUBPATH" ]; then
+  SEARCH_ROOT="$ASSETS_DIR/$SUBPATH"
+fi
+
 find_non_manifest_assets() {
   if [ "$INCLUDE_MUSIC" = "1" ] || [ "$INCLUDE_MUSIC" = "true" ]; then
-    find "$ASSETS_DIR" \
-      ! -path "$ASSETS_DIR/$ATLAS_MANIFEST_REL" \
-      ! -name '*.tmp' \
-      ! -name '*.tmp.[0-9]*' \
-      -type f -print0
-  else
-    find "$ASSETS_DIR" \
-      -path "$ASSETS_DIR/audio/music" -prune \
+    find "$SEARCH_ROOT" \
+      -path "$ASSETS_DIR/enemies-original" -prune \
       -o ! -path "$ASSETS_DIR/$ATLAS_MANIFEST_REL" \
       ! -name '*.tmp' \
       ! -name '*.tmp.[0-9]*' \
+      ! -name '.DS_Store' \
+      ! -name '.upscaled' \
+      -type f -print0
+  else
+    find "$SEARCH_ROOT" \
+      \( -path "$ASSETS_DIR/audio/music" -o -path "$ASSETS_DIR/enemies-original" \) -prune \
+      -o ! -path "$ASSETS_DIR/$ATLAS_MANIFEST_REL" \
+      ! -name '*.tmp' \
+      ! -name '*.tmp.[0-9]*' \
+      ! -name '.DS_Store' \
+      ! -name '.upscaled' \
       -type f -print0
   fi
 }
 
 has_manifest=0
-if [ -f "$ASSETS_DIR/$ATLAS_MANIFEST_REL" ]; then
+if [ -z "$SUBPATH" ] && [ -f "$ASSETS_DIR/$ATLAS_MANIFEST_REL" ]; then
   has_manifest=1
 fi
 
