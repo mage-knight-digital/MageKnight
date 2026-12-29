@@ -730,10 +730,14 @@ describe("Pass 3 Wave 5 performance & snappiness regressions", () => {
       expect(loadSpy).toHaveBeenCalledTimes(1);
       expect(dom.query('[data-testid="debug-panel"]')).toBeNull();
 
-      // Clicking opens the lazy DebugPanel asynchronously.
+      // Clicking opens the lazy DebugPanel asynchronously; await the actual loader promise(s).
       await act(async () => {
         toggle?.click();
-        await Promise.resolve();
+        await Promise.all(
+          loadSpy.mock.results
+            .filter((r) => r.type === "return")
+            .map((r) => Promise.resolve(r.value)),
+        );
         await Promise.resolve();
       });
       expect(dom.query('[data-testid="debug-panel"]')).not.toBeNull();
