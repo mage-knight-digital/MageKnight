@@ -181,6 +181,10 @@ def main() -> int:
         gamma=0.999,
         gae_lambda=0.995,
     )
+    if len(truncated.episode_metas) != args.num_envs:
+        raise AssertionError(
+            f"expected {args.num_envs} hard-limit episodes, got {len(truncated.episode_metas)}"
+        )
     post_step_differences = 0
     for env_i, meta in enumerate(truncated.episode_metas):
         if meta.termination_cause != "hard_limit" or not meta.truncated:
@@ -250,6 +254,10 @@ def main() -> int:
         max_steps=10,
         early_term_fame_step=1,
     )
+    if len(early.episode_metas) != args.num_envs:
+        raise AssertionError(
+            f"expected {args.num_envs} early-cutoff episodes, got {len(early.episode_metas)}"
+        )
     if any(meta.termination_cause != "early_zero_fame" for meta in early.episode_metas):
         raise AssertionError("early cutoff was not classified distinctly")
     if any(not math.isclose(meta.total_reward, 0.0) for meta in early.episode_metas):
