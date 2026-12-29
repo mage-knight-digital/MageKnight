@@ -11,6 +11,7 @@ import { useIsMyTurn } from "../hooks/useIsMyTurn";
 import { useMyPlayer } from "../hooks/useMyPlayer";
 import { useCinematic } from "../contexts/CinematicContext";
 import { useIsOverlayActive, useRegisterOverlay } from "../contexts/OverlayContext";
+import { ChunkErrorBoundary } from "./ChunkErrorBoundary";
 import { UnifiedCardMenu } from "./CardInteraction";
 import { WaitingOverlay } from "./WaitingOverlay";
 import { PixiHexGrid } from "./GameBoard/PixiHexGrid";
@@ -78,7 +79,8 @@ const LazyGameOverOverlay = lazy(() =>
 const LazyHeroAuctionView = lazy(() =>
   import("./Setup/HeroAuctionView").then((m) => ({ default: m.HeroAuctionView })),
 );
-const LazyPvpCombatOverlays = lazy(() => import("./Pvp/PvpCombatOverlays"));
+const loadPvpCombatOverlays = () => import("./Pvp/PvpCombatOverlays");
+const LazyPvpCombatOverlays = lazy(loadPvpCombatOverlays);
 const LazyReplayHudOverlays = lazy(() => import("./Replay/ReplayHudOverlays"));
 
 /** Read by the night palette in styles/index.css. */
@@ -98,20 +100,24 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   const { isInCinematic } = useCinematic();
   const isOverlayActive = useIsOverlayActive();
 
-  // Politely prefetch CombatStage after initial tabletop paint so entering combat has zero delay.
+  // Politely prefetch CombatStage (and PvP overlays in multiplayer games) after initial
+  // tabletop paint so entering combat has zero chunk-load delay.
+  const isMultiplayer = (state?.players.length ?? 0) > 1;
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const prefetch = () => {
+      void loadCombatStage().catch(() => {});
+      if (isMultiplayer) {
+        void loadPvpCombatOverlays().catch(() => {});
+      }
+    };
     if (typeof window.requestIdleCallback === "function") {
-      const id = window.requestIdleCallback(() => {
-        void loadCombatStage();
-      }, { timeout: 2500 });
+      const id = window.requestIdleCallback(prefetch, { timeout: 2500 });
       return () => window.cancelIdleCallback(id);
     }
-    const timer = window.setTimeout(() => {
-      void loadCombatStage();
-    }, 1500);
+    const timer = window.setTimeout(prefetch, 1500);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [isMultiplayer]);
   const [isOfferViewVisible, setIsOfferViewVisible] = useState(false);
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>(OFFER_PANE_UNITS);
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
@@ -255,9 +261,11 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
 
   if (state.phase === GAME_PHASE_SETUP && state.heroAuction) {
     return (
-      <Suspense fallback={<div className="loading">Loading hero auction...</div>}>
-        <LazyHeroAuctionView state={state} auction={state.heroAuction} />
-      </Suspense>
+      <ChunkErrorBoundary surfaceLabel="hero auction" onReturnToMenu={onReturnToMenu}>
+        <Suspense fallback={<div className="loading">Loading hero auction...</div>}>
+          <LazyHeroAuctionView state={state} auction={state.heroAuction} />
+        </Suspense>
+      </ChunkErrorBoundary>
     );
   }
 
@@ -335,24 +343,30 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
       )}
       {state.players.length > 1 && <PvpInitiationPrompt />}
       {state.pvpCombat != null && (
-        <Suspense fallback={null}>
-          <LazyPvpCombatOverlays
-            isSuspended={isShowingPreAttendanceTactic}
-            hasOtherPreAttendanceTactic={hasOtherPreAttendanceTactic}
-            preAttendanceTacticLabel={preAttendanceTacticLabel}
-            onOpenPreAttendanceTactic={() => setPreAttendanceTacticSessionKey(preAttendanceSessionKey)}
-          />
-        </Suspense>
+        <ChunkErrorBoundary surfaceLabel="PvP combat overlay" onReturnToMenu={onReturnToMenu}>
+          <Suspense fallback={null}>
+            <LazyPvpCombatOverlays
+              isSuspended={isShowingPreAttendanceTactic}
+              hasOtherPreAttendanceTactic={hasOtherPreAttendanceTactic}
+              preAttendanceTacticLabel={preAttendanceTacticLabel}
+              onOpenPreAttendanceTactic={() => setPreAttendanceTacticSessionKey(preAttendanceSessionKey)}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
       {state.gameEnded && (
-        <Suspense fallback={null}>
-          <LazyGameOverOverlay onReturnToMenu={onReturnToMenu} />
-        </Suspense>
+        <ChunkErrorBoundary surfaceLabel="game over summary" onReturnToMenu={onReturnToMenu}>
+          <Suspense fallback={null}>
+            <LazyGameOverOverlay onReturnToMenu={onReturnToMenu} />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
       {activeCombat && (
-        <Suspense fallback={null}>
-          <LazyCombatStage combat={activeCombat} />
-        </Suspense>
+        <ChunkErrorBoundary surfaceLabel="combat stage" onReturnToMenu={onReturnToMenu}>
+          <Suspense fallback={null}>
+            <LazyCombatStage combat={activeCombat} />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
 
       <RoundBoard debugToggleRef={debugToggleRef} />
@@ -403,9 +417,11 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
         assaultLauncherRef={setAssaultLauncherHost}
       />
       {sessionMode === SESSION_MODE_REPLAY && (
-        <Suspense fallback={null}>
-          <LazyReplayHudOverlays />
-        </Suspense>
+        <ChunkErrorBoundary surfaceLabel="replay controls" onReturnToMenu={onReturnToMenu}>
+          <Suspense fallback={null}>
+            <LazyReplayHudOverlays />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
     </div>
   );

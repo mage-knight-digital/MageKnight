@@ -333,10 +333,10 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     [poseCard, handContainerRef, animationManagerRef],
   );
 
-  const sidewaysPreviewStateRef = useRef({ hand, viewport, inCombat });
+  const sidewaysPreviewStateRef = useRef({ hand, playableCards, viewport, inCombat });
   useLayoutEffect(() => {
-    sidewaysPreviewStateRef.current = { hand, viewport, inCombat };
-  }, [hand, viewport, inCombat]);
+    sidewaysPreviewStateRef.current = { hand, playableCards, viewport, inCombat };
+  }, [hand, playableCards, viewport, inCombat]);
 
   const hoverCard = useCallback(
     (index: number | null) => {
@@ -346,9 +346,16 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       if (index !== null) {
         topIndexRef.current = index;
         // Pre-crop the sideways preview thumbnail off-main-thread while the player hovers
-        // a card so clicking to stage it blits synchronously on frame 0 in ~0.1ms.
-        const { hand: currentHand, viewport: vp, inCombat: combat } = sidewaysPreviewStateRef.current;
-        const hoveredCardId = currentHand[index];
+        // a sideways-playable card so clicking to stage it blits synchronously on frame 0 in ~0.1ms.
+        const {
+          hand: currentHand,
+          playableCards: currentPlayable,
+          viewport: vp,
+          inCombat: combat,
+        } = sidewaysPreviewStateRef.current;
+        const hoveredCardId = currentPlayable.get(index)?.canPlaySideways
+          ? currentHand[index]
+          : undefined;
         const spriteData = hoveredCardId ? getCardSpriteData(hoveredCardId) : null;
         const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
         if (spriteData && warmedSource) {

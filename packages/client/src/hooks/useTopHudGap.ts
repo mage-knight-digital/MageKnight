@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useViewport } from "./useViewport";
 import { observeElementsResize } from "../utils/observeResize";
 import {
@@ -44,7 +44,7 @@ export function useTopHudGap(enabled = true): TopHudMetrics {
       : createFallbackTopHudMetrics(viewport.width, viewport.height),
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled || typeof document === "undefined") return;
 
     const update = () => {

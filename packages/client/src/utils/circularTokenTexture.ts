@@ -15,38 +15,12 @@
  */
 
 import { Texture } from "pixi.js";
+import { getDrawableImageSize } from "./warmedSpriteCanvas";
 
 const MAX_CIRCULAR_TOKEN_PX = 256;
 
 let circularBySource = new WeakMap<object, Texture>();
 const ownedCircularTextures = new Set<Texture>();
-
-function getDrawableImageDimensions(
-  resource: unknown,
-): { readonly width: number; readonly height: number } | null {
-  if (!resource || typeof resource !== "object") return null;
-  if (typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap) {
-    return resource.width > 0 && resource.height > 0
-      ? { width: resource.width, height: resource.height }
-      : null;
-  }
-  if (typeof HTMLImageElement !== "undefined" && resource instanceof HTMLImageElement) {
-    return resource.complete && resource.naturalWidth > 0 && resource.naturalHeight > 0
-      ? { width: resource.naturalWidth, height: resource.naturalHeight }
-      : null;
-  }
-  if (typeof HTMLCanvasElement !== "undefined" && resource instanceof HTMLCanvasElement) {
-    return resource.width > 0 && resource.height > 0
-      ? { width: resource.width, height: resource.height }
-      : null;
-  }
-  if (typeof OffscreenCanvas !== "undefined" && resource instanceof OffscreenCanvas) {
-    return resource.width > 0 && resource.height > 0
-      ? { width: resource.width, height: resource.height }
-      : null;
-  }
-  return null;
-}
 
 /**
  * Return a cached circularly-clipped `Texture` derived from `sourceTexture`, or
@@ -67,8 +41,7 @@ export function getCircularTokenTexture(sourceTexture: Texture | null | undefine
     return existing;
   }
 
-  const resource = sourceObj.resource as unknown;
-  const dims = getDrawableImageDimensions(resource);
+  const dims = getDrawableImageSize(sourceObj.resource);
   if (!dims || typeof document === "undefined") {
     return null;
   }
@@ -93,7 +66,7 @@ export function getCircularTokenTexture(sourceTexture: Texture | null | undefine
   ctx.clip();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(resource as CanvasImageSource, 0, 0, dims.width, dims.height, 0, 0, diameter, diameter);
+  ctx.drawImage(dims.drawable, 0, 0, dims.width, dims.height, 0, 0, diameter, diameter);
   ctx.restore();
 
   const circularTex = Texture.from(canvas, true);

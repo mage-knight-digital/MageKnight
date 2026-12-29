@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
+import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
 import { GameProvider, type OnlineSessionParams } from "./contexts/GameProvider";
 import {
   JoinGame,
@@ -112,7 +113,7 @@ export function App() {
   // so clicking "March out" transitions immediately with zero chunk-load delay or flicker.
   useEffect(() => {
     if (view.kind !== "menu" && !isReplayMode) {
-      void loadGameShell();
+      void loadGameShell().catch(() => {});
     }
   }, [view.kind, isReplayMode]);
 
@@ -260,9 +261,11 @@ export function App() {
   // Replay mode: lazy-load artifact picker and playback shell on demand
   if (isReplayMode) {
     return (
-      <Suspense fallback={<div className="loading">Loading replay viewer...</div>}>
-        <LazyReplayModeShell onExitReplay={handleExitReplay} />
-      </Suspense>
+      <ChunkErrorBoundary surfaceLabel="replay viewer" onReturnToMenu={handleExitReplay}>
+        <Suspense fallback={<div className="loading">Loading replay viewer...</div>}>
+          <LazyReplayModeShell onExitReplay={handleExitReplay} />
+        </Suspense>
+      </ChunkErrorBoundary>
     );
   }
 
@@ -346,9 +349,11 @@ export function App() {
         onExitOnline={handleExitOnline}
         onInvalidOnlineSession={handleInvalidOnlineSession}
       >
-        <Suspense fallback={<div className="loading">Loading game table...</div>}>
-          <LazyGameShell onReturnToMenu={handleExitOnline} />
-        </Suspense>
+        <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={handleExitOnline}>
+          <Suspense fallback={<div className="loading">Loading game table...</div>}>
+            <LazyGameShell onReturnToMenu={handleExitOnline} />
+          </Suspense>
+        </ChunkErrorBoundary>
       </GameProvider>
     );
   }
@@ -362,9 +367,11 @@ export function App() {
       playerId={RUNTIME_RUST_CONFIG.playerId}
       onExitLocal={navigateToMenu}
     >
-      <Suspense fallback={<div className="loading">Loading game table...</div>}>
-        <LazyGameShell onReturnToMenu={navigateToMenu} />
-      </Suspense>
+      <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={navigateToMenu}>
+        <Suspense fallback={<div className="loading">Loading game table...</div>}>
+          <LazyGameShell onReturnToMenu={navigateToMenu} />
+        </Suspense>
+      </ChunkErrorBoundary>
     </GameProvider>
   );
 }

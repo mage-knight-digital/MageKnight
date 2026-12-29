@@ -14,6 +14,7 @@ import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import { UI_ART } from "../../../../assets/ui";
 import { prefersReducedMotion } from "../../../../utils/reducedMotion";
 import { isSoftwareWebGLRenderer } from "../../../../utils/webglCapabilities";
+import { getDrawableImageSize } from "../../../../utils/warmedSpriteCanvas";
 
 /** Individual dust mote particle */
 interface DustMote {
@@ -160,31 +161,6 @@ function createAtmosphereLightingCanvas(isNight: boolean): HTMLCanvasElement {
   return canvas;
 }
 
-function getDrawableDimensions(source: unknown): { width: number; height: number } | null {
-  if (!source || typeof source !== "object") return null;
-  if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
-    return source.width > 0 && source.height > 0
-      ? { width: source.width, height: source.height }
-      : null;
-  }
-  if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
-    return source.complete && source.naturalWidth > 0 && source.naturalHeight > 0
-      ? { width: source.naturalWidth, height: source.naturalHeight }
-      : null;
-  }
-  if (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) {
-    return source.width > 0 && source.height > 0
-      ? { width: source.width, height: source.height }
-      : null;
-  }
-  if (typeof OffscreenCanvas !== "undefined" && source instanceof OffscreenCanvas) {
-    return source.width > 0 && source.height > 0
-      ? { width: source.width, height: source.height }
-      : null;
-  }
-  return null;
-}
-
 function createCompositedBackdropCanvas(
   width: number,
   height: number,
@@ -199,15 +175,13 @@ function createCompositedBackdropCanvas(
   const ctx = canvas.getContext("2d");
   if (!ctx) return canvas;
 
-  const resource = tileTexture?.source?.resource;
-  const dims = getDrawableDimensions(resource);
-  if (resource && dims) {
+  const dims = getDrawableImageSize(tileTexture?.source?.resource);
+  if (dims) {
     const tileW = Math.max(1, dims.width * TABLE_TILE_SCALE);
     const tileH = Math.max(1, dims.height * TABLE_TILE_SCALE);
-    const drawable = resource as CanvasImageSource;
     for (let y = 0; y < canvas.height; y += tileH) {
       for (let x = 0; x < canvas.width; x += tileW) {
-        ctx.drawImage(drawable, x, y, tileW, tileH);
+        ctx.drawImage(dims.drawable, x, y, tileW, tileH);
       }
     }
   } else {

@@ -418,7 +418,7 @@ test("S4: two-player lobby creation, invite join, sequential tactics, per-viewer
 
   const cardDialogB = pageB.getByRole("dialog");
   await expect(cardDialogB).toBeVisible();
-  const moveSidewaysBtn = cardDialogB.getByRole("button", { name: "Move", exact: true });
+  const moveSidewaysBtn = cardDialogB.getByRole("button", { name: "+1 Move", exact: true });
   await expect(moveSidewaysBtn).toBeVisible();
 
   const cursorBeforePlayB = observerB.getFrameCursor();

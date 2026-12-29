@@ -25,7 +25,7 @@ import {
   type SpriteData,
 } from "./cardAtlas";
 import { shouldSkipSpeculativeAssetWarming } from "./webglCapabilities";
-import { clearCroppedSpriteCache } from "./warmedSpriteCanvas";
+import { clearCroppedSpriteCache, getDrawableImageSize } from "./warmedSpriteCanvas";
 import { disposeCircularTokenTextures } from "./circularTokenTexture";
 
 // ============================================================================
@@ -367,24 +367,7 @@ export function getWarmedSheetSource(sheetUrl: string): CanvasImageSource | null
   if (!Assets.cache.has(sheetUrl)) return null;
   const texture = Assets.cache.get<Texture>(sheetUrl);
   if (texture?.destroyed || texture?.source?.destroyed) return null;
-  const resource = texture?.source?.resource as unknown;
-  if (!resource || typeof resource !== "object") return null;
-
-  if (typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap) {
-    return resource.width > 0 && resource.height > 0 ? resource : null;
-  }
-  if (typeof HTMLImageElement !== "undefined" && resource instanceof HTMLImageElement) {
-    return resource.complete && resource.naturalWidth > 0 && resource.naturalHeight > 0
-      ? resource
-      : null;
-  }
-  if (typeof HTMLCanvasElement !== "undefined" && resource instanceof HTMLCanvasElement) {
-    return resource.width > 0 && resource.height > 0 ? resource : null;
-  }
-  if (typeof OffscreenCanvas !== "undefined" && resource instanceof OffscreenCanvas) {
-    return resource.width > 0 && resource.height > 0 ? resource : null;
-  }
-  return null;
+  return getDrawableImageSize(texture?.source?.resource)?.drawable ?? null;
 }
 
 const inFlightSheetLoads = new Map<string, Promise<CanvasImageSource | null>>();

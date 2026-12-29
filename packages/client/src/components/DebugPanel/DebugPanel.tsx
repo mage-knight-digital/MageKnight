@@ -10,26 +10,21 @@
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
 import { useOptionalRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { SESSION_MODE_LOCAL } from "../../rust";
 import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import { AudioTab } from "./AudioTab";
 import { ClientStateTab } from "./ClientStateTab";
+import {
+  DEBUG_TAB,
+  DebugToggleButton,
+  type DebugTabId,
+} from "./DebugToggleButton";
 import { DisplayTab } from "./DisplayTab";
 import { EventLogTab } from "./EventLogTab";
 import { PlaytestTab } from "./PlaytestTab";
-import "./DebugToggle.css";
 import "./DebugPanel.css";
-
-const DEBUG_TAB = {
-  CLIENT_STATE: "client-state",
-  AUDIO: "audio",
-  DISPLAY: "display",
-  EVENT_LOG: "eventlog",
-  PLAYTEST: "playtest",
-} as const;
 
 const BASE_TABS = [
   { id: DEBUG_TAB.CLIENT_STATE, label: "Client State" },
@@ -40,14 +35,16 @@ const BASE_TABS = [
 
 const PLAYTEST_TAB_ENTRY = { id: DEBUG_TAB.PLAYTEST, label: "Playtest" } as const;
 
-type TabId = (typeof BASE_TABS)[number]["id"] | typeof DEBUG_TAB.PLAYTEST;
-
 export interface DebugPanelProps {
   readonly devEnabled?: boolean;
   /** Slot inside RoundBoard's top utility strip; pass null while RoundBoard is hidden. */
   readonly toggleHost?: HTMLElement | null;
   /** Start opened immediately (used by LazyDebugPanel after toggle click). */
   readonly defaultOpen?: boolean;
+  /** Controlled active tab (used by LazyDebugPanel to preserve tab across close/reopen). */
+  readonly activeTab?: DebugTabId;
+  /** Controlled active-tab change handler. */
+  readonly onActiveTabChange?: (tab: DebugTabId) => void;
   /** Optional callback invoked when the panel closes. */
   readonly onClose?: () => void;
 }
@@ -56,11 +53,18 @@ export function DebugPanel({
   devEnabled = Boolean(import.meta.env.DEV),
   toggleHost,
   defaultOpen = false,
+  activeTab: controlledTab,
+  onActiveTabChange,
   onClose,
 }: DebugPanelProps = {}) {
   const { state, sessionMode } = useGame();
   const [isOpen, setIsOpen] = useState(defaultOpen);
-  const [activeTab, setActiveTab] = useState<TabId>(DEBUG_TAB.CLIENT_STATE);
+  const [uncontrolledTab, setUncontrolledTab] = useState<DebugTabId>(DEBUG_TAB.CLIENT_STATE);
+  const activeTab = controlledTab ?? uncontrolledTab;
+  const setActiveTab = (tab: DebugTabId) => {
+    setUncontrolledTab(tab);
+    onActiveTabChange?.(tab);
+  };
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   useOptionalRegisterOverlay(Boolean(state) && isOpen);
 
@@ -87,22 +91,16 @@ export function DebugPanel({
 
   const showPlaytestTab = devEnabled && sessionMode === SESSION_MODE_LOCAL;
   const visibleTabs = showPlaytestTab ? [...BASE_TABS, PLAYTEST_TAB_ENTRY] : BASE_TABS;
-  const effectiveTab: TabId =
+  const effectiveTab: DebugTabId =
     activeTab === DEBUG_TAB.PLAYTEST && !showPlaytestTab ? DEBUG_TAB.CLIENT_STATE : activeTab;
 
   if (!isOpen) {
-    if (toggleHost === null) return null;
-    const toggleBtn = (
-      <button
-        className={toggleHost ? "debug-panel__toggle" : "debug-panel__toggle debug-panel__toggle--standalone"}
-        onClick={() => setIsOpen(true)}
-        title="Open Debug Panel"
-        type="button"
-      >
-        Debug
-      </button>
+    return (
+      <DebugToggleButton
+        toggleHost={toggleHost}
+        onOpen={() => setIsOpen(true)}
+      />
     );
-    return toggleHost ? createPortal(toggleBtn, toggleHost) : toggleBtn;
   }
 
   const handleTabKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {

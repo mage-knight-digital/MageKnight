@@ -5,14 +5,19 @@
  */
 
 import { lazy, memo, Suspense, useCallback, useState } from "react";
-import { createPortal } from "react-dom";
 import { useGame } from "../../hooks/useGame";
-import "./DebugToggle.css";
+import { ChunkErrorBoundary } from "../ChunkErrorBoundary";
+import {
+  DEBUG_TAB,
+  DebugToggleButton,
+  type DebugTabId,
+} from "./DebugToggleButton";
 
-const loadDebugPanel = () =>
-  import("./DebugPanel").then((m) => ({ default: m.DebugPanel }));
+export const debugPanelLoader = {
+  load: () => import("./DebugPanel").then((m) => ({ default: m.DebugPanel })),
+};
 
-const LazyDebugPanelBody = lazy(loadDebugPanel);
+const LazyDebugPanelBody = lazy(() => debugPanelLoader.load());
 
 export interface LazyDebugPanelProps {
   readonly devEnabled?: boolean;
@@ -25,6 +30,7 @@ export const LazyDebugPanel = memo(function LazyDebugPanel({
 }: LazyDebugPanelProps = {}) {
   const { state } = useGame();
   const [isOpen, setIsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<DebugTabId>(DEBUG_TAB.CLIENT_STATE);
 
   const handleOpen = useCallback(() => {
     setIsOpen(true);
@@ -34,38 +40,34 @@ export const LazyDebugPanel = memo(function LazyDebugPanel({
     setIsOpen(false);
   }, []);
 
+  const handlePreload = useCallback(() => {
+    void debugPanelLoader.load().catch(() => {});
+  }, []);
+
   if (!state) return null;
 
   if (!isOpen) {
-    if (toggleHost === null) return null;
-    const toggleBtn = (
-      <button
-        className={
-          toggleHost
-            ? "debug-panel__toggle"
-            : "debug-panel__toggle debug-panel__toggle--standalone"
-        }
-        onClick={handleOpen}
-        onMouseEnter={() => {
-          void loadDebugPanel();
-        }}
-        title="Open Debug Panel"
-        type="button"
-      >
-        Debug
-      </button>
+    return (
+      <DebugToggleButton
+        toggleHost={toggleHost}
+        onOpen={handleOpen}
+        onPreload={handlePreload}
+      />
     );
-    return toggleHost ? createPortal(toggleBtn, toggleHost) : toggleBtn;
   }
 
   return (
-    <Suspense fallback={null}>
-      <LazyDebugPanelBody
-        devEnabled={devEnabled}
-        toggleHost={toggleHost}
-        defaultOpen
-        onClose={handleClose}
-      />
-    </Suspense>
+    <ChunkErrorBoundary surfaceLabel="debug panel" onDismiss={handleClose}>
+      <Suspense fallback={null}>
+        <LazyDebugPanelBody
+          devEnabled={devEnabled}
+          toggleHost={toggleHost}
+          defaultOpen
+          activeTab={activeTab}
+          onActiveTabChange={setActiveTab}
+          onClose={handleClose}
+        />
+      </Suspense>
+    </ChunkErrorBoundary>
   );
 });

@@ -29,22 +29,66 @@ const lastDrawnByCanvas = new WeakMap<HTMLCanvasElement, DrawnSpriteRecord>();
 let croppedBitmapsBySource = new WeakMap<object, Map<string, ImageBitmap>>();
 let inFlightCropsBySource = new WeakMap<object, Map<string, Promise<ImageBitmap | null>>>();
 const trackedCroppedBitmaps = new Set<ImageBitmap>();
+const deferredCloseBitmaps = new Set<ImageBitmap>();
+let cacheGeneration = 0;
+let activeInFlightCrops = 0;
+let deferredCloseTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 
-function getSourceDimensions(source: CanvasImageSource): { width: number; height: number } | null {
-  if (!source || typeof source !== "object") return null;
-  if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
-    return source.width > 0 && source.height > 0 ? { width: source.width, height: source.height } : null;
+function closeBitmapQuietly(bitmap: ImageBitmap): void {
+  try {
+    bitmap.close();
+  } catch {
+    // ignore already-closed bitmap
   }
-  if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
-    return source.complete && source.naturalWidth > 0 && source.naturalHeight > 0
-      ? { width: source.naturalWidth, height: source.naturalHeight }
+}
+
+function flushDeferredBitmapCloses(): void {
+  deferredCloseTimer = null;
+  if (activeInFlightCrops > 0) return;
+  for (const bitmap of deferredCloseBitmaps) {
+    closeBitmapQuietly(bitmap);
+  }
+  deferredCloseBitmaps.clear();
+}
+
+function scheduleDeferredBitmapCloseFlush(): void {
+  if (activeInFlightCrops > 0 || deferredCloseBitmaps.size === 0 || deferredCloseTimer !== null) {
+    return;
+  }
+  deferredCloseTimer = globalThis.setTimeout(flushDeferredBitmapCloses, 0);
+}
+
+export interface DrawableImageSize {
+  readonly drawable: CanvasImageSource;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Shared validator/dimension reader for decoded browser image resources
+ * (`ImageBitmap`, `HTMLImageElement`, `HTMLCanvasElement`, `OffscreenCanvas`).
+ */
+export function getDrawableImageSize(resource: unknown): DrawableImageSize | null {
+  if (!resource || typeof resource !== "object") return null;
+  if (typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap) {
+    return resource.width > 0 && resource.height > 0
+      ? { drawable: resource, width: resource.width, height: resource.height }
       : null;
   }
-  if (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) {
-    return source.width > 0 && source.height > 0 ? { width: source.width, height: source.height } : null;
+  if (typeof HTMLImageElement !== "undefined" && resource instanceof HTMLImageElement) {
+    return resource.complete && resource.naturalWidth > 0 && resource.naturalHeight > 0
+      ? { drawable: resource, width: resource.naturalWidth, height: resource.naturalHeight }
+      : null;
   }
-  if (typeof OffscreenCanvas !== "undefined" && source instanceof OffscreenCanvas) {
-    return source.width > 0 && source.height > 0 ? { width: source.width, height: source.height } : null;
+  if (typeof HTMLCanvasElement !== "undefined" && resource instanceof HTMLCanvasElement) {
+    return resource.width > 0 && resource.height > 0
+      ? { drawable: resource, width: resource.width, height: resource.height }
+      : null;
+  }
+  if (typeof OffscreenCanvas !== "undefined" && resource instanceof OffscreenCanvas) {
+    return resource.width > 0 && resource.height > 0
+      ? { drawable: resource, width: resource.width, height: resource.height }
+      : null;
   }
   return null;
 }
@@ -80,7 +124,7 @@ function makeCropKey(
  */
 export function shouldUseOffThreadSpriteCrop(source: CanvasImageSource | null | undefined): boolean {
   if (!source || typeof createImageBitmap !== "function") return false;
-  const dims = getSourceDimensions(source);
+  const dims = getDrawableImageSize(source);
   if (!dims) return false;
   return dims.width >= LARGE_SHEET_THRESHOLD_PX || dims.height >= LARGE_SHEET_THRESHOLD_PX;
 }
@@ -143,6 +187,8 @@ export function requestCroppedSprite(
   const cropY = Math.max(0, Math.round(sy));
   const cropW = Math.max(1, Math.round(sw));
   const cropH = Math.max(1, Math.round(sh));
+  const generation = cacheGeneration;
+  activeInFlightCrops += 1;
 
   const promise = createImageBitmap(source as ImageBitmapSource, cropX, cropY, cropW, cropH, {
     resizeWidth: targetWidth,
@@ -150,6 +196,10 @@ export function requestCroppedSprite(
     resizeQuality: "high",
   })
     .then((bitmap) => {
+      if (generation !== cacheGeneration) {
+        closeBitmapQuietly(bitmap);
+        return null;
+      }
       let cache = croppedBitmapsBySource.get(sourceObj);
       if (!cache) {
         cache = new Map();
@@ -162,11 +212,8 @@ export function requestCroppedSprite(
           cache.delete(oldestKey);
           if (oldest) {
             trackedCroppedBitmaps.delete(oldest);
-            try {
-              oldest.close();
-            } catch {
-              // ignore already-closed bitmap
-            }
+            // Keep evicted bitmaps alive until awaiting microtask consumers finish drawing.
+            deferredCloseBitmaps.add(oldest);
           }
         }
       }
@@ -177,6 +224,8 @@ export function requestCroppedSprite(
     .catch(() => null)
     .finally(() => {
       inFlight?.delete(key);
+      activeInFlightCrops = Math.max(0, activeInFlightCrops - 1);
+      scheduleDeferredBitmapCloseFlush();
     });
 
   inFlight.set(key, promise);
@@ -187,14 +236,19 @@ export function requestCroppedSprite(
  * Release all cached cropped sprite bitmaps (called from `disposeAllTextures`).
  */
 export function clearCroppedSpriteCache(): void {
+  cacheGeneration += 1;
+  if (deferredCloseTimer !== null) {
+    globalThis.clearTimeout(deferredCloseTimer);
+    deferredCloseTimer = null;
+  }
   for (const bitmap of trackedCroppedBitmaps) {
-    try {
-      bitmap.close();
-    } catch {
-      // ignore already-closed bitmap
-    }
+    closeBitmapQuietly(bitmap);
   }
   trackedCroppedBitmaps.clear();
+  for (const bitmap of deferredCloseBitmaps) {
+    closeBitmapQuietly(bitmap);
+  }
+  deferredCloseBitmaps.clear();
   croppedBitmapsBySource = new WeakMap();
   inFlightCropsBySource = new WeakMap();
 }

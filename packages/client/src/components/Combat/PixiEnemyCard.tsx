@@ -681,8 +681,10 @@ function createTraitRows(tags: readonly EnemyTraitTag[], maxWidth: number, trait
   container.layout = { ...enemyCardBadgeLayout(), width: maxWidth, height: totalHeight };
 
   // Merge all trait pill backgrounds and glyphs into a single Graphics object
-  // (collapsing 2*N Graphics draw calls down to 1 per enemy card).
+  // (collapsing 2*N Graphics draw calls down to 1 per enemy card) and force
+  // PixiJS batch mode so multi-trait enemies stay batched past the 400-vertex auto cutoff.
   const batchGraphics = new Graphics();
+  batchGraphics.context.batchMode = "batch";
   container.addChild(batchGraphics);
 
   rows.forEach((rowTags, rowIndex) => {

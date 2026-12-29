@@ -195,7 +195,7 @@ async function playSidewaysCard(
 
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  const label = sidewaysAs === "move" ? "Move" : "Attack";
+  const label = sidewaysAs === "move" ? "+1 Move" : "+1 Attack";
   const cursorSelf = observer.getFrameCursor();
   const cursorPeer = peerObserver.getFrameCursor();
   await dialog.getByRole("button", { name: label, exact: true }).click();

@@ -14,6 +14,7 @@ import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { useViewport } from "../../hooks/useViewport";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { getDrawableImageSize } from "../../utils/warmedSpriteCanvas";
 import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import type { Viewport } from "../CardInteraction/cardStageGeometry";
 import { Easing } from "../GameBoard/pixi/animations";
@@ -71,34 +72,6 @@ function createShade(viewport: Viewport, shade: string): Texture {
   return Texture.from(canvas, true);
 }
 
-function getDrawableResource(
-  texture: Texture,
-): { readonly drawable: CanvasImageSource; readonly width: number; readonly height: number } | null {
-  const resource = texture.source?.resource as unknown;
-  if (!resource || typeof resource !== "object") return null;
-  if (typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap) {
-    return resource.width > 0 && resource.height > 0
-      ? { drawable: resource, width: resource.width, height: resource.height }
-      : null;
-  }
-  if (typeof HTMLImageElement !== "undefined" && resource instanceof HTMLImageElement) {
-    return resource.complete && resource.naturalWidth > 0 && resource.naturalHeight > 0
-      ? { drawable: resource, width: resource.naturalWidth, height: resource.naturalHeight }
-      : null;
-  }
-  if (typeof HTMLCanvasElement !== "undefined" && resource instanceof HTMLCanvasElement) {
-    return resource.width > 0 && resource.height > 0
-      ? { drawable: resource, width: resource.width, height: resource.height }
-      : null;
-  }
-  if (typeof OffscreenCanvas !== "undefined" && resource instanceof OffscreenCanvas) {
-    return resource.width > 0 && resource.height > 0
-      ? { drawable: resource, width: resource.width, height: resource.height }
-      : null;
-  }
-  return null;
-}
-
 /**
  * Pre-composite the 16:9 battlefield vignette, Day/Night tint, and vertical shade
  * gradient into ONE opaque full-screen texture so combat frames draw 1 backdrop
@@ -109,20 +82,23 @@ function createCompositedBattleground(
   viewport: Viewport,
   timeOfDay: TimeOfDay,
   shade: string,
+  rendererResolution: number,
 ): Texture | null {
-  const info = getDrawableResource(vignette);
+  const info = getDrawableImageSize(vignette.source?.resource);
   if (!info || typeof document === "undefined") return null;
   const width = Math.max(1, Math.round(viewport.width));
   const height = Math.max(1, Math.round(viewport.height));
+  const dpr = Math.max(1, Math.min(rendererResolution || 1, 2));
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.max(1, Math.round(width * dpr));
+  canvas.height = Math.max(1, Math.round(height * dpr));
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     canvas.width = 0;
     canvas.height = 0;
     return null;
   }
+  ctx.scale(dpr, dpr);
 
   const scale = Math.max(width / info.width, height / info.height);
   const drawW = info.width * scale;
@@ -233,7 +209,16 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
         const vignette = await Assets.load<Texture>(UI_ART.combatVignette);
         if (!isActive || isDestroyedRef.current || root.destroyed) return;
         clearRoot();
-        const composited = createCompositedBattleground(vignette, viewport, timeOfDay, shade);
+        const rendererResolution =
+          app?.renderer?.resolution ??
+          (typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1);
+        const composited = createCompositedBattleground(
+          vignette,
+          viewport,
+          timeOfDay,
+          shade,
+          rendererResolution,
+        );
         if (composited) {
           fillShade(composited);
         } else {
