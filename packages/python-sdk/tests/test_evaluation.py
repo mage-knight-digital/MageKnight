@@ -64,6 +64,38 @@ class TestEvaluationSuite(unittest.TestCase):
         })
         self.assertNotEqual(original.content_hash, changed.content_hash)
 
+    def test_run_suite_end_to_end_preserves_unit_counts_and_resources(self) -> None:
+        from mage_knight_sdk.evaluation.runner import RandomEvaluationPolicy, load_cases, run_suite
+        from mage_knight_sdk.evaluation.suite import EvaluationSuite
+
+        suite = EvaluationSuite.from_dict({
+            "schema_version": 1,
+            "suite_id": "unit-count-smoke",
+            "locked": True,
+            "buckets": [{
+                "bucket_id": "combat_with_unit",
+                "category": "combat",
+                "hero": "arythea",
+                "base_seed": 2**31,
+                "count": 2,
+                "max_steps": 40,
+                "success_metric": "fame_positive",
+                "scenario": {
+                    "type": "CombatDrill",
+                    "enemy_tokens": ["diggers_1"],
+                    "is_fortified": False,
+                    "units": ["peasants"],
+                },
+            }],
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = run_suite(suite, RandomEvaluationPolicy(), tmp)
+            cases = load_cases(tmp)
+        self.assertEqual(summary["metrics"]["case_count"], 2)
+        self.assertEqual(len(cases), 2)
+        for case in cases:
+            self.assertEqual(case["final_resources"]["units"], 1)
+
 
 class TestEvaluationMetrics(unittest.TestCase):
     def _case(self, case_id: str, *, score: int, fame: int, wounds: int,

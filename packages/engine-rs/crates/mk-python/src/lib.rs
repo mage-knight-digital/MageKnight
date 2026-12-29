@@ -15,36 +15,62 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
 use mk_data::cards::CARD_WOUND;
+use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
 use mk_engine::action_pipeline::{apply_legal_action, initial_events, ApplyError};
 use mk_engine::client_state::to_client_state;
 use mk_engine::combat_search::{search_combat, CombatSearchConfig};
 use mk_engine::commerce_search::{search_commerce, CommerceSearchConfig};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::scoring::calculate_final_scores;
-use mk_engine::setup::{create_solo_game, place_initial_tiles};
+use mk_engine::setup::{create_solo_game_with_scenario, place_initial_tiles};
 use mk_engine::undo::UndoStack;
-use mk_env::{SearchCombatMode, SearchHandle, TrainingScenario, VecEnv};
+use mk_env::training_scenario::validate_solo_scenario_config;
+use mk_env::{HeroSelection, SearchCombatMode, SearchHandle, TrainingScenario, VecEnv};
 use mk_features::EncodedStep;
 use mk_types::enums::Hero;
 use mk_types::events::GameEvent;
 use mk_types::legal_action::{LegalAction, LegalActionSet};
+use mk_types::scoring::ExpansionId;
 use mk_types::state::GameState;
 
 // =============================================================================
-// Hero name → enum mapping
+// Hero, hero selection & expansion parsing (reusing serde snake_case enums)
 // =============================================================================
 
+const HERO_SELECTION_RANDOM: &str = "random";
+
 fn parse_hero(name: &str) -> PyResult<Hero> {
-    match name.to_lowercase().as_str() {
-        "arythea" => Ok(Hero::Arythea),
-        "tovak" => Ok(Hero::Tovak),
-        "goldyx" => Ok(Hero::Goldyx),
-        "norowas" => Ok(Hero::Norowas),
-        "wolfhawk" => Ok(Hero::Wolfhawk),
-        "krang" => Ok(Hero::Krang),
-        "braevalar" => Ok(Hero::Braevalar),
-        _ => Err(PyValueError::new_err(format!("Unknown hero: {name}"))),
+    let normalized = name.to_lowercase();
+    serde_json::from_value(serde_json::Value::String(normalized))
+        .map_err(|_| PyValueError::new_err(format!("Unknown hero: {name}")))
+}
+
+fn parse_hero_selection(name: &str) -> PyResult<HeroSelection> {
+    if name.eq_ignore_ascii_case(HERO_SELECTION_RANDOM) {
+        Ok(HeroSelection::RandomAll)
+    } else {
+        parse_hero(name).map(HeroSelection::Fixed)
     }
+}
+
+fn hero_to_snake_case(hero: Hero) -> String {
+    match serde_json::to_value(hero).expect("Hero serializes to a snake_case string") {
+        serde_json::Value::String(name) => name,
+        other => unreachable!("expected Hero string, got {other:?}"),
+    }
+}
+
+fn parse_expansions(expansions: Option<Vec<String>>) -> PyResult<Vec<ExpansionId>> {
+    let Some(raw) = expansions else {
+        return Ok(Vec::new());
+    };
+    raw.into_iter()
+        .map(|name| {
+            let normalized = name.to_lowercase();
+            serde_json::from_value(serde_json::Value::String(normalized))
+                .map_err(|_| PyValueError::new_err(format!("Unknown expansion: {name}")))
+        })
+        .collect()
 }
 
 fn parse_scenario(scenario: Option<&str>) -> PyResult<TrainingScenario> {
@@ -278,11 +304,21 @@ impl GameEngine {
     /// Args:
     ///     seed: RNG seed for deterministic game generation.
     ///     hero: Hero name (e.g. "arythea", "tovak", "goldyx").
+    ///     scenario_id: Solo scenario ID (default "first_reconnaissance").
+    ///     enabled_expansions: Optional list of expansion names to merge on top of scenario defaults.
     #[new]
-    #[pyo3(signature = (seed=42, hero="arythea"))]
-    fn new(seed: u32, hero: &str) -> PyResult<Self> {
+    #[pyo3(signature = (seed=42, hero="arythea", scenario_id=SCENARIO_FIRST_RECONNAISSANCE, enabled_expansions=None))]
+    fn new(
+        seed: u32,
+        hero: &str,
+        scenario_id: &str,
+        enabled_expansions: Option<Vec<String>>,
+    ) -> PyResult<Self> {
         let hero_enum = parse_hero(hero)?;
-        let mut state = create_solo_game(seed, hero_enum);
+        let expansions = parse_expansions(enabled_expansions)?;
+        let config = validate_solo_scenario_config(scenario_id, &expansions)
+            .map_err(PyValueError::new_err)?;
+        let mut state = create_solo_game_with_scenario(seed, hero_enum, config, scenario_id);
         place_initial_tiles(&mut state);
         let undo_stack = UndoStack::new();
         let player_idx = 0;
@@ -850,6 +886,26 @@ impl GameEngine {
 // PyVecEnv — vectorized environment for batched RL training
 // =============================================================================
 
+/// Cached NumPy callables/dtypes for fast zero-copy `PyByteArray` -> `ndarray` export.
+struct NumpyFfi {
+    frombuffer: Py<PyAny>,
+    dtype_f32: Py<PyAny>,
+    dtype_i32: Py<PyAny>,
+    dtype_bool: Py<PyAny>,
+}
+
+impl NumpyFfi {
+    fn import(py: Python<'_>) -> PyResult<Self> {
+        let np = py.import("numpy")?;
+        Ok(Self {
+            frombuffer: np.getattr("frombuffer")?.unbind(),
+            dtype_f32: np.getattr("float32")?.unbind(),
+            dtype_i32: np.getattr("int32")?.unbind(),
+            dtype_bool: np.getattr("bool_")?.unbind(),
+        })
+    }
+}
+
 /// Vectorized environment running N parallel Mage Knight games.
 ///
 /// Uses Rayon for parallel stepping and encoding. Returns numpy arrays
@@ -862,89 +918,148 @@ impl GameEngine {
 #[pyclass]
 struct PyVecEnv {
     inner: VecEnv,
+    numpy: NumpyFfi,
 }
 
-/// Helper: convert a flat Vec<f32> to a numpy array with the given shape.
+/// Convert raw native-endian bytes to a writable, C-contiguous NumPy ndarray.
+///
+/// WHY: `PyByteArray::new` + `np.frombuffer().reshape()` replaces per-element `PyList`
+/// boxing with a single memcpy while returning writable C-contiguous views (avoiding
+/// `torch.from_numpy` non-writable warnings) and staying compatible with Python `abi3`
+/// without external crate dependencies.
+fn bytes_to_numpy<'py>(
+    py: Python<'py>,
+    frombuffer: &Bound<'py, PyAny>,
+    bytes: &[u8],
+    dtype: &Bound<'py, PyAny>,
+    shape: &[usize],
+) -> PyResult<Py<PyAny>> {
+    let buf = pyo3::types::PyByteArray::new(py, bytes);
+    let arr = frombuffer.call1((buf, dtype))?;
+    let shape_tuple = pyo3::types::PyTuple::new(py, shape)?;
+    Ok(arr.call_method1("reshape", (shape_tuple,))?.unbind())
+}
+
+/// Helper: convert a flat `&[f32]` to a writable, C-contiguous `float32` NumPy array.
 fn vec_f32_to_numpy<'py>(
     py: Python<'py>,
-    np: &Bound<'py, PyAny>,
+    numpy: &NumpyFfi,
     data: &[f32],
     shape: &[usize],
 ) -> PyResult<Py<PyAny>> {
-    let list = pyo3::types::PyList::new(py, data)?;
-    let arr = np.call_method1("array", (list,))?;
-    let arr = arr.call_method1("astype", ("float32",))?;
-    let shape_tuple = pyo3::types::PyTuple::new(py, shape)?;
-    Ok(arr.call_method1("reshape", (shape_tuple,))?.unbind())
+    let bytes = if data.is_empty() {
+        &[]
+    } else {
+        // SAFETY: `f32` has no padding bytes, `data` is non-empty and initialized for
+        // `size_of_val(data)` contiguous bytes, and `u8` has alignment 1.
+        unsafe {
+            std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), std::mem::size_of_val(data))
+        }
+    };
+    bytes_to_numpy(
+        py,
+        numpy.frombuffer.bind(py),
+        bytes,
+        numpy.dtype_f32.bind(py),
+        shape,
+    )
 }
 
-/// Helper: convert a flat Vec<i32> to a numpy array with the given shape.
+/// Helper: convert a flat `&[i32]` to a writable, C-contiguous `int32` NumPy array.
 fn vec_i32_to_numpy<'py>(
     py: Python<'py>,
-    np: &Bound<'py, PyAny>,
+    numpy: &NumpyFfi,
     data: &[i32],
     shape: &[usize],
 ) -> PyResult<Py<PyAny>> {
-    let list = pyo3::types::PyList::new(py, data)?;
-    let arr = np.call_method1("array", (list,))?;
-    let arr = arr.call_method1("astype", ("int32",))?;
-    let shape_tuple = pyo3::types::PyTuple::new(py, shape)?;
-    Ok(arr.call_method1("reshape", (shape_tuple,))?.unbind())
+    let bytes = if data.is_empty() {
+        &[]
+    } else {
+        // SAFETY: `i32` has no padding bytes, `data` is non-empty and initialized for
+        // `size_of_val(data)` contiguous bytes, and `u8` has alignment 1.
+        unsafe {
+            std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), std::mem::size_of_val(data))
+        }
+    };
+    bytes_to_numpy(
+        py,
+        numpy.frombuffer.bind(py),
+        bytes,
+        numpy.dtype_i32.bind(py),
+        shape,
+    )
 }
 
-/// Helper: convert a Vec<bool> to a numpy bool array.
+/// Helper: convert a `&[bool]` to a writable, C-contiguous `bool` NumPy array.
 fn vec_bool_to_numpy<'py>(
     py: Python<'py>,
-    np: &Bound<'py, PyAny>,
+    numpy: &NumpyFfi,
     data: &[bool],
 ) -> PyResult<Py<PyAny>> {
-    let list = pyo3::types::PyList::new(py, data)?;
-    let arr = np.call_method1("array", (list,))?;
-    let arr = arr.call_method1("astype", ("bool",))?;
-    Ok(arr.unbind())
+    let bytes = if data.is_empty() {
+        &[]
+    } else {
+        // SAFETY: Rust guarantees `bool` is 1 byte (`0x00` or `0x01`) with no padding,
+        // matching NumPy's `bool` dtype (`|b1`); `data` is non-empty and initialized.
+        unsafe {
+            std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), std::mem::size_of_val(data))
+        }
+    };
+    bytes_to_numpy(
+        py,
+        numpy.frombuffer.bind(py),
+        bytes,
+        numpy.dtype_bool.bind(py),
+        &[data.len()],
+    )
 }
 
-/// Convert a hypothetical-state batch to the exact dictionary schema used by
-/// `PyVecEnv.encode_batch()`. The real-environment method remains unchanged.
-fn search_batch_to_python(
+/// Convert a `BatchOutput` (live env, search batch, or bootstrap batch) to a Python dict
+/// of writable, C-contiguous NumPy arrays.
+fn batch_output_to_python(
     py: Python<'_>,
+    numpy: &NumpyFfi,
     batch: &mk_env::batch_output::BatchOutput,
 ) -> PyResult<Py<PyAny>> {
-    let np = py.import("numpy")?;
     let dict = pyo3::types::PyDict::new(py);
     let n = batch.num_envs;
+    let state_scalar_dim = batch
+        .state_scalars
+        .len()
+        .checked_div(n)
+        .unwrap_or(mk_features::STATE_SCALAR_DIM);
 
-    dict.set_item("state_scalars", vec_f32_to_numpy(py, &np, &batch.state_scalars, &[n, batch.state_scalars.len() / n])?)?;
-    dict.set_item("state_ids", vec_i32_to_numpy(py, &np, &batch.state_ids, &[n, 3])?)?;
-    dict.set_item("hand_card_ids", vec_i32_to_numpy(py, &np, &batch.hand_card_ids, &[n, batch.max_hand])?)?;
-    dict.set_item("hand_counts", vec_i32_to_numpy(py, &np, &batch.hand_counts, &[n])?)?;
-    dict.set_item("deck_card_ids", vec_i32_to_numpy(py, &np, &batch.deck_card_ids, &[n, batch.max_deck])?)?;
-    dict.set_item("deck_counts", vec_i32_to_numpy(py, &np, &batch.deck_counts, &[n])?)?;
-    dict.set_item("discard_card_ids", vec_i32_to_numpy(py, &np, &batch.discard_card_ids, &[n, batch.max_discard])?)?;
-    dict.set_item("discard_counts", vec_i32_to_numpy(py, &np, &batch.discard_counts, &[n])?)?;
-    dict.set_item("unit_ids", vec_i32_to_numpy(py, &np, &batch.unit_ids, &[n, batch.max_units])?)?;
-    dict.set_item("unit_counts", vec_i32_to_numpy(py, &np, &batch.unit_counts, &[n])?)?;
-    dict.set_item("unit_scalars", vec_f32_to_numpy(py, &np, &batch.unit_scalars, &[n * batch.max_units, mk_features::UNIT_SCALAR_DIM])?)?;
-    dict.set_item("combat_enemy_ids", vec_i32_to_numpy(py, &np, &batch.combat_enemy_ids, &[n, batch.max_combat_enemies])?)?;
-    dict.set_item("combat_enemy_counts", vec_i32_to_numpy(py, &np, &batch.combat_enemy_counts, &[n])?)?;
-    dict.set_item("combat_enemy_scalars", vec_f32_to_numpy(py, &np, &batch.combat_enemy_scalars, &[n * batch.max_combat_enemies, mk_features::COMBAT_ENEMY_SCALAR_DIM])?)?;
-    dict.set_item("skill_ids", vec_i32_to_numpy(py, &np, &batch.skill_ids, &[n, batch.max_skills])?)?;
-    dict.set_item("skill_counts", vec_i32_to_numpy(py, &np, &batch.skill_counts, &[n])?)?;
-    dict.set_item("visible_site_ids", vec_i32_to_numpy(py, &np, &batch.visible_site_ids, &[n, batch.max_visible_sites])?)?;
-    dict.set_item("visible_site_counts", vec_i32_to_numpy(py, &np, &batch.visible_site_counts, &[n])?)?;
-    dict.set_item("visible_site_scalars", vec_f32_to_numpy(py, &np, &batch.visible_site_scalars, &[n * batch.max_visible_sites, mk_features::SITE_SCALAR_DIM])?)?;
-    dict.set_item("map_enemy_ids", vec_i32_to_numpy(py, &np, &batch.map_enemy_ids, &[n, batch.max_map_enemies])?)?;
-    dict.set_item("map_enemy_counts", vec_i32_to_numpy(py, &np, &batch.map_enemy_counts, &[n])?)?;
-    dict.set_item("map_enemy_scalars", vec_f32_to_numpy(py, &np, &batch.map_enemy_scalars, &[n * batch.max_map_enemies, mk_features::MAP_ENEMY_SCALAR_DIM])?)?;
-    dict.set_item("revealed_hex_terrain_ids", vec_i32_to_numpy(py, &np, &batch.revealed_hex_terrain_ids, &[n, batch.max_revealed_hexes])?)?;
-    dict.set_item("revealed_hex_counts", vec_i32_to_numpy(py, &np, &batch.revealed_hex_counts, &[n])?)?;
-    dict.set_item("revealed_hex_scalars", vec_f32_to_numpy(py, &np, &batch.revealed_hex_scalars, &[n * batch.max_revealed_hexes, mk_features::HEX_SCALAR_DIM])?)?;
-    dict.set_item("action_ids", vec_i32_to_numpy(py, &np, &batch.action_ids, &[n * batch.max_actions, 6])?)?;
-    dict.set_item("action_scalars", vec_f32_to_numpy(py, &np, &batch.action_scalars, &[n * batch.max_actions, mk_features::ACTION_SCALAR_DIM])?)?;
-    dict.set_item("action_counts", vec_i32_to_numpy(py, &np, &batch.action_counts, &[n])?)?;
-    dict.set_item("action_target_offsets", vec_i32_to_numpy(py, &np, &batch.action_target_offsets, &[n * (batch.max_actions + 1)])?)?;
-    dict.set_item("action_target_ids", vec_i32_to_numpy(py, &np, &batch.action_target_ids, &[batch.action_target_ids.len()])?)?;
-    dict.set_item("fames", vec_i32_to_numpy(py, &np, &batch.fames, &[n])?)?;
+    dict.set_item("state_scalars", vec_f32_to_numpy(py, numpy, &batch.state_scalars, &[n, state_scalar_dim])?)?;
+    dict.set_item("state_ids", vec_i32_to_numpy(py, numpy, &batch.state_ids, &[n, 3])?)?;
+    dict.set_item("hand_card_ids", vec_i32_to_numpy(py, numpy, &batch.hand_card_ids, &[n, batch.max_hand])?)?;
+    dict.set_item("hand_counts", vec_i32_to_numpy(py, numpy, &batch.hand_counts, &[n])?)?;
+    dict.set_item("deck_card_ids", vec_i32_to_numpy(py, numpy, &batch.deck_card_ids, &[n, batch.max_deck])?)?;
+    dict.set_item("deck_counts", vec_i32_to_numpy(py, numpy, &batch.deck_counts, &[n])?)?;
+    dict.set_item("discard_card_ids", vec_i32_to_numpy(py, numpy, &batch.discard_card_ids, &[n, batch.max_discard])?)?;
+    dict.set_item("discard_counts", vec_i32_to_numpy(py, numpy, &batch.discard_counts, &[n])?)?;
+    dict.set_item("unit_ids", vec_i32_to_numpy(py, numpy, &batch.unit_ids, &[n, batch.max_units])?)?;
+    dict.set_item("unit_counts", vec_i32_to_numpy(py, numpy, &batch.unit_counts, &[n])?)?;
+    dict.set_item("unit_scalars", vec_f32_to_numpy(py, numpy, &batch.unit_scalars, &[n * batch.max_units, mk_features::UNIT_SCALAR_DIM])?)?;
+    dict.set_item("combat_enemy_ids", vec_i32_to_numpy(py, numpy, &batch.combat_enemy_ids, &[n, batch.max_combat_enemies])?)?;
+    dict.set_item("combat_enemy_counts", vec_i32_to_numpy(py, numpy, &batch.combat_enemy_counts, &[n])?)?;
+    dict.set_item("combat_enemy_scalars", vec_f32_to_numpy(py, numpy, &batch.combat_enemy_scalars, &[n * batch.max_combat_enemies, mk_features::COMBAT_ENEMY_SCALAR_DIM])?)?;
+    dict.set_item("skill_ids", vec_i32_to_numpy(py, numpy, &batch.skill_ids, &[n, batch.max_skills])?)?;
+    dict.set_item("skill_counts", vec_i32_to_numpy(py, numpy, &batch.skill_counts, &[n])?)?;
+    dict.set_item("visible_site_ids", vec_i32_to_numpy(py, numpy, &batch.visible_site_ids, &[n, batch.max_visible_sites])?)?;
+    dict.set_item("visible_site_counts", vec_i32_to_numpy(py, numpy, &batch.visible_site_counts, &[n])?)?;
+    dict.set_item("visible_site_scalars", vec_f32_to_numpy(py, numpy, &batch.visible_site_scalars, &[n * batch.max_visible_sites, mk_features::SITE_SCALAR_DIM])?)?;
+    dict.set_item("map_enemy_ids", vec_i32_to_numpy(py, numpy, &batch.map_enemy_ids, &[n, batch.max_map_enemies])?)?;
+    dict.set_item("map_enemy_counts", vec_i32_to_numpy(py, numpy, &batch.map_enemy_counts, &[n])?)?;
+    dict.set_item("map_enemy_scalars", vec_f32_to_numpy(py, numpy, &batch.map_enemy_scalars, &[n * batch.max_map_enemies, mk_features::MAP_ENEMY_SCALAR_DIM])?)?;
+    dict.set_item("revealed_hex_terrain_ids", vec_i32_to_numpy(py, numpy, &batch.revealed_hex_terrain_ids, &[n, batch.max_revealed_hexes])?)?;
+    dict.set_item("revealed_hex_counts", vec_i32_to_numpy(py, numpy, &batch.revealed_hex_counts, &[n])?)?;
+    dict.set_item("revealed_hex_scalars", vec_f32_to_numpy(py, numpy, &batch.revealed_hex_scalars, &[n * batch.max_revealed_hexes, mk_features::HEX_SCALAR_DIM])?)?;
+    dict.set_item("action_ids", vec_i32_to_numpy(py, numpy, &batch.action_ids, &[n * batch.max_actions, 6])?)?;
+    dict.set_item("action_scalars", vec_f32_to_numpy(py, numpy, &batch.action_scalars, &[n * batch.max_actions, mk_features::ACTION_SCALAR_DIM])?)?;
+    dict.set_item("action_counts", vec_i32_to_numpy(py, numpy, &batch.action_counts, &[n])?)?;
+    dict.set_item("action_target_offsets", vec_i32_to_numpy(py, numpy, &batch.action_target_offsets, &[n * (batch.max_actions + 1)])?)?;
+    dict.set_item("action_target_ids", vec_i32_to_numpy(py, numpy, &batch.action_target_ids, &[batch.action_target_ids.len()])?)?;
+    dict.set_item("fames", vec_i32_to_numpy(py, numpy, &batch.fames, &[n])?)?;
     dict.set_item("max_actions", batch.max_actions)?;
     Ok(dict.into_any().unbind())
 }
@@ -956,16 +1071,33 @@ impl PyVecEnv {
     /// Args:
     ///     num_envs: Number of parallel environments.
     ///     base_seed: Starting seed (incremented per env).
-    ///     hero: Hero name.
+    ///     hero: Hero name or "random" (case-insensitive, deterministically rotates all 7 heroes).
     ///     max_steps: Max steps per episode before truncation.
     ///     scenario: Optional JSON string for TrainingScenario.
     ///         None or "full_game" → FullGame (default).
     ///         Otherwise parsed as JSON, e.g. '{"type":"CombatDrill","enemy_tokens":["diggers_1"],"is_fortified":false}'.
+    ///     combat_oracle: Auto-resolve combat via search oracle.
+    ///     commerce_oracle: Auto-resolve commerce via search oracle.
+    ///     early_term_fame_step: Terminate early if fame == 0 after this many steps (0 = disabled).
+    ///     scenario_id: Solo scenario ID (default "first_reconnaissance").
+    ///     enabled_expansions: Optional list of expansion names to merge on top of scenario defaults.
     #[new]
-    #[pyo3(signature = (num_envs=16, base_seed=42, hero="arythea", max_steps=2000, scenario=None, combat_oracle=false, commerce_oracle=false, early_term_fame_step=0))]
+    #[pyo3(signature = (
+        num_envs=16,
+        base_seed=42,
+        hero="arythea",
+        max_steps=2000,
+        scenario=None,
+        combat_oracle=false,
+        commerce_oracle=false,
+        early_term_fame_step=0,
+        scenario_id=SCENARIO_FIRST_RECONNAISSANCE,
+        enabled_expansions=None,
+    ))]
     // PyO3 requires individual parameters for Python constructor kwargs
     #[allow(clippy::too_many_arguments)]
     fn new(
+        py: Python<'_>,
         num_envs: usize,
         base_seed: u32,
         hero: &str,
@@ -974,20 +1106,29 @@ impl PyVecEnv {
         combat_oracle: bool,
         commerce_oracle: bool,
         early_term_fame_step: u64,
+        scenario_id: &str,
+        enabled_expansions: Option<Vec<String>>,
     ) -> PyResult<Self> {
-        let hero_enum = parse_hero(hero)?;
+        let hero_selection = parse_hero_selection(hero)?;
         let training_scenario = parse_scenario(scenario)?;
-        let inner = VecEnv::new(mk_env::VecEnvConfig {
+        let expansions = parse_expansions(enabled_expansions)?;
+        let config = mk_env::VecEnvConfig {
             num_envs,
             base_seed,
-            hero: hero_enum,
+            hero_selection,
             max_steps,
+            scenario_id: scenario_id.to_string(),
+            enabled_expansions: expansions,
             scenario: training_scenario,
             combat_oracle,
             commerce_oracle,
             early_term_fame_step,
-        });
-        Ok(Self { inner })
+        };
+        let numpy = NumpyFfi::import(py)?;
+        let inner = py
+            .detach(|| VecEnv::try_new(config))
+            .map_err(PyValueError::new_err)?;
+        Ok(Self { inner, numpy })
     }
 
     fn num_envs(&self) -> usize {
@@ -998,12 +1139,21 @@ impl PyVecEnv {
         self.inner.seeds()
     }
 
+    /// Active snake_case hero names for each environment, parallel to `seeds()`.
+    fn heroes(&self) -> Vec<String> {
+        self.inner
+            .heroes()
+            .into_iter()
+            .map(hero_to_snake_case)
+            .collect()
+    }
+
     /// Clone real environments into independently owned hypothetical roots.
     ///
     /// Warning: roots contain the true RNG, deck order, and token piles. Search is
     /// omniscient until a future determinization/masking hook is implemented.
-    fn fork_roots(&mut self, env_indices: Vec<usize>) -> PyResult<Vec<u64>> {
-        self.inner.fork_roots(&env_indices)
+    fn fork_roots(&mut self, py: Python<'_>, env_indices: Vec<usize>) -> PyResult<Vec<u64>> {
+        py.detach(|| self.inner.fork_roots(&env_indices))
             .map(|handles| handles.into_iter().map(SearchHandle::as_u64).collect())
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
@@ -1013,6 +1163,7 @@ impl PyVecEnv {
     /// resolves combat greedily; its node limit must be within the exported hard cap.
     fn step_search_batch(
         &mut self,
+        py: Python<'_>,
         handles: Vec<u64>,
         action_indices: Vec<usize>,
         combat_mode: &str,
@@ -1022,7 +1173,7 @@ impl PyVecEnv {
         let handles: Vec<SearchHandle> = handles.into_iter()
             .map(SearchHandle::from_u64)
             .collect();
-        self.inner.step_search_batch(&handles, &action_indices, combat_mode)
+        py.detach(|| self.inner.step_search_batch(&handles, &action_indices, combat_mode))
             .map(|children| children.into_iter().map(SearchHandle::as_u64).collect())
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
@@ -1036,9 +1187,10 @@ impl PyVecEnv {
         let handles: Vec<SearchHandle> = handles.into_iter()
             .map(SearchHandle::from_u64)
             .collect();
-        let batch = self.inner.encode_search_batch(&handles)
+        let batch = py
+            .detach(|| self.inner.encode_search_batch(&handles))
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        search_batch_to_python(py, &batch)
+        batch_output_to_python(py, &self.numpy, &batch)
     }
 
     /// Explicitly release hypothetical states. Cleanup is idempotent.
@@ -1055,57 +1207,8 @@ impl PyVecEnv {
 
     /// Encode all envs into a dict of numpy arrays.
     fn encode_batch(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let batch = self.inner.encode_batch();
-        let np = py.import("numpy")?;
-        let dict = pyo3::types::PyDict::new(py);
-        let n = batch.num_envs;
-
-        dict.set_item("state_scalars", vec_f32_to_numpy(py, &np, &batch.state_scalars, &[n, batch.state_scalars.len() / n])?)?;
-        dict.set_item("state_ids", vec_i32_to_numpy(py, &np, &batch.state_ids, &[n, 3])?)?;
-
-        dict.set_item("hand_card_ids", vec_i32_to_numpy(py, &np, &batch.hand_card_ids, &[n, batch.max_hand])?)?;
-        dict.set_item("hand_counts", vec_i32_to_numpy(py, &np, &batch.hand_counts, &[n])?)?;
-
-        dict.set_item("deck_card_ids", vec_i32_to_numpy(py, &np, &batch.deck_card_ids, &[n, batch.max_deck])?)?;
-        dict.set_item("deck_counts", vec_i32_to_numpy(py, &np, &batch.deck_counts, &[n])?)?;
-
-        dict.set_item("discard_card_ids", vec_i32_to_numpy(py, &np, &batch.discard_card_ids, &[n, batch.max_discard])?)?;
-        dict.set_item("discard_counts", vec_i32_to_numpy(py, &np, &batch.discard_counts, &[n])?)?;
-
-        dict.set_item("unit_ids", vec_i32_to_numpy(py, &np, &batch.unit_ids, &[n, batch.max_units])?)?;
-        dict.set_item("unit_counts", vec_i32_to_numpy(py, &np, &batch.unit_counts, &[n])?)?;
-        dict.set_item("unit_scalars", vec_f32_to_numpy(py, &np, &batch.unit_scalars, &[n * batch.max_units, mk_features::UNIT_SCALAR_DIM])?)?;
-
-        dict.set_item("combat_enemy_ids", vec_i32_to_numpy(py, &np, &batch.combat_enemy_ids, &[n, batch.max_combat_enemies])?)?;
-        dict.set_item("combat_enemy_counts", vec_i32_to_numpy(py, &np, &batch.combat_enemy_counts, &[n])?)?;
-        dict.set_item("combat_enemy_scalars", vec_f32_to_numpy(py, &np, &batch.combat_enemy_scalars, &[n * batch.max_combat_enemies, mk_features::COMBAT_ENEMY_SCALAR_DIM])?)?;
-
-        dict.set_item("skill_ids", vec_i32_to_numpy(py, &np, &batch.skill_ids, &[n, batch.max_skills])?)?;
-        dict.set_item("skill_counts", vec_i32_to_numpy(py, &np, &batch.skill_counts, &[n])?)?;
-
-        dict.set_item("visible_site_ids", vec_i32_to_numpy(py, &np, &batch.visible_site_ids, &[n, batch.max_visible_sites])?)?;
-        dict.set_item("visible_site_counts", vec_i32_to_numpy(py, &np, &batch.visible_site_counts, &[n])?)?;
-        dict.set_item("visible_site_scalars", vec_f32_to_numpy(py, &np, &batch.visible_site_scalars, &[n * batch.max_visible_sites, mk_features::SITE_SCALAR_DIM])?)?;
-
-        dict.set_item("map_enemy_ids", vec_i32_to_numpy(py, &np, &batch.map_enemy_ids, &[n, batch.max_map_enemies])?)?;
-        dict.set_item("map_enemy_counts", vec_i32_to_numpy(py, &np, &batch.map_enemy_counts, &[n])?)?;
-        dict.set_item("map_enemy_scalars", vec_f32_to_numpy(py, &np, &batch.map_enemy_scalars, &[n * batch.max_map_enemies, mk_features::MAP_ENEMY_SCALAR_DIM])?)?;
-
-        dict.set_item("revealed_hex_terrain_ids", vec_i32_to_numpy(py, &np, &batch.revealed_hex_terrain_ids, &[n, batch.max_revealed_hexes])?)?;
-        dict.set_item("revealed_hex_counts", vec_i32_to_numpy(py, &np, &batch.revealed_hex_counts, &[n])?)?;
-        dict.set_item("revealed_hex_scalars", vec_f32_to_numpy(py, &np, &batch.revealed_hex_scalars, &[n * batch.max_revealed_hexes, mk_features::HEX_SCALAR_DIM])?)?;
-
-        dict.set_item("action_ids", vec_i32_to_numpy(py, &np, &batch.action_ids, &[n * batch.max_actions, 6])?)?;
-        dict.set_item("action_scalars", vec_f32_to_numpy(py, &np, &batch.action_scalars, &[n * batch.max_actions, mk_features::ACTION_SCALAR_DIM])?)?;
-        dict.set_item("action_counts", vec_i32_to_numpy(py, &np, &batch.action_counts, &[n])?)?;
-
-        dict.set_item("action_target_offsets", vec_i32_to_numpy(py, &np, &batch.action_target_offsets, &[n * (batch.max_actions + 1)])?)?;
-        dict.set_item("action_target_ids", vec_i32_to_numpy(py, &np, &batch.action_target_ids, &[batch.action_target_ids.len()])?)?;
-
-        dict.set_item("fames", vec_i32_to_numpy(py, &np, &batch.fames, &[n])?)?;
-        dict.set_item("max_actions", batch.max_actions)?;
-
-        Ok(dict.into_any().unbind())
+        let batch = py.detach(|| self.inner.encode_batch());
+        batch_output_to_python(py, &self.numpy, &batch)
     }
 
     /// Step all envs with the given action indices.
@@ -1116,69 +1219,75 @@ impl PyVecEnv {
     /// Returns outcomes, distinct termination causes, and pre-reset bootstrap
     /// observations for artificial truncations, plus per-step reward signals.
     fn step_batch(&mut self, py: Python<'_>, actions: Vec<i32>) -> PyResult<Py<PyAny>> {
-        let result = self.inner.step_batch(&actions);
-        let np = py.import("numpy")?;
+        if actions.len() != self.inner.num_envs() {
+            return Err(PyValueError::new_err(format!(
+                "actions length {} does not match num_envs {}",
+                actions.len(),
+                self.inner.num_envs()
+            )));
+        }
+        let result = py.detach(|| self.inner.step_batch(&actions));
+        let numpy = &self.numpy;
         let dict = pyo3::types::PyDict::new(py);
         let n = result.fame_deltas.len();
 
-        dict.set_item("fame_deltas", vec_i32_to_numpy(py, &np, &result.fame_deltas, &[n])?)?;
-        dict.set_item("dones", vec_bool_to_numpy(py, &np, &result.dones)?)?;
-        dict.set_item("fames", vec_i32_to_numpy(py, &np, &result.fames, &[n])?)?;
-        dict.set_item("panicked", vec_bool_to_numpy(py, &np, &result.panicked)?)?;
-        dict.set_item("truncated", vec_bool_to_numpy(py, &np, &result.truncated)?)?;
-        dict.set_item("termination_causes", vec_i32_to_numpy(py, &np, &result.termination_causes, &[n])?)?;
+        dict.set_item("fame_deltas", vec_i32_to_numpy(py, numpy, &result.fame_deltas, &[n])?)?;
+        dict.set_item("dones", vec_bool_to_numpy(py, numpy, &result.dones)?)?;
+        dict.set_item("fames", vec_i32_to_numpy(py, numpy, &result.fames, &[n])?)?;
+        dict.set_item("panicked", vec_bool_to_numpy(py, numpy, &result.panicked)?)?;
+        dict.set_item("truncated", vec_bool_to_numpy(py, numpy, &result.truncated)?)?;
+        dict.set_item("termination_causes", vec_i32_to_numpy(py, numpy, &result.termination_causes, &[n])?)?;
         dict.set_item(
             "bootstrap_indices",
             vec_i32_to_numpy(
                 py,
-                &np,
+                numpy,
                 &result.bootstrap_indices,
                 &[result.bootstrap_indices.len()],
             )?,
         )?;
         if let Some(batch) = &result.bootstrap_batch {
-            dict.set_item("bootstrap_batch", search_batch_to_python(py, batch)?)?;
+            dict.set_item("bootstrap_batch", batch_output_to_python(py, numpy, batch)?)?;
         } else {
             dict.set_item("bootstrap_batch", py.None())?;
         }
-        dict.set_item("scenario_end_triggered", vec_bool_to_numpy(py, &np, &result.scenario_end_triggered)?)?;
-        dict.set_item("new_hexes", vec_i32_to_numpy(py, &np, &result.new_hexes, &[n])?)?;
-        dict.set_item("wound_deltas", vec_i32_to_numpy(py, &np, &result.wound_deltas, &[n])?)?;
-        dict.set_item("non_wound_hand_sizes", vec_i32_to_numpy(py, &np, &result.non_wound_hand_sizes, &[n])?)?;
-        dict.set_item("new_tiles", vec_i32_to_numpy(py, &np, &result.new_tiles, &[n])?)?;
-        dict.set_item("wasted_move_points", vec_i32_to_numpy(py, &np, &result.wasted_move_points, &[n])?)?;
-        dict.set_item("backtrack_moves", vec_i32_to_numpy(py, &np, &result.backtrack_moves, &[n])?)?;
-        dict.set_item("wound_counts", vec_i32_to_numpy(py, &np, &result.wound_counts, &[n])?)?;
-        dict.set_item("total_card_counts", vec_i32_to_numpy(py, &np, &result.total_card_counts, &[n])?)?;
-        dict.set_item("in_combat", vec_bool_to_numpy(py, &np, &result.in_combat)?)?;
-        dict.set_item("rested_turns", vec_i32_to_numpy(py, &np, &result.rested_turns, &[n])?)?;
-        dict.set_item("achievement_deltas", vec_i32_to_numpy(py, &np, &result.achievement_deltas, &[n])?)?;
-        dict.set_item("game_scores", vec_i32_to_numpy(py, &np, &result.game_scores, &[n])?)?;
+        dict.set_item("scenario_end_triggered", vec_bool_to_numpy(py, numpy, &result.scenario_end_triggered)?)?;
+        dict.set_item("new_hexes", vec_i32_to_numpy(py, numpy, &result.new_hexes, &[n])?)?;
+        dict.set_item("wound_deltas", vec_i32_to_numpy(py, numpy, &result.wound_deltas, &[n])?)?;
+        dict.set_item("non_wound_hand_sizes", vec_i32_to_numpy(py, numpy, &result.non_wound_hand_sizes, &[n])?)?;
+        dict.set_item("new_tiles", vec_i32_to_numpy(py, numpy, &result.new_tiles, &[n])?)?;
+        dict.set_item("wasted_move_points", vec_i32_to_numpy(py, numpy, &result.wasted_move_points, &[n])?)?;
+        dict.set_item("backtrack_moves", vec_i32_to_numpy(py, numpy, &result.backtrack_moves, &[n])?)?;
+        dict.set_item("wound_counts", vec_i32_to_numpy(py, numpy, &result.wound_counts, &[n])?)?;
+        dict.set_item("total_card_counts", vec_i32_to_numpy(py, numpy, &result.total_card_counts, &[n])?)?;
+        dict.set_item("in_combat", vec_bool_to_numpy(py, numpy, &result.in_combat)?)?;
+        dict.set_item("rested_turns", vec_i32_to_numpy(py, numpy, &result.rested_turns, &[n])?)?;
+        dict.set_item("achievement_deltas", vec_i32_to_numpy(py, numpy, &result.achievement_deltas, &[n])?)?;
+        dict.set_item("game_scores", vec_i32_to_numpy(py, numpy, &result.game_scores, &[n])?)?;
         // Flatten [i32; 6] per env into a contiguous Vec<i32> for (N, 6) numpy array
         let ach_flat: Vec<i32> = result.achievement_categories.iter().flat_map(|a| a.iter().copied()).collect();
-        dict.set_item("achievement_categories", vec_i32_to_numpy(py, &np, &ach_flat, &[n, 6])?)?;
-        dict.set_item("applied_actions", vec_i32_to_numpy(py, &np, &result.applied_actions, &[n])?)?;
+        dict.set_item("achievement_categories", vec_i32_to_numpy(py, numpy, &ach_flat, &[n, 6])?)?;
+        dict.set_item("applied_actions", vec_i32_to_numpy(py, numpy, &result.applied_actions, &[n])?)?;
 
         // Evaluation terminal/resource snapshot signals, captured before auto-reset.
-        dict.set_item("player_levels", vec_i32_to_numpy(py, &np, &result.player_levels, &[n])?)?;
-        dict.set_item("reputations", vec_i32_to_numpy(py, &np, &result.reputations, &[n])?)?;
-        dict.set_item("rounds", vec_i32_to_numpy(py, &np, &result.rounds, &[n])?)?;
-        dict.set_item("hand_sizes", vec_i32_to_numpy(py, &np, &result.hand_sizes, &[n])?)?;
-        dict.set_item("deck_sizes", vec_i32_to_numpy(py, &np, &result.deck_sizes, &[n])?)?;
-        dict.set_item("discard_sizes", vec_i32_to_numpy(py, &np, &result.discard_sizes, &[n])?)?;
+        dict.set_item("player_levels", vec_i32_to_numpy(py, numpy, &result.player_levels, &[n])?)?;
+        dict.set_item("reputations", vec_i32_to_numpy(py, numpy, &result.reputations, &[n])?)?;
+        dict.set_item("rounds", vec_i32_to_numpy(py, numpy, &result.rounds, &[n])?)?;
+        dict.set_item("hand_sizes", vec_i32_to_numpy(py, numpy, &result.hand_sizes, &[n])?)?;
+        dict.set_item("deck_sizes", vec_i32_to_numpy(py, numpy, &result.deck_sizes, &[n])?)?;
+        dict.set_item("discard_sizes", vec_i32_to_numpy(py, numpy, &result.discard_sizes, &[n])?)?;
         let crystals_flat: Vec<i32> = result.crystal_counts.iter().flat_map(|counts| counts.iter().copied()).collect();
-        dict.set_item("crystal_counts", vec_i32_to_numpy(py, &np, &crystals_flat, &[n, 4])?)?;
-        dict.set_item("ready_unit_counts", vec_i32_to_numpy(py, &np, &result.ready_unit_counts, &[n])?)?;
-        dict.set_item("wounded_unit_counts", vec_i32_to_numpy(py, &np, &result.wounded_unit_counts, &[n])?)?;
-        dict.set_item("skill_counts", vec_i32_to_numpy(py, &np, &result.skill_counts, &[n])?)?;
+        dict.set_item("crystal_counts", vec_i32_to_numpy(py, numpy, &crystals_flat, &[n, 4])?)?;
+        dict.set_item("unit_counts", vec_i32_to_numpy(py, numpy, &result.unit_counts, &[n])?)?;
+        dict.set_item("ready_unit_counts", vec_i32_to_numpy(py, numpy, &result.ready_unit_counts, &[n])?)?;
+        dict.set_item("wounded_unit_counts", vec_i32_to_numpy(py, numpy, &result.wounded_unit_counts, &[n])?)?;
+        dict.set_item("skill_counts", vec_i32_to_numpy(py, numpy, &result.skill_counts, &[n])?)?;
 
-        // HRL goal detection signals
-        let pos_flat: Vec<i32> = result.player_positions.iter().flat_map(|p| p.iter().copied()).collect();
-        dict.set_item("player_positions", vec_i32_to_numpy(py, &np, &pos_flat, &[n, 2])?)?;
-        dict.set_item("is_interacting", vec_bool_to_numpy(py, &np, &result.is_interacting)?)?;
-        dict.set_item("unit_counts", vec_i32_to_numpy(py, &np, &result.unit_counts, &[n])?)?;
-        dict.set_item("combat_just_ended", vec_bool_to_numpy(py, &np, &result.combat_just_ended)?)?;
-        dict.set_item("site_type_ids", vec_i32_to_numpy(py, &np, &result.site_type_ids, &[n])?)?;
+        // Turn boundary, objective, and live-score signals
+        dict.set_item("is_turn_boundary", vec_bool_to_numpy(py, numpy, &result.is_turn_boundary)?)?;
+        dict.set_item("cities_conquered", vec_i32_to_numpy(py, numpy, &result.cities_conquered, &[n])?)?;
+        dict.set_item("objective_score_deltas", vec_i32_to_numpy(py, numpy, &result.objective_score_deltas, &[n])?)?;
+        dict.set_item("game_score_deltas", vec_i32_to_numpy(py, numpy, &result.game_score_deltas, &[n])?)?;
 
         Ok(dict.into_any().unbind())
     }

@@ -809,20 +809,18 @@ pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usiz
 pub(crate) fn resolve_city_leader(
     shield_tokens: &[mk_types::ids::PlayerId],
 ) -> Option<&mk_types::ids::PlayerId> {
-    let mut counts: Vec<(&mk_types::ids::PlayerId, usize)> = Vec::new();
-    for token in shield_tokens {
-        if let Some(entry) = counts.iter_mut().find(|(id, _)| *id == token) {
-            entry.1 += 1;
-        } else {
-            counts.push((token, 1));
+    let mut best: Option<(&mk_types::ids::PlayerId, usize)> = None;
+    for (idx, token) in shield_tokens.iter().enumerate() {
+        // Count each player on first occurrence so ties preserve earliest placement order.
+        if shield_tokens[..idx].contains(token) {
+            continue;
+        }
+        let count = shield_tokens[idx..].iter().filter(|id| *id == token).count();
+        if best.is_none_or(|(_, best_count)| count > best_count) {
+            best = Some((token, count));
         }
     }
-
-    let max_count = counts.iter().map(|(_, c)| *c).max()?;
-    counts
-        .into_iter()
-        .find(|(_, c)| *c == max_count)
-        .map(|(id, _)| id)
+    best.map(|(id, _)| id)
 }
 
 /// Determine the hand limit bonus for a player with at least one shield at a conquered city.

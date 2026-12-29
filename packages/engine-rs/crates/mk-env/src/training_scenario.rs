@@ -12,12 +12,12 @@ use mk_engine::setup::{
     create_solo_game_with_scenario, generate_tile_slots, place_initial_tiles,
 };
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{Hero, RoundPhase, ScenarioEndTrigger, UnitState};
+use mk_types::enums::{Hero, MapShape, RoundPhase, ScenarioEndTrigger, UnitState};
 use mk_types::ids::{EnemyTokenId, SkillId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalActionSet;
 use mk_types::pending::MAX_UNITS;
 use mk_types::scoring::ExpansionId;
-use mk_types::state::{Crystals, GameState, PlayerUnit, TileDeck};
+use mk_types::state::{Crystals, GameState, PlayerUnit, ScenarioConfig, TileDeck};
 use serde::{Deserialize, Serialize};
 
 use crate::filter_undo;
@@ -189,13 +189,67 @@ pub fn try_create_training_game_with_options(
     just_fame_variant: bool,
     random_tile_orientation: bool,
 ) -> Result<ScenarioSetupResult, String> {
+    try_create_training_game_for_scenario(
+        seed,
+        hero,
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        scenario,
+        enabled_expansions,
+        just_fame_variant,
+        random_tile_orientation,
+    )
+}
+
+fn merge_enabled_expansions(target: &mut Vec<ExpansionId>, extra: &[ExpansionId]) {
+    for &exp in extra {
+        if !target.contains(&exp) {
+            target.push(exp);
+        }
+    }
+}
+
+/// Validate a named scenario ID for solo play and return its resolved `ScenarioConfig`
+/// with `enabled_expansions` merged onto the scenario's required expansions.
+pub fn validate_solo_scenario_config(
+    scenario_id: &str,
+    enabled_expansions: &[ExpansionId],
+) -> Result<ScenarioConfig, String> {
+    let mut config = mk_data::scenarios::get_scenario(scenario_id)
+        .ok_or_else(|| format!("Unknown scenario_id '{scenario_id}'."))?;
+    if config.min_players > 1 {
+        return Err(format!(
+            "Scenario '{scenario_id}' requires {}-{} players, got 1.",
+            config.min_players, config.max_players
+        ));
+    }
+    merge_enabled_expansions(&mut config.enabled_expansions, enabled_expansions);
+    Ok(config)
+}
+
+/// Fallible training game creation for an arbitrary solo scenario ID.
+///
+/// Validates `scenario_id` via `mk_data::scenarios::get_scenario`, rejects multiplayer-only
+/// scenarios (`min_players > 1`), merges `enabled_expansions` onto the scenario's defaults,
+/// and validates `TrainingScenario` drill parameters.
+pub fn try_create_training_game_for_scenario(
+    seed: u32,
+    hero: Hero,
+    scenario_id: &str,
+    scenario: &TrainingScenario,
+    enabled_expansions: &[ExpansionId],
+    just_fame_variant: bool,
+    random_tile_orientation: bool,
+) -> Result<ScenarioSetupResult, String> {
+    let mut scenario_config = validate_solo_scenario_config(scenario_id, enabled_expansions)?;
+    scenario_config.just_fame_variant = just_fame_variant;
+    scenario_config.random_tile_orientation = random_tile_orientation;
+
     match scenario {
         TrainingScenario::FullGame => Ok(setup_full_game(
             seed,
             hero,
-            enabled_expansions,
-            just_fame_variant,
-            random_tile_orientation,
+            scenario_id,
+            scenario_config,
         )),
         TrainingScenario::CombatDrill {
             enemy_tokens,
@@ -206,6 +260,14 @@ pub fn try_create_training_game_with_options(
             skills,
             crystals,
         } => {
+            if scenario_config.starting_level > 1
+                || scenario_config.volkare_return.is_some()
+                || scenario_config.volkare_quest.is_some()
+            {
+                return Err(format!(
+                    "CombatDrill is not supported with scenario '{scenario_id}' (requires level-1 non-Volkare scenario)."
+                ));
+            }
             let config = CombatDrillConfig {
                 enemy_tokens,
                 is_fortified: *is_fortified,
@@ -215,14 +277,7 @@ pub fn try_create_training_game_with_options(
                 skills: skills.as_deref(),
                 crystals: crystals.as_ref(),
             };
-            try_setup_combat_drill(
-                seed,
-                hero,
-                &config,
-                enabled_expansions,
-                just_fame_variant,
-                random_tile_orientation,
-            )
+            try_setup_combat_drill(seed, hero, scenario_id, scenario_config, &config)
         }
         TrainingScenario::ExplorationDrill {
             countryside_count,
@@ -231,6 +286,16 @@ pub fn try_create_training_game_with_options(
             extra_cards,
             starting_move_points,
         } => {
+            if scenario_config.map_shape == MapShape::Predefined
+                || scenario_config.starting_level > 1
+                || scenario_config.volkare_return.is_some()
+                || scenario_config.volkare_quest.is_some()
+                || !scenario_config.initial_faction_leader_levels.is_empty()
+            {
+                return Err(format!(
+                    "ExplorationDrill is not supported with scenario '{scenario_id}' (requires level-1 non-predefined scenario without Volkare or faction leaders)."
+                ));
+            }
             let config = ExplorationDrillConfig {
                 countryside_count: countryside_count.unwrap_or(4),
                 core_tile_count: core_tile_count.unwrap_or(0),
@@ -238,14 +303,7 @@ pub fn try_create_training_game_with_options(
                 extra_cards: extra_cards.as_deref(),
                 starting_move_points: *starting_move_points,
             };
-            try_setup_exploration_drill(
-                seed,
-                hero,
-                &config,
-                enabled_expansions,
-                just_fame_variant,
-                random_tile_orientation,
-            )
+            try_setup_exploration_drill(seed, hero, scenario_id, scenario_config, &config)
         }
     }
 }
@@ -264,39 +322,13 @@ fn format_combat_error(err: CombatError) -> String {
     }
 }
 
-fn create_solo_game_for_options(
-    seed: u32,
-    hero: Hero,
-    enabled_expansions: &[ExpansionId],
-    just_fame_variant: bool,
-    random_tile_orientation: bool,
-) -> GameState {
-    let mut config = mk_data::scenarios::first_reconnaissance();
-    config.enabled_expansions = enabled_expansions.to_vec();
-    config.just_fame_variant = just_fame_variant;
-    config.random_tile_orientation = random_tile_orientation;
-    create_solo_game_with_scenario(
-        seed,
-        hero,
-        config,
-        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
-    )
-}
-
 fn setup_full_game(
     seed: u32,
     hero: Hero,
-    enabled_expansions: &[ExpansionId],
-    just_fame_variant: bool,
-    random_tile_orientation: bool,
+    scenario_id: &str,
+    scenario_config: ScenarioConfig,
 ) -> ScenarioSetupResult {
-    let mut state = create_solo_game_for_options(
-        seed,
-        hero,
-        enabled_expansions,
-        just_fame_variant,
-        random_tile_orientation,
-    );
+    let mut state = create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id);
     place_initial_tiles(&mut state);
     let undo_stack = UndoStack::new();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
@@ -320,18 +352,11 @@ struct CombatDrillConfig<'a> {
 fn try_setup_combat_drill(
     seed: u32,
     hero: Hero,
+    scenario_id: &str,
+    scenario_config: ScenarioConfig,
     config: &CombatDrillConfig<'_>,
-    enabled_expansions: &[ExpansionId],
-    just_fame_variant: bool,
-    random_tile_orientation: bool,
 ) -> Result<ScenarioSetupResult, String> {
-    let mut state = create_solo_game_for_options(
-        seed,
-        hero,
-        enabled_expansions,
-        just_fame_variant,
-        random_tile_orientation,
-    );
+    let mut state = create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id);
     // Don't place initial tiles — no exploration in combat drills.
 
     // Extra cards: return hand to deck, add extras, reshuffle, redraw 5.
@@ -468,10 +493,9 @@ struct ExplorationDrillConfig<'a> {
 fn try_setup_exploration_drill(
     seed: u32,
     hero: Hero,
+    scenario_id: &str,
+    scenario_config: ScenarioConfig,
     config: &ExplorationDrillConfig<'_>,
-    enabled_expansions: &[ExpansionId],
-    just_fame_variant: bool,
-    random_tile_orientation: bool,
 ) -> Result<ScenarioSetupResult, String> {
     let max_countryside = mk_data::tiles::all_countryside_tiles().len() as u32;
     if config.countryside_count < 2 || config.countryside_count > max_countryside {
@@ -488,13 +512,7 @@ fn try_setup_exploration_drill(
         ));
     }
 
-    let mut state = create_solo_game_for_options(
-        seed,
-        hero,
-        enabled_expansions,
-        just_fame_variant,
-        random_tile_orientation,
-    );
+    let mut state = create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id);
 
     // Override scenario config for a smaller exploration-only map.
     state.scenario_config.countryside_tile_count = config.countryside_count;
@@ -1296,5 +1314,205 @@ mod tests {
             saw_nonzero,
             "expected ExplorationDrill initial tiles to rotate when random_tile_orientation is true"
         );
+    }
+
+    // =========================================================================
+    // Multi-scenario & expansion validation tests (#1672)
+    // =========================================================================
+
+    #[test]
+    fn try_create_training_game_for_scenario_supports_solo_conquest() {
+        let result = try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            &TrainingScenario::FullGame,
+            &[],
+            false,
+            false,
+        )
+        .expect("solo_conquest should succeed");
+        assert_eq!(result.state.scenario_config.total_rounds, 6);
+        assert_eq!(result.state.scenario_config.city_tile_count, 2);
+        assert!(result.state.scenario_config.skills_enabled);
+        assert!(result.state.scenario_config.elite_units_enabled);
+        assert!(!result.action_set.actions.is_empty());
+    }
+
+    #[test]
+    fn try_create_training_game_for_scenario_rejects_unknown_and_multiplayer() {
+        let unknown_err = try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            "nonexistent_scenario",
+            &TrainingScenario::FullGame,
+            &[],
+            false,
+            false,
+        )
+        .err()
+        .expect("unknown scenario_id must return Err");
+        assert!(unknown_err.contains("Unknown scenario_id"), "{unknown_err}");
+
+        let mp_err = try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+            &TrainingScenario::FullGame,
+            &[],
+            false,
+            false,
+        )
+        .err()
+        .expect("multiplayer scenario must return Err");
+        assert!(mp_err.contains("requires 2-2 players"), "{mp_err}");
+    }
+
+    #[test]
+    fn validate_solo_scenario_config_merges_expansions_without_dropping_defaults() {
+        let base = validate_solo_scenario_config(
+            mk_data::scenarios::SCENARIO_VOLKARES_RETURN_1P,
+            &[],
+        )
+        .expect("volkares_return_1p should succeed");
+        assert!(base.enabled_expansions.contains(&ExpansionId::LostLegion));
+
+        let merged = validate_solo_scenario_config(
+            mk_data::scenarios::SCENARIO_VOLKARES_RETURN_1P,
+            &[ExpansionId::LostLegion, ExpansionId::Krang],
+        )
+        .expect("merging expansions should succeed");
+        assert_eq!(
+            merged.enabled_expansions,
+            vec![ExpansionId::LostLegion, ExpansionId::Krang]
+        );
+    }
+
+    #[test]
+    fn all_solo_scenarios_initialize_with_legal_actions() {
+        for &scenario_id in mk_data::scenarios::ALL_SCENARIO_IDS {
+            let cfg = mk_data::scenarios::get_scenario(scenario_id).unwrap();
+            if cfg.min_players > 1 {
+                continue;
+            }
+            let result = try_create_training_game_for_scenario(
+                42,
+                Hero::Wolfhawk,
+                scenario_id,
+                &TrainingScenario::FullGame,
+                &[],
+                false,
+                false,
+            )
+            .unwrap_or_else(|e| panic!("solo scenario {scenario_id} failed: {e}"));
+            assert!(
+                !result.action_set.actions.is_empty(),
+                "solo scenario {scenario_id} has no legal actions"
+            );
+        }
+    }
+
+    #[test]
+    fn drills_reject_incompatible_scenarios_and_allow_solo_conquest() {
+        let explore = TrainingScenario::ExplorationDrill {
+            countryside_count: Some(4),
+            core_tile_count: None,
+            hand_override: None,
+            extra_cards: None,
+            starting_move_points: None,
+        };
+        let combat = TrainingScenario::CombatDrill {
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
+            is_fortified: false,
+            hand_override: None,
+            extra_cards: None,
+            units: None,
+            skills: None,
+            crystals: None,
+        };
+
+        // Solo Conquest works cleanly with both drills.
+        assert!(try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            &explore,
+            &[],
+            false,
+            false,
+        )
+        .is_ok());
+        assert!(try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            &combat,
+            &[],
+            false,
+            false,
+        )
+        .is_ok());
+
+        // Incompatible scenarios return Err instead of producing broken state.
+        for bad_explore_id in [
+            mk_data::scenarios::SCENARIO_VOLKARES_QUEST_1P,
+            mk_data::scenarios::SCENARIO_VOLKARES_RETURN_1P,
+            mk_data::scenarios::SCENARIO_LOST_RELIC_SOLO,
+            mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_SOLO,
+        ] {
+            assert!(
+                try_create_training_game_for_scenario(
+                    42,
+                    Hero::Arythea,
+                    bad_explore_id,
+                    &explore,
+                    &[],
+                    false,
+                    false,
+                )
+                .is_err(),
+                "ExplorationDrill should reject incompatible scenario {bad_explore_id}"
+            );
+        }
+        for bad_combat_id in [
+            mk_data::scenarios::SCENARIO_LOST_RELIC_SOLO,
+            mk_data::scenarios::SCENARIO_VOLKARES_RETURN_1P,
+            mk_data::scenarios::SCENARIO_VOLKARES_QUEST_1P,
+        ] {
+            assert!(
+                try_create_training_game_for_scenario(
+                    42,
+                    Hero::Arythea,
+                    bad_combat_id,
+                    &combat,
+                    &[],
+                    false,
+                    false,
+                )
+                .is_err(),
+                "CombatDrill should reject incompatible scenario {bad_combat_id}"
+            );
+        }
+
+        // Unknown scenario_id fails before drill param validation.
+        let invalid_explore = TrainingScenario::ExplorationDrill {
+            countryside_count: Some(0),
+            core_tile_count: None,
+            hand_override: None,
+            extra_cards: None,
+            starting_move_points: None,
+        };
+        let err = try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            "bogus_scenario",
+            &invalid_explore,
+            &[],
+            false,
+            false,
+        )
+        .err()
+        .expect("unknown scenario must fail");
+        assert!(err.contains("Unknown scenario_id"), "{err}");
     }
 }
