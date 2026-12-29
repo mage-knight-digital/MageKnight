@@ -1546,3 +1546,130 @@ fn pursuit_variant_fighting_pursuer_not_moved_on_safe_hex_or_ambush_provocation(
         "ambushing pursuer already in combat must not advance mid-combat"
     );
 }
+
+#[test]
+fn declare_rest_rejects_after_move_before_pursuit_mutates_state() {
+    let (mut state, mut undo) = setup_pursuit_game();
+    state.scenario_config.pvp_enabled = false;
+    state.map.hexes.clear();
+    let hero_pos = HexCoord::new(0, 0);
+    let pursuer_pos = HexCoord::new(2, 0);
+    let mid_pos = HexCoord::new(1, 0);
+    for c in [hero_pos, mid_pos, pursuer_pos] {
+        state
+            .map
+            .hexes
+            .insert(c.key(), make_hex(c, Terrain::Plains, None));
+    }
+    state.players[0].position = Some(hero_pos);
+    state.players[0].move_points = 4;
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::HAS_MOVED_THIS_TURN);
+
+    let pid = state.players[0].id.clone();
+    assign_pursuer(
+        &mut state,
+        EnemyTokenId::from(ORC_PROWLERS_TOKEN),
+        pursuer_pos,
+        pid,
+    )
+    .unwrap();
+    undo.save(&state);
+    let depth_before = undo.depth();
+    let pursuers_before = state.pursuing_enemies.clone();
+    let epoch = state.action_epoch;
+
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch)
+        .unwrap_err();
+    assert!(
+        matches!(err, crate::action_result::ApplyError::InternalError(ref msg) if msg.contains("DeclareRest")),
+        "expected DeclareRest rejection error, got {err:?}"
+    );
+    assert_eq!(
+        state.players[0].move_points, 4,
+        "rejected DeclareRest must not let Pursuit zero move_points"
+    );
+    assert!(
+        !state.players[0]
+            .flags
+            .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN),
+        "rejected DeclareRest must not set PURSUIT_RESOLVED_THIS_TURN"
+    );
+    assert_eq!(
+        state.pursuing_enemies, pursuers_before,
+        "rejected DeclareRest must not advance pursuing enemies"
+    );
+    assert_eq!(state.action_epoch, epoch);
+    assert_eq!(undo.depth(), depth_before);
+    assert!(!undo.is_checkpoint_active());
+}
+
+#[test]
+fn declare_rest_execution_enforces_resting_combat_empty_hand_and_action_guards() {
+    use super::{setup_combat_game, setup_playing_game};
+    use mk_data::cards::CARD_MARCH;
+    use mk_data::enemies::ENEMY_PROWLERS;
+
+    // 1. Already resting
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0].flags.insert(PlayerFlags::IS_RESTING);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::action_result::ApplyError::InternalError(ref msg)
+                if msg.contains("DeclareRest") && msg.contains("already resting")
+        ));
+        assert_eq!(state.action_epoch, epoch);
+        assert!(!undo.can_undo());
+    }
+    // 2. Active combat
+    {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::action_result::ApplyError::InternalError(ref msg)
+                if msg.contains("DeclareRest") && msg.contains("combat")
+        ));
+        assert_eq!(state.action_epoch, epoch);
+    }
+    // 3. Empty hand
+    {
+        let mut state = setup_playing_game(vec![]);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::action_result::ApplyError::InternalError(ref msg)
+                if msg.contains("DeclareRest") && msg.contains("empty hand")
+        ));
+        assert_eq!(state.action_epoch, epoch);
+    }
+    // 4. Already took an action this turn
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::action_result::ApplyError::InternalError(ref msg)
+                if msg.contains("DeclareRest") && msg.contains("action")
+        ));
+        assert_eq!(state.action_epoch, epoch);
+    }
+}

@@ -1191,7 +1191,13 @@ pub(super) fn apply_assign_banner(
         is_used_this_round: false,
     });
 
-    // Banner assignment is a free action — does NOT set HAS_TAKEN_ACTION
+    // WHY: Rulebook "Deed Cards" §3c treats assigning a Banner artifact as playing that
+    // Deed card from hand for its basic effect (satisfying Rule 5a minimum card play),
+    // while keeping HAS_TAKEN_ACTION_THIS_TURN unset because banner assignment is free.
+    player
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    player.cards_played_this_turn = player.cards_played_this_turn.saturating_add(1);
 
     Ok(ApplyResult {
         needs_reenumeration: true,

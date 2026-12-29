@@ -930,39 +930,52 @@ fn withdraw_heroes_on_volkare_hex(
         _ => active_heroes_at_coord(state, volkare_pos),
     };
     for player_idx in heroes {
-        let candidates_excl: Vec<HexCoord> = HexDirection::ALL
+        let all_candidates = HexDirection::ALL.map(|d| volkare_pos.neighbor(d));
+        let candidates_excl: Vec<HexCoord> = all_candidates
             .into_iter()
-            .map(|d| volkare_pos.neighbor(d))
             .filter(|&n| Some(n) != came_from)
             .collect();
-        let all_candidates: Vec<HexCoord> = HexDirection::ALL
-            .into_iter()
-            .map(|d| volkare_pos.neighbor(d))
-            .collect();
+        let is_passable = |n: HexCoord| {
+            state.map.hexes.get(&n.key()).is_some_and(|h| {
+                !matches!(
+                    h.terrain,
+                    mk_types::enums::Terrain::Lake
+                        | mk_types::enums::Terrain::Mountain
+                        | mk_types::enums::Terrain::Ocean
+                )
+            })
+        };
+        let is_unoccupied_or_multi_hero = |n: HexCoord| {
+            crate::movement::is_multi_hero_space(state, n)
+                || crate::pvp::other_players_on_hex(state, player_idx, n).is_empty()
+        };
+        // WHY: Prefer safe came_from (Tier 2) and unoccupied passable non-Ocean hexes
+        // (Tier 3) before falling back onto an ally's single-occupancy hex (Tier 4),
+        // avoiding unnecessary hero stacking when Volkare displaces a hero.
         let safe = candidates_excl
             .iter()
             .copied()
             .find(|&n| crate::movement::is_safe_space(state, player_idx, n))
             .or_else(|| {
-                candidates_excl.iter().copied().find(|&n| {
-                    state.map.hexes.get(&n.key()).is_some_and(|h| {
-                        !matches!(
-                            h.terrain,
-                            mk_types::enums::Terrain::Lake | mk_types::enums::Terrain::Mountain
-                        )
-                    })
-                })
-            })
-            .or_else(|| {
                 all_candidates
-                    .iter()
-                    .copied()
+                    .into_iter()
                     .find(|&n| crate::movement::is_safe_space(state, player_idx, n))
             })
             .or_else(|| {
-                all_candidates
+                candidates_excl
                     .iter()
                     .copied()
+                    .find(|&n| is_passable(n) && is_unoccupied_or_multi_hero(n))
+            })
+            .or_else(|| candidates_excl.iter().copied().find(|&n| is_passable(n)))
+            .or_else(|| {
+                all_candidates
+                    .into_iter()
+                    .find(|&n| is_passable(n) && is_unoccupied_or_multi_hero(n))
+            })
+            .or_else(|| {
+                all_candidates
+                    .into_iter()
                     .find(|&n| state.map.hexes.contains_key(&n.key()))
             });
         if let Some(dest) = safe {
