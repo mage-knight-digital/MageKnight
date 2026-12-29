@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use rayon::prelude::*;
 
 use mk_data::cards::CARD_WOUND;
+use mk_data::heroes::ALL_HEROES;
+use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
 use mk_engine::action_pipeline::{apply_legal_action, ApplyError};
 use mk_engine::combat_search::{
     combat_resolution_cache_hash, search_combat, search_combat_greedy,
@@ -24,40 +26,25 @@ use mk_engine::combat_search::{
 };
 use mk_engine::commerce_search::{search_commerce, CommerceSearchConfig};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
-use mk_engine::scoring::{calculate_category_base_points, calculate_final_scores};
+use mk_engine::scoring::{
+    calculate_final_scores, calculate_solo_live_score, conquered_city_count,
+};
 use mk_engine::undo::UndoStack;
 use mk_features::EncodedStep;
 use mk_types::enums::{Hero, UnitState};
 use mk_types::legal_action::{LegalAction, LegalActionSet};
-use mk_types::scoring::AchievementCategory;
+use mk_types::scoring::{AchievementCategory, ExpansionId};
 use mk_types::state::{GameState, PlayerFlags};
 
 pub use training_scenario::TrainingScenario;
-use training_scenario::create_training_game;
+use training_scenario::{
+    try_create_training_game_for_scenario, validate_solo_scenario_config,
+};
 
 /// Remove Undo from an action set — RL agents should not use undo.
 fn filter_undo(mut action_set: LegalActionSet) -> LegalActionSet {
     action_set.actions.retain(|a| !matches!(a, LegalAction::Undo));
     action_set
-}
-
-/// Compute achievement score excluding GreatestBeating (wounds).
-///
-/// Wounds are already penalized via `wound_penalty` and `wound_shaping_k`,
-/// so including wound-based achievement scoring would double-penalize.
-fn achievement_score_no_wounds(state: &GameState) -> i32 {
-    let player = &state.players[0];
-    let mut total = 0;
-    for cat in [
-        AchievementCategory::GreatestKnowledge,
-        AchievementCategory::GreatestLoot,
-        AchievementCategory::GreatestLeader,
-        AchievementCategory::GreatestConqueror,
-        AchievementCategory::GreatestAdventurer,
-    ] {
-        total += calculate_category_base_points(cat, player, state);
-    }
-    total
 }
 
 use batch_output::BatchOutput;
@@ -254,11 +241,13 @@ fn clone_true_state_for_search(state: &GameState) -> GameState {
 ///
 /// Writes two files:
 /// - `crash_{seed}_{step}_state.json` — full game state at the point of failure
-/// - `crash_{seed}_{step}_actions.json` — seed, hero, and the exact LegalAction
-///   sequence applied (for replaying in a Rust test)
+/// - `crash_{seed}_{step}_actions.json` — seed, hero, scenario_id, and the exact
+///   LegalAction sequence applied (for replaying in a Rust test)
 fn dump_crash_replay(
     state: &GameState,
     seed: u32,
+    hero: Hero,
+    scenario_id: &str,
     step: u64,
     action_history: &[LegalAction],
 ) {
@@ -278,10 +267,12 @@ fn dump_crash_replay(
         Err(e) => eprintln!("[VecEnv] failed to serialize state: {e}"),
     }
 
-    // Dump action replay (seed + action history as JSON)
+    // Dump action replay (seed + hero + scenario_id + action history as JSON)
     let replay_path = dir.join(format!("crash_{seed}_{step}_actions.json"));
     let replay = serde_json::json!({
         "seed": seed,
+        "hero": hero,
+        "scenario_id": scenario_id,
         "step": step,
         "action_count": action_history.len(),
         "actions": action_history,
@@ -296,6 +287,33 @@ fn dump_crash_replay(
 }
 
 // =============================================================================
+// HeroSelection — deterministic per-env hero selection
+// =============================================================================
+
+/// Strategy for choosing each environment's hero on creation and reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeroSelection {
+    /// Use the same fixed hero for every environment and reset.
+    Fixed(Hero),
+    /// Deterministically rotate across all 7 heroes in `ALL_HEROES` by seed.
+    ///
+    /// WHY: Always rotating across all 7 heroes even on base-game scenarios
+    /// matches historical RL training and gives a single policy broad hero
+    /// generalization across Solo Conquest without requiring expansion flags.
+    RandomAll,
+}
+
+impl HeroSelection {
+    /// Deterministically resolve the hero for `seed`.
+    pub fn hero_for_seed(self, seed: u32) -> Hero {
+        match self {
+            Self::Fixed(hero) => hero,
+            Self::RandomAll => ALL_HEROES[(seed as usize) % ALL_HEROES.len()],
+        }
+    }
+}
+
+// =============================================================================
 // SingleEnv — one game instance
 // =============================================================================
 
@@ -305,8 +323,11 @@ struct SingleEnv {
     action_set: LegalActionSet,
     step_count: u64,
     seed: u32,
+    hero_selection: HeroSelection,
     hero: Hero,
     max_steps: u64,
+    scenario_id: String,
+    enabled_expansions: Vec<ExpansionId>,
     scenario: TrainingScenario,
     /// Set of hex coordinates the player has visited (for exploration bonus).
     visited_hexes: std::collections::BTreeSet<(i32, i32)>,
@@ -323,16 +344,17 @@ struct SingleEnv {
 }
 
 impl SingleEnv {
-    fn new(
-        seed: u32,
-        hero: Hero,
-        max_steps: u64,
-        scenario: TrainingScenario,
-        combat_oracle: bool,
-        commerce_oracle: bool,
-        early_term_fame_step: u64,
-    ) -> Self {
-        let result = create_training_game(seed, hero, &scenario);
+    fn try_new(seed: u32, config: &VecEnvConfig) -> Result<Self, String> {
+        let hero = config.hero_selection.hero_for_seed(seed);
+        let result = try_create_training_game_for_scenario(
+            seed,
+            hero,
+            &config.scenario_id,
+            &config.scenario,
+            &config.enabled_expansions,
+            false,
+            false,
+        )?;
         // Seed visited_hexes and turn_hexes with starting position
         let mut visited_hexes = std::collections::BTreeSet::new();
         let mut turn_hexes = std::collections::BTreeSet::new();
@@ -340,27 +362,40 @@ impl SingleEnv {
             visited_hexes.insert((pos.q, pos.r));
             turn_hexes.insert((pos.q, pos.r));
         }
-        Self {
+        Ok(Self {
             state: result.state,
             undo_stack: result.undo_stack,
             action_set: result.action_set,
             step_count: 0,
             seed,
+            hero_selection: config.hero_selection,
             hero,
-            max_steps,
-            scenario,
+            max_steps: config.max_steps,
+            scenario_id: config.scenario_id.clone(),
+            enabled_expansions: config.enabled_expansions.clone(),
+            scenario: config.scenario.clone(),
             visited_hexes,
             turn_hexes,
-            combat_oracle,
-            commerce_oracle,
-            early_term_fame_step,
+            combat_oracle: config.combat_oracle,
+            commerce_oracle: config.commerce_oracle,
+            early_term_fame_step: config.early_term_fame_step,
             action_history: Vec::new(),
-        }
+        })
     }
 
     fn reset(&mut self, new_seed: u32) {
         self.seed = new_seed;
-        let result = create_training_game(new_seed, self.hero, &self.scenario);
+        self.hero = self.hero_selection.hero_for_seed(new_seed);
+        let result = try_create_training_game_for_scenario(
+            new_seed,
+            self.hero,
+            &self.scenario_id,
+            &self.scenario,
+            &self.enabled_expansions,
+            false,
+            false,
+        )
+        .expect("previously validated scenario must remain valid on reset");
         self.state = result.state;
         self.undo_stack = result.undo_stack;
         self.action_set = result.action_set;
@@ -631,17 +666,31 @@ impl SingleEnv {
                     && !self.state.game_ended
                     && !combat_drill_done
                 {
-                    dump_crash_replay(&self.state, self.seed, self.step_count, &self.action_history);
+                    dump_crash_replay(
+                        &self.state,
+                        self.seed,
+                        self.hero,
+                        &self.scenario_id,
+                        self.step_count,
+                        &self.action_history,
+                    );
                 }
 
                 (apply_result.game_ended || self.state.game_ended || combat_drill_done, false, idx)
             }
             Ok(Err(e)) => {
                 eprintln!(
-                    "[VecEnv] error at seed={} step={} action={:?}: {:?}",
-                    self.seed, self.step_count, action, e
+                    "[VecEnv] error at seed={} hero={:?} scenario={} step={} action={:?}: {:?}",
+                    self.seed, self.hero, self.scenario_id, self.step_count, action, e
                 );
-                dump_crash_replay(&self.state, self.seed, self.step_count, &self.action_history);
+                dump_crash_replay(
+                    &self.state,
+                    self.seed,
+                    self.hero,
+                    &self.scenario_id,
+                    self.step_count,
+                    &self.action_history,
+                );
                 self.state.game_ended = true;
                 self.action_set = LegalActionSet {
                     actions: vec![],
@@ -659,10 +708,17 @@ impl SingleEnv {
                     "unknown panic".to_string()
                 };
                 eprintln!(
-                    "[VecEnv] panic at seed={} step={} action={:?}: {}",
-                    self.seed, self.step_count, action, msg
+                    "[VecEnv] panic at seed={} hero={:?} scenario={} step={} action={:?}: {}",
+                    self.seed, self.hero, self.scenario_id, self.step_count, action, msg
                 );
-                dump_crash_replay(&self.state, self.seed, self.step_count, &self.action_history);
+                dump_crash_replay(
+                    &self.state,
+                    self.seed,
+                    self.hero,
+                    &self.scenario_id,
+                    self.step_count,
+                    &self.action_history,
+                );
                 self.state.game_ended = true;
                 self.action_set = LegalActionSet {
                     actions: vec![],
@@ -905,23 +961,23 @@ pub struct StepResult {
     pub discard_sizes: Vec<i32>,
     /// (N, 4) — red, blue, green, white crystals after stepping.
     pub crystal_counts: Vec<[i32; 4]>,
+    /// (N,) — total units the player has after stepping, captured before auto-reset.
+    pub unit_counts: Vec<i32>,
     /// (N,) — ready units after stepping.
     pub ready_unit_counts: Vec<i32>,
     /// (N,) — wounded units after stepping.
     pub wounded_unit_counts: Vec<i32>,
     /// (N,) — acquired skills after stepping.
     pub skill_counts: Vec<i32>,
-    // ── HRL goal detection signals ─────────────────────────────────
-    /// (N, 2) — player hex position (q, r) after stepping
-    pub player_positions: Vec<[i32; 2]>,
-    /// (N,) — whether player is currently interacting with a site
-    pub is_interacting: Vec<bool>,
-    /// (N,) — number of units the player has
-    pub unit_counts: Vec<i32>,
-    /// (N,) — whether combat just ended (was in combat, now not)
-    pub combat_just_ended: Vec<bool>,
-    /// (N,) — site type ID at current position (0 = no site)
-    pub site_type_ids: Vec<i32>,
+    // ── Turn boundary, objective, and live-score signals ────────────
+    /// (N,) — true when a turn/round completed or the game naturally ended on this step.
+    pub is_turn_boundary: Vec<bool>,
+    /// (N,) — number of conquered cities on the map after stepping, captured before auto-reset.
+    pub cities_conquered: Vec<i32>,
+    /// (N,) — step delta of `SoloLiveScore.objective_points` (non-time scenario objectives).
+    pub objective_score_deltas: Vec<i32>,
+    /// (N,) — step delta of `SoloLiveScore.total_score` (official live score).
+    pub game_score_deltas: Vec<i32>,
 }
 
 // =============================================================================
@@ -933,12 +989,65 @@ pub struct StepResult {
 pub struct VecEnvConfig {
     pub num_envs: usize,
     pub base_seed: u32,
-    pub hero: Hero,
+    pub hero_selection: HeroSelection,
     pub max_steps: u64,
+    pub scenario_id: String,
+    pub enabled_expansions: Vec<ExpansionId>,
     pub scenario: TrainingScenario,
     pub combat_oracle: bool,
     pub commerce_oracle: bool,
     pub early_term_fame_step: u64,
+}
+
+impl Default for VecEnvConfig {
+    fn default() -> Self {
+        Self {
+            num_envs: 1,
+            base_seed: 42,
+            hero_selection: HeroSelection::Fixed(Hero::Arythea),
+            max_steps: 2000,
+            scenario_id: SCENARIO_FIRST_RECONNAISSANCE.to_string(),
+            enabled_expansions: Vec::new(),
+            scenario: TrainingScenario::default(),
+            combat_oracle: false,
+            commerce_oracle: false,
+            early_term_fame_step: 0,
+        }
+    }
+}
+
+struct ParallelStepOutcome {
+    game_ended: bool,
+    did_panic: bool,
+    clamped_idx: usize,
+    fame_delta: i32,
+    fame_after: i32,
+    new_hex: bool,
+    wound_delta: i32,
+    non_wound_hand_size: i32,
+    new_tile: bool,
+    wasted_move_points: i32,
+    backtrack: bool,
+    wound_count: i32,
+    total_card_count: i32,
+    in_combat: bool,
+    rested_turn: bool,
+    achievement_delta: i32,
+    player_level: i32,
+    reputation: i32,
+    round: i32,
+    hand_size: i32,
+    deck_size: i32,
+    discard_size: i32,
+    crystals: [i32; 4],
+    unit_count: i32,
+    ready_unit_count: i32,
+    wounded_unit_count: i32,
+    skill_count: i32,
+    is_turn_boundary: bool,
+    cities_conquered: i32,
+    objective_score_delta: i32,
+    game_score_delta: i32,
 }
 
 /// Vectorized environment running N games in parallel via Rayon.
@@ -950,28 +1059,31 @@ pub struct VecEnv {
 }
 
 impl VecEnv {
-    /// Create N parallel environments with incrementing seeds.
-    pub fn new(config: VecEnvConfig) -> Self {
+    /// Fallible constructor that validates `scenario_id`, solo player count,
+    /// expansion merging, and `TrainingScenario` drill parameters.
+    pub fn try_new(config: VecEnvConfig) -> Result<Self, String> {
+        if config.num_envs == 0 {
+            return Err("num_envs must be at least 1.".to_string());
+        }
+        validate_solo_scenario_config(&config.scenario_id, &config.enabled_expansions)?;
+
         let envs: Vec<SingleEnv> = (0..config.num_envs)
             .into_par_iter()
-            .map(|i| {
-                SingleEnv::new(
-                    config.base_seed + i as u32,
-                    config.hero,
-                    config.max_steps,
-                    config.scenario.clone(),
-                    config.combat_oracle,
-                    config.commerce_oracle,
-                    config.early_term_fame_step,
-                )
-            })
-            .collect();
+            .map(|i| SingleEnv::try_new(config.base_seed.wrapping_add(i as u32), &config))
+            .collect::<Result<Vec<_>, _>>()?;
 
-        Self {
+        Ok(Self {
             envs,
-            next_seed: config.base_seed + config.num_envs as u32,
+            next_seed: config.base_seed.wrapping_add(config.num_envs as u32),
             search_states: BTreeMap::new(),
-        }
+        })
+    }
+
+    /// Create N parallel environments with incrementing seeds.
+    ///
+    /// Panics if the configuration is invalid. Use [`Self::try_new`] for untrusted inputs.
+    pub fn new(config: VecEnvConfig) -> Self {
+        Self::try_new(config).expect("invalid VecEnvConfig")
     }
 
     pub fn num_envs(&self) -> usize {
@@ -981,6 +1093,11 @@ impl VecEnv {
     /// Get the current seed for each environment.
     pub fn seeds(&self) -> Vec<u32> {
         self.envs.iter().map(|e| e.seed).collect()
+    }
+
+    /// Get the active hero for each environment (parallel to `seeds()`).
+    pub fn heroes(&self) -> Vec<Hero> {
+        self.envs.iter().map(|e| e.hero).collect()
     }
 
     /// Fork independently owned hypothetical roots from current real environments.
@@ -1080,8 +1197,7 @@ impl VecEnv {
             })
             .collect();
         let encoded: Vec<(EncodedStep, i32)> = encoded.into_iter().collect::<Result<_, _>>()?;
-        let steps: Vec<EncodedStep> = encoded.iter().map(|(step, _)| step.clone()).collect();
-        let fames: Vec<i32> = encoded.iter().map(|(_, fame)| *fame).collect();
+        let (steps, fames): (Vec<EncodedStep>, Vec<i32>) = encoded.into_iter().unzip();
         Ok(BatchOutput::pack(&steps, &fames))
     }
 
@@ -1099,14 +1215,11 @@ impl VecEnv {
 
     /// Encode all environments in parallel, returning padded batch output.
     pub fn encode_batch(&self) -> BatchOutput {
-        let encoded: Vec<(EncodedStep, i32)> = self
+        let (steps, fames): (Vec<EncodedStep>, Vec<i32>) = self
             .envs
             .par_iter()
             .map(|env| (env.encode(), env.fame()))
-            .collect();
-
-        let steps: Vec<EncodedStep> = encoded.iter().map(|(s, _)| s.clone()).collect();
-        let fames: Vec<i32> = encoded.iter().map(|(_, f)| *f).collect();
+            .unzip();
 
         BatchOutput::pack(&steps, &fames)
     }
@@ -1118,58 +1231,129 @@ impl VecEnv {
         let n = self.envs.len();
         assert_eq!(actions.len(), n, "actions length must match num_envs");
 
-        // Capture fames, wounds, hex counts, positions, move points, combat, and achievements before stepping
-        let in_combat_before: Vec<bool> = self.envs.iter().map(|e| e.state.combat.is_some()).collect();
-        let fames_before: Vec<i32> = self.envs.iter().map(|e| e.fame()).collect();
-        let wounds_before: Vec<i32> = self.envs.iter().map(|e| e.wound_count()).collect();
-        let achievements_before: Vec<i32> = self.envs.iter().map(|e| achievement_score_no_wounds(&e.state)).collect();
-        let hexes_before: Vec<usize> = self.envs.iter().map(|e| e.state.map.hexes.len()).collect();
-        let move_points_before: Vec<i32> = self.envs.iter().map(|e| e.state.players[0].move_points as i32).collect();
-        let positions_before: Vec<Option<(i32, i32)>> = self.envs.iter()
-            .map(|e| e.state.players[0].position.map(|p| (p.q, p.r)))
-            .collect();
-        let is_end_turn: Vec<bool> = self.envs.iter().zip(actions.iter()).map(|(env, &action)| {
-            if env.is_done() { return false; }
-            let idx = (action as usize).min(env.action_set.actions.len().saturating_sub(1));
-            matches!(env.action_set.actions.get(idx), Some(LegalAction::EndTurn))
-        }).collect();
-        // Capture IS_RESTING flag before step (EndTurn clears it)
-        let was_resting: Vec<bool> = self.envs.iter().map(|e| {
-            e.state.players[0].flags.contains(mk_types::state::PlayerFlags::IS_RESTING)
-                || e.state.players[0].flags.contains(mk_types::state::PlayerFlags::HAS_RESTED_THIS_TURN)
-        }).collect();
-
-        // Step all envs in parallel
-        let results: Vec<(bool, bool, usize)> = self
+        // Step all envs and compute per-env deltas/snapshots in a single parallel pass
+        let results: Vec<ParallelStepOutcome> = self
             .envs
             .par_iter_mut()
             .zip(actions.par_iter())
             .map(|(env, &action)| {
-                if env.is_done() {
-                    // Already done — don't step, will be reset below
-                    (true, false, action as usize)
+                let fame_before = env.fame();
+                let wounds_before = env.wound_count();
+                let hexes_before = env.state.map.hexes.len();
+                let move_points_before = env.state.players[0].move_points as i32;
+                let position_before = env.state.players[0].position.map(|p| (p.q, p.r));
+                let already_done = env.is_done();
+                let is_end_turn = if already_done {
+                    false
                 } else {
-                    env.step(action as usize)
+                    let idx = (action as usize).min(env.action_set.actions.len().saturating_sub(1));
+                    matches!(env.action_set.actions.get(idx), Some(LegalAction::EndTurn))
+                };
+                let was_resting = env.state.players[0]
+                    .flags
+                    .contains(PlayerFlags::IS_RESTING)
+                    || env.state.players[0]
+                        .flags
+                        .contains(PlayerFlags::HAS_RESTED_THIS_TURN);
+
+                let (
+                    game_ended,
+                    did_panic,
+                    clamped_idx,
+                    is_turn_boundary,
+                    achievement_delta,
+                    objective_score_delta,
+                    game_score_delta,
+                ) = if already_done {
+                    (true, false, action as usize, false, 0, 0, 0)
+                } else {
+                    let turn_before = env.state.turn_number;
+                    let round_before = env.state.round;
+                    let ended_before = env.state.game_ended;
+                    let live_before = calculate_solo_live_score(&env.state);
+                    let (game_ended, did_panic, clamped_idx) = env.step(action as usize);
+                    // WHY: Derive turn boundaries from post-step state deltas rather than matching
+                    // `LegalAction::EndTurn` pre-step, because turns also conclude via ForfeitTurn,
+                    // multi-step end-turn choices (level-up/Deep Mine/Banner Protection), or oracle
+                    // fallbacks, while `EndTurn` itself can pause mid-turn on a pending prompt.
+                    let is_turn_boundary = !did_panic
+                        && (env.state.turn_number != turn_before
+                            || env.state.round != round_before
+                            || (env.state.game_ended && !ended_before));
+                    let (achievement_delta, objective_score_delta, game_score_delta) = if did_panic {
+                        (0, 0, 0)
+                    } else {
+                        let live_after = calculate_solo_live_score(&env.state);
+                        (
+                            live_after.achievement_points_no_wounds
+                                - live_before.achievement_points_no_wounds,
+                            live_after.objective_points - live_before.objective_points,
+                            live_after.total_score - live_before.total_score,
+                        )
+                    };
+                    (
+                        game_ended,
+                        did_panic,
+                        clamped_idx,
+                        is_turn_boundary,
+                        achievement_delta,
+                        objective_score_delta,
+                        game_score_delta,
+                    )
+                };
+
+                let new_hex = env.check_new_hex();
+                let backtrack = env.check_backtrack(position_before, is_end_turn);
+                let fame_after = env.fame();
+                let player = &env.state.players[0];
+
+                ParallelStepOutcome {
+                    game_ended,
+                    did_panic,
+                    clamped_idx,
+                    fame_delta: fame_after - fame_before,
+                    fame_after,
+                    new_hex,
+                    wound_delta: env.wound_count() - wounds_before,
+                    non_wound_hand_size: env.non_wound_hand_size(),
+                    new_tile: env.state.map.hexes.len() > hexes_before,
+                    wasted_move_points: if is_end_turn { move_points_before } else { 0 },
+                    backtrack,
+                    wound_count: env.full_deck_wound_count(),
+                    total_card_count: env.full_deck_card_count(),
+                    in_combat: env.state.combat.is_some(),
+                    rested_turn: is_end_turn && was_resting,
+                    achievement_delta,
+                    player_level: player.level as i32,
+                    reputation: player.reputation as i32,
+                    round: env.state.round as i32,
+                    hand_size: player.hand.len() as i32,
+                    deck_size: player.deck.len() as i32,
+                    discard_size: player.discard.len() as i32,
+                    crystals: [
+                        player.crystals.red as i32,
+                        player.crystals.blue as i32,
+                        player.crystals.green as i32,
+                        player.crystals.white as i32,
+                    ],
+                    unit_count: player.units.len() as i32,
+                    ready_unit_count: player
+                        .units
+                        .iter()
+                        .filter(|unit| unit.state == UnitState::Ready)
+                        .count() as i32,
+                    wounded_unit_count: player.units.iter().filter(|unit| unit.wounded).count()
+                        as i32,
+                    skill_count: player.skills.len() as i32,
+                    is_turn_boundary,
+                    cities_conquered: conquered_city_count(&env.state) as i32,
+                    objective_score_delta,
+                    game_score_delta,
                 }
             })
             .collect();
 
-        // Check for new hex visits (must be done before reset, requires &mut)
-        let new_hex_flags: Vec<bool> = self
-            .envs
-            .iter_mut()
-            .map(|env| env.check_new_hex())
-            .collect();
-
-        // Check for backtracking (moved to a hex already visited this turn)
-        let backtrack_flags: Vec<bool> = self
-            .envs
-            .iter_mut()
-            .enumerate()
-            .map(|(i, env)| env.check_backtrack(positions_before[i], is_end_turn[i]))
-            .collect();
-
-        // Compute deltas and dones
+        // Unpack parallel outcomes into columnar StepResult vectors
         let mut fame_deltas = Vec::with_capacity(n);
         let mut dones = Vec::with_capacity(n);
         let mut fames_after = Vec::with_capacity(n);
@@ -1196,84 +1380,57 @@ impl VecEnv {
         let mut deck_sizes = Vec::with_capacity(n);
         let mut discard_sizes = Vec::with_capacity(n);
         let mut crystal_counts = Vec::with_capacity(n);
+        let mut unit_counts = Vec::with_capacity(n);
         let mut ready_unit_counts = Vec::with_capacity(n);
         let mut wounded_unit_counts = Vec::with_capacity(n);
         let mut skill_counts = Vec::with_capacity(n);
-        let mut player_positions = Vec::with_capacity(n);
-        let mut is_interacting_vec = Vec::with_capacity(n);
-        let mut unit_counts = Vec::with_capacity(n);
-        let mut combat_just_ended = Vec::with_capacity(n);
-        let mut site_type_ids = Vec::with_capacity(n);
+        let mut is_turn_boundary = Vec::with_capacity(n);
+        let mut cities_conquered = Vec::with_capacity(n);
+        let mut objective_score_deltas = Vec::with_capacity(n);
+        let mut game_score_deltas = Vec::with_capacity(n);
 
-        for (i, (game_ended, did_panic, clamped_idx)) in results.iter().enumerate() {
-            applied_actions.push(*clamped_idx as i32);
+        for (i, outcome) in results.iter().enumerate() {
+            applied_actions.push(outcome.clamped_idx as i32);
             let env = &self.envs[i];
-            let done = *game_ended || env.is_done();
-            let fame_now = env.fame();
-            fame_deltas.push(fame_now - fames_before[i]);
+            let done = outcome.game_ended || env.is_done();
+            fame_deltas.push(outcome.fame_delta);
             dones.push(done);
-            fames_after.push(fame_now);
-            panicked.push(*did_panic);
+            fames_after.push(outcome.fame_after);
+            panicked.push(outcome.did_panic);
             // Truncated means any artificial cutoff (early-zero-fame or hard limit).
             truncated.push(done && !env.state.game_ended);
             termination_causes.push(if done {
-                env.termination_cause(*did_panic)
+                env.termination_cause(outcome.did_panic)
             } else {
                 TERMINATION_CAUSE_ONGOING
             });
             scenario_end_triggered.push(env.state.scenario_end_triggered);
-            new_hexes.push(if new_hex_flags[i] { 1 } else { 0 });
-            wound_deltas.push(env.wound_count() - wounds_before[i]);
-            non_wound_hand_sizes.push(env.non_wound_hand_size());
-            let hexes_now = env.state.map.hexes.len();
-            new_tiles.push(if hexes_now > hexes_before[i] { 1 } else { 0 });
-            wasted_move_points.push(if is_end_turn[i] { move_points_before[i] } else { 0 });
-            backtrack_moves.push(if backtrack_flags[i] { 1 } else { 0 });
-            wound_counts.push(env.full_deck_wound_count());
-            total_card_counts.push(env.full_deck_card_count());
-            in_combat.push(env.state.combat.is_some());
-            // A rest turn is detected when EndTurn fires while IS_RESTING or HAS_RESTED_THIS_TURN was set
-            rested_turns.push(if is_end_turn[i] && was_resting[i] { 1 } else { 0 });
-            achievement_deltas.push(achievement_score_no_wounds(&env.state) - achievements_before[i]);
-
-            let player = &env.state.players[0];
-            player_levels.push(player.level as i32);
-            reputations.push(player.reputation as i32);
-            rounds.push(env.state.round as i32);
-            hand_sizes.push(player.hand.len() as i32);
-            deck_sizes.push(player.deck.len() as i32);
-            discard_sizes.push(player.discard.len() as i32);
-            crystal_counts.push([
-                player.crystals.red as i32,
-                player.crystals.blue as i32,
-                player.crystals.green as i32,
-                player.crystals.white as i32,
-            ]);
-            ready_unit_counts.push(
-                player.units.iter().filter(|unit| unit.state == UnitState::Ready).count() as i32,
-            );
-            wounded_unit_counts.push(
-                player.units.iter().filter(|unit| unit.wounded).count() as i32,
-            );
-            skill_counts.push(player.skills.len() as i32);
-
-            // HRL goal detection signals
-            let pos = player.position;
-            player_positions.push(pos.map(|p| [p.q, p.r]).unwrap_or([0, 0]));
-            is_interacting_vec.push(
-                env.state.players[0]
-                    .flags
-                    .contains(PlayerFlags::IS_INTERACTING),
-            );
-            unit_counts.push(env.state.players[0].units.len() as i32);
-            let now_in_combat = env.state.combat.is_some();
-            combat_just_ended.push(in_combat_before[i] && !now_in_combat);
-            let site_id = pos
-                .and_then(|p| env.state.map.hexes.get(&p.key()))
-                .and_then(|h| h.site.as_ref())
-                .map(|s| s.site_type as i32 + 1) // +1 so 0 = no site
-                .unwrap_or(0);
-            site_type_ids.push(site_id);
+            new_hexes.push(i32::from(outcome.new_hex));
+            wound_deltas.push(outcome.wound_delta);
+            non_wound_hand_sizes.push(outcome.non_wound_hand_size);
+            new_tiles.push(i32::from(outcome.new_tile));
+            wasted_move_points.push(outcome.wasted_move_points);
+            backtrack_moves.push(i32::from(outcome.backtrack));
+            wound_counts.push(outcome.wound_count);
+            total_card_counts.push(outcome.total_card_count);
+            in_combat.push(outcome.in_combat);
+            rested_turns.push(i32::from(outcome.rested_turn));
+            achievement_deltas.push(outcome.achievement_delta);
+            player_levels.push(outcome.player_level);
+            reputations.push(outcome.reputation);
+            rounds.push(outcome.round);
+            hand_sizes.push(outcome.hand_size);
+            deck_sizes.push(outcome.deck_size);
+            discard_sizes.push(outcome.discard_size);
+            crystal_counts.push(outcome.crystals);
+            unit_counts.push(outcome.unit_count);
+            ready_unit_counts.push(outcome.ready_unit_count);
+            wounded_unit_counts.push(outcome.wounded_unit_count);
+            skill_counts.push(outcome.skill_count);
+            is_turn_boundary.push(outcome.is_turn_boundary);
+            cities_conquered.push(outcome.cities_conquered);
+            objective_score_deltas.push(outcome.objective_score_delta);
+            game_score_deltas.push(outcome.game_score_delta);
         }
 
         // Compute official game scores and per-category achievements for done envs (before reset wipes state)
@@ -1316,15 +1473,13 @@ impl VecEnv {
         let bootstrap_batch = if bootstrap_indices.is_empty() {
             None
         } else {
-            let encoded: Vec<(EncodedStep, i32)> = bootstrap_indices
+            let (steps, fames): (Vec<EncodedStep>, Vec<i32>) = bootstrap_indices
                 .par_iter()
                 .map(|&index| {
                     let env = &self.envs[index];
                     (env.encode(), env.fame())
                 })
-                .collect();
-            let steps: Vec<EncodedStep> = encoded.iter().map(|(step, _)| step.clone()).collect();
-            let fames: Vec<i32> = encoded.iter().map(|(_, fame)| *fame).collect();
+                .unzip();
             Some(BatchOutput::pack(&steps, &fames))
         };
         let bootstrap_indices = bootstrap_indices
@@ -1372,14 +1527,14 @@ impl VecEnv {
             deck_sizes,
             discard_sizes,
             crystal_counts,
+            unit_counts,
             ready_unit_counts,
             wounded_unit_counts,
             skill_counts,
-            player_positions,
-            is_interacting: is_interacting_vec,
-            unit_counts,
-            combat_just_ended,
-            site_type_ids,
+            is_turn_boundary,
+            cities_conquered,
+            objective_score_deltas,
+            game_score_deltas,
         }
     }
 
@@ -1405,13 +1560,31 @@ mod tests {
         VecEnvConfig {
             num_envs,
             base_seed,
-            hero: Hero::Arythea,
             max_steps,
-            scenario: TrainingScenario::default(),
-            combat_oracle: false,
-            commerce_oracle: false,
-            early_term_fame_step: 0,
+            ..VecEnvConfig::default()
         }
+    }
+
+    fn test_single_env(
+        seed: u32,
+        hero: Hero,
+        max_steps: u64,
+        scenario: TrainingScenario,
+        combat_oracle: bool,
+        commerce_oracle: bool,
+        early_term_fame_step: u64,
+    ) -> SingleEnv {
+        let config = VecEnvConfig {
+            base_seed: seed,
+            hero_selection: HeroSelection::Fixed(hero),
+            max_steps,
+            scenario,
+            combat_oracle,
+            commerce_oracle,
+            early_term_fame_step,
+            ..VecEnvConfig::default()
+        };
+        SingleEnv::try_new(seed, &config).expect("valid test SingleEnv")
     }
 
     fn assert_encoded_batches_equal(left: &BatchOutput, right: &BatchOutput) {
@@ -1655,7 +1828,7 @@ mod tests {
             4, 4, 0, 3, 3, 5, 0, 2, 4, 3, 3, 1, 2, 0, 4, 4, 1, 3, 3, 5, 2, 1, 0, 2, 1, 0, 0,
         ];
 
-        let mut env = SingleEnv::new(15604, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
+        let mut env = test_single_env(15604, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
         for (i, &action_idx) in actions.iter().enumerate() {
             assert!(
                 !env.action_set.actions.is_empty(),
@@ -1701,7 +1874,7 @@ mod tests {
             1, 2, 2, 5, 1, 5, 3, 0, 0, 0, 3, 0, 2,
         ];
 
-        let mut env = SingleEnv::new(9424, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
+        let mut env = test_single_env(9424, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
         for (i, &action_idx) in actions.iter().enumerate() {
             assert!(
                 !env.action_set.actions.is_empty(),
@@ -1749,7 +1922,7 @@ mod tests {
             0, 0,
         ];
 
-        let mut env = SingleEnv::new(5473, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
+        let mut env = test_single_env(5473, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
         for (i, &action_idx) in actions.iter().enumerate() {
             assert!(
                 !env.action_set.actions.is_empty(),
@@ -1796,7 +1969,7 @@ mod tests {
             3, 4, 3, 4, 4, 1, 0, 0, 0, 0, 0,
         ];
 
-        let mut env = SingleEnv::new(11669, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
+        let mut env = test_single_env(11669, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
         for (i, &action_idx) in actions.iter().enumerate() {
             assert!(
                 !env.action_set.actions.is_empty(),
@@ -1845,7 +2018,7 @@ mod tests {
             1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         ];
 
-        let mut env = SingleEnv::new(5305, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
+        let mut env = test_single_env(5305, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
         for (i, &action_idx) in actions.iter().enumerate() {
             assert!(
                 !env.action_set.actions.is_empty(),
@@ -2071,7 +2244,7 @@ mod tests {
             skills: None,
             crystals: None,
         };
-        let mut env = SingleEnv::new(42, Hero::Arythea, 500, scenario, true, false, 0);
+        let mut env = test_single_env(42, Hero::Arythea, 500, scenario, true, false, 0);
 
         // The env starts in combat; the first step should trigger oracle resolution
         assert!(
@@ -2095,7 +2268,7 @@ mod tests {
     #[test]
     fn early_termination_no_fame() {
         // With early_term_fame_step=10, if the agent has 0 fame after 10 steps, episode ends
-        let mut env = SingleEnv::new(42, Hero::Arythea, 500, TrainingScenario::default(), false, false, 10);
+        let mut env = test_single_env(42, Hero::Arythea, 500, TrainingScenario::default(), false, false, 10);
 
         // Step 10 times (action 0 = first legal action, likely movement/end turn)
         for _ in 0..10 {
@@ -2136,7 +2309,7 @@ mod tests {
 
         let actions: Vec<LegalAction> = serde_json::from_str(actions_json).unwrap();
 
-        let mut env = SingleEnv::new(42048, Hero::Arythea, 500, TrainingScenario::default(), true, false, 0);
+        let mut env = test_single_env(42048, Hero::Arythea, 500, TrainingScenario::default(), true, false, 0);
         for (i, action) in actions.iter().enumerate() {
             assert!(
                 !env.action_set.actions.is_empty(),
@@ -2167,7 +2340,7 @@ mod tests {
     #[test]
     fn early_termination_disabled_by_default() {
         // With early_term_fame_step=0, no early termination
-        let mut env = SingleEnv::new(42, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
+        let mut env = test_single_env(42, Hero::Arythea, 500, TrainingScenario::default(), false, false, 0);
 
         for _ in 0..15 {
             if env.is_done() {
@@ -2182,4 +2355,351 @@ mod tests {
         }
     }
 
+    // =========================================================================
+    // Multi-scenario, multi-hero, turn boundary & live score signal tests (#1672)
+    // =========================================================================
+
+    #[test]
+    fn vec_env_try_new_validates_scenarios_expansions_and_drills() {
+        use mk_data::scenarios::{
+            SCENARIO_FULL_CONQUEST_2P, SCENARIO_SOLO_CONQUEST, SCENARIO_VOLKARES_RETURN_1P,
+        };
+
+        // Zero envs rejected
+        assert!(VecEnv::try_new(VecEnvConfig {
+            num_envs: 0,
+            ..VecEnvConfig::default()
+        })
+        .is_err());
+
+        // Unknown scenario_id rejected
+        assert!(VecEnv::try_new(VecEnvConfig {
+            scenario_id: "unknown_scenario".to_string(),
+            ..VecEnvConfig::default()
+        })
+        .is_err());
+
+        // Multiplayer-only scenario rejected
+        assert!(VecEnv::try_new(VecEnvConfig {
+            scenario_id: SCENARIO_FULL_CONQUEST_2P.to_string(),
+            ..VecEnvConfig::default()
+        })
+        .is_err());
+
+        // Invalid drill parameters rejected
+        assert!(VecEnv::try_new(VecEnvConfig {
+            scenario: TrainingScenario::CombatDrill {
+                enemy_tokens: Vec::new(),
+                is_fortified: false,
+                hand_override: None,
+                extra_cards: None,
+                units: None,
+                skills: None,
+                crystals: None,
+            },
+            ..VecEnvConfig::default()
+        })
+        .is_err());
+
+        // Solo Conquest loads cleanly
+        let solo = VecEnv::try_new(VecEnvConfig {
+            num_envs: 2,
+            scenario_id: SCENARIO_SOLO_CONQUEST.to_string(),
+            ..VecEnvConfig::default()
+        })
+        .expect("solo_conquest should succeed");
+        assert_eq!(solo.envs[0].state.scenario_config.total_rounds, 6);
+        assert_eq!(solo.envs[0].state.scenario_config.city_tile_count, 2);
+        assert!(solo.envs[0].state.scenario_config.skills_enabled);
+
+        // Expansion merge preserves scenario defaults (LostLegion) and appends requested (Krang)
+        let volkare = VecEnv::try_new(VecEnvConfig {
+            num_envs: 1,
+            scenario_id: SCENARIO_VOLKARES_RETURN_1P.to_string(),
+            enabled_expansions: vec![ExpansionId::Krang],
+            ..VecEnvConfig::default()
+        })
+        .expect("volkares_return_1p with extra expansion should succeed");
+        assert_eq!(
+            volkare.envs[0].state.scenario_config.enabled_expansions,
+            vec![ExpansionId::LostLegion, ExpansionId::Krang]
+        );
+    }
+
+    #[test]
+    fn vec_env_random_all_deterministically_rotates_all_seven_heroes_on_create_and_reset() {
+        use mk_data::scenarios::SCENARIO_SOLO_CONQUEST;
+
+        let mut env = VecEnv::try_new(VecEnvConfig {
+            num_envs: ALL_HEROES.len(),
+            base_seed: 3,
+            hero_selection: HeroSelection::RandomAll,
+            max_steps: 1,
+            scenario_id: SCENARIO_SOLO_CONQUEST.to_string(),
+            ..VecEnvConfig::default()
+        })
+        .expect("RandomAll on solo_conquest should succeed");
+
+        let expected_initial: Vec<Hero> = (3..3 + ALL_HEROES.len() as u32)
+            .map(|seed| ALL_HEROES[(seed as usize) % ALL_HEROES.len()])
+            .collect();
+        assert_eq!(env.heroes(), expected_initial);
+        for (i, &expected_hero) in expected_initial.iter().enumerate() {
+            assert_eq!(env.envs[i].state.players[0].hero, expected_hero);
+        }
+
+        // Step once: all 7 envs reach max_steps=1 and auto-reset with seeds 10..17
+        let actions = vec![0i32; ALL_HEROES.len()];
+        let step = env.step_batch(&actions);
+        assert!(step.dones.iter().all(|&d| d));
+
+        let expected_seeds: Vec<u32> = (10..10 + ALL_HEROES.len() as u32).collect();
+        assert_eq!(env.seeds(), expected_seeds);
+        let expected_after_reset: Vec<Hero> = expected_seeds
+            .iter()
+            .map(|&seed| ALL_HEROES[(seed as usize) % ALL_HEROES.len()])
+            .collect();
+        assert_eq!(env.heroes(), expected_after_reset);
+        for (i, &expected_hero) in expected_after_reset.iter().enumerate() {
+            assert_eq!(env.envs[i].state.players[0].hero, expected_hero);
+        }
+    }
+
+    #[test]
+    fn is_turn_boundary_false_on_level_up_pause_and_true_on_completing_choice() {
+        use mk_data::scenarios::SCENARIO_SOLO_CONQUEST;
+        use mk_types::pending::ActivePending;
+
+        let mut env = VecEnv::try_new(VecEnvConfig {
+            num_envs: 1,
+            base_seed: 42,
+            hero_selection: HeroSelection::Fixed(Hero::Arythea),
+            max_steps: 200,
+            scenario_id: SCENARIO_SOLO_CONQUEST.to_string(),
+            ..VecEnvConfig::default()
+        })
+        .expect("solo_conquest env should initialize");
+
+        // 1. Select a tactic (Early Bird so human acts first cleanly)
+        let tactic_idx = env.envs[0]
+            .action_set
+            .actions
+            .iter()
+            .position(|a| {
+                matches!(
+                    a,
+                    LegalAction::SelectTactic { tactic_id }
+                        if tactic_id.as_str() == mk_data::tactics::TACTIC_EARLY_BIRD
+                )
+            })
+            .expect("Early Bird tactic should be available");
+        let r_tactic = env.step_batch(&[tactic_idx as i32]);
+        assert!(!r_tactic.is_turn_boundary[0], "SelectTactic is not a turn boundary");
+
+        // 2. Play one card sideways so EndTurn is legal, and set fame to level-2 threshold (3)
+        let play_idx = env.envs[0]
+            .action_set
+            .actions
+            .iter()
+            .position(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+            .expect("a sideways play should be legal");
+        let r_play = env.step_batch(&[play_idx as i32]);
+        assert!(!r_play.is_turn_boundary[0], "mid-turn card play is not a turn boundary");
+
+        // Grant enough fame to cross into level 2 so EndTurn pauses on AwaitingLevelUpRewards.
+        env.envs[0].state.players[0].fame = 3;
+        let end_idx = env.envs[0]
+            .action_set
+            .actions
+            .iter()
+            .position(|a| matches!(a, LegalAction::EndTurn))
+            .expect("EndTurn should be legal after playing a card");
+
+        // 3. EndTurn pauses on LevelUpReward -> is_turn_boundary MUST be false
+        let r_pause = env.step_batch(&[end_idx as i32]);
+        assert!(
+            matches!(
+                env.envs[0].state.players[0].pending.active,
+                Some(ActivePending::LevelUpReward(_))
+            ),
+            "expected LevelUpReward pending after EndTurn at fame=3, got {:?}",
+            env.envs[0].state.players[0].pending.active
+        );
+        assert!(
+            !r_pause.is_turn_boundary[0],
+            "EndTurn pausing on AwaitingLevelUpRewards must yield is_turn_boundary=false"
+        );
+
+        // 4. Resolve level-up reward choices until pending clears; final choice MUST yield true
+        let mut saw_boundary = false;
+        for _ in 0..8 {
+            let had_pending = env.envs[0].state.players[0].pending.active.is_some();
+            assert!(had_pending, "should still be resolving level-up reward");
+            let r_choice = env.step_batch(&[0]);
+            if env.envs[0].state.players[0].pending.active.is_none() {
+                assert!(
+                    r_choice.is_turn_boundary[0],
+                    "completing level-up reward choice must yield is_turn_boundary=true"
+                );
+                saw_boundary = true;
+                break;
+            }
+            assert!(
+                !r_choice.is_turn_boundary[0],
+                "intermediate level-up choice must not yield is_turn_boundary=true"
+            );
+        }
+        assert!(saw_boundary, "level-up reward should complete within a few choices");
+    }
+
+    #[test]
+    fn step_batch_reports_cities_objective_game_score_deltas_and_unit_counts() {
+        use mk_data::scenarios::SCENARIO_SOLO_CONQUEST;
+        use mk_data::units::UNIT_PEASANTS;
+        use mk_types::enums::{BasicManaColor, EnemyColor, Terrain, TileId};
+        use mk_types::hex::HexCoord;
+        use mk_types::ids::{EnemyTokenId, UnitId, UnitInstanceId};
+        use mk_types::state::{HexEnemy, HexState, PlayerUnit, Site};
+
+        let mut env = VecEnv::try_new(VecEnvConfig {
+            num_envs: 1,
+            base_seed: 42,
+            hero_selection: HeroSelection::Fixed(Hero::Arythea),
+            max_steps: 200,
+            scenario_id: SCENARIO_SOLO_CONQUEST.to_string(),
+            combat_oracle: true,
+            ..VecEnvConfig::default()
+        })
+        .expect("solo_conquest env should initialize");
+
+        // Select Early Bird so human enters PlayerTurns immediately.
+        let tactic_idx = env.envs[0]
+            .action_set
+            .actions
+            .iter()
+            .position(|a| {
+                matches!(
+                    a,
+                    LegalAction::SelectTactic { tactic_id }
+                        if tactic_id.as_str() == mk_data::tactics::TACTIC_EARLY_BIRD
+                )
+            })
+            .expect("Early Bird tactic should be available");
+        let r0 = env.step_batch(&[tactic_idx as i32]);
+        assert_eq!(r0.cities_conquered, vec![0]);
+        assert_eq!(r0.objective_score_deltas, vec![0]);
+        assert_eq!(r0.game_score_deltas, vec![0]);
+        assert_eq!(r0.unit_counts, vec![0]);
+
+        // Add a recruited unit to verify unit_counts preservation alongside city conquest.
+        env.envs[0].state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from("unit_test_0"),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        let setup_city_and_assault = |env: &mut VecEnv, coord: HexCoord, token_num: u32| {
+            let mut hex = HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::Core7WhiteCity,
+                site: Some(Site {
+                    site_type: mk_types::enums::SiteType::City,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: Some(BasicManaColor::White),
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: Default::default(),
+                enemies: Default::default(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            };
+            hex.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, token_num)),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            });
+            env.envs[0].state.map.hexes.insert(coord.key(), hex);
+            let player = &mut env.envs[0].state.players[0];
+            player.move_points = 10;
+            player.crystals.red = 3;
+            player.crystals.blue = 3;
+            player.hand = vec![
+                mk_types::ids::CardId::from(CARD_RAGE),
+                mk_types::ids::CardId::from(CARD_RAGE),
+                mk_types::ids::CardId::from(CARD_DETERMINATION),
+            ];
+            env.envs[0].action_set = filter_undo(enumerate_legal_actions_with_undo(
+                &env.envs[0].state,
+                0,
+                &env.envs[0].undo_stack,
+            ));
+            let move_idx = env.envs[0]
+                .action_set
+                .actions
+                .iter()
+                .position(|a| matches!(a, LegalAction::Move { target, .. } if *target == coord))
+                .expect("Move onto adjacent city hex should be legal");
+            let score_before = calculate_solo_live_score(&env.envs[0].state).total_score;
+            let res = env.step_batch(&[move_idx as i32]);
+            (res, score_before)
+        };
+
+        let origin = env.envs[0].state.players[0].position.expect("player has position");
+        let city1_coord = HexCoord::new(origin.q + 1, origin.r);
+        let (r1, score_before_1) = setup_city_and_assault(&mut env, city1_coord, 1);
+        assert_eq!(r1.cities_conquered, vec![1], "first city conquered");
+        assert_eq!(
+            r1.objective_score_deltas,
+            vec![10],
+            "City 1 in Solo Conquest must yield +10 objective_score_delta"
+        );
+        assert_eq!(
+            r1.game_score_deltas[0],
+            calculate_solo_live_score(&env.envs[0].state).total_score - score_before_1
+        );
+        assert_eq!(r1.unit_counts, vec![1]);
+
+        // Finish turn 1 (plus any level-up choices) so turn 2 can assault City 2 cleanly.
+        let end_idx = env.envs[0]
+            .action_set
+            .actions
+            .iter()
+            .position(|a| matches!(a, LegalAction::EndTurn))
+            .expect("EndTurn should be legal after city assault");
+        let _ = env.step_batch(&[end_idx as i32]);
+        while env.envs[0].state.players[0].pending.active.is_some() {
+            let _ = env.step_batch(&[0]);
+        }
+
+        // Assault City 2 adjacent to player's new position -> +25 objective delta (+10 + 15 all-completed)
+        let pos2 = env.envs[0].state.players[0].position.expect("player has position");
+        let city2_coord = HexCoord::new(pos2.q + 1, pos2.r);
+        let (r2, score_before_2) = setup_city_and_assault(&mut env, city2_coord, 2);
+        assert_eq!(r2.cities_conquered, vec![2], "second city conquered");
+        assert_eq!(
+            r2.objective_score_deltas,
+            vec![25],
+            "City 2 in Solo Conquest must yield +25 objective_score_delta (+10 city + 15 all-cities bonus)"
+        );
+        assert!(
+            r2.game_score_deltas[0] > 25,
+            "expected game_score_delta > 25 with TimeEfficiency bonus, got {}",
+            r2.game_score_deltas[0]
+        );
+        assert_eq!(
+            r2.game_score_deltas[0],
+            calculate_solo_live_score(&env.envs[0].state).total_score - score_before_2
+        );
+    }
 }
