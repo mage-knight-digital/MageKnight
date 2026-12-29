@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 import contextlib
 from dataclasses import asdict, dataclass
 import os
@@ -168,6 +168,7 @@ def _load_and_validate_checkpoint_payload(
 @dataclass(frozen=True)
 class PolicyGradientConfig:
     gamma: float = 0.99
+    gamma_intra: float = 1.0
     learning_rate: float = 3e-4
     entropy_coefficient: float = 0.03
     critic_coefficient: float = 0.5
@@ -178,6 +179,12 @@ class PolicyGradientConfig:
     num_hidden_layers: int = 1
     d_model: int = 64
     use_bf16: bool = False
+
+    def __post_init__(self) -> None:
+        if not (0.0 < self.gamma <= 1.0):
+            raise ValueError(f"gamma must be in (0, 1], got {self.gamma}")
+        if not (0.0 < self.gamma_intra <= 1.0):
+            raise ValueError(f"gamma_intra must be in (0, 1], got {self.gamma_intra}")
 
 
 @dataclass(frozen=True)
@@ -313,14 +320,28 @@ def compute_gae_arrays(
     valid_mask: np.ndarray,
     gamma: float,
     gae_lambda: float,
+    is_turn_boundary: np.ndarray | None = None,
+    gamma_intra: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Single vectorized GAE core shared by ``compute_gae`` and ``compute_gae_matrix``."""
+    if gamma_intra is not None and not (0.0 < gamma_intra <= 1.0):
+        raise ValueError(f"gamma_intra must be in (0, 1], got {gamma_intra}")
+
     rew = np.asarray(rewards, dtype=np.float64)
     vals = np.asarray(values, dtype=np.float64)
     bootstraps = np.asarray(bootstrap_values, dtype=np.float64)
     final_vals = np.asarray(final_values, dtype=np.float64)
 
     t_steps, n_envs = rew.shape
+    use_turn_gamma = is_turn_boundary is not None and gamma_intra is not None
+    if use_turn_gamma:
+        turn_boundaries = np.asarray(is_turn_boundary, dtype=np.bool_)
+        if turn_boundaries.shape != rew.shape:
+            raise ValueError(
+                f"is_turn_boundary shape {turn_boundaries.shape} must match rewards shape {rew.shape}"
+            )
+        step_gamma_arr = np.where(turn_boundaries, float(gamma), float(gamma_intra))
+
     advantages = np.zeros((t_steps, n_envs), dtype=np.float64)
     gae = np.zeros(n_envs, dtype=np.float64)
 
@@ -339,8 +360,9 @@ def compute_gae_arrays(
         )
         next_nonterminal = (~done_or_panic).astype(np.float64)
 
-        delta = rew[t] + gamma * next_value - vals[t]
-        gae = delta + gamma * gae_lambda * next_nonterminal * gae
+        step_gamma = step_gamma_arr[t] if use_turn_gamma else float(gamma)
+        delta = rew[t] + step_gamma * next_value - vals[t]
+        gae = delta + step_gamma * gae_lambda * next_nonterminal * gae
         advantages[t] = gae
 
     returns = advantages + vals
@@ -1571,18 +1593,33 @@ def compute_gae(
     gamma: float,
     gae_lambda: float,
     terminated: list[bool] | None = None,
+    is_turn_boundary: Sequence[Sequence[bool]] | None = None,
+    gamma_intra: float | None = None,
 ) -> tuple[list[Transition], list[float], list[float]]:
     """Compute GAE advantages and target returns for collected episodes.
 
     Delegates to the shared ``compute_gae_arrays`` kernel so episodic and
     fixed-horizon matrix GAE use one single-source-of-truth recurrence.
     """
+    if is_turn_boundary is not None and len(is_turn_boundary) != len(episodes):
+        raise ValueError(
+            f"is_turn_boundary length ({len(is_turn_boundary)}) must match episodes ({len(episodes)})"
+        )
+
     all_transitions: list[Transition] = []
     dones_list: list[bool] = []
     trunc_list: list[bool] = []
     bootstraps_list: list[float] = []
+    turn_boundary_list: list[bool] = []
 
     for ep_idx, episode in enumerate(episodes):
+        if is_turn_boundary is not None:
+            ep_flags = is_turn_boundary[ep_idx]
+            if len(ep_flags) != len(episode):
+                raise ValueError(
+                    f"is_turn_boundary[{ep_idx}] length ({len(ep_flags)}) must match "
+                    f"episode length ({len(episode)})"
+                )
         if not episode:
             continue
         ep_terminated = True if terminated is None else terminated[ep_idx]
@@ -1599,6 +1636,8 @@ def compute_gae(
         dones_list.extend([False] * (n - 1) + [True])
         trunc_list.extend([False] * (n - 1) + [not ep_terminated])
         bootstraps_list.extend([0.0] * (n - 1) + [bootstrap_value])
+        if is_turn_boundary is not None:
+            turn_boundary_list.extend(bool(flag) for flag in is_turn_boundary[ep_idx])
 
     if not all_transitions:
         return [], [], []
@@ -1615,6 +1654,12 @@ def compute_gae(
         valid_mask=np.ones((t_len, 1), dtype=np.bool_),
         gamma=gamma,
         gae_lambda=gae_lambda,
+        is_turn_boundary=(
+            np.asarray(turn_boundary_list, dtype=np.bool_).reshape(t_len, 1)
+            if is_turn_boundary is not None
+            else None
+        ),
+        gamma_intra=gamma_intra,
     )
     return (
         all_transitions,

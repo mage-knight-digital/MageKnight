@@ -94,6 +94,40 @@ class GaeBootstrapTest(unittest.TestCase):
         self.assertAlmostEqual(advantages[0], 1.0 + 0.9 * 7.0 - 2.0)
         self.assertAlmostEqual(returns[0], 1.0 + 0.9 * 7.0)
 
+    def test_compute_gae_with_turn_boundaries_and_config_validation(self) -> None:
+        t0 = Transition(encoded_step=None, action_index=0, log_prob=0.0, value=1.0, reward=1.0)  # type: ignore[arg-type]
+        t1 = Transition(encoded_step=None, action_index=0, log_prob=0.0, value=2.0, reward=3.0)  # type: ignore[arg-type]
+        t2 = Transition(encoded_step=None, action_index=0, log_prob=0.0, value=0.5, reward=4.0)  # type: ignore[arg-type]
+
+        _, adv, ret = compute_gae(
+            [[t0, t1, t2]],
+            gamma=0.5,
+            gae_lambda=1.0,
+            terminated=[True],
+            is_turn_boundary=[[False, True, True]],
+            gamma_intra=1.0,
+        )
+        # t2 terminal: ret[2] = 4.0; t1 boundary (g=0.5): 3.0 + 0.5 * 4.0 = 5.0; t0 intra (g=1.0): 1.0 + 1.0 * 5.0 = 6.0
+        self.assertAlmostEqual(ret[2], 4.0)
+        self.assertAlmostEqual(ret[1], 5.0)
+        self.assertAlmostEqual(ret[0], 6.0)
+        self.assertAlmostEqual(adv[0], 6.0 - 1.0)
+
+        with self.assertRaisesRegex(ValueError, "is_turn_boundary"):
+            compute_gae(
+                [[t0, t1]],
+                gamma=0.9,
+                gae_lambda=0.95,
+                is_turn_boundary=[[False]],
+                gamma_intra=1.0,
+            )
+
+        for bad_gamma in (0.0, -0.1, 1.1):
+            with self.assertRaises(ValueError):
+                PolicyGradientConfig(gamma=bad_gamma)
+            with self.assertRaises(ValueError):
+                PolicyGradientConfig(gamma_intra=bad_gamma)
+
 
 class CurriculumPhaseTerminationTest(unittest.TestCase):
     def test_phase_can_override_global_early_termination(self) -> None:
@@ -366,6 +400,7 @@ class _DeterministicTestPolicy(ReinforcePolicy):
             hidden_size=32,
             embedding_dim=8,
             gamma=0.95,
+            gamma_intra=0.95,
             device="cpu",
         ))
         self.last_step_info = None
@@ -923,6 +958,49 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertTrue((run_dir / "run_config.json").exists())
+
+    def test_cli_gamma_intra_propagates_to_config_and_compute_gae_matrix(self) -> None:
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+        from mage_knight_sdk.sim.rl.vec_env_runner import compute_gae_matrix as real_compute_gae_matrix
+
+        observed_gamma_intra: list[float | None] = []
+
+        def spy_compute_gae_matrix(*args: Any, **kwargs: Any) -> Any:
+            observed_gamma_intra.append(kwargs.get("gamma_intra"))
+            return real_compute_gae_matrix(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run_gamma_intra"
+            with patch(
+                "mage_knight_sdk.sim.rl.vec_env_runner.compute_gae_matrix",
+                side_effect=spy_compute_gae_matrix,
+            ):
+                exit_code = main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "2",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--max-steps", "4",
+                    "--gamma", "0.97",
+                    "--gamma-intra", "0.995",
+                    "--hidden-size", "32",
+                    "--embedding-dim", "8",
+                    "--d-model", "32",
+                    "--device", "cpu",
+                    "--no-final-checkpoint",
+                    "--checkpoint-dir", str(run_dir),
+                ])
+
+            self.assertEqual(exit_code, 0)
+            manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+
+        self.assertAlmostEqual(manifest["policy_config"]["gamma"], 0.97)
+        self.assertAlmostEqual(manifest["policy_config"]["gamma_intra"], 0.995)
+        self.assertGreaterEqual(len(observed_gamma_intra), 1)
+        self.assertTrue(all(g == 0.995 for g in observed_gamma_intra))
 
     def test_hard_limit_bootstrap_failure_keeps_breakdown_matching_transitions(self) -> None:
         from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game_ppo

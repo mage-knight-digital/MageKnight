@@ -960,9 +960,14 @@ def collect_fixed_horizon_rollout(
 
         for i in range(num_envs):
             acc = tracker.reward_accumulators[i]
+            step_gamma = (
+                policy.config.gamma
+                if is_turn_boundary is None or bool(is_turn_boundary[i])
+                else policy.config.gamma_intra
+            )
             reward = acc.record_step(
                 reward_config,
-                policy.config.gamma,
+                step_gamma,
                 StepRewardSignals(
                     fame_delta=int(fame_deltas[i]),
                     new_hexes=int(new_hexes[i]),
@@ -1096,6 +1101,7 @@ def compute_gae_matrix(
     gae_lambda: float,
     *,
     rewards: np.ndarray | None = None,
+    gamma_intra: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Vectorized GAE over a (T, N) RolloutBatch with exact horizon & truncation semantics."""
     advantages, returns = compute_gae_arrays(
@@ -1109,5 +1115,7 @@ def compute_gae_matrix(
         valid_mask=batch.valid_mask,
         gamma=gamma,
         gae_lambda=gae_lambda,
+        is_turn_boundary=batch.is_turn_boundary if gamma_intra is not None else None,
+        gamma_intra=gamma_intra,
     )
     return advantages.astype(np.float32), returns.astype(np.float32)

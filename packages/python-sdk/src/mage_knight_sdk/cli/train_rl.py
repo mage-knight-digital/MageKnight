@@ -203,7 +203,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--expansions", nargs="*", default=None, help="Optional expansion names to enable on top of scenario defaults (e.g. lost_legion krang)")
 
     parser.add_argument("--learning-rate", type=float, default=3e-4, help="Adam learning rate")
-    parser.add_argument("--gamma", type=float, default=0.99, help="Discount factor")
+    parser.add_argument("--gamma", type=float, default=0.99, help="Turn-boundary discount factor (default: 0.99)")
+    parser.add_argument("--gamma-intra", type=float, default=1.0, help="Intra-turn discount factor (default: 1.0)")
     parser.add_argument("--entropy-coef", type=float, default=0.03, help="Entropy regularization coefficient")
     parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
     parser.add_argument("--hidden-size", type=int, default=128, help="Hidden size for action scoring network")
@@ -490,6 +491,7 @@ def main(argv: list[str] | None = None) -> int:
             verify_mk_python_versions()
             policy_config = PolicyGradientConfig(
                 gamma=args.gamma,
+                gamma_intra=args.gamma_intra,
                 learning_rate=args.learning_rate,
                 entropy_coefficient=args.entropy_coef,
                 critic_coefficient=args.critic_coef,
@@ -558,6 +560,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"PPO: num_envs={effective_envs} rollout_steps={args.rollout_steps} "
                 f"ppo_epochs={args.ppo_epochs} clip={args.clip_epsilon} "
+                f"gamma={policy.config.gamma} gamma_intra={policy.config.gamma_intra} "
                 f"gae_lambda={args.gae_lambda} bf16={bf16_active}"
             )
         else:
@@ -1052,6 +1055,7 @@ def _train_curriculum(
                     args.gamma,
                     args.gae_lambda,
                     rewards=norm_rewards,
+                    gamma_intra=policy.config.gamma_intra,
                 )
 
                 # Linear LR decay (based on total progress across all phases)
