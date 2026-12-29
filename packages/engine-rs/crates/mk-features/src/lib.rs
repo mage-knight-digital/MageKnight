@@ -27,8 +27,10 @@ pub use types::{
     HEX_SCALAR_DIM, MAP_ENEMY_SCALAR_DIM, SITE_SCALAR_DIM, STATE_SCALAR_DIM, UNIT_SCALAR_DIM,
 };
 pub use v2::{
-    encode_state_v2, EntityIndexMap, EntityTokenV2, EntityType, OfferKind, StateFeaturesV2,
-    ENTITY_SCALAR_DIM_V2, NUM_ENTITY_TYPES_V2, NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
+    encode_actions_v2, encode_state_v2, encode_step_v2, resolve_action_entity_pointers,
+    ActionEntityPointers, ActionFeaturesV2, EncodedStepV2, EntityIndexMap, EntityTokenV2,
+    EntityType, OfferKind, StateFeaturesV2, ENTITY_SCALAR_DIM_V2, NUM_ENTITY_TYPES_V2,
+    NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
 };
 pub use vocab::{
     ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, FEATURE_VOCABULARY_VERSION, MODE_VOCAB, SITE_VOCAB,
