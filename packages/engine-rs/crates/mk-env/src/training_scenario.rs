@@ -644,9 +644,10 @@ fn try_setup_exploration_drill(
 mod tests {
     use super::*;
     use mk_data::cards::{
-        CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_IMPROVISATION, CARD_RAGE, CARD_STAMINA,
+        CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_FIREBALL, CARD_IMPROVISATION, CARD_RAGE,
+        CARD_STAMINA,
     };
-    use mk_data::enemies::ENEMY_DIGGERS;
+    use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN};
     use mk_data::enemy_piles::format_enemy_token_id;
     use mk_data::units::UNIT_PEASANTS;
 
@@ -1599,15 +1600,15 @@ mod tests {
 
     #[test]
     fn combat_drill_applies_player_level_hand_limit_and_city_color() {
-        let json = r#"{
+        let payload = serde_json::json!({
             "type": "CombatDrill",
-            "enemy_tokens": ["guardsmen_1"],
+            "enemy_tokens": [format_enemy_token_id(ENEMY_GUARDSMEN, 1)],
             "is_fortified": true,
-            "extra_cards": ["fireball"],
+            "extra_cards": [CARD_FIREBALL],
             "player_level": 8,
-            "city_color": "blue"
-        }"#;
-        let scenario: TrainingScenario = serde_json::from_str(json).unwrap();
+            "city_color": BasicManaColor::Blue
+        });
+        let scenario: TrainingScenario = serde_json::from_value(payload).unwrap();
         let result = try_create_training_game_for_scenario(
             42,
             Hero::Arythea,
