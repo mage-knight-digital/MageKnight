@@ -519,6 +519,15 @@ fn is_conquered_city_or_camp(state: &GameState, site: &mk_types::state::Site) ->
                 && state.scenario_config.uses_volkare_camp_city_replacement()))
 }
 
+/// Returns `true` when `coord` is the canonical city anchor (not a Megapolis partner hex),
+/// without allocating a `HexCoord::key()` string.
+fn is_city_anchor(state: &GameState, coord: mk_types::hex::HexCoord) -> bool {
+    !state.cities.iter().any(|(left_key, city)| {
+        city.partner_coord == Some(coord)
+            && state.map.hexes.get(left_key).is_some_and(|h| h.coord != coord)
+    })
+}
+
 /// Number of conquered cities on the map (each Megapolis counts once via its anchor hex,
 /// plus conquered Volkare's Camp in city-replacement variants).
 pub fn conquered_city_count(state: &GameState) -> u32 {
@@ -527,11 +536,10 @@ pub fn conquered_city_count(state: &GameState) -> u32 {
         .hexes
         .values()
         .filter(|hex| {
-            crate::movement::city_anchor_coord(state, hex.coord) == hex.coord
-                && hex
-                    .site
-                    .as_ref()
-                    .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered)
+            hex.site
+                .as_ref()
+                .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered)
+                && is_city_anchor(state, hex.coord)
         })
         .count() as u32;
     let camp = u32::from(
@@ -885,7 +893,8 @@ struct ObjectiveProgress {
     completed_all_label: &'static str,
 }
 
-/// Count `(site_shields, leader_shields, highest_marked_level)` for one player and faction.
+/// Count `(site_shields, leader_shields, highest_marked_level)` for one player and faction
+/// without heap allocations.
 fn player_faction_token_counts(
     state: &GameState,
     player_id: &mk_types::ids::PlayerId,
@@ -893,27 +902,38 @@ fn player_faction_token_counts(
 ) -> (u32, u32, u8) {
     use mk_types::enums::Faction;
 
-    let site_shields = state
-        .map
-        .hexes
-        .values()
-        .filter(|hex| {
-            crate::movement::get_effective_site_type(state, hex.coord).is_some_and(|st| match faction {
-                Faction::Elementalist => {
-                    matches!(st, SiteType::MagicalGlade | SiteType::HiddenValley)
-                }
-                Faction::DarkCrusaders => {
-                    matches!(st, SiteType::Graveyard | SiteType::Necropolis)
-                }
-            })
-        })
-        .map(|hex| {
-            hex.shield_tokens
-                .iter()
-                .filter(|id| *id == player_id)
-                .count() as u32
-        })
-        .sum::<u32>();
+    let mut site_shields = 0u32;
+    for hex in state.map.hexes.values() {
+        if hex.shield_tokens.is_empty() {
+            continue;
+        }
+        let player_shields = hex
+            .shield_tokens
+            .iter()
+            .filter(|id| *id == player_id)
+            .count() as u32;
+        if player_shields == 0 {
+            continue;
+        }
+        let effective_site = state
+            .map
+            .overlay_tiles
+            .values()
+            .find(|o| o.coord == hex.coord)
+            .map(|o| mk_data::sites::get_overlay_properties(o.overlay_type).site_type)
+            .or_else(|| hex.site.as_ref().map(|s| s.site_type));
+        let matches_faction = effective_site.is_some_and(|st| match faction {
+            Faction::Elementalist => {
+                matches!(st, SiteType::MagicalGlade | SiteType::HiddenValley)
+            }
+            Faction::DarkCrusaders => {
+                matches!(st, SiteType::Graveyard | SiteType::Necropolis)
+            }
+        });
+        if matches_faction {
+            site_shields += player_shields;
+        }
+    }
 
     let mut leader_shields = 0u32;
     let mut highest_level = 0u8;
@@ -1046,11 +1066,10 @@ fn objective_progress(state: &GameState, objective_id: &str) -> Option<Objective
             // Every player must be the leader of at least one conquered city (or Camp).
             let every_player_participated = state.players.iter().all(|player| {
                 state.map.hexes.values().any(|hex| {
-                    crate::movement::city_anchor_coord(state, hex.coord) == hex.coord
-                        && hex
-                            .site
-                            .as_ref()
-                            .is_some_and(|s| is_conquered_city_or_camp(state, s))
+                    hex.site
+                        .as_ref()
+                        .is_some_and(|s| is_conquered_city_or_camp(state, s))
+                        && is_city_anchor(state, hex.coord)
                         && crate::end_turn::resolve_city_leader(&hex.shield_tokens)
                             == Some(&player.id)
                 })
@@ -1565,14 +1584,14 @@ pub fn calculate_solo_live_score(state: &GameState) -> SoloLiveScore {
                 let mut led = 0u32;
                 let mut participated = 0u32;
                 for hex in state.map.hexes.values() {
-                    if crate::movement::city_anchor_coord(state, hex.coord) != hex.coord {
+                    if hex.shield_tokens.is_empty() {
                         continue;
                     }
                     let is_conquered_city = hex
                         .site
                         .as_ref()
                         .is_some_and(|s| is_conquered_city_or_camp(state, s));
-                    if !is_conquered_city || hex.shield_tokens.is_empty() {
+                    if !is_conquered_city || !is_city_anchor(state, hex.coord) {
                         continue;
                     }
                     let leader = crate::end_turn::resolve_city_leader(&hex.shield_tokens);

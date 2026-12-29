@@ -886,15 +886,6 @@ impl GameEngine {
 // PyVecEnv — vectorized environment for batched RL training
 // =============================================================================
 
-/// Vectorized environment running N parallel Mage Knight games.
-///
-/// Uses Rayon for parallel stepping and encoding. Returns numpy arrays
-/// via Python dicts for efficient batched neural network forward passes.
-///
-///     from mk_python import PyVecEnv
-///     env = PyVecEnv(num_envs=16, base_seed=42)
-///     batch = env.encode_batch()        # dict of numpy arrays
-///     result = env.step_batch(actions)   # dict of numpy arrays
 /// Cached NumPy callables/dtypes for fast zero-copy `PyByteArray` -> `ndarray` export.
 struct NumpyFfi {
     frombuffer: Py<PyAny>,
@@ -915,6 +906,15 @@ impl NumpyFfi {
     }
 }
 
+/// Vectorized environment running N parallel Mage Knight games.
+///
+/// Uses Rayon for parallel stepping and encoding. Returns numpy arrays
+/// via Python dicts for efficient batched neural network forward passes.
+///
+///     from mk_python import PyVecEnv
+///     env = PyVecEnv(num_envs=16, base_seed=42)
+///     batch = env.encode_batch()        # dict of numpy arrays
+///     result = env.step_batch(actions)   # dict of numpy arrays
 #[pyclass]
 struct PyVecEnv {
     inner: VecEnv,

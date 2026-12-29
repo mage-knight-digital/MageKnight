@@ -242,63 +242,104 @@ class TestPyVecEnv(unittest.TestCase):
             solo.step_batch([0])
 
     def test_random_hero_rotates_all_seven_heroes_on_create_and_reset(self) -> None:
-        all_heroes = [
-            "arythea", "tovak", "goldyx", "norowas", "wolfhawk", "krang", "braevalar",
-        ]
+        from mage_knight_sdk.sim.hero_selection import ALL_HEROES
+
+        hero_count = len(ALL_HEROES)
+        canonical_heroes = self.PyVecEnv(
+            num_envs=hero_count,
+            base_seed=0,
+            hero="random",
+            scenario_id="solo_conquest",
+        ).heroes()
+        self.assertEqual(len(canonical_heroes), hero_count)
+        self.assertEqual(set(canonical_heroes), set(ALL_HEROES))
+
         base_seed = 3
         env = self.PyVecEnv(
-            num_envs=7,
+            num_envs=hero_count,
             base_seed=base_seed,
             hero="RANDOM",
             max_steps=1,
             scenario_id="solo_conquest",
         )
-        expected_initial = [all_heroes[(base_seed + i) % 7] for i in range(7)]
+        expected_initial = [canonical_heroes[(base_seed + i) % hero_count] for i in range(hero_count)]
         self.assertEqual(env.heroes(), expected_initial)
-        self.assertEqual(env.seeds(), [base_seed + i for i in range(7)])
+        self.assertEqual(env.seeds(), [base_seed + i for i in range(hero_count)])
 
         # Auto-reset rotates heroes deterministically with the new seeds
-        res = env.step_batch([0] * 7)
+        res = env.step_batch([0] * hero_count)
         self.assertTrue(bool(np.all(res["dones"])))
         new_seeds = env.seeds()
-        self.assertEqual(new_seeds, [base_seed + 7 + i for i in range(7)])
-        self.assertEqual(env.heroes(), [all_heroes[s % 7] for s in new_seeds])
+        self.assertEqual(new_seeds, [base_seed + hero_count + i for i in range(hero_count)])
+        self.assertEqual(env.heroes(), [canonical_heroes[s % hero_count] for s in new_seeds])
 
     def test_gil_release_allows_concurrent_python_thread_progress(self) -> None:
+        import json
         import threading
+        import time
 
-        n = 128
-        env = self.PyVecEnv(num_envs=n, base_seed=1, hero="random", scenario_id="solo_conquest")
-        stop = threading.Event()
-        started = threading.Event()
-        in_step_batch = False
-        ticks_during_step = 0
+        def assert_gil_released_during(label: str, fn) -> None:
+            stop = threading.Event()
+            started = threading.Event()
+            timestamps: list[float] = []
 
-        def counter_thread() -> None:
-            nonlocal ticks_during_step
-            started.set()
-            while not stop.is_set():
-                if in_step_batch:
-                    ticks_during_step += 1
+            def sampler() -> None:
+                started.set()
+                while not stop.is_set():
+                    timestamps.append(time.perf_counter())
 
-        worker = threading.Thread(target=counter_thread)
-        worker.start()
-        self.assertTrue(started.wait(timeout=5.0))
-        try:
-            actions = [0] * n
-            for _ in range(30):
-                in_step_batch = True
-                env.step_batch(actions)
-                in_step_batch = False
-        finally:
-            stop.set()
-            worker.join(timeout=5.0)
+            worker = threading.Thread(target=sampler)
+            worker.start()
+            self.assertTrue(started.wait(timeout=5.0))
+            try:
+                t0 = time.perf_counter()
+                fn()
+                t1 = time.perf_counter()
+            finally:
+                stop.set()
+                worker.join(timeout=5.0)
 
-        self.assertGreaterEqual(
-            ticks_during_step,
-            100,
-            f"background Python thread made insufficient progress ({ticks_during_step} ticks) during step_batch (GIL not released)",
+            elapsed = t1 - t0
+            inside = [ts for ts in timestamps if t0 < ts < t1]
+            self.assertGreaterEqual(
+                len(inside),
+                2,
+                f"{label}: worker recorded only {len(inside)} timestamps inside {elapsed*1000:.2f}ms call",
+            )
+            boundaries = [t0, *inside, t1]
+            max_gap = max(b - a for a, b in zip(boundaries, boundaries[1:]))
+            # If Rust held the GIL for the native call, the worker would freeze for the
+            # entire native duration (max_gap >= ~0.95 * elapsed).
+            self.assertLess(
+                max_gap,
+                0.75 * elapsed,
+                f"{label}: worker stalled for {max_gap*1000:.2f}ms out of {elapsed*1000:.2f}ms (GIL not released)",
+            )
+
+        # 1. PyVecEnv.__new__ has zero post-detach Python FFI work before returning
+        assert_gil_released_during(
+            "PyVecEnv.__new__",
+            lambda: self.PyVecEnv(
+                num_envs=256, base_seed=1, hero="random", scenario_id="solo_conquest",
+            ),
         )
+
+        # 2. step_batch with combat_oracle on 256 CombatDrill envs spends >95% time inside Rust
+        drill_json = json.dumps({
+            "type": "CombatDrill",
+            "enemy_tokens": ["diggers_1"],
+            "is_fortified": False,
+        })
+        drill_env = self.PyVecEnv(
+            num_envs=256,
+            base_seed=1,
+            hero="arythea",
+            max_steps=50,
+            scenario=drill_json,
+            combat_oracle=True,
+        )
+        actions = [0] * 256
+        assert_gil_released_during("PyVecEnv.step_batch", lambda: drill_env.step_batch(actions))
 
 
 class TestSearchStateApi(unittest.TestCase):
