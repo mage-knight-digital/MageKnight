@@ -41,6 +41,7 @@ DEFAULT_FLAGS=(
     --seed 1
     --ppo
     --curriculum default
+    --hero arythea
     --hidden-size 512
     --embedding-dim 16
     --num-hidden-layers 2

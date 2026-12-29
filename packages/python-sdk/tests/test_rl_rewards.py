@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from mage_knight_sdk.cli.train_rl import (
+    RunningMeanStd,
     _TBWriter,
     _append_metrics_log,
     _write_run_manifest,
@@ -806,6 +807,8 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
                 exit_code = main([
                     "--curriculum",
                     "exploration",
+                    "--hero",
+                    "arythea",
                     "--checkpoint-dir",
                     str(run_dir),
                     "--tile-explore-bonus",
@@ -820,6 +823,8 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(manifest["curriculum"]["hero"], "arythea")
 
         self.assertEqual(len(captured), 1)
         schedule = captured[0]
@@ -1266,3 +1271,253 @@ class GenerateReplaysScriptTest(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             self.assertEqual(list(out_dir.glob("*.json")), [])
             self.assertNotIn("--replay", stdout.getvalue())
+
+
+class RunningMeanStdContractTest(unittest.TestCase):
+    def test_zero_invariance_sign_preservation_and_additivity_after_skewed_updates(self) -> None:
+        for skewed_batch in ([10.0] * 50 + [0.0] * 10, [-10.0] * 50 + [0.0] * 10):
+            with self.subTest(first_val=skewed_batch[0]):
+                rms = RunningMeanStd()
+                rms.update(skewed_batch)
+
+                # Zero invariance and sign preservation (no mean subtraction).
+                self.assertEqual(rms.normalize([0.0]), [0.0])
+                self.assertGreater(rms.normalize([0.25])[0], 0.0)
+                self.assertLess(rms.normalize([-0.25])[0], 0.0)
+
+                # Exact component additivity: normalize([a + b])[0] == norm(a) + norm(b).
+                a, b = 3.5, -1.25
+                self.assertAlmostEqual(
+                    rms.normalize([a + b])[0],
+                    rms.normalize_component(a) + rms.normalize_component(b),
+                    places=12,
+                )
+
+    def test_constant_nonzero_batch_and_negative_zero_var_guard(self) -> None:
+        rms_neg = RunningMeanStd()
+        rms_neg.update([-0.01] * 64)
+        normalized_neg = rms_neg.normalize([-0.01] * 64)
+        for val in normalized_neg:
+            self.assertAlmostEqual(val, -1.0, places=9)
+
+        rms_pos = RunningMeanStd()
+        rms_pos.update([0.05] * 64)
+        normalized_pos = rms_pos.normalize([0.05] * 64)
+        for val in normalized_pos:
+            self.assertAlmostEqual(val, 1.0, places=9)
+
+        # Negative-zero variance from floating-point cancellation must not raise TypeError.
+        rms_zero_mean = RunningMeanStd()
+        rms_zero_mean.update([0.0] * 16)
+        rms_zero_mean.var = -1e-18
+        self.assertEqual(rms_zero_mean.normalize([0.0]), [0.0])
+        self.assertAlmostEqual(rms_zero_mean.normalize_component(0.0), 0.0)
+
+        rms_neg.var = -1e-18
+        self.assertAlmostEqual(rms_neg.normalize([-0.01])[0], -1.0, places=9)
+
+        # Cold-start (count == 0) is identity scaling, and state_dict round-trips.
+        cold = RunningMeanStd()
+        self.assertEqual(cold.normalize([0.0, 2.5, -1.5]), [0.0, 2.5, -1.5])
+        restored = RunningMeanStd()
+        restored.load_state_dict(rms_neg.state_dict())
+        self.assertAlmostEqual(restored.normalize([-0.01])[0], -1.0, places=9)
+
+
+class CurriculumHeroValidationTest(unittest.TestCase):
+    def _write_adaptive_plan(self, path: Path, hero: str = "tovak") -> Path:
+        payload = {
+            "schema_version": 1,
+            "plan_type": "adaptive_curriculum",
+            "source_suite_id": "test-suite",
+            "source_suite_hash": "abc123",
+            "target_success_band": [0.4, 0.7],
+            "requirements": {"combat_oracle": False, "commerce_oracle": False},
+            "phases": [
+                {
+                    "name": "p1",
+                    "hero": hero,
+                    "episodes": 2,
+                    "max_steps": 10,
+                    "early_term_fame_step": 0,
+                    "scenario": None,
+                    "reward_config": {},
+                }
+            ],
+        }
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def test_builtin_curriculum_rejects_omitted_or_random_hero_before_creating_run_dir(self) -> None:
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+
+        for extra_args in ([], ["--hero", "random"], ["--hero", "RANDOM"]):
+            with self.subTest(extra_args=extra_args), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "should_not_exist"
+                stderr = io.StringIO()
+                with (
+                    patch(
+                        "mage_knight_sdk.cli.train_rl._train_curriculum",
+                        side_effect=AssertionError("must reject --hero random before training"),
+                    ),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    rc = main([
+                        "--curriculum",
+                        "exploration",
+                        "--checkpoint-dir",
+                        str(run_dir),
+                        *extra_args,
+                    ])
+                self.assertEqual(rc, 2)
+                self.assertIn("--hero", stderr.getvalue())
+                self.assertFalse(run_dir.exists())
+
+    def test_builtin_curriculum_explicit_hero_updates_banner_and_manifest(self) -> None:
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+
+        captured_schedules: list[CurriculumSchedule | None] = []
+
+        def fake_train_curriculum(
+            _args: argparse.Namespace,
+            _policy: ReinforcePolicy,
+            _checkpoint_dir: Path,
+            _metrics_path: Path,
+            _tb: _TBWriter | None = None,
+            _resume_offset: int = 0,
+            _resume_norm: dict[str, object] | None = None,
+            resolved_schedule: CurriculumSchedule | None = None,
+        ) -> int:
+            captured_schedules.append(resolved_schedule)
+            return 0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "explicit_hero_run"
+            stdout = io.StringIO()
+            with (
+                patch("mage_knight_sdk.cli.train_rl._train_curriculum", side_effect=fake_train_curriculum),
+                contextlib.redirect_stdout(stdout),
+            ):
+                rc = main([
+                    "--curriculum",
+                    "exploration",
+                    "--hero",
+                    "Arythea",
+                    "--checkpoint-dir",
+                    str(run_dir),
+                ])
+
+            self.assertEqual(rc, 0)
+            manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(manifest["curriculum"]["hero"], "arythea")
+        self.assertIn("hero=arythea", stdout.getvalue())
+        self.assertNotIn("random (seeded rotation)", stdout.getvalue())
+        self.assertEqual(len(captured_schedules), 1)
+        assert captured_schedules[0] is not None
+        self.assertEqual(captured_schedules[0].hero, "arythea")
+
+    def test_adaptive_curriculum_plan_resolves_plan_hero_and_rejects_conflict(self) -> None:
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = self._write_adaptive_plan(Path(tmp) / "plan.json", hero="tovak")
+
+            # Default --hero random resolves schedule.hero cleanly and displays concrete hero.
+            ok_dir = Path(tmp) / "plan_ok"
+            stdout = io.StringIO()
+            with (
+                patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0),
+                contextlib.redirect_stdout(stdout),
+            ):
+                rc_ok = main([
+                    "--curriculum-plan",
+                    str(plan_path),
+                    "--checkpoint-dir",
+                    str(ok_dir),
+                ])
+            self.assertEqual(rc_ok, 0)
+            manifest = json.loads((ok_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["curriculum"]["hero"], "tovak")
+            self.assertIn("hero=tovak", stdout.getvalue())
+            self.assertNotIn("random (seeded rotation)", stdout.getvalue())
+
+            # Conflicting explicit --hero fails early with exit code 2 before creating run_dir.
+            bad_dir = Path(tmp) / "plan_conflict"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc_bad = main([
+                    "--curriculum-plan",
+                    str(plan_path),
+                    "--hero",
+                    "arythea",
+                    "--checkpoint-dir",
+                    str(bad_dir),
+                ])
+            self.assertEqual(rc_bad, 2)
+            self.assertIn("conflicts", stderr.getvalue())
+            self.assertFalse(bad_dir.exists())
+
+            # Invalid hero inside plan JSON or typo on built-in curriculum fails early before mkdir.
+            for bad_hero in ("", "  ", "random", "unknown_hero"):
+                with self.subTest(bad_plan_hero=bad_hero):
+                    bad_plan = self._write_adaptive_plan(Path(tmp) / "bad_plan.json", hero=bad_hero)
+                    invalid_dir = Path(tmp) / f"invalid_plan_{bad_hero.strip() or 'empty'}"
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err):
+                        rc_invalid = main([
+                            "--curriculum-plan",
+                            str(bad_plan),
+                            "--checkpoint-dir",
+                            str(invalid_dir),
+                        ])
+                    self.assertEqual(rc_invalid, 2)
+                    self.assertIn("Invalid adaptive plan hero", err.getvalue())
+                    self.assertFalse(invalid_dir.exists())
+
+            typo_dir = Path(tmp) / "typo_hero"
+            typo_err = io.StringIO()
+            with contextlib.redirect_stderr(typo_err):
+                rc_typo = main([
+                    "--curriculum",
+                    "exploration",
+                    "--hero",
+                    "not_a_hero",
+                    "--checkpoint-dir",
+                    str(typo_dir),
+                ])
+            self.assertEqual(rc_typo, 2)
+            self.assertIn("Unknown --hero", typo_err.getvalue())
+            self.assertFalse(typo_dir.exists())
+
+    def test_scripts_train_default_flags_include_explicit_hero(self) -> None:
+        import subprocess
+        from mage_knight_sdk.cli.train_rl import _build_parser
+
+        train_script = Path(__file__).resolve().parents[1] / "scripts" / "train"
+        # Extract DEFAULT_FLAGS array verbatim via bash so comments/spacing don't fool parsing.
+        proc = subprocess.run(
+            [
+                "bash",
+                "-c",
+                "eval \"$(awk '/^DEFAULT_FLAGS=\\(/,/^\\)/' \"$1\")\"; printf '%s\\n' \"${DEFAULT_FLAGS[@]}\"",
+                "--",
+                str(train_script),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        default_argv = proc.stdout.splitlines()
+        parsed = _build_parser().parse_args(default_argv)
+        self.assertEqual(parsed.curriculum, "default")
+        self.assertEqual(parsed.hero, "arythea")
