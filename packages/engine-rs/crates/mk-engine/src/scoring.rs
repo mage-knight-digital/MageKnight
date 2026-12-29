@@ -521,7 +521,7 @@ fn is_conquered_city_or_camp(state: &GameState, site: &mk_types::state::Site) ->
 
 /// Number of conquered cities on the map (each Megapolis counts once via its anchor hex,
 /// plus conquered Volkare's Camp in city-replacement variants).
-fn conquered_city_count(state: &GameState) -> u32 {
+pub fn conquered_city_count(state: &GameState) -> u32 {
     let cities = state
         .map
         .hexes
@@ -741,13 +741,9 @@ fn calculate_module_results_for_groups(
                 }
             }
             ScoringModuleConfig::Volkare(config) => {
-                let remaining_cards = state
-                    .volkare
-                    .as_ref()
-                    .map_or(0, |v| v.deed_deck.len() as i32);
+                let (remaining_cards, points) =
+                    volkare_module_points(state, config, objective_completed == Some(true));
                 let result = if objective_completed == Some(true) {
-                    let subtotal = config.base_bonus + (remaining_cards * config.points_per_card);
-                    let points = (subtotal as f32 * config.race_multiplier).round() as i32;
                     ModuleScoreResult {
                         module_type: ScoringModuleType::Volkare,
                         points,
@@ -889,6 +885,49 @@ struct ObjectiveProgress {
     completed_all_label: &'static str,
 }
 
+/// Count `(site_shields, leader_shields, highest_marked_level)` for one player and faction.
+fn player_faction_token_counts(
+    state: &GameState,
+    player_id: &mk_types::ids::PlayerId,
+    faction: mk_types::enums::Faction,
+) -> (u32, u32, u8) {
+    use mk_types::enums::Faction;
+
+    let site_shields = state
+        .map
+        .hexes
+        .values()
+        .filter(|hex| {
+            crate::movement::get_effective_site_type(state, hex.coord).is_some_and(|st| match faction {
+                Faction::Elementalist => {
+                    matches!(st, SiteType::MagicalGlade | SiteType::HiddenValley)
+                }
+                Faction::DarkCrusaders => {
+                    matches!(st, SiteType::Graveyard | SiteType::Necropolis)
+                }
+            })
+        })
+        .map(|hex| {
+            hex.shield_tokens
+                .iter()
+                .filter(|id| *id == player_id)
+                .count() as u32
+        })
+        .sum::<u32>();
+
+    let mut leader_shields = 0u32;
+    let mut highest_level = 0u8;
+    if let Some(leader) = state.faction_leaders.get(&faction) {
+        for (&lvl, owner) in &leader.marked_levels {
+            if owner == player_id {
+                leader_shields += 1;
+                highest_level = highest_level.max(lvl);
+            }
+        }
+    }
+    (site_shields, leader_shields, highest_level)
+}
+
 /// Score a Shades of Tezla competitive faction module ("Greatest Enemy").
 ///
 /// Counts each player's shields on faction-affiliated sites (Glade/HiddenValley for
@@ -907,51 +946,11 @@ fn score_faction_module(
         FACTION_DARK_CRUSADERS_SCORING_ID => Faction::DarkCrusaders,
         _ => return None,
     };
-    let leader_marked = state
-        .faction_leaders
-        .get(&faction)
-        .map(|l| &l.marked_levels);
 
     let per_player: Vec<(u32, u32, u8)> = state
         .players
         .iter()
-        .map(|player| {
-            let site_shields = state
-                .map
-                .hexes
-                .values()
-                .filter(|hex| {
-                    crate::movement::get_effective_site_type(state, hex.coord).is_some_and(|st| {
-                        match faction {
-                            Faction::Elementalist => {
-                                matches!(st, SiteType::MagicalGlade | SiteType::HiddenValley)
-                            }
-                            Faction::DarkCrusaders => {
-                                matches!(st, SiteType::Graveyard | SiteType::Necropolis)
-                            }
-                        }
-                    })
-                })
-                .map(|hex| {
-                    hex.shield_tokens
-                        .iter()
-                        .filter(|id| *id == &player.id)
-                        .count() as u32
-                })
-                .sum::<u32>();
-
-            let mut leader_shields = 0u32;
-            let mut highest_level = 0u8;
-            if let Some(marked) = leader_marked {
-                for (&lvl, owner) in marked {
-                    if owner == &player.id {
-                        leader_shields += 1;
-                        highest_level = highest_level.max(lvl);
-                    }
-                }
-            }
-            (site_shields, leader_shields, highest_level)
-        })
+        .map(|player| player_faction_token_counts(state, &player.id, faction))
         .collect();
 
     let per_group: Vec<(u32, u32, u8)> = groups
@@ -1258,6 +1257,385 @@ fn score_time_efficiency(
         points,
         breakdown,
         title: None,
+    }
+}
+
+fn volkare_module_points(
+    state: &GameState,
+    config: &VolkareModuleConfig,
+    objective_completed: bool,
+) -> (i32, i32) {
+    let remaining_cards = state
+        .volkare
+        .as_ref()
+        .map_or(0, |v| v.deed_deck.len() as i32);
+    if objective_completed {
+        let subtotal = config.base_bonus + (remaining_cards * config.points_per_card);
+        let points = (subtotal as f32 * config.race_multiplier).round() as i32;
+        (remaining_cards, points)
+    } else {
+        (remaining_cards, 0)
+    }
+}
+
+fn objective_completion_points(
+    state: &GameState,
+    config: &ObjectiveCompletionModuleConfig,
+) -> i32 {
+    let mut total = 0i32;
+    let mut all_completed = !config.objectives.is_empty();
+    for objective in &config.objectives {
+        let Some(progress) = objective_progress(state, &objective.id) else {
+            all_completed = false;
+            continue;
+        };
+        let is_complete = progress.total > 0 && progress.completed >= progress.total;
+        if !is_complete {
+            all_completed = false;
+        }
+        total += progress.completed as i32 * objective.points_each;
+        if let Some(bonus) = objective.all_completed_bonus {
+            if is_complete {
+                total += bonus;
+            }
+        }
+        if let Some(bonus) = objective.every_player_participated_bonus {
+            if progress.every_player_participated {
+                total += bonus;
+            }
+        }
+        if let Some(bonus) = objective.every_player_completed_all_bonus {
+            if progress.every_player_completed_all {
+                total += bonus;
+            }
+        }
+    }
+    if all_completed {
+        if let Some(bonus) = config.all_objectives_completed_bonus {
+            total += bonus;
+        }
+    }
+    total
+}
+
+fn time_efficiency_points(
+    state: &GameState,
+    config: &TimeEfficiencyModuleConfig,
+    objective_completed: bool,
+) -> i32 {
+    if !objective_completed {
+        return 0;
+    }
+    let mut total = 0i32;
+    if config.points_per_early_round != 0 {
+        let early_rounds = state.scenario_config.total_rounds.saturating_sub(state.round);
+        total += early_rounds as i32 * config.points_per_early_round;
+    }
+    let dummy_cards = state
+        .dummy_player
+        .as_ref()
+        .map_or(0, |dummy| dummy.deck.len() as u32);
+    total += dummy_cards as i32 * config.points_per_dummy_card;
+    if state.end_of_round_announced_by.is_none() {
+        total += config.bonus_if_round_not_announced;
+    }
+    total
+}
+
+fn count_player_owned_keeps_and_towers(
+    state: &GameState,
+    player_id: &mk_types::ids::PlayerId,
+) -> (u32, u32) {
+    let mut keeps = 0u32;
+    let mut towers = 0u32;
+    for hex in state.map.hexes.values() {
+        let Some(site) = hex.site.as_ref() else {
+            continue;
+        };
+        if !site.is_conquered || site.owner.as_ref() != Some(player_id) {
+            continue;
+        }
+        match site.site_type {
+            SiteType::Keep => keeps += 1,
+            SiteType::MageTower => towers += 1,
+            _ => {}
+        }
+    }
+    (keeps, towers)
+}
+
+// =============================================================================
+// Zero-allocation live solo score
+// =============================================================================
+
+/// Live score breakdown for a solo (1-player) game without heap allocations.
+///
+/// Mirrors `calculate_final_scores(state).player_results[0]` so vectorized RL
+/// environments can compute exact per-step `objective_score_deltas` and
+/// `game_score_deltas` without constructing breakdown strings or vectors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SoloLiveScore {
+    pub base_score: i32,
+    pub achievement_points: i32,
+    /// Sum of the 5 non-wound base achievement categories (excluding `GreatestBeating`).
+    pub achievement_points_no_wounds: i32,
+    /// Non-time scenario objective modules (e.g. `ObjectiveCompletion`, `Relic`,
+    /// `Volkare`, `VictoryPoints`, etc.).
+    pub objective_points: i32,
+    /// `TimeEfficiency` module points (only awarded when the scenario objective is completed).
+    pub time_efficiency_points: i32,
+    pub total_score: i32,
+}
+
+/// Compute `(non_wound_base_achievements, greatest_beating)` in a single pass over
+/// the player's owned cards and map hexes with zero heap allocations.
+fn solo_base_achievement_points(player: &PlayerState, state: &GameState) -> (i32, i32) {
+    let mut spells = 0i32;
+    let mut advanced_actions = 0i32;
+    let mut artifacts = 0i32;
+    let mut wounds = 0i32;
+
+    for card_id in owned_player_cards(player) {
+        if card_id.as_str() == CARD_WOUND {
+            wounds += 1;
+        } else if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
+            match card_def.card_type {
+                DeedCardType::Spell => spells += 1,
+                DeedCardType::AdvancedAction => advanced_actions += 1,
+                DeedCardType::Artifact => artifacts += 1,
+                _ => {}
+            }
+        }
+    }
+
+    let knowledge = spells * POINTS_PER_SPELL + advanced_actions * POINTS_PER_ADVANCED_ACTION;
+    let total_crystals = player.crystals.red as u32
+        + player.crystals.blue as u32
+        + player.crystals.green as u32
+        + player.crystals.white as u32;
+    let loot = artifacts * POINTS_PER_ARTIFACT + (total_crystals / CRYSTALS_PER_POINT) as i32;
+    let leader = calculate_greatest_leader(player);
+    let beating = wounds * POINTS_PER_WOUND;
+
+    let dungeon_tomb_pts = state
+        .scenario_config
+        .scoring_config
+        .as_ref()
+        .and_then(|sc| sc.achievements.overrides.get(&AchievementCategory::GreatestAdventurer))
+        .and_then(|o| o.dungeon_tomb_points_per_shield)
+        .map(|p| p as i32)
+        .unwrap_or(POINTS_PER_ADVENTURE_SHIELD);
+    let mut fortified_shields = 0i32;
+    let mut adventurer = 0i32;
+    for hex in state.map.hexes.values() {
+        if hex.shield_tokens.is_empty() {
+            continue;
+        }
+        let Some(ref site) = hex.site else {
+            continue;
+        };
+        let shields = hex
+            .shield_tokens
+            .iter()
+            .filter(|id| **id == player.id)
+            .count() as i32;
+        if shields == 0 {
+            continue;
+        }
+        if is_fortified_site(site.site_type) {
+            fortified_shields += shields;
+        } else if is_adventure_site(site.site_type) {
+            let pts_per_shield = if matches!(site.site_type, SiteType::Dungeon | SiteType::Tomb) {
+                dungeon_tomb_pts
+            } else {
+                POINTS_PER_ADVENTURE_SHIELD
+            };
+            adventurer += shields * pts_per_shield;
+        }
+    }
+    let pursuit_shields = state.volkare_camp.as_ref().map_or(0, |camp| {
+        camp.pursued_hexes
+            .values()
+            .filter(|id| **id == player.id)
+            .count() as i32
+    });
+    let conqueror = fortified_shields * POINTS_PER_FORTIFIED_SHIELD + pursuit_shields;
+
+    (knowledge + loot + leader + conqueror + adventurer, beating)
+}
+
+/// Compute the live official score for a solo (1-player) game with zero heap allocations.
+pub fn calculate_solo_live_score(state: &GameState) -> SoloLiveScore {
+    let Some(player) = state.players.first() else {
+        return SoloLiveScore::default();
+    };
+    let (achievement_points_no_wounds, greatest_beating) =
+        solo_base_achievement_points(player, state);
+
+    let Some(scoring_config) = state.scenario_config.scoring_config.as_ref() else {
+        let base_score = effective_fame(player);
+        return SoloLiveScore {
+            base_score,
+            achievement_points: 0,
+            achievement_points_no_wounds,
+            objective_points: 0,
+            time_efficiency_points: 0,
+            total_score: base_score,
+        };
+    };
+
+    let has_vp_module = scoring_config
+        .modules
+        .iter()
+        .any(|m| matches!(m, ScoringModuleConfig::VictoryPoints(_)));
+
+    let base_score = match scoring_config.base_score_mode {
+        BaseScoreMode::IndividualFame | BaseScoreMode::LowestFame => effective_fame(player),
+        BaseScoreMode::VictoryPoints if !has_vp_module => {
+            let (keeps, towers) = count_player_owned_keeps_and_towers(state, &player.id);
+            keeps as i32 * 3 + towers as i32 * 2
+        }
+        BaseScoreMode::VictoryPoints | BaseScoreMode::None => 0,
+    };
+
+    let achievement_points = if scoring_config.achievements.enabled {
+        let mut total = achievement_points_no_wounds + greatest_beating;
+        if scoring_config.achievements.mode == AchievementMode::Competitive {
+            for &category in &ALL_ACHIEVEMENT_CATEGORIES {
+                let default_bonus = get_title_config(category).winner_bonus;
+                total += scoring_config
+                    .achievements
+                    .overrides
+                    .get(&category)
+                    .and_then(|ovr| ovr.title_bonus)
+                    .unwrap_or(default_bonus);
+            }
+        }
+        total
+    } else {
+        0
+    };
+
+    let objective_completed = scenario_objective_completed(state) == Some(true);
+    let mut objective_points = 0i32;
+    let mut time_efficiency = 0i32;
+
+    for module in &scoring_config.modules {
+        match module {
+            ScoringModuleConfig::ObjectiveCompletion(config) => {
+                objective_points += objective_completion_points(state, config);
+            }
+            ScoringModuleConfig::TimeEfficiency(config) => {
+                time_efficiency += time_efficiency_points(state, config, objective_completed);
+            }
+            ScoringModuleConfig::Relic(config) => {
+                if config.title_name.is_none() {
+                    let total_pieces: u32 = state.players.iter().map(|p| p.relic_pieces).sum();
+                    objective_points += total_pieces as i32 * config.points_per_piece;
+                    if let Some(bonus) = config.every_player_found_bonus {
+                        if state.players.iter().all(|p| p.relic_pieces >= 1) {
+                            objective_points += bonus;
+                        }
+                    }
+                    if let Some(bonus) = config.all_pieces_found_bonus {
+                        if city_objective_completed(state) {
+                            objective_points += bonus;
+                        }
+                    }
+                } else {
+                    let base = player.relic_pieces as i32 * config.points_per_piece;
+                    let title = if base > 0 {
+                        config.title_bonus.unwrap_or_default()
+                    } else {
+                        0
+                    };
+                    objective_points += base + title;
+                }
+            }
+            ScoringModuleConfig::Volkare(config) => {
+                let (_, pts) = volkare_module_points(state, config, objective_completed);
+                objective_points += pts;
+            }
+            ScoringModuleConfig::VictoryPoints(config) => {
+                let (keeps, towers) = count_player_owned_keeps_and_towers(state, &player.id);
+                objective_points +=
+                    keeps as i32 * config.keep_points + towers as i32 * config.mage_tower_points;
+            }
+            ScoringModuleConfig::CityConquest(config) => {
+                let mut led = 0u32;
+                let mut participated = 0u32;
+                for hex in state.map.hexes.values() {
+                    if crate::movement::city_anchor_coord(state, hex.coord) != hex.coord {
+                        continue;
+                    }
+                    let is_conquered_city = hex
+                        .site
+                        .as_ref()
+                        .is_some_and(|s| is_conquered_city_or_camp(state, s));
+                    if !is_conquered_city || hex.shield_tokens.is_empty() {
+                        continue;
+                    }
+                    let leader = crate::end_turn::resolve_city_leader(&hex.shield_tokens);
+                    if leader == Some(&player.id) {
+                        led += 1;
+                    } else if hex.shield_tokens.contains(&player.id) {
+                        participated += 1;
+                    }
+                }
+                let base =
+                    led as i32 * config.leader_points + participated as i32 * config.participant_points;
+                let title = if base > 0 { config.title_bonus } else { 0 };
+                objective_points += base + title;
+            }
+            ScoringModuleConfig::Mine(config) => {
+                let mut countryside = 0u32;
+                let mut core = 0u32;
+                for hex in state.map.hexes.values() {
+                    let Some(site) = hex.site.as_ref() else {
+                        continue;
+                    };
+                    if site.site_type != SiteType::Mine
+                        || !site.is_conquered
+                        || site.owner.as_ref() != Some(&player.id)
+                    {
+                        continue;
+                    }
+                    if mk_data::tiles::is_core_tile(hex.tile_id) {
+                        core += 1;
+                    } else {
+                        countryside += 1;
+                    }
+                }
+                let base = countryside as i32 * config.countryside_points
+                    + core as i32 * config.core_points;
+                let title = if base > 0 { config.title_bonus } else { 0 };
+                objective_points += base + title;
+            }
+            ScoringModuleConfig::Faction(config) => {
+                use mk_types::enums::Faction;
+                let faction = match config.faction_name.as_str() {
+                    FACTION_ELEMENTALIST_SCORING_ID => Some(Faction::Elementalist),
+                    FACTION_DARK_CRUSADERS_SCORING_ID => Some(Faction::DarkCrusaders),
+                    _ => None,
+                };
+                if let Some(faction) = faction {
+                    let (site_shields, leader_shields, _) =
+                        player_faction_token_counts(state, &player.id, faction);
+                    if site_shields + leader_shields > 0 {
+                        objective_points += config.title_bonus;
+                    }
+                }
+            }
+        }
+    }
+
+    SoloLiveScore {
+        base_score,
+        achievement_points,
+        achievement_points_no_wounds,
+        objective_points,
+        time_efficiency_points: time_efficiency,
+        total_score: base_score + achievement_points + objective_points + time_efficiency,
     }
 }
 
@@ -2344,5 +2722,302 @@ mod tests {
                 .collect();
             assert_eq!(actual, expected_cats);
         }
+    }
+
+    // =========================================================================
+    // SoloLiveScore parity with calculate_final_scores
+    // =========================================================================
+
+    fn assert_solo_live_score_matches_final(state: &GameState, label: &str) {
+        let live = calculate_solo_live_score(state);
+        let final_res = calculate_final_scores(state);
+        let pr = &final_res.player_results[0];
+        let expected_ach = pr
+            .achievements
+            .as_ref()
+            .map_or(0, |a| a.total_achievement_points);
+        let expected_time: i32 = pr
+            .module_results
+            .iter()
+            .filter(|m| m.module_type == ScoringModuleType::TimeEfficiency)
+            .map(|m| m.points)
+            .sum();
+        let expected_obj: i32 = pr
+            .module_results
+            .iter()
+            .filter(|m| m.module_type != ScoringModuleType::TimeEfficiency)
+            .map(|m| m.points)
+            .sum();
+
+        assert_eq!(live.base_score, pr.base_score, "{label}: base_score");
+        assert_eq!(
+            live.achievement_points, expected_ach,
+            "{label}: achievement_points"
+        );
+        let expected_no_wounds: i32 = [
+            AchievementCategory::GreatestKnowledge,
+            AchievementCategory::GreatestLoot,
+            AchievementCategory::GreatestLeader,
+            AchievementCategory::GreatestConqueror,
+            AchievementCategory::GreatestAdventurer,
+        ]
+        .into_iter()
+        .map(|cat| calculate_category_base_points(cat, &state.players[0], state))
+        .sum();
+        assert_eq!(
+            live.achievement_points_no_wounds, expected_no_wounds,
+            "{label}: achievement_points_no_wounds"
+        );
+        assert_eq!(
+            live.objective_points, expected_obj,
+            "{label}: objective_points"
+        );
+        assert_eq!(
+            live.time_efficiency_points, expected_time,
+            "{label}: time_efficiency_points"
+        );
+        assert_eq!(live.total_score, pr.total_score, "{label}: total_score");
+    }
+
+    #[test]
+    fn solo_live_score_parity_solo_conquest_progression() {
+        let mut state = solo_conquest_state();
+        state.players[0].fame = 18;
+        state.players[0].deck.push(mk_types::ids::CardId::from(mk_data::cards::CARD_FIREBALL));
+        state.players[0].deck.push(mk_types::ids::CardId::from(CARD_WOUND));
+        state.players[0].crystals.red = 2;
+        state.round = 4;
+
+        // 0 cities conquered
+        assert_eq!(conquered_city_count(&state), 0);
+        let s0 = calculate_solo_live_score(&state);
+        assert_eq!(s0.objective_points, 0);
+        assert_eq!(s0.time_efficiency_points, 0);
+        assert_solo_live_score_matches_final(&state, "solo_conquest_0_cities");
+
+        // 1st city conquered (+10 objective delta)
+        add_city(&mut state, 50, true);
+        assert_eq!(conquered_city_count(&state), 1);
+        let s1 = calculate_solo_live_score(&state);
+        assert_eq!(s1.objective_points - s0.objective_points, 10);
+        assert_eq!(s1.time_efficiency_points, 0);
+        assert_solo_live_score_matches_final(&state, "solo_conquest_1_city");
+
+        // 2nd city conquered (+25 objective delta: +10 city + 15 all-completed bonus + TimeEfficiency)
+        add_city(&mut state, 60, true);
+        assert_eq!(conquered_city_count(&state), 2);
+        let s2 = calculate_solo_live_score(&state);
+        assert_eq!(s2.objective_points - s1.objective_points, 25);
+        assert_eq!(s2.objective_points, 35);
+        assert!(s2.time_efficiency_points > 0);
+        assert_solo_live_score_matches_final(&state, "solo_conquest_2_cities_early");
+
+        // Last round, EOR announced, empty dummy deck -> TimeEfficiency drops to 0
+        state.round = 6;
+        state.end_of_round_announced_by =
+            Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
+        state.dummy_player.as_mut().unwrap().deck.clear();
+        let s3 = calculate_solo_live_score(&state);
+        assert_eq!(s3.objective_points, 35);
+        assert_eq!(s3.time_efficiency_points, 0);
+        assert_solo_live_score_matches_final(&state, "solo_conquest_2_cities_final_round");
+    }
+
+    #[test]
+    fn solo_live_score_parity_across_all_solo_scenarios() {
+        for &scenario_id in mk_data::scenarios::ALL_SCENARIO_IDS {
+            let cfg = mk_data::scenarios::get_scenario(scenario_id).unwrap();
+            if cfg.min_players > 1 {
+                continue;
+            }
+            let mut state = crate::setup::create_solo_game_with_scenario(
+                42,
+                Hero::Arythea,
+                cfg,
+                scenario_id,
+            );
+            state.players[0].fame = 15;
+            state.players[0].deck.push(mk_types::ids::CardId::from(mk_data::cards::CARD_FIREBALL));
+            state.players[0].deck.push(mk_types::ids::CardId::from(CARD_WOUND));
+            assert_solo_live_score_matches_final(&state, scenario_id);
+        }
+    }
+
+    #[test]
+    fn solo_live_score_parity_relic_volkare_faction_and_no_scoring_config() {
+        // Lost Relic solo: 0 -> 1 -> 2 relic pieces
+        let mut relic_state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::lost_relic_solo(),
+            mk_data::scenarios::SCENARIO_LOST_RELIC_SOLO,
+        );
+        assert_solo_live_score_matches_final(&relic_state, "lost_relic_0");
+        relic_state.players[0].relic_pieces = 1;
+        assert_eq!(calculate_solo_live_score(&relic_state).objective_points, 5);
+        assert_solo_live_score_matches_final(&relic_state, "lost_relic_1");
+        relic_state.players[0].relic_pieces = 2;
+        assert_eq!(calculate_solo_live_score(&relic_state).objective_points, 20);
+        assert_solo_live_score_matches_final(&relic_state, "lost_relic_2");
+
+        // Volkare's Return 1p: undefeated vs defeated with city conquered
+        let mut volkare_state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::volkares_return_1p(),
+            mk_data::scenarios::SCENARIO_VOLKARES_RETURN_1P,
+        );
+        add_city(&mut volkare_state, 50, true);
+        assert_solo_live_score_matches_final(&volkare_state, "volkare_undefeated");
+        volkare_state.volkare.as_mut().unwrap().is_defeated = true;
+        assert!(calculate_solo_live_score(&volkare_state).objective_points > 20);
+        assert_solo_live_score_matches_final(&volkare_state, "volkare_defeated");
+
+        // Life and Death solo: 1 leader defeated -> both leaders defeated
+        let mut lad_state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::life_and_death_solo(),
+            mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_SOLO,
+        );
+        assert_solo_live_score_matches_final(&lad_state, "life_and_death_0");
+        lad_state
+            .faction_leaders
+            .get_mut(&mk_types::enums::Faction::Elementalist)
+            .unwrap()
+            .defeated = true;
+        assert_eq!(calculate_solo_live_score(&lad_state).objective_points, 10);
+        assert_solo_live_score_matches_final(&lad_state, "life_and_death_1");
+        lad_state
+            .faction_leaders
+            .get_mut(&mk_types::enums::Faction::DarkCrusaders)
+            .unwrap()
+            .defeated = true;
+        assert_eq!(calculate_solo_live_score(&lad_state).objective_points, 35);
+        assert_solo_live_score_matches_final(&lad_state, "life_and_death_2");
+
+        // Default scoring config fallback (scoring_config: None)
+        let mut bare_state = create_solo_game(42, Hero::Arythea);
+        bare_state.players[0].fame = 7;
+        bare_state.scenario_config.scoring_config = None;
+        let bare_live = calculate_solo_live_score(&bare_state);
+        assert_eq!(bare_live.base_score, 7);
+        assert_eq!(bare_live.total_score, 7);
+        assert_solo_live_score_matches_final(&bare_state, "no_scoring_config");
+    }
+
+    #[test]
+    fn solo_live_score_parity_synthetic_modules_and_modes() {
+        // Cover VictoryPoints (base mode & module), CityConquest, Mine, Faction,
+        // competitive Relic, Competitive achievements, and empty-players guard.
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let p0 = state.players[0].id.clone();
+
+        // Add conquered Keep, MageTower, countryside & core mines, conquered city, and glade shield.
+        let mut insert_site = |q: i32, tile_id: TileId, site_type: SiteType, shields: Vec<PlayerId>| {
+            let coord = HexCoord::new(q, 40);
+            state.map.hexes.insert(
+                coord.key(),
+                HexState {
+                    coord,
+                    terrain: Terrain::Plains,
+                    tile_id,
+                    site: Some(Site {
+                        site_type,
+                        owner: Some(p0.clone()),
+                        is_conquered: true,
+                        is_burned: false,
+                        is_secret: false,
+                        city_color: (site_type == SiteType::City).then_some(BasicManaColor::Green),
+                        mine_color: (site_type == SiteType::Mine).then_some(BasicManaColor::Red),
+                        deep_mine_colors: None,
+                    }),
+                    rampaging_enemies: ArrayVec::new(),
+                    enemies: ArrayVec::new(),
+                    ruins_token: None,
+                    shield_tokens: shields,
+                },
+            );
+        };
+        insert_site(10, TileId::Countryside1, SiteType::Keep, vec![p0.clone()]);
+        insert_site(11, TileId::Countryside2, SiteType::MageTower, vec![p0.clone()]);
+        insert_site(12, TileId::Countryside3, SiteType::MagicalGlade, vec![p0.clone()]);
+        add_city(&mut state, 50, true);
+        add_mine(&mut state, 60, TileId::Countryside2, true, Some(p0.clone()));
+        add_mine(&mut state, 61, TileId::Core2, true, Some(p0.clone()));
+        state.players[0].relic_pieces = 2;
+
+        // 1. BaseScoreMode::VictoryPoints without VictoryPoints module
+        state.scenario_config.scoring_config = Some(ScenarioScoringConfig {
+            base_score_mode: BaseScoreMode::VictoryPoints,
+            achievements: AchievementsConfig {
+                enabled: true,
+                mode: AchievementMode::Competitive,
+                overrides: std::collections::BTreeMap::new(),
+            },
+            modules: vec![
+                ScoringModuleConfig::CityConquest(CityConquestModuleConfig {
+                    leader_points: 7,
+                    participant_points: 4,
+                    title_name: "Greatest City Conqueror".to_string(),
+                    title_bonus: 5,
+                    title_tied_bonus: 2,
+                }),
+                ScoringModuleConfig::Mine(MineModuleConfig {
+                    countryside_points: 4,
+                    core_points: 7,
+                    title_name: "Greatest Liberator".to_string(),
+                    title_bonus: 5,
+                    title_tied_bonus: 2,
+                }),
+                ScoringModuleConfig::Relic(RelicModuleConfig {
+                    points_per_piece: 4,
+                    every_player_found_bonus: None,
+                    all_pieces_found_bonus: None,
+                    title_name: Some("Greatest Relic Hunter".to_string()),
+                    title_bonus: Some(4),
+                    title_tied_bonus: Some(2),
+                }),
+                ScoringModuleConfig::Faction(FactionModuleConfig {
+                    faction_name: FACTION_ELEMENTALIST_SCORING_ID.to_string(),
+                    title_name: TITLE_GREATEST_ENEMY.to_string(),
+                    title_bonus: 5,
+                    title_tied_bonus: 2,
+                }),
+            ],
+        });
+        assert_solo_live_score_matches_final(&state, "synthetic_vp_base_and_competitive_modules");
+
+        // 2. VictoryPoints module overrides base VP score (base_score = 0)
+        state.scenario_config.scoring_config = Some(ScenarioScoringConfig {
+            base_score_mode: BaseScoreMode::VictoryPoints,
+            achievements: AchievementsConfig {
+                enabled: false,
+                mode: AchievementMode::Solo,
+                overrides: std::collections::BTreeMap::new(),
+            },
+            modules: vec![ScoringModuleConfig::VictoryPoints(VictoryPointsModuleConfig {
+                keep_points: 3,
+                mage_tower_points: 2,
+            })],
+        });
+        assert_solo_live_score_matches_final(&state, "synthetic_vp_module");
+
+        // 3. Realm of the Dead solo with sealed graveyards & defeated leader
+        let mut rotd = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::realm_of_the_dead_solo(),
+            mk_data::scenarios::SCENARIO_REALM_OF_THE_DEAD_SOLO,
+        );
+        rotd.faction_leaders
+            .get_mut(&mk_types::enums::Faction::DarkCrusaders)
+            .unwrap()
+            .defeated = true;
+        assert_solo_live_score_matches_final(&rotd, "realm_of_the_dead_leader_defeated");
+
+        // 4. Empty players guard
+        state.players.clear();
+        assert_eq!(calculate_solo_live_score(&state), SoloLiveScore::default());
     }
 }
