@@ -1878,6 +1878,221 @@ mod tests {
         assert_eq!(event["chosen_description"], "Scout a draw pile");
     }
 
+    fn setup_2p_tactic_privacy_room() -> (
+        RoomRegistry,
+        String,
+        String,
+        u64,
+        mpsc::Receiver<ServerMessage>,
+        mpsc::Receiver<ServerMessage>,
+    ) {
+        use mk_data::cards::{CARD_FIREBALL, CARD_MARCH, CARD_RAGE, CARD_STAMINA};
+        use mk_types::{enums::RoundPhase, ids::CardId};
+
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room_with_balanced(2, None, Some(42), Some(Hero::Arythea), None, false)
+            .unwrap();
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (c0, mut rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, mut rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+        let _ = drain_messages(&mut rx0);
+        let _ = drain_messages(&mut rx1);
+
+        let entry = reg.rooms.get_mut(&p0.game_id).unwrap();
+        let game = entry.room.started_game.as_mut().unwrap();
+        game.state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = game.state.players[0].id.clone();
+        let p1_id = game.state.players[1].id.clone();
+        game.state.turn_order = vec![p0_id, p1_id];
+        game.state.current_player_index = 0;
+
+        // Scrub opponent zones and public offers so full-message JSON exclusion checks
+        // detect secret-card leakage without false positives from unrelated slots.
+        game.state.players[0].discard.clear();
+        game.state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        game.state.players[1].deck = vec![CardId::from(CARD_STAMINA)];
+        game.state.players[1].discard.clear();
+        for offer in [
+            &mut game.state.offers.spells,
+            &mut game.state.offers.advanced_actions,
+            &mut game.state.offers.monastery_advanced_actions,
+        ] {
+            offer.retain(|c| c.as_str() != CARD_FIREBALL && c.as_str() != CARD_RAGE);
+        }
+
+        (reg, p0.game_id, p0.player_id, c0.conn_id, rx0, rx1)
+    }
+
+    fn assert_tactic_state_update_privacy(
+        owner_msg: ServerMessage,
+        opp_msg: ServerMessage,
+        actor_id: &str,
+        expected_action_type: &str,
+        expected_hand_count: usize,
+        moved_card_ids: &[&str],
+    ) {
+        let owner_val = serde_json::to_value(owner_msg).unwrap();
+        let opp_str = serde_json::to_string(&opp_msg).unwrap();
+        let opp_val = serde_json::to_value(opp_msg).unwrap();
+
+        for (label, val) in [("owner", &owner_val), ("opponent", &opp_val)] {
+            let events = val["events"].as_array().unwrap();
+            assert_eq!(events.len(), 1, "{label} should receive one event: {events:?}");
+            assert_eq!(events[0]["type"], "actionTaken", "{label} event type");
+            assert_eq!(events[0]["action_type"], expected_action_type, "{label} action_type");
+            assert_eq!(events[0]["player_id"], actor_id, "{label} player_id");
+            assert!(events[0].get("detail").is_none(), "{label} detail should be omitted");
+            assert!(
+                !events.iter().any(|e| e["type"] == "cardGained"),
+                "{label} must not receive cardGained"
+            );
+        }
+
+        let opp_hand = opp_val["state"]["players"][0]["hand"].as_array().unwrap();
+        assert!(opp_hand.is_empty(), "opponent must not see acting player hand");
+        assert_eq!(opp_val["state"]["players"][0]["handCount"], expected_hand_count);
+
+        let owner_hand = owner_val["state"]["players"][0]["hand"].as_array().unwrap();
+        assert_eq!(owner_hand.len(), expected_hand_count);
+        for &card_id in moved_card_ids {
+            assert!(
+                !opp_str.contains(card_id),
+                "opponent StateUpdate leaked {card_id}: {opp_str}"
+            );
+            assert!(
+                owner_hand.iter().any(|c| c == card_id),
+                "owner hand missing {card_id}: {owner_hand:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn opponent_state_update_does_not_leak_preparation_card() {
+        use mk_data::cards::{CARD_FIREBALL, CARD_MARCH, CARD_STAMINA, CARD_SWIFTNESS};
+        use mk_data::tactics::TACTIC_PREPARATION;
+        use mk_types::{
+            ids::CardId,
+            legal_action::TacticDecisionData,
+            pending::{ActivePending, PendingTacticDecision},
+        };
+
+        const ACTION_PREPARATION_SELECT: &str = "PreparationSelect";
+        let (mut reg, game_id, p0_id, c0_conn_id, mut rx0, mut rx1) =
+            setup_2p_tactic_privacy_room();
+
+        let epoch = {
+            let game = reg
+                .rooms
+                .get_mut(&game_id)
+                .unwrap()
+                .room
+                .started_game
+                .as_mut()
+                .unwrap();
+            let deck_snapshot = vec![
+                CardId::from(CARD_STAMINA),
+                CardId::from(CARD_FIREBALL),
+                CardId::from(CARD_SWIFTNESS),
+            ];
+            game.state.players[0].selected_tactic = Some(TacticId::from(TACTIC_PREPARATION));
+            game.state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+            game.state.players[0].deck = deck_snapshot.clone();
+            game.state.players[0].pending.active = Some(ActivePending::TacticDecision(
+                PendingTacticDecision::Preparation { deck_snapshot },
+            ));
+            game.state.action_epoch
+        };
+
+        let action = LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::Preparation { deck_card_index: 1 },
+        };
+        reg.apply_action(&game_id, &p0_id, c0_conn_id, &action, epoch)
+            .unwrap();
+
+        let owner_msg = drain_messages(&mut rx0)
+            .into_iter()
+            .find(|m| matches!(m, ServerMessage::StateUpdate { .. }))
+            .expect("owner StateUpdate");
+        let opp_msg = drain_messages(&mut rx1)
+            .into_iter()
+            .find(|m| matches!(m, ServerMessage::StateUpdate { .. }))
+            .expect("opponent StateUpdate");
+
+        assert_tactic_state_update_privacy(
+            owner_msg,
+            opp_msg,
+            &p0_id,
+            ACTION_PREPARATION_SELECT,
+            2,
+            &[CARD_FIREBALL],
+        );
+    }
+
+    #[test]
+    fn opponent_state_update_does_not_leak_sparing_power_take_cards() {
+        use mk_data::cards::{CARD_FIREBALL, CARD_MARCH, CARD_RAGE};
+        use mk_data::tactics::TACTIC_SPARING_POWER;
+        use mk_types::{
+            ids::CardId,
+            legal_action::TacticDecisionData,
+            pending::{ActivePending, PendingTacticDecision},
+            state::PlayerFlags,
+        };
+
+        const ACTION_SPARING_POWER_TAKE: &str = "SparingPowerTake";
+        let (mut reg, game_id, p0_id, c0_conn_id, mut rx0, mut rx1) =
+            setup_2p_tactic_privacy_room();
+
+        let epoch = {
+            let game = reg
+                .rooms
+                .get_mut(&game_id)
+                .unwrap()
+                .room
+                .started_game
+                .as_mut()
+                .unwrap();
+            game.state.players[0].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
+            game.state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+            game.state.players[0].tactic_state.sparing_power_stored =
+                vec![CardId::from(CARD_RAGE), CardId::from(CARD_FIREBALL)];
+            game.state.players[0]
+                .flags
+                .insert(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
+            game.state.players[0].pending.active = Some(ActivePending::TacticDecision(
+                PendingTacticDecision::SparingPower,
+            ));
+            game.state.action_epoch
+        };
+
+        let action = LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::SparingPowerTake,
+        };
+        reg.apply_action(&game_id, &p0_id, c0_conn_id, &action, epoch)
+            .unwrap();
+
+        let owner_msg = drain_messages(&mut rx0)
+            .into_iter()
+            .find(|m| matches!(m, ServerMessage::StateUpdate { .. }))
+            .expect("owner StateUpdate");
+        let opp_msg = drain_messages(&mut rx1)
+            .into_iter()
+            .find(|m| matches!(m, ServerMessage::StateUpdate { .. }))
+            .expect("opponent StateUpdate");
+
+        assert_tactic_state_update_privacy(
+            owner_msg,
+            opp_msg,
+            &p0_id,
+            ACTION_SPARING_POWER_TAKE,
+            3,
+            &[CARD_RAGE, CARD_FIREBALL],
+        );
+    }
+
     #[test]
     fn create_room_validates_player_count_and_scenario() {
         let mut reg = RoomRegistry::new();
