@@ -760,6 +760,43 @@ class TestVecEnvRunner(unittest.TestCase):
             places=4,
         )
 
+    def test_missing_bootstrap_value_for_truncated_env_raises_value_error(self) -> None:
+        """Missing bootstrap_batch on a truncated step must fail fast instead of silently using 0.0."""
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+        )
+        from mage_knight_sdk.sim.rl.rewards import RewardConfig
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
+
+        class MissingBootstrapEnv:
+            def __init__(self, inner: PyVecEnv) -> None:
+                self._inner = inner
+
+            def num_envs(self) -> int:
+                return self._inner.num_envs()
+
+            def seeds(self) -> list[int]:
+                return self._inner.seeds()
+
+            def heroes(self) -> list[str]:
+                return self._inner.heroes()
+
+            def encode_batch(self) -> dict:
+                return self._inner.encode_batch()
+
+            def step_batch(self, actions) -> dict:
+                res = dict(self._inner.step_batch(actions))
+                res["bootstrap_batch"] = None
+                res["bootstrap_indices"] = np.empty(0, dtype=np.int32)
+                return res
+
+        policy = ReinforcePolicy(PolicyGradientConfig(hidden_size=32, embedding_dim=8, device="cpu"))
+        env = MissingBootstrapEnv(PyVecEnv(num_envs=2, base_seed=42, max_steps=1))
+        with self.assertRaisesRegex(ValueError, "missing its post-step bootstrap value"):
+            collect_fixed_horizon_rollout(env, policy, RewardConfig(), rollout_steps=1)
+
     def test_fixed_horizon_rollout_caches_final_batch_and_tracks_hero_across_horizons(
         self,
     ) -> None:

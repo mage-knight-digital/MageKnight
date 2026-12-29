@@ -205,7 +205,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
     parser.add_argument("--hidden-size", type=int, default=128, help="Hidden size for action scoring network")
     parser.add_argument("--device", default="auto", help="Torch device (auto, cpu, cuda, mps)")
-    parser.add_argument("--bf16", action="store_true", help="Enable bfloat16 mixed precision autocast on CUDA (fails fast if unsupported)")
+    parser.add_argument("--bf16", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable bfloat16 mixed precision autocast on CUDA (fails fast if unsupported; --no-bf16 disables on --resume)")
     parser.add_argument("--embedding-dim", type=int, default=16, help="Embedding dimension for entity IDs (default: 16)")
     parser.add_argument("--num-hidden-layers", type=int, default=1, help="Number of hidden layers in state/action encoders (default: 1)")
     parser.add_argument("--d-model", type=int, default=64, help="Attention dimension for entity pool encoders (default: 64)")
@@ -234,8 +234,8 @@ def _build_parser() -> argparse.ArgumentParser:
     # PPO flags
     parser.add_argument("--ppo", action="store_true", help="Use PPO instead of REINFORCE")
     parser.add_argument("--batch-episodes", type=int, default=64, help="Episodes per PPO update batch (default: 64; also fallback for --num-envs)")
-    parser.add_argument("--num-envs", type=int, default=None, help="Number of parallel environments for vectorized training (default: falls back to --batch-episodes)")
-    parser.add_argument("--rollout-steps", type=int, default=128, help="Fixed rollout horizon T per PPO update for vectorized training (default: 128)")
+    parser.add_argument("--num-envs", type=int, default=None, help="Number of parallel environments for vectorized --curriculum training (default: falls back to --batch-episodes)")
+    parser.add_argument("--rollout-steps", type=int, default=None, help="Fixed rollout horizon T per PPO update for vectorized --curriculum training (default: 128)")
     parser.add_argument("--ppo-epochs", type=int, default=4, help="PPO optimization epochs per batch (default: 4)")
     parser.add_argument("--clip-epsilon", type=float, default=0.2, help="PPO clip ratio (default: 0.2)")
     parser.add_argument("--gae-lambda", type=float, default=0.95, help="GAE lambda (default: 0.95)")
@@ -248,7 +248,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Curriculum learning
     curriculum_source = parser.add_mutually_exclusive_group()
-    curriculum_source.add_argument("--curriculum", default=None, help="Built-in curriculum schedule name (e.g. 'default'). Overrides --episodes, reward args, and --max-steps with per-phase values.")
+    curriculum_source.add_argument("--curriculum", default=None, help="Built-in curriculum schedule name (e.g. 'default'). Uses per-phase episodes, max_steps, and reward defaults unless explicitly overridden via CLI flags.")
     curriculum_source.add_argument("--curriculum-plan", default=None, help="Evaluation-derived adaptive curriculum JSON plan")
 
     # Combat oracle
@@ -394,8 +394,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     explicit_episodes = args.episodes
     explicit_max_steps = args.max_steps
+    explicit_rollout_steps = args.rollout_steps
     args.episodes = explicit_episodes if explicit_episodes is not None else 100
     args.max_steps = explicit_max_steps if explicit_max_steps is not None else 10000
+    args.rollout_steps = explicit_rollout_steps if explicit_rollout_steps is not None else 128
 
     if args.episodes < 1:
         print("--episodes must be >= 1", file=sys.stderr)
@@ -426,6 +428,12 @@ def main(argv: list[str] | None = None) -> int:
 
     is_curriculum = bool(args.curriculum or args.curriculum_plan)
     if not is_curriculum:
+        if args.num_envs is not None or explicit_rollout_steps is not None:
+            print(
+                "--num-envs and --rollout-steps require vectorized --curriculum training",
+                file=sys.stderr,
+            )
+            return 2
         try:
             validate_reward_config_for_native(reward_config)
         except ValueError as error:
@@ -462,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
             policy, resume_meta = ReinforcePolicy.load_checkpoint(
                 args.resume,
                 device_override=args.device,
-                use_bf16_override=True if args.bf16 else None,
+                use_bf16_override=args.bf16,
             )
         except (FileNotFoundError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
@@ -487,7 +495,7 @@ def main(argv: list[str] | None = None) -> int:
                 embedding_dim=args.embedding_dim,
                 num_hidden_layers=args.num_hidden_layers,
                 d_model=args.d_model,
-                use_bf16=args.bf16,
+                use_bf16=bool(args.bf16),
             )
             policy = ReinforcePolicy(policy_config)
         except (ValueError, RuntimeError) as error:
@@ -540,8 +548,20 @@ def main(argv: list[str] | None = None) -> int:
             f"scenario_trigger_bonus={reward_config.scenario_trigger_bonus}"
         )
 
-    if args.ppo:
-        print(f"PPO: batch_episodes={args.batch_episodes} ppo_epochs={args.ppo_epochs} clip={args.clip_epsilon} gae_lambda={args.gae_lambda}")
+    if args.ppo or resolved_schedule is not None:
+        bf16_active = getattr(policy, "_use_bf16", False)
+        if resolved_schedule is not None:
+            effective_envs = args.num_envs if args.num_envs is not None else args.batch_episodes
+            print(
+                f"PPO: num_envs={effective_envs} rollout_steps={args.rollout_steps} "
+                f"ppo_epochs={args.ppo_epochs} clip={args.clip_epsilon} "
+                f"gae_lambda={args.gae_lambda} bf16={bf16_active}"
+            )
+        else:
+            print(
+                f"PPO: batch_episodes={args.batch_episodes} ppo_epochs={args.ppo_epochs} "
+                f"clip={args.clip_epsilon} gae_lambda={args.gae_lambda} bf16={bf16_active}"
+            )
 
     if not args.resume:
         _write_run_manifest(
@@ -605,6 +625,9 @@ def _train_native_sequential(
     """Native Rust engine training loop — no WebSocket server needed."""
     from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game
 
+    scenario_id = str(getattr(args, "scenario_id", "first_reconnaissance"))
+    enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
+
     for episode in range(args.episodes):
         global_ep = resume_episode_offset + episode + 1
         seed = _episode_seed(args, global_ep - 1)
@@ -616,6 +639,8 @@ def _train_native_sequential(
             policy=policy,
             reward_config=reward_config,
             max_steps=args.max_steps,
+            scenario_id=scenario_id,
+            enabled_expansions=enabled_expansions,
         )
 
         if stats is None:
@@ -697,6 +722,8 @@ def _train_ppo_native(
     reward_normalizer = RunningMeanStd()
     if resume_reward_normalizer_state is not None:
         reward_normalizer.load_state_dict(resume_reward_normalizer_state)
+    scenario_id = str(getattr(args, "scenario_id", "first_reconnaissance"))
+    enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
 
     while episode_num < args.episodes:
         batch_size = min(args.batch_episodes, args.episodes - episode_num)
@@ -718,6 +745,8 @@ def _train_ppo_native(
                 policy=policy,
                 reward_config=reward_config,
                 max_steps=args.max_steps,
+                scenario_id=scenario_id,
+                enabled_expansions=enabled_expansions,
             )
 
             if result.outcome == "engine_error" or not transitions:

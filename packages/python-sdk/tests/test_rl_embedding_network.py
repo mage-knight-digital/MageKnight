@@ -1717,6 +1717,32 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
                 self.assertIn("bfloat16", stderr.getvalue())
                 self.assertFalse(run_dir.exists())
 
+            # --no-bf16 on --resume overrides a checkpoint saved with use_bf16=True.
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                bf16_ckpt = root / "bf16_saved.pt"
+                cpu_policy = ReinforcePolicy(PolicyGradientConfig(
+                    embedding_dim=8, hidden_size=32, device="cpu", d_model=32, use_bf16=True,
+                ))
+                cpu_policy.save_checkpoint(bf16_ckpt, metadata={"episode": 3})
+                loaded, _ = ReinforcePolicy.load_checkpoint(
+                    bf16_ckpt, device_override="cpu", use_bf16_override=False,
+                )
+                self.assertFalse(loaded.config.use_bf16)
+
+                with patch("mage_knight_sdk.cli.train_rl._train_ppo_native", return_value=0) as mock_train:
+                    rc_override = train_rl_main([
+                        "--ppo",
+                        "--device", "cpu",
+                        "--no-bf16",
+                        "--episodes", "1",
+                        "--resume", str(bf16_ckpt),
+                        "--checkpoint-dir", str(root / "resumed_fp32"),
+                    ])
+                self.assertEqual(rc_override, 0)
+                resumed_policy = mock_train.call_args.args[1]
+                self.assertFalse(resumed_policy.config.use_bf16)
+
     def test_bf16_outputs_are_unconditionally_upcast_to_float32_before_sampling_and_loss(
         self,
     ) -> None:

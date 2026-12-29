@@ -909,17 +909,32 @@ def collect_fixed_horizon_rollout(
         actions, log_probs, values = policy.choose_actions_batch(batch_dict)
         step_result = vec_env.step_batch(actions)
 
-        bootstrap_batch = step_result["bootstrap_batch"]
-        if bootstrap_batch is not None:
-            bootstrap_vals = policy.evaluate_values_batch(bootstrap_batch)
-            bootstrap_indices = np.asarray(step_result["bootstrap_indices"], dtype=np.int64)
-            builder.bootstrap_values[t, bootstrap_indices] = bootstrap_vals
-
-        fame_deltas = step_result["fame_deltas"]
-        final_fames = step_result["fames"]
         dones = step_result["dones"]
         panicked = step_result["panicked"]
         truncated_flags = step_result["truncated"]
+
+        bootstrap_batch = step_result["bootstrap_batch"]
+        expected_bootstrap = set(
+            int(idx) for idx in np.flatnonzero(dones & truncated_flags & ~panicked)
+        )
+        if bootstrap_batch is not None:
+            bootstrap_vals = policy.evaluate_values_batch(bootstrap_batch)
+            bootstrap_indices = np.asarray(step_result["bootstrap_indices"], dtype=np.int64)
+            covered = set(int(idx) for idx in bootstrap_indices.tolist())
+            if not expected_bootstrap.issubset(covered):
+                missing = sorted(expected_bootstrap - covered)
+                raise ValueError(
+                    f"truncated episode is missing its post-step bootstrap value for env(s): {missing}"
+                )
+            builder.bootstrap_values[t, bootstrap_indices] = bootstrap_vals
+        elif expected_bootstrap:
+            raise ValueError(
+                "truncated episode is missing its post-step bootstrap value for env(s): "
+                f"{sorted(expected_bootstrap)}"
+            )
+
+        fame_deltas = step_result["fame_deltas"]
+        final_fames = step_result["fames"]
         termination_causes = step_result["termination_causes"]
         scenario_flags = step_result["scenario_end_triggered"]
         new_hexes = step_result["new_hexes"]

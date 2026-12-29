@@ -35,9 +35,8 @@ RUNS_DIR="$TRAINING_DIR/runs"
 GLOBAL_PID_FILE="$TRAINING_DIR/.train.pid"
 GLOBAL_RUN_FILE="$TRAINING_DIR/.active_run"
 
-# Default training flags
+# Default training flags (episode budget comes from --curriculum unless explicitly passed)
 DEFAULT_FLAGS=(
-    --episodes 500000
     --seed 1
     --ppo
     --curriculum default

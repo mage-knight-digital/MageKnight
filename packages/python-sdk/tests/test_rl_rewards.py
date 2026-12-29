@@ -1460,6 +1460,51 @@ class CurriculumHeroValidationTest(unittest.TestCase):
                 self.assertIn("cities_conquered", rec)
                 self.assertGreaterEqual(rec["cities_conquered"], 0)
 
+    def test_cli_non_curriculum_forwards_scenario_expansions_and_rejects_vec_only_flags(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import main
+
+        # 1. --num-envs and --rollout-steps fail fast on non-curriculum paths before mkdir.
+        for bad_flags in (["--num-envs", "4"], ["--rollout-steps", "16"]):
+            with self.subTest(bad_flags=bad_flags), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "should_not_exist"
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    rc = main([
+                        "--ppo",
+                        "--episodes", "1",
+                        "--checkpoint-dir", str(run_dir),
+                        *bad_flags,
+                    ])
+                self.assertEqual(rc, 2)
+                self.assertIn("require vectorized --curriculum", stderr.getvalue())
+                self.assertFalse(run_dir.exists())
+
+        # 2. --scenario-id and --expansions work on native sequential PPO (not silently ignored).
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "native_solo_conquest"
+            rc = main([
+                "--ppo",
+                "--scenario-id", "solo_conquest",
+                "--expansions", "krang",
+                "--episodes", "1",
+                "--batch-episodes", "1",
+                "--ppo-epochs", "1",
+                "--max-steps", "3",
+                "--hero", "krang",
+                "--device", "cpu",
+                "--hidden-size", "32",
+                "--embedding-dim", "8",
+                "--d-model", "32",
+                "--checkpoint-dir", str(run_dir),
+                "--no-final-checkpoint",
+            ])
+            self.assertEqual(rc, 0)
+            lines = (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(json.loads(lines[0])["outcome"], "max_steps")
+
     def test_builtin_curriculum_explicit_hero_updates_banner_and_manifest(self) -> None:
         import contextlib
         import io
@@ -1605,6 +1650,7 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         parsed = _build_parser().parse_args(default_argv)
         self.assertEqual(parsed.curriculum, "default")
         self.assertEqual(parsed.hero, "arythea")
+        self.assertIsNone(parsed.episodes)
 
     def test_scripts_train_preflight_rejects_invalid_hero_before_creating_run_dir(self) -> None:
         import os
