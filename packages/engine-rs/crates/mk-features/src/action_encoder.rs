@@ -165,7 +165,7 @@ pub fn encode_actions(
         .collect()
 }
 
-fn encode_single_action(
+pub(crate) fn encode_single_action(
     state: &GameState,
     player_idx: usize,
     action: &LegalAction,

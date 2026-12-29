@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use mk_types::enums::Hero;
 use mk_types::hex::HexCoord;
 
+use crate::types::ACTION_SCALAR_DIM;
+
 /// Number of global scalar features per v2 state observation.
 pub const STATE_SCALAR_DIM_V2: usize = 188;
 
@@ -113,6 +115,49 @@ pub struct EntityIndexMap {
     pub combat_enemy_by_raw_idx: Vec<Option<usize>>,
     pub combat_enemy_by_instance_id: BTreeMap<String, usize>,
     pub other_player_by_id: BTreeMap<String, usize>,
+}
+
+/// Encoded action features and entity pointers for v2 observations (#1702).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActionFeaturesV2 {
+    /// `[action_type_id, source_id, card_id, unit_id, enemy_id, skill_id]` per action.
+    pub action_ids: Vec<[u16; 6]>,
+    /// `ACTION_SCALAR_DIM` (34) scalars per action.
+    pub action_scalars: Vec<[f32; ACTION_SCALAR_DIM]>,
+    /// CSR offsets (length `num_actions + 1`) into `action_target_ids`.
+    pub action_target_offsets: Vec<u32>,
+    /// Flat `ENEMY_VOCAB` target IDs for multi-target actions.
+    pub action_target_ids: Vec<u16>,
+    /// Primary target entity index in `0..E_i`, or `-1` if none.
+    pub target_entity_idx: Vec<i32>,
+    /// Secondary target entity index in `0..E_i` for paired actions, or `-1` if none.
+    pub secondary_entity_idx: Vec<i32>,
+    /// CSR offsets (length `num_actions + 1`) into `target_entity_indices`.
+    pub target_entity_offsets: Vec<u32>,
+    /// Flat CSR list of `0..E_i` entity pointers for multi-target actions.
+    pub target_entity_indices: Vec<i32>,
+}
+
+impl Default for ActionFeaturesV2 {
+    fn default() -> Self {
+        Self {
+            action_ids: Vec::new(),
+            action_scalars: Vec::new(),
+            action_target_offsets: vec![0],
+            action_target_ids: Vec::new(),
+            target_entity_idx: Vec::new(),
+            secondary_entity_idx: Vec::new(),
+            target_entity_offsets: vec![0],
+            target_entity_indices: Vec::new(),
+        }
+    }
+}
+
+/// Complete v2 decision step: state observation + encoded legal actions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EncodedStepV2 {
+    pub state: StateFeaturesV2,
+    pub actions: ActionFeaturesV2,
 }
 
 /// Encode a `Hero` variant into its canonical `1..=7` ID matching `mk_data::heroes::ALL_HEROES`.

@@ -93,7 +93,7 @@ static PLACEHOLDER_RUINS_TOKEN_ID: LazyLock<RuinsTokenId> = LazyLock::new(|| {
 /// Redact hidden fields that `mk_engine` query helpers (like `evaluate_move_step`,
 /// `evaluate_attack`, `plan_defend`, `effective_enemy_attack/armor`) may read internally
 /// when invoked from a player-centric observation encoder.
-fn redact_hidden_info_for_viewer(state: &GameState, player_idx: usize) -> Cow<'_, GameState> {
+pub(crate) fn redact_hidden_info_for_viewer(state: &GameState, player_idx: usize) -> Cow<'_, GameState> {
     let viewer_id = &state.players[player_idx].id;
     let needs_ic_redaction = state
         .combat
@@ -163,7 +163,13 @@ fn redact_hidden_info_for_viewer(state: &GameState, player_idx: usize) -> Cow<'_
 /// an `EntityIndexMap` mapping domain identifiers to flat `0..E` token indices.
 pub fn encode_state_v2(raw_state: &GameState, player_idx: usize) -> (StateFeaturesV2, EntityIndexMap) {
     let view_cow = redact_hidden_info_for_viewer(raw_state, player_idx);
-    let state = view_cow.as_ref();
+    encode_state_v2_from_view(view_cow.as_ref(), player_idx)
+}
+
+pub(crate) fn encode_state_v2_from_view(
+    state: &GameState,
+    player_idx: usize,
+) -> (StateFeaturesV2, EntityIndexMap) {
 
     let player = &state.players[player_idx];
     let pos_opt = player.position;
