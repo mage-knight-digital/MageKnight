@@ -17,6 +17,7 @@ import {
   TABLE_GLYPH_WOUND,
   type TableGlyphName,
 } from "../TableGlyph";
+import type { IncomingDamageSummary } from "./combatMathPreview";
 import "./CombatPhaseTrack.css";
 
 const COMPACT_TRACK_THRESHOLD_PX = 600;
@@ -64,6 +65,8 @@ interface CombatPhaseTrackProps {
   readonly isWallFortified?: boolean;
   /** True during a Ghostly Attack (#505): Ranged/Siege -> Block -> Assign Damage only. */
   readonly isGhostlyAttack?: boolean;
+  /** Remaining unblocked incoming damage summary during Assign Damage. */
+  readonly incomingDamage?: IncomingDamageSummary | null;
   /** Optional ref for measuring the rendered bottom edge so enemy rows always clear it. */
   readonly trackRef?: Ref<HTMLElement>;
 }
@@ -92,6 +95,7 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   isAtFortifiedSite = false,
   isWallFortified = false,
   isGhostlyAttack = false,
+  incomingDamage = null,
   trackRef,
 }: CombatPhaseTrackProps) {
   const { gap } = useTopHudGap(true);
@@ -148,6 +152,19 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
           {activeFighterLabel ? `${activeFighterLabel} — ` : ""}
           {isWon ? FIGHT_WON : steps[currentIndex]?.instruction}
         </p>
+        {!isWon && incomingDamage && incomingDamage.totalDamage > 0 && (
+          <span
+            className="phase-track__incoming"
+            data-testid="combat-incoming-damage"
+            role="status"
+            title={`${incomingDamage.totalDamage} unblocked damage remaining across ${incomingDamage.attackCount} ${incomingDamage.attackCount === 1 ? "attack" : "attacks"}`}
+          >
+            <TableGlyph name={TABLE_GLYPH_WOUND} />
+            {isCompact
+              ? `Incoming: ${incomingDamage.totalDamage} dmg`
+              : `Incoming: ${incomingDamage.totalDamage} dmg (${incomingDamage.attackCount} unblocked)`}
+          </span>
+        )}
         {fortificationLabel && (
           <span className="phase-track__fortification" data-testid="combat-fortification-badge" role="status">
             <TableGlyph name={TABLE_GLYPH_FORTIFIED} />

@@ -8,6 +8,7 @@ import {
   ABILITY_DEFEND,
   ABILITY_FORTIFIED,
   ABILITY_SWIFT,
+  COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
@@ -45,6 +46,41 @@ export interface EnemyStatusReadout {
   /** 0..1 progress fill ratio for the subtle inline meter bar. */
   readonly progress: number;
   readonly tone: EnemyMovePreviewTone;
+}
+
+export interface IncomingDamageSummary {
+  readonly totalDamage: number;
+  readonly attackCount: number;
+}
+
+/**
+ * Remaining unassigned incoming damage amounts for one enemy during Assign Damage.
+ * Returns an empty array for defeated, blocked, or already-assigned enemies.
+ */
+export function getRemainingIncomingAttacks(enemy: ClientCombatEnemy): readonly number[] {
+  if (enemy.isDefeated || enemy.isBlocked) return [];
+  if (enemy.attacksDamageRemaining && enemy.attacksDamageRemaining.length > 0) {
+    return enemy.attacksDamageRemaining
+      .map((attack) => attack.remainingDamage)
+      .filter((damage) => damage > 0);
+  }
+  return getEnemyAttacks(enemy)
+    .map((attack) => attack.damage)
+    .filter((damage) => damage > 0);
+}
+
+/** Total unassigned incoming damage across all living unblocked enemies in combat. */
+export function computeTotalIncomingDamage(combat: ClientCombatState): IncomingDamageSummary {
+  let totalDamage = 0;
+  let attackCount = 0;
+  for (const enemy of combat.enemies) {
+    const remaining = getRemainingIncomingAttacks(enemy);
+    for (const dmg of remaining) {
+      totalDamage += dmg;
+      attackCount += 1;
+    }
+  }
+  return { totalDamage, attackCount };
 }
 
 function addElements(...parts: readonly ElementalValues[]): ElementalValues {
@@ -246,7 +282,8 @@ export function getBlockMovePreview(
   accumulator: ClientCombatAccumulator | undefined,
 ): EnemyMovePreview | undefined {
   if (!accumulator || enemy.isDefeated) return undefined;
-  const entry = getEnemyAttacks(enemy)[attackIndex];
+  const attacks = getEnemyAttacks(enemy);
+  const entry = attacks[attackIndex];
   if (!entry) return undefined;
 
   const isSwift = enemy.abilities.includes(ABILITY_SWIFT);
@@ -255,10 +292,11 @@ export function getBlockMovePreview(
     accumulator.blockElements,
     entry.element,
   );
+  const multiTag = attacks.length > 1 ? ` · Atk ${attackIndex + 1}/${attacks.length}` : "";
 
   if (accumulator.block === 0) {
     return {
-      label: `Needs ${required} blk`,
+      label: `Needs ${required} blk${multiTag}`,
       shortBadge: `0/${required}`,
       tone: "muted",
     };
@@ -266,7 +304,7 @@ export function getBlockMovePreview(
 
   if (effective >= required) {
     return {
-      label: `✓ Blocks (${effective}/${required})`,
+      label: `✓ Blocks (${effective}/${required})${multiTag}`,
       shortBadge: "✓ Blocks",
       tone: "pass",
     };
@@ -275,7 +313,7 @@ export function getBlockMovePreview(
   const short = required - effective;
   const halfTag = wasHalved ? " ½" : "";
   return {
-    label: `${short} short (${effective}/${required}${halfTag})`,
+    label: `${short} short (${effective}/${required}${halfTag})${multiTag}`,
     shortBadge: `-${short}`,
     tone: "warn",
   };
@@ -297,7 +335,8 @@ function getElementShortTag(element: Element): string {
 /**
  * Always-visible live math readout shown beneath an enemy card whenever no interactive
  * block/attack move button already displays its live threshold (e.g., short Block in
- * Block phase, or Siege-gated enemies in Ranged & Siege).
+ * Block phase, queued incoming damage during Assign Damage, or Siege-gated enemies
+ * in Ranged & Siege).
  */
 export function getEnemyStatusMathReadout(
   enemy: ClientCombatEnemy,
@@ -306,12 +345,42 @@ export function getEnemyStatusMathReadout(
   hasInteractiveMathMove: boolean,
   selectedTargets: readonly number[] | undefined,
   attackTargets: readonly (ClientCombatEnemy | undefined)[],
+  activeDamageAttackIndex?: number,
 ): EnemyStatusReadout | null {
-  if (enemy.isDefeated || hasInteractiveMathMove || !accumulator) return null;
+  if (enemy.isDefeated || hasInteractiveMathMove) return null;
+
+  if (combat.phase === COMBAT_PHASE_ASSIGN_DAMAGE) {
+    if (enemy.isBlocked) return null;
+    const attacks = getEnemyAttacks(enemy);
+    if (activeDamageAttackIndex !== undefined) {
+      if (attacks.length > 1) {
+        return {
+          label: `Atk ${activeDamageAttackIndex + 1}/${attacks.length}`,
+          progress: Math.min(1, (activeDamageAttackIndex + 1) / attacks.length),
+          tone: "warn",
+        };
+      }
+      return null;
+    }
+    const remaining = getRemainingIncomingAttacks(enemy);
+    if (remaining.length === 0) return null;
+    const label =
+      remaining.length > 1
+        ? `Queued ${remaining.join("+")} dmg`
+        : `Queued ${remaining[0]} dmg`;
+    return {
+      label,
+      progress: 1,
+      tone: "warn",
+    };
+  }
+
+  if (!accumulator) return null;
 
   if (combat.phase === COMBAT_PHASE_BLOCK) {
     if (enemy.isBlocked) return null;
-    const entry = getEnemyAttacks(enemy)[0];
+    const attacks = getEnemyAttacks(enemy);
+    const entry = attacks[0];
     if (!entry) return null;
 
     const isSwift = enemy.abilities.includes(ABILITY_SWIFT);
@@ -325,10 +394,11 @@ export function getEnemyStatusMathReadout(
     const progress = Math.min(1, effective / required);
     const swiftTag = isSwift ? " Swift" : "";
     const elemTag = getElementShortTag(entry.element);
+    const multiTag = attacks.length > 1 ? ` · Atk 1/${attacks.length}` : "";
 
     if (effective >= required) {
       return {
-        label: `✓ Blocks (${effective}/${required})`,
+        label: `✓ Blocks (${effective}/${required})${multiTag}`,
         progress: 1,
         tone: "pass",
       };
@@ -337,7 +407,7 @@ export function getEnemyStatusMathReadout(
     if (accumulator.block === 0) {
       const suffix = swiftTag || (elemTag ? ` ${elemTag}` : " Blk");
       return {
-        label: `0/${required}${suffix}`,
+        label: `0/${required}${suffix}${multiTag}`,
         progress: 0,
         tone: "muted",
       };
@@ -350,7 +420,7 @@ export function getEnemyStatusMathReadout(
         : " ½"
       : swiftTag;
     return {
-      label: `${effective}/${required}${qualifier} (-${short})`,
+      label: `${effective}/${required}${qualifier} (-${short})${multiTag}`,
       progress,
       tone: "warn",
     };

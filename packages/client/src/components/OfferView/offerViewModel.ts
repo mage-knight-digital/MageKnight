@@ -5,8 +5,16 @@
 import {
   formatEntityName,
   getUnit,
+  RECRUIT_SITE_CAMP,
+  RECRUIT_SITE_CITY,
+  RECRUIT_SITE_KEEP,
+  RECRUIT_SITE_MAGE_TOWER,
+  RECRUIT_SITE_MAGICAL_GLADE,
+  RECRUIT_SITE_MONASTERY,
+  RECRUIT_SITE_VILLAGE,
   UNIT_STATE_READY,
   UNIT_TYPE_ELITE,
+  type RecruitSite,
 } from "@mage-knight/shared";
 import {
   extractLevelUpAAOptions,
@@ -32,6 +40,23 @@ export type OfferPane =
   | typeof OFFER_PANE_SPELLS
   | typeof OFFER_PANE_ADVANCED_ACTIONS;
 
+export const RECRUIT_SITE_LABELS: Record<RecruitSite, string> = {
+  [RECRUIT_SITE_VILLAGE]: "Village",
+  [RECRUIT_SITE_KEEP]: "Keep",
+  [RECRUIT_SITE_MAGE_TOWER]: "Mage Tower",
+  [RECRUIT_SITE_MONASTERY]: "Monastery",
+  [RECRUIT_SITE_CITY]: "City",
+  [RECRUIT_SITE_CAMP]: "Camp",
+  [RECRUIT_SITE_MAGICAL_GLADE]: "Glade",
+};
+
+/** Readable site names where a unit may be recruited (canonical unit metadata). */
+export function getUnitRecruitSiteLabels(unitId: string): readonly string[] {
+  const unit = getUnit(unitId);
+  if (!unit) return [];
+  return unit.recruitSites.map((site) => RECRUIT_SITE_LABELS[site]);
+}
+
 export interface OfferCardData {
   readonly id: string;
   readonly canAcquire: boolean;
@@ -39,6 +64,8 @@ export interface OfferCardData {
   readonly acquireLabel: string;
   /** Quiet secondary note (e.g. effective recruitment cost with Reputation modifier, or Monastery AA hint). */
   readonly detail?: string;
+  /** Readable recruitment site badges (e.g. Village, Keep, Monastery, Mage Tower, City) for Unit offer cards. */
+  readonly recruitSites?: readonly string[];
   readonly isElite?: boolean;
   readonly onAcquire?: () => void;
   /** Present when both Normal and Bonds of Loyalty recruitment slots are legal for this card. */
@@ -307,6 +334,8 @@ export function buildOfferPaneCards(
     const unitCards: OfferCardData[] = state.offers.units.map((unitId, offerIndex) => {
       const unit = getUnit(unitId);
       const isElite = unit?.type === UNIT_TYPE_ELITE;
+      const recruitSites = getUnitRecruitSiteLabels(unitId);
+      const recruitSitesField = recruitSites.length > 0 ? { recruitSites } : {};
       const rawMark = indecisiveMarks?.[offerIndex];
       const markField = rawMark ? { indecisiveColor: rawMark } : {};
 
@@ -320,6 +349,7 @@ export function buildOfferPaneCards(
           canAcquire: true,
           acquireLabel: SELECT_UNIT_REWARD_FREE,
           isElite,
+          ...recruitSitesField,
           ...markField,
           onAcquire: () => sendAction(unitRewardOpt.action),
         };
@@ -336,6 +366,7 @@ export function buildOfferPaneCards(
               canAcquire: true,
               acquireLabel: REPLACE_UNIT_REWARD_FREE,
               isElite,
+              ...recruitSitesField,
               ...markField,
               onAcquire: () => sendAction(match.action),
             };
@@ -346,6 +377,7 @@ export function buildOfferPaneCards(
             canAcquire: false,
             acquireLabel: DISBAND_FIRST_LABEL,
             isElite,
+            ...recruitSitesField,
             ...markField,
             onAcquire: undefined,
           };
@@ -358,6 +390,7 @@ export function buildOfferPaneCards(
           canAcquire: false,
           acquireLabel: UNAVAILABLE_LABEL,
           isElite,
+          ...recruitSitesField,
           ...markField,
           onAcquire: undefined,
         };
@@ -384,6 +417,7 @@ export function buildOfferPaneCards(
           canAcquire: true,
           acquireLabel: `Recruit: ${bondsRecruit.influenceCost} (Bonds) / ${normalRecruit.influenceCost} Inf`,
           isElite,
+          ...recruitSitesField,
           ...markField,
           recruitSlotOptions: [normalRecruit, bondsRecruit],
         };
@@ -407,6 +441,7 @@ export function buildOfferPaneCards(
           : "",
         ...(costSummary ? { detail: costSummary.label } : {}),
         isElite,
+        ...recruitSitesField,
         ...markField,
         onAcquire: singleRecruit ? () => sendAction(singleRecruit.action) : undefined,
       };

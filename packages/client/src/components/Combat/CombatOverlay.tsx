@@ -7,7 +7,7 @@
  */
 
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
+import { COMBAT_PHASE_ASSIGN_DAMAGE, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import type { ClientCombatEnemy, ClientCombatState, ClientFactionLeaderState } from "../../rust/types";
 import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
@@ -36,7 +36,7 @@ import {
 } from "./combatLayout";
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
-import { getEnemyStatusMathReadout } from "./combatMathPreview";
+import { computeTotalIncomingDamage, getEnemyStatusMathReadout } from "./combatMathPreview";
 import { getAttackDamage, getAttackTargets, getEnemyDamage, getEnemyMoves, getUnmatchedDamage, type EnemyMove } from "./enemyMoves";
 import { estimateEnemyPlateHeight, PixiEnemyCard, type EnemyCardData, type HoveredEnemyMove } from "./PixiEnemyCard";
 import { PixiEnemyTokens, type HoveredTokenPreview } from "./PixiEnemyTokens";
@@ -271,6 +271,8 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     const prepared = enemies.map((enemy) => {
       const moves = getEnemyMoves(enemy, combat, combatActions, hasAttack, combatAccumulator, selectedTargets);
       const hasInteractiveMathMove = moves.some((move) => move.preview !== undefined);
+      const activeDamage =
+        phase === COMBAT_PHASE_ASSIGN_DAMAGE ? getEnemyDamage(enemy, combat, combatActions) : null;
       const statusReadout = getEnemyStatusMathReadout(
         enemy,
         combat,
@@ -278,6 +280,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         hasInteractiveMathMove,
         selectedTargets,
         targets,
+        activeDamage?.attackIndex,
       );
       return {
         enemy,
@@ -438,6 +441,12 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     }
   }, [combat, combatActions, phase, sendAction]);
 
+  const incomingDamage = useMemo(() => {
+    if (phase !== COMBAT_PHASE_ASSIGN_DAMAGE || combat.isCombatWon) return null;
+    const summary = computeTotalIncomingDamage(combat);
+    return summary.totalDamage > 0 ? summary : null;
+  }, [phase, combat]);
+
   return (
     <div data-testid="combat-overlay" data-enemy-controls-bottom={enemyControlsBottomY}>
       <PixiScreenEffects activeEffect={effect} effectKey={count} />
@@ -448,6 +457,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         isAtFortifiedSite={combat.isAtFortifiedSite}
         isWallFortified={combat.isWallFortified}
         isGhostlyAttack={combat.isGhostlyAttack}
+        incomingDamage={incomingDamage}
         trackRef={phaseTrackRef}
       />
       {interactiveCombat && interactiveColorOptions.length > 0 && (

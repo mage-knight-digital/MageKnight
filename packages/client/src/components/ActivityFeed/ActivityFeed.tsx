@@ -19,6 +19,7 @@ const COMBAT_CHRONICLE_CLEARANCE = 12;
 
 const CHRONICLE_PANEL_ID = "activity-feed-chronicle" as const;
 const CHRONICLE_TOGGLE_LABEL = "Chronicle" as const;
+const CHRONICLE_EXPANDED_LABEL = "Chronicle (L)" as const;
 const CHRONICLE_EMPTY = "Nothing to report yet." as const;
 
 /** Compute a combat-safe max-height for the expanded Chronicle so it never occludes enemy buttons. */
@@ -173,18 +174,54 @@ export const ActivityFeed = memo(function ActivityFeed() {
         onClick={toggle}
         aria-expanded={!collapsed}
         aria-controls={CHRONICLE_PANEL_ID}
-        aria-label={latestMessage ? `${CHRONICLE_TOGGLE_LABEL}: ${latestMessage}` : CHRONICLE_TOGGLE_LABEL}
+        aria-label={
+          !collapsed
+            ? CHRONICLE_EXPANDED_LABEL
+            : latestMessage
+              ? `${CHRONICLE_TOGGLE_LABEL}: ${latestMessage}`
+              : CHRONICLE_TOGGLE_LABEL
+        }
         title={collapsed ? "Open the chronicle (L)" : "Close the chronicle (L or Esc)"}
       >
-        <span
+        {collapsed ? (
+          <span
+            className={
+              pendingManaLabel
+                ? "activity-feed__latest activity-feed__latest--pending"
+                : "activity-feed__latest"
+            }
+          >
+            {latestMessage || CHRONICLE_TOGGLE_LABEL}
+          </span>
+        ) : (
+          <span className="activity-feed__header-label" data-testid="chronicle-expanded-title">
+            <span className="activity-feed__title">{CHRONICLE_EXPANDED_LABEL}</span>
+            {messages.length > 0 && (
+              <span className="activity-feed__count" data-testid="chronicle-entry-count">
+                {messages.length}
+              </span>
+            )}
+          </span>
+        )}
+        <svg
           className={
-            pendingManaLabel
-              ? "activity-feed__latest activity-feed__latest--pending"
-              : "activity-feed__latest"
+            collapsed
+              ? "activity-feed__chevron"
+              : "activity-feed__chevron activity-feed__chevron--open"
           }
+          viewBox="0 0 12 12"
+          aria-hidden="true"
+          data-testid="chronicle-chevron"
         >
-          {latestMessage || CHRONICLE_TOGGLE_LABEL}
-        </span>
+          <path
+            d="M2.5 7.5 6 4l3.5 3.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
       </button>
       <div
         id={CHRONICLE_PANEL_ID}

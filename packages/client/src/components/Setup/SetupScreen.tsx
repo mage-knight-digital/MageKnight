@@ -37,6 +37,7 @@ import {
   DAY_NIGHT_MODE_STANDARD,
   DEFAULT_CUSTOM_DAY_NIGHT_PATTERN,
   DEFAULT_FRIENDLY_VARIANTS,
+  EXPANSION_LOST_LEGION,
   EXPANSION_SHADES_OF_TEZLA,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
@@ -2222,6 +2223,7 @@ export function SetupScreen({
           teams={isCurrentTeamScenario && !isOnlineCreate ? selectedTeams : undefined}
           teamsBalanced={teamsBalanced}
           randomizeTeams={isCurrentTeamScenario && isOnlineCreate ? randomizeTeams : undefined}
+          isLostLegionEnabled={effectiveExpansions.includes(EXPANSION_LOST_LEGION)}
           isSubmitting={isCreatingRoom}
           errorMessage={createError}
           onSelectSeat={setActiveSeatIndex}
