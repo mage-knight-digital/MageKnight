@@ -442,7 +442,7 @@ describe("Setup Variants Encyclopedia & Flow Clarity (Pass 2 Wave 1)", () => {
     expect(inlineHtml).toContain("Level 7, Armor 4, Hand limit 6, 16 cards");
     expect(inlineHtml).toContain("Combat Legendary, Race Thrilling");
     expect(inlineHtml).toContain(
-      `${VARIANT_VOLKARE_CAMP_LABEL.replace("'", "&#x27;")} (Final Challenge)`
+      `${VARIANT_VOLKARE_CAMP_LABEL.replaceAll("'", "&#x27;")} (Final Challenge)`
     );
     expect(inlineHtml).toContain("Places Volkare&#x27;s Camp as the final city tile revealed");
     expect(inlineHtml).not.toContain("march-rules-toggle");
