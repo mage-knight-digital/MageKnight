@@ -12,16 +12,39 @@
 }
 
 .waiting-overlay__message {
+  position: relative;
   font-family: var(--font-title);
-  font-size: 1.8rem;
+  font-size: 1.85rem;
   font-weight: 400;
+  line-height: 1.15;
   color: var(--text-primary);
   pointer-events: none;
-  padding: 1.1rem 1.8rem;
-  background: var(--table-ground);
+  padding: 1.15rem 2.1rem;
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
-  border: 1px solid var(--table-line);
-  box-shadow: var(--elev-3);
+  box-shadow: var(--elev-plate), var(--elev-3);
+}
+
+.waiting-overlay__message::before,
+.waiting-overlay__message::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  width: 22px;
+  height: 22px;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.waiting-overlay__message::before {
+  left: 3px;
+}
+
+.waiting-overlay__message::after {
+  right: 3px;
+  transform: scaleX(-1);
 }
 
 @keyframes waiting-overlay-fade-in {

@@ -21,6 +21,7 @@ import type { WorldLayers } from "../types";
 import { HEX_SIZE } from "../types";
 import { get7HexClusterVertices } from "../particles/outlineTracers";
 import type { Particle } from "../particles/types";
+import { PIXI_FONT_UI } from "../../../../utils/pixiFonts";
 
 
 /**
@@ -32,13 +33,64 @@ export interface ExploreTarget {
   cost?: number;
 }
 
-/**
- * Ghost hex visual colors - warm gold tones for magical exploration feel
- */
-const GHOST_FILL_COLOR = 0xd4a84b;    // Warm gold
-const GHOST_STROKE_COLOR = 0xc9973b;  // Darker gold edge
-const GHOST_TEXT_COLOR = 0xffd966;    // Bright gold for "?"
-const GHOST_HOVER_GLOW = 0xffe5a0;    // Light gold glow on hover
+export interface ExploreGhostPalette {
+  readonly fill: number;
+  readonly stroke: number;
+  readonly text: number;
+  readonly hoverGlow: number;
+  readonly pillBg: number;
+  readonly pillBorder: number;
+  readonly pillText: number;
+}
+
+export interface BoardShapePalette {
+  readonly fill: number;
+  readonly stroke: number;
+  readonly fillAlpha: number;
+  readonly strokeAlpha: number;
+}
+
+const EXPLORE_GHOST_PALETTE_DAY: ExploreGhostPalette = {
+  fill: 0xd4a84b,
+  stroke: 0xc9973b,
+  text: 0xffd966,
+  hoverGlow: 0xffe5a0,
+  pillBg: 0x1b212e,
+  pillBorder: 0xd4a84b,
+  pillText: 0xf6f1db,
+};
+
+const EXPLORE_GHOST_PALETTE_NIGHT: ExploreGhostPalette = {
+  fill: 0x8ea9d8,
+  stroke: 0xa9c7e8,
+  text: 0xebd588,
+  hoverGlow: 0xd0e2ff,
+  pillBg: 0x0e1222,
+  pillBorder: 0xa9c7e8,
+  pillText: 0xeef2fb,
+};
+
+const BOARD_SHAPE_PALETTE_DAY: BoardShapePalette = {
+  fill: 0xc9a86c,
+  stroke: 0x8b7355,
+  fillAlpha: 0.15,
+  strokeAlpha: 0.6,
+};
+
+const BOARD_SHAPE_PALETTE_NIGHT: BoardShapePalette = {
+  fill: 0x7e94ba,
+  stroke: 0x55688c,
+  fillAlpha: 0.14,
+  strokeAlpha: 0.64,
+};
+
+export function getExploreGhostPalette(isNight: boolean): ExploreGhostPalette {
+  return isNight ? EXPLORE_GHOST_PALETTE_NIGHT : EXPLORE_GHOST_PALETTE_DAY;
+}
+
+export function getBoardShapePalette(isNight: boolean): BoardShapePalette {
+  return isNight ? BOARD_SHAPE_PALETTE_NIGHT : BOARD_SHAPE_PALETTE_DAY;
+}
 
 /**
  * Particle effect for hover - glowing outline with fairy dust particles
@@ -52,18 +104,24 @@ class ExploreHoverEffect {
   private fadeAlpha = 0;
   private vertices: { x: number; y: number }[];
   private center: { x: number; y: number };
+  private palette: ExploreGhostPalette;
   private tickerCallback: ((ticker: Ticker) => void) | null = null;
   private ticker: Ticker | null = null;
   private time = 0; // For subtle pulsing
 
-  constructor(center: { x: number; y: number }) {
+  constructor(center: { x: number; y: number }, palette: ExploreGhostPalette) {
     this.graphics = new Graphics();
     this.graphics.label = "explore-hover-effect";
     this.center = center;
+    this.palette = palette;
 
     // Get tile outline vertices
     const rawVertices = get7HexClusterVertices(HEX_SIZE);
     this.vertices = rawVertices.map((v) => rotatePoint(v.x, v.y));
+  }
+
+  setPalette(palette: ExploreGhostPalette): void {
+    this.palette = palette;
   }
 
   ensureAttached(container: Container): void {
@@ -173,7 +231,7 @@ class ExploreHoverEffect {
         size: 0.8 + Math.random() * 1.2,
         startSize: 1 + Math.random() * 1,
         endSize: 0,
-        color: Math.random() < 0.35 ? 0xffffff : GHOST_HOVER_GLOW,
+        color: Math.random() < 0.35 ? 0xffffff : this.palette.hoverGlow,
         alpha: 0.6,
         startAlpha: 0.6,
         endAlpha: 0,
@@ -228,7 +286,7 @@ class ExploreHoverEffect {
     this.graphics.poly(worldVertices);
     this.graphics.stroke({
       width: 10,
-      color: GHOST_FILL_COLOR,
+      color: this.palette.fill,
       alpha: 0.12 * this.fadeAlpha * pulse,
       join: "round",
     });
@@ -237,7 +295,7 @@ class ExploreHoverEffect {
     this.graphics.poly(worldVertices);
     this.graphics.stroke({
       width: 5,
-      color: GHOST_HOVER_GLOW,
+      color: this.palette.hoverGlow,
       alpha: 0.25 * this.fadeAlpha * pulse,
       join: "round",
     });
@@ -322,8 +380,11 @@ export function cleanupGhostHexEffects(): void {
 export function renderGhostHexes(
   layers: WorldLayers,
   exploreTargets: ExploreTarget[],
-  onExploreClick: (target: ExploreTarget) => void
+  onExploreClick: (target: ExploreTarget) => void,
+  isNight = false
 ): void {
+  const palette = getExploreGhostPalette(isNight);
+
   for (const child of [...layers.ghostHexes.children]) {
     layers.ghostHexes.removeChild(child);
     if (child.label !== "explore-hover-effect") {
@@ -363,8 +424,8 @@ export function renderGhostHexes(
     // Draw filled shape with border
     graphics
       .poly(worldVertices)
-      .fill({ color: GHOST_FILL_COLOR, alpha: 0.15 })
-      .stroke({ color: GHOST_STROKE_COLOR, width: 3, alpha: 0.7 });
+      .fill({ color: palette.fill, alpha: 0.15 })
+      .stroke({ color: palette.stroke, width: 3, alpha: 0.72 });
 
     // Make interactive
     graphics.eventMode = "static";
@@ -374,8 +435,10 @@ export function renderGhostHexes(
     // Create or get hover effect for this target
     let hoverEffect = activeHoverEffects.get(targetKey);
     if (!hoverEffect) {
-      hoverEffect = new ExploreHoverEffect({ x, y });
+      hoverEffect = new ExploreHoverEffect({ x, y }, palette);
       activeHoverEffects.set(targetKey, hoverEffect);
+    } else {
+      hoverEffect.setPalette(palette);
     }
     // Re-attach graphics after removeChildren() cleared the layer
     hoverEffect.ensureAttached(layers.ghostHexes);
@@ -385,8 +448,8 @@ export function renderGhostHexes(
       graphics.clear();
       graphics
         .poly(worldVertices)
-        .fill({ color: GHOST_FILL_COLOR, alpha: 0.25 })
-        .stroke({ color: GHOST_HOVER_GLOW, width: 4, alpha: 0.9 });
+        .fill({ color: palette.fill, alpha: 0.25 })
+        .stroke({ color: palette.hoverGlow, width: 4, alpha: 0.92 });
 
       // Start particle effect
       if (currentTicker && hoverEffect) {
@@ -398,8 +461,8 @@ export function renderGhostHexes(
       graphics.clear();
       graphics
         .poly(worldVertices)
-        .fill({ color: GHOST_FILL_COLOR, alpha: 0.15 })
-        .stroke({ color: GHOST_STROKE_COLOR, width: 3, alpha: 0.7 });
+        .fill({ color: palette.fill, alpha: 0.15 })
+        .stroke({ color: palette.stroke, width: 3, alpha: 0.72 });
 
       // Stop particle effect (particles will fade out naturally)
       if (hoverEffect) {
@@ -411,9 +474,10 @@ export function renderGhostHexes(
 
     // Add "?" emblem + high-contrast ink-cased Explore cost medallion at center
     const style = new TextStyle({
+      fontFamily: PIXI_FONT_UI,
       fontSize: 30,
       fontWeight: "bold",
-      fill: GHOST_TEXT_COLOR,
+      fill: palette.text,
       dropShadow: {
         color: 0x000000,
         blur: 4,
@@ -445,17 +509,18 @@ export function renderGhostHexes(
 
     const pillBg = new Graphics();
     pillBg
-      .roundRect(-pillWidth / 2, -pillHeight / 2, pillWidth, pillHeight, 12)
-      .fill({ color: 0x161922, alpha: 0.92 })
-      .stroke({ color: GHOST_FILL_COLOR, width: 1.5, alpha: 0.95 });
+      .roundRect(-pillWidth / 2, -pillHeight / 2, pillWidth, pillHeight, 4)
+      .fill({ color: palette.pillBg, alpha: 0.94 })
+      .stroke({ color: palette.pillBorder, width: 1.5, alpha: 0.92 });
     costPill.addChild(pillBg);
 
     const costText = new Text({
       text: costLabelText,
       style: new TextStyle({
+        fontFamily: PIXI_FONT_UI,
         fontSize: 13,
         fontWeight: "700",
-        fill: 0xf5ecd8,
+        fill: palette.pillText,
       }),
     });
     costText.anchor.set(0.5, 0.5);
@@ -468,12 +533,6 @@ export function renderGhostHexes(
 }
 
 /**
- * Board shape ghost hex colors - subtle parchment tones
- */
-const BOARD_SHAPE_FILL_COLOR = 0xc9a86c;    // Warm tan/parchment
-const BOARD_SHAPE_STROKE_COLOR = 0x8b7355;  // Darker parchment edge
-
-/**
  * Render board shape ghost hexes for unfilled tile slots
  *
  * These show the overall map shape and where tiles will eventually go.
@@ -481,11 +540,15 @@ const BOARD_SHAPE_STROKE_COLOR = 0x8b7355;  // Darker parchment edge
  *
  * @param layers - World layer containers
  * @param tileSlots - Record of tile slots from game state
+ * @param isNight - Whether the round is currently Night
  */
 export function renderBoardShape(
   layers: WorldLayers,
-  tileSlots: Record<string, ClientTileSlot>
+  tileSlots: Record<string, ClientTileSlot>,
+  isNight = false
 ): void {
+  const palette = getBoardShapePalette(isNight);
+
   for (const child of layers.boardShape.removeChildren()) {
     child.destroy({ children: true });
   }
@@ -511,8 +574,8 @@ export function renderBoardShape(
     // Draw filled shape with thick border
     graphics
       .poly(worldVertices)
-      .fill({ color: BOARD_SHAPE_FILL_COLOR, alpha: 0.15 })
-      .stroke({ color: BOARD_SHAPE_STROKE_COLOR, width: 5, alpha: 0.6 });
+      .fill({ color: palette.fill, alpha: palette.fillAlpha })
+      .stroke({ color: palette.stroke, width: 5, alpha: palette.strokeAlpha });
 
     layers.boardShape.addChild(graphics);
   }

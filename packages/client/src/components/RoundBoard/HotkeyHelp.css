@@ -18,10 +18,10 @@
   max-height: 92vh;
   padding: 1.05rem 1.65rem 0;
   overflow: hidden;
-  background: var(--table-ground);
+  background: var(--plate-surface);
   border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
-  box-shadow: var(--elev-3);
+  box-shadow: var(--elev-plate), var(--elev-3);
 }
 .hotkey-help__modal::before,
 .hotkey-help__modal::after {

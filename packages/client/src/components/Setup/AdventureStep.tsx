@@ -936,7 +936,23 @@ export function AdventureStep({
     return (
       <summary className="setup-variant-group__summary">
         <span className="setup-variant-group__heading">
-          <span className="setup-variant-group__chevron" aria-hidden="true" />
+          <svg
+            className="setup-variant-group__chevron"
+            viewBox="0 0 12 12"
+            width="12"
+            height="12"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M4.2 2.4 8.2 6l-4 3.6"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
           <span className="setup-variant-group__title">
             {VARIANT_ACCORDION_GROUP_TITLES[groupId]}
           </span>
@@ -980,36 +996,58 @@ export function AdventureStep({
         <div className="setup-adventure__map-frame">{detailCardNode}</div>
       ) : null}
 
-      <nav
-        ref={listRef}
-        className="setup-adventure__list"
-        aria-label="Scenarios"
+      <div
+        className="setup-adventure__list-wrap"
         data-can-scroll-down={canScrollListDown ? "true" : undefined}
       >
-        {groups.map((group) => {
-          const label = categoryLabels[group.category] ?? group.category;
-          return (
-            <div key={group.category} role="group" aria-label={label}>
-              {groups.length > 1 && <p className="setup-adventure__group-label">{label}</p>}
-              {group.items.map((option) => {
-                const isSelected = option.key === selectedScenarioKey;
-                return (
-                  <button
-                    key={option.key}
-                    type="button"
-                    className={`setup-choice ${isSelected ? "is-selected" : ""}`}
-                    onClick={() => onSelectScenario(option.key)}
-                    aria-pressed={isSelected}
-                  >
-                    <span className="setup-choice__name">{option.title}</span>
-                    <span className="setup-choice__note">{option.tagline}</span>
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })}
-      </nav>
+        <nav
+          ref={listRef}
+          className="setup-adventure__list"
+          aria-label="Scenarios"
+          data-can-scroll-down={canScrollListDown ? "true" : undefined}
+        >
+          {groups.map((group) => {
+            const label = categoryLabels[group.category] ?? group.category;
+            return (
+              <div key={group.category} role="group" aria-label={label}>
+                {groups.length > 1 && <p className="setup-adventure__group-label">{label}</p>}
+                {group.items.map((option) => {
+                  const isSelected = option.key === selectedScenarioKey;
+                  return (
+                    <button
+                      key={option.key}
+                      type="button"
+                      className={`setup-choice ${isSelected ? "is-selected" : ""}`}
+                      onClick={() => onSelectScenario(option.key)}
+                      aria-pressed={isSelected}
+                    >
+                      <span className="setup-choice__name">{option.title}</span>
+                      <span className="setup-choice__note">{option.tagline}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </nav>
+        {canScrollListDown && (
+          <div className="setup-adventure__list-cue" aria-hidden="true">
+            <span>
+              More scenarios
+              <svg viewBox="0 0 12 12" width="11" height="11" focusable="false">
+                <path
+                  d="M2.4 4.2 6 8.2l3.6-4"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+          </div>
+        )}
+      </div>
 
       <div
         className="setup-feature-wrap"

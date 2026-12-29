@@ -16,6 +16,9 @@ import type { WorldLayers } from "../types";
 import { HEX_SIZE, HERO_TOKEN_RADIUS } from "../types";
 import { PIXI_FONT_UI } from "../../../../utils/pixiFonts";
 
+/** Minimum readable font size for non-local player name labels on the Pixi map. */
+export const NON_LOCAL_HERO_LABEL_FONT_SIZE = 12;
+
 /** Offset radius when multiple heroes share a hex */
 const SAME_HEX_OFFSET = HEX_SIZE * 0.35;
 
@@ -133,7 +136,7 @@ export async function renderHeroIntoContainer(
     if (!isLocal && heroName) {
       const style = new TextStyle({
         fontFamily: PIXI_FONT_UI,
-        fontSize: 11,
+        fontSize: NON_LOCAL_HERO_LABEL_FONT_SIZE,
         fill: 0xffffff,
         stroke: { color: 0x000000, width: 3 },
         align: "center",

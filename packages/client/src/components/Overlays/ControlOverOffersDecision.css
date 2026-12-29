@@ -1,35 +1,62 @@
 .control-offers {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 1rem;
   max-width: min(60rem, 94vw);
   max-height: 90vh;
-  padding: 1.2rem 1.4rem;
+  padding: 1.35rem 1.55rem;
   overflow-y: auto;
-  background: var(--table-ground);
-  border: 1px solid var(--table-line);
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
-  box-shadow: var(--elev-3);
+  box-shadow: var(--elev-plate), var(--elev-3);
+}
+
+.control-offers::before,
+.control-offers::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  width: 26px;
+  height: 26px;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.control-offers::before {
+  left: 3px;
+}
+
+.control-offers::after {
+  right: 3px;
+  transform: scaleX(-1);
 }
 
 .control-offers__header {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--brass-subtle);
 }
 
 .control-offers__title {
   margin: 0;
   font-family: var(--font-title);
-  font-size: 1.5rem;
+  font-size: 1.65rem;
   font-weight: 400;
-  line-height: 1.15;
+  line-height: 1.12;
   color: var(--text-primary);
 }
 
 .control-offers__note {
   margin: 0;
-  font-size: 0.98rem;
+  font-size: max(12px, 0.98rem);
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.35;
   color: var(--text-secondary);
 }
@@ -48,39 +75,39 @@
 
 .control-offers__column-title {
   margin: 0;
-  font-family: var(--font-ui);
-  font-size: 0.95rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
+  font-family: var(--font-title);
+  font-size: 1.18rem;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
 }
 
 .control-offers__cards {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.6rem;
+  gap: 0.65rem;
 }
 
 .control-offers__slot {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.32rem;
   width: 8.6rem;
   box-sizing: border-box;
   padding: 0.45rem;
   text-align: center;
   color: var(--text-primary);
-  background: var(--table-lit);
-  border: 1px solid transparent;
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
 }
 
 .control-offers__slot--toggle {
   font: inherit;
   cursor: pointer;
-  transition: background var(--dur-fast), border-color var(--dur-fast);
+  transition: background-color var(--dur-fast), border-color var(--dur-fast);
 }
 
 .control-offers__slot--toggle:hover {
@@ -95,6 +122,7 @@
 .control-offers__slot.is-removing {
   background: var(--table-deep);
   border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), var(--elev-1);
 }
 
 .control-offers__card-art {
@@ -102,7 +130,7 @@
   place-items: center;
   width: 100%;
   min-height: 9.75rem;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--table-deep);
 }
 
@@ -112,27 +140,36 @@
 
 .control-offers__card-fallback {
   padding: 0.4rem;
-  font-size: 0.85rem;
+  font-size: max(12px, 0.86rem);
   color: var(--text-secondary);
 }
 
 .control-offers__card-name {
-  font-size: 0.85rem;
+  font-size: max(12px, 0.86rem);
   font-weight: 600;
   line-height: 1.2;
 }
 
 .control-offers__slot-label {
-  font-size: 0.78rem;
-  line-height: 1.2;
+  font-size: max(12px, 0.82rem);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.25;
   color: var(--text-secondary);
 }
 
 .control-offers__footer {
   display: flex;
   justify-content: flex-end;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--brass-subtle);
 }
 
 .control-offers__confirm {
   margin-top: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .control-offers__slot--toggle {
+    transition: none;
+  }
 }

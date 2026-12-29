@@ -166,6 +166,7 @@ export function useGameBoardRenderer({
   const flipAnimationInProgressRef = useRef(false);
   const hasDeferredUpdateDuringFlipRef = useRef(false);
   const hasDeferredHeroUpdateDuringIntroRef = useRef(false);
+  const hasDeferredBoardShapeUpdateDuringIntroRef = useRef(false);
   const hasSyncedTimeOfDayRef = useRef(false);
   const { sessionIdRef, scheduleTimer, cancelTimer, bumpSession } = useBoardTimers();
 
@@ -173,6 +174,7 @@ export function useGameBoardRenderer({
   const [revealingUpdateCounter, setRevealingUpdateCounter] = useState(0);
   const [postFlipUpdateCounter, setPostFlipUpdateCounter] = useState(0);
   const [postIntroHeroCounter, setPostIntroHeroCounter] = useState(0);
+  const [postIntroBoardShapeCounter, setPostIntroBoardShapeCounter] = useState(0);
 
   const isNight = timeOfDay === TIME_OF_DAY_NIGHT;
   const mapSignatures = useMemo(
@@ -252,6 +254,7 @@ export function useGameBoardRenderer({
     flipAnimationInProgressRef.current = false;
     hasDeferredUpdateDuringFlipRef.current = false;
     hasDeferredHeroUpdateDuringIntroRef.current = false;
+    hasDeferredBoardShapeUpdateDuringIntroRef.current = false;
     hasSyncedTimeOfDayRef.current = false;
     pendingFlipTokenIdsRef.current = new Set();
     pendingFlipTargetsRef.current = [];
@@ -471,9 +474,11 @@ export function useGameBoardRenderer({
           introPlayedRef,
           introInProgressRef,
           hasDeferredHeroUpdateDuringIntroRef,
+          hasDeferredBoardShapeUpdateDuringIntroRef,
           startIntro,
           emitAnimationEvent,
           onFlushDeferredHeroUpdate: () => setPostIntroHeroCounter((c) => c + 1),
+          onFlushDeferredBoardShapeUpdate: () => setPostIntroBoardShapeCounter((c) => c + 1),
         })
       : null;
 
@@ -505,6 +510,7 @@ export function useGameBoardRenderer({
               world,
               currentMap,
               currentSignatures,
+              isNight: latestIsNightRef.current,
               animManager,
               particleManager,
               sessionId,
@@ -533,7 +539,7 @@ export function useGameBoardRenderer({
 
         if (layerPlan.renderBoardShape) {
           if (tileSlots) {
-            renderBoardShape(layers, tileSlots);
+            renderBoardShape(layers, tileSlots, latestIsNightRef.current);
           } else {
             layers.boardShape.removeChildren();
           }
@@ -873,6 +879,20 @@ export function useGameBoardRenderer({
       revealingHexKeysRef.current,
     );
   }, [isInitialized, siteMarkersSignature, revealingUpdateCounter, layersRef]);
+
+  useEffect(() => {
+    const layers = layersRef.current;
+    const currentMap = latestMapRef.current;
+    if (!isInitialized || !layers || !currentMap) return;
+    if (introInProgressRef.current) {
+      hasDeferredBoardShapeUpdateDuringIntroRef.current = true;
+      return;
+    }
+    hasDeferredBoardShapeUpdateDuringIntroRef.current = false;
+    if (currentMap.tileSlots) {
+      renderBoardShape(layers, currentMap.tileSlots, latestIsNightRef.current);
+    }
+  }, [isInitialized, isNight, postIntroBoardShapeCounter, layersRef]);
 
   useHeroTokenRenderer({
     isInitialized,

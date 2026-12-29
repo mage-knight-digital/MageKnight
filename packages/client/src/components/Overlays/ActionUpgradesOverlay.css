@@ -1,105 +1,186 @@
+/* ============================================
+   Action Upgrades Overlay — War-Table Plate
+   ============================================ */
+
 .action-upgrades {
-  max-width: 1120px;
+  position: relative;
+  max-width: min(1120px, 94vw);
   width: 100%;
   max-height: 90vh;
   overflow-y: auto;
   margin: 0 auto;
-  padding: 1rem 1.25rem;
+  padding: 1.35rem 1.65rem 1.45rem;
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-plate), var(--elev-3);
+}
+
+.action-upgrades::before,
+.action-upgrades::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  width: 26px;
+  height: 26px;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.action-upgrades::before {
+  left: 3px;
+}
+
+.action-upgrades::after {
+  right: 3px;
+  transform: scaleX(-1);
 }
 
 .action-upgrades__title {
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.9rem;
+  font-family: var(--font-title);
+  font-size: 1.75rem;
+  font-weight: 400;
+  line-height: 1.12;
   text-align: center;
+  color: var(--text-primary);
 }
 
 .action-upgrades__scoreboard {
   width: 100%;
   border-collapse: collapse;
-  margin: 0 auto 1rem;
-  font-size: 0.9rem;
+  margin: 0 auto 1.1rem;
+  font-size: max(12px, 0.92rem);
+  font-variant-numeric: tabular-nums lining-nums;
+  background: var(--parchment-surface);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-sm);
 }
 
 .action-upgrades__scoreboard th,
 .action-upgrades__scoreboard td {
-  padding: 0.35rem 0.6rem;
+  padding: 0.42rem 0.65rem;
   text-align: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid var(--brass-subtle);
+}
+
+.action-upgrades__scoreboard th {
+  font-size: max(12px, 0.86rem);
+  font-weight: 600;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--table-deep) 72%, transparent);
 }
 
 .action-upgrades__scoreboard tr.is-current {
-  background: rgba(255, 215, 100, 0.14);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
   font-weight: 600;
+  color: var(--text-primary);
 }
 
 .action-upgrades__section {
-  margin-bottom: 1rem;
+  margin-bottom: 1.1rem;
 }
 
 .action-upgrades__section h3 {
-  margin: 0 0 0.5rem;
-  font-size: 0.9rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  margin: 0 0 0.55rem;
+  font-family: var(--font-title);
+  font-size: 1.22rem;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
 }
 
 .action-upgrades__grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.65rem;
+  gap: 0.7rem;
 }
 
 .action-upgrades__item {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.45rem;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid transparent;
+  gap: 0.4rem;
+  padding: 0.5rem;
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
 }
 
 .action-upgrades__item.is-selected {
-  border-color: rgba(255, 215, 100, 0.75);
-  background: rgba(255, 215, 100, 0.12);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), var(--elev-2);
 }
 
 .action-upgrades__item.is-match {
-  border-color: rgba(110, 220, 140, 0.7);
-  background: rgba(110, 220, 140, 0.1);
+  border-color: var(--stat-move);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--stat-move) 60%, transparent), var(--elev-2);
 }
 
 .action-upgrades__item.is-dimmed {
-  opacity: 0.45;
+  opacity: 0.48;
 }
 
 .action-upgrades__face {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   flex-shrink: 0;
 }
 
 .action-upgrades__name {
-  font-size: 0.85rem;
+  font-size: max(12px, 0.88rem);
+  font-weight: 600;
   text-align: center;
+  color: var(--text-primary);
 }
 
 .action-upgrades__btn {
+  min-height: 30px;
+  padding: 0.3rem 0.8rem;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.88rem);
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--table-lit);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-xs);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
   cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 5px;
-  padding: 0.3rem 0.75rem;
-  background: rgba(255, 255, 255, 0.12);
-  color: inherit;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+}
+
+.action-upgrades__btn:hover:not(:disabled) {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.action-upgrades__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .action-upgrades__btn:disabled {
+  color: var(--text-muted);
+  border-color: var(--iron-edge);
+  opacity: 0.48;
   cursor: not-allowed;
-  opacity: 0.45;
 }
 
 .action-upgrades__footer {
   display: flex;
   justify-content: center;
   gap: 0.75rem;
-  margin-top: 1rem;
+  margin-top: 1.1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--brass-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-upgrades__btn {
+    transition: none;
+  }
 }

@@ -45,12 +45,27 @@
 }
 
 .mana-source-overlay__dice {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 0.48em;
   padding: 0.48em 0.74em;
+}
+
+/* Decoupled stone altar layer so Night mode cools the altar rim without filtering the mana dice inside. */
+.mana-source-overlay__dice::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   background: var(--ui-mana-altar) center / 100% 100% no-repeat;
   filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.58));
+  pointer-events: none;
+}
+
+:root[data-time-of-day="night"] .mana-source-overlay__dice::before {
+  filter: saturate(0.72) hue-rotate(155deg) brightness(0.92) drop-shadow(0 2px 6px rgb(0 0 0 / 0.72));
 }
 
 .mana-source-overlay__die {

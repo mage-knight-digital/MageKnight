@@ -760,7 +760,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     );
     prevHoveredHexRef.current = hoveredHexRef.current;
 
-    renderGhostHexes(layers, exploreTargets, handleExploreClick);
+    renderGhostHexes(layers, exploreTargets, handleExploreClick, isNight);
     renderReachabilityBoundary(
       layers,
       reachableHexes,

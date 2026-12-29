@@ -1,86 +1,209 @@
 /* A proposal to assault a city together, and the answer to one. Lies on a .table-question. */
 .coop-assault-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 1rem;
   width: min(32rem, 92vw);
-  padding: 1.1rem 1.2rem 1.2rem;
+  padding: 1.25rem 1.4rem 1.35rem;
+  font-family: var(--font-ui);
   color: var(--text-primary);
-  background: var(--table-ground);
-  border: 1px solid var(--table-line);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
-  box-shadow: var(--elev-3);
+  box-shadow: var(--elev-plate), var(--elev-3);
+}
+
+.coop-assault-panel::before,
+.coop-assault-panel::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  width: 24px;
+  height: 24px;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.coop-assault-panel::before {
+  left: 3px;
+}
+
+.coop-assault-panel::after {
+  right: 3px;
+  transform: scaleX(-1);
 }
 
 .coop-assault-panel__title {
+  margin: 0;
   font-family: var(--font-title);
-  font-size: 1.6rem;
+  font-size: 1.65rem;
   font-weight: 400;
   line-height: 1.15;
 }
 
 .coop-assault-panel__subtitle,
 .coop-assault-panel__note {
-  font-size: 1.05rem;
+  font-size: max(12px, 1.02rem);
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.35;
   color: var(--text-secondary);
 }
-.coop-assault-panel__subtitle { margin-top: 0.3rem; }
+
+.coop-assault-panel__subtitle {
+  margin-top: 0.3rem;
+}
 
 .coop-assault-panel__meta {
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem 1.4rem;
-  font-size: 1.05rem;
+  padding: 0.5rem 0.75rem;
+  font-size: max(12px, 1rem);
+  font-variant-numeric: tabular-nums lining-nums;
+  background: var(--parchment-surface);
+  border: 1px solid var(--brass-subtle);
+  border-left: 3px solid var(--brass-trim);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
 }
-.coop-assault-panel__meta-label { margin-right: 0.35rem; color: var(--text-muted); }
 
-.coop-assault-panel__section { display: grid; gap: 0.4rem; }
-.coop-assault-panel__section-title { font-size: 1rem; color: var(--text-muted); }
+.coop-assault-panel__meta-label {
+  margin-right: 0.35rem;
+  color: var(--text-muted);
+}
 
-.coop-assault-panel__city-tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.coop-assault-panel__distributions { display: grid; gap: 0.4rem; max-height: 40vh; overflow-y: auto; }
+.coop-assault-panel__section {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.coop-assault-panel__section-title {
+  font-family: var(--font-title);
+  font-size: 1.12rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.coop-assault-panel__city-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.coop-assault-panel__distributions {
+  display: grid;
+  gap: 0.45rem;
+  max-height: 40vh;
+  overflow-y: auto;
+}
 
 .coop-assault-panel__city-tab,
 .coop-assault-panel__dist-option,
 .coop-assault-panel__btn {
-  min-height: 2.9rem;
-  padding: 0.4rem 0.9rem;
+  min-height: 2.8rem;
+  padding: 0.42rem 0.95rem;
   font-family: var(--font-ui);
-  font-size: 1.1rem;
+  font-size: max(13px, 1.04rem);
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.25;
   text-align: left;
   color: var(--text-primary);
   background: var(--table-lit);
-  border: 0;
+  border: 1px solid var(--iron-edge);
   border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
   cursor: pointer;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), filter var(--dur-fast);
 }
+
 .coop-assault-panel__city-tab:hover,
-.coop-assault-panel__dist-option:hover { background: var(--table-line); }
+.coop-assault-panel__dist-option:hover {
+  background: var(--plate-surface-raised);
+  border-color: var(--brass-rim);
+}
+
 .coop-assault-panel__city-tab[aria-pressed="true"],
-.coop-assault-panel__dist-option[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.coop-assault-panel__dist-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent), var(--elev-1);
+}
+
 /* Inside the plate, since the list would cut off anything around it. */
 .coop-assault-panel__city-tab:focus-visible,
-.coop-assault-panel__dist-option:focus-visible { outline: 2px solid var(--text-primary); outline-offset: -5px; }
+.coop-assault-panel__dist-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+}
 
-.coop-assault-panel__participants { display: grid; gap: 0.4rem; }
+.coop-assault-panel__participants {
+  display: grid;
+  gap: 0.4rem;
+}
+
 .coop-assault-panel__participant {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.5rem 0.9rem;
-  font-size: 1.1rem;
+  font-size: max(13px, 1.04rem);
+  font-variant-numeric: tabular-nums lining-nums;
   background: var(--table-deep);
+  border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-sm);
 }
-.coop-assault-panel__participant-detail { display: flex; gap: 0.9rem; color: var(--text-secondary); }
-.coop-assault-panel__badge { color: var(--text-muted); }
-.coop-assault-panel__badge--accepted { color: var(--text-primary); }
 
-.coop-assault-panel__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; }
-.coop-assault-panel__btn { padding-inline: 1.3rem; }
-.coop-assault-panel__btn:hover { filter: brightness(1.12); }
-.coop-assault-panel__btn:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
-.coop-assault-panel__btn--primary { font-weight: 600; color: var(--accent-ink); background: var(--accent); }
+.coop-assault-panel__participant-detail {
+  display: flex;
+  gap: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.coop-assault-panel__badge {
+  color: var(--text-muted);
+}
+
+.coop-assault-panel__badge--accepted {
+  font-weight: 600;
+  color: var(--stat-move);
+}
+
+.coop-assault-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--brass-subtle);
+}
+
+.coop-assault-panel__btn {
+  padding-inline: 1.3rem;
+}
+
+.coop-assault-panel__btn:hover {
+  border-color: var(--brass-rim);
+  filter: brightness(1.08);
+}
+
+.coop-assault-panel__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.coop-assault-panel__btn--primary {
+  font-weight: 700;
+  color: var(--accent-ink);
+  background: linear-gradient(175deg, #f8d45a 0%, var(--accent) 55%, #c9981f 100%);
+  border-color: #8c6a12;
+  box-shadow: inset 0 1px 0 rgb(255 248 214 / 0.55), var(--elev-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coop-assault-panel__city-tab,
+  .coop-assault-panel__dist-option,
+  .coop-assault-panel__btn {
+    transition: none;
+  }
+}

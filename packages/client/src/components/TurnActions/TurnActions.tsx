@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, useRef, useMemo, type ReactNode, type Ref } from "react";
+import { memo, useEffect, useState, useMemo, type ReactNode, type Ref } from "react";
 import {
   CARD_WOUND,
   COMBAT_PHASE_ASSIGN_DAMAGE,
@@ -288,52 +288,29 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
     isMyTurn &&
     (siteActions.canHealAtSite || siteActions.spendHealingUnitActions.length > 0);
 
-  // End turn seal should only appear after a tactic is selected (or during combat drills)
-  // - "hidden": No tactic selected yet, or intro is running
-  // - "revealing": Tactic just selected, animating in
-  // - "visible": Fully visible
-  // If intro is already complete and tactic selected (replay mode), or in combat, start visible
-  const skipIntroAnim = (isIntroComplete && hasTactic) || inCombat;
-  const [sealAnimState, setSealAnimState] = useState<
-    "hidden" | "revealing" | "visible"
-  >(skipIntroAnim ? "visible" : "hidden");
+  // Animate the End Turn seal once when the player selects their first tactic outside combat.
+  // Never gate TurnTally, action buttons, or the seal behind isIntroComplete: the moment the
+  // plate mounts, all contents render cohesively so there is zero hollow-box void.
+  const alreadyVisibleOnMount = (isIntroComplete && hasTactic) || inCombat;
+  const [hasAnimatedSeal, setHasAnimatedSeal] = useState(
+    () => alreadyVisibleOnMount || (shouldShowPlate && !inCombat),
+  );
+  const [isSealRevealing, setIsSealRevealing] = useState(
+    () => shouldShowPlate && !inCombat && !alreadyVisibleOnMount,
+  );
 
-  // Track if we've already animated in (to avoid re-animating)
-  const hasAnimatedRef = useRef(skipIntroAnim);
+  if (shouldShowPlate && !inCombat && !hasAnimatedSeal) {
+    setHasAnimatedSeal(true);
+    setIsSealRevealing(true);
+  }
 
-  // Reveal with animation when tactic is selected (after intro)
   useEffect(() => {
-    // Combat drills derive visibility directly from inCombat without waiting for intro reveal.
-    if (inCombat) {
-      hasAnimatedRef.current = true;
-      return;
-    }
-    // Don't animate if intro is still running
-    if (!isIntroComplete) return;
-    // Don't animate if no tactic selected
-    if (!hasTactic) return;
-    // Don't re-animate if we've already shown it
-    if (hasAnimatedRef.current) return;
-
-    hasAnimatedRef.current = true;
-
-    // Animate in
-    setSealAnimState("revealing");
-
+    if (!isSealRevealing) return;
     const visibleTimer = setTimeout(() => {
-      setSealAnimState("visible");
+      setIsSealRevealing(false);
     }, UI_REVEAL_TIMING.endTurnSeal.duration);
-
     return () => clearTimeout(visibleTimer);
-  }, [hasTactic, inCombat, isIntroComplete]);
-
-  // If tactic is already selected on mount (e.g., hot reload), show immediately
-  useEffect(() => {
-    if (shouldShowPlate && (isIntroComplete || inCombat) && !hasAnimatedRef.current) {
-      hasAnimatedRef.current = true;
-      setSealAnimState("visible");
-    }
-  }, [shouldShowPlate, inCombat, isIntroComplete]);
+  }, [isSealRevealing]);
 
   const canUndo = turnOptions.canUndo;
   const canDeclareRest = turnOptions.canDeclareRest;
@@ -407,7 +384,7 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
   // Build seal class names based on intro animation state and unused combat point demotion
   const sealClassNames = [
     "end-turn-seal",
-    sealAnimState === "revealing" && "end-turn-seal--intro-reveal",
+    isSealRevealing && "end-turn-seal--intro-reveal",
     sealState.isDemoted && "end-turn-seal--demoted",
   ]
     .filter(Boolean)
@@ -417,9 +394,6 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
   // over the last of them.
   if (!shouldShowPlate) return null;
 
-  // Don't render the seal at all until we're ready to show it (always show during combat).
-  const showSeal = inCombat || sealAnimState !== "hidden";
-
   const blockedInteractionReason = isMyTurn
     ? getBlockedSiteInteractionReason(player, getCurrentSite(state, player))
     : null;
@@ -428,7 +402,6 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
       ? computeEffectiveParleyInfluence(state, player, legalActions).effectiveInfluence
       : undefined;
   const showParleyEndTurnHint =
-    showSeal &&
     !activeSeal &&
     isMyTurn &&
     hasTactic &&
@@ -443,21 +416,19 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
   return (
     <section className="turn-plate" aria-label="Your turn">
       {chronicle}
-      {showSeal && (
-        <TurnTally
-          player={player}
-          combat={state.combat}
-          pvpCombat={state.pvpCombat ?? null}
-          effectiveParleyInfluence={effectiveParleyInfluence}
-        />
-      )}
-      {showSeal && !activeSeal && !areOffersOpen && blockedInteractionReason && (
+      <TurnTally
+        player={player}
+        combat={state.combat}
+        pvpCombat={state.pvpCombat ?? null}
+        effectiveParleyInfluence={effectiveParleyInfluence}
+      />
+      {!activeSeal && !areOffersOpen && blockedInteractionReason && (
         <p className="turn-tally__note" role="status" data-testid="blocked-site-interaction-note">
           {blockedInteractionReason}
         </p>
       )}
-      {showSeal && (activeSeal ? <CombatMoves phaseMove={activeSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} isParleyTrayVisible={isParleyTrayVisible} />)}
-      {showSeal && isMyTurn && (activeSeal || !areOffersOpen) && (
+      {activeSeal ? <CombatMoves phaseMove={activeSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} isParleyTrayVisible={isParleyTrayVisible} />}
+      {isMyTurn && (activeSeal || !areOffersOpen) && (
         <MagicalSealControls
           magicalSeals={state.magicalSeals}
           legalActions={legalActions}
@@ -465,18 +436,16 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
           onDispatch={sendAction}
         />
       )}
-      {showSeal && (
-        <FactionTokenControls
-          factionTokens={player.factionTokens}
-          legalActions={legalActions}
-          isMyTurn={isMyTurn}
-          epoch={epoch}
-          onDispatch={sendAction}
-        />
-      )}
+      <FactionTokenControls
+        factionTokens={player.factionTokens}
+        legalActions={legalActions}
+        isMyTurn={isMyTurn}
+        epoch={epoch}
+        onDispatch={sendAction}
+      />
       <div className="turn-plate__moves" ref={assaultLauncherRef} />
 
-      {showSeal && canAnnounceEndOfRound && (
+      {canAnnounceEndOfRound && (
         <div className="turn-plate__move">
           <button
             className="turn-plate__announce"
@@ -506,73 +475,69 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
       <div className="turn-plate__body">
         <DeckDiscardIndicator deckCount={player.deckCount} discardCount={player.discardCount} />
 
-        {showSeal && (
-          <div className="turn-plate__actions">
-            {canOpenHealing && (
-              <button
-                className="turn-plate__btn"
-                onClick={onOpenHealing}
-                type="button"
-                title={
-                  siteActions.canHealAtSite
-                    ? "Buy healing here"
-                    : `Spend ${player.healingPoints} healing on your units`
-                }
-                data-testid="open-healing-btn"
-              >
-                <TableGlyph name={TABLE_GLYPH_HEAL} />
-                Heal
-              </button>
-            )}
-            {canEndMovement && (
-              <button
-                className="turn-plate__btn"
-                onClick={handleEndMovement}
-                type="button"
-                title="End movement and resolve pursuing enemies"
-                data-testid="end-movement-btn"
-              >
-                End Movement
-              </button>
-            )}
-            {canDeclareRest && (
-              <button
-                className="turn-plate__btn"
-                onClick={handleDeclareRest}
-                type="button"
-                data-testid="declare-rest-btn"
-                title={
-                  isSlowRecovery
-                    ? "Slow Recovery: discard one Wound instead of acting"
-                    : "Standard Rest: discard one non-Wound card and any Wounds instead of acting"
-                }
-              >
-                <TableGlyph name={TABLE_GLYPH_REST} />
-                {isSlowRecovery ? "Slow Recovery" : "Rest"}
-              </button>
-            )}
+        <div className="turn-plate__actions">
+          {canOpenHealing && (
             <button
               className="turn-plate__btn"
-              onClick={handleUndo}
-              disabled={!isMyTurn || !canUndo}
+              onClick={onOpenHealing}
               type="button"
-              title="Undo your last action (Ctrl+Z)"
-              data-testid="undo-btn"
+              title={
+                siteActions.canHealAtSite
+                  ? "Buy healing here"
+                  : `Spend ${player.healingPoints} healing on your units`
+              }
+              data-testid="open-healing-btn"
             >
-              <TableGlyph name={TABLE_GLYPH_UNDO} />
-              Undo
+              <TableGlyph name={TABLE_GLYPH_HEAL} />
+              Heal
             </button>
-          </div>
-        )}
+          )}
+          {canEndMovement && (
+            <button
+              className="turn-plate__btn"
+              onClick={handleEndMovement}
+              type="button"
+              title="End movement and resolve pursuing enemies"
+              data-testid="end-movement-btn"
+            >
+              End Movement
+            </button>
+          )}
+          {canDeclareRest && (
+            <button
+              className="turn-plate__btn"
+              onClick={handleDeclareRest}
+              type="button"
+              data-testid="declare-rest-btn"
+              title={
+                isSlowRecovery
+                  ? "Slow Recovery: discard one Wound instead of acting"
+                  : "Standard Rest: discard one non-Wound card and any Wounds instead of acting"
+              }
+            >
+              <TableGlyph name={TABLE_GLYPH_REST} />
+              {isSlowRecovery ? "Slow Recovery" : "Rest"}
+            </button>
+          )}
+          <button
+            className="turn-plate__btn"
+            onClick={handleUndo}
+            disabled={!isMyTurn || !canUndo}
+            type="button"
+            title="Undo your last action (Ctrl+Z)"
+            data-testid="undo-btn"
+          >
+            <TableGlyph name={TABLE_GLYPH_UNDO} />
+            Undo
+          </button>
+        </div>
 
-        {showSeal && (
-          <TurnSealButton
-            sealState={sealState}
-            epoch={epoch}
-            className={sealClassNames}
-            onDispatch={sendAction}
-          />
-        )}
+        <TurnSealButton
+          sealState={sealState}
+          epoch={epoch}
+          className={sealClassNames}
+          onDispatch={sendAction}
+        />
       </div>
     </section>
   );

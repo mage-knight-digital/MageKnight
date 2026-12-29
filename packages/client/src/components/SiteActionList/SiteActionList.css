@@ -1,19 +1,26 @@
 /* A small list beside the hero, in the same plates as the rest of the table. */
 
-.site-action-list__backdrop { position: fixed; inset: 0; z-index: 1000; }
+.site-action-list__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}
 
 .site-action-list {
   position: fixed;
   z-index: 1001;
   display: grid;
-  gap: 0.2em;
+  gap: 0.28em;
   max-width: 22em;
   margin: 0;
-  padding: 0.5em;
+  padding: 0.52em;
+  font-family: var(--font-ui);
   font-size: var(--table-unit);
   list-style: none;
-  background: var(--table-deep);
-  border-radius: var(--radius-sm);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-plate), var(--elev-3);
   transform: translateY(-50%);
 }
 
@@ -23,28 +30,39 @@
   justify-content: space-between;
   gap: 1.4em;
   width: 100%;
-  padding: 0.4em 0.7em 0.5em;
+  min-height: 32px;
+  padding: 0.42em 0.72em 0.48em;
   font-family: var(--font-ui);
-  font-size: 1em;
+  font-size: max(12px, 1em);
   line-height: 1.25;
   text-align: left;
   color: var(--text-primary);
-  background: var(--table-ground);
-  border: 0;
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-xs);
+  box-shadow: var(--bevel-highlight);
   cursor: pointer;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
 }
 
-.site-action-list__item:hover { background: var(--table-lit); }
-.site-action-list__item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.site-action-list__item:hover {
+  background: var(--table-lit);
+  border-color: var(--brass-rim);
+}
+
+.site-action-list__item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 .site-action-list__note {
-  padding: 0.4em 0.65em;
+  padding: 0.42em 0.68em;
   font-family: var(--font-ui);
   font-size: max(12px, 0.9em);
   line-height: 1.35;
   color: var(--resist-fire);
-  background: var(--table-ground);
+  background: var(--parchment-surface);
+  border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-xs);
 }
 
@@ -64,8 +82,18 @@
 
 .site-action-list__key {
   flex: none;
-  font-family: var(--font-ui);
-  font-size: max(12px, 0.9em);
+  padding: 0.06em 0.36em;
+  font-family: var(--font-mono);
+  font-size: max(12px, 0.86em);
   font-variant-numeric: tabular-nums lining-nums;
-  color: var(--text-secondary);
+  color: var(--accent);
+  background: var(--table-deep);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-action-list__item {
+    transition: none;
+  }
 }

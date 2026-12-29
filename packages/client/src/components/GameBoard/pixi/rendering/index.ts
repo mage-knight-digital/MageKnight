@@ -30,7 +30,13 @@ export {
   type SiteMarkerDescriptor,
   type SiteMarkerKind,
 } from "./siteMarkers";
-export { renderHeroIntoContainer, getOrCreateHeroContainer, cleanupStaleHeroContainers, type HeroRenderOptions } from "./hero";
+export {
+  NON_LOCAL_HERO_LABEL_FONT_SIZE,
+  renderHeroIntoContainer,
+  getOrCreateHeroContainer,
+  cleanupStaleHeroContainers,
+  type HeroRenderOptions,
+} from "./hero";
 export {
   CARTOGRAPHIC_PALETTE_DAY,
   CARTOGRAPHIC_PALETTE_NIGHT,
@@ -48,9 +54,13 @@ export {
   type WallEdgeSegment,
 } from "./walls";
 export {
+  getBoardShapePalette,
+  getExploreGhostPalette,
   renderGhostHexes,
   renderBoardShape,
   setGhostHexTicker,
   cleanupGhostHexEffects,
+  type BoardShapePalette,
+  type ExploreGhostPalette,
   type ExploreTarget,
 } from "./ghostHexes";
