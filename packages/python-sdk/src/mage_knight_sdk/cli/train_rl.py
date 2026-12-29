@@ -73,7 +73,7 @@ _METRIC_DESCRIPTIONS: dict[str, str] = {
     "episode/fame_binary": "1.0 if actual fame is positive, else 0.0.",
     "optimization/loss": "PPO clipped surrogate policy loss. Negative = policy improving. Should hover near zero, not diverge.",
     "optimization/entropy": "Action distribution entropy. High = exploring, low = exploiting. Should gradually decline, not collapse to zero.",
-    "optimization/critic_loss": "MSE between value head predictions and actual returns. Lower = better state value estimates.",
+    "optimization/critic_loss": "Cross-entropy loss between distributional critic logits and symlog two-hot return targets. Lower = better state value distribution fit.",
     "optimization/action_count": "Total actions across all games in the sync batch. More = longer games = more training signal.",
     "episode/scenario_ended": "1.0 if the game ended naturally (scenario complete), 0.0 if hit max steps or error. Tracks completion rate.",
     "episode/cities_conquered": "Number of cities conquered during the episode.",
@@ -203,7 +203,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--expansions", nargs="*", default=None, help="Optional expansion names to enable on top of scenario defaults (e.g. lost_legion krang)")
 
     parser.add_argument("--learning-rate", type=float, default=3e-4, help="Adam learning rate")
-    parser.add_argument("--gamma", type=float, default=0.99, help="Discount factor")
+    parser.add_argument("--gamma", type=float, default=None, help="Discount factor: applied at turn boundaries in vectorized --curriculum training and per-action in native PPO / sequential REINFORCE (default: 0.99)")
+    parser.add_argument("--gamma-intra", type=float, default=None, help="Intra-turn discount factor for vectorized --curriculum training (default: 1.0)")
     parser.add_argument("--entropy-coef", type=float, default=0.03, help="Entropy regularization coefficient")
     parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
     parser.add_argument("--hidden-size", type=int, default=128, help="Hidden size for action scoring network")
@@ -212,6 +213,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--embedding-dim", type=int, default=16, help="Embedding dimension for entity IDs (default: 16)")
     parser.add_argument("--num-hidden-layers", type=int, default=1, help="Number of hidden layers in state/action encoders (default: 1)")
     parser.add_argument("--d-model", type=int, default=64, help="Attention dimension for entity pool encoders (default: 64)")
+    parser.add_argument("--num-value-bins", type=int, default=65, help="Number of symlog value bins for distributional critic (odd >= 3, default: 65)")
+    parser.add_argument("--value-symlog-max", type=float, default=6.5, help="Symmetric log bound for distributional value bins (default: 6.5 -> [-664, +664])")
+    parser.add_argument("--reward-norm", choices=("none", "rms"), default=None, help="Per-step reward scaling before GAE: 'none' (default, direct score scale; preserved on --resume unless overridden) or 'rms' (opt-in uncentered RunningMeanStd)")
 
     parser.add_argument("--fame-delta-scale", type=float, default=None, help="Reward multiplier for fame deltas (default: 1.0)")
     parser.add_argument("--step-penalty", type=float, default=None, help="Per-step reward penalty (default: 0.0)")
@@ -247,7 +251,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--target-kl", type=float, default=None, help="KL divergence target for PPO early stopping (default: None = disabled, recommended: 0.02)")
     parser.add_argument("--lr-decay", action="store_true", help="Linearly decay learning rate to 0 over training")
     parser.add_argument("--entropy-floor", type=float, default=0.0, help="Minimum entropy threshold; entropy_coef is boosted when entropy drops below this (default: 0 = disabled, recommended: 0.6)")
-    parser.add_argument("--max-critic-loss", type=float, default=0.0, help="Cap per-sample critic loss to prevent gradient spikes (default: 0 = disabled, recommended: 2.0)")
+    parser.add_argument("--max-critic-loss", type=float, default=0.0, help="DEPRECATED (ignored): distributional cross-entropy critic gradients are naturally bounded")
 
     # Curriculum learning
     curriculum_source = parser.add_mutually_exclusive_group()
@@ -398,9 +402,14 @@ def main(argv: list[str] | None = None) -> int:
     explicit_episodes = args.episodes
     explicit_max_steps = args.max_steps
     explicit_rollout_steps = args.rollout_steps
+    explicit_gamma = args.gamma
+    explicit_gamma_intra = args.gamma_intra
+    explicit_reward_norm = args.reward_norm
     args.episodes = explicit_episodes if explicit_episodes is not None else 100
     args.max_steps = explicit_max_steps if explicit_max_steps is not None else 10000
     args.rollout_steps = explicit_rollout_steps if explicit_rollout_steps is not None else DEFAULT_ROLLOUT_STEPS
+    args.gamma = explicit_gamma if explicit_gamma is not None else 0.99
+    args.gamma_intra = explicit_gamma_intra if explicit_gamma_intra is not None else 1.0
 
     if args.episodes < 1:
         print("--episodes must be >= 1", file=sys.stderr)
@@ -418,6 +427,12 @@ def main(argv: list[str] | None = None) -> int:
         print("--num-envs must be >= 1", file=sys.stderr)
         return 2
 
+    if args.max_critic_loss > 0:
+        print(
+            "warning: --max-critic-loss is deprecated and ignored for distributional critic loss",
+            file=sys.stderr,
+        )
+
     components = _load_rl_components()
     if components is None:
         return 2
@@ -434,6 +449,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.num_envs is not None or explicit_rollout_steps is not None:
             print(
                 "--num-envs and --rollout-steps require vectorized --curriculum training",
+                file=sys.stderr,
+            )
+            return 2
+        if explicit_gamma_intra is not None:
+            print(
+                "--gamma-intra requires vectorized --curriculum training",
+                file=sys.stderr,
+            )
+            return 2
+        if explicit_reward_norm == "rms" and not args.ppo:
+            print(
+                "--reward-norm rms requires --ppo (sequential REINFORCE does not normalize rewards)",
                 file=sys.stderr,
             )
             return 2
@@ -478,18 +505,42 @@ def main(argv: list[str] | None = None) -> int:
         except (FileNotFoundError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
+        if explicit_gamma is not None or explicit_gamma_intra is not None:
+            try:
+                policy.config = replace(
+                    policy.config,
+                    gamma=explicit_gamma if explicit_gamma is not None else policy.config.gamma,
+                    gamma_intra=(
+                        explicit_gamma_intra
+                        if explicit_gamma_intra is not None
+                        else policy.config.gamma_intra
+                    ),
+                )
+            except ValueError as error:
+                print(f"error: {error}", file=sys.stderr)
+                return 2
+        args.gamma = policy.config.gamma
+        args.gamma_intra = policy.config.gamma_intra
         resume_episode_offset = resume_meta.get("episode", 0)
         saved_reward_normalizer = resume_meta.get("reward_normalizer")
         if isinstance(saved_reward_normalizer, dict):
             resume_reward_normalizer_state = saved_reward_normalizer
+        if explicit_reward_norm is not None:
+            args.reward_norm = explicit_reward_norm
+        elif resume_reward_normalizer_state is not None:
+            args.reward_norm = "rms"
+        else:
+            args.reward_norm = "none"
         print(f"Resumed from {args.resume} (episode {resume_episode_offset})")
     else:
+        args.reward_norm = explicit_reward_norm if explicit_reward_norm is not None else "none"
         from mage_knight_sdk.sim.rl.policy_gradient import verify_mk_python_versions
 
         try:
             verify_mk_python_versions()
             policy_config = PolicyGradientConfig(
                 gamma=args.gamma,
+                gamma_intra=args.gamma_intra,
                 learning_rate=args.learning_rate,
                 entropy_coefficient=args.entropy_coef,
                 critic_coefficient=args.critic_coef,
@@ -499,6 +550,8 @@ def main(argv: list[str] | None = None) -> int:
                 num_hidden_layers=args.num_hidden_layers,
                 d_model=args.d_model,
                 use_bf16=bool(args.bf16),
+                num_value_bins=args.num_value_bins,
+                value_symlog_max=args.value_symlog_max,
             )
             policy = ReinforcePolicy(policy_config)
         except (ValueError, RuntimeError) as error:
@@ -558,12 +611,16 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"PPO: num_envs={effective_envs} rollout_steps={args.rollout_steps} "
                 f"ppo_epochs={args.ppo_epochs} clip={args.clip_epsilon} "
-                f"gae_lambda={args.gae_lambda} bf16={bf16_active}"
+                f"gamma={policy.config.gamma} gamma_intra={policy.config.gamma_intra} "
+                f"gae_lambda={args.gae_lambda} reward_norm={args.reward_norm} "
+                f"value_bins={policy.config.num_value_bins} bf16={bf16_active}"
             )
         else:
             print(
                 f"PPO: batch_episodes={args.batch_episodes} ppo_epochs={args.ppo_epochs} "
-                f"clip={args.clip_epsilon} gae_lambda={args.gae_lambda} bf16={bf16_active}"
+                f"clip={args.clip_epsilon} gae_lambda={args.gae_lambda} "
+                f"reward_norm={args.reward_norm} value_bins={policy.config.num_value_bins} "
+                f"bf16={bf16_active}"
             )
 
     if not args.resume:
@@ -722,8 +779,10 @@ def _train_ppo_native(
     from mage_knight_sdk.sim.rl.policy_gradient import OptimizationStats, Transition, compute_gae
 
     episode_num = 0
-    reward_normalizer = RunningMeanStd()
-    if resume_reward_normalizer_state is not None:
+    reward_normalizer = (
+        RunningMeanStd() if getattr(args, "reward_norm", "none") == "rms" else None
+    )
+    if reward_normalizer is not None and resume_reward_normalizer_state is not None:
         reward_normalizer.load_state_dict(resume_reward_normalizer_state)
     scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
     enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
@@ -788,27 +847,30 @@ def _train_ppo_native(
 
         # PPO optimization
         if episodes_data:
-            # Normalize rewards for GAE computation (keep raw rewards for logging)
-            all_raw_rewards = [t.reward for ep in episodes_data for t in ep]
-            reward_normalizer.update(all_raw_rewards)
-            normalized_episodes: list[list[Any]] = []
-            for ep in episodes_data:
-                raw_rewards = [t.reward for t in ep]
-                norm_rewards = reward_normalizer.normalize(raw_rewards)
-                normalized_episodes.append([
-                    Transition(
-                        encoded_step=t.encoded_step,
-                        action_index=t.action_index,
-                        log_prob=t.log_prob,
-                        value=t.value,
-                        reward=nr,
-                        bootstrap_value=t.bootstrap_value,
-                    )
-                    for t, nr in zip(ep, norm_rewards)
-                ])
+            if reward_normalizer is not None:
+                # Opt-in RMS reward scaling for GAE computation (keep raw rewards for logging)
+                all_raw_rewards = [t.reward for ep in episodes_data for t in ep]
+                reward_normalizer.update(all_raw_rewards)
+                gae_episodes: list[list[Any]] = []
+                for ep in episodes_data:
+                    raw_rewards = [t.reward for t in ep]
+                    norm_rewards = reward_normalizer.normalize(raw_rewards)
+                    gae_episodes.append([
+                        Transition(
+                            encoded_step=t.encoded_step,
+                            action_index=t.action_index,
+                            log_prob=t.log_prob,
+                            value=t.value,
+                            reward=nr,
+                            bootstrap_value=t.bootstrap_value,
+                        )
+                        for t, nr in zip(ep, norm_rewards)
+                    ])
+            else:
+                gae_episodes = episodes_data
 
             transitions_flat, advantages, returns = compute_gae(
-                normalized_episodes, args.gamma, args.gae_lambda,
+                gae_episodes, args.gamma, args.gae_lambda,
                 terminated=batch_terminated,
             )
 
@@ -825,7 +887,6 @@ def _train_ppo_native(
                 mini_batch_size=args.mini_batch_size,
                 target_kl=getattr(args, "target_kl", None),
                 entropy_floor=getattr(args, "entropy_floor", 0.0),
-                max_critic_loss=getattr(args, "max_critic_loss", 0.0),
             )
         else:
             opt_stats = OptimizationStats(
@@ -844,7 +905,11 @@ def _train_ppo_native(
             normalized_terminal_fame = (
                 0.0
                 if reward_breakdown is None
-                else reward_normalizer.normalize_component(reward_breakdown.terminal_fame)
+                else (
+                    reward_normalizer.normalize_component(reward_breakdown.terminal_fame)
+                    if reward_normalizer is not None
+                    else reward_breakdown.terminal_fame
+                )
             )
 
             logged_stats = _with_opt(stats, opt_stats)
@@ -895,7 +960,9 @@ def _train_ppo_native(
                     "seed": _episode_seed(args, global_ep_end - 1),
                     "timestamp": datetime.now(UTC).isoformat(),
                 },
-                reward_normalizer_state=reward_normalizer.state_dict(),
+                reward_normalizer_state=(
+                    reward_normalizer.state_dict() if reward_normalizer is not None else None
+                ),
             )
 
     if not args.no_final_checkpoint:
@@ -908,7 +975,9 @@ def _train_ppo_native(
                 "seed": _episode_seed(args, final_ep - 1),
                 "timestamp": datetime.now(UTC).isoformat(),
             },
-            reward_normalizer_state=reward_normalizer.state_dict(),
+            reward_normalizer_state=(
+                reward_normalizer.state_dict() if reward_normalizer is not None else None
+            ),
         )
         print(f"Final checkpoint: {final_path}")
 
@@ -949,8 +1018,10 @@ def _train_curriculum(
         else CURRICULA[args.curriculum]()
     )
     global_ep = resume_episode_offset
-    reward_normalizer = RunningMeanStd()
-    if resume_reward_normalizer_state is not None:
+    reward_normalizer = (
+        RunningMeanStd() if getattr(args, "reward_norm", "none") == "rms" else None
+    )
+    if reward_normalizer is not None and resume_reward_normalizer_state is not None:
         reward_normalizer.load_state_dict(resume_reward_normalizer_state)
     hero = _resolve_curriculum_hero(schedule, args.hero)
     rollout_steps = int(getattr(args, "rollout_steps", DEFAULT_ROLLOUT_STEPS))
@@ -1007,6 +1078,7 @@ def _train_curriculum(
                 phase.reward_config,
                 rollout_steps=rollout_steps,
                 tracker=tracker,
+                gamma_intra=policy.config.gamma_intra,
             )
 
             for failed_meta in result.failed_episode_metas:
@@ -1040,18 +1112,22 @@ def _train_curriculum(
             valid_mask = rollout_batch.valid_mask
             returns: np.ndarray | None = None
             if bool(valid_mask.any()):
-                valid_raw_rewards = rollout_batch.rewards[valid_mask]
-                reward_normalizer.update(valid_raw_rewards.tolist())
-                scale = reward_normalizer.normalize_component(1.0)
-                norm_rewards = (
-                    rollout_batch.rewards.astype(np.float64) * scale
-                ).astype(np.float32)
+                if reward_normalizer is not None:
+                    valid_raw_rewards = rollout_batch.rewards[valid_mask]
+                    reward_normalizer.update(valid_raw_rewards.tolist())
+                    scale = reward_normalizer.normalize_component(1.0)
+                    gae_rewards: np.ndarray | None = (
+                        rollout_batch.rewards.astype(np.float64) * scale
+                    ).astype(np.float32)
+                else:
+                    gae_rewards = None
 
                 advantages, returns = compute_gae_matrix(
                     rollout_batch,
-                    args.gamma,
+                    policy.config.gamma,
                     args.gae_lambda,
-                    rewards=norm_rewards,
+                    rewards=gae_rewards,
+                    gamma_intra=policy.config.gamma_intra,
                 )
 
                 # Linear LR decay (based on total progress across all phases)
@@ -1072,7 +1148,6 @@ def _train_curriculum(
                     mini_batch_size=args.mini_batch_size,
                     target_kl=getattr(args, "target_kl", None),
                     entropy_floor=getattr(args, "entropy_floor", 0.0),
-                    max_critic_loss=getattr(args, "max_critic_loss", 0.0),
                 )
             else:
                 opt_stats = OptimizationStats(
@@ -1095,6 +1170,11 @@ def _train_curriculum(
                     scenario_triggered=meta.scenario_end_triggered,
                 )
 
+                norm_term_fame = (
+                    reward_normalizer.normalize_component(meta.reward_breakdown.terminal_fame)
+                    if reward_normalizer is not None
+                    else meta.reward_breakdown.terminal_fame
+                )
                 _append_metrics_log(
                     path=metrics_path, episode=global_ep - 1,
                     seed=meta.seed, stats=stats, fame=meta.total_fame_delta,
@@ -1104,9 +1184,7 @@ def _train_curriculum(
                     game_score=meta.game_score,
                     achievement_breakdown=meta.achievement_breakdown,
                     termination_cause=meta.termination_cause,
-                    normalized_terminal_fame=reward_normalizer.normalize_component(
-                        meta.reward_breakdown.terminal_fame,
-                    ),
+                    normalized_terminal_fame=norm_term_fame,
                     hero=meta.hero or None,
                     cities_conquered=meta.cities_conquered,
                 )
@@ -1118,9 +1196,7 @@ def _train_curriculum(
                         fame=meta.total_fame_delta,
                         game_score=meta.game_score,
                         reward_breakdown=meta.reward_breakdown,
-                        normalized_terminal_fame=reward_normalizer.normalize_component(
-                            meta.reward_breakdown.terminal_fame,
-                        ),
+                        normalized_terminal_fame=norm_term_fame,
                         cities_conquered=meta.cities_conquered,
                     )
                     wounds_per_combat = (
@@ -1172,7 +1248,9 @@ def _train_curriculum(
                         "phase_index": phase_idx,
                         "timestamp": datetime.now(UTC).isoformat(),
                     },
-                    reward_normalizer_state=reward_normalizer.state_dict(),
+                    reward_normalizer_state=(
+                        reward_normalizer.state_dict() if reward_normalizer is not None else None
+                    ),
                 )
 
         # Phase boundary checkpoint
@@ -1185,7 +1263,9 @@ def _train_curriculum(
                 "phase_index": phase_idx,
                 "timestamp": datetime.now(UTC).isoformat(),
             },
-            reward_normalizer_state=reward_normalizer.state_dict(),
+            reward_normalizer_state=(
+                reward_normalizer.state_dict() if reward_normalizer is not None else None
+            ),
         )
         print(f"Phase checkpoint: {cp_path}")
 
@@ -1197,7 +1277,9 @@ def _train_curriculum(
                 "episode": global_ep,
                 "timestamp": datetime.now(UTC).isoformat(),
             },
-            reward_normalizer_state=reward_normalizer.state_dict(),
+            reward_normalizer_state=(
+                reward_normalizer.state_dict() if reward_normalizer is not None else None
+            ),
         )
         print(f"Final checkpoint: {final_path}")
 

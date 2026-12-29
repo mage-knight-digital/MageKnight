@@ -94,6 +94,40 @@ class GaeBootstrapTest(unittest.TestCase):
         self.assertAlmostEqual(advantages[0], 1.0 + 0.9 * 7.0 - 2.0)
         self.assertAlmostEqual(returns[0], 1.0 + 0.9 * 7.0)
 
+    def test_compute_gae_with_turn_boundaries_and_config_validation(self) -> None:
+        t0 = Transition(encoded_step=None, action_index=0, log_prob=0.0, value=1.0, reward=1.0)  # type: ignore[arg-type]
+        t1 = Transition(encoded_step=None, action_index=0, log_prob=0.0, value=2.0, reward=3.0)  # type: ignore[arg-type]
+        t2 = Transition(encoded_step=None, action_index=0, log_prob=0.0, value=0.5, reward=4.0)  # type: ignore[arg-type]
+
+        _, adv, ret = compute_gae(
+            [[t0, t1, t2]],
+            gamma=0.5,
+            gae_lambda=1.0,
+            terminated=[True],
+            is_turn_boundary=[[False, True, True]],
+            gamma_intra=1.0,
+        )
+        # t2 terminal: ret[2] = 4.0; t1 boundary (g=0.5): 3.0 + 0.5 * 4.0 = 5.0; t0 intra (g=1.0): 1.0 + 1.0 * 5.0 = 6.0
+        self.assertAlmostEqual(ret[2], 4.0)
+        self.assertAlmostEqual(ret[1], 5.0)
+        self.assertAlmostEqual(ret[0], 6.0)
+        self.assertAlmostEqual(adv[0], 6.0 - 1.0)
+
+        with self.assertRaisesRegex(ValueError, "is_turn_boundary"):
+            compute_gae(
+                [[t0, t1]],
+                gamma=0.9,
+                gae_lambda=0.95,
+                is_turn_boundary=[[False]],
+                gamma_intra=1.0,
+            )
+
+        for bad_gamma in (0.0, -0.1, 1.1):
+            with self.assertRaises(ValueError):
+                PolicyGradientConfig(gamma=bad_gamma)
+            with self.assertRaises(ValueError):
+                PolicyGradientConfig(gamma_intra=bad_gamma)
+
 
 class CurriculumPhaseTerminationTest(unittest.TestCase):
     def test_phase_can_override_global_early_termination(self) -> None:
@@ -366,6 +400,7 @@ class _DeterministicTestPolicy(ReinforcePolicy):
             hidden_size=32,
             embedding_dim=8,
             gamma=0.95,
+            gamma_intra=0.95,
             device="cpu",
         ))
         self.last_step_info = None
@@ -923,6 +958,49 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertTrue((run_dir / "run_config.json").exists())
+
+    def test_cli_gamma_intra_propagates_to_config_and_compute_gae_matrix(self) -> None:
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+        from mage_knight_sdk.sim.rl.vec_env_runner import compute_gae_matrix as real_compute_gae_matrix
+
+        observed_gamma_intra: list[float | None] = []
+
+        def spy_compute_gae_matrix(*args: Any, **kwargs: Any) -> Any:
+            observed_gamma_intra.append(kwargs.get("gamma_intra"))
+            return real_compute_gae_matrix(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run_gamma_intra"
+            with patch(
+                "mage_knight_sdk.sim.rl.vec_env_runner.compute_gae_matrix",
+                side_effect=spy_compute_gae_matrix,
+            ):
+                exit_code = main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "2",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--max-steps", "4",
+                    "--gamma", "0.97",
+                    "--gamma-intra", "0.995",
+                    "--hidden-size", "32",
+                    "--embedding-dim", "8",
+                    "--d-model", "32",
+                    "--device", "cpu",
+                    "--no-final-checkpoint",
+                    "--checkpoint-dir", str(run_dir),
+                ])
+
+            self.assertEqual(exit_code, 0)
+            manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+
+        self.assertAlmostEqual(manifest["policy_config"]["gamma"], 0.97)
+        self.assertAlmostEqual(manifest["policy_config"]["gamma_intra"], 0.995)
+        self.assertGreaterEqual(len(observed_gamma_intra), 1)
+        self.assertTrue(all(g == 0.995 for g in observed_gamma_intra))
 
     def test_hard_limit_bootstrap_failure_keeps_breakdown_matching_transitions(self) -> None:
         from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game_ppo
@@ -1687,6 +1765,227 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         self.assertEqual(parsed.curriculum, "default")
         self.assertEqual(parsed.hero, "arythea")
         self.assertIsNone(parsed.episodes)
+        self.assertNotIn("--max-critic-loss", default_argv)
+        self.assertEqual(parsed.max_critic_loss, 0.0)
+        self.assertIsNone(parsed.reward_norm)
+        self.assertEqual(parsed.num_value_bins, 65)
+        self.assertIsNone(parsed.gamma)
+        self.assertIsNone(parsed.gamma_intra)
+
+    def test_cli_rejects_gamma_intra_in_non_curriculum_native_mode(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "should_not_exist_gamma_intra"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc = main([
+                    "--ppo",
+                    "--episodes", "1",
+                    "--gamma-intra", "0.95",
+                    "--checkpoint-dir", str(run_dir),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("--gamma-intra requires vectorized --curriculum training", stderr.getvalue())
+            self.assertFalse(run_dir.exists())
+
+    def test_cli_resume_preserves_and_overrides_discount_factors(self) -> None:
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32,
+            embedding_dim=8,
+            d_model=32,
+            gamma=0.95,
+            gamma_intra=0.98,
+            device="cpu",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "discount_ckpt.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 3})
+
+            # 1. Omitted --gamma / --gamma-intra preserves checkpoint values.
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_cur:
+                rc_keep = main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "1",
+                    "--resume", str(ckpt),
+                    "--checkpoint-dir", str(root / "keep_discounts"),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_keep, 0)
+            kept_args = mock_cur.call_args.args[0]
+            kept_policy = mock_cur.call_args.args[1]
+            self.assertAlmostEqual(kept_policy.config.gamma, 0.95)
+            self.assertAlmostEqual(kept_policy.config.gamma_intra, 0.98)
+            self.assertAlmostEqual(kept_args.gamma, 0.95)
+            self.assertAlmostEqual(kept_args.gamma_intra, 0.98)
+
+            # 2. Explicit --gamma / --gamma-intra overrides checkpoint values.
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_cur:
+                rc_override = main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "1",
+                    "--gamma", "0.92",
+                    "--gamma-intra", "0.99",
+                    "--resume", str(ckpt),
+                    "--checkpoint-dir", str(root / "override_discounts"),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_override, 0)
+            ov_args = mock_cur.call_args.args[0]
+            ov_policy = mock_cur.call_args.args[1]
+            self.assertAlmostEqual(ov_policy.config.gamma, 0.92)
+            self.assertAlmostEqual(ov_policy.config.gamma_intra, 0.99)
+            self.assertAlmostEqual(ov_args.gamma, 0.92)
+            self.assertAlmostEqual(ov_args.gamma_intra, 0.99)
+
+            # 3. Invalid override on --resume fails fast with exit code 2 before creating run dir.
+            bad_dir = root / "bad_override"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc_bad = main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "1",
+                    "--gamma", "1.5",
+                    "--resume", str(ckpt),
+                    "--checkpoint-dir", str(bad_dir),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_bad, 2)
+            self.assertIn("gamma", stderr.getvalue())
+            self.assertFalse(bad_dir.exists())
+
+    def test_cli_reward_norm_default_none_vs_opt_in_rms_and_value_bins(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            none_dir = root / "norm_none"
+            rc_none = main([
+                "--ppo",
+                "--episodes", "2",
+                "--batch-episodes", "2",
+                "--ppo-epochs", "1",
+                "--max-steps", "4",
+                "--terminal-max-steps-penalty", "-3.0",
+                "--hidden-size", "32",
+                "--embedding-dim", "8",
+                "--d-model", "32",
+                "--num-value-bins", "33",
+                "--value-symlog-max", "5.0",
+                "--device", "cpu",
+                "--checkpoint-dir", str(none_dir),
+            ])
+            self.assertEqual(rc_none, 0)
+            none_cfg = json.loads((none_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(none_cfg["cli"]["reward_norm"], "none")
+            self.assertEqual(none_cfg["policy_config"]["num_value_bins"], 33)
+            self.assertAlmostEqual(none_cfg["policy_config"]["value_symlog_max"], 5.0)
+            _, none_meta = ReinforcePolicy.load_checkpoint(
+                none_dir / "checkpoints" / "policy_final.pt",
+                device_override="cpu",
+            )
+            self.assertNotIn("reward_normalizer", none_meta)
+
+            rms_dir = root / "norm_rms"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc_rms = main([
+                    "--ppo",
+                    "--episodes", "2",
+                    "--batch-episodes", "2",
+                    "--ppo-epochs", "1",
+                    "--max-steps", "4",
+                    "--reward-norm", "rms",
+                    "--max-critic-loss", "2.0",
+                    "--hidden-size", "32",
+                    "--embedding-dim", "8",
+                    "--d-model", "32",
+                    "--device", "cpu",
+                    "--checkpoint-dir", str(rms_dir),
+                ])
+            self.assertEqual(rc_rms, 0)
+            self.assertIn("--max-critic-loss is deprecated", stderr.getvalue())
+            rms_cfg = json.loads((rms_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(rms_cfg["cli"]["reward_norm"], "rms")
+            rms_ckpt = rms_dir / "checkpoints" / "policy_final.pt"
+            _, rms_meta = ReinforcePolicy.load_checkpoint(rms_ckpt, device_override="cpu")
+            self.assertIn("reward_normalizer", rms_meta)
+            initial_rms_count = rms_meta["reward_normalizer"]["count"]
+            self.assertGreater(initial_rms_count, 0)
+
+            # Resuming an RMS checkpoint with --reward-norm omitted preserves RMS mode and updates state.
+            resumed_rms_dir = root / "resumed_rms_preserved"
+            rc_resumed_rms = main([
+                "--ppo",
+                "--episodes", "2",
+                "--batch-episodes", "2",
+                "--ppo-epochs", "1",
+                "--max-steps", "4",
+                "--resume", str(rms_ckpt),
+                "--checkpoint-dir", str(resumed_rms_dir),
+                "--device", "cpu",
+            ])
+            self.assertEqual(rc_resumed_rms, 0)
+            _, preserved_meta = ReinforcePolicy.load_checkpoint(
+                resumed_rms_dir / "checkpoints" / "policy_final.pt",
+                device_override="cpu",
+            )
+            self.assertIn("reward_normalizer", preserved_meta)
+            self.assertGreater(preserved_meta["reward_normalizer"]["count"], initial_rms_count)
+
+            # Explicit --reward-norm none disables RMS even when resuming an RMS checkpoint.
+            resumed_none_dir = root / "resumed_rms_disabled"
+            rc_resumed_none = main([
+                "--ppo",
+                "--episodes", "2",
+                "--batch-episodes", "2",
+                "--ppo-epochs", "1",
+                "--max-steps", "4",
+                "--reward-norm", "none",
+                "--resume", str(rms_ckpt),
+                "--checkpoint-dir", str(resumed_none_dir),
+                "--device", "cpu",
+            ])
+            self.assertEqual(rc_resumed_none, 0)
+            _, disabled_meta = ReinforcePolicy.load_checkpoint(
+                resumed_none_dir / "checkpoints" / "policy_final.pt",
+                device_override="cpu",
+            )
+            self.assertNotIn("reward_normalizer", disabled_meta)
+
+    def test_cli_rejects_reward_norm_rms_without_ppo(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "should_not_exist_reinforce_rms"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc = main([
+                    "--episodes", "1",
+                    "--reward-norm", "rms",
+                    "--checkpoint-dir", str(run_dir),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("--reward-norm rms requires --ppo", stderr.getvalue())
+            self.assertFalse(run_dir.exists())
 
     def test_scripts_train_preflight_rejects_invalid_hero_before_creating_run_dir(self) -> None:
         import os

@@ -1414,5 +1414,383 @@ class TestVecEnvRunner(unittest.TestCase):
         )
 
 
+class TurnBoundaryGaeTest(unittest.TestCase):
+    def test_intra_turn_vs_turn_boundary_discounting_and_truncation_at_horizon(self) -> None:
+        from mage_knight_sdk.sim.rl.policy_gradient import compute_gae_arrays
+        from mage_knight_sdk.sim.rl.vec_env_runner import CsrPool, RolloutBatch, compute_gae_matrix
+        from mage_knight_sdk.sim.rl.features import ACTION_SCALAR_DIM, STATE_SCALAR_DIM
+        from mage_knight_sdk.sim.rl.vec_env_runner import _POOL_SPECS
+
+        # T=4, N=2:
+        # Env 0: intra-turn chain (t=0,1 False), turn boundary at t=2 (True), mid-turn truncation at t=3 (False)
+        # Env 1: turn boundary at t=0 (True), intra-turn (t=1,2 False), turn-boundary truncation at t=3 (True)
+        gamma = 0.9
+        gamma_intra = 1.0
+        lam = 0.5
+        rewards = np.array([
+            [1.0, 2.0],
+            [3.0, 4.0],
+            [5.0, 6.0],
+            [7.0, 8.0],
+        ], dtype=np.float32)
+        values = np.array([
+            [0.5, 1.0],
+            [1.5, 2.0],
+            [2.5, 3.0],
+            [3.5, 4.0],
+        ], dtype=np.float32)
+        dones = np.array([
+            [False, False],
+            [False, False],
+            [False, False],
+            [True, True],
+        ], dtype=np.bool_)
+        truncated = np.array([
+            [False, False],
+            [False, False],
+            [False, False],
+            [True, True],
+        ], dtype=np.bool_)
+        panicked = np.zeros((4, 2), dtype=np.bool_)
+        bootstrap_values = np.array([
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [10.0, 20.0],
+        ], dtype=np.float32)
+        final_values = np.array([-999.0, -999.0], dtype=np.float32)  # Must be ignored for truncated envs
+        is_turn_boundary = np.array([
+            [False, True],
+            [False, False],
+            [True, False],
+            [False, True],
+        ], dtype=np.bool_)
+        valid_mask = np.ones((4, 2), dtype=np.bool_)
+
+        empty_pools = {
+            spec.name: CsrPool(
+                ids=np.empty(0, dtype=np.int32),
+                offsets=np.zeros(9, dtype=np.int64),
+                scalars=(
+                    np.empty((0, spec.scalar_dim), dtype=np.float32)
+                    if spec.scalars_key is not None
+                    else None
+                ),
+                scalar_dim=spec.scalar_dim,
+            )
+            for spec in _POOL_SPECS
+        }
+        batch = RolloutBatch(
+            num_steps=4,
+            num_envs=2,
+            state_scalars=np.zeros((4, 2, STATE_SCALAR_DIM), dtype=np.float32),
+            state_ids=np.zeros((4, 2, 3), dtype=np.int32),
+            actions=np.zeros((4, 2), dtype=np.int64),
+            log_probs=np.zeros((4, 2), dtype=np.float32),
+            values=values,
+            rewards=rewards,
+            dones=dones,
+            truncated=truncated,
+            panicked=panicked,
+            bootstrap_values=bootstrap_values,
+            is_turn_boundary=is_turn_boundary,
+            valid_mask=valid_mask,
+            final_values=final_values,
+            pools=empty_pools,
+            action_ids=np.empty((0, 6), dtype=np.int32),
+            action_scalars=np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32),
+            action_offsets=np.zeros(9, dtype=np.int64),
+            action_target_ids=np.empty(0, dtype=np.int32),
+            action_target_offsets=np.zeros(1, dtype=np.int64),
+        )
+
+        adv, ret = compute_gae_matrix(batch, gamma=gamma, gae_lambda=lam, gamma_intra=gamma_intra)
+
+        # Manual recurrence per env using exact step_gamma
+        for env_i in range(2):
+            expected_adv = np.zeros(4, dtype=np.float64)
+            gae = 0.0
+            for t in range(3, -1, -1):
+                g_t = gamma if is_turn_boundary[t, env_i] else gamma_intra
+                nxt = bootstrap_values[t, env_i] if t == 3 else values[t + 1, env_i]
+                nonterm = 0.0 if t == 3 else 1.0
+                delta = rewards[t, env_i] + g_t * nxt - values[t, env_i]
+                gae = delta + g_t * lam * nonterm * gae
+                expected_adv[t] = gae
+            np.testing.assert_allclose(adv[:, env_i], expected_adv, atol=1e-5)
+            np.testing.assert_allclose(ret[:, env_i], expected_adv + values[:, env_i], atol=1e-5)
+
+        # Specifically verify t=3 used bootstrap_values with step_gamma (1.0 for env 0, 0.9 for env 1), not final_values.
+        self.assertAlmostEqual(float(ret[3, 0]), 7.0 + 1.0 * 10.0, places=5)
+        self.assertAlmostEqual(float(ret[3, 1]), 8.0 + 0.9 * 20.0, places=5)
+
+        # Verify pure intra-turn chain with lam=1.0 has zero decay across steps t=0..2 in env 0.
+        adv_lam1, ret_lam1 = compute_gae_arrays(
+            rewards=np.array([[1.0], [2.0], [3.0], [4.0]]),
+            values=np.array([[0.0], [0.0], [0.0], [0.0]]),
+            dones=np.array([[False], [False], [False], [True]]),
+            truncated=np.array([[False], [False], [False], [False]]),
+            panicked=np.zeros((4, 1), dtype=np.bool_),
+            bootstrap_values=np.zeros((4, 1)),
+            final_values=np.zeros((1,)),
+            valid_mask=np.ones((4, 1), dtype=np.bool_),
+            gamma=0.9,
+            gae_lambda=1.0,
+            is_turn_boundary=np.array([[False], [False], [True], [True]]),
+            gamma_intra=1.0,
+        )
+        # t=3: 4.0; t=2 (boundary): 3 + 0.9*4 = 6.6; t=1 (intra): 2 + 1.0*6.6 = 8.6; t=0 (intra): 1 + 1.0*8.6 = 9.6
+        np.testing.assert_allclose(ret_lam1[:, 0], [9.6, 8.6, 6.6, 4.0], atol=1e-6)
+        np.testing.assert_allclose(adv_lam1[:, 0], [9.6, 8.6, 6.6, 4.0], atol=1e-6)
+
+    def test_mid_rollout_panic_isolation_under_turn_boundary_gae(self) -> None:
+        from mage_knight_sdk.sim.rl.policy_gradient import compute_gae_arrays
+
+        # T=4, N=2: env 0 has t=0 clean natural end, t=1..2 panicked episode, t=3 fresh reset.
+        # Env 1 runs cleanly across all 4 steps with alternating turn boundaries.
+        gamma = 0.8
+        gamma_intra = 1.0
+        lam = 0.9
+        rewards = np.array([
+            [5.0, 1.0],
+            [9.0, 2.0],
+            [9.0, 3.0],
+            [4.0, 4.0],
+        ])
+        values = np.array([
+            [1.0, 0.5],
+            [2.0, 1.0],
+            [3.0, 1.5],
+            [0.5, 2.0],
+        ])
+        dones = np.array([
+            [True, False],
+            [False, False],
+            [True, False],
+            [False, False],
+        ])
+        truncated = np.zeros((4, 2), dtype=np.bool_)
+        panicked = np.array([
+            [False, False],
+            [False, False],
+            [True, False],
+            [False, False],
+        ])
+        valid_mask = np.array([
+            [True, True],
+            [False, True],
+            [False, True],
+            [True, True],
+        ])
+        is_turn_boundary = np.array([
+            [False, True],
+            [True, False],
+            [False, True],
+            [True, False],
+        ])
+        final_values = np.array([10.0, 20.0])
+
+        adv, ret = compute_gae_arrays(
+            rewards=rewards,
+            values=values,
+            dones=dones,
+            truncated=truncated,
+            panicked=panicked,
+            bootstrap_values=np.zeros((4, 2)),
+            final_values=final_values,
+            valid_mask=valid_mask,
+            gamma=gamma,
+            gae_lambda=lam,
+            is_turn_boundary=is_turn_boundary,
+            gamma_intra=gamma_intra,
+        )
+
+        # Env 0: t=0 natural end -> ret[0,0] = 5.0; t=1,2 masked -> 0.0; t=3 boundary -> 4 + 0.8 * 10 = 12.0
+        self.assertAlmostEqual(float(ret[0, 0]), 5.0)
+        self.assertEqual(float(adv[1, 0]), 0.0)
+        self.assertEqual(float(ret[1, 0]), 0.0)
+        self.assertEqual(float(adv[2, 0]), 0.0)
+        self.assertEqual(float(ret[2, 0]), 0.0)
+        self.assertAlmostEqual(float(ret[3, 0]), 4.0 + 0.8 * 10.0)
+
+        # Env 1: unaffected by env 0's panic, exact turn-boundary discounts [0.8, 1.0, 0.8, 1.0]
+        adv_clean, ret_clean = compute_gae_arrays(
+            rewards=rewards[:, 1:2],
+            values=values[:, 1:2],
+            dones=np.zeros((4, 1), dtype=np.bool_),
+            truncated=np.zeros((4, 1), dtype=np.bool_),
+            panicked=np.zeros((4, 1), dtype=np.bool_),
+            bootstrap_values=np.zeros((4, 1)),
+            final_values=final_values[1:2],
+            valid_mask=np.ones((4, 1), dtype=np.bool_),
+            gamma=gamma,
+            gae_lambda=lam,
+            is_turn_boundary=is_turn_boundary[:, 1:2],
+            gamma_intra=gamma_intra,
+        )
+        np.testing.assert_allclose(adv[:, 1], adv_clean[:, 0])
+        np.testing.assert_allclose(ret[:, 1], ret_clean[:, 0])
+
+    def test_wound_shaping_invariance_with_step_gamma_and_rollout_parity(self) -> None:
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+            compute_gae_arrays,
+        )
+        from mage_knight_sdk.sim.rl.rewards import (
+            EpisodeRewardAccumulator,
+            RewardConfig,
+            StepRewardSignals,
+        )
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
+
+        # 1. Potential-based shaping telescoping invariance under variable step_gamma:
+        # Start with 0 wounds (phi_0 = 0), gain wounds mid-turn, cross turn boundary, heal back to 0 at end.
+        # Discounted return at t=0 must be 0.0 ONLY when record_step uses the same step_gamma as GAE.
+        gamma_turn = 0.75
+        gamma_intra = 1.0
+        cfg = RewardConfig(fame_delta_scale=0.0, wound_shaping_k=10.0)
+        is_tb = [False, True, False, True]
+        wound_seq = [2, 3, 1, 0]
+        acc = EpisodeRewardAccumulator()
+        step_rewards = []
+        for tb, wounds in zip(is_tb, wound_seq):
+            step_g = gamma_turn if tb else gamma_intra
+            r = acc.record_step(
+                cfg,
+                step_g,
+                StepRewardSignals(full_deck_wound_count=wounds, full_deck_card_count=10),
+            )
+            step_rewards.append(r)
+
+        _, returns = compute_gae_arrays(
+            rewards=np.asarray(step_rewards, dtype=np.float64).reshape(4, 1),
+            values=np.zeros((4, 1), dtype=np.float64),
+            dones=np.array([[False], [False], [False], [True]]),
+            truncated=np.zeros((4, 1), dtype=np.bool_),
+            panicked=np.zeros((4, 1), dtype=np.bool_),
+            bootstrap_values=np.zeros((4, 1), dtype=np.float64),
+            final_values=np.zeros((1,), dtype=np.float64),
+            valid_mask=np.ones((4, 1), dtype=np.bool_),
+            gamma=gamma_turn,
+            gae_lambda=1.0,
+            is_turn_boundary=np.asarray(is_tb, dtype=np.bool_).reshape(4, 1),
+            gamma_intra=gamma_intra,
+        )
+        self.assertAlmostEqual(float(returns[0, 0]), 0.0, places=10)
+
+        # 2. Verify collect_fixed_horizon_rollout forwards step_gamma = gamma on turn boundary else gamma_intra.
+        class RecordingWoundEnv:
+            def __init__(self, inner: PyVecEnv) -> None:
+                self._inner = inner
+                self.step_boundaries: list[np.ndarray] = []
+
+            def num_envs(self) -> int:
+                return self._inner.num_envs()
+
+            def seeds(self) -> list[int]:
+                return self._inner.seeds()
+
+            def heroes(self) -> list[str]:
+                return self._inner.heroes()
+
+            def encode_batch(self) -> dict:
+                return self._inner.encode_batch()
+
+            def step_batch(self, actions) -> dict:
+                res = dict(self._inner.step_batch(actions))
+                # Inject deterministic alternating turn boundaries and non-zero wounds so
+                # gamma vs gamma_intra produces measurably different shaping rewards.
+                t_idx = len(self.step_boundaries)
+                res["is_turn_boundary"] = np.array([t_idx % 2 == 1, t_idx % 2 == 0], dtype=np.bool_)
+                res["wound_counts"] = np.array([2, 2], dtype=np.int32)
+                res["total_card_counts"] = np.array([10, 10], dtype=np.int32)
+                self.step_boundaries.append(res["is_turn_boundary"].copy())
+                return res
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32, embedding_dim=8, d_model=32, device="cpu",
+            gamma=0.5, gamma_intra=1.0,
+        ))
+        rcfg = RewardConfig(fame_delta_scale=0.0, wound_shaping_k=10.0)
+        res = collect_fixed_horizon_rollout(
+            RecordingWoundEnv(PyVecEnv(num_envs=2, base_seed=42, max_steps=10)),
+            policy,
+            rcfg,
+            rollout_steps=3,
+            gamma_intra=policy.config.gamma_intra,
+        )
+        # Step 0: env 0 is intra-turn (gamma=1.0), env 1 is turn-boundary (gamma=0.5).
+        # phi_new = -10.0 * (2/10)^2 = -0.4; shaping = step_gamma * (-0.4) - 0.0
+        self.assertAlmostEqual(float(res.batch.rewards[0, 0]), -0.4, places=5)
+        self.assertAlmostEqual(float(res.batch.rewards[0, 1]), -0.2, places=5)
+
+        # Default gamma_intra=None uses scalar policy.config.gamma on both envs (matching compute_gae_matrix default).
+        res_scalar = collect_fixed_horizon_rollout(
+            RecordingWoundEnv(PyVecEnv(num_envs=2, base_seed=42, max_steps=10)),
+            policy,
+            rcfg,
+            rollout_steps=3,
+        )
+        self.assertAlmostEqual(float(res_scalar.batch.rewards[0, 0]), -0.2, places=5)
+        self.assertAlmostEqual(float(res_scalar.batch.rewards[0, 1]), -0.2, places=5)
+
+    def test_missing_is_turn_boundary_defaults_to_turn_gamma_for_shaping_and_gae(self) -> None:
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.policy_gradient import PolicyGradientConfig, ReinforcePolicy
+        from mage_knight_sdk.sim.rl.rewards import RewardConfig
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout, compute_gae_matrix
+
+        class NoTurnBoundaryEnv:
+            def __init__(self, inner: PyVecEnv) -> None:
+                self._inner = inner
+
+            def num_envs(self) -> int:
+                return self._inner.num_envs()
+
+            def seeds(self) -> list[int]:
+                return self._inner.seeds()
+
+            def heroes(self) -> list[str]:
+                return self._inner.heroes()
+
+            def encode_batch(self) -> dict:
+                return self._inner.encode_batch()
+
+            def step_batch(self, actions) -> dict:
+                res = dict(self._inner.step_batch(actions))
+                res.pop("is_turn_boundary", None)
+                res["wound_counts"] = np.array([2], dtype=np.int32)
+                res["total_card_counts"] = np.array([10], dtype=np.int32)
+                return res
+
+        gamma_turn = 0.5
+        gamma_intra = 1.0
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32, embedding_dim=8, d_model=32, device="cpu",
+            gamma=gamma_turn, gamma_intra=gamma_intra,
+        ))
+        res = collect_fixed_horizon_rollout(
+            NoTurnBoundaryEnv(PyVecEnv(num_envs=1, base_seed=42, max_steps=10)),
+            policy,
+            RewardConfig(fame_delta_scale=0.0, wound_shaping_k=10.0),
+            rollout_steps=3,
+            gamma_intra=gamma_intra,
+        )
+        self.assertTrue(bool(np.all(res.batch.is_turn_boundary)))
+        # phi_new = -0.4 -> step 0 shaping uses gamma_turn=0.5: 0.5 * (-0.4) - 0 = -0.2
+        self.assertAlmostEqual(float(res.batch.rewards[0, 0]), -0.2, places=5)
+        # GAE with gamma_intra=1.0 must agree with scalar gamma=0.5 since is_turn_boundary defaulted to True.
+        adv_turn, ret_turn = compute_gae_matrix(
+            res.batch, gamma=gamma_turn, gae_lambda=0.95, gamma_intra=gamma_intra,
+        )
+        adv_scalar, ret_scalar = compute_gae_matrix(
+            res.batch, gamma=gamma_turn, gae_lambda=0.95,
+        )
+        np.testing.assert_allclose(adv_turn, adv_scalar, atol=1e-6)
+        np.testing.assert_allclose(ret_turn, ret_scalar, atol=1e-6)
+
+
 if __name__ == "__main__":
     unittest.main()
