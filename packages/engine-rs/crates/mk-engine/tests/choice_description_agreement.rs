@@ -24,7 +24,8 @@ use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
     SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_POLARIZATION,
     SKILL_GOLDYX_FLIGHT, SKILL_GOLDYX_RED_CRYSTAL_CRAFT, SKILL_GOLDYX_SOURCE_OPENING,
-    SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_SHIELD_MASTERY, SKILL_WOLFHAWK_WOLFS_HOWL,
+    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_SHIELD_MASTERY,
+    SKILL_WOLFHAWK_WOLFS_HOWL,
 };
 use mk_data::units::UNIT_MAGIC_FAMILIARS;
 
@@ -558,14 +559,17 @@ fn circlet_of_proficiency_exposes_filtered_ordered_skill_ids_and_redacts_opponen
         .any(|t| t.color == ManaColor::Red));
     assert_eq!(state.players[0].move_points, 0);
 
-    // Powered Circlet: filters passive skills, keeps BlockOnly skills, exposes "Gain ..." labels,
-    // and redacts opponent view.
+    // Powered Circlet: includes Passive and Interactive skills from offers.common_skills,
+    // excludes already-owned skills in player.skills, exposes "Gain ..." labels, and redacts opponent view.
     let mut powered_state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     powered_state.round_phase = RoundPhase::PlayerTurns;
     powered_state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    powered_state.players[0].skills = vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS)];
     powered_state.offers.common_skills = vec![
         SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY),
         SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+        SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+        SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
         SkillId::from(SKILL_TOVAK_SHIELD_MASTERY),
     ];
     let mut powered_undo = UndoStack::new();
@@ -593,11 +597,21 @@ fn circlet_of_proficiency_exposes_filtered_ordered_skill_ids_and_redacts_opponen
     );
     assert_eq!(
         owner_pending.skill_ids,
-        vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS), SkillId::from(SKILL_TOVAK_SHIELD_MASTERY)]
+        vec![
+            SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY),
+            SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+            SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
+            SkillId::from(SKILL_TOVAK_SHIELD_MASTERY),
+        ]
     );
     assert_eq!(
         owner_pending.options,
-        ["Gain Arythea Dark Paths", "Gain Tovak Shield Mastery"]
+        [
+            "Gain Norowas Bonds Of Loyalty",
+            "Gain Krang Mana Enhancement",
+            "Gain Wolfhawk Wolfs Howl",
+            "Gain Tovak Shield Mastery",
+        ]
     );
 
     let opponent = to_client_state(&powered_state, &powered_state.players[1].id);
@@ -611,7 +625,7 @@ fn circlet_of_proficiency_exposes_filtered_ordered_skill_ids_and_redacts_opponen
         &mut powered_state,
         &mut powered_undo,
         0,
-        &LegalAction::ResolveCircletOfProficiency { selection_index: 1 },
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 3 },
         legal.epoch,
     )
     .unwrap();

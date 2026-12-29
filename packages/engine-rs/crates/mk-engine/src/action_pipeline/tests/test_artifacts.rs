@@ -1,8 +1,12 @@
 use super::*;
 use mk_data::cards::{
-    CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_FIREBALL, CARD_MARCH, CARD_MYSTERIOUS_BOX,
-    CARD_REFRESHING_WALK, CARD_SOUL_HARVESTER, CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS,
-    CARD_WOUND,
+    CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_CIRCLET_OF_PROFICIENCY, CARD_FIREBALL,
+    CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_REFRESHING_WALK, CARD_SOUL_HARVESTER,
+    CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS, CARD_WOUND,
+};
+use mk_data::skills::{
+    SKILL_ARYTHEA_DARK_PATHS, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_BONDS_OF_LOYALTY,
+    SKILL_NOROWAS_DAY_SHARPSHOOTING, SKILL_NOROWAS_FORWARD_MARCH, SKILL_NOROWAS_PRAYER_OF_WEATHER,
 };
 use mk_data::enemies::{
     ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_PROWLERS, ENEMY_SHOCKTROOPS_GRAY, ENEMY_THUGS_GRAY,
@@ -1169,5 +1173,498 @@ fn tome_of_all_spells_preserves_internal_error_messages_on_invalid_phase_and_ind
             "ResolveTomeOfAllSpells: spell selection_index out of range".to_string()
         )
     );
+}
+
+// =========================================================================
+// Circlet of Proficiency (Powered) — issue #1648
+// =========================================================================
+
+const TEST_UNKNOWN_SKILL_ID: &str = "nonexistent_test_skill";
+
+#[test]
+fn circlet_powered_excludes_owned_skills_and_prevents_duplication() {
+    let mut state = create_solo_game(42, Hero::Norowas);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.players[0].skills = vec![SkillId::from(SKILL_NOROWAS_DAY_SHARPSHOOTING)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: None }
+                if card_id.as_str() == CARD_CIRCLET_OF_PROFICIENCY
+        )
+    });
+
+    match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(pending)) => {
+            assert_eq!(pending.mode, EffectMode::Powered);
+            assert_eq!(
+                pending.available_skills,
+                vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS)],
+                "Powered Circlet must only offer unowned skills from offers.common_skills"
+            );
+        }
+        other => panic!("expected CircletOfProficiency pending, got {other:?}"),
+    }
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal
+        .actions
+        .contains(&LegalAction::ResolveCircletOfProficiency { selection_index: 0 }));
+    assert!(!legal
+        .actions
+        .contains(&LegalAction::ResolveCircletOfProficiency { selection_index: 1 }));
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCircletOfProficiency { selection_index: 1 },
+            legal.epoch,
+        )
+        .is_err(),
+        "out-of-range selection_index must fail"
+    );
+
+    let epoch = state.action_epoch;
+    let result = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(
+        state.players[0].skills,
+        vec![
+            SkillId::from(SKILL_NOROWAS_DAY_SHARPSHOOTING),
+            SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+        ]
+    );
+    assert!(state.offers.common_skills.is_empty());
+    assert!(state.players[0]
+        .removed_cards
+        .contains(&CardId::from(CARD_CIRCLET_OF_PROFICIENCY)));
+    assert!(result.events.iter().any(|e| matches!(
+        e,
+        GameEvent::SkillGained { player_id, skill_id }
+            if *player_id == state.players[0].id
+                && skill_id.as_str() == SKILL_ARYTHEA_DARK_PATHS
+    )));
+
+    let post_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let dark_paths_count = post_legal
+        .actions
+        .iter()
+        .filter(|a| {
+            matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_DARK_PATHS)
+        })
+        .count();
+    let sharpshooting_count = post_legal
+        .actions
+        .iter()
+        .filter(|a| {
+            matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_DAY_SHARPSHOOTING)
+        })
+        .count();
+    assert_eq!(dark_paths_count, 1);
+    assert!(sharpshooting_count <= 1);
+    assert!(
+        undo.can_undo(),
+        "deterministic Powered Circlet acquisition must remain undoable"
+    );
+}
+
+#[test]
+fn circlet_powered_allows_own_hero_unchosen_skill_from_common_offer() {
+    let mut state = create_solo_game(42, Hero::Norowas);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.players[0].skills = vec![SkillId::from(SKILL_NOROWAS_DAY_SHARPSHOOTING)];
+    state.offers.common_skills = vec![
+        SkillId::from(SKILL_NOROWAS_FORWARD_MARCH),
+        SkillId::from(SKILL_NOROWAS_FORWARD_MARCH),
+    ];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: None }
+                if card_id.as_str() == CARD_CIRCLET_OF_PROFICIENCY
+        )
+    });
+    match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(pending)) => {
+            assert_eq!(
+                pending.available_skills,
+                vec![SkillId::from(SKILL_NOROWAS_FORWARD_MARCH)]
+            );
+        }
+        other => panic!("expected CircletOfProficiency pending, got {other:?}"),
+    }
+
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveCircletOfProficiency { selection_index: 0 })
+    });
+    assert_eq!(
+        state.players[0].skills,
+        vec![
+            SkillId::from(SKILL_NOROWAS_DAY_SHARPSHOOTING),
+            SkillId::from(SKILL_NOROWAS_FORWARD_MARCH),
+        ]
+    );
+    assert_eq!(
+        state.offers.common_skills,
+        vec![SkillId::from(SKILL_NOROWAS_FORWARD_MARCH)],
+        "resolving once removes only one copy from offers.common_skills"
+    );
+    assert!(undo.can_undo());
+}
+
+#[test]
+fn circlet_powered_acquires_passive_bonds_of_loyalty_with_side_effects_and_checkpoint() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.players[0].skills.clear();
+    state.offers.common_skills = vec![SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let slots_before = crate::commerce::player_command_slots(&state.players[0]);
+    let offer_units_before = state.offers.units.len();
+    let deck_units_before = state.decks.unit_deck.len();
+    assert!(
+        deck_units_before >= 2,
+        "solo setup must provide at least 2 regular units in unit_deck"
+    );
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: None }
+                if card_id.as_str() == CARD_CIRCLET_OF_PROFICIENCY
+        )
+    });
+    assert!(undo.can_undo());
+
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveCircletOfProficiency { selection_index: 0 })
+    });
+
+    assert!(state.players[0]
+        .skills
+        .contains(&SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY)));
+    assert!(state.offers.common_skills.is_empty());
+    assert_eq!(state.offers.units.len(), offer_units_before + 2);
+    assert_eq!(state.decks.unit_deck.len(), deck_units_before - 2);
+    assert_eq!(
+        crate::commerce::player_command_slots(&state.players[0]),
+        slots_before + 1
+    );
+    assert!(
+        !undo.can_undo(),
+        "acquiring Bonds of Loyalty draws hidden units and must set an undo checkpoint"
+    );
+
+    let post_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!post_legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_BONDS_OF_LOYALTY)
+    }));
+}
+
+#[test]
+fn circlet_powered_acquires_mana_enhancement_and_triggers_on_powered_card() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.source.dice.clear();
+    state.players[0].skills.clear();
+    state.players[0].crystals = Crystals::default();
+    state.players[0].pure_mana = vec![ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    }];
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT)];
+    state.players[0].hand = vec![
+        CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+        CardId::from(CARD_MARCH),
+    ];
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: None }
+                if card_id.as_str() == CARD_CIRCLET_OF_PROFICIENCY
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveCircletOfProficiency { selection_index: 0 })
+    });
+    assert!(state.players[0]
+        .skills
+        .contains(&SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT)));
+    assert!(state.offers.common_skills.is_empty());
+
+    // Playing powered March with Green mana must trigger Mana Enhancement:
+    // +1 Green crystal and token placed in interactive_skill_center.
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered { card_id, mana_color: Some(BasicManaColor::Green), .. }
+                if card_id.as_str() == CARD_MARCH
+        )
+    });
+    assert_eq!(state.players[0].crystals.green, 1);
+    assert!(state.interactive_skill_center.iter().any(|entry| {
+        entry.skill_id.as_str() == SKILL_KRANG_MANA_ENHANCEMENT
+            && matches!(
+                entry.payload,
+                InteractiveSkillPayload::ManaEnhancement {
+                    marked_color: BasicManaColor::Green
+                }
+            )
+    }));
+}
+
+#[test]
+fn circlet_powered_acquires_active_interactive_skill_and_makes_it_usable() {
+    let mut state = create_solo_game(42, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.players[0].skills.clear();
+    state.offers.common_skills = vec![SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: None }
+                if card_id.as_str() == CARD_CIRCLET_OF_PROFICIENCY
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveCircletOfProficiency { selection_index: 0 })
+    });
+
+    assert!(state.players[0]
+        .skills
+        .contains(&SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER)));
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER
+        )
+    });
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|entry| entry.skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER));
+}
+
+#[test]
+fn circlet_powered_playability_gated_when_common_skills_empty_or_all_owned() {
+    let undo = UndoStack::new();
+
+    for (owned, offer) in [
+        (vec![SKILL_ARYTHEA_DARK_PATHS], vec![]),
+        (vec![SKILL_ARYTHEA_DARK_PATHS], vec![SKILL_ARYTHEA_DARK_PATHS]),
+        (vec![], vec![TEST_UNKNOWN_SKILL_ID]),
+    ] {
+        let mut state = create_solo_game(42, Hero::Norowas);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.phase = GamePhase::Round;
+        state.players[0].skills = owned.into_iter().map(SkillId::from).collect();
+        state.offers.common_skills = offer.into_iter().map(SkillId::from).collect();
+        state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. }
+                    if card_id.as_str() == CARD_CIRCLET_OF_PROFICIENCY
+            )),
+            "PlayCardPowered must not be enumerated when no unowned skill exists in offers.common_skills"
+        );
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardSideways { card_id, .. }
+                    if card_id.as_str() == CARD_CIRCLET_OF_PROFICIENCY
+            )),
+            "PlayCardSideways must remain enumerated when Powered Circlet is unplayable"
+        );
+    }
+}
+
+#[test]
+fn circlet_powered_resolve_fails_closed_when_owned_missing_or_unknown() {
+    use mk_types::pending::PendingCircletOfProficiency;
+
+    let cases: [(&str, Vec<&str>, Vec<&str>, &str); 3] = [
+        (
+            "already owned even if present in offer",
+            vec![SKILL_ARYTHEA_DARK_PATHS],
+            vec![SKILL_ARYTHEA_DARK_PATHS],
+            SKILL_ARYTHEA_DARK_PATHS,
+        ),
+        (
+            "missing from offers.common_skills",
+            vec![],
+            vec![SKILL_NOROWAS_FORWARD_MARCH],
+            SKILL_ARYTHEA_DARK_PATHS,
+        ),
+        (
+            "unknown skill id even if present in offer",
+            vec![],
+            vec![TEST_UNKNOWN_SKILL_ID],
+            TEST_UNKNOWN_SKILL_ID,
+        ),
+    ];
+
+    for (label, owned, offer, chosen) in cases {
+        let mut state = create_solo_game(42, Hero::Norowas);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.phase = GamePhase::Round;
+        state.players[0].skills = owned.into_iter().map(SkillId::from).collect();
+        state.offers.common_skills = offer.into_iter().map(SkillId::from).collect();
+        state.players[0].pending.active = Some(ActivePending::CircletOfProficiency(
+            PendingCircletOfProficiency {
+                mode: EffectMode::Powered,
+                available_skills: vec![SkillId::from(chosen)],
+            },
+        ));
+
+        let state_before = serde_json::to_value(&state).unwrap();
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let result = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+            epoch,
+        );
+        assert!(result.is_err(), "case '{label}' must fail closed");
+        assert!(
+            matches!(
+                &state.players[0].pending.active,
+                Some(ActivePending::CircletOfProficiency(p))
+                    if p.mode == EffectMode::Powered
+                        && p.available_skills == vec![SkillId::from(chosen)]
+            ),
+            "case '{label}' must restore pending.active"
+        );
+        assert_eq!(
+            serde_json::to_value(&state).unwrap(),
+            state_before,
+            "case '{label}' must leave GameState completely unchanged"
+        );
+    }
+}
+
+#[test]
+fn mysterious_box_circlet_powered_resumes_fame_continuation_and_skips_when_empty() {
+    // 1. Non-empty offer: pauses on CircletOfProficiency Powered, acquires skill, then resumes +1 Fame.
+    {
+        let mut state = create_solo_game(42, Hero::Norowas);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.phase = GamePhase::Round;
+        state.players[0].skills.clear();
+        state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+        state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS)];
+        state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
+        let fame_before = state.players[0].fame;
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardBasic { hand_index: 0, card_id }
+                    if card_id.as_str() == CARD_MYSTERIOUS_BOX
+            )
+        });
+        // Option 1 = revealed artifact (Circlet) Powered + Fame +1 continuation.
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::ResolveChoice { choice_index: 1 })
+        });
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::CircletOfProficiency(ref p)) if p.mode == EffectMode::Powered
+        ));
+        assert_eq!(
+            state.players[0].fame, fame_before,
+            "MysteriousBox +1 Fame must wait until Powered Circlet resolves"
+        );
+
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::ResolveCircletOfProficiency { selection_index: 0 })
+        });
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(
+            state.players[0].skills,
+            vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS)]
+        );
+        assert!(state.offers.common_skills.is_empty());
+        assert_eq!(state.players[0].fame, fame_before + 1);
+    }
+
+    // 2. Empty offer: skips cleanly without leaving an empty PendingCircletOfProficiency.
+    {
+        let mut state = create_solo_game(42, Hero::Norowas);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.phase = GamePhase::Round;
+        state.players[0].skills = vec![SkillId::from(SKILL_NOROWAS_DAY_SHARPSHOOTING)];
+        state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+        state.offers.common_skills.clear();
+        state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
+        let fame_before = state.players[0].fame;
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardBasic { hand_index: 0, card_id }
+                    if card_id.as_str() == CARD_MYSTERIOUS_BOX
+            )
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::ResolveChoice { choice_index: 1 })
+        });
+
+        assert!(
+            state.players[0].pending.active.is_none(),
+            "MysteriousBox + Powered Circlet with empty offer must not leave an empty pending"
+        );
+        assert_eq!(
+            state.players[0].skills,
+            vec![SkillId::from(SKILL_NOROWAS_DAY_SHARPSHOOTING)]
+        );
+        assert_eq!(state.players[0].fame, fame_before + 1);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "on_skill_acquired")]
+fn on_skill_acquired_panics_in_debug_on_duplicate_ownership() {
+    let mut state = create_solo_game(42, Hero::Norowas);
+    let owned = SkillId::from(SKILL_NOROWAS_DAY_SHARPSHOOTING);
+    state.players[0].skills = vec![owned.clone()];
+    on_skill_acquired(&mut state, 0, &owned, None);
 }
 

@@ -159,11 +159,31 @@ pub(super) fn apply_resolve_circlet_of_proficiency(
             }
         }
         mk_types::pending::EffectMode::Powered => {
-            // Permanent acquisition: add skill to player, remove from common pool
+            let pos_result = if mk_data::skills::get_skill(skill_id.as_str()).is_none() {
+                Err("ResolveCircletOfProficiency: unknown skill")
+            } else if state.players[player_idx].skills.contains(skill_id) {
+                Err("ResolveCircletOfProficiency: player already owns skill")
+            } else {
+                state
+                    .offers
+                    .common_skills
+                    .iter()
+                    .position(|s| s == skill_id)
+                    .ok_or("ResolveCircletOfProficiency: skill not in common_skills offer")
+            };
+
+            let pos = match pos_result {
+                Ok(pos) => pos,
+                Err(msg) => {
+                    state.players[player_idx].pending.active =
+                        Some(ActivePending::CircletOfProficiency(pending));
+                    return Err(ApplyError::InternalError(msg.to_string()));
+                }
+            };
+
+            // Permanent acquisition: remove from common pool, then add skill to player
             let skill_id_clone = skill_id.clone();
-            if let Some(pos) = state.offers.common_skills.iter().position(|s| s == skill_id) {
-                state.offers.common_skills.remove(pos);
-            }
+            state.offers.common_skills.remove(pos);
             on_skill_acquired(state, player_idx, &skill_id_clone, Some(undo_stack));
         }
     }
@@ -261,6 +281,16 @@ pub(crate) fn on_skill_acquired(
     skill_id: &SkillId,
     undo_stack: Option<&mut UndoStack>,
 ) {
+    let already_owned = state.players[player_idx].skills.contains(skill_id);
+    debug_assert!(
+        !already_owned,
+        "on_skill_acquired: player {} already owns skill {}",
+        player_idx,
+        skill_id.as_str()
+    );
+    if already_owned {
+        return;
+    }
     state.players[player_idx].skills.push(skill_id.clone());
     skills::push_passive_skill_modifiers(state, player_idx, skill_id);
     let mut revealed_hidden_or_rng =
