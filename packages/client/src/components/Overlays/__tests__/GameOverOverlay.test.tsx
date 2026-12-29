@@ -217,10 +217,11 @@ describe("GameOverOverlay team scoring", () => {
     expect(html).toContain("Arythea conceded");
   });
 
-  test("renders heraldic hero portrait, total score medallion, expedition summary strip, and plain-English achievement subtitles", () => {
+  test("renders heraldic victory crest, hero portrait, total score medallion, expedition summary strip, and plain-English achievement subtitles", () => {
     mockState = makeTeamState(makeFinalScore());
     const html = renderGameOver();
 
+    expect(html).toContain('data-testid="game-over-victory-crest"');
     expect(html).toContain('data-testid="game-over-hero-portrait"');
     expect(html).toContain('data-testid="game-over-total-medallion"');
     expect(html).toContain('data-testid="game-over-expedition-summary"');

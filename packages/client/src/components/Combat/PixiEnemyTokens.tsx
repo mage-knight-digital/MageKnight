@@ -16,6 +16,27 @@ import { prefersReducedMotion } from "../../utils/reducedMotion";
 import type { EnemyMovePreviewTone } from "./combatMathPreview";
 import { getEnemyRow, type EnemyRow } from "./combatLayout";
 import { getEnemyImageUrl } from "../../assets/assetPaths";
+import { UI_ART } from "../../assets/ui";
+
+/** Pixel-measured geometry of `combat-enemy-ring.webp` (384x384, hollow center d=278px, outer rim d=379px). */
+export const ENEMY_RING_INNER_HOLE_RATIO = 278 / 384;
+export const ENEMY_RING_OUTER_RATIO = 379 / 384;
+export const DEFEATED_SEAL_DIAMETER_MULTIPLIER = 1.2;
+
+/** Fit the sculpted battle bezel inside the combatLayout rim budget while seating enemy art flush against its inner lip. */
+export function computeEnemyTokenRingGeometry(tokenRadius: number): {
+  readonly ringDiameter: number;
+  readonly artRadius: number;
+  readonly outerRadius: number;
+} {
+  const rimAllowance = Math.min(6, Math.max(3, tokenRadius * 0.06));
+  const outerRadius = tokenRadius + rimAllowance;
+  const ringDiameter = (outerRadius * 2) / ENEMY_RING_OUTER_RATIO;
+  const innerHoleRadius = (ringDiameter * ENEMY_RING_INNER_HOLE_RATIO) / 2;
+  // Tuck artwork slightly beneath the sculpted inner bevel lip so zero hairline seam appears.
+  const artRadius = innerHoleRadius + 1.5;
+  return { ringDiameter, artRadius, outerRadius };
+}
 
 const COLORS = {
   RIM: 0x1b212e,
@@ -23,6 +44,12 @@ const COLORS = {
   RIM_BLOCKED: 0x8fc4ea,
   RIM_PASS: 0x67d18c,
   RIM_WARN: 0xe89c54,
+  RING_TINT_REST: 0xffffff,
+  RING_TINT_TARGETED: 0xffe082,
+  RING_TINT_BLOCKED: 0x9fc4e8,
+  RING_TINT_PASS: 0x9cf0ba,
+  RING_TINT_WARN: 0xffc68a,
+  RING_TINT_DEFEATED: 0x7c8699,
   FLASH_DEFEAT: 0xfff2c6,
   RING_DEFEAT: 0xefc337,
   RING_BLOCK: 0x8fc4ea,
@@ -30,9 +57,9 @@ const COLORS = {
   FAME_STROKE: 0x161b26,
   SHADE: 0x141926,
 };
-const RIM_WIDTH = 5;
-const TARGETED_RIM_WIDTH = 8;
-const HOVER_RIM_WIDTH = 7;
+const RIM_WIDTH = 3;
+const TARGETED_RIM_WIDTH = 5;
+const HOVER_RIM_WIDTH = 5;
 const DEFEATED_SHADE = 0.72;
 const BLOCKED_SHADE = 0.35;
 
@@ -48,9 +75,11 @@ export interface HoveredTokenPreview {
 
 interface RimRecord {
   readonly border: Graphics;
-  readonly radius: number;
+  readonly ringSprite?: Sprite;
+  readonly outerRadius: number;
   readonly baseColor: number;
   readonly baseWidth: number;
+  readonly baseRingTint: number;
   readonly isDefeated: boolean;
 }
 
@@ -72,11 +101,15 @@ interface RenderedTokenEntry {
   readonly container: Container;
 }
 
-function drawRim(border: Graphics, radius: number, color: number, width: number): void {
+function drawRim(border: Graphics, outerRadius: number, color: number, width: number, showHalo: boolean): void {
   border.clear();
-  border.circle(0, 0, radius + RIM_WIDTH / 2);
-  border.fill({ color: COLORS.RIM });
-  border.stroke({ color, width });
+  // Grounding contact shadow behind the sculpted metal bezel.
+  border.circle(0, 3, outerRadius + 2);
+  border.fill({ color: 0x060910, alpha: 0.42 });
+  if (showHalo) {
+    border.circle(0, 0, outerRadius + 1);
+    border.stroke({ color, width, alpha: 0.92 });
+  }
 }
 
 export const PixiEnemyTokens = memo(function PixiEnemyTokens({
@@ -164,7 +197,11 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     let isActive = true;
 
     const loadTextures = async () => {
-      const urls = enemies.map((e) => getEnemyImageUrl(e.enemy.enemyId));
+      const urls = [
+        ...enemies.map((e) => getEnemyImageUrl(e.enemy.enemyId)),
+        UI_ART.combatEnemyRing,
+        UI_ART.combatDefeatedSeal,
+      ];
       const uniqueUrls = [...new Set(urls)];
 
       try {
@@ -200,9 +237,27 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
             : target.tone === "warn"
               ? COLORS.RIM_WARN
               : COLORS.RIM_TARGETED;
-        drawRim(record.border, record.radius, hoverColor, HOVER_RIM_WIDTH);
+        const hoverRingTint =
+          target.tone === "pass"
+            ? COLORS.RING_TINT_PASS
+            : target.tone === "warn"
+              ? COLORS.RING_TINT_WARN
+              : COLORS.RING_TINT_TARGETED;
+        drawRim(record.border, record.outerRadius, hoverColor, HOVER_RIM_WIDTH, true);
+        if (record.ringSprite && !record.ringSprite.destroyed) {
+          record.ringSprite.tint = hoverRingTint;
+        }
       } else {
-        drawRim(record.border, record.radius, record.baseColor, record.baseWidth);
+        drawRim(
+          record.border,
+          record.outerRadius,
+          record.baseColor,
+          record.baseWidth,
+          record.baseColor !== COLORS.RIM,
+        );
+        if (record.ringSprite && !record.ringSprite.destroyed) {
+          record.ringSprite.tint = record.baseRingTint;
+        }
       }
     }
   }, []);
@@ -250,6 +305,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
       animManager.cancel(`hover-${id}`);
       animManager.cancel(`entry-${id}`);
       animManager.cancel(`defeat-shade-${id}`);
+      animManager.cancel(`defeat-seal-${id}`);
       animManager.cancel(`defeat-punch-${id}`);
       animManager.cancel(`block-shade-${id}`);
       if (!entry.container.destroyed) {
@@ -297,6 +353,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         animManager.cancel(`hover-${enemy.instanceId}`);
         animManager.cancel(`entry-${enemy.instanceId}`);
         animManager.cancel(`defeat-shade-${enemy.instanceId}`);
+        animManager.cancel(`defeat-seal-${enemy.instanceId}`);
         animManager.cancel(`defeat-punch-${enemy.instanceId}`);
         animManager.cancel(`block-shade-${enemy.instanceId}`);
         if (!existing.container.destroyed) {
@@ -313,12 +370,14 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
       tokenContainer.y = pos.y;
       tokenContainer.sortableChildren = true;
 
-      // Circular mask
+      const { ringDiameter, artRadius, outerRadius } = computeEnemyTokenRingGeometry(radius);
+
+      // Circular mask seating enemy art cleanly inside the sculpted ring's inner shadow lip
       const mask = new Graphics();
-      mask.circle(0, 0, radius);
+      mask.circle(0, 0, artRadius);
       mask.fill({ color: 0xffffff });
 
-      // Rim: gold once it is the one you are attacking
+      // State halo + contact shadow behind the sculpted metal battle bezel
       const isStanding = !enemy.isDefeated;
       const isAimedAt = Boolean(isTargeted) && isStanding;
       const baseColor = isAimedAt
@@ -327,17 +386,17 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
           ? COLORS.RIM_BLOCKED
           : COLORS.RIM;
       const baseWidth = isAimedAt ? TARGETED_RIM_WIDTH : RIM_WIDTH;
+      const baseRingTint = enemy.isDefeated
+        ? COLORS.RING_TINT_DEFEATED
+        : isAimedAt
+          ? COLORS.RING_TINT_TARGETED
+          : enemy.isBlocked
+            ? COLORS.RING_TINT_BLOCKED
+            : COLORS.RING_TINT_REST;
       const border = new Graphics();
-      drawRim(border, radius, baseColor, baseWidth);
+      drawRim(border, outerRadius, baseColor, baseWidth, baseColor !== COLORS.RIM);
       border.zIndex = 0;
       tokenContainer.addChild(border);
-      rimRecords.set(enemy.instanceId, {
-        border,
-        radius,
-        baseColor,
-        baseWidth,
-        isDefeated: enemy.isDefeated,
-      });
 
       // Enemy image sprite
       const imageUrl = getEnemyImageUrl(enemy.enemyId);
@@ -350,8 +409,8 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
 
       const sprite = new Sprite(texture);
       sprite.anchor.set(0.5);
-      sprite.width = radius * 2;
-      sprite.height = radius * 2;
+      sprite.width = artRadius * 2;
+      sprite.height = artRadius * 2;
       sprite.mask = mask;
       sprite.zIndex = 1;
 
@@ -362,12 +421,66 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
       let shadeNode: Graphics | null = null;
       if (enemy.isDefeated || enemy.isBlocked) {
         const shade = new Graphics();
-        shade.circle(0, 0, radius);
+        shade.circle(0, 0, artRadius);
         shade.fill({ color: COLORS.SHADE, alpha: enemy.isDefeated ? DEFEATED_SHADE : BLOCKED_SHADE });
         shade.zIndex = 2;
         shade.eventMode = "none";
         tokenContainer.addChild(shade);
         shadeNode = shade;
+      }
+
+      // Concentric sculpted iron-and-brass battle ring bezel around the enemy token
+      let ringTexture: Texture | undefined;
+      try {
+        ringTexture = Assets.get(UI_ART.combatEnemyRing);
+      } catch {
+        ringTexture = undefined;
+      }
+      let ringSprite: Sprite | undefined;
+      if (ringTexture && ringTexture !== Texture.EMPTY) {
+        ringSprite = new Sprite(ringTexture);
+        ringSprite.label = "enemy-ring-bezel";
+        ringSprite.anchor.set(0.5);
+        ringSprite.width = ringDiameter;
+        ringSprite.height = ringDiameter;
+        ringSprite.tint = baseRingTint;
+        ringSprite.alpha = enemy.isDefeated ? 0.78 : 1;
+        ringSprite.zIndex = 3;
+        ringSprite.eventMode = "none";
+        tokenContainer.addChild(ringSprite);
+      }
+
+      rimRecords.set(enemy.instanceId, {
+        border,
+        ringSprite,
+        outerRadius,
+        baseColor,
+        baseWidth,
+        baseRingTint,
+        isDefeated: enemy.isDefeated,
+      });
+
+      // Defeated wax-and-iron heraldic stamp centered over defeated enemies
+      let defeatedSealSprite: Sprite | null = null;
+      if (enemy.isDefeated) {
+        let sealTexture: Texture | undefined;
+        try {
+          sealTexture = Assets.get(UI_ART.combatDefeatedSeal);
+        } catch {
+          sealTexture = undefined;
+        }
+        if (sealTexture && sealTexture !== Texture.EMPTY) {
+          const sealDiameter = radius * DEFEATED_SEAL_DIAMETER_MULTIPLIER;
+          const seal = new Sprite(sealTexture);
+          seal.label = "enemy-defeated-seal";
+          seal.anchor.set(0.5);
+          seal.width = sealDiameter;
+          seal.height = sealDiameter;
+          seal.zIndex = 4;
+          seal.eventMode = "none";
+          tokenContainer.addChild(seal);
+          defeatedSealSprite = seal;
+        }
       }
 
       // The whole token listens: Pixi lets the portrait hide the rim behind it from the pointer.
@@ -427,6 +540,17 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
             endAlpha: 1,
             duration: 280,
             easing: Easing.easeOutQuad,
+          });
+        }
+        if (defeatedSealSprite) {
+          const targetScaleX = defeatedSealSprite.scale.x;
+          defeatedSealSprite.alpha = 0;
+          defeatedSealSprite.scale.set(targetScaleX * 1.45);
+          animManager.animate(trackTokenAnim(`defeat-seal-${enemy.instanceId}`), defeatedSealSprite, {
+            endScale: targetScaleX,
+            endAlpha: 1,
+            duration: 280,
+            easing: Easing.easeOutBack,
           });
         }
         tokenContainer.scale.set(1.1);

@@ -8,6 +8,7 @@ import {
   TERRAIN_PLAINS,
 } from "@mage-knight/shared";
 import type { ClientMapState, LegalAction } from "../src/rust";
+import { UI_ART } from "../src/assets/ui";
 import { AnimationDispatcherProvider, useAnimationDispatcher } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider, useGameIntro, type IntroPhase } from "../src/contexts/GameIntroContext";
 import { GameContext } from "../src/contexts/GameContext";
@@ -748,13 +749,14 @@ describe("preloadIntroAssets parallel loading", () => {
 
       const pending = preloadIntroAssets(map, players);
 
-      // Before ANY single load resolves, all 5 unique URLs must already be dispatched concurrently.
+      // Before ANY single load resolves, all 6 unique URLs (including heroMapRing) must already be dispatched concurrently.
       expect(requestedUrls).toEqual([
         "/assets/tiles/starting_a.png",
         "/assets/tiles/countryside_1.png",
         "/assets/enemies/backs/green.png",
         "/assets/heroes/arythea_card.png",
         "/assets/heroes/tovak_card.png",
+        UI_ART.heroMapRing,
       ]);
 
       for (const resolve of inFlightResolvers) resolve();

@@ -547,6 +547,13 @@ function GameOverScoreboard({
     >
       <div className="game-over-card">
         <header className="game-over-card__header">
+          <img
+            className="game-over-card__crest"
+            src={UI_ART.victoryCrestEmblem}
+            alt=""
+            aria-hidden="true"
+            data-testid="game-over-victory-crest"
+          />
           {objectiveBanner && (
             <div
               className={`game-over-card__banner ${

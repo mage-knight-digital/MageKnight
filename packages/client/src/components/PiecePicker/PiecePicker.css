@@ -6,52 +6,45 @@
   font-family: var(--font-ui);
 }
 
-/* Architectural slate-and-brass header plaque (structured cleanly for Wave 2 --ui-overlay-banner). */
+.piece-picker__emblem {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 4.5rem;
+  height: 4.5rem;
+  margin-bottom: -0.65rem;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 12px rgb(6 9 16 / 0.78));
+  pointer-events: none;
+}
+
+/* Bespoke oiled-slate & brass header plaque (overlay-banner-plaque.webp, kept near 4:1-6.5:1 ratio so top brass diamond lug stays crisp). */
 .piece-picker__header {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  max-width: min(46rem, 92vw);
-  padding: 0.95rem 2.2rem 1.2rem;
-  background: var(--plate-surface);
-  border: 1px solid var(--brass-rim);
-  border-radius: var(--radius-md);
-  box-shadow: var(--elev-plate), var(--elev-3);
-}
-
-.piece-picker__header::before {
-  content: "";
-  position: absolute;
-  inset: 3px;
-  border: 1px solid var(--brass-subtle);
-  border-radius: var(--radius-xs);
-  pointer-events: none;
-}
-
-.piece-picker__header::after {
-  content: "";
-  position: absolute;
-  left: 1.5rem;
-  right: 1.5rem;
-  bottom: -0.42rem;
-  height: 0.95rem;
-  background: var(--ui-card-divider) center / 100% auto no-repeat;
-  opacity: 0.9;
-  pointer-events: none;
+  min-width: min(30rem, 90vw);
+  max-width: min(48rem, 94vw);
+  padding: 1.55rem 3.4rem 1.25rem;
+  background: var(--ui-overlay-banner) center / 100% 100% no-repeat;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(0 8px 20px rgb(6 9 16 / 0.74));
 }
 
 .piece-picker__question {
   margin: 0;
-  max-width: 42rem;
+  max-width: 40rem;
   font-family: var(--font-title);
-  font-size: clamp(1.65rem, 2.8vw, 2.15rem);
+  font-size: clamp(1.55rem, 2.6vw, 2.05rem);
   font-weight: 400;
   line-height: 1.1;
   text-align: center;
   text-wrap: balance;
-  color: var(--text-primary);
-  text-shadow: 0 1px 4px rgb(6 9 16 / 0.72);
+  color: #f6f1db;
+  text-shadow: 0 1px 4px rgb(6 9 16 / 0.78);
 }
 
 .piece-picker__heading {
@@ -65,9 +58,9 @@
 }
 
 .piece-picker__note {
-  max-width: 40rem;
-  margin: 0.42rem auto 0;
-  font-size: max(13px, 1.05rem);
+  max-width: 38rem;
+  margin: 0.36rem auto 0;
+  font-size: max(13px, 1.02rem);
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.35;
   text-align: center;
@@ -76,7 +69,7 @@
 }
 
 .piece-picker__group {
-  margin-top: 1.65rem;
+  margin-top: 1.5rem;
 }
 
 .piece-picker__group .piece-row {
@@ -124,20 +117,30 @@
   outline-offset: 3px;
 }
 
+/* 9-slice burnished brass command plaque (cta-brass-plate.webp, WCAG AAA 9.5:1 vs #191f2b). */
 .piece-picker__button--confirm {
+  padding: 0.62rem 1.95rem 0.68rem;
   font-family: var(--font-title);
-  font-size: max(16px, 1.3rem);
+  font-size: max(16px, 1.35rem);
   font-weight: 400;
-  color: var(--accent-ink);
-  background: linear-gradient(175deg, #f8d45a 0%, var(--accent) 55%, #c9981f 100%);
-  border-color: #8c6a12;
-  box-shadow: inset 0 1px 0 rgb(255 248 214 / 0.55), var(--elev-2);
+  color: #191f2b;
+  background: transparent;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 1px;
+  border-radius: 0;
+  border-image-source: var(--ui-cta-brass);
+  border-image-slice: 30 30 30 30 fill;
+  border-image-width: 14px 18px;
+  border-image-repeat: stretch;
+  box-shadow: none;
+  filter: drop-shadow(0 4px 12px rgb(6 9 16 / 0.6));
 }
 
 .piece-picker__button--confirm:hover {
-  background: linear-gradient(175deg, #f8d45a 0%, var(--accent) 55%, #c9981f 100%);
-  border-color: #8c6a12;
-  filter: brightness(1.08);
+  background: transparent;
+  border-color: transparent;
+  filter: brightness(1.08) drop-shadow(0 6px 16px rgb(6 9 16 / 0.7));
 }
 
 .piece-picker__button--confirm:focus-visible {

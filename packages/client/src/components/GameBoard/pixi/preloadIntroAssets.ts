@@ -18,6 +18,7 @@ import {
   getRuinsTokenFaceUrl,
   type EnemyTokenColor,
 } from "../../../assets/assetPaths";
+import { UI_ART } from "../../../assets/ui";
 
 /**
  * Preload all assets needed for the intro animation in parallel.
@@ -76,6 +77,9 @@ export async function preloadIntroAssets(
   // Collect hero token URLs for all players
   for (const player of players) {
     requiredUrls.add(getHeroTokenUrl(player.hero));
+  }
+  if (players.length > 0) {
+    optionalRuinsUrls.add(UI_ART.heroMapRing);
   }
 
   const uncachedRequired = [...requiredUrls].filter((url) => !Assets.cache.has(url));

@@ -39,6 +39,14 @@ import playedCardMat from "./played-card-mat.webp";
 import sitePedestalFrame from "./site-pedestal-frame.webp";
 import woundSealMedallion from "./wound-seal-medallion.webp";
 import setupPlaqueFrame from "./setup-plaque-frame.webp";
+import combatEnemyRing from "./combat-enemy-ring.webp";
+import combatDefeatedSeal from "./combat-defeated-seal.webp";
+import heroMapRing from "./hero-map-ring.webp";
+import overlayBannerPlaque from "./overlay-banner-plaque.webp";
+import ctaBrassPlate from "./cta-brass-plate.webp";
+import offerCardSocket from "./offer-card-socket.webp";
+import victoryCrestEmblem from "./victory-crest-emblem.webp";
+import replayChronicleHeader from "./replay-chronicle-header.webp";
 
 export const UI_ART = {
   tableSurfaceDay,
@@ -67,6 +75,14 @@ export const UI_ART = {
   sitePedestalFrame,
   woundSealMedallion,
   setupPlaqueFrame,
+  combatEnemyRing,
+  combatDefeatedSeal,
+  heroMapRing,
+  overlayBannerPlaque,
+  ctaBrassPlate,
+  offerCardSocket,
+  victoryCrestEmblem,
+  replayChronicleHeader,
 } as const;
 
 export const MANA_CRYSTAL_ART: Readonly<Record<ManaColor, string>> = {
@@ -99,6 +115,10 @@ export const UI_CSS_ASSET_VARS: readonly (readonly [string, string])[] = [
   ["--ui-site-pedestal", sitePedestalFrame],
   ["--ui-wound-seal", woundSealMedallion],
   ["--ui-setup-plaque", setupPlaqueFrame],
+  ["--ui-overlay-banner", overlayBannerPlaque],
+  ["--ui-cta-brass", ctaBrassPlate],
+  ["--ui-offer-socket", offerCardSocket],
+  ["--ui-replay-header", replayChronicleHeader],
 ];
 
 let installed = false;

@@ -33,10 +33,28 @@
 }
 
 .game-over-card__header {
-  padding: 1.35rem 2rem 1.05rem;
+  padding: 1.15rem 2rem 1.05rem;
   text-align: center;
   border-bottom: 1px solid var(--brass-subtle);
   background: color-mix(in srgb, var(--table-deep) 45%, transparent);
+}
+
+.game-over-card__crest {
+  display: block;
+  width: 4.5rem;
+  height: 4.5rem;
+  margin: 0 auto 0.45rem;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 12px rgb(6 9 16 / 0.72));
+  pointer-events: none;
+}
+
+@media (max-height: 760px) {
+  .game-over-card__crest {
+    width: 3.4rem;
+    height: 3.4rem;
+    margin-bottom: 0.3rem;
+  }
 }
 
 .game-over-card__hero-row {
@@ -402,13 +420,25 @@
 }
 
 .game-over__btn--primary {
-  background: var(--accent);
-  border: 0;
-  color: var(--accent-ink);
+  padding: 0.62rem 1.75rem 0.66rem;
+  font-family: var(--font-title);
+  font-size: 1.25rem;
+  font-weight: 400;
+  color: #191f2b;
+  background: transparent;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 1px;
+  border-radius: 0;
+  border-image-source: var(--ui-cta-brass);
+  border-image-slice: 30 30 30 30 fill;
+  border-image-width: 14px 18px;
+  border-image-repeat: stretch;
+  filter: drop-shadow(0 4px 10px rgb(6 9 16 / 0.56));
 }
 
 .game-over__btn--primary:hover {
-  filter: brightness(1.08);
+  filter: brightness(1.08) drop-shadow(0 5px 14px rgb(6 9 16 / 0.68));
 }
 
 .game-over__btn--secondary {
@@ -467,4 +497,10 @@
   padding: 0.42rem 0.9rem;
   font-size: max(12px, 0.95rem);
   white-space: nowrap;
+}
+
+.game-over-minimized .game-over__btn--primary {
+  padding: 0.48rem 1.25rem;
+  font-size: max(13px, 1.05rem);
+  border-image-width: 10px 14px;
 }
