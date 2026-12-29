@@ -26,7 +26,7 @@ use mk_data::{
     units::UNIT_HEROES,
 };
 use mk_engine::{
-    action_pipeline::apply_checked_action,
+    action_pipeline::{apply_checked_action, apply_legal_action},
     client_state::to_client_state,
     legal_actions::enumerate_legal_actions_with_undo,
     movement::{is_safe_space, place_overlay_tile},
@@ -1619,15 +1619,26 @@ fn forced_withdrawal_runs_on_forfeit_turn_when_hand_and_deck_empty() {
     }
     skip_remaining_combat_phases(&mut state, &mut undo);
 
-    // Returned freely to Mountain with empty hand + empty deck -> ForfeitTurn is forced.
+    // Returned freely to Mountain with empty hand + empty deck after playing cards & fighting:
+    // EndTurn is offered (not forced ForfeitTurn). Verify EndTurn runs Forced Withdrawal, and
+    // verify direct ForfeitTurn also preserves Forced Withdrawal as a safety net.
     assert_eq!(state.players[0].position, Some(mtn));
     assert!(state.players[0].hand.is_empty());
     assert!(state.players[0].deck.is_empty());
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    assert!(legal.actions.contains(&LegalAction::ForfeitTurn));
-    assert!(!legal.actions.contains(&LegalAction::EndTurn));
+    assert!(legal.actions.contains(&LegalAction::EndTurn));
+    assert!(!legal.actions.contains(&LegalAction::ForfeitTurn));
 
-    apply(&mut state, &mut undo, LegalAction::ForfeitTurn);
+    {
+        let mut end_turn_state = state.clone();
+        let mut end_turn_undo = UndoStack::new();
+        apply(&mut end_turn_state, &mut end_turn_undo, LegalAction::EndTurn);
+        assert_eq!(end_turn_state.players[0].position, Some(plains));
+        assert_eq!(count_all_wounds(&end_turn_state, 0), 1);
+    }
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, epoch).unwrap();
 
     assert_eq!(
         state.players[0].position,
@@ -1680,7 +1691,8 @@ fn forced_withdrawal_runs_on_forfeit_turn_when_hand_and_deck_empty() {
             },
         );
         apply(&mut state, &mut undo, LegalAction::Move { target: mtn, cost: 1 });
-        // Spend the final card in hand while standing on unsafe Mountain -> ForfeitTurn is mandatory.
+        // Spend the final card in hand while standing on unsafe Mountain; verify direct
+        // ForfeitTurn still triggers BannerProtectionChoice for Forced Withdrawal wounds.
         apply(
             &mut state,
             &mut undo,
@@ -1689,7 +1701,8 @@ fn forced_withdrawal_runs_on_forfeit_turn_when_hand_and_deck_empty() {
                 card_id: CardId::from(CARD_MARCH),
             },
         );
-        apply(&mut state, &mut undo, LegalAction::ForfeitTurn);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, epoch).unwrap();
 
         assert_eq!(state.players[0].position, Some(plains));
         assert_eq!(count_all_wounds(&state, 0), 1);

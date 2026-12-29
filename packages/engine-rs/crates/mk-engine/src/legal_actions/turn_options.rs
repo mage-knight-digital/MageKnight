@@ -1,7 +1,7 @@
 use mk_data::cards::{BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_WOUND};
 use mk_data::tactics::TACTIC_MANA_SEARCH;
+use mk_types::enums::{GamePhase, RoundPhase, UnitState};
 use mk_types::legal_action::LegalAction;
-use mk_types::enums::UnitState;
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::undo::UndoStack;
@@ -80,20 +80,8 @@ pub(super) fn enumerate_turn_options(
         actions.push(LegalAction::EndTurn);
     }
 
-    // AnnounceEndOfRound — multiplayer only, once per round, during normal turn, deck must be empty.
-    // Forbidden after moving onto a hex with an eligible PvP target (Rulebook 3 / 8b-8c).
-    if !is_resting
-        && !player.pending.has_active()
-        && crate::end_turn::active_player_count(state) > 1
-        && state.end_of_round_announced_by.is_none()
-        && state.combat.is_none()
-        && state.pending_cooperative_assault_end_turn.is_none()
-        && !player
-            .flags
-            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
-        && !(must_initiate_pvp && player.flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN))
-        && player.deck.is_empty()
-    {
+    // AnnounceEndOfRound — multiplayer only, start of turn only, once per round, deck empty.
+    if validate_announce_end_of_round(state, player_idx).is_ok() {
         actions.push(LegalAction::AnnounceEndOfRound);
     }
 
@@ -141,6 +129,110 @@ pub(super) fn enumerate_turn_options(
     if undo.can_undo() {
         actions.push(LegalAction::Undo);
     }
+}
+
+/// Whether `player_idx` is still at the start of their turn (after any §1e before-turn
+/// effects such as Village Plunder, Sparing Power, Preparation, Midnight Meditation, or
+/// Motivation skills, and before any turn-committing action).
+pub(crate) fn is_at_turn_start(state: &GameState, player_idx: usize) -> bool {
+    let Some(player) = state.players.get(player_idx) else {
+        return false;
+    };
+    // WHY: Do not check `tactic_state.mana_search_used_this_turn` here; regular-turn
+    // `InitiateManaSearch` sets `HAS_LEFT_TURN_START`, while Partial PvP pre-attendance
+    // Mana Search intentionally carries `mana_search_used_this_turn = true` into the
+    // defender's regular turn (matching `SPARING_POWER_USED_THIS_TURN` / `HAS_PLUNDERED_THIS_TURN`).
+    !player.flags.intersects(
+        PlayerFlags::HAS_LEFT_TURN_START
+            | PlayerFlags::HAS_MOVED_THIS_TURN
+            | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+            | PlayerFlags::HAS_COMBATTED_THIS_TURN
+            | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
+            | PlayerFlags::HAS_RECRUITED_UNIT_THIS_TURN
+            | PlayerFlags::IS_RESTING
+            | PlayerFlags::HAS_RESTED_THIS_TURN
+            | PlayerFlags::IS_INTERACTING
+            | PlayerFlags::DISCARDED_CARD_THIS_TURN
+            | PlayerFlags::IS_PEACEFUL_MOMENT_HEALING
+            | PlayerFlags::USED_MANA_FROM_SOURCE
+            | PlayerFlags::PURSUIT_RESOLVED_THIS_TURN
+            | PlayerFlags::MOVEMENT_ENDED_THIS_TURN
+            | PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT,
+    ) && !player.tactic_state.extra_turn_pending
+        && player.used_die_ids.is_empty()
+        && player.mana_used_this_turn.is_empty()
+        && player.skill_cooldowns.used_this_turn.is_empty()
+        && player.used_faction_tokens_this_turn.is_empty()
+        && player.cards_played_this_turn == 0
+        && player.play_area.is_empty()
+        && player.maze_entry.is_none()
+}
+
+/// Single-source validation for `LegalAction::AnnounceEndOfRound` shared across
+/// `turn_options`, `legal_actions::mod`, and `action_pipeline::turn_flow`.
+pub(crate) fn validate_announce_end_of_round(
+    state: &GameState,
+    player_idx: usize,
+) -> Result<(), &'static str> {
+    let Some(player) = state.players.get(player_idx) else {
+        return Err("AnnounceEndOfRound: invalid player index");
+    };
+    // WHY: Check Step 8 and flipped Round Order token before turn-start flags so
+    // callers and tests receive the specific Rulebook 2d / Step 8 prohibition error.
+    if state.pending_cooperative_assault_end_turn.is_some()
+        || player
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    {
+        return Err(
+            "AnnounceEndOfRound: forbidden with flipped Round Order token or during cooperative Step 8",
+        );
+    }
+    if player.flags.contains(PlayerFlags::ELIMINATED) {
+        return Err("AnnounceEndOfRound: eliminated player cannot announce end of round");
+    }
+    if state.phase != GamePhase::Round
+        || state.round_phase != RoundPhase::PlayerTurns
+        || state.game_ended
+    {
+        return Err("AnnounceEndOfRound: only allowed during PlayerTurns in an active round");
+    }
+    if !super::is_active_player(state, player_idx) {
+        return Err("AnnounceEndOfRound: only the active player may announce end of round");
+    }
+    if super::immediate_blocking_pending_player_idx(state).is_some() {
+        return Err("AnnounceEndOfRound: cannot announce while a blocking pending choice is active");
+    }
+    if crate::end_turn::active_player_count(state) <= 1 {
+        return Err("AnnounceEndOfRound: requires more than one active player");
+    }
+    if state.end_of_round_announced_by.is_some() {
+        return Err("AnnounceEndOfRound: end of round has already been announced");
+    }
+    if state.combat.is_some() || state.pvp_combat.is_some() {
+        return Err("AnnounceEndOfRound: cannot announce during combat");
+    }
+    if state.pending_volkare_attack.is_some()
+        || state.pending_ghostly_attack.is_some()
+        || state.pending_cooperative_assault.is_some()
+        || state.cooperative_assault.is_some()
+        || state.pending_volkare_coop.is_some()
+    {
+        return Err("AnnounceEndOfRound: cannot announce while a pending interaction is active");
+    }
+    if player.pending.has_active() {
+        return Err("AnnounceEndOfRound: cannot announce while a pending choice is active");
+    }
+    if player.has_immediate_spend_mana() {
+        return Err("AnnounceEndOfRound: must spend immediate mana first");
+    }
+    if !player.deck.is_empty() {
+        return Err("AnnounceEndOfRound: deed deck must be empty");
+    }
+    if !is_at_turn_start(state, player_idx) {
+        return Err("AnnounceEndOfRound: only allowed at the start of your turn");
+    }
+    Ok(())
 }
 
 pub(crate) fn can_rotate_master_of_chaos_free(state: &GameState, player_idx: usize) -> bool {

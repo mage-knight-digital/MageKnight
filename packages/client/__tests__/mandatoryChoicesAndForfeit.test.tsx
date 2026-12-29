@@ -684,7 +684,8 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       mp.dispose();
     }
 
-    // 3. Multiplayer empty hand+deck before announcement: seal disabled, Announce Round End works
+    // 3. Multiplayer empty hand+deck before announcement: seal disabled, Announce Round End
+    // immediately forfeits P0's turn and advances directly to P1 (who must ForfeitTurn if depleted).
     const announce = mountGameProviderWithFakeSocket({
       gameConfig: HOTSEAT_CONFIG,
       initialSnapshot: {
@@ -697,7 +698,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           endOfRoundAnnouncedBy: null,
           players: [
             createWirePlayer({ id: "player_0", hand: [], handCount: 0, deckCount: 0 }),
-            createWirePlayer({ id: "player_1", hero: "tovak" }),
+            createWirePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 0, deckCount: 0 }),
           ],
         }),
       },
@@ -708,19 +709,24 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
             legalActions: ["ForfeitTurn"],
             state: createWireState({
               turnOrder: ["player_0", "player_1"],
-              currentPlayerId: "player_0",
-              viewerPlayerId: "player_0",
+              currentPlayerId: "player_1",
+              viewerPlayerId: "player_1",
               endOfRoundAnnouncedBy: "player_0",
               players: [
                 createWirePlayer({ id: "player_0", hand: [], handCount: 0, deckCount: 0 }),
-                createWirePlayer({ id: "player_1", hero: "tovak" }),
+                createWirePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 0, deckCount: 0 }),
               ],
             }),
           };
         }
         return null;
       },
-      children: <TurnActions />,
+      children: (
+        <>
+          <WaitingOverlay />
+          <TurnActions />
+        </>
+      ),
     });
 
     try {
@@ -730,7 +736,17 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       expect(announce.sentActions).toEqual([
         { type: "action", action: "AnnounceEndOfRound", epoch: 70 },
       ]);
-      // After announcing with empty hand+deck, Forfeit becomes enabled
+      // 1-step AnnounceEndOfRound hands off directly to player_1 behind the hotseat pass screen.
+      expect(announce.dom.container.textContent).toContain("Pass to Tovak");
+      const revealBtn = Array.from(announce.dom.container.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.includes("Reveal turn")
+      );
+      expect(revealBtn).toBeDefined();
+      act(() => {
+        revealBtn?.click();
+      });
+      // Once player_1 reveals their final turn, announce button is gone and Forfeit is enabled.
+      expect(announce.dom.queryButton("announce-end-of-round-btn")).toBeNull();
       expect(announce.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
       expect(announce.dom.queryButton("end-turn-btn")?.textContent).toContain("Forfeit");
     } finally {

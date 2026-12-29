@@ -553,46 +553,28 @@ pub(crate) fn end_turn_result_to_apply(
     }
 }
 
-/// Voluntarily announce end of round (multiplayer).
-/// All other players get exactly one final turn each.
+/// Voluntarily announce end of round (multiplayer, Rulebook Round Flow 4b & §3–4).
+///
+/// Validates start-of-turn preconditions before mutating state, records the
+/// announcement and remaining players' final turns, and immediately forfeits
+/// the announcing player's turn via `end_turn::forfeit_turn`.
 pub(super) fn apply_announce_end_of_round(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    if state.pending_cooperative_assault_end_turn.is_some()
-        || state.players[player_idx]
-            .flags
-            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
-    {
-        return Err(ApplyError::InternalError(
-            "AnnounceEndOfRound: forbidden with flipped Round Order token or during cooperative Step 8"
-                .into(),
-        ));
-    }
-    if state.players[player_idx]
-        .flags
-        .contains(PlayerFlags::HAS_MOVED_THIS_TURN)
-        && !crate::pvp::eligible_pvp_targets(state, player_idx).is_empty()
-    {
-        return Err(ApplyError::InternalError(
-            "AnnounceEndOfRound: cannot dodge mandatory PvP after moving onto an occupied hex"
-                .into(),
-        ));
-    }
+    crate::legal_actions::validate_announce_end_of_round(state, player_idx)
+        .map_err(|msg| ApplyError::InternalError(msg.into()))?;
+
     let player_id = state.players[player_idx].id.clone();
     state.end_of_round_announced_by = Some(player_id.clone());
 
-    // All OTHER active players get one final turn
+    // All OTHER active players get one final turn.
     state.players_with_final_turn = end_turn::active_players(state)
         .filter(|p| p.id != player_id)
         .map(|p| p.id.clone())
         .collect();
 
-    Ok(ApplyResult {
-        needs_reenumeration: true,
-        game_ended: false,
-        events: Vec::new(),
-    })
+    end_turn_result_to_apply(end_turn::forfeit_turn(state, player_idx), state)
 }
 
 pub(super) fn apply_end_turn(state: &mut GameState, player_idx: usize) -> Result<ApplyResult, ApplyError> {

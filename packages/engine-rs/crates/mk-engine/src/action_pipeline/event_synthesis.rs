@@ -661,6 +661,16 @@ fn capture_action_events(
                 card_id: advanced_action_id.clone(),
             });
         }
+        LegalAction::AnnounceEndOfRound => {
+            pre_events.push(GameEvent::ActionTaken {
+                player_id: player_id.clone(),
+                action_type: action_type_label(action),
+                detail: None,
+            });
+            pre_events.push(GameEvent::TurnEnded {
+                player_id: player_id.clone(),
+            });
+        }
         LegalAction::EndTurn | LegalAction::ForfeitTurn => {
             pre_events.push(GameEvent::TurnEnded {
                 player_id: player_id.clone(),

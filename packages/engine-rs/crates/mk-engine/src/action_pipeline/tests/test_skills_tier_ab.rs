@@ -5065,20 +5065,22 @@ fn puppet_master_post_combat_keep_with_empty_hand_and_deck() {
             a,
             LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
         )),
-        "Puppet Master must remain legal post-combat before forced ForfeitTurn"
+        "Puppet Master must remain legal post-combat before EndTurn"
     );
-    assert!(las.actions.contains(&LegalAction::ForfeitTurn));
+    assert!(las.actions.contains(&LegalAction::EndTurn));
+    assert!(!las.actions.contains(&LegalAction::ForfeitTurn));
 
     activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
     assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
     assert_eq!(state.players[0].kept_enemy_tokens[0].token_id, Some(token_id.clone()));
 
     let epoch = state.action_epoch;
-    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, epoch).unwrap();
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
     assert_eq!(state.players[0].kept_enemy_tokens.len(), 1);
     assert!(!state.enemy_tokens.green_discard.contains(&token_id));
 
-    // Multiplayer: available alongside AnnounceEndOfRound and again alongside ForfeitTurn.
+    // Multiplayer: after combat with empty hand & deck, player finishes their regular turn
+    // (Puppet Master + EndTurn, which auto-announces End of Round) rather than mid-turn announce/forfeit.
     let (mut mp_state, mut mp_undo) =
         setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
     let mp_token = setup_hex_enemy_combat(&mut mp_state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
@@ -5098,20 +5100,20 @@ fn puppet_master_post_combat_keep_with_empty_hand_and_deck() {
     mp_undo.set_checkpoint();
 
     let las = enumerate_legal_actions_with_undo(&mp_state, 0, &mp_undo);
-    assert!(las.actions.contains(&LegalAction::AnnounceEndOfRound));
-    assert!(las.actions.iter().any(|a| matches!(
-        a,
-        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
-    )));
-    let epoch = mp_state.action_epoch;
-    apply_legal_action(&mut mp_state, &mut mp_undo, 0, &LegalAction::AnnounceEndOfRound, epoch).unwrap();
-    let las = enumerate_legal_actions_with_undo(&mp_state, 0, &mp_undo);
-    assert!(las.actions.contains(&LegalAction::ForfeitTurn));
+    assert!(las.actions.contains(&LegalAction::EndTurn));
+    assert!(!las.actions.contains(&LegalAction::AnnounceEndOfRound));
+    assert!(!las.actions.contains(&LegalAction::ForfeitTurn));
     assert!(las.actions.iter().any(|a| matches!(
         a,
         LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER
     )));
     activate_skill(&mut mp_state, &mut mp_undo, SKILL_KRANG_PUPPET_MASTER);
+    assert_eq!(mp_state.players[0].kept_enemy_tokens.len(), 1);
+    assert_eq!(mp_state.players[0].kept_enemy_tokens[0].token_id, Some(mp_token.clone()));
+
+    let epoch = mp_state.action_epoch;
+    apply_legal_action(&mut mp_state, &mut mp_undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(mp_state.end_of_round_announced_by, Some(mp_state.players[0].id.clone()));
     assert_eq!(mp_state.players[0].kept_enemy_tokens.len(), 1);
     assert_eq!(mp_state.players[0].kept_enemy_tokens[0].token_id, Some(mp_token));
 }

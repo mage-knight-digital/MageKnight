@@ -408,7 +408,7 @@ fn multiplayer_effects_and_eor_announcement_ignore_eliminated_player() {
     state.players[1].crystals.blue = 1;
     state.players[1].skills.push(SkillId::from(SKILL_TOVAK_MOTIVATION));
 
-    state.players[2].position = Some(OFF_PORTAL);
+    state.players[2].position = Some(HexCoord::new(0, 1));
     state.players[2].fame = 10;
     state.players[2].level = mk_data::levels::get_level_from_fame(10);
     state.players[2].crystals.green = 1;
@@ -424,20 +424,34 @@ fn multiplayer_effects_and_eor_announcement_ignore_eliminated_player() {
         .used_this_round
         .push(SkillId::from(SKILL_TOVAK_MOTIVATION));
 
-    // AnnounceEndOfRound populates players_with_final_turn with active opponents only.
+    // AnnounceEndOfRound populates players_with_final_turn with active opponents only
+    // and immediately forfeits player 1's turn, advancing directly to active player 2
+    // (skipping eliminated player 0).
     enter_player_turns(&mut state);
+    {
+        let mut eor_state = state.clone();
+        let mut eor_undo = UndoStack::new();
+        let round_before = eor_state.round;
+        let p2_id = eor_state.players[2].id.clone();
+        eor_state.players[1].deck.clear();
+        let epoch = eor_state.action_epoch;
+        apply_legal_action(
+            &mut eor_state,
+            &mut eor_undo,
+            1,
+            &LegalAction::AnnounceEndOfRound,
+            epoch,
+        )
+        .expect("announce EoR should succeed");
+        assert_eq!(eor_state.players_with_final_turn, vec![p2_id.clone()]);
+        assert_eq!(
+            eor_state.turn_order.get(eor_state.current_player_index as usize),
+            Some(&p2_id)
+        );
+        assert_eq!(eor_state.round, round_before);
+    }
+
     let mut undo = UndoStack::new();
-    state.players[1].deck.clear();
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        1,
-        &LegalAction::AnnounceEndOfRound,
-        epoch,
-    )
-    .expect("announce EoR should succeed");
-    assert_eq!(state.players_with_final_turn, vec![state.players[2].id.clone()]);
 
     // Mana Meltdown basic (cast by player 1, costs 1 red mana) steals green from player 2, NOT red from eliminated player 0.
     // Clear source dice so the single Red mana token auto-pays without pausing on a mana source choice.
@@ -497,8 +511,8 @@ fn multiplayer_effects_and_eor_announcement_ignore_eliminated_player() {
         "LowestFame must ignore eliminated player 0 and grant Blue mana to player 1"
     );
 
-    // Verify end_turn advances to active player 2 (preserving eliminated slot 0),
-    // keeps player 2 in players_with_final_turn, and does not prematurely advance the round.
+    // Verify regular end_turn also advances to active player 2 (preserving eliminated slot 0)
+    // without prematurely advancing the round.
     let round_before = state.round;
     let p2_id = state.players[2].id.clone();
     state.players[1].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -510,7 +524,6 @@ fn multiplayer_effects_and_eor_announcement_ignore_eliminated_player() {
         state.turn_order.get(state.current_player_index as usize),
         Some(&p2_id)
     );
-    assert!(state.players_with_final_turn.contains(&p2_id));
     assert_eq!(state.round, round_before);
 }
 

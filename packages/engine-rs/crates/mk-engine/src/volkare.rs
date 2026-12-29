@@ -2154,7 +2154,8 @@ mod tests {
         // Mark Volkare's flipped token to prove `execute_volkare_turn` is NOT called during EoR skip.
         state.volkare.as_mut().unwrap().round_order_token_flipped = true;
 
-        // Player 0 announces End of Round and ends turn.
+        // Player 0 announces End of Round at turn start (empty deck) -> immediately forfeits and skips Volkare.
+        state.players[0].deck.clear();
         state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
         state.players[1].hand = vec![CardId::from(CARD_MARCH)];
         let mut undo = UndoStack::new();
@@ -2167,7 +2168,6 @@ mod tests {
             epoch,
         )
         .unwrap();
-        play_first_card_and_end_turn(&mut state, &mut undo, 0);
 
         assert_eq!(
             state.end_of_round_announced_by,
@@ -2200,11 +2200,12 @@ mod tests {
             v.round_order_token_flipped = true;
         }
 
+        state.players[0].deck.clear();
         state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
         state.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
         let mut undo = UndoStack::new();
 
-        // Player 0 announces End of Round and ends turn -> skips Volkare (flipped stays true).
+        // Player 0 announces End of Round at turn start -> immediately forfeits and skips Volkare (flipped stays true).
         let epoch = state.action_epoch;
         apply_legal_action(
             &mut state,
@@ -2214,7 +2215,6 @@ mod tests {
             epoch,
         )
         .unwrap();
-        play_first_card_and_end_turn(&mut state, &mut undo, 0);
         assert!(state.volkare.as_ref().unwrap().round_order_token_flipped);
         assert_eq!(state.current_player_index, 2);
 

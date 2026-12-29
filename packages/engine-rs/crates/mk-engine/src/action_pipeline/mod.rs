@@ -135,6 +135,7 @@ pub fn apply_legal_action(
 
     let undo_tx = policy.begin(state, undo_stack);
     let event_ctx = EventContext::capture(state, player_idx, action);
+    let pre_round_phase = state.round_phase;
     let pre_in_combat = state.combat.is_some();
     let pre_in_pvp = state.pvp_combat.is_some();
 
@@ -173,6 +174,24 @@ pub fn apply_legal_action(
         if let Some(ref mut moc) = state.players[player_idx].master_of_chaos_state {
             moc.free_rotate_available = false;
         }
+    }
+
+    if !is_cross_player
+        && pre_round_phase == mk_types::enums::RoundPhase::PlayerTurns
+        && state.round_phase == mk_types::enums::RoundPhase::PlayerTurns
+        && !pre_in_combat
+        && !pre_in_pvp
+        && state.cooperative_assault.is_none()
+        && state.pending_volkare_coop.is_none()
+        && state.pending_cooperative_assault_end_turn.is_none()
+        && !state.players[player_idx]
+            .flags
+            .contains(mk_types::state::PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+        && action_commits_turn(state, player_idx, action)
+    {
+        state.players[player_idx]
+            .flags
+            .insert(mk_types::state::PlayerFlags::HAS_LEFT_TURN_START);
     }
 
     if let Some(combat) = &mut state.combat {
@@ -963,6 +982,151 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::PassHeroAuction
         | LegalAction::SelectInteractiveCombatColor { .. } => false,
         LegalAction::InitiatePvp { .. } => true,
+    }
+}
+
+/// Compile-time exhaustive classifier for whether an action commits the active player
+/// to taking their turn (closing the Rulebook §1e / §3 start-of-turn window for
+/// `AnnounceEndOfRound`).
+///
+/// WHY: Kept separate from `action_leaves_turn_start` (Master of Chaos free-rotate
+/// window) because Rulebook §1e allows Motivation skills, Midnight Meditation, and
+/// cooperative proposals before announcing End of Round, while `AnnounceEndOfRound`
+/// itself must clear Master of Chaos's free-rotate flag without leaking
+/// `HAS_LEFT_TURN_START` across a round boundary.
+fn action_commits_turn(state: &GameState, player_idx: usize, action: &LegalAction) -> bool {
+    match action {
+        LegalAction::PlayCardBasic { .. }
+        | LegalAction::PlayCardPowered { .. }
+        | LegalAction::PlayCardSideways { .. }
+        | LegalAction::Move { .. }
+        | LegalAction::UndergroundTravel { .. }
+        | LegalAction::Explore { .. }
+        | LegalAction::ChallengeRampaging { .. }
+        | LegalAction::EndMovement
+        | LegalAction::BeginInteraction
+        | LegalAction::BeginPeacefulMomentHealing
+        | LegalAction::EnterSite
+        | LegalAction::EnterMazePath { .. }
+        | LegalAction::AbandonMazeEntry
+        | LegalAction::InteractSite { .. }
+        | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnUnit { .. }
+        | LegalAction::RecruitUnit { .. }
+        | LegalAction::ActivateUnit { .. }
+        | LegalAction::AssignBanner { .. }
+        | LegalAction::UseBannerCourage { .. }
+        | LegalAction::DeclareRest
+        | LegalAction::CompleteRest { .. }
+        | LegalAction::FlipSkillBack { .. }
+        | LegalAction::RotateMasterOfChaosFree
+        | LegalAction::ReturnInteractiveSkill { .. }
+        | LegalAction::BuySpell { .. }
+        | LegalAction::LearnAdvancedAction { .. }
+        | LegalAction::BurnMonastery
+        | LegalAction::ActivateMagicalGlade { .. }
+        | LegalAction::PerformIncantation
+        | LegalAction::PursueStragglers { .. }
+        | LegalAction::AltarTribute { .. }
+        | LegalAction::SealGraveyard { .. }
+        | LegalAction::BuyArtifact
+        | LegalAction::BuyCityAdvancedAction { .. }
+        | LegalAction::BuyCityAdvancedActionFromDeck
+        | LegalAction::AddEliteToOffer
+        | LegalAction::AddRegularUnitToOffer
+        | LegalAction::UseFactionToken { .. }
+        | LegalAction::DiscardFactionTokenForBonus { .. }
+        | LegalAction::RemoveMagicalSeal { .. }
+        | LegalAction::InitiateManaSearch
+        | LegalAction::InitiatePvp { .. } => true,
+
+        LegalAction::UseSkill { skill_id } => {
+            !mk_data::skills::is_motivation_skill(skill_id.as_str())
+        }
+        LegalAction::ActivateTactic => {
+            state.players[player_idx]
+                .selected_tactic
+                .as_ref()
+                .map(|t| t.as_str())
+                == Some(mk_data::tactics::TACTIC_THE_RIGHT_MOMENT)
+        }
+
+        LegalAction::SelectTactic { .. }
+        | LegalAction::RemoveTactic { .. }
+        | LegalAction::ResolveTacticDecision { .. }
+        | LegalAction::SubsetSelect { .. }
+        | LegalAction::SubsetConfirm
+        | LegalAction::PlunderSite
+        | LegalAction::DeclinePlunder
+        | LegalAction::SkipFreeExplore
+        | LegalAction::ProposeCooperativeAssault { .. }
+        | LegalAction::RespondToCooperativeProposal { .. }
+        | LegalAction::CancelCooperativeProposal
+        | LegalAction::ProposeVolkareCoop { .. }
+        | LegalAction::RespondToVolkareCoop { .. }
+        | LegalAction::CancelVolkareCoop
+        | LegalAction::DeclineVolkareCoopDefense
+        | LegalAction::AnnounceEndOfRound
+        | LegalAction::EndTurn
+        | LegalAction::ForfeitTurn
+        | LegalAction::Undo
+        | LegalAction::ResolvePursuitMove { .. }
+        | LegalAction::SelectSecretSiteHex { .. }
+        | LegalAction::ResolveHigherLevelDraft { .. }
+        | LegalAction::ResolveActionUpgrades { .. }
+        | LegalAction::ResolveInitialAaDraft { .. }
+        | LegalAction::ResolveDraftedAaInsert { .. }
+        | LegalAction::ResolveVolkareAttack { .. }
+        | LegalAction::ResolveGhostlyAttack { .. }
+        | LegalAction::DeclareBlock { .. }
+        | LegalAction::SpendMoveOnCumbersome { .. }
+        | LegalAction::AssignDamageToHero { .. }
+        | LegalAction::AssignDamageToUnit { .. }
+        | LegalAction::UseBannerFear { .. }
+        | LegalAction::ConvertMoveToAttack { .. }
+        | LegalAction::ConvertInfluenceToBlock { .. }
+        | LegalAction::ApplyBlockBoost { .. }
+        | LegalAction::PayHeroesAssaultInfluence
+        | LegalAction::PayThugsDamageInfluence { .. }
+        | LegalAction::ResolveAttack
+        | LegalAction::EndCombatPhase
+        | LegalAction::ResolveChoice { .. }
+        | LegalAction::ResolveDiscardForBonus { .. }
+        | LegalAction::ResolveDecompose { .. }
+        | LegalAction::ChooseLevelUpSkill { .. }
+        | LegalAction::ChooseLevelUpAdvancedAction { .. }
+        | LegalAction::ResolveCardEndTurnEffect { .. }
+        | LegalAction::ResolveBannerProtection { .. }
+        | LegalAction::ResolveSourceOpeningReroll { .. }
+        | LegalAction::ResolveTraining { .. }
+        | LegalAction::ResolveBookOfWisdom { .. }
+        | LegalAction::ResolveTomeOfAllSpells { .. }
+        | LegalAction::ResolveCircletOfProficiency { .. }
+        | LegalAction::ResolveMaximalEffect { .. }
+        | LegalAction::ResolveMeditation { .. }
+        | LegalAction::MeditationDoneSelecting
+        | LegalAction::SelectReward { .. }
+        | LegalAction::ResolveUnitMaintenance { .. }
+        | LegalAction::ResolveHexCostReduction { .. }
+        | LegalAction::ResolveTerrainCostReduction { .. }
+        | LegalAction::ResolveCrystalRollColor { .. }
+        | LegalAction::SelectArtifact { .. }
+        | LegalAction::ForfeitUnitReward
+        | LegalAction::DisbandUnitForReward { .. }
+        | LegalAction::AddRampagingHex { .. }
+        | LegalAction::ConfirmRampagingChallenge
+        | LegalAction::ResolveControlOverOffers { .. }
+        | LegalAction::ResolveGladeWound { .. }
+        | LegalAction::ChoosePvpAttendance { .. }
+        | LegalAction::AssignPvpDamageToHero
+        | LegalAction::AssignPvpDamageToUnit { .. }
+        | LegalAction::StealPvpArtifact { .. }
+        | LegalAction::ForcePvpRetreat { .. }
+        | LegalAction::ResolvePityWound { .. }
+        | LegalAction::PickAuctionHero { .. }
+        | LegalAction::BidHeroAuction { .. }
+        | LegalAction::PassHeroAuction
+        | LegalAction::SelectInteractiveCombatColor { .. } => false,
     }
 }
 
