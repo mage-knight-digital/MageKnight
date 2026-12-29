@@ -1288,6 +1288,10 @@ impl PyVecEnv {
         dict.set_item("cities_conquered", vec_i32_to_numpy(py, numpy, &result.cities_conquered, &[n])?)?;
         dict.set_item("objective_score_deltas", vec_i32_to_numpy(py, numpy, &result.objective_score_deltas, &[n])?)?;
         dict.set_item("game_score_deltas", vec_i32_to_numpy(py, numpy, &result.game_score_deltas, &[n])?)?;
+        dict.set_item("spell_counts", vec_i32_to_numpy(py, numpy, &result.spell_counts, &[n])?)?;
+        dict.set_item("advanced_action_counts", vec_i32_to_numpy(py, numpy, &result.advanced_action_counts, &[n])?)?;
+        dict.set_item("artifact_counts", vec_i32_to_numpy(py, numpy, &result.artifact_counts, &[n])?)?;
+        dict.set_item("total_rounds", vec_i32_to_numpy(py, numpy, &result.total_rounds, &[n])?)?;
 
         Ok(dict.into_any().unbind())
     }

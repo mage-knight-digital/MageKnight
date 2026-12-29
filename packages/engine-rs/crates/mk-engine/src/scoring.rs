@@ -32,33 +32,14 @@ pub fn calculate_category_base_points(
 
 /// Greatest Knowledge: +2 per Spell, +1 per Advanced Action.
 pub(crate) fn calculate_greatest_knowledge(player: &PlayerState) -> i32 {
-    let mut spells = 0i32;
-    let mut advanced_actions = 0i32;
-
-    for card_id in owned_player_cards(player) {
-        if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
-            match card_def.card_type {
-                DeedCardType::Spell => spells += 1,
-                DeedCardType::AdvancedAction => advanced_actions += 1,
-                _ => {}
-            }
-        }
-    }
+    let (spells, advanced_actions, _) = count_player_deed_card_types(player);
 
     spells * POINTS_PER_SPELL + advanced_actions * POINTS_PER_ADVANCED_ACTION
 }
 
 /// Greatest Loot: +2 per Artifact, +1 per 2 crystals.
 pub(crate) fn calculate_greatest_loot(player: &PlayerState) -> i32 {
-    let mut artifacts = 0i32;
-
-    for card_id in owned_player_cards(player) {
-        if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
-            if card_def.card_type == DeedCardType::Artifact {
-                artifacts += 1;
-            }
-        }
-    }
+    let (_, _, artifacts) = count_player_deed_card_types(player);
 
     let total_crystals =
         player.crystals.red as u32
@@ -195,6 +176,37 @@ pub(crate) fn owned_player_cards(player: &PlayerState) -> impl Iterator<Item = &
         )
         .chain(player.tactic_state.sparing_power_stored.iter())
         .chain(player.time_bending_set_aside_cards.iter())
+}
+
+/// Count owned deed card types `(spells, advanced_actions, artifacts, wounds)`
+/// across all zones in a single zero-allocation pass.
+fn count_owned_deed_card_types_and_wounds(player: &PlayerState) -> (i32, i32, i32, i32) {
+    let mut spells = 0i32;
+    let mut advanced_actions = 0i32;
+    let mut artifacts = 0i32;
+    let mut wounds = 0i32;
+
+    for card_id in owned_player_cards(player) {
+        if card_id.as_str() == CARD_WOUND {
+            wounds += 1;
+        } else if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
+            match card_def.card_type {
+                DeedCardType::Spell => spells += 1,
+                DeedCardType::AdvancedAction => advanced_actions += 1,
+                DeedCardType::Artifact => artifacts += 1,
+                _ => {}
+            }
+        }
+    }
+
+    (spells, advanced_actions, artifacts, wounds)
+}
+
+/// Count owned deed card types `(spells, advanced_actions, artifacts)` across all zones
+/// (deck zones, live banner attachments, and tactic/spell holding zones).
+pub fn count_player_deed_card_types(player: &PlayerState) -> (i32, i32, i32) {
+    let (spells, advanced_actions, artifacts, _) = count_owned_deed_card_types_and_wounds(player);
+    (spells, advanced_actions, artifacts)
 }
 
 /// Count wound cards owned by a player across all deck zones.
@@ -1409,23 +1421,8 @@ pub struct SoloLiveScore {
 /// Compute `(non_wound_base_achievements, greatest_beating)` in a single pass over
 /// the player's owned cards and map hexes with zero heap allocations.
 fn solo_base_achievement_points(player: &PlayerState, state: &GameState) -> (i32, i32) {
-    let mut spells = 0i32;
-    let mut advanced_actions = 0i32;
-    let mut artifacts = 0i32;
-    let mut wounds = 0i32;
-
-    for card_id in owned_player_cards(player) {
-        if card_id.as_str() == CARD_WOUND {
-            wounds += 1;
-        } else if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
-            match card_def.card_type {
-                DeedCardType::Spell => spells += 1,
-                DeedCardType::AdvancedAction => advanced_actions += 1,
-                DeedCardType::Artifact => artifacts += 1,
-                _ => {}
-            }
-        }
-    }
+    let (spells, advanced_actions, artifacts, wounds) =
+        count_owned_deed_card_types_and_wounds(player);
 
     let knowledge = spells * POINTS_PER_SPELL + advanced_actions * POINTS_PER_ADVANCED_ACTION;
     let total_crystals = player.crystals.red as u32
@@ -3038,5 +3035,42 @@ mod tests {
         // 4. Empty players guard
         state.players.clear();
         assert_eq!(calculate_solo_live_score(&state), SoloLiveScore::default());
+    }
+
+    #[test]
+    fn count_player_deed_card_types_counts_all_zones_and_attached_banners() {
+        use mk_data::cards::{
+            CARD_BANNER_OF_COURAGE, CARD_FIREBALL, CARD_HORN_OF_WRATH, CARD_INTIMIDATE,
+            CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_SNOWSTORM, CARD_WOUND,
+        };
+        use mk_types::ids::{CardId, UnitInstanceId};
+        use mk_types::state::BannerAttachment;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player = &mut state.players[0];
+        player.hand = vec![
+            CardId::from(CARD_FIREBALL),   // spell
+            CardId::from(CARD_MARCH),      // basic action (ignored)
+            CardId::from(CARD_WOUND),      // wound (ignored)
+        ];
+        player.deck = vec![CardId::from(CARD_INTIMIDATE)]; // advanced action
+        player.discard = vec![CardId::from(CARD_HORN_OF_WRATH)]; // artifact
+        player.play_area = vec![CardId::from(CARD_MYSTERIOUS_BOX)]; // artifact
+        player.attached_banners.push(BannerAttachment {
+            unit_instance_id: UnitInstanceId::from("unit_0"),
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE), // artifact banner
+            is_used_this_round: false,
+        });
+        // Mysterious Box duplicate attachment must not double-count.
+        player.attached_banners.push(BannerAttachment {
+            unit_instance_id: UnitInstanceId::from("unit_1"),
+            banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+            is_used_this_round: false,
+        });
+        player
+            .time_bending_set_aside_cards
+            .push(CardId::from(CARD_SNOWSTORM)); // spell
+
+        assert_eq!(count_player_deed_card_types(player), (2, 1, 3));
     }
 }
