@@ -160,17 +160,19 @@ mage-knight-viewer
 
 ## Skill evaluation and adaptive curriculum
 
-The versioned `mk-solo-skill-v1` suite evaluates checkpoints on held-out full
-games, hero transfer, combat mechanics, and exploration mechanics. It records
-official game score and terminal efficiency/resources in addition to fame, builds
-an offline paired-case leaderboard against random/v13/champion anchors, and can
-produce a 40-70%-target adaptive curriculum plan for the normal PPO loop.
+The versioned `mk-solo-skill-v1` (4-round First Reconnaissance) and
+`mk-solo-conquest-v1` (6-round Solo Conquest across all 7 heroes + L5/L8 city
+assault drills) suites evaluate checkpoints on held-out full games and diagnostic
+drills. They record official game score, city conquests, rounds remaining, and
+terminal efficiency/resources (including spells, advanced actions, and artifacts),
+build offline paired-case leaderboards, and can produce 40-70%-target adaptive
+curriculum plans for the normal PPO loop.
 
 ```bash
-mage-knight-evaluate verify-suite
-mage-knight-evaluate run --checkpoint training/runs/example/checkpoints/policy_final.pt --name example
-mage-knight-evaluate adaptive-plan evaluation/results/mk-solo-skill-v1/example \
-  --episodes 50000 --output evaluation/adaptive/next.json
+mage-knight-evaluate verify-suite --suite mk-solo-conquest-v1
+mage-knight-evaluate run --suite mk-solo-conquest-v1 --checkpoint training/runs/example/checkpoints/policy_final.pt --name example
+mage-knight-evaluate adaptive-plan evaluation/results/mk-solo-conquest-v1/example \
+  --suite mk-solo-conquest-v1 --episodes 50000 --output evaluation/adaptive/next.json
 mage-knight-train-rl --ppo --curriculum-plan evaluation/adaptive/next.json
 ```
 

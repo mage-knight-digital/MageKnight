@@ -6,13 +6,15 @@
 
 use mk_data::cards::CARD_MARCH;
 use mk_engine::action_pipeline::push_passive_skill_modifiers;
-use mk_engine::combat::{execute_enter_combat, CombatError, EnterCombatOptions};
+use mk_engine::combat::{
+    execute_enter_combat_entries, CombatEnemyEntry, CombatError, EnterCombatOptions,
+};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{
     create_solo_game_with_scenario, generate_tile_slots, place_initial_tiles,
 };
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{Hero, MapShape, RoundPhase, ScenarioEndTrigger, UnitState};
+use mk_types::enums::{BasicManaColor, Hero, MapShape, RoundPhase, ScenarioEndTrigger, UnitState};
 use mk_types::ids::{EnemyTokenId, SkillId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalActionSet;
 use mk_types::pending::MAX_UNITS;
@@ -64,6 +66,12 @@ pub enum TrainingScenario {
         /// Crystals to grant (additive, each color capped at 3).
         #[serde(default)]
         crystals: Option<Crystals>,
+        /// Optional player level (1..=10) to apply `get_level_stats` and draw `hand_limit` cards (fame remains 0).
+        #[serde(default)]
+        player_level: Option<u32>,
+        /// Optional city mana aura color (e.g. `"white"`, `"blue"`) passed into `EnterCombatOptions.city_color`.
+        #[serde(default)]
+        city_color: Option<BasicManaColor>,
     },
 
     /// Exploration-only drill: no enemies, agent reveals the city tile to end the episode.
@@ -259,6 +267,8 @@ pub fn try_create_training_game_for_scenario(
             units,
             skills,
             crystals,
+            player_level,
+            city_color,
         } => {
             if scenario_config.starting_level > 1
                 || scenario_config.volkare_return.is_some()
@@ -276,6 +286,8 @@ pub fn try_create_training_game_for_scenario(
                 units: units.as_deref(),
                 skills: skills.as_deref(),
                 crystals: crystals.as_ref(),
+                player_level: *player_level,
+                city_color: *city_color,
             };
             try_setup_combat_drill(seed, hero, scenario_id, scenario_config, &config)
         }
@@ -347,6 +359,8 @@ struct CombatDrillConfig<'a> {
     units: Option<&'a [String]>,
     skills: Option<&'a [String]>,
     crystals: Option<&'a Crystals>,
+    player_level: Option<u32>,
+    city_color: Option<BasicManaColor>,
 }
 
 fn try_setup_combat_drill(
@@ -356,10 +370,28 @@ fn try_setup_combat_drill(
     scenario_config: ScenarioConfig,
     config: &CombatDrillConfig<'_>,
 ) -> Result<ScenarioSetupResult, String> {
+    if let Some(level) = config.player_level {
+        if !(1..=mk_data::levels::MAX_LEVEL).contains(&level) {
+            return Err(format!(
+                "CombatDrill player_level must be in 1..={}, got {level}.",
+                mk_data::levels::MAX_LEVEL
+            ));
+        }
+    }
+
     let mut state = create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id);
     // Don't place initial tiles — no exploration in combat drills.
 
-    // Extra cards: return hand to deck, add extras, reshuffle, redraw 5.
+    if let Some(level) = config.player_level {
+        let stats = mk_data::levels::get_level_stats(level);
+        let player = &mut state.players[0];
+        player.level = level;
+        player.armor = stats.armor;
+        player.hand_limit = stats.hand_limit;
+        player.command_tokens = stats.command_slots;
+    }
+
+    // Extra cards: return hand to deck, add extras, reshuffle, redraw up to hand_limit.
     if let Some(card_names) = config.extra_cards {
         let player = &mut state.players[0];
         // Return current hand to deck
@@ -370,11 +402,23 @@ fn try_setup_combat_drill(
         }
         // Reshuffle the deck
         state.rng.shuffle(&mut state.players[0].deck);
-        // Redraw 5 cards (or fewer if deck is smaller)
-        let draw_count = state.players[0].deck.len().min(5);
+        // Redraw hand_limit cards (or fewer if deck is smaller)
+        let draw_count = state.players[0]
+            .deck
+            .len()
+            .min(state.players[0].hand_limit as usize);
         for _ in 0..draw_count {
             if let Some(card) = state.players[0].deck.pop() {
                 state.players[0].hand.push(card);
+            }
+        }
+    } else if config.hand_override.is_none() {
+        let player = &mut state.players[0];
+        let needed = (player.hand_limit as usize).saturating_sub(player.hand.len());
+        let draw_count = player.deck.len().min(needed);
+        for _ in 0..draw_count {
+            if let Some(card) = player.deck.pop() {
+                player.hand.push(card);
             }
         }
     }
@@ -436,20 +480,27 @@ fn try_setup_combat_drill(
         }
     }
 
-    // Convert token strings to EnemyTokenId and enter combat.
-    let token_ids: Vec<EnemyTokenId> = config.enemy_tokens
+    // Convert token strings to CombatEnemyEntry and enter combat.
+    // When `city_color` is set, mark drill enemies `is_required_for_conquest = true`
+    // so `effective_city_colors_for_enemy()` applies authentic city bonuses.
+    let is_city_garrison = config.city_color.is_some();
+    let entries: Vec<CombatEnemyEntry> = config
+        .enemy_tokens
         .iter()
-        .map(|s| EnemyTokenId::from(s.as_str()))
+        .map(|s| CombatEnemyEntry::encounter_only(EnemyTokenId::from(s.as_str()), is_city_garrison))
         .collect();
 
     let combat_hex = state.players[0].position;
-    execute_enter_combat(
+    execute_enter_combat_entries(
         &mut state,
         0,
-        &token_ids,
+        &entries,
         config.is_fortified,
         combat_hex,
-        EnterCombatOptions::default(),
+        EnterCombatOptions {
+            city_color: config.city_color,
+            ..EnterCombatOptions::default()
+        },
     )
     .map_err(format_combat_error)?;
 
@@ -593,9 +644,10 @@ fn try_setup_exploration_drill(
 mod tests {
     use super::*;
     use mk_data::cards::{
-        CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_IMPROVISATION, CARD_RAGE, CARD_STAMINA,
+        CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_FIREBALL, CARD_IMPROVISATION, CARD_RAGE,
+        CARD_STAMINA,
     };
-    use mk_data::enemies::ENEMY_DIGGERS;
+    use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN};
     use mk_data::enemy_piles::format_enemy_token_id;
     use mk_data::units::UNIT_PEASANTS;
 
@@ -616,6 +668,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         assert!(result.state.combat.is_some(), "Should be in combat");
@@ -633,6 +687,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         assert!(result.state.map.tile_deck.countryside.is_empty());
@@ -649,6 +705,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         let combat = result.state.combat.as_ref().unwrap();
@@ -665,6 +723,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         assert_eq!(result.state.scenario_config.total_rounds, 1);
@@ -689,6 +749,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         let hand: Vec<&str> = result.state.players[0].hand.iter().map(|c| c.as_str()).collect();
@@ -711,6 +773,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         let hand: Vec<&str> = result.state.players[0].hand.iter().map(|c| c.as_str()).collect();
@@ -778,6 +842,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         let total = result.state.players[0].hand.len() + result.state.players[0].deck.len();
@@ -796,6 +862,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         let hand: Vec<&str> = result.state.players[0].hand.iter().map(|c| c.as_str()).collect();
@@ -813,6 +881,8 @@ mod tests {
             units: Some(vec![UNIT_PEASANTS.to_string()]),
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         assert_eq!(result.state.players[0].units.len(), 1);
@@ -830,6 +900,8 @@ mod tests {
             units: None,
             skills: Some(vec!["resistance".to_string()]),
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         assert!(
@@ -853,6 +925,8 @@ mod tests {
                 green: 0,
                 white: 1,
             }),
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         assert_eq!(result.state.players[0].crystals.red, 1);
@@ -876,6 +950,8 @@ mod tests {
                 green: 3,
                 white: 0,
             }),
+            player_level: None,
+            city_color: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         assert_eq!(result.state.players[0].crystals.red, 3);
@@ -1151,6 +1227,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let err = match try_create_training_game_with_options(
             42,
@@ -1179,6 +1257,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let err = match try_create_training_game_with_options(
             42,
@@ -1429,6 +1509,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
 
         // Solo Conquest works cleanly with both drills.
@@ -1514,5 +1596,98 @@ mod tests {
         .err()
         .expect("unknown scenario must fail");
         assert!(err.contains("Unknown scenario_id"), "{err}");
+    }
+
+    #[test]
+    fn combat_drill_applies_player_level_hand_limit_and_city_color() {
+        let payload = serde_json::json!({
+            "type": "CombatDrill",
+            "enemy_tokens": [format_enemy_token_id(ENEMY_GUARDSMEN, 1)],
+            "is_fortified": true,
+            "extra_cards": [CARD_FIREBALL],
+            "player_level": 8,
+            "city_color": BasicManaColor::Blue
+        });
+        let scenario: TrainingScenario = serde_json::from_value(payload).unwrap();
+        let result = try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            &scenario,
+            &[],
+            false,
+            false,
+        )
+        .expect("level 8 blue city drill should succeed");
+
+        let player = &result.state.players[0];
+        assert_eq!(player.level, 8);
+        assert_eq!(player.fame, 0);
+        assert_eq!(player.armor, 4);
+        assert_eq!(player.hand_limit, 6);
+        assert_eq!(player.command_tokens, 4);
+        assert_eq!(player.hand.len(), 6);
+        assert_eq!(
+            result.state.combat.as_ref().unwrap().city_color,
+            Some(BasicManaColor::Blue)
+        );
+    }
+
+    #[test]
+    fn combat_drill_applies_player_level_without_extra_cards_and_rejects_invalid_level() {
+        let lvl5 = TrainingScenario::CombatDrill {
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
+            is_fortified: true,
+            hand_override: None,
+            extra_cards: None,
+            units: None,
+            skills: None,
+            crystals: None,
+            player_level: Some(5),
+            city_color: Some(BasicManaColor::White),
+        };
+        let res = try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            &lvl5,
+            &[],
+            false,
+            false,
+        )
+        .expect("level 5 white city drill should succeed");
+        let p = &res.state.players[0];
+        assert_eq!((p.level, p.fame, p.armor, p.hand_limit, p.command_tokens), (5, 0, 3, 6, 3));
+        assert_eq!(p.hand.len(), 6);
+        assert_eq!(
+            res.state.combat.as_ref().unwrap().city_color,
+            Some(BasicManaColor::White)
+        );
+
+        for bad_level in [0, 11] {
+            let invalid = TrainingScenario::CombatDrill {
+                enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
+                is_fortified: false,
+                hand_override: None,
+                extra_cards: None,
+                units: None,
+                skills: None,
+                crystals: None,
+                player_level: Some(bad_level),
+                city_color: None,
+            };
+            let err = try_create_training_game_for_scenario(
+                42,
+                Hero::Arythea,
+                mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+                &invalid,
+                &[],
+                false,
+                false,
+            )
+            .err()
+            .expect("out-of-range player_level must fail");
+            assert!(err.contains("player_level"), "{err}");
+        }
     }
 }

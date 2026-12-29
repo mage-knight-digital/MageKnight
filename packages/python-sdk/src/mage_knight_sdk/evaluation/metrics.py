@@ -28,7 +28,7 @@ def numeric_summary(values: Iterable[int | float]) -> dict[str, float]:
     if not numbers:
         return {
             "mean": 0.0, "median": 0.0, "std": 0.0,
-            "min": 0.0, "p10": 0.0, "p90": 0.0, "max": 0.0,
+            "min": 0.0, "p10": 0.0, "p25": 0.0, "p75": 0.0, "p90": 0.0, "max": 0.0,
         }
     return {
         "mean": statistics.fmean(numbers),
@@ -36,6 +36,8 @@ def numeric_summary(values: Iterable[int | float]) -> dict[str, float]:
         "std": statistics.pstdev(numbers),
         "min": numbers[0],
         "p10": _percentile(numbers, 0.10),
+        "p25": _percentile(numbers, 0.25),
+        "p75": _percentile(numbers, 0.75),
         "p90": _percentile(numbers, 0.90),
         "max": numbers[-1],
     }
@@ -45,7 +47,14 @@ def summarize_cases(cases: list[dict[str, Any]], *, include_groups: bool = True)
     """Aggregate skill, consistency, efficiency, and terminal resources."""
     count = len(cases)
     if count == 0:
-        return {"case_count": 0, "success_rate": 0.0, "natural_end_rate": 0.0}
+        return {
+            "case_count": 0,
+            "success_rate": 0.0,
+            "natural_end_rate": 0.0,
+            "full_victory_rate": 0.0,
+            "city_1_conquest_rate": 0.0,
+            "city_2_conquest_rate": 0.0,
+        }
 
     total_fame = sum(float(case.get("fame", 0)) for case in cases)
     total_wounds = sum(float(case.get("final_wounds", 0)) for case in cases)
@@ -59,6 +68,18 @@ def summarize_cases(cases: list[dict[str, Any]], *, include_groups: bool = True)
         "case_count": count,
         "success_rate": sum(bool(case.get("success")) for case in cases) / count,
         "natural_end_rate": sum(bool(case.get("natural_end")) for case in cases) / count,
+        "full_victory_rate": sum(
+            int(case.get("cities_conquered", 0)) >= 2 and bool(case.get("natural_end"))
+            for case in cases
+        ) / count,
+        "city_1_conquest_rate": sum(
+            int(case.get("cities_conquered", 0)) >= 1 for case in cases
+        ) / count,
+        "city_2_conquest_rate": sum(
+            int(case.get("cities_conquered", 0)) >= 2 for case in cases
+        ) / count,
+        "cities_conquered": numeric_summary(case.get("cities_conquered", 0) for case in cases),
+        "rounds_remaining": numeric_summary(case.get("rounds_remaining", 0) for case in cases),
         "game_score": numeric_summary(case.get("game_score", 0) for case in cases),
         "fame": numeric_summary(case.get("fame", 0) for case in cases),
         "steps": numeric_summary(case.get("steps", 0) for case in cases),
@@ -67,6 +88,16 @@ def summarize_cases(cases: list[dict[str, Any]], *, include_groups: bool = True)
         "wound_efficiency": {
             "wounds_per_fame": total_wounds / total_fame if total_fame > 0 else 0.0,
             "fame_per_wound": total_fame / total_wounds if total_wounds > 0 else total_fame,
+        },
+        "achievement_breakdown": {
+            category: numeric_summary(
+                case.get("achievement_breakdown", {}).get(category, 0)
+                for case in cases
+            )
+            for category in (
+                "knowledge", "loot", "leader",
+                "conqueror", "adventurer", "beating",
+            )
         },
         "resources": {
             key: numeric_summary(values) for key, values in sorted(resources.items())

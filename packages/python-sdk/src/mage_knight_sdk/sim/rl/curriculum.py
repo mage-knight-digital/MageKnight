@@ -111,7 +111,10 @@ class TrainingScenario:
                 "enemy_tokens": self.params.get("enemy_tokens", ["diggers_1"]),
                 "is_fortified": self.params.get("is_fortified", False),
             }
-            for key in ("hand_override", "extra_cards", "units", "skills", "crystals"):
+            for key in (
+                "hand_override", "extra_cards", "units", "skills", "crystals",
+                "player_level", "city_color",
+            ):
                 value = self.params.get(key)
                 if value is not None:
                     obj[key] = value

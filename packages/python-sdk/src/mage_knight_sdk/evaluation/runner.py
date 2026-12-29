@@ -16,7 +16,10 @@ import numpy as np
 
 from .metrics import summarize_cases
 from .suite import EvaluationBucket, EvaluationCase, EvaluationSuite
-from ..termination_codes import TERMINATION_CAUSE_NAMES
+from ..termination_codes import (
+    TERMINATION_CAUSE_NAMES,
+    TERMINATION_CAUSE_NATURAL_END,
+)
 
 TERMINATION_CAUSES = dict(TERMINATION_CAUSE_NAMES)
 
@@ -47,13 +50,26 @@ def sha256_file(path: str | Path) -> str:
 class RandomEvaluationPolicy:
     """Reproducible uniform-random legal-action baseline."""
 
-    def __init__(self, name: str = "random") -> None:
+    def __init__(
+        self,
+        name: str = "random",
+        *,
+        combat_oracle: bool = False,
+        commerce_oracle: bool = False,
+    ) -> None:
         self.name = name
+        self.combat_oracle = bool(combat_oracle)
+        self.commerce_oracle = bool(commerce_oracle)
         self._rngs: list[random.Random] = []
 
     @property
     def metadata(self) -> dict[str, Any]:
-        return {"policy_id": self.name, "policy_type": "uniform_random"}
+        policy_type = (
+            "uniform_random_oracle"
+            if (self.combat_oracle or self.commerce_oracle)
+            else "uniform_random"
+        )
+        return {"policy_id": self.name, "policy_type": policy_type}
 
     def start_bucket(self, cases: list[EvaluationCase]) -> None:
         self._rngs = [
@@ -152,13 +168,26 @@ def _case_success(case: EvaluationCase, result: dict[str, Any], index: int) -> b
     if case.success_metric == "fame_positive":
         return int(result["fames"][index]) > 0
     if case.success_metric == "natural_end":
-        return int(result["termination_causes"][index]) == 1
+        return int(result["termination_causes"][index]) == TERMINATION_CAUSE_NATURAL_END
+    if case.success_metric == "all_cities_conquered":
+        threshold = case.success_threshold if case.success_threshold is not None else 2
+        return (
+            int(result["cities_conquered"][index]) >= threshold
+            and int(result["termination_causes"][index]) == TERMINATION_CAUSE_NATURAL_END
+        )
+    if case.success_metric == "fame_at_least":
+        if case.success_threshold is None:
+            raise ValueError(f"success_threshold is required for fame_at_least ({case.case_id})")
+        return int(result["fames"][index]) >= case.success_threshold
     raise ValueError(f"Unsupported success metric: {case.success_metric}")
 
 
 def _evaluate_bucket(
     bucket: EvaluationBucket,
     policy: EvaluationPolicy,
+    *,
+    combat_oracle: bool = False,
+    commerce_oracle: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     from mk_python import PyVecEnv
 
@@ -169,9 +198,11 @@ def _evaluate_bucket(
         hero=bucket.hero,
         max_steps=bucket.max_steps,
         scenario=_scenario_json(bucket),
-        combat_oracle=False,
-        commerce_oracle=False,
+        combat_oracle=combat_oracle,
+        commerce_oracle=commerce_oracle,
         early_term_fame_step=0,
+        scenario_id=bucket.scenario_id,
+        enabled_expansions=list(bucket.enabled_expansions) or None,
     )
     policy.start_bucket(cases)
     active = [True] * len(cases)
@@ -208,6 +239,14 @@ def _evaluate_bucket(
                 continue
             case = cases[index]
             cause_code = int(result["termination_causes"][index])
+            scenario_triggered = bool(result["scenario_end_triggered"][index])
+            round_num = int(result["rounds"][index])
+            total_rounds = int(result["total_rounds"][index])
+            rounds_remaining = (
+                max(0, total_rounds - round_num)
+                if (cause_code == TERMINATION_CAUSE_NATURAL_END and scenario_triggered)
+                else 0
+            )
             crystals = [int(value) for value in result["crystal_counts"][index]]
             achievements = [int(value) for value in result["achievement_categories"][index]]
             records[index] = {
@@ -216,16 +255,20 @@ def _evaluate_bucket(
                 "category": case.category,
                 "difficulty": case.difficulty,
                 "hero": case.hero,
+                "scenario_id": case.scenario_id,
+                "enabled_expansions": list(case.enabled_expansions),
                 "engine_seed": case.engine_seed,
                 "policy_seed": case.policy_seed,
                 "success_metric": case.success_metric,
                 "success": _case_success(case, result, index),
-                "natural_end": cause_code == 1,
+                "natural_end": cause_code == TERMINATION_CAUSE_NATURAL_END,
                 "termination_cause": TERMINATION_CAUSES.get(cause_code, f"unknown_{cause_code}"),
                 "steps": steps[index],
                 "fame": int(result["fames"][index]),
                 "game_score": int(result["game_scores"][index]),
-                "scenario_triggered": bool(result["scenario_end_triggered"][index]),
+                "scenario_triggered": scenario_triggered,
+                "cities_conquered": int(result["cities_conquered"][index]),
+                "rounds_remaining": rounds_remaining,
                 "final_wounds": int(result["wound_counts"][index]),
                 "wounds_gained": wounds_gained[index],
                 "wounds_healed": wounds_healed[index],
@@ -242,12 +285,15 @@ def _evaluate_bucket(
                 "final_resources": {
                     "level": int(result["player_levels"][index]),
                     "reputation": int(result["reputations"][index]),
-                    "round": int(result["rounds"][index]),
+                    "round": round_num,
                     "hand": int(result["hand_sizes"][index]),
                     "non_wound_hand": int(result["non_wound_hand_sizes"][index]),
                     "deck": int(result["deck_sizes"][index]),
                     "discard": int(result["discard_sizes"][index]),
                     "total_cards": int(result["total_card_counts"][index]),
+                    "spells": int(result["spell_counts"][index]),
+                    "advanced_actions": int(result["advanced_action_counts"][index]),
+                    "artifacts": int(result["artifact_counts"][index]),
                     "crystals": sum(crystals),
                     "red_crystals": crystals[0],
                     "blue_crystals": crystals[1],
@@ -270,6 +316,8 @@ def run_suite(
     output_dir: str | Path,
     *,
     bucket_ids: set[str] | None = None,
+    combat_oracle: bool = False,
+    commerce_oracle: bool = False,
 ) -> dict[str, Any]:
     """Run a suite and persist manifest, per-case data, and aggregates."""
     selected = [
@@ -282,13 +330,25 @@ def run_suite(
     if not selected:
         raise ValueError("No evaluation buckets selected")
 
+    effective_combat_oracle = bool(
+        combat_oracle or getattr(policy, "combat_oracle", False)
+    )
+    effective_commerce_oracle = bool(
+        commerce_oracle or getattr(policy, "commerce_oracle", False)
+    )
+
     target = Path(output_dir)
     target.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
     all_cases: list[dict[str, Any]] = []
     transitions = 0
     for bucket in selected:
-        bucket_cases, bucket_transitions = _evaluate_bucket(bucket, policy)
+        bucket_cases, bucket_transitions = _evaluate_bucket(
+            bucket,
+            policy,
+            combat_oracle=effective_combat_oracle,
+            commerce_oracle=effective_commerce_oracle,
+        )
         all_cases.extend(bucket_cases)
         transitions += bucket_transitions
         print(
@@ -307,6 +367,10 @@ def run_suite(
         "regression_thresholds": suite.regression_thresholds,
         "complete_suite": len(selected) == len(suite.buckets),
         "selected_buckets": [bucket.bucket_id for bucket in selected],
+        "oracles": {
+            "combat": effective_combat_oracle,
+            "commerce": effective_commerce_oracle,
+        },
         "policy": policy.metadata,
         "git": _git_revision(),
         "runtime": {

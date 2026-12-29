@@ -1,0 +1,48 @@
+{
+  "complete_suite": true,
+  "created_at": "2026-12-29T17:40:29.816844+00:00",
+  "git": {
+    "commit": "c39206e8e35fc0619f801905bde1ab5b0cfa0606",
+    "dirty": true
+  },
+  "oracles": {
+    "combat": false,
+    "commerce": false
+  },
+  "policy": {
+    "policy_id": "random",
+    "policy_type": "uniform_random"
+  },
+  "regression_thresholds": {
+    "max_core_completion_drop": 0.05,
+    "max_core_mean_score_drop": 2.0,
+    "max_overall_paired_loss_rate": 0.55
+  },
+  "runtime": {
+    "active_transitions": 27325,
+    "transitions_per_second": 31955.241252315715,
+    "wall_seconds": 0.8551022908650339
+  },
+  "schema_version": 1,
+  "score_version": "engine_score_v1",
+  "selected_buckets": [
+    "conquest_arythea_core",
+    "conquest_tovak_core",
+    "conquest_goldyx_core",
+    "conquest_norowas_core",
+    "conquest_wolfhawk_core",
+    "conquest_krang_core",
+    "conquest_braevalar_core",
+    "city_l5_white_assault",
+    "city_l5_blue_assault",
+    "city_l8_white_assault",
+    "city_l8_blue_assault",
+    "combat_basic_prowlers",
+    "combat_powered_wolf_riders",
+    "combat_fortified_guardsmen",
+    "combat_multi_prowlers"
+  ],
+  "suite_hash": "8f5f30c4ee33d3f907f0df1ee8648930e7ebbde76794d9fa288079cd83db7361",
+  "suite_id": "mk-solo-conquest-v1",
+  "suite_locked": true
+}

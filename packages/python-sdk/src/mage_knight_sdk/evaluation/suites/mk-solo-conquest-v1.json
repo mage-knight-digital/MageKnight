@@ -1,0 +1,293 @@
+{
+  "schema_version": 1,
+  "suite_id": "mk-solo-conquest-v1",
+  "description": "Locked solo conquest benchmark: 6-round Solo Conquest across all 7 heroes, fortified L5/L8 city assault drills, and standard combat diagnostics.",
+  "locked": true,
+  "score_version": "engine_score_v1",
+  "action_mode": "greedy",
+  "regression_thresholds": {
+    "max_core_completion_drop": 0.05,
+    "max_core_mean_score_drop": 2.0,
+    "max_overall_paired_loss_rate": 0.55
+  },
+  "buckets": [
+    {
+      "bucket_id": "conquest_arythea_core",
+      "category": "full_game_core",
+      "hero": "arythea",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2415919104,
+      "policy_seed_base": 2097152,
+      "count": 16,
+      "max_steps": 2000,
+      "success_metric": "all_cities_conquered",
+      "difficulty": "canonical"
+    },
+    {
+      "bucket_id": "conquest_tovak_core",
+      "category": "full_game_core",
+      "hero": "tovak",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2415923200,
+      "policy_seed_base": 2101248,
+      "count": 16,
+      "max_steps": 2000,
+      "success_metric": "all_cities_conquered",
+      "difficulty": "canonical"
+    },
+    {
+      "bucket_id": "conquest_goldyx_core",
+      "category": "full_game_core",
+      "hero": "goldyx",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2415927296,
+      "policy_seed_base": 2105344,
+      "count": 16,
+      "max_steps": 2000,
+      "success_metric": "all_cities_conquered",
+      "difficulty": "canonical"
+    },
+    {
+      "bucket_id": "conquest_norowas_core",
+      "category": "full_game_core",
+      "hero": "norowas",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2415931392,
+      "policy_seed_base": 2109440,
+      "count": 16,
+      "max_steps": 2000,
+      "success_metric": "all_cities_conquered",
+      "difficulty": "canonical"
+    },
+    {
+      "bucket_id": "conquest_wolfhawk_core",
+      "category": "full_game_core",
+      "hero": "wolfhawk",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2415935488,
+      "policy_seed_base": 2113536,
+      "count": 16,
+      "max_steps": 2000,
+      "success_metric": "all_cities_conquered",
+      "difficulty": "canonical"
+    },
+    {
+      "bucket_id": "conquest_krang_core",
+      "category": "full_game_core",
+      "hero": "krang",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2415939584,
+      "policy_seed_base": 2117632,
+      "count": 16,
+      "max_steps": 2000,
+      "success_metric": "all_cities_conquered",
+      "difficulty": "canonical"
+    },
+    {
+      "bucket_id": "conquest_braevalar_core",
+      "category": "full_game_core",
+      "hero": "braevalar",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2415943680,
+      "policy_seed_base": 2121728,
+      "count": 16,
+      "max_steps": 2000,
+      "success_metric": "all_cities_conquered",
+      "difficulty": "canonical"
+    },
+    {
+      "bucket_id": "city_l5_white_assault",
+      "category": "combat_mechanics",
+      "hero": "arythea",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2432696320,
+      "policy_seed_base": 2162688,
+      "count": 16,
+      "max_steps": 350,
+      "success_metric": "fame_at_least",
+      "success_threshold": 13,
+      "difficulty": "city_l5",
+      "adaptive_eligible": true,
+      "scenario": {
+        "type": "CombatDrill",
+        "enemy_tokens": ["guardsmen_1", "thugs_1", "shocktroops_1"],
+        "is_fortified": true,
+        "player_level": 5,
+        "city_color": "white",
+        "units": ["catapults", "utem_swordsmen", "red_cape_monks"],
+        "extra_cards": [
+          "fireball", "fireball", "snowstorm", "snowstorm",
+          "sword_of_justice", "horn_of_wrath", "blood_rage", "blood_rage", "blood_rage",
+          "fire_bolt", "fire_bolt", "ice_bolt", "ice_bolt",
+          "crushing_bolt", "crushing_bolt", "swift_bolt", "swift_bolt",
+          "into_the_heat", "into_the_heat", "ambush", "ambush", "ritual_attack"
+        ],
+        "crystals": {"red": 3, "blue": 3, "green": 1, "white": 2}
+      },
+      "training_reward": {"fame_delta_scale": 5.0, "wound_penalty": -2.0, "cards_remaining_bonus": 0.3}
+    },
+    {
+      "bucket_id": "city_l5_blue_assault",
+      "category": "combat_mechanics",
+      "hero": "arythea",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2432700416,
+      "policy_seed_base": 2166784,
+      "count": 16,
+      "max_steps": 350,
+      "success_metric": "fame_at_least",
+      "success_threshold": 16,
+      "difficulty": "city_l5",
+      "adaptive_eligible": true,
+      "scenario": {
+        "type": "CombatDrill",
+        "enemy_tokens": ["monks_1", "ice_mages_1", "gunners_1"],
+        "is_fortified": true,
+        "player_level": 5,
+        "city_color": "blue",
+        "units": ["red_cape_monks", "fire_mages", "catapults"],
+        "extra_cards": [
+          "fireball", "fireball", "fireball", "snowstorm", "snowstorm",
+          "sword_of_justice", "horn_of_wrath", "flame_wall", "flame_wall",
+          "fire_bolt", "fire_bolt", "into_the_heat", "into_the_heat",
+          "crushing_bolt", "crushing_bolt", "blood_rage", "blood_rage",
+          "ambush", "ambush", "ritual_attack"
+        ],
+        "crystals": {"red": 3, "blue": 3, "green": 1, "white": 2}
+      },
+      "training_reward": {"fame_delta_scale": 5.0, "wound_penalty": -2.0, "cards_remaining_bonus": 0.3}
+    },
+    {
+      "bucket_id": "city_l8_white_assault",
+      "category": "combat_mechanics",
+      "hero": "arythea",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2432704512,
+      "policy_seed_base": 2170880,
+      "count": 16,
+      "max_steps": 350,
+      "success_metric": "fame_at_least",
+      "success_threshold": 22,
+      "difficulty": "city_l8",
+      "adaptive_eligible": true,
+      "scenario": {
+        "type": "CombatDrill",
+        "enemy_tokens": ["crossbowmen_1", "thugs_1", "gunners_1", "fire_catapult_1"],
+        "is_fortified": true,
+        "player_level": 8,
+        "city_color": "white",
+        "units": ["catapults", "amotep_gunners", "altem_guardians", "utem_swordsmen"],
+        "extra_cards": ["fireball", "snowstorm", "horn_of_wrath", "sword_of_justice", "blood_rage", "crushing_bolt"],
+        "hand_override": ["fireball", "snowstorm", "horn_of_wrath", "sword_of_justice", "blood_rage", "crushing_bolt"],
+        "crystals": {"red": 3, "blue": 3, "green": 2, "white": 2}
+      },
+      "training_reward": {"fame_delta_scale": 5.0, "wound_penalty": -2.0, "cards_remaining_bonus": 0.3}
+    },
+    {
+      "bucket_id": "city_l8_blue_assault",
+      "category": "combat_mechanics",
+      "hero": "arythea",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2432708608,
+      "policy_seed_base": 2174976,
+      "count": 16,
+      "max_steps": 350,
+      "success_metric": "fame_at_least",
+      "success_threshold": 24,
+      "difficulty": "city_l8",
+      "adaptive_eligible": true,
+      "scenario": {
+        "type": "CombatDrill",
+        "enemy_tokens": ["monks_1", "fire_mages_1", "freezers_1", "altem_guardsmen_1"],
+        "is_fortified": true,
+        "player_level": 8,
+        "city_color": "blue",
+        "units": ["altem_mages", "catapults", "altem_guardians", "fire_mages"],
+        "extra_cards": ["snowstorm", "fireball", "horn_of_wrath", "sword_of_justice", "blood_rage", "crushing_bolt"],
+        "hand_override": ["snowstorm", "fireball", "horn_of_wrath", "sword_of_justice", "blood_rage", "crushing_bolt"],
+        "crystals": {"red": 3, "blue": 3, "green": 2, "white": 2}
+      },
+      "training_reward": {"fame_delta_scale": 5.0, "wound_penalty": -2.0, "cards_remaining_bonus": 0.3}
+    },
+    {
+      "bucket_id": "combat_basic_prowlers",
+      "category": "combat_mechanics",
+      "hero": "arythea",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2449473536,
+      "policy_seed_base": 2228224,
+      "count": 16,
+      "max_steps": 200,
+      "success_metric": "fame_positive",
+      "difficulty": "easy",
+      "adaptive_eligible": true,
+      "scenario": {
+        "type": "CombatDrill",
+        "enemy_tokens": ["prowlers_1"],
+        "is_fortified": false
+      },
+      "training_reward": {"fame_delta_scale": 5.0, "cards_remaining_bonus": 0.5}
+    },
+    {
+      "bucket_id": "combat_powered_wolf_riders",
+      "category": "combat_mechanics",
+      "hero": "arythea",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2449477632,
+      "policy_seed_base": 2232320,
+      "count": 16,
+      "max_steps": 200,
+      "success_metric": "fame_positive",
+      "difficulty": "medium",
+      "adaptive_eligible": true,
+      "scenario": {
+        "type": "CombatDrill",
+        "enemy_tokens": ["wolf_riders_1"],
+        "is_fortified": false,
+        "crystals": {"red": 3, "blue": 0, "green": 0, "white": 0}
+      },
+      "training_reward": {"fame_delta_scale": 5.0, "wound_penalty": -1.0, "cards_remaining_bonus": 0.3}
+    },
+    {
+      "bucket_id": "combat_fortified_guardsmen",
+      "category": "combat_mechanics",
+      "hero": "arythea",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2449481728,
+      "policy_seed_base": 2236416,
+      "count": 16,
+      "max_steps": 240,
+      "success_metric": "fame_positive",
+      "difficulty": "hard",
+      "adaptive_eligible": true,
+      "scenario": {
+        "type": "CombatDrill",
+        "enemy_tokens": ["guardsmen_1"],
+        "is_fortified": true,
+        "crystals": {"red": 3, "blue": 0, "green": 0, "white": 0}
+      },
+      "training_reward": {"fame_delta_scale": 5.0, "wound_penalty": -2.0, "cards_remaining_bonus": 0.3}
+    },
+    {
+      "bucket_id": "combat_multi_prowlers",
+      "category": "combat_mechanics",
+      "hero": "arythea",
+      "scenario_id": "solo_conquest",
+      "base_seed": 2449485824,
+      "policy_seed_base": 2240512,
+      "count": 16,
+      "max_steps": 300,
+      "success_metric": "fame_positive",
+      "difficulty": "mixed_multi_enemy",
+      "adaptive_eligible": true,
+      "scenario": {
+        "type": "CombatDrill",
+        "enemy_tokens": ["prowlers_1", "prowlers_2"],
+        "is_fortified": false,
+        "units": ["peasants"],
+        "crystals": {"red": 3, "blue": 0, "green": 0, "white": 0}
+      },
+      "training_reward": {"fame_delta_scale": 5.0, "wound_penalty": -2.0, "cards_remaining_bonus": 0.3}
+    }
+  ]
+}

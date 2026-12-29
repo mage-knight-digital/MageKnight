@@ -28,6 +28,7 @@ use mk_engine::commerce_search::{search_commerce, CommerceSearchConfig};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::scoring::{
     calculate_final_scores, calculate_solo_live_score, conquered_city_count,
+    count_player_deed_card_types,
 };
 use mk_engine::undo::UndoStack;
 use mk_features::EncodedStep;
@@ -978,6 +979,14 @@ pub struct StepResult {
     pub objective_score_deltas: Vec<i32>,
     /// (N,) — step delta of `SoloLiveScore.total_score` (official live score).
     pub game_score_deltas: Vec<i32>,
+    /// (N,) — Spell cards owned at episode end (`0` while non-done or panicked).
+    pub spell_counts: Vec<i32>,
+    /// (N,) — Advanced Action cards owned at episode end (`0` while non-done or panicked).
+    pub advanced_action_counts: Vec<i32>,
+    /// (N,) — Artifact cards owned at episode end (`0` while non-done or panicked).
+    pub artifact_counts: Vec<i32>,
+    /// (N,) — configured `scenario_config.total_rounds` at episode end (`0` while non-done or panicked).
+    pub total_rounds: Vec<i32>,
 }
 
 // =============================================================================
@@ -1433,12 +1442,22 @@ impl VecEnv {
             game_score_deltas.push(outcome.game_score_delta);
         }
 
-        // Compute official game scores and per-category achievements for done envs (before reset wipes state)
+        // Compute official game scores, deed card breakdown, and total rounds for done envs (before reset wipes state)
         let mut game_scores = vec![0i32; n];
         let mut achievement_categories = vec![[0i32; 6]; n];
+        let mut spell_counts = vec![0i32; n];
+        let mut advanced_action_counts = vec![0i32; n];
+        let mut artifact_counts = vec![0i32; n];
+        let mut total_rounds = vec![0i32; n];
         for (i, &done) in dones.iter().enumerate() {
             if done && !panicked[i] {
-                let result = calculate_final_scores(&self.envs[i].state);
+                let state = &self.envs[i].state;
+                let (spells, aas, artifacts) = count_player_deed_card_types(&state.players[0]);
+                spell_counts[i] = spells;
+                advanced_action_counts[i] = aas;
+                artifact_counts[i] = artifacts;
+                total_rounds[i] = state.scenario_config.total_rounds as i32;
+                let result = calculate_final_scores(state);
                 if let Some(pr) = result.player_results.first() {
                     game_scores[i] = pr.total_score;
                     if let Some(ref ach) = pr.achievements {
@@ -1535,6 +1554,10 @@ impl VecEnv {
             cities_conquered,
             objective_score_deltas,
             game_score_deltas,
+            spell_counts,
+            advanced_action_counts,
+            artifact_counts,
+            total_rounds,
         }
     }
 
@@ -1702,6 +1725,8 @@ mod tests {
                 blue: 3,
                 ..Default::default()
             }),
+            player_level: None,
+            city_color: None,
         };
         let mut env = VecEnv::new(VecEnvConfig {
             scenario,
@@ -1739,6 +1764,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let mut env = VecEnv::new(VecEnvConfig {
             scenario,
@@ -2147,6 +2174,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let mut env = VecEnv::new(VecEnvConfig { scenario, ..test_config(4, 42, 50) });
         let batch = env.encode_batch();
@@ -2175,6 +2204,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let mut env = VecEnv::new(VecEnvConfig { scenario, ..test_config(1, 42, 10) });
 
@@ -2205,6 +2236,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let mut env = VecEnv::new(VecEnvConfig { scenario, ..test_config(1, 42, 500) });
 
@@ -2243,6 +2276,8 @@ mod tests {
             units: None,
             skills: None,
             crystals: None,
+            player_level: None,
+            city_color: None,
         };
         let mut env = test_single_env(42, Hero::Arythea, 500, scenario, true, false, 0);
 
@@ -2396,6 +2431,8 @@ mod tests {
                 units: None,
                 skills: None,
                 crystals: None,
+                player_level: None,
+                city_color: None,
             },
             ..VecEnvConfig::default()
         })
@@ -2701,5 +2738,40 @@ mod tests {
             r2.game_score_deltas[0],
             calculate_solo_live_score(&env.envs[0].state).total_score - score_before_2
         );
+    }
+
+    #[test]
+    fn step_batch_populates_terminal_deed_counts_and_total_rounds_only_when_done() {
+        use mk_data::cards::{CARD_FIREBALL, CARD_HORN_OF_WRATH, CARD_INTIMIDATE};
+        use mk_data::scenarios::SCENARIO_SOLO_CONQUEST;
+
+        let mut env = VecEnv::try_new(VecEnvConfig {
+            num_envs: 1,
+            base_seed: 42,
+            hero_selection: HeroSelection::Fixed(Hero::Arythea),
+            max_steps: 2,
+            scenario_id: SCENARIO_SOLO_CONQUEST.to_string(),
+            ..VecEnvConfig::default()
+        })
+        .expect("solo_conquest env should initialize");
+
+        env.envs[0].state.players[0].hand.push(mk_types::ids::CardId::from(CARD_FIREBALL));
+        env.envs[0].state.players[0].deck.push(mk_types::ids::CardId::from(CARD_INTIMIDATE));
+        env.envs[0].state.players[0].discard.push(mk_types::ids::CardId::from(CARD_HORN_OF_WRATH));
+
+        let step1 = env.step_batch(&[0]);
+        assert!(!step1.dones[0]);
+        assert_eq!(step1.spell_counts, vec![0]);
+        assert_eq!(step1.advanced_action_counts, vec![0]);
+        assert_eq!(step1.artifact_counts, vec![0]);
+        assert_eq!(step1.total_rounds, vec![0]);
+
+        let step2 = env.step_batch(&[0]);
+        assert!(step2.dones[0]);
+        assert!(!step2.panicked[0]);
+        assert_eq!(step2.spell_counts, vec![1]);
+        assert_eq!(step2.advanced_action_counts, vec![1]);
+        assert_eq!(step2.artifact_counts, vec![1]);
+        assert_eq!(step2.total_rounds, vec![6]);
     }
 }

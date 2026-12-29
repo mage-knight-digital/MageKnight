@@ -1,48 +1,71 @@
 # Mage Knight skill evaluation
 
-`mk-solo-skill-v1` is a frozen, CPU-friendly benchmark for comparing policies
-outside the training reward stream. Its JSON definition is package data, and its
-content SHA-256 is recorded in every result. Changing any seed, scenario, metric,
-or regression threshold creates a different suite hash and therefore a different
-benchmark version.
+`mk-solo-skill-v1` and `mk-solo-conquest-v1` are frozen, CPU-friendly benchmarks for
+comparing policies outside the training reward stream. Their JSON definitions are
+package data, and their content SHA-256 is recorded in every result. Changing any
+seed, scenario, metric, or regression threshold creates a different suite hash and
+therefore a different benchmark version.
 
-## Suite contract
+## Suite contracts
 
-- 352 held-out cases use the high-bit seed namespace (`seed >= 2^31`), separate
-  from sequential training seeds.
-- 128 Arythea full games are the locked core skill set.
+### `mk-solo-skill-v1` (4-round First Reconnaissance)
+
+- 352 held-out cases use the high-bit seed namespace (`seed >= 2^31`, `0x8000_0000+`),
+  separate from sequential training seeds.
+- 128 Arythea full games are the locked core skill set (`scenario_id: "first_reconnaissance"`).
 - 96 full games test transfer across Tovak, Goldyx, Norowas, Wolfhawk, Krang,
   and Braevalar.
 - 96 combat drills isolate basic, powered, fortified, unit-assisted, and
   multi-enemy combat.
 - 32 exploration drills isolate small and standard-map traversal.
-- Checkpoints act greedily (`argmax`) under `torch.inference_mode()` and use no
-  combat or commerce Oracle. The random baseline uniformly samples legal actions
-  using a per-case policy seed.
+- Baseline registry: `evaluation/baselines.json`.
 
-Every case records completion, official engine score, fame, steps, wounds gained
-and healed, rests, exploration and combat counts, achievement categories, and
-terminal hand/deck/discard, crystals, reputation, level, units, skills, and round.
+### `mk-solo-conquest-v1` (6-round Solo Conquest)
+
+- 240 held-out cases on a disjoint high-bit seed block (`0x9000_0000+`, `seed >= 2^31`),
+  completely disjoint from both training seeds and `mk-solo-skill-v1`.
+- 112 full 6-round `solo_conquest` games across all 7 heroes (16 seeds each;
+  `success_metric: "all_cities_conquered"`, requiring both cities conquered and a natural end).
+- 64 fortified Level 5 / Level 8 City Assault diagnostic drills (`city_l5_white_assault`,
+  `city_l5_blue_assault`, `city_l8_white_assault`, `city_l8_blue_assault`;
+  `success_metric: "fame_at_least"` requiring full garrison defeat).
+- 64 standard combat diagnostic drills (`prowlers_1`, `wolf_riders_1`, `guardsmen_1`,
+  `prowlers_1 + prowlers_2`).
+- Baseline registry: `evaluation/baselines-mk-solo-conquest-v1.json`. Oracle-assisted runs
+  (`--combat-oracle` / `--commerce-oracle`, e.g. `random-oracle`) are recorded as
+  non-champion reference anchors; pure oracle-free `checkpoint_greedy` policies always
+  take champion priority.
+
+Checkpoints act greedily (`argmax`) under `torch.inference_mode()` and use no
+combat or commerce Oracle unless explicitly flagged as a reference run. The random
+baseline uniformly samples legal actions using a per-case policy seed.
+
+Every case records completion, official engine score, fame, cities conquered,
+rounds remaining, steps, wounds gained and healed, rests, exploration and combat
+counts, achievement categories, and terminal hand/deck/discard, spells, advanced
+actions, artifacts, crystals, reputation, level, units, skills, and round.
 The runner saves a manifest, one NDJSON row per case, and aggregate summaries with
-variance and percentiles.
+variance and percentiles (`p10`, `p25`, `p75`, `p90`).
 
 ## Commands
 
 ```bash
-# Verify the immutable suite and print its fingerprint.
-mage-knight-evaluate verify-suite
+# Verify immutable suites and print fingerprints.
+mage-knight-evaluate verify-suite --suite mk-solo-skill-v1
+mage-knight-evaluate verify-suite --suite mk-solo-conquest-v1
 
 # Run a checkpoint or the fixed random baseline.
-mage-knight-evaluate run --random --name random
-mage-knight-evaluate run --checkpoint training/runs/example/checkpoints/policy_final.pt --name example
+mage-knight-evaluate run --suite mk-solo-conquest-v1 --random --name random
+mage-knight-evaluate run --suite mk-solo-conquest-v1 --random --combat-oracle --commerce-oracle --name random-oracle
+mage-knight-evaluate run --suite mk-solo-conquest-v1 --checkpoint training/runs/example/checkpoints/policy_final.pt --name example
 
 # Rebuild the offline leaderboard. All inputs must be complete runs with one hash.
-mage-knight-evaluate leaderboard evaluation/results/mk-solo-skill-v1/* \
-  --output evaluation/leaderboard/mk-solo-skill-v1
+mage-knight-evaluate leaderboard evaluation/results/mk-solo-conquest-v1/* \
+  --output evaluation/leaderboard/mk-solo-conquest-v1
 
 # Turn the champion's mechanics weaknesses into a 50k-episode training plan.
-mage-knight-evaluate adaptive-plan evaluation/results/mk-solo-skill-v1/CHAMPION \
-  --episodes 50000 --block-episodes 4096 \
+mage-knight-evaluate adaptive-plan evaluation/results/mk-solo-conquest-v1/CHAMPION \
+  --suite mk-solo-conquest-v1 --episodes 50000 --block-episodes 4096 \
   --output evaluation/adaptive/next-50k.json
 
 # The normal PPO curriculum loop consumes that plan without a separate trainer.
