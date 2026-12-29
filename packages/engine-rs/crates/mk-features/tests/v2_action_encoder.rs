@@ -53,27 +53,38 @@ use mk_types::ids::{
     TacticId, UnitId, UnitInstanceId,
 };
 use mk_types::legal_action::{
-    CardEndTurnDecision, LegalAction, TacticDecisionData,
+    ActionUpgradesAction, CardEndTurnDecision, LegalAction, TacticDecisionData,
 };
 use mk_types::modifier::{
     ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
 };
 use mk_types::pending::{
-    ActivePending, BookOfWisdomPhase, ChoiceResolution, EffectMode, FlightOption,
-    InvocationOption, MagicTalentSpellEntry, PendingBookOfWisdom, PendingChoice,
-    PendingCircletOfProficiency, PendingMeditation, PendingRampagingChallenge,
-    PendingTacticDecision, PendingTomeOfAllSpells, PendingTraining, RampagingChallengeOrigin,
-    ShapeshiftCardOption, SiteReward, SubsetSelectionKind, SubsetSelectionState,
-    TomeOfAllSpellsPhase,
+    ActionUpgradesPhase, ActivePending, BookOfWisdomPhase, ChoiceResolution, EffectMode,
+    FlightOption, InvocationOption, MagicTalentSpellEntry, PendingActionUpgrades,
+    PendingBookOfWisdom, PendingChoice, PendingCircletOfProficiency, PendingMeditation,
+    PendingRampagingChallenge, PendingTacticDecision, PendingTomeOfAllSpells, PendingTraining,
+    RampagingChallengeOrigin, ShapeshiftCardOption, SiteReward, SubsetSelectionKind,
+    SubsetSelectionState, TomeOfAllSpellsPhase,
 };
 use mk_types::rng::RngState;
 use mk_types::state::{
-    BannerAttachment, CombatEnemy, CombatEnemyOrigin, CombatState, DummyPlayer, GameState,
-    GhostlyAttackTrigger, GhostlyAttacksState, HexEnemy, InteractiveCombatRevealStatus,
+    ActionUpgradesState, BannerAttachment, CombatEnemy, CombatEnemyOrigin, CombatState, DummyPlayer,
+    GameState, GhostlyAttackTrigger, GhostlyAttacksState, HexEnemy, InteractiveCombatRevealStatus,
     InteractiveCombatState, InteractiveSkillPayload, InteractiveSkillPlacement, KeptEnemyToken,
-    OwnedFactionToken, PlayerUnit, PrecomputedDummyTurn, PvpCombatState, RuinsToken,
-    VolkareArmyState, VolkareCampState, VolkareMovementMode, VolkareState,
+    OwnedFactionToken, PendingVolkareCoopState, PlayerUnit, PrecomputedDummyTurn, PvpCombatState,
+    RuinsToken, VolkareArmyState, VolkareCampState, VolkareCoopDistributionEntry,
+    VolkareCoopMode, VolkareCoopPhase, VolkareMovementMode, VolkareState,
 };
+
+const TEST_UNIT_0: &str = "u_0";
+const TEST_UNIT_1: &str = "u_1";
+const TEST_OPP_UNIT_0: &str = "opp_u0";
+const TEST_HIDDEN_ENEMY_0: &str = "e_hid_0";
+const TEST_VIS_ENEMY_1: &str = "e_vis_1";
+const TEST_VIS_ENEMY_2: &str = "e_vis_2";
+const TEST_MOD_SCOUT_OTHER: &str = "mod_scout_other";
+const LABEL_2P_COOP: &str = "2p_coop";
+const LABEL_2P_PVP: &str = "2p_pvp";
 
 fn assert_step_v2_valid(
     step: &EncodedStepV2,
@@ -265,7 +276,8 @@ fn assert_step_v2_valid(
             | LegalAction::BurnMonastery
             | LegalAction::AltarTribute { .. }
             | LegalAction::SealGraveyard { .. }
-            | LegalAction::PerformIncantation => {
+            | LegalAction::PerformIncantation
+            | LegalAction::PursueStragglers { .. } => {
                 if let Some(pos) = player.position {
                     assert_primary_type(EntityType::Hex);
                     assert_eq!(p as usize, check_map.hex_by_coord[&pos]);
@@ -496,18 +508,380 @@ fn assert_step_v2_valid(
                 assert!(s >= 0);
                 assert_eq!(entities[s as usize].entity_type, EntityType::OtherPlayer);
             }
+            LegalAction::ProposeCooperativeAssault {
+                hex_coord,
+                invited_player_idxs,
+                ..
+            } => {
+                assert_primary_type(EntityType::Hex);
+                assert_eq!(p as usize, check_map.hex_by_coord[hex_coord]);
+                let expected_targets: Vec<i32> = invited_player_idxs
+                    .iter()
+                    .map(|&idx| check_map.other_player_by_id[state.players[idx].id.as_str()] as i32)
+                    .collect();
+                assert_eq!(
+                    s,
+                    expected_targets.first().copied().unwrap_or(-1),
+                    "{ctx}: ProposeCooperativeAssault secondary mismatch"
+                );
+                assert_eq!(&af.target_entity_indices[start..end], expected_targets.as_slice());
+            }
+            LegalAction::ProposeVolkareCoop {
+                invited_player_idxs,
+                ..
+            } => {
+                let volkare_coord = state
+                    .pending_volkare_coop
+                    .as_ref()
+                    .map(|c| c.volkare_coord)
+                    .or_else(|| state.volkare.as_ref().and_then(|v| v.position));
+                if let Some(coord) = volkare_coord {
+                    assert_primary_type(EntityType::Hex);
+                    assert_eq!(p as usize, check_map.hex_by_coord[&coord]);
+                } else {
+                    assert_eq!(p, -1);
+                }
+                let expected_targets: Vec<i32> = invited_player_idxs
+                    .iter()
+                    .map(|&idx| check_map.other_player_by_id[state.players[idx].id.as_str()] as i32)
+                    .collect();
+                assert_eq!(
+                    s,
+                    expected_targets.first().copied().unwrap_or(-1),
+                    "{ctx}: ProposeVolkareCoop secondary mismatch"
+                );
+                assert_eq!(&af.target_entity_indices[start..end], expected_targets.as_slice());
+            }
+            LegalAction::ResolveActionUpgrades { action: upgrade } => match upgrade {
+                ActionUpgradesAction::ThrowAwayCard { .. } => {
+                    assert!(p >= 0, "{ctx}: ThrowAwayCard must resolve to owned card pool entity");
+                    assert!(
+                        matches!(
+                            entities[p as usize].entity_type,
+                            EntityType::HandCard
+                                | EntityType::PlayAreaOrModifier
+                                | EntityType::DiscardCard
+                                | EntityType::DeckCard
+                        ),
+                        "{ctx}: unexpected EntityType for ThrowAwayCard"
+                    );
+                }
+                ActionUpgradesAction::PickAdvancedAction { .. } | ActionUpgradesAction::Skip => {
+                    assert_eq!(p, -1);
+                    assert_eq!(s, -1);
+                }
+            },
+            LegalAction::ResolveChoice { choice_index } => {
+                if let Some(ref active) = player.pending.active {
+                    match active {
+                        ActivePending::Choice(ref choice) => match &choice.resolution {
+                            ChoiceResolution::ReadyUnitTarget {
+                                eligible_unit_indices,
+                            }
+                            | ChoiceResolution::HealUnitTarget {
+                                eligible_unit_indices,
+                            }
+                            | ChoiceResolution::EnergyFlowTarget {
+                                eligible_unit_indices,
+                                ..
+                            }
+                            | ChoiceResolution::SelectUnitModifier {
+                                eligible_unit_indices,
+                            } => {
+                                let unit_idx = eligible_unit_indices[*choice_index];
+                                let expected = check_map.unit_by_instance_id
+                                    [player.units[unit_idx].instance_id.as_str()];
+                                assert_primary_type(EntityType::Unit);
+                                assert_eq!(p as usize, expected);
+                            }
+                            ChoiceResolution::MazeUnitSelect {
+                                hex_coord,
+                                eligible_unit_indices,
+                                ..
+                            } => {
+                                assert!(s >= 0);
+                                assert_eq!(entities[s as usize].entity_type, EntityType::Hex);
+                                assert_eq!(s as usize, check_map.hex_by_coord[hex_coord]);
+                                match eligible_unit_indices[*choice_index] {
+                                    Some(unit_idx) => {
+                                        assert_primary_type(EntityType::Unit);
+                                        assert_eq!(
+                                            p as usize,
+                                            check_map.unit_by_instance_id
+                                                [player.units[unit_idx].instance_id.as_str()]
+                                        );
+                                    }
+                                    None => assert_eq!(p, -1),
+                                }
+                            }
+                            ChoiceResolution::DiscardThenContinue { .. }
+                            | ChoiceResolution::BoostTarget { .. }
+                            | ChoiceResolution::MagicTalentDiscardSelect { .. }
+                            | ChoiceResolution::ShapeshiftCardSelect { .. }
+                            | ChoiceResolution::ShapeshiftTypeSelect { .. }
+                            | ChoiceResolution::InvocationDiscard { .. }
+                            | ChoiceResolution::DiscardForCrystalSelect { .. } => {
+                                assert_primary_if_present(EntityType::HandCard);
+                            }
+                            ChoiceResolution::ReadyUnitsBudgetSelect { .. }
+                            | ChoiceResolution::PeacefulMomentConversion { .. } => {
+                                assert_primary_if_present(EntityType::Unit);
+                            }
+                            ChoiceResolution::CallToArmsUnitSelect { .. }
+                            | ChoiceResolution::FreeRecruitTarget { .. }
+                            | ChoiceResolution::CallToArmsAbilitySelect { .. }
+                            | ChoiceResolution::BloodBasicAaSelect { .. }
+                            | ChoiceResolution::BloodPoweredAaSelect
+                            | ChoiceResolution::MagicTalentSpellSelect { .. }
+                            | ChoiceResolution::MagicTalentGainSelect { .. }
+                            | ChoiceResolution::SpellForgeCrystal { .. }
+                            | ChoiceResolution::TomeOfRelearningTakeSkill { .. } => {
+                                assert_primary_if_present(EntityType::Offer);
+                            }
+                            ChoiceResolution::TomeOfRelearningGiveSkill { .. } => {
+                                assert_primary_if_present(EntityType::Skill);
+                            }
+                            ChoiceResolution::DuelingTarget { .. }
+                            | ChoiceResolution::CurseTarget { .. }
+                            | ChoiceResolution::KnowYourPreyTarget { .. }
+                            | ChoiceResolution::NaturesVengeanceTarget { .. }
+                            | ChoiceResolution::WolfsHowlArmorTarget { .. }
+                            | ChoiceResolution::WolfsHowlAttackTarget { .. }
+                            | ChoiceResolution::PossessEnemyTarget { .. }
+                            | ChoiceResolution::WingsOfNightTarget { .. }
+                            | ChoiceResolution::ForkedLightningTarget { .. }
+                            | ChoiceResolution::CurseMode { .. }
+                            | ChoiceResolution::KnowYourPreyOption { .. }
+                            | ChoiceResolution::EnemyAttackIndex { .. } => {
+                                assert_primary_if_present(EntityType::CombatEnemy);
+                            }
+                            ChoiceResolution::PuppetMasterSelectToken { .. }
+                            | ChoiceResolution::PuppetMasterUseMode { .. } => {
+                                assert_primary_if_present(EntityType::PlayAreaOrModifier);
+                            }
+                            ChoiceResolution::FlightDestination { .. } => {
+                                assert_primary_if_present(EntityType::Hex);
+                            }
+                            ChoiceResolution::MysticalMapSlot { .. } => {
+                                assert_primary_if_present(EntityType::Frontier);
+                            }
+                            ChoiceResolution::PvpBlockEffectTarget { .. } => {
+                                assert_primary_if_present(EntityType::OtherPlayer);
+                            }
+                            ChoiceResolution::Standard
+                            | ChoiceResolution::BorrowedSkill
+                            | ChoiceResolution::CrystallizeConsume
+                            | ChoiceResolution::ManaDrawDieSelect { .. }
+                            | ChoiceResolution::ManaDrawTakeDie { .. }
+                            | ChoiceResolution::PureMagicConsume { .. }
+                            | ChoiceResolution::UniversalPowerMana { .. }
+                            | ChoiceResolution::SecretWaysLake
+                            | ChoiceResolution::RegenerateMana { .. }
+                            | ChoiceResolution::PolarizationConvert { .. }
+                            | ChoiceResolution::PuppetMasterMode
+                            | ChoiceResolution::PuppetMasterKeepSelect { .. }
+                            | ChoiceResolution::RitualOfPainDiscard { .. }
+                            | ChoiceResolution::ManaOverloadColorSelect
+                            | ChoiceResolution::ManaOverloadBonusSelect { .. }
+                            | ChoiceResolution::SourceOpeningDieSelect { .. }
+                            | ChoiceResolution::MasterOfChaosGoldChoice
+                            | ChoiceResolution::ManaBoltTokenSelect { .. }
+                            | ChoiceResolution::SacrificePairSelect { .. }
+                            | ChoiceResolution::ManaClaimDieSelect { .. }
+                            | ChoiceResolution::ManaClaimModeSelect { .. }
+                            | ChoiceResolution::ManaSourceSelect { .. }
+                            | ChoiceResolution::SongOfWindLake
+                            | ChoiceResolution::PowerOfCrystalsGainColor { .. }
+                            | ChoiceResolution::CrystalMasteryGainColor { .. }
+                            | ChoiceResolution::ManaStormDieSelect { .. }
+                            | ChoiceResolution::BloodBasicManaSelect { .. }
+                            | ChoiceResolution::BloodPoweredWoundSelect
+                            | ChoiceResolution::ManaMeltdownColorSelect { .. }
+                            | ChoiceResolution::MindReadColorSelect { .. }
+                            | ChoiceResolution::MysteriousBoxUse { .. }
+                            | ChoiceResolution::OrbOfTwilightColor { .. } => {
+                                assert_eq!(p, -1);
+                                assert_eq!(s, -1);
+                            }
+                        },
+                        ActivePending::UnitAbilityChoice { .. } => {
+                            if p >= 0 {
+                                assert!(
+                                    matches!(
+                                        entities[p as usize].entity_type,
+                                        EntityType::Unit | EntityType::Hex
+                                    ),
+                                    "{ctx}: UnitAbilityChoice unexpected EntityType"
+                                );
+                            }
+                        }
+                        ActivePending::SelectCombatEnemy { .. } => {
+                            if state.combat.is_some() {
+                                assert_primary_if_present(EntityType::CombatEnemy);
+                            } else if state.pvp_combat.is_some() {
+                                assert_primary_if_present(EntityType::OtherPlayer);
+                            }
+                        }
+                        _ => {
+                            assert_eq!(p, -1);
+                            assert_eq!(s, -1);
+                        }
+                    }
+                }
+            }
+            LegalAction::ConfirmRampagingChallenge => {
+                if let Some(ActivePending::ChallengeRampagingSelection(ref pending)) =
+                    player.pending.active
+                {
+                    assert_eq!(end - start, pending.selected_hexes.len());
+                    for &t in &af.target_entity_indices[start..end] {
+                        assert_eq!(entities[t as usize].entity_type, EntityType::Hex);
+                    }
+                }
+            }
+            LegalAction::ResolveAttack => {
+                if let Some(targets) = state
+                    .combat
+                    .as_deref()
+                    .and_then(|c| c.declared_attack_targets.as_ref())
+                {
+                    assert_eq!(end - start, targets.len());
+                    for &t in &af.target_entity_indices[start..end] {
+                        assert_eq!(entities[t as usize].entity_type, EntityType::CombatEnemy);
+                    }
+                }
+            }
+            LegalAction::SubsetSelect { .. } => {
+                if let Some(ActivePending::SubsetSelection(ref ss)) = player.pending.active {
+                    match &ss.kind {
+                        SubsetSelectionKind::AttackTargets { .. } => {
+                            assert_primary_if_present(EntityType::CombatEnemy);
+                        }
+                        SubsetSelectionKind::Rethink
+                        | SubsetSelectionKind::MidnightMeditation
+                        | SubsetSelectionKind::RestWoundDiscard { .. } => {
+                            assert_primary_type(EntityType::HandCard);
+                        }
+                        SubsetSelectionKind::ManaSearch { .. } => assert_eq!(p, -1),
+                    }
+                } else if state.combat.is_some() {
+                    assert_primary_if_present(EntityType::CombatEnemy);
+                }
+            }
+            LegalAction::SelectArtifact { .. } => {
+                assert_primary_if_present(EntityType::Offer);
+            }
+            LegalAction::ResolveTacticDecision { data } => match data {
+                TacticDecisionData::Preparation { .. } => {
+                    assert_primary_if_present(EntityType::DeckCard);
+                }
+                TacticDecisionData::ManaSteal { .. }
+                | TacticDecisionData::SparingPowerStash
+                | TacticDecisionData::SparingPowerTake
+                | TacticDecisionData::LongNightActivate
+                | TacticDecisionData::LongNightSkip => assert_eq!(p, -1),
+            },
+            LegalAction::ResolveGladeWound { choice } => match choice {
+                GladeWoundChoice::Hand => assert_primary_if_present(EntityType::HandCard),
+                GladeWoundChoice::Discard => assert_primary_if_present(EntityType::DiscardCard),
+                GladeWoundChoice::Skip => assert_eq!(p, -1),
+            },
+            LegalAction::ResolvePityWound { remove_wound } => {
+                if *remove_wound {
+                    assert_primary_if_present(EntityType::DeckCard);
+                } else {
+                    assert_eq!(p, -1);
+                }
+            }
+            LegalAction::ResolveTraining { .. }
+            | LegalAction::ResolveBookOfWisdom { .. }
+            | LegalAction::ResolveTomeOfAllSpells { .. } => {
+                if p >= 0 {
+                    assert!(
+                        matches!(
+                            entities[p as usize].entity_type,
+                            EntityType::HandCard | EntityType::Offer
+                        ),
+                        "{ctx}: training/book/tome unexpected EntityType"
+                    );
+                }
+            }
+            LegalAction::ResolveCircletOfProficiency { .. } => {
+                if p >= 0 {
+                    assert!(
+                        matches!(
+                            entities[p as usize].entity_type,
+                            EntityType::Offer | EntityType::Skill
+                        ),
+                        "{ctx}: Circlet unexpected EntityType"
+                    );
+                }
+            }
+            LegalAction::ResolveMeditation { .. } => {
+                assert_primary_type(EntityType::DiscardCard);
+            }
+            LegalAction::ResolveCardEndTurnEffect { decision } => match decision {
+                CardEndTurnDecision::SelectDiscard {
+                    discard_index: Some(_),
+                } => assert_primary_type(EntityType::DiscardCard),
+                CardEndTurnDecision::Accept
+                | CardEndTurnDecision::Skip
+                | CardEndTurnDecision::SelectDiscard {
+                    discard_index: None,
+                } => assert_eq!(p, -1),
+            }
             LegalAction::EndTurn
             | LegalAction::DeclareRest
+            | LegalAction::CompleteRest {
+                discard_hand_index: None,
+            }
             | LegalAction::SelectTactic { .. }
             | LegalAction::RemoveTactic { .. }
+            | LegalAction::ResolveDiscardForBonus { .. }
+            | LegalAction::ActivateTactic
+            | LegalAction::InitiateManaSearch
+            | LegalAction::BeginPeacefulMomentHealing
+            | LegalAction::AbandonMazeEntry
+            | LegalAction::DeclinePlunder
+            | LegalAction::SkipFreeExplore
+            | LegalAction::ResolveBannerProtection { .. }
+            | LegalAction::ResolveSourceOpeningReroll { .. }
+            | LegalAction::MeditationDoneSelecting
+            | LegalAction::EndCombatPhase
+            | LegalAction::AnnounceEndOfRound
+            | LegalAction::RespondToCooperativeProposal { .. }
+            | LegalAction::CancelCooperativeProposal
+            | LegalAction::RespondToVolkareCoop { .. }
+            | LegalAction::CancelVolkareCoop
+            | LegalAction::DeclineVolkareCoopDefense
+            | LegalAction::BuyArtifact
+            | LegalAction::BuyCityAdvancedActionFromDeck
+            | LegalAction::AddEliteToOffer
+            | LegalAction::AddRegularUnitToOffer
+            | LegalAction::ConvertMoveToAttack { .. }
+            | LegalAction::ConvertInfluenceToBlock { .. }
+            | LegalAction::ApplyBlockBoost { .. }
+            | LegalAction::PayHeroesAssaultInfluence
+            | LegalAction::ResolveTerrainCostReduction { .. }
+            | LegalAction::ResolveCrystalRollColor { .. }
+            | LegalAction::ForfeitUnitReward
+            | LegalAction::ForfeitTurn
+            | LegalAction::EndMovement
+            | LegalAction::ResolveVolkareAttack { .. }
+            | LegalAction::ResolveGhostlyAttack { .. }
+            | LegalAction::ResolveControlOverOffers { .. }
+            | LegalAction::ResolveHigherLevelDraft { .. }
+            | LegalAction::ResolveInitialAaDraft { .. }
+            | LegalAction::ResolveDraftedAaInsert { .. }
+            | LegalAction::PickAuctionHero { .. }
+            | LegalAction::BidHeroAuction { .. }
+            | LegalAction::PassHeroAuction
+            | LegalAction::SelectInteractiveCombatColor { .. }
+            | LegalAction::RemoveMagicalSeal { .. }
             | LegalAction::Undo => {
                 assert_eq!(p, -1);
                 assert_eq!(s, -1);
                 assert_eq!(start, end);
-            }
-            _ => {
-                // Any non--1 primary pointer on remaining variants must still be a valid index (checked above).
-                let _ = assert_primary_if_present;
             }
         }
     }
@@ -950,7 +1324,7 @@ fn map_frontier_skills_modifiers_and_all_six_offer_pools() {
     );
     assert_eq!(
         step.actions.target_entity_idx[4] as usize,
-        idx_map.hex_by_coord[&move_coord]
+        idx_map.hex_by_coord[&HexCoord::new(0, 0)]
     );
     assert_eq!(
         step.actions.target_entity_idx[5] as usize,
@@ -1274,7 +1648,7 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
     state.players[1].position = Some(HexCoord::new(0, 0));
     state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_FEAR)];
     state.players[0].units.push(PlayerUnit {
-        instance_id: UnitInstanceId::from("u_0"),
+        instance_id: UnitInstanceId::from(TEST_UNIT_0),
         unit_id: UnitId::from(UNIT_UTEM_GUARDSMEN),
         level: 2,
         state: UnitState::Ready,
@@ -1286,7 +1660,7 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
     });
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_BANNER_OF_FEAR),
-        unit_instance_id: UnitInstanceId::from("u_0"),
+        unit_instance_id: UnitInstanceId::from(TEST_UNIT_0),
         is_used_this_round: false,
     });
     state.offers.units = vec![UnitId::from(UNIT_FORESTERS)];
@@ -1295,13 +1669,13 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::AssignDamage,
         declared_attack_targets: Some(vec![
-            CombatInstanceId::from("e_vis_1"),
-            CombatInstanceId::from("e_vis_2"),
+            CombatInstanceId::from(TEST_VIS_ENEMY_1),
+            CombatInstanceId::from(TEST_VIS_ENEMY_2),
         ]),
         declared_attack_type: Some(CombatType::Melee),
         enemies: vec![
             CombatEnemy {
-                instance_id: CombatInstanceId::from("e_hid_0"),
+                instance_id: CombatInstanceId::from(TEST_HIDDEN_ENEMY_0),
                 enemy_id: EnemyId::from(ENEMY_FIRE_MAGES),
                 is_blocked: false,
                 is_defeated: false,
@@ -1315,13 +1689,13 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
                 origin: CombatEnemyOrigin::EncounterOnly { token_id: None },
             },
             CombatEnemy {
-                instance_id: CombatInstanceId::from("e_vis_1"),
+                instance_id: CombatInstanceId::from(TEST_VIS_ENEMY_1),
                 enemy_id: EnemyId::from(ENEMY_DIGGERS),
                 is_blocked: false,
                 is_defeated: false,
                 damage_assigned: false,
                 is_required_for_conquest: false,
-                summoned_by_instance_id: Some(CombatInstanceId::from("e_hid_0")),
+                summoned_by_instance_id: Some(CombatInstanceId::from(TEST_HIDDEN_ENEMY_0)),
                 is_summoner_hidden: false,
                 attacks_blocked: vec![false],
                 attacks_damage_assigned: vec![false],
@@ -1329,7 +1703,7 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
                 origin: CombatEnemyOrigin::EncounterOnly { token_id: None },
             },
             CombatEnemy {
-                instance_id: CombatInstanceId::from("e_vis_2"),
+                instance_id: CombatInstanceId::from(TEST_VIS_ENEMY_2),
                 enemy_id: EnemyId::from(ENEMY_PROWLERS),
                 is_blocked: false,
                 is_defeated: false,
@@ -1351,7 +1725,7 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
     let vis1 = idx_map.combat_enemy_by_raw_idx[1].expect("raw 1 visible");
     let vis2 = idx_map.combat_enemy_by_raw_idx[2].expect("raw 2 visible");
     assert_eq!(vis2, vis1 + 1);
-    let u0 = idx_map.unit_by_instance_id["u_0"];
+    let u0 = idx_map.unit_by_instance_id[TEST_UNIT_0];
 
     // Paired & CombatEnemy actions
     let assign_hero_vis1 = LegalAction::AssignDamageToHero {
@@ -1365,24 +1739,24 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
     let assign_unit_vis2 = LegalAction::AssignDamageToUnit {
         enemy_index: 2,
         attack_index: 0,
-        unit_instance_id: UnitInstanceId::from("u_0"),
+        unit_instance_id: UnitInstanceId::from(TEST_UNIT_0),
     };
     let assign_banner = LegalAction::AssignBanner {
         hand_index: 0,
         card_id: CardId::from(CARD_BANNER_OF_FEAR),
-        unit_instance_id: UnitInstanceId::from("u_0"),
+        unit_instance_id: UnitInstanceId::from(TEST_UNIT_0),
     };
     let use_fear = LegalAction::UseBannerFear {
-        unit_instance_id: UnitInstanceId::from("u_0"),
-        enemy_instance_id: CombatInstanceId::from("e_vis_1"),
+        unit_instance_id: UnitInstanceId::from(TEST_UNIT_0),
+        enemy_instance_id: CombatInstanceId::from(TEST_VIS_ENEMY_1),
         attack_index: 0,
     };
     let decl_block = LegalAction::DeclareBlock {
-        enemy_instance_id: CombatInstanceId::from("e_vis_2"),
+        enemy_instance_id: CombatInstanceId::from(TEST_VIS_ENEMY_2),
         attack_index: 0,
     };
     let disband = LegalAction::DisbandUnitForReward {
-        unit_instance_id: UnitInstanceId::from("u_0"),
+        unit_instance_id: UnitInstanceId::from(TEST_UNIT_0),
         reward_unit_id: UnitId::from(UNIT_FORESTERS),
     };
     let resolve_atk = LegalAction::ResolveAttack;
@@ -1466,8 +1840,8 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
         kind: SubsetSelectionKind::AttackTargets {
             attack_type: CombatType::Melee,
             eligible_instance_ids: vec![
-                CombatInstanceId::from("e_vis_1"),
-                CombatInstanceId::from("e_vis_2"),
+                CombatInstanceId::from(TEST_VIS_ENEMY_1),
+                CombatInstanceId::from(TEST_VIS_ENEMY_2),
             ],
         },
         pool_size: 2,
@@ -1498,10 +1872,10 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
 
     // Single-enemy combat choices (SelectCombatEnemy, ForkedLightningTarget, WingsOfNightTarget, etc.)
     state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
-        unit_instance_id: Some(UnitInstanceId::from("u_0")),
+        unit_instance_id: Some(UnitInstanceId::from(TEST_UNIT_0)),
         card_id: None,
         unit_mana_cost: None,
-        eligible_enemy_ids: vec!["e_vis_2".to_string()],
+        eligible_enemy_ids: vec![TEST_VIS_ENEMY_2.to_string()],
         template: Default::default(),
         continuation: Vec::new(),
     });
@@ -1546,8 +1920,8 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
     }));
     let pvp_actions = vec![
         LegalAction::UseBannerFear {
-            unit_instance_id: UnitInstanceId::from("u_0"),
-            enemy_instance_id: CombatInstanceId::from("opp_u0"),
+            unit_instance_id: UnitInstanceId::from(TEST_UNIT_0),
+            enemy_instance_id: CombatInstanceId::from(TEST_OPP_UNIT_0),
             attack_index: 0,
         },
         LegalAction::ChoosePvpAttendance {
@@ -1555,7 +1929,7 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
         },
         LegalAction::AssignPvpDamageToHero,
         LegalAction::AssignPvpDamageToUnit {
-            unit_instance_id: UnitInstanceId::from("opp_u0"),
+            unit_instance_id: UnitInstanceId::from(TEST_OPP_UNIT_0),
         },
         LegalAction::StealPvpArtifact {
             card_id: CardId::from(CARD_RUBY_RING),
@@ -1573,7 +1947,7 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
     let opp_idx = pvp_idx_map.other_player_by_id[state.players[1].id.as_str()];
     assert_eq!(
         pvp_step.actions.target_entity_idx[0] as usize,
-        pvp_idx_map.unit_by_instance_id["u_0"]
+        pvp_idx_map.unit_by_instance_id[TEST_UNIT_0]
     );
     assert_eq!(pvp_step.actions.secondary_entity_idx[0] as usize, opp_idx);
     assert_eq!(pvp_step.actions.target_entity_idx[1] as usize, opp_idx);
@@ -1685,7 +2059,7 @@ fn encode_step_v2_13_category_hidden_info_invariance() {
         CardId::from(CARD_SWIFTNESS),
     ];
     mp.players[0].units.push(PlayerUnit {
-        instance_id: UnitInstanceId::from("u0"),
+        instance_id: UnitInstanceId::from(TEST_UNIT_0),
         unit_id: UnitId::from(UNIT_FORESTERS),
         level: 1,
         state: UnitState::Ready,
@@ -1811,7 +2185,7 @@ fn encode_step_v2_13_category_hidden_info_invariance() {
         LegalAction::AssignDamageToUnit {
             enemy_index: 1,
             attack_index: 0,
-            unit_instance_id: UnitInstanceId::from("u0"),
+            unit_instance_id: UnitInstanceId::from(TEST_UNIT_0),
         },
     ]);
 
@@ -1899,7 +2273,7 @@ fn encode_step_v2_13_category_hidden_info_invariance() {
     }
     for oid in other_ids {
         mutated.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("mod_scout_other"),
+            id: ModifierId::from(TEST_MOD_SCOUT_OTHER),
             source: ModifierSource::Unit {
                 unit_index: 0,
                 player_id: oid.clone(),
@@ -1982,6 +2356,202 @@ fn run_fuzz_playout(mut state: GameState, mut policy_rng: RngState, max_steps: u
 }
 
 #[test]
+fn pursue_stragglers_maze_unit_select_volkare_coop_action_upgrades_and_ready_unit_target() {
+    let mut state = create_multiplayer_game(
+        404,
+        &[Hero::Arythea, Hero::Tovak],
+        get_scenario(SCENARIO_FULL_COOPERATION_2P).unwrap(),
+        SCENARIO_FULL_COOPERATION_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let player_pos = HexCoord::new(0, 0);
+    let camp_pos = HexCoord::new(1, 0);
+    let volkare_pos = HexCoord::new(1, -1);
+    state.players[0].position = Some(player_pos);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].discard = vec![CardId::from(CARD_RAGE)];
+    state.players[0].units = [
+        PlayerUnit {
+            instance_id: UnitInstanceId::from(TEST_UNIT_0),
+            unit_id: UnitId::from(UNIT_FORESTERS),
+            level: 1,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        },
+        PlayerUnit {
+            instance_id: UnitInstanceId::from(TEST_UNIT_1),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        },
+    ]
+    .into_iter()
+    .collect();
+    state.volkare_camp = Some(VolkareCampState {
+        coord: camp_pos,
+        level: 3,
+        is_conquered: true,
+        pursued_hexes: BTreeMap::new(),
+    });
+    state.pending_volkare_coop = Some(PendingVolkareCoopState {
+        mode: VolkareCoopMode::Assault,
+        phase: VolkareCoopPhase::Proposing,
+        volkare_coord: volkare_pos,
+        proposer_idx: 0,
+        eligible_defender_idxs: Vec::new(),
+        invited_player_idxs: vec![1],
+        distribution: vec![VolkareCoopDistributionEntry {
+            player_idx: 0,
+            elite_count: 1,
+            common_count: 0,
+        }],
+        accepted_player_idxs: Vec::new(),
+        shared_die_color: None,
+        participants: Vec::new(),
+        active_participant_idx: 0,
+        claimed_provoked_hexes: Vec::new(),
+    });
+    state.pending_action_upgrades = Some(ActionUpgradesState {
+        displayed_aas: vec![CardId::from(CARD_AGILITY)],
+        remaining_pick_order: vec![state.players[0].id.clone()],
+        scores: Vec::new(),
+    });
+
+    let (_, idx_map) = encode_state_v2(&state, 0);
+    let p1_tok = idx_map.other_player_by_id[state.players[1].id.as_str()];
+
+    // 1. PursueStragglers with player.position != volkare_camp.coord -> resolves to player_pos
+    let pursue = vec![LegalAction::PursueStragglers {
+        target: mk_types::enums::PursuitTarget::Green,
+    }];
+    let pursue_step = encode_step_v2(&state, 0, &pursue);
+    assert_step_v2_valid(&pursue_step, &state, 0, &pursue, "pursue_stragglers");
+    assert_eq!(
+        pursue_step.actions.target_entity_idx[0] as usize,
+        idx_map.hex_by_coord[&player_pos]
+    );
+    assert_ne!(
+        pursue_step.actions.target_entity_idx[0] as usize,
+        idx_map.hex_by_coord[&camp_pos]
+    );
+
+    // 2. ProposeVolkareCoop -> primary = volkare_coord Hex, secondary = OtherPlayer(1), CSR = [OtherPlayer(1)]
+    let vcoop = vec![LegalAction::ProposeVolkareCoop {
+        invited_player_idxs: vec![1],
+        distribution: vec![VolkareCoopDistributionEntry {
+            player_idx: 0,
+            elite_count: 1,
+            common_count: 0,
+        }],
+    }];
+    let vcoop_step = encode_step_v2(&state, 0, &vcoop);
+    assert_step_v2_valid(&vcoop_step, &state, 0, &vcoop, "propose_volkare_coop");
+    assert_eq!(
+        vcoop_step.actions.target_entity_idx[0] as usize,
+        idx_map.hex_by_coord[&volkare_pos]
+    );
+    assert_eq!(vcoop_step.actions.secondary_entity_idx[0] as usize, p1_tok);
+    assert_eq!(vcoop_step.actions.target_entity_indices, vec![p1_tok as i32]);
+
+    // 3. ReadyUnitTarget { eligible_unit_indices: vec![1] } with 2 owned units -> selects TEST_UNIT_1
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::ReadyUnitTarget {
+            eligible_unit_indices: vec![1],
+        },
+    }));
+    let ready_actions = vec![LegalAction::ResolveChoice { choice_index: 0 }];
+    let ready_step = encode_step_v2(&state, 0, &ready_actions);
+    assert_step_v2_valid(&ready_step, &state, 0, &ready_actions, "ready_unit_target");
+    assert_eq!(
+        ready_step.actions.target_entity_idx[0] as usize,
+        idx_map.unit_by_instance_id[TEST_UNIT_1]
+    );
+
+    // 4. MazeUnitSelect with Some(1) -> (TEST_UNIT_1, hex), and None -> (-1, hex)
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop, CardEffect::Noop],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::MazeUnitSelect {
+            hex_coord: camp_pos,
+            site_type: mk_types::enums::SiteType::Maze,
+            eligible_unit_indices: vec![Some(1), None],
+        },
+    }));
+    let maze_actions = vec![
+        LegalAction::ResolveChoice { choice_index: 0 },
+        LegalAction::ResolveChoice { choice_index: 1 },
+    ];
+    let maze_step = encode_step_v2(&state, 0, &maze_actions);
+    assert_step_v2_valid(&maze_step, &state, 0, &maze_actions, "maze_unit_select");
+    assert_eq!(
+        maze_step.actions.target_entity_idx[0] as usize,
+        idx_map.unit_by_instance_id[TEST_UNIT_1]
+    );
+    assert_eq!(
+        maze_step.actions.secondary_entity_idx[0] as usize,
+        idx_map.hex_by_coord[&camp_pos]
+    );
+    assert_eq!(maze_step.actions.target_entity_idx[1], -1);
+    assert_eq!(
+        maze_step.actions.secondary_entity_idx[1] as usize,
+        idx_map.hex_by_coord[&camp_pos]
+    );
+
+    // 5. ResolveActionUpgrades: ThrowAwayCard -> owned HandCard/DiscardCard, PickAdvancedAction/Skip -> -1
+    state.players[0].pending.active = Some(ActivePending::ActionUpgrades(PendingActionUpgrades {
+        phase: ActionUpgradesPhase::SelectThrowAwayCard,
+        throwable_cards: vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)],
+        selected_aa_index: Some(0),
+    }));
+    let upgrade_actions = vec![
+        LegalAction::ResolveActionUpgrades {
+            action: ActionUpgradesAction::ThrowAwayCard { card_index: 0 },
+        },
+        LegalAction::ResolveActionUpgrades {
+            action: ActionUpgradesAction::ThrowAwayCard { card_index: 1 },
+        },
+        LegalAction::ResolveActionUpgrades {
+            action: ActionUpgradesAction::PickAdvancedAction { aa_index: 0 },
+        },
+        LegalAction::ResolveActionUpgrades {
+            action: ActionUpgradesAction::Skip,
+        },
+    ];
+    let up_step = encode_step_v2(&state, 0, &upgrade_actions);
+    assert_step_v2_valid(&up_step, &state, 0, &upgrade_actions, "action_upgrades");
+    assert_eq!(
+        up_step.actions.target_entity_idx[0] as usize,
+        idx_map.hand_by_index[0]
+    );
+    assert_eq!(
+        up_step.actions.target_entity_idx[1] as usize,
+        idx_map.discard_by_card_id[CARD_RAGE]
+    );
+    assert_eq!(up_step.actions.target_entity_idx[2], -1);
+    assert_eq!(up_step.actions.target_entity_idx[3], -1);
+}
+
+#[test]
 fn multi_seed_playout_fuzz_solo_first_recon_2p_coop_and_pvp() {
     let mut total_scenarios_run = 0u32;
 
@@ -1999,7 +2569,12 @@ fn multi_seed_playout_fuzz_solo_first_recon_2p_coop_and_pvp() {
             SCENARIO_SOLO_CONQUEST,
         );
         place_initial_tiles(&mut state);
-        run_fuzz_playout(state, RngState::new(seed + 1000), 160, "solo_conquest");
+        run_fuzz_playout(
+            state,
+            RngState::new(seed + 1000),
+            160,
+            SCENARIO_SOLO_CONQUEST,
+        );
         total_scenarios_run += 1;
     }
 
@@ -2016,7 +2591,7 @@ fn multi_seed_playout_fuzz_solo_first_recon_2p_coop_and_pvp() {
             state,
             RngState::new(seed + 2000),
             160,
-            "first_reconnaissance",
+            SCENARIO_FIRST_RECONNAISSANCE,
         );
         total_scenarios_run += 1;
     }
@@ -2030,7 +2605,7 @@ fn multi_seed_playout_fuzz_solo_first_recon_2p_coop_and_pvp() {
             SCENARIO_FULL_COOPERATION_2P,
         );
         place_initial_tiles(&mut state);
-        run_fuzz_playout(state, RngState::new(seed + 3000), 160, "2p_coop");
+        run_fuzz_playout(state, RngState::new(seed + 3000), 160, LABEL_2P_COOP);
         total_scenarios_run += 1;
     }
 
@@ -2043,7 +2618,7 @@ fn multi_seed_playout_fuzz_solo_first_recon_2p_coop_and_pvp() {
             SCENARIO_FULL_CONQUEST_2P,
         );
         place_initial_tiles(&mut state);
-        run_fuzz_playout(state, RngState::new(seed + 4000), 160, "2p_pvp");
+        run_fuzz_playout(state, RngState::new(seed + 4000), 160, LABEL_2P_PVP);
         total_scenarios_run += 1;
     }
 

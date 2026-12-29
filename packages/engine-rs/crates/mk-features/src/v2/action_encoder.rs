@@ -228,7 +228,8 @@ pub fn resolve_action_entity_pointers(
         | LegalAction::BurnMonastery
         | LegalAction::AltarTribute { .. }
         | LegalAction::SealGraveyard { .. }
-        | LegalAction::PerformIncantation => {
+        | LegalAction::PerformIncantation
+        | LegalAction::PursueStragglers { .. } => {
             ActionEntityPointers::primary_only(current_hex_entity_idx(player.position, index_map))
         }
         LegalAction::ActivateMagicalGlade { replace_player } => ActionEntityPointers::paired(
@@ -236,12 +237,6 @@ pub fn resolve_action_entity_pointers(
             replace_player
                 .as_ref()
                 .and_then(|pid| index_map.other_player_by_id.get(pid.as_str()).copied()),
-        ),
-        LegalAction::PursueStragglers { .. } => ActionEntityPointers::primary_only(
-            state
-                .volkare_camp
-                .as_ref()
-                .and_then(|vc| index_map.hex_by_coord.get(&vc.coord).copied()),
         ),
 
         // === Units & banners ===
@@ -1258,13 +1253,16 @@ fn resolve_choice_resolution_pointers(
             hex_coord,
             eligible_unit_indices,
             ..
-        } => match eligible_unit_indices.get(choice_index).copied().flatten() {
-            Some(unit_idx) => ActionEntityPointers::paired(
-                unit_ptr_by_player_idx(player, Some(unit_idx), index_map),
-                index_map.hex_by_coord.get(hex_coord).copied(),
-            ),
-            None => ActionEntityPointers::none(),
-        },
+        } => {
+            let hex_idx = index_map.hex_by_coord.get(hex_coord).copied();
+            match eligible_unit_indices.get(choice_index).copied().flatten() {
+                Some(unit_idx) => ActionEntityPointers::paired(
+                    unit_ptr_by_player_idx(player, Some(unit_idx), index_map),
+                    hex_idx,
+                ),
+                None => ActionEntityPointers::paired(None, hex_idx),
+            }
+        }
 
         // === Offer targets ===
         ChoiceResolution::CallToArmsUnitSelect {
