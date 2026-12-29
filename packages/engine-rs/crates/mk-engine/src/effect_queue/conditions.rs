@@ -411,7 +411,9 @@ pub(crate) fn is_resolvable_with_context(
                 excluded_hand_index,
             )
         }
-        CardEffect::CircletOfProficiencyPowered => true,
+        CardEffect::CircletOfProficiencyPowered => {
+            !super::artifacts::circlet_powered_available_skills(state, player_idx).is_empty()
+        }
         CardEffect::MysteriousBox => !state.offers.artifacts.is_empty(),
         CardEffect::DruidicStaffBasic => {
             // Need non-wound card in hand to discard

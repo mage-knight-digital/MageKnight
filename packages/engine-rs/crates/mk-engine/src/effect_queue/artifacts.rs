@@ -259,43 +259,43 @@ pub(super) fn circlet_basic_available_skills(
     available_skills
 }
 
+/// Build the list of skills eligible to be permanently acquired via Circlet of Proficiency (powered).
+///
+/// WHY: Powered Circlet validates candidates with `get_skill(id).is_some()` rather than filtering
+/// by `SkillUsageType` or `def.effect.is_some()`. Card text grants any skill from the Common Skills
+/// offer as if acquired via Level Up, and all 70 hero skills are implemented — including
+/// `SKILL_KRANG_MANA_ENHANCEMENT`, which is passive-triggered and intentionally carries `effect: None`.
+/// Checking `def.effect.is_some()` was rejected because it silently excludes a valid implemented
+/// interactive skill and diverges from `ChooseLevelUpSkill` and `TomeOfRelearning`.
+pub(super) fn circlet_powered_available_skills(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<SkillId> {
+    let mut available_skills: Vec<SkillId> = Vec::new();
+    let owned = &state.players[player_idx].skills;
+
+    for skill_id in &state.offers.common_skills {
+        if mk_data::skills::get_skill(skill_id.as_str()).is_some()
+            && !owned.contains(skill_id)
+            && !available_skills.contains(skill_id)
+        {
+            available_skills.push(skill_id.clone());
+        }
+    }
+
+    available_skills
+}
+
 pub(super) fn apply_circlet_of_proficiency(
     state: &mut GameState,
     player_idx: usize,
     mode: EffectMode,
 ) -> ResolveResult {
-    use mk_data::skills::{get_skill, SkillUsageType};
     use mk_types::pending::PendingCircletOfProficiency;
 
     let available_skills: Vec<SkillId> = match mode {
         EffectMode::Basic => circlet_basic_available_skills(state, player_idx, None),
-        EffectMode::Powered => {
-            let mut skills: Vec<SkillId> = Vec::new();
-            for skill_id in &state.offers.common_skills {
-                if let Some(def) = get_skill(skill_id.as_str()) {
-                    if matches!(
-                        def.usage_type,
-                        SkillUsageType::OncePerTurn | SkillUsageType::OncePerRound
-                    ) && def.effect.is_some()
-                    {
-                        skills.push(skill_id.clone());
-                    }
-                }
-            }
-            for skill_id in &state.players[player_idx].skills {
-                if let Some(def) = get_skill(skill_id.as_str()) {
-                    if matches!(
-                        def.usage_type,
-                        SkillUsageType::OncePerTurn | SkillUsageType::OncePerRound
-                    ) && def.effect.is_some()
-                        && !skills.contains(skill_id)
-                    {
-                        skills.push(skill_id.clone());
-                    }
-                }
-            }
-            skills
-        }
+        EffectMode::Powered => circlet_powered_available_skills(state, player_idx),
     };
 
     if available_skills.is_empty() {
