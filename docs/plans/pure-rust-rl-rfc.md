@@ -4,10 +4,12 @@ Status: Decision 1 completed (#1669 retired `rl-core` and `mk-adapter`; `mk-env:
 
 ## Decisions proposed
 
-1. Retain `mk-env::VecEnv` as the canonical runtime and move any reusable
-   pieces out of `rl-core` / `mk-adapter` only after the compatibility gates
-   below pass. Do not remove those crates in this RFC. This decision does not
-   require a new model framework.
+1. Retain `mk-env::VecEnv` as the canonical runtime (do not remove
+   `rl-core` / `mk-adapter` in this RFC PR itself). **Executed in #1669:**
+   because `rl-core` and `mk-adapter` had zero production callers and
+   `mk-env::VecEnv` was retained unchanged without extracting code from them,
+   both unused crates have been retired from the workspace. This decision does
+   not require a new model framework.
 2. Keep the Python/PyTorch trainer in production. A small Candle experiment
    tests whether a Rust candidate can express attention and PPO gradients; it
    does not establish full-model parity or an end-to-end speedup. Revisit a
@@ -49,9 +51,15 @@ scenario and schema behavior plus fixing its thread-safety boundary; replacing
 both would add a third implementation before the parity proof exists. Shared
 pure helpers can be extracted where tests establish identical behavior.
 
-## Removal gates
+## Removal gates (historical / future runtime replacement)
 
-Before retiring the superseded runtime, add differential fixtures against the
+> **Resolution (#1669):** `rl-core` and `mk-adapter` had zero production
+> callers and were retired without migrating any production consumer,
+> extracting code from them, or modifying `mk-env::VecEnv` / `mk-python`. The
+> differential parity matrix below remains the required gate before any future
+> change replaces or rewrites `mk-env::VecEnv` or its Python contract.
+
+Before retiring or replacing a production runtime, add differential fixtures against the
 current production runtime and cover every consumer, including the Python
 extension built from the same source. Compare values, array names, dtypes,
 shapes, counts, padding and ordering, not just lengths:
@@ -128,8 +136,10 @@ production network or its training workload.
 1. Review this RFC with the maintainer; file only approved implementation
    phases. Keep #1247 and #1222 independent of this work.
 2. **Completed (#1669):** `rl-core` and `mk-adapter` have been retired from the
-   workspace (`mk-env::VecEnv` is retained as the sole canonical runtime). No
-   trainer migration is needed for this phase.
+   workspace with zero modifications to `mk-env::VecEnv` or `mk-python`
+   (`mk-env::VecEnv` is retained as the sole canonical runtime; no code was
+   extracted from the retired crates). No trainer migration is needed for this
+   phase.
 3. Extend the experiment to actual encoded batches, the full network and
    representative action/pool shapes; compare fixed weights, forward outputs,
    losses, gradients, optimizer updates and multi-step trajectories. Benchmark
