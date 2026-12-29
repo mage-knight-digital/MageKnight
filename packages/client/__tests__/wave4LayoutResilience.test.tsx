@@ -710,4 +710,67 @@ describe("Wave 4 scaling, viewport resilience & zero-overlap invariants", () => 
       domModal.unmount();
     }
   });
+
+  it("Pass 2 Wave 4 compact-viewport hardening: Setup matrix containment, RoundBoard/HeroMat short-height clearance, HotkeyHelp cascade order, and single-line GameOver pill", () => {
+    // P0-1: VariantDetailCard & comparison matrix never overflow horizontally at 960x640
+    const setupCss = readFileSync(resolve(CLIENT_SRC, "components/Setup/SetupScreen.css"), "utf8");
+    const ledgerBlock = setupCss.slice(
+      setupCss.indexOf(".setup-variant-ledger {"),
+      setupCss.indexOf(".setup-variant-ledger__head {"),
+    );
+    expect(ledgerBlock).toContain("grid-template-columns: minmax(0, 1fr);");
+    expect(ledgerBlock).toContain("overflow-x: hidden;");
+    const matrixBlock = setupCss.slice(
+      setupCss.indexOf(".setup-variant-ledger__matrix {"),
+      setupCss.indexOf(".setup-variant-ledger__tiers {"),
+    );
+    expect(matrixBlock).toContain("table-layout: fixed;");
+    expect(matrixBlock).toContain("white-space: normal;");
+    expect(matrixBlock).not.toContain("white-space: nowrap;");
+    expect(matrixBlock).toContain("@media (max-width: 1100px)");
+
+    // P0-2: RoundBoard 6-pip single row + short-viewport compaction + HeroMat close-up scaling
+    const roundBoardCss = readFileSync(resolve(CLIENT_SRC, "components/RoundBoard/RoundBoard.css"), "utf8");
+    expect(roundBoardCss).toContain("min-width: 1.45em;");
+    expect(roundBoardCss).toContain("@media (max-height: 680px)");
+    expect(roundBoardCss).toContain("height: 4.5em;");
+
+    const heroMatCss = readFileSync(resolve(CLIENT_SRC, "components/HeroMat/HeroMat.css"), "utf8");
+    expect(heroMatCss).toContain("@media (max-height: 680px)");
+    expect(heroMatCss).toContain("bottom: calc(100% + max(32px, 2.2em));");
+
+    const heroMatTsx = readFileSync(resolve(CLIENT_SRC, "components/HeroMat/HeroMat.tsx"), "utf8");
+    expect(heroMatTsx).toContain("viewport.height <= 640 ? 2.1 : TACTIC_CLOSE_UP_SCALE");
+
+    // P1-1: HotkeyHelp 680px breakpoint stays strictly tighter than 760px + 4-col terrain at 1280x600
+    const hotkeyCss = readFileSync(resolve(CLIENT_SRC, "components/RoundBoard/HotkeyHelp.css"), "utf8");
+    const mq760Idx = hotkeyCss.indexOf("@media (max-height: 760px)");
+    const mq680Idx = hotkeyCss.indexOf("@media (max-height: 680px)");
+    const mq640Idx = hotkeyCss.indexOf("@media (max-height: 640px) and (min-width: 900px)");
+    expect(mq760Idx).toBeGreaterThan(-1);
+    expect(mq680Idx).toBeGreaterThan(mq760Idx);
+    expect(mq640Idx).toBeGreaterThan(mq680Idx);
+
+    const mq760Block = hotkeyCss.slice(mq760Idx, mq680Idx);
+    const mq680Block = hotkeyCss.slice(mq680Idx, mq640Idx);
+    const mq640Block = hotkeyCss.slice(mq640Idx);
+    const parseTitleRem = (block: string) => {
+      const m = block.match(/\.hotkey-help__title\s*\{\s*font-size:\s*([\d.]+)rem/);
+      return m ? Number(m[1]) : Number.NaN;
+    };
+    const parseContentPadBottom = (block: string) => {
+      const m = block.match(/\.hotkey-help__content\s*\{[^}]*padding-bottom:\s*([\d.]+)rem/);
+      return m ? Number(m[1]) : Number.NaN;
+    };
+    expect(parseTitleRem(mq680Block)).toBeLessThan(parseTitleRem(mq760Block));
+    expect(parseContentPadBottom(mq680Block)).toBeLessThan(parseContentPadBottom(mq760Block));
+    expect(mq640Block).toContain("grid-template-columns: repeat(4, minmax(0, 1fr));");
+
+    // P2: Minimized GameOverOverlay Inspect Board pill stays single-line at 960x640
+    const gameOverCss = readFileSync(resolve(CLIENT_SRC, "components/Overlays/GameOverOverlay.css"), "utf8");
+    const minimizedSection = gameOverCss.slice(gameOverCss.indexOf(".game-over-minimized {"));
+    expect(minimizedSection).toContain(".game-over-minimized__headline");
+    expect(minimizedSection).toContain(".game-over-minimized .game-over__btn");
+    expect(minimizedSection.match(/white-space:\s*nowrap;/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+  });
 });

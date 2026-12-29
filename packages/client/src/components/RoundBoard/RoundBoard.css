@@ -107,9 +107,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.28em;
+  gap: 0.18em;
   margin: 0;
-  padding: 0.35em 1.6em 0.4em 0.65em;
+  padding: 0.3em 0.65em 0.34em;
   list-style: none;
   background: var(--plate-surface);
 }
@@ -118,8 +118,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.65em;
-  height: 1.65em;
+  min-width: 1.45em;
+  height: 1.45em;
   border-radius: 2px;
   font-size: max(12px, 0.85em);
   font-variant-numeric: tabular-nums lining-nums;
@@ -442,6 +442,37 @@
 .concede-dialog__btn--confirm {
   color: var(--alert-text);
   background: var(--alert-bg);
+}
+
+@media (max-height: 680px) {
+  .round-board__sky {
+    height: 4.5em;
+    padding: 0 0.65em 0.36em;
+  }
+
+  .round-board__crest {
+    width: 2em;
+    height: 2em;
+  }
+
+  .round-board__sequence {
+    padding: 0.22em 0.55em 0.26em;
+  }
+
+  .round-board__final-turn {
+    gap: 0.04em;
+    padding: 0.24em 0.55em 0.28em;
+  }
+
+  .round-board__dummy {
+    gap: 0.08em;
+    padding: 0.22em 0.55em 0.26em;
+  }
+
+  .round-board__standing,
+  .round-board__seals {
+    padding: 0.2em 0.55em 0.24em;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

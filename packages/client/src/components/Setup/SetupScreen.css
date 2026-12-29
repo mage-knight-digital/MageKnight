@@ -869,10 +869,13 @@ button.setup-choice:hover:not(.is-selected) {
   left: 1rem;
   bottom: 1rem;
   z-index: 5;
+  box-sizing: border-box;
   width: min(29rem, calc(100% - 2rem));
   max-height: min(58vh, 28rem);
+  overflow-x: hidden;
   overflow-y: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.55rem;
   padding: 0.82rem 0.98rem 0.92rem;
   background: var(--parchment-surface);
@@ -982,6 +985,7 @@ button.setup-choice:hover:not(.is-selected) {
 }
 .setup-variant-ledger__matrix {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-family: var(--day-font-text);
   font-size: max(12px, 0.84rem);
@@ -995,6 +999,7 @@ button.setup-choice:hover:not(.is-selected) {
   padding: 0.34rem 0.48rem;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
   border-bottom: 1px solid var(--day-brass-subtle);
 }
 .setup-variant-ledger__matrix thead th {
@@ -1003,9 +1008,11 @@ button.setup-choice:hover:not(.is-selected) {
   background: color-mix(in srgb, var(--table-deep) 86%, transparent);
 }
 .setup-variant-ledger__matrix tbody th {
+  width: 30%;
   font-weight: 600;
   color: var(--text-secondary);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 .setup-variant-ledger__matrix tbody td {
   color: var(--day-text);
@@ -1013,6 +1020,19 @@ button.setup-choice:hover:not(.is-selected) {
 .setup-variant-ledger__matrix tbody tr:last-child th,
 .setup-variant-ledger__matrix tbody tr:last-child td {
   border-bottom: 0;
+}
+
+@media (max-width: 1100px) {
+  .setup-variant-ledger {
+    left: 0.65rem;
+    bottom: 0.65rem;
+    width: min(29rem, calc(100% - 1.3rem));
+    padding: 0.68rem 0.78rem 0.76rem;
+  }
+  .setup-variant-ledger__matrix th,
+  .setup-variant-ledger__matrix td {
+    padding: 0.26rem 0.34rem;
+  }
 }
 .setup-variant-ledger__tiers {
   margin: 0;
