@@ -15,6 +15,9 @@ import sys
 from typing import Any
 
 from mage_knight_sdk.sim.hero_selection import ALL_HEROES, resolve_hero
+from mage_knight_sdk.sim.native_runner import DEFAULT_SCENARIO_ID
+
+DEFAULT_ROLLOUT_STEPS = 128
 
 
 class RunningMeanStd:
@@ -73,6 +76,7 @@ _METRIC_DESCRIPTIONS: dict[str, str] = {
     "optimization/critic_loss": "MSE between value head predictions and actual returns. Lower = better state value estimates.",
     "optimization/action_count": "Total actions across all games in the sync batch. More = longer games = more training signal.",
     "episode/scenario_ended": "1.0 if the game ended naturally (scenario complete), 0.0 if hit max steps or error. Tracks completion rate.",
+    "episode/cities_conquered": "Number of cities conquered during the episode.",
 }
 
 
@@ -110,6 +114,7 @@ class _TBWriter:
         game_score: int | None = None,
         reward_breakdown: Any = None,
         normalized_terminal_fame: float = 0.0,
+        cities_conquered: int | None = None,
     ) -> None:
         if self._writer is None:
             return
@@ -122,6 +127,8 @@ class _TBWriter:
         self._writer.add_scalar("episode/fame_binary", 1.0 if fame > 0 else 0.0, episode)
         if game_score is not None:
             self._writer.add_scalar("episode/game_score", game_score, episode)
+        if cities_conquered is not None:
+            self._writer.add_scalar("episode/cities_conquered", cities_conquered, episode)
         self._writer.add_scalar("episode/scenario_ended", 1.0 if getattr(stats, "scenario_triggered", False) else 0.0, episode)
         self._writer.add_scalar("optimization/loss", stats.optimization.loss, episode)
         self._writer.add_scalar("optimization/entropy", stats.optimization.entropy, episode)
@@ -187,11 +194,13 @@ class _TBWriter:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Train a policy-gradient agent using the native Rust engine")
-    parser.add_argument("--episodes", type=int, default=100, help="Number of episodes to train")
+    parser.add_argument("--episodes", type=int, default=None, help="Number of episodes to train (default: 100; overrides phase episodes under --curriculum when set)")
     parser.add_argument("--seed", type=int, default=1, help="Base seed for game creation")
     parser.add_argument("--fixed-seed", action="store_true", help="Use the same seed every episode (for memorization tests)")
-    parser.add_argument("--max-steps", type=int, default=10000, help="Max steps per episode")
+    parser.add_argument("--max-steps", type=int, default=None, help="Max steps per episode (default: 10000; overrides phase max_steps under --curriculum when set)")
     parser.add_argument("--hero", default="random", help="Hero to play, or 'random' for seeded rotation (default: random)")
+    parser.add_argument("--scenario-id", default=DEFAULT_SCENARIO_ID, help=f"Solo scenario ID for Rust engine (default: {DEFAULT_SCENARIO_ID})")
+    parser.add_argument("--expansions", nargs="*", default=None, help="Optional expansion names to enable on top of scenario defaults (e.g. lost_legion krang)")
 
     parser.add_argument("--learning-rate", type=float, default=3e-4, help="Adam learning rate")
     parser.add_argument("--gamma", type=float, default=0.99, help="Discount factor")
@@ -199,6 +208,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
     parser.add_argument("--hidden-size", type=int, default=128, help="Hidden size for action scoring network")
     parser.add_argument("--device", default="auto", help="Torch device (auto, cpu, cuda, mps)")
+    parser.add_argument("--bf16", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable bfloat16 mixed precision autocast on CUDA (fails fast if unsupported; --no-bf16 disables on --resume)")
     parser.add_argument("--embedding-dim", type=int, default=16, help="Embedding dimension for entity IDs (default: 16)")
     parser.add_argument("--num-hidden-layers", type=int, default=1, help="Number of hidden layers in state/action encoders (default: 1)")
     parser.add_argument("--d-model", type=int, default=64, help="Attention dimension for entity pool encoders (default: 64)")
@@ -226,7 +236,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # PPO flags
     parser.add_argument("--ppo", action="store_true", help="Use PPO instead of REINFORCE")
-    parser.add_argument("--batch-episodes", type=int, default=64, help="Episodes per PPO update batch (default: 64)")
+    parser.add_argument("--batch-episodes", type=int, default=64, help="Episodes per PPO update batch (default: 64; also fallback for --num-envs)")
+    parser.add_argument("--num-envs", type=int, default=None, help="Number of parallel environments for vectorized --curriculum training (default: falls back to --batch-episodes)")
+    parser.add_argument("--rollout-steps", type=int, default=None, help=f"Fixed rollout horizon T per PPO update for vectorized --curriculum training (default: {DEFAULT_ROLLOUT_STEPS})")
     parser.add_argument("--ppo-epochs", type=int, default=4, help="PPO optimization epochs per batch (default: 4)")
     parser.add_argument("--clip-epsilon", type=float, default=0.2, help="PPO clip ratio (default: 0.2)")
     parser.add_argument("--gae-lambda", type=float, default=0.95, help="GAE lambda (default: 0.95)")
@@ -239,7 +251,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Curriculum learning
     curriculum_source = parser.add_mutually_exclusive_group()
-    curriculum_source.add_argument("--curriculum", default=None, help="Built-in curriculum schedule name (e.g. 'default'). Overrides --episodes, reward args, and --max-steps with per-phase values.")
+    curriculum_source.add_argument("--curriculum", default=None, help="Built-in curriculum schedule name (e.g. 'default'). Uses per-phase episodes, max_steps, and reward defaults unless explicitly overridden via CLI flags.")
     curriculum_source.add_argument("--curriculum-plan", default=None, help="Evaluation-derived adaptive curriculum JSON plan")
 
     # Combat oracle
@@ -273,34 +285,68 @@ def _resolve_reward_config(explicit_overrides: dict[str, float]) -> Any:
     return replace(RewardConfig(), **explicit_overrides)
 
 
+def _resolve_expansions(raw: list[str] | None) -> list[str] | None:
+    """Normalize space- or comma-separated --expansions CLI arguments."""
+    if not raw:
+        return None
+    parsed: list[str] = []
+    for item in raw:
+        for token in str(item).split(","):
+            stripped = token.strip()
+            if stripped:
+                parsed.append(stripped)
+    return parsed or None
+
+
 def _apply_curriculum_reward_overrides(
     schedule: Any,
     explicit_overrides: dict[str, float],
+    *,
+    explicit_episodes: int | None = None,
+    explicit_max_steps: int | None = None,
 ) -> Any:
-    """Apply explicit CLI reward overrides across every phase in a curriculum schedule."""
-    if not explicit_overrides:
+    """Apply explicit CLI reward, episode, and max_steps overrides across curriculum phases."""
+    if not explicit_overrides and explicit_episodes is None and explicit_max_steps is None:
         return schedule
-    return replace(
-        schedule,
-        phases=[
-            replace(phase, reward_config=replace(phase.reward_config, **explicit_overrides))
-            for phase in schedule.phases
-        ],
-    )
+    updated_phases = []
+    for phase in schedule.phases:
+        phase_kwargs: dict[str, Any] = {}
+        if explicit_overrides:
+            phase_kwargs["reward_config"] = replace(phase.reward_config, **explicit_overrides)
+        if explicit_episodes is not None:
+            phase_kwargs["episodes"] = explicit_episodes
+        if explicit_max_steps is not None:
+            phase_kwargs["max_steps"] = explicit_max_steps
+        updated_phases.append(replace(phase, **phase_kwargs))
+    return replace(schedule, phases=updated_phases)
 
 
 def _resolve_curriculum_hero(schedule: Any, hero_arg: str) -> str:
-    """Resolve and validate the concrete hero for vectorized curriculum training.
+    """Resolve and validate the hero selection for vectorized curriculum training.
 
-    WHY: Rust PyVecEnv currently accepts a single hero per vectorized env
-    (#1672 / #1681). Rejecting --hero random under built-in curricula prevents
-    silent collapse to 'arythea' while keeping run_config.json and startup
-    banners honest.
+    Adaptive curriculum plans pin a concrete hero; built-in curricula accept
+    either a concrete hero in ``ALL_HEROES`` or ``"random"`` (handled natively
+    by Rust ``PyVecEnv`` deterministic hero rotation).
     """
     normalized_arg = hero_arg.strip().lower()
     if schedule.hero is not None:
         schedule_hero = str(schedule.hero).strip().lower()
-        if not schedule_hero or schedule_hero == "random" or schedule_hero not in ALL_HEROES:
+        is_adaptive = bool(getattr(schedule, "source", None))
+        if is_adaptive:
+            if not schedule_hero or schedule_hero == "random" or schedule_hero not in ALL_HEROES:
+                raise ValueError(
+                    f"Invalid adaptive plan hero {schedule.hero!r}. "
+                    f"Expected one of: {', '.join(ALL_HEROES)}"
+                )
+        elif schedule_hero == "random":
+            if normalized_arg == "random":
+                return "random"
+            if not normalized_arg or normalized_arg not in ALL_HEROES:
+                raise ValueError(
+                    f"Unknown --hero {hero_arg!r}. Expected 'random' or one of: {', '.join(ALL_HEROES)}"
+                )
+            return normalized_arg
+        elif not schedule_hero or schedule_hero not in ALL_HEROES:
             raise ValueError(
                 f"Invalid adaptive plan hero {schedule.hero!r}. "
                 f"Expected one of: {', '.join(ALL_HEROES)}"
@@ -311,15 +357,11 @@ def _resolve_curriculum_hero(schedule: Any, hero_arg: str) -> str:
                 f"{schedule.hero!r}"
             )
         return schedule_hero
-    if not normalized_arg or normalized_arg == "random":
+    if normalized_arg == "random":
+        return "random"
+    if not normalized_arg or normalized_arg not in ALL_HEROES:
         raise ValueError(
-            "--curriculum requires an explicit --hero <name> (e.g. --hero arythea); "
-            "vectorized curriculum training does not support --hero random until "
-            "multi-hero PyVecEnv lands (#1672 / #1681)"
-        )
-    if normalized_arg not in ALL_HEROES:
-        raise ValueError(
-            f"Unknown --hero {hero_arg!r}. Expected one of: {', '.join(ALL_HEROES)}"
+            f"Unknown --hero {hero_arg!r}. Expected 'random' or one of: {', '.join(ALL_HEROES)}"
         )
     return normalized_arg
 
@@ -353,11 +395,27 @@ def _load_curriculum_schedule(args: argparse.Namespace) -> tuple[Any, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    explicit_episodes = args.episodes
+    explicit_max_steps = args.max_steps
+    explicit_rollout_steps = args.rollout_steps
+    args.episodes = explicit_episodes if explicit_episodes is not None else 100
+    args.max_steps = explicit_max_steps if explicit_max_steps is not None else 10000
+    args.rollout_steps = explicit_rollout_steps if explicit_rollout_steps is not None else DEFAULT_ROLLOUT_STEPS
+
     if args.episodes < 1:
         print("--episodes must be >= 1", file=sys.stderr)
         return 2
+    if args.max_steps < 1:
+        print("--max-steps must be >= 1", file=sys.stderr)
+        return 2
     if args.batch_episodes < 1:
         print("--batch-episodes must be >= 1", file=sys.stderr)
+        return 2
+    if args.rollout_steps < 1:
+        print("--rollout-steps must be >= 1", file=sys.stderr)
+        return 2
+    if args.num_envs is not None and args.num_envs < 1:
+        print("--num-envs must be >= 1", file=sys.stderr)
         return 2
 
     components = _load_rl_components()
@@ -373,6 +431,12 @@ def main(argv: list[str] | None = None) -> int:
 
     is_curriculum = bool(args.curriculum or args.curriculum_plan)
     if not is_curriculum:
+        if args.num_envs is not None or explicit_rollout_steps is not None:
+            print(
+                "--num-envs and --rollout-steps require vectorized --curriculum training",
+                file=sys.stderr,
+            )
+            return 2
         try:
             validate_reward_config_for_native(reward_config)
         except ValueError as error:
@@ -398,6 +462,8 @@ def main(argv: list[str] | None = None) -> int:
         resolved_schedule = _apply_curriculum_reward_overrides(
             schedule,
             explicit_reward_overrides,
+            explicit_episodes=explicit_episodes,
+            explicit_max_steps=explicit_max_steps,
         )
 
     resume_episode_offset = 0
@@ -407,8 +473,9 @@ def main(argv: list[str] | None = None) -> int:
             policy, resume_meta = ReinforcePolicy.load_checkpoint(
                 args.resume,
                 device_override=args.device,
+                use_bf16_override=args.bf16,
             )
-        except (FileNotFoundError, ValueError) as error:
+        except (FileNotFoundError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
         resume_episode_offset = resume_meta.get("episode", 0)
@@ -421,21 +488,22 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             verify_mk_python_versions()
-        except ValueError as error:
+            policy_config = PolicyGradientConfig(
+                gamma=args.gamma,
+                learning_rate=args.learning_rate,
+                entropy_coefficient=args.entropy_coef,
+                critic_coefficient=args.critic_coef,
+                hidden_size=args.hidden_size,
+                device=args.device,
+                embedding_dim=args.embedding_dim,
+                num_hidden_layers=args.num_hidden_layers,
+                d_model=args.d_model,
+                use_bf16=bool(args.bf16),
+            )
+            policy = ReinforcePolicy(policy_config)
+        except (ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
-        policy_config = PolicyGradientConfig(
-            gamma=args.gamma,
-            learning_rate=args.learning_rate,
-            entropy_coefficient=args.entropy_coef,
-            critic_coefficient=args.critic_coef,
-            hidden_size=args.hidden_size,
-            device=args.device,
-            embedding_dim=args.embedding_dim,
-            num_hidden_layers=args.num_hidden_layers,
-            d_model=args.d_model,
-        )
-        policy = ReinforcePolicy(policy_config)
 
     run_dir = _resolve_run_dir(args.checkpoint_dir, args.resume)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -445,7 +513,11 @@ def main(argv: list[str] | None = None) -> int:
 
     algo = "PPO" if args.ppo else "REINFORCE"
     if resolved_schedule is not None:
-        hero_display = resolved_schedule.hero
+        hero_display = (
+            "random (seeded rotation)"
+            if resolved_schedule.hero == "random"
+            else resolved_schedule.hero
+        )
     elif args.hero.lower() != "random":
         hero_display = args.hero
     else:
@@ -479,8 +551,20 @@ def main(argv: list[str] | None = None) -> int:
             f"scenario_trigger_bonus={reward_config.scenario_trigger_bonus}"
         )
 
-    if args.ppo:
-        print(f"PPO: batch_episodes={args.batch_episodes} ppo_epochs={args.ppo_epochs} clip={args.clip_epsilon} gae_lambda={args.gae_lambda}")
+    if args.ppo or resolved_schedule is not None:
+        bf16_active = getattr(policy, "_use_bf16", False)
+        if resolved_schedule is not None:
+            effective_envs = args.num_envs if args.num_envs is not None else args.batch_episodes
+            print(
+                f"PPO: num_envs={effective_envs} rollout_steps={args.rollout_steps} "
+                f"ppo_epochs={args.ppo_epochs} clip={args.clip_epsilon} "
+                f"gae_lambda={args.gae_lambda} bf16={bf16_active}"
+            )
+        else:
+            print(
+                f"PPO: batch_episodes={args.batch_episodes} ppo_epochs={args.ppo_epochs} "
+                f"clip={args.clip_epsilon} gae_lambda={args.gae_lambda} bf16={bf16_active}"
+            )
 
     if not args.resume:
         _write_run_manifest(
@@ -544,6 +628,9 @@ def _train_native_sequential(
     """Native Rust engine training loop — no WebSocket server needed."""
     from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game
 
+    scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
+    enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
+
     for episode in range(args.episodes):
         global_ep = resume_episode_offset + episode + 1
         seed = _episode_seed(args, global_ep - 1)
@@ -555,6 +642,8 @@ def _train_native_sequential(
             policy=policy,
             reward_config=reward_config,
             max_steps=args.max_steps,
+            scenario_id=scenario_id,
+            enabled_expansions=enabled_expansions,
         )
 
         if stats is None:
@@ -636,6 +725,8 @@ def _train_ppo_native(
     reward_normalizer = RunningMeanStd()
     if resume_reward_normalizer_state is not None:
         reward_normalizer.load_state_dict(resume_reward_normalizer_state)
+    scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
+    enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
 
     while episode_num < args.episodes:
         batch_size = min(args.batch_episodes, args.episodes - episode_num)
@@ -657,6 +748,8 @@ def _train_ppo_native(
                 policy=policy,
                 reward_config=reward_config,
                 max_steps=args.max_steps,
+                scenario_id=scenario_id,
+                enabled_expansions=enabled_expansions,
             )
 
             if result.outcome == "engine_error" or not transitions:
@@ -838,16 +931,16 @@ def _train_curriculum(
     resume_reward_normalizer_state: dict[str, Any] | None = None,
     resolved_schedule: Any | None = None,
 ) -> int:
-    """Train with curriculum learning: iterate phases, each with its own scenario + rewards."""
+    """Train with curriculum learning: iterate phases using fixed-horizon CSR PPO."""
     from mk_python import PyVecEnv
 
     from mage_knight_sdk.sim.rl.curriculum import CURRICULA
     from mage_knight_sdk.sim.rl.native_rl_runner import EpisodeTrainingStats
-    from mage_knight_sdk.sim.rl.policy_gradient import OptimizationStats, Transition, compute_gae
+    from mage_knight_sdk.sim.rl.policy_gradient import OptimizationStats
     from mage_knight_sdk.sim.rl.vec_env_runner import (
-        EpisodeBuffers,
-        collect_vecenv_rollout,
-        vec_transition_to_transition,
+        EpisodeTracker,
+        collect_fixed_horizon_rollout,
+        compute_gae_matrix,
     )
 
     schedule = (
@@ -860,11 +953,20 @@ def _train_curriculum(
     if resume_reward_normalizer_state is not None:
         reward_normalizer.load_state_dict(resume_reward_normalizer_state)
     hero = _resolve_curriculum_hero(schedule, args.hero)
+    rollout_steps = int(getattr(args, "rollout_steps", DEFAULT_ROLLOUT_STEPS))
+    num_envs_arg = getattr(args, "num_envs", None)
+    num_envs = int(num_envs_arg) if num_envs_arg is not None else int(args.batch_episodes)
+    scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
+    enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
 
     for phase_idx, phase in enumerate(schedule.phases):
         print(f"\n{'=' * 88}")
         print(f"Phase {phase_idx + 1}/{len(schedule.phases)}: {phase.name}")
-        print(f"  Scenario: {phase.scenario.kind} | Episodes: {phase.episodes} | Max steps: {phase.max_steps}")
+        print(
+            f"  Scenario: {phase.scenario.kind} ({scenario_id}) | "
+            f"Envs: {num_envs} × T={rollout_steps} | "
+            f"Episodes: {phase.episodes} | Max steps: {phase.max_steps}"
+        )
         print(
             "  Rewards: "
             f"fame_scale={phase.reward_config.fame_delta_scale} "
@@ -879,7 +981,6 @@ def _train_curriculum(
         print(f"{'=' * 88}")
 
         scenario_json = phase.scenario.to_rust_json()
-        num_envs = args.batch_episodes
         vec_env = PyVecEnv(
             num_envs=num_envs,
             base_seed=args.seed + global_ep,
@@ -891,19 +992,21 @@ def _train_curriculum(
             early_term_fame_step=phase.resolve_early_term_fame_step(
                 args.early_term_fame_step,
             ),
+            scenario_id=scenario_id,
+            enabled_expansions=enabled_expansions,
         )
 
-        episode_buffers = EpisodeBuffers()
+        tracker = EpisodeTracker()
         phase_episodes_done = 0
-        # Target steps per collection ≈ batch_episodes * max_steps (collect ~1 batch worth)
-        steps_per_collect = num_envs * phase.max_steps
 
         while phase_episodes_done < phase.episodes:
-            # Collect rollout
-            result = collect_vecenv_rollout(
-                vec_env, policy, phase.reward_config,
-                total_steps=steps_per_collect,
-                episode_buffers=episode_buffers,
+            prev_global_ep = global_ep
+            result = collect_fixed_horizon_rollout(
+                vec_env,
+                policy,
+                phase.reward_config,
+                rollout_steps=rollout_steps,
+                tracker=tracker,
             )
 
             for failed_meta in result.failed_episode_metas:
@@ -911,7 +1014,7 @@ def _train_curriculum(
                 phase_episodes_done += 1
                 failure_stats = EpisodeTrainingStats(
                     outcome="engine_error",
-                    steps=len(failed_meta.action_indices),
+                    steps=failed_meta.steps or len(failed_meta.action_indices),
                     total_reward=0.0,
                     optimization=OptimizationStats(
                         loss=0.0,
@@ -929,53 +1032,40 @@ def _train_curriculum(
                     phase_name=phase.name,
                     phase_index=phase_idx,
                     termination_cause=failed_meta.termination_cause,
+                    hero=failed_meta.hero or None,
+                    cities_conquered=failed_meta.cities_conquered,
                 )
 
-            if not result.episodes:
-                continue
+            rollout_batch = result.batch
+            valid_mask = rollout_batch.valid_mask
+            returns: np.ndarray | None = None
+            if bool(valid_mask.any()):
+                valid_raw_rewards = rollout_batch.rewards[valid_mask]
+                reward_normalizer.update(valid_raw_rewards.tolist())
+                scale = reward_normalizer.normalize_component(1.0)
+                norm_rewards = (
+                    rollout_batch.rewards.astype(np.float64) * scale
+                ).astype(np.float32)
 
-            # Convert VecTransitions → standard Transitions for PPO
-            episodes_data = []
-            terminated_flags = []
-            for ep_transitions, meta in zip(result.episodes, result.episode_metas):
-                standard = [vec_transition_to_transition(vt) for vt in ep_transitions]
-                episodes_data.append(standard)
-                terminated_flags.append(not meta.truncated)
-
-            # PPO optimization
-            if episodes_data:
-                # Normalize rewards for GAE computation (keep raw rewards for logging)
-                all_raw_rewards = [t.reward for ep in episodes_data for t in ep]
-                reward_normalizer.update(all_raw_rewards)
-                normalized_episodes: list[list[Any]] = []
-                for ep in episodes_data:
-                    raw_rewards = [t.reward for t in ep]
-                    norm_rewards = reward_normalizer.normalize(raw_rewards)
-                    normalized_episodes.append([
-                        Transition(
-                            encoded_step=t.encoded_step,
-                            action_index=t.action_index,
-                            log_prob=t.log_prob,
-                            value=t.value,
-                            reward=nr,
-                            bootstrap_value=t.bootstrap_value,
-                        )
-                        for t, nr in zip(ep, norm_rewards)
-                    ])
-
-                transitions_flat, advantages, returns = compute_gae(
-                    normalized_episodes, args.gamma, args.gae_lambda,
-                    terminated=terminated_flags,
+                advantages, returns = compute_gae_matrix(
+                    rollout_batch,
+                    args.gamma,
+                    args.gae_lambda,
+                    rewards=norm_rewards,
                 )
 
                 # Linear LR decay (based on total progress across all phases)
                 if getattr(args, "lr_decay", False):
                     total_episodes = sum(p.episodes for p in schedule.phases)
-                    progress_remaining = 1.0 - global_ep / (resume_episode_offset + total_episodes)
+                    progress_remaining = 1.0 - global_ep / max(
+                        resume_episode_offset + total_episodes, 1,
+                    )
                     policy.update_learning_rate(progress_remaining)
 
-                opt_stats = policy.optimize_ppo(
-                    transitions_flat, advantages, returns,
+                opt_stats = policy.optimize_ppo_batch(
+                    rollout_batch,
+                    advantages=advantages,
+                    returns=returns,
                     clip_epsilon=args.clip_epsilon,
                     ppo_epochs=args.ppo_epochs,
                     max_grad_norm=args.max_grad_norm,
@@ -990,12 +1080,12 @@ def _train_curriculum(
                     entropy=0.0, action_count=0,
                 )
 
-            # Log each completed episode
-            for ep_transitions, meta in zip(result.episodes, result.episode_metas):
+            # Log each completed episode from this rollout horizon
+            for meta in result.episode_metas:
                 global_ep += 1
                 phase_episodes_done += 1
-                total_reward = sum(vt.reward for vt in ep_transitions)
-                steps = len(ep_transitions)
+                total_reward = meta.total_reward
+                steps = meta.steps or len(meta.action_indices)
 
                 stats = EpisodeTrainingStats(
                     outcome="ended" if not meta.truncated else "max_steps",
@@ -1017,6 +1107,8 @@ def _train_curriculum(
                     normalized_terminal_fame=reward_normalizer.normalize_component(
                         meta.reward_breakdown.terminal_fame,
                     ),
+                    hero=meta.hero or None,
+                    cities_conquered=meta.cities_conquered,
                 )
 
                 if tb is not None:
@@ -1029,6 +1121,7 @@ def _train_curriculum(
                         normalized_terminal_fame=reward_normalizer.normalize_component(
                             meta.reward_breakdown.terminal_fame,
                         ),
+                        cities_conquered=meta.cities_conquered,
                     )
                     wounds_per_combat = (
                         meta.total_wounds / meta.combats_entered
@@ -1057,13 +1150,19 @@ def _train_curriculum(
                     f"ent={opt_stats.entropy:.2f}"
                 )
 
-            # Log explained variance for the batch
-            if tb is not None and episodes_data:
-                batch_values = [t.value for t in transitions_flat]
-                tb.log_explained_variance(global_ep, returns, batch_values)
+            # Log explained variance for the rollout batch when episodes advanced
+            if tb is not None and returns is not None and result.episode_metas:
+                tb.log_explained_variance(
+                    global_ep,
+                    returns[valid_mask].tolist(),
+                    rollout_batch.values[valid_mask].tolist(),
+                )
 
             # Checkpoint at interval
-            if args.checkpoint_every > 0 and global_ep % args.checkpoint_every < len(result.episodes):
+            if (
+                args.checkpoint_every > 0
+                and (global_ep // args.checkpoint_every) > (prev_global_ep // args.checkpoint_every)
+            ):
                 cp_path = checkpoint_dir / f"policy_ep_{global_ep:06d}.pt"
                 policy.save_checkpoint(
                     cp_path,
@@ -1262,6 +1361,8 @@ def _append_metrics_log(
     achievement_breakdown: dict[str, int] | None = None,
     termination_cause: str | None = None,
     normalized_terminal_fame: float = 0.0,
+    hero: str | None = None,
+    cities_conquered: int | None = None,
 ) -> None:
     """Write metrics from EpisodeTrainingStats."""
     explore_fame = tiles_explored * 1
@@ -1295,6 +1396,10 @@ def _append_metrics_log(
             "effective_entropy_coef": getattr(stats.optimization, "effective_entropy_coef", 0.0),
         },
     }
+    if hero is not None:
+        record["hero"] = hero
+    if cities_conquered is not None:
+        record["cities_conquered"] = cities_conquered
     if game_score is not None:
         record["game_score"] = game_score
     if achievement_breakdown is not None:

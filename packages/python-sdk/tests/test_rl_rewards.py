@@ -332,21 +332,30 @@ class TensorBoardFameMetricTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
+            metrics_path = tmp_path / "metrics.ndjson"
             _train_curriculum(
                 args=args,
                 policy=policy,
                 checkpoint_dir=tmp_path / "ckpts",
-                metrics_path=tmp_path / "metrics.ndjson",
+                metrics_path=metrics_path,
                 tb=tb,
                 resolved_schedule=schedule,
             )
+            records = [json.loads(line) for line in metrics_path.read_text(encoding="utf-8").splitlines()]
 
+        episodes_logged = len(records)
+        self.assertGreaterEqual(episodes_logged, 1)
+        expected_steps = list(range(1, episodes_logged + 1))
         game_score_calls = [c for c in recorder.calls if c[0] == "episode/game_score"]
         self.assertEqual(
-            len(game_score_calls),
-            1,
+            [c[2] for c in game_score_calls],
+            expected_steps,
             f"Expected episode/game_score to be logged once per episode, got {game_score_calls}",
         )
+        cities_calls = [c for c in recorder.calls if c[0] == "episode/cities_conquered"]
+        self.assertEqual([c[2] for c in cities_calls], expected_steps)
+        self.assertEqual(records[0]["hero"], "arythea")
+        self.assertIn("cities_conquered", records[0])
 
 
 class _DeterministicTestPolicy(ReinforcePolicy):
@@ -423,7 +432,7 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
     def test_native_and_vec_ppo_match_per_step_and_terminal_cards_bonus(self) -> None:
         from mk_python import PyVecEnv
         from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game_ppo
-        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
 
         shared_rewards = RewardConfig(
             fame_delta_scale=1.5,
@@ -482,27 +491,36 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
             commerce_oracle=False,
             early_term_fame_step=0,
         )
-        vec_collection = collect_vecenv_rollout(
+        vec_collection = collect_fixed_horizon_rollout(
             vec_env,
             _DeterministicTestPolicy(make_selector()),
             shared_rewards,
-            total_steps=120,
+            rollout_steps=120,
         )
 
         self.assertFalse(native_terminated)
         self.assertEqual(vec_collection.total_episodes, 1)
-        vec_transitions = vec_collection.episodes[0]
+        vec_batch = vec_collection.batch
         vec_meta = vec_collection.episode_metas[0]
 
-        self.assertEqual(len(native_transitions), len(vec_transitions))
-        for idx, (nt, vt) in enumerate(zip(native_transitions, vec_transitions)):
+        self.assertEqual(len(native_transitions), vec_batch.num_steps)
+        for idx, nt in enumerate(native_transitions):
             self.assertAlmostEqual(
                 nt.reward,
-                vt.reward,
-                places=6,
+                float(vec_batch.rewards[idx, 0]),
+                places=5,
                 msg=f"Step {idx} reward mismatch between native and vec PPO",
             )
-            self.assertEqual(nt.bootstrap_value, vt.bootstrap_value)
+            if idx == len(native_transitions) - 1:
+                self.assertTrue(bool(vec_batch.truncated[idx, 0]))
+                self.assertAlmostEqual(
+                    nt.bootstrap_value or 0.0,
+                    float(vec_batch.bootstrap_values[idx, 0]),
+                    places=5,
+                )
+            else:
+                self.assertIsNone(nt.bootstrap_value)
+                self.assertFalse(bool(vec_batch.truncated[idx, 0]))
 
         self.assertGreater(vec_meta.reward_breakdown.cards_remaining_bonus, 0.0)
         self.assertAlmostEqual(
@@ -520,7 +538,7 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
             run_native_rl_game,
             run_native_rl_game_ppo,
         )
-        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
 
         rewards = RewardConfig(
             fame_delta_scale=1.2,
@@ -581,17 +599,17 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
             commerce_oracle=False,
             early_term_fame_step=0,
         )
-        vec_collection = collect_vecenv_rollout(
+        vec_collection = collect_fixed_horizon_rollout(
             vec_env,
             _DeterministicTestPolicy(make_selector(seed)),
             rewards,
-            total_steps=reinforce_result.steps,
+            rollout_steps=reinforce_result.steps,
         )
 
         self.assertEqual(reinforce_result.outcome, "ended")
         self.assertTrue(native_terminated)
         self.assertEqual(vec_collection.total_episodes, 1)
-        vec_transitions = vec_collection.episodes[0]
+        vec_batch = vec_collection.batch
         vec_meta = vec_collection.episode_metas[0]
         self.assertFalse(vec_meta.truncated)
         self.assertEqual(vec_meta.termination_cause, "natural_end")
@@ -599,11 +617,16 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
         self.assertGreater(vec_meta.reward_breakdown.cards_remaining_bonus, 0.0)
         self.assertEqual(vec_meta.reward_breakdown.terminal_bonus, 5.0)
 
-        self.assertEqual(len(native_transitions), len(vec_transitions))
-        for idx, (nt, vt) in enumerate(zip(native_transitions, vec_transitions)):
-            self.assertAlmostEqual(nt.reward, vt.reward, places=6, msg=f"Step {idx} mismatch")
+        self.assertEqual(len(native_transitions), vec_batch.num_steps)
+        for idx, nt in enumerate(native_transitions):
+            self.assertAlmostEqual(
+                nt.reward,
+                float(vec_batch.rewards[idx, 0]),
+                places=5,
+                msg=f"Step {idx} mismatch",
+            )
             self.assertIsNone(nt.bootstrap_value)
-            self.assertIsNone(vt.bootstrap_value)
+            self.assertFalse(bool(vec_batch.truncated[idx, 0]))
 
         self.assertEqual(reinforce_result.reward_breakdown, vec_meta.reward_breakdown)
         self.assertEqual(native_result.reward_breakdown, vec_meta.reward_breakdown)
@@ -1348,22 +1371,37 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
 
-    def test_builtin_curriculum_rejects_omitted_or_random_hero_before_creating_run_dir(self) -> None:
+    def test_builtin_curriculum_supports_omitted_or_random_hero_and_records_manifest(self) -> None:
         import contextlib
         import io
         from unittest.mock import patch
         from mage_knight_sdk.cli.train_rl import main
 
         for extra_args in ([], ["--hero", "random"], ["--hero", "RANDOM"]):
+            captured_schedules: list[CurriculumSchedule | None] = []
+
+            def fake_train_curriculum(
+                _args: argparse.Namespace,
+                _policy: ReinforcePolicy,
+                _checkpoint_dir: Path,
+                _metrics_path: Path,
+                _tb: _TBWriter | None = None,
+                _resume_offset: int = 0,
+                _resume_norm: dict[str, object] | None = None,
+                resolved_schedule: CurriculumSchedule | None = None,
+            ) -> int:
+                captured_schedules.append(resolved_schedule)
+                return 0
+
             with self.subTest(extra_args=extra_args), tempfile.TemporaryDirectory() as tmp:
-                run_dir = Path(tmp) / "should_not_exist"
-                stderr = io.StringIO()
+                run_dir = Path(tmp) / "random_hero_run"
+                stdout = io.StringIO()
                 with (
                     patch(
                         "mage_knight_sdk.cli.train_rl._train_curriculum",
-                        side_effect=AssertionError("must reject --hero random before training"),
+                        side_effect=fake_train_curriculum,
                     ),
-                    contextlib.redirect_stderr(stderr),
+                    contextlib.redirect_stdout(stdout),
                 ):
                     rc = main([
                         "--curriculum",
@@ -1372,9 +1410,136 @@ class CurriculumHeroValidationTest(unittest.TestCase):
                         str(run_dir),
                         *extra_args,
                     ])
+                self.assertEqual(rc, 0)
+                manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+                self.assertEqual(manifest["curriculum"]["hero"], "random")
+                self.assertIn("hero=random (seeded rotation)", stdout.getvalue())
+                self.assertEqual(len(captured_schedules), 1)
+                assert captured_schedules[0] is not None
+                self.assertEqual(captured_schedules[0].hero, "random")
+
+    def test_cli_vectorized_flags_scenario_expansions_rollout_steps_and_num_envs(self) -> None:
+        from unittest.mock import patch
+        import mk_python
+        from mage_knight_sdk.cli.train_rl import main
+
+        real_vec_env = mk_python.PyVecEnv
+        recorded_vec_kwargs: list[dict[str, Any]] = []
+
+        def recording_vec_env(*args: Any, **kwargs: Any) -> Any:
+            recorded_vec_kwargs.append(dict(kwargs))
+            return real_vec_env(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "solo_conquest_run"
+            with patch.object(mk_python, "PyVecEnv", side_effect=recording_vec_env):
+                rc = main([
+                    "--ppo",
+                    "--curriculum", "default",
+                    "--scenario-id", "solo_conquest",
+                    "--expansions", "krang",
+                    "--hero", "random",
+                    "--num-envs", "4",
+                    "--rollout-steps", "4",
+                    "--episodes", "4",
+                    "--max-steps", "4",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--early-term-fame-step", "0",
+                    "--no-combat-oracle",
+                    "--no-commerce-oracle",
+                    "--device", "cpu",
+                    "--hidden-size", "32",
+                    "--embedding-dim", "8",
+                    "--d-model", "32",
+                    "--checkpoint-dir", str(run_dir),
+                    "--no-final-checkpoint",
+                ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(recorded_vec_kwargs), 1)
+            self.assertEqual(recorded_vec_kwargs[0]["scenario_id"], "solo_conquest")
+            self.assertEqual(recorded_vec_kwargs[0]["enabled_expansions"], ["krang"])
+            self.assertEqual(recorded_vec_kwargs[0]["hero"], "random")
+            self.assertEqual(recorded_vec_kwargs[0]["num_envs"], 4)
+            self.assertEqual(recorded_vec_kwargs[0]["max_steps"], 4)
+
+            manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["cli"]["scenario_id"], "solo_conquest")
+            self.assertEqual(manifest["cli"]["expansions"], ["krang"])
+            self.assertEqual(manifest["cli"]["rollout_steps"], 4)
+            self.assertEqual(manifest["cli"]["num_envs"], 4)
+            lines = (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+            self.assertGreaterEqual(len(lines), 4)
+            records = [json.loads(line) for line in lines]
+            heroes_seen = {rec["hero"] for rec in records}
+            self.assertGreaterEqual(len(heroes_seen), 2)
+            for rec in records:
+                self.assertIn("cities_conquered", rec)
+                self.assertGreaterEqual(rec["cities_conquered"], 0)
+
+    def test_cli_non_curriculum_forwards_scenario_expansions_and_rejects_vec_only_flags(self) -> None:
+        import contextlib
+        import io
+        from unittest.mock import patch
+        import mk_python
+        from mage_knight_sdk.cli.train_rl import main
+
+        # 1. --num-envs and --rollout-steps fail fast on non-curriculum paths before mkdir.
+        for bad_flags in (["--num-envs", "4"], ["--rollout-steps", "16"]):
+            with self.subTest(bad_flags=bad_flags), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "should_not_exist"
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    rc = main([
+                        "--ppo",
+                        "--episodes", "1",
+                        "--checkpoint-dir", str(run_dir),
+                        *bad_flags,
+                    ])
                 self.assertEqual(rc, 2)
-                self.assertIn("--hero", stderr.getvalue())
+                self.assertIn("require vectorized --curriculum", stderr.getvalue())
                 self.assertFalse(run_dir.exists())
+
+        # 2. --scenario-id and --expansions reach GameEngine on both native PPO and REINFORCE.
+        real_engine = mk_python.GameEngine
+        for mode_label, extra_flags in (
+            ("native_ppo", ["--ppo", "--batch-episodes", "1", "--ppo-epochs", "1"]),
+            ("native_reinforce", []),
+        ):
+            recorded_engine_kwargs: list[dict[str, Any]] = []
+
+            def recording_engine(*args: Any, **kwargs: Any) -> Any:
+                recorded_engine_kwargs.append(dict(kwargs))
+                return real_engine(*args, **kwargs)
+
+            with self.subTest(mode=mode_label), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / mode_label
+                with patch(
+                    "mage_knight_sdk.sim.rl.native_rl_runner._get_engine_class",
+                    return_value=recording_engine,
+                ):
+                    rc = main([
+                        *extra_flags,
+                        "--scenario-id", "solo_conquest",
+                        "--expansions", "krang",
+                        "--episodes", "1",
+                        "--max-steps", "3",
+                        "--hero", "krang",
+                        "--device", "cpu",
+                        "--hidden-size", "32",
+                        "--embedding-dim", "8",
+                        "--d-model", "32",
+                        "--checkpoint-dir", str(run_dir),
+                        "--no-final-checkpoint",
+                    ])
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(recorded_engine_kwargs), 1)
+                self.assertEqual(recorded_engine_kwargs[0]["scenario_id"], "solo_conquest")
+                self.assertEqual(recorded_engine_kwargs[0]["enabled_expansions"], ["krang"])
+                self.assertEqual(recorded_engine_kwargs[0]["hero"], "krang")
+                lines = (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(lines), 1)
+                self.assertEqual(json.loads(lines[0])["outcome"], "max_steps")
 
     def test_builtin_curriculum_explicit_hero_updates_banner_and_manifest(self) -> None:
         import contextlib
@@ -1521,8 +1686,9 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         parsed = _build_parser().parse_args(default_argv)
         self.assertEqual(parsed.curriculum, "default")
         self.assertEqual(parsed.hero, "arythea")
+        self.assertIsNone(parsed.episodes)
 
-    def test_scripts_train_preflight_rejects_random_hero_before_creating_run_dir(self) -> None:
+    def test_scripts_train_preflight_rejects_invalid_hero_before_creating_run_dir(self) -> None:
         import os
         import subprocess
         import sys
@@ -1543,7 +1709,7 @@ class CurriculumHeroValidationTest(unittest.TestCase):
             env["PATH"] = f"{stub_bin}:{Path(sys.executable).parent}:{env.get('PATH', '')}"
 
             proc = subprocess.run(
-                ["bash", str(train_script), "start", "bad-hero-run", "--", "--hero", "random"],
+                ["bash", str(train_script), "start", "bad-hero-run", "--", "--hero", "not_a_hero"],
                 env=env,
                 capture_output=True,
                 text=True,

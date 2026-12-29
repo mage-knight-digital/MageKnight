@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+import contextlib
 from dataclasses import asdict, dataclass
+import os
 from pathlib import Path
 import random
-from typing import Any
+import tempfile
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -31,6 +35,9 @@ from .vocabularies import (
     UNIT_VOCAB,
     Vocabulary,
 )
+
+if TYPE_CHECKING:
+    from .vec_env_runner import RolloutBatch
 
 
 # v14 vocabulary / v4 encoding:
@@ -170,6 +177,7 @@ class PolicyGradientConfig:
     embedding_dim: int = 16
     num_hidden_layers: int = 1
     d_model: int = 64
+    use_bf16: bool = False
 
 
 @dataclass(frozen=True)
@@ -252,6 +260,95 @@ class Transition:
     bootstrap_value: float | None = None
 
 
+def _to_tensor(value: Any, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    """Zero-copy wrap arrays/tensors and move/cast only when needed."""
+    tensor = torch.as_tensor(value)
+    if tensor.dtype != dtype or tensor.device != device:
+        tensor = tensor.to(device=device, dtype=dtype)
+    return tensor
+
+
+def _to_float_tensor(value: Any, device: torch.device) -> torch.Tensor:
+    return _to_tensor(value, device, torch.float32)
+
+
+def _to_long_tensor(value: Any, device: torch.device) -> torch.Tensor:
+    return _to_tensor(value, device, torch.long)
+
+
+def _cuda_device_context(device: torch.device) -> contextlib.AbstractContextManager[Any]:
+    if device.type == "cuda" and device.index is not None:
+        return torch.cuda.device(device)
+    return contextlib.nullcontext()
+
+
+def expand_csr_gather_indices(
+    starts: torch.Tensor,
+    counts: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Expand per-slot CSR ``(starts, counts)`` into flat ``(slot_idx, gather_idx)`` pairs."""
+    device = counts.device
+    slot_idx = torch.repeat_interleave(
+        torch.arange(counts.shape[0], device=device, dtype=torch.long),
+        counts,
+    )
+    if slot_idx.numel() == 0:
+        return slot_idx, slot_idx
+    slot_base = counts.cumsum(0) - counts
+    local_pos = (
+        torch.arange(slot_idx.shape[0], device=device, dtype=torch.long)
+        - slot_base[slot_idx]
+    )
+    return slot_idx, starts[slot_idx] + local_pos
+
+
+def compute_gae_arrays(
+    rewards: np.ndarray,
+    values: np.ndarray,
+    dones: np.ndarray,
+    truncated: np.ndarray,
+    panicked: np.ndarray,
+    bootstrap_values: np.ndarray,
+    final_values: np.ndarray,
+    valid_mask: np.ndarray,
+    gamma: float,
+    gae_lambda: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Single vectorized GAE core shared by ``compute_gae`` and ``compute_gae_matrix``."""
+    rew = np.asarray(rewards, dtype=np.float64)
+    vals = np.asarray(values, dtype=np.float64)
+    bootstraps = np.asarray(bootstrap_values, dtype=np.float64)
+    final_vals = np.asarray(final_values, dtype=np.float64)
+
+    t_steps, n_envs = rew.shape
+    advantages = np.zeros((t_steps, n_envs), dtype=np.float64)
+    gae = np.zeros(n_envs, dtype=np.float64)
+
+    for t in range(t_steps - 1, -1, -1):
+        done_t = dones[t]
+        trunc_t = truncated[t]
+        panic_t = panicked[t]
+        done_or_panic = done_t | panic_t
+
+        ongoing_next = final_vals if t == t_steps - 1 else vals[t + 1]
+        is_trunc_bootstrap = done_t & trunc_t & ~panic_t
+        next_value = np.where(
+            ~done_or_panic,
+            ongoing_next,
+            np.where(is_trunc_bootstrap, bootstraps[t], 0.0),
+        )
+        next_nonterminal = (~done_or_panic).astype(np.float64)
+
+        delta = rew[t] + gamma * next_value - vals[t]
+        gae = delta + gamma * gae_lambda * next_nonterminal * gae
+        advantages[t] = gae
+
+    returns = advantages + vals
+    advantages = np.where(valid_mask, advantages, 0.0)
+    returns = np.where(valid_mask, returns, 0.0)
+    return advantages, returns
+
+
 def _build_encoder(input_dim: int, hidden_size: int, num_layers: int) -> nn.Sequential:
     if num_layers < 1:
         raise ValueError(f"num_layers must be >= 1, got {num_layers}")
@@ -312,7 +409,7 @@ class EntityPoolEncoder(nn.Module):
         """
         B, L, _ = x.shape
         if L == 0:
-            z = torch.zeros(B, self.d_model, device=x.device)
+            z = torch.zeros(B, self.d_model, device=x.device, dtype=x.dtype)
             return z, x.new_zeros(B, 0, self.d_model)
 
         h = self.input_proj(x)  # (B, L, d_model)
@@ -325,10 +422,10 @@ class EntityPoolEncoder(nn.Module):
         summary, _ = self.pma_attn(query, h, h, key_padding_mask=safe_pad_mask)
         summary = self.pma_norm(summary.squeeze(1))  # (B, d_model)
         # Zero out summaries for samples with no real entities
-        summary = summary * any_valid.unsqueeze(-1).float()
+        summary = summary * any_valid.unsqueeze(-1).to(summary.dtype)
 
         # Zero out padded positions in per-entity embeddings
-        h = h * mask.unsqueeze(-1).float()
+        h = h * mask.unsqueeze(-1).to(h.dtype)
         return summary, h
 
 
@@ -380,7 +477,7 @@ class CrossAttentionScorer(nn.Module):
             attn_out, _ = self.cross_attn(
                 queries, entity_seq, entity_seq, key_padding_mask=safe_pad_mask,
             )
-            attn_out = attn_out * any_valid.view(B, 1, 1).float()
+            attn_out = attn_out * any_valid.view(B, 1, 1).to(attn_out.dtype)
         # WHY: Residual preserves action identity when 0 or 1 entities exist
         # without widening scoring_mlp (preserving checkpoint tensor shapes).
         enriched = self.cross_norm(queries + attn_out)  # (B, A, d_model)
@@ -487,7 +584,7 @@ class _EmbeddingActionScoringNetwork(nn.Module):
         _run_pool(self.hand_pool_enc, h_x, h_m, 0)
 
         # Pool 6: deck cards (embedding only)
-        # NOTE: order must match forward_batch / _encode_state_inputs_batched
+        # NOTE: order must match forward_batch
         if sf.deck_card_ids:
             dk_ids = torch.tensor(sf.deck_card_ids, dtype=torch.long, device=device)
             dk_x = self.card_emb(dk_ids).unsqueeze(0)
@@ -588,259 +685,6 @@ class _EmbeddingActionScoringNetwork(nn.Module):
 
         return state_input, entity_seq, entity_mask
 
-    def _precompute_state_raw_tensors(
-        self, transitions: list[Transition], device: torch.device,
-    ) -> dict[str, Any]:
-        """Convert transition state features into raw tensors (no embedding lookups).
-
-        This is called once before the PPO epoch loop. The expensive
-        Python→tensor conversion happens here; embedding lookups are deferred
-        to ``_encode_state_inputs_batched`` so gradients flow through them.
-        """
-        scalars = torch.tensor(
-            [t.encoded_step.state.scalars for t in transitions],
-            dtype=torch.float32, device=device,
-        )  # (N, STATE_SCALAR_DIM)
-        mode_ids = torch.tensor(
-            [t.encoded_step.state.mode_id for t in transitions],
-            dtype=torch.long, device=device,
-        )  # (N,)
-        terrain_ids = torch.tensor(
-            [t.encoded_step.state.current_terrain_id for t in transitions],
-            dtype=torch.long, device=device,
-        )  # (N,)
-        site_type_ids = torch.tensor(
-            [t.encoded_step.state.current_site_type_id for t in transitions],
-            dtype=torch.long, device=device,
-        )  # (N,)
-
-        # Variable-length pools — store as lists of per-transition tensors
-        hand_card_ids: list[torch.Tensor] = []
-        deck_card_ids: list[torch.Tensor] = []
-        discard_card_ids: list[torch.Tensor] = []
-        unit_ids: list[torch.Tensor] = []
-        unit_scalars: list[torch.Tensor] = []
-        combat_enemy_ids: list[torch.Tensor] = []
-        combat_enemy_scalars: list[torch.Tensor] = []
-        skill_ids: list[torch.Tensor] = []
-        visible_site_ids: list[torch.Tensor] = []
-        visible_site_scalars: list[torch.Tensor] = []
-        map_enemy_ids: list[torch.Tensor] = []
-        map_enemy_scalars: list[torch.Tensor] = []
-        revealed_hex_terrain_ids: list[torch.Tensor] = []
-        revealed_hex_scalars: list[torch.Tensor] = []
-
-        for t in transitions:
-            sf = t.encoded_step.state
-            hand_card_ids.append(
-                torch.tensor(sf.hand_card_ids, dtype=torch.long, device=device)
-                if sf.hand_card_ids else torch.empty(0, dtype=torch.long, device=device)
-            )
-            deck_card_ids.append(
-                torch.tensor(sf.deck_card_ids, dtype=torch.long, device=device)
-                if sf.deck_card_ids else torch.empty(0, dtype=torch.long, device=device)
-            )
-            discard_card_ids.append(
-                torch.tensor(sf.discard_card_ids, dtype=torch.long, device=device)
-                if sf.discard_card_ids else torch.empty(0, dtype=torch.long, device=device)
-            )
-            unit_ids.append(
-                torch.tensor(sf.unit_ids, dtype=torch.long, device=device)
-                if sf.unit_ids else torch.empty(0, dtype=torch.long, device=device)
-            )
-            unit_scalars.append(
-                torch.tensor(sf.unit_scalars, dtype=torch.float32, device=device)
-                if sf.unit_scalars else torch.empty(0, UNIT_SCALAR_DIM, dtype=torch.float32, device=device)
-            )
-            combat_enemy_ids.append(
-                torch.tensor(sf.combat_enemy_ids, dtype=torch.long, device=device)
-                if sf.combat_enemy_ids else torch.empty(0, dtype=torch.long, device=device)
-            )
-            combat_enemy_scalars.append(
-                torch.tensor(sf.combat_enemy_scalars, dtype=torch.float32, device=device)
-                if sf.combat_enemy_scalars else torch.empty(0, COMBAT_ENEMY_SCALAR_DIM, dtype=torch.float32, device=device)
-            )
-            skill_ids.append(
-                torch.tensor(sf.skill_ids, dtype=torch.long, device=device)
-                if sf.skill_ids else torch.empty(0, dtype=torch.long, device=device)
-            )
-            visible_site_ids.append(
-                torch.tensor(sf.visible_site_ids, dtype=torch.long, device=device)
-                if sf.visible_site_ids else torch.empty(0, dtype=torch.long, device=device)
-            )
-            visible_site_scalars.append(
-                torch.tensor(sf.visible_site_scalars, dtype=torch.float32, device=device)
-                if sf.visible_site_scalars else torch.empty(0, SITE_SCALAR_DIM, dtype=torch.float32, device=device)
-            )
-            map_enemy_ids.append(
-                torch.tensor(sf.map_enemy_ids, dtype=torch.long, device=device)
-                if sf.map_enemy_ids else torch.empty(0, dtype=torch.long, device=device)
-            )
-            map_enemy_scalars.append(
-                torch.tensor(sf.map_enemy_scalars, dtype=torch.float32, device=device)
-                if sf.map_enemy_scalars else torch.empty(0, MAP_ENEMY_SCALAR_DIM, dtype=torch.float32, device=device)
-            )
-            revealed_hex_terrain_ids.append(
-                torch.tensor(sf.revealed_hex_terrain_ids, dtype=torch.long, device=device)
-                if sf.revealed_hex_terrain_ids else torch.empty(0, dtype=torch.long, device=device)
-            )
-            revealed_hex_scalars.append(
-                torch.tensor(sf.revealed_hex_scalars, dtype=torch.float32, device=device)
-                if sf.revealed_hex_scalars else torch.empty(0, HEX_SCALAR_DIM, dtype=torch.float32, device=device)
-            )
-
-        return {
-            "scalars": scalars,
-            "mode_ids": mode_ids,
-            "terrain_ids": terrain_ids,
-            "site_type_ids": site_type_ids,
-            "hand_card_ids": hand_card_ids,
-            "deck_card_ids": deck_card_ids,
-            "discard_card_ids": discard_card_ids,
-            "unit_ids": unit_ids,
-            "unit_scalars": unit_scalars,
-            "combat_enemy_ids": combat_enemy_ids,
-            "combat_enemy_scalars": combat_enemy_scalars,
-            "skill_ids": skill_ids,
-            "visible_site_ids": visible_site_ids,
-            "visible_site_scalars": visible_site_scalars,
-            "map_enemy_ids": map_enemy_ids,
-            "map_enemy_scalars": map_enemy_scalars,
-            "revealed_hex_terrain_ids": revealed_hex_terrain_ids,
-            "revealed_hex_scalars": revealed_hex_scalars,
-        }
-
-    def _encode_state_inputs_batched(
-        self, raw: dict[str, Any], batch_indices: list[int],
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Build state input vectors and entity sequences for a mini-batch.
-
-        Takes precomputed raw tensors and a list of transition indices.
-        Runs embedding lookups (with gradients) and EntityPoolEncoder attention.
-
-        Returns:
-            state_inputs: (bs, state_input_dim)
-            entity_seq: (bs, max_E, d_model)
-            entity_mask: (bs, max_E) bool
-        """
-        bs = len(batch_indices)
-        device = raw["scalars"].device
-        d = self.d_model
-
-        # Fixed-size lookups (batched)
-        scalars = raw["scalars"][batch_indices]
-        mode_vec = self.mode_emb(raw["mode_ids"][batch_indices])
-        terrain_vec = self.terrain_emb(raw["terrain_ids"][batch_indices])
-        site_vec = self.site_emb(raw["site_type_ids"][batch_indices])
-
-        summaries: list[torch.Tensor] = []
-        entity_parts: list[torch.Tensor] = []
-        mask_parts: list[torch.Tensor] = []
-
-        def _pad_and_run_emb_pool(
-            pool_enc: EntityPoolEncoder, ids_key: str,
-            emb_table: nn.Embedding, type_idx: int,
-        ) -> None:
-            """Pad ID-only pool, embed, run through encoder."""
-            max_l = max(
-                (raw[ids_key][idx].numel() for idx in batch_indices), default=0,
-            )
-            if max_l > 0:
-                padded = torch.zeros(bs, max_l, dtype=torch.long, device=device)
-                mask = torch.zeros(bs, max_l, dtype=torch.bool, device=device)
-                for i, idx in enumerate(batch_indices):
-                    t = raw[ids_key][idx]
-                    ln = t.numel()
-                    if ln > 0:
-                        padded[i, :ln] = t
-                        mask[i, :ln] = True
-                x = emb_table(padded)
-                s, ent = pool_enc(x, mask)
-            else:
-                s = torch.zeros(bs, d, device=device)
-                ent = torch.zeros(bs, 0, d, device=device)
-                mask = torch.zeros(bs, 0, dtype=torch.bool, device=device)
-            summaries.append(s)
-            entity_parts.append(
-                (ent + self.entity_type_emb.weight[type_idx]) * mask.unsqueeze(-1).float()
-            )
-            mask_parts.append(mask)
-
-        def _pad_and_run_emb_scalar_pool(
-            pool_enc: EntityPoolEncoder, ids_key: str, scalars_key: str,
-            emb_table: nn.Embedding, scalar_dim: int, type_idx: int,
-        ) -> None:
-            """Pad ID+scalar pool, embed, concatenate scalars, run encoder."""
-            max_l = max(
-                (raw[ids_key][idx].numel() for idx in batch_indices), default=0,
-            )
-            if max_l > 0:
-                padded_ids = torch.zeros(bs, max_l, dtype=torch.long, device=device)
-                padded_sc = torch.zeros(
-                    bs, max_l, scalar_dim, dtype=torch.float32, device=device,
-                )
-                mask = torch.zeros(bs, max_l, dtype=torch.bool, device=device)
-                for i, idx in enumerate(batch_indices):
-                    t = raw[ids_key][idx]
-                    ln = t.numel()
-                    if ln > 0:
-                        padded_ids[i, :ln] = t
-                        padded_sc[i, :ln] = raw[scalars_key][idx]
-                        mask[i, :ln] = True
-                x = torch.cat([emb_table(padded_ids), padded_sc], dim=-1)
-                s, ent = pool_enc(x, mask)
-            else:
-                s = torch.zeros(bs, d, device=device)
-                ent = torch.zeros(bs, 0, d, device=device)
-                mask = torch.zeros(bs, 0, dtype=torch.bool, device=device)
-            summaries.append(s)
-            entity_parts.append(
-                (ent + self.entity_type_emb.weight[type_idx]) * mask.unsqueeze(-1).float()
-            )
-            mask_parts.append(mask)
-
-        # Pool 0: hand cards (emb only)
-        _pad_and_run_emb_pool(self.hand_pool_enc, "hand_card_ids", self.card_emb, 0)
-        # Pool 6: deck cards (emb only)
-        _pad_and_run_emb_pool(self.deck_pool_enc, "deck_card_ids", self.card_emb, 6)
-        # Pool 7: discard cards (emb only)
-        _pad_and_run_emb_pool(self.discard_pool_enc, "discard_card_ids", self.card_emb, 7)
-        # Pool 1: units (emb + scalars)
-        _pad_and_run_emb_scalar_pool(
-            self.unit_pool_enc, "unit_ids", "unit_scalars",
-            self.unit_emb, UNIT_SCALAR_DIM, 1,
-        )
-        # Pool 2: combat enemies (emb + scalars)
-        _pad_and_run_emb_scalar_pool(
-            self.combat_enemy_pool_enc, "combat_enemy_ids", "combat_enemy_scalars",
-            self.enemy_emb, COMBAT_ENEMY_SCALAR_DIM, 2,
-        )
-        # Pool 3: skills (emb only)
-        _pad_and_run_emb_pool(self.skill_pool_enc, "skill_ids", self.skill_emb, 3)
-        # Pool 4: visible sites (emb + scalars)
-        _pad_and_run_emb_scalar_pool(
-            self.visible_site_pool_enc, "visible_site_ids", "visible_site_scalars",
-            self.map_site_emb, SITE_SCALAR_DIM, 4,
-        )
-        # Pool 5: map enemies (emb + scalars)
-        _pad_and_run_emb_scalar_pool(
-            self.map_enemy_pool_enc, "map_enemy_ids", "map_enemy_scalars",
-            self.enemy_emb, MAP_ENEMY_SCALAR_DIM, 5,
-        )
-        # Pool 8: revealed hexes (emb + scalars)
-        _pad_and_run_emb_scalar_pool(
-            self.hex_pool_enc, "revealed_hex_terrain_ids", "revealed_hex_scalars",
-            self.hex_terrain_emb, HEX_SCALAR_DIM, 8,
-        )
-
-        state_inputs = torch.cat(
-            [scalars, mode_vec, terrain_vec, site_vec, *summaries], dim=-1,
-        )
-        entity_seq = torch.cat(entity_parts, dim=1)
-        entity_mask_all = torch.cat(mask_parts, dim=1)
-
-        return state_inputs, entity_seq, entity_mask_all
-
     def encode_state(
         self, step: EncodedStep, device: torch.device,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -940,25 +784,29 @@ class _EmbeddingActionScoringNetwork(nn.Module):
         return logits, value
 
     def forward_batch(
-        self, batch_dict: dict, device: torch.device,
+        self, batch_dict: dict[str, Any], device: torch.device,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Batched forward pass over a VecEnv batch dict.
+        """Batched forward pass over a VecEnv or RolloutBatch mini-batch dict.
 
         Args:
-            batch_dict: dict of numpy arrays from PyVecEnv.encode_batch()
+            batch_dict: dict of numpy arrays (from PyVecEnv.encode_batch()) or
+                torch tensors (from RolloutBatch.slice_minibatch()).
             device: torch device
 
         Returns:
-            (logits, values) where logits is (N, max_M) with -inf masking
-            and values is (N,).
+            (logits, values) in float32 where logits is (N, max_M) with -inf
+            masking at invalid action positions and values is (N,).
         """
-        n = int(batch_dict["action_counts"].shape[0])
-        action_counts = batch_dict["action_counts"]  # (N,)
-        max_m = int(batch_dict.get("max_actions", action_counts.max()))
+        ac_t = _to_long_tensor(batch_dict["action_counts"], device)
+        n = int(ac_t.shape[0])
+        if "max_actions" in batch_dict:
+            max_m = int(batch_dict["max_actions"])
+        else:
+            max_m = int(ac_t.max().item()) if n > 0 else 0
 
         # ── State encoding with attention pools ──────────────────────
-        scalars_t = torch.tensor(batch_dict["state_scalars"], dtype=torch.float32, device=device)
-        state_ids_t = torch.tensor(batch_dict["state_ids"], dtype=torch.long, device=device)
+        scalars_t = _to_float_tensor(batch_dict["state_scalars"], device)
+        state_ids_t = _to_long_tensor(batch_dict["state_ids"], device)
 
         mode_vec = self.mode_emb(state_ids_t[:, 0])
         terrain_vec = self.terrain_emb(state_ids_t[:, 1])
@@ -971,49 +819,47 @@ class _EmbeddingActionScoringNetwork(nn.Module):
         mask_parts: list[torch.Tensor] = []
 
         def _run_emb_pool(
-            pool_enc: EntityPoolEncoder, ids_np: Any, counts_np: Any,
+            pool_enc: EntityPoolEncoder, ids_val: Any, counts_val: Any,
             emb_table: nn.Embedding, type_idx: int,
         ) -> None:
-            ids_t = torch.tensor(ids_np, dtype=torch.long, device=device)
-            counts_t = torch.tensor(counts_np, dtype=torch.long, device=device)
+            ids_t = _to_long_tensor(ids_val, device)
+            counts_t = _to_long_tensor(counts_val, device)
             max_l = ids_t.shape[1]
             if max_l > 0:
                 x = emb_table(ids_t)
                 mask = torch.arange(max_l, device=device).unsqueeze(0) < counts_t.unsqueeze(1)
                 s, ent = pool_enc(x, mask)
             else:
-                s = torch.zeros(n, d, device=device)
-                ent = torch.zeros(n, 0, d, device=device)
+                s = torch.zeros(n, d, device=device, dtype=scalars_t.dtype)
+                ent = torch.zeros(n, 0, d, device=device, dtype=scalars_t.dtype)
                 mask = torch.zeros(n, 0, dtype=torch.bool, device=device)
             pool_summaries.append(s)
-            entity_parts.append(
-                (ent + self.entity_type_emb.weight[type_idx]) * mask.unsqueeze(-1).float()
-            )
+            type_vec = self.entity_type_emb.weight[type_idx].to(ent.dtype)
+            entity_parts.append((ent + type_vec) * mask.unsqueeze(-1).to(ent.dtype))
             mask_parts.append(mask)
 
         def _run_emb_scalar_pool(
-            pool_enc: EntityPoolEncoder, ids_np: Any, counts_np: Any,
-            scalars_np: Any, emb_table: nn.Embedding,
+            pool_enc: EntityPoolEncoder, ids_val: Any, counts_val: Any,
+            scalars_val: Any, emb_table: nn.Embedding,
             scalar_dim: int, type_idx: int,
         ) -> None:
-            ids_t = torch.tensor(ids_np, dtype=torch.long, device=device)
-            counts_t = torch.tensor(counts_np, dtype=torch.long, device=device)
+            ids_t = _to_long_tensor(ids_val, device)
+            counts_t = _to_long_tensor(counts_val, device)
             max_l = ids_t.shape[1]
             if max_l > 0:
                 embs = emb_table(ids_t)
-                sc_flat = torch.tensor(scalars_np, dtype=torch.float32, device=device)
-                sc = sc_flat.view(n, max_l, scalar_dim)
+                sc_flat = _to_float_tensor(scalars_val, device)
+                sc = sc_flat.reshape(n, max_l, scalar_dim)
                 x = torch.cat([embs, sc], dim=-1)
                 mask = torch.arange(max_l, device=device).unsqueeze(0) < counts_t.unsqueeze(1)
                 s, ent = pool_enc(x, mask)
             else:
-                s = torch.zeros(n, d, device=device)
-                ent = torch.zeros(n, 0, d, device=device)
+                s = torch.zeros(n, d, device=device, dtype=scalars_t.dtype)
+                ent = torch.zeros(n, 0, d, device=device, dtype=scalars_t.dtype)
                 mask = torch.zeros(n, 0, dtype=torch.bool, device=device)
             pool_summaries.append(s)
-            entity_parts.append(
-                (ent + self.entity_type_emb.weight[type_idx]) * mask.unsqueeze(-1).float()
-            )
+            type_vec = self.entity_type_emb.weight[type_idx].to(ent.dtype)
+            entity_parts.append((ent + type_vec) * mask.unsqueeze(-1).to(ent.dtype))
             mask_parts.append(mask)
 
         # Pool 0: hand cards
@@ -1077,30 +923,30 @@ class _EmbeddingActionScoringNetwork(nn.Module):
         entity_seq = torch.cat(entity_parts, dim=1)     # (N, E, d_model)
         entity_mask_all = torch.cat(mask_parts, dim=1)   # (N, E)
 
-        # ── Action encoding (unchanged) ──────────────────────────────
-        action_ids_flat = torch.tensor(batch_dict["action_ids"], dtype=torch.long, device=device)
-        action_ids_3d = action_ids_flat.view(n, max_m, 6)
-        action_scalars_flat = torch.tensor(batch_dict["action_scalars"], dtype=torch.float32, device=device)
-        action_scalars_3d = action_scalars_flat.view(n, max_m, -1)
+        # ── Action encoding (vectorized target pooling) ──────────────
+        flat_ids = _to_long_tensor(batch_dict["action_ids"], device).reshape(n * max_m, 6)
+        flat_scalars = _to_float_tensor(batch_dict["action_scalars"], device).reshape(n * max_m, -1)
+        action_mask = torch.arange(max_m, device=device).unsqueeze(0) < ac_t.unsqueeze(1)
 
-        target_offsets = batch_dict["action_target_offsets"]
-        target_ids_np = batch_dict["action_target_ids"]
-        target_pools = torch.zeros(n, max_m, emb, device=device)
-        if len(target_ids_np) > 0:
-            all_target_ids = torch.tensor(target_ids_np, dtype=torch.long, device=device)
-            all_target_embs = self.enemy_emb(all_target_ids)
-            for env_i in range(n):
-                ac_i = int(action_counts[env_i])
-                base = env_i * (max_m + 1)
-                for j in range(ac_i):
-                    start = int(target_offsets[base + j])
-                    end = int(target_offsets[base + j + 1])
-                    if end > start:
-                        target_pools[env_i, j] = all_target_embs[start:end].mean(dim=0)
-
-        flat_ids = action_ids_3d.view(n * max_m, 6)
-        flat_scalars = action_scalars_3d.view(n * max_m, -1)
-        flat_targets = target_pools.view(n * max_m, emb)
+        target_ids_t = _to_long_tensor(batch_dict["action_target_ids"], device)
+        flat_targets = torch.zeros(
+            n * max_m, emb, device=device, dtype=self.enemy_emb.weight.dtype,
+        )
+        if target_ids_t.numel() > 0 and max_m > 0:
+            offsets_2d = _to_long_tensor(
+                batch_dict["action_target_offsets"], device,
+            ).reshape(n, max_m + 1)
+            starts = offsets_2d[:, :-1].reshape(-1)
+            ends = offsets_2d[:, 1:].reshape(-1)
+            counts = (ends - starts).clamp(min=0) * action_mask.reshape(-1).to(torch.long)
+            slot_idx, gather_idx = expand_csr_gather_indices(starts, counts)
+            if slot_idx.numel() > 0:
+                gathered_embs = self.enemy_emb(target_ids_t[gather_idx])
+                flat_targets = torch.zeros(
+                    n * max_m, emb, device=device, dtype=gathered_embs.dtype,
+                )
+                flat_targets.index_add_(0, slot_idx, gathered_embs)
+                flat_targets = flat_targets / counts.clamp(min=1).unsqueeze(-1).to(flat_targets.dtype)
 
         flat_action_input = torch.cat([
             self.action_type_emb(flat_ids[:, 0]),
@@ -1121,10 +967,9 @@ class _EmbeddingActionScoringNetwork(nn.Module):
             state_reprs, action_reprs, entity_seq, entity_mask_all,
         )
 
-        # Mask invalid positions
-        ac_t = torch.tensor(action_counts, dtype=torch.long, device=device)
-        action_mask = torch.arange(max_m, device=device).unsqueeze(0) < ac_t.unsqueeze(1)
-        logits = logits.masked_fill(~action_mask, float("-inf"))
+        # Unconditionally upcast outputs to float32 before masking/softmax/loss math
+        logits = logits.float().masked_fill(~action_mask, float("-inf"))
+        values = values.float()
 
         return logits, values
 
@@ -1135,6 +980,14 @@ class ReinforcePolicy:
     def __init__(self, config: PolicyGradientConfig | None = None) -> None:
         self.config = config or PolicyGradientConfig()
         self._device = _resolve_device(self.config.device)
+        if self.config.use_bf16 and self._device.type == "cuda":
+            with _cuda_device_context(self._device):
+                if not torch.cuda.is_bf16_supported():
+                    raise RuntimeError(
+                        "bf16 mixed precision (--bf16) requested, but this CUDA device "
+                        "does not support bfloat16"
+                    )
+        self._use_bf16 = bool(self.config.use_bf16 and self._device.type == "cuda")
 
         self._network = _EmbeddingActionScoringNetwork(
             self.config.hidden_size, self.config.embedding_dim,
@@ -1149,6 +1002,12 @@ class ReinforcePolicy:
         self._next_reward_index = 0
         self.last_step_info: StepInfo | None = None
         self._value_normalizer = ValueNormalizer()
+
+    @contextlib.contextmanager
+    def _bf16_autocast(self) -> Iterator[None]:
+        with _cuda_device_context(self._device):
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=self._use_bf16):
+                yield
 
     def choose_action_from_encoded(
         self,
@@ -1204,7 +1063,10 @@ class ReinforcePolicy:
             actions: int32, log_probs: float32, values: float32.
         """
         self._network.train()
-        logits, raw_values = self._network.forward_batch(batch_dict, self._device)
+        with self._bf16_autocast():
+            logits, raw_values = self._network.forward_batch(batch_dict, self._device)
+        logits = logits.float()
+        raw_values = raw_values.float()
         values = self._value_normalizer.denormalize(raw_values)
         # logits: (N, max_M) with -inf at invalid positions
         # Clamp finite logits to prevent NaN from exploding gradients
@@ -1271,7 +1133,10 @@ class ReinforcePolicy:
         self._network.eval()
         try:
             with torch.inference_mode():
-                logits, raw_values = self._network.forward_batch(batch_dict, self._device)
+                with self._bf16_autocast():
+                    logits, raw_values = self._network.forward_batch(batch_dict, self._device)
+                logits = logits.float()
+                raw_values = raw_values.float()
                 values = self._value_normalizer.denormalize(raw_values)
                 logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP)
                 priors = torch.zeros_like(logits)
@@ -1295,8 +1160,9 @@ class ReinforcePolicy:
         self._network.eval()
         try:
             with torch.inference_mode():
-                _, raw_values = self._network.forward_batch(batch_dict, self._device)
-                values = self._value_normalizer.denormalize(raw_values)
+                with self._bf16_autocast():
+                    _, raw_values = self._network.forward_batch(batch_dict, self._device)
+                values = self._value_normalizer.denormalize(raw_values.float())
         finally:
             self._network.train(was_training)
         return values.cpu().numpy().astype(np.float32)
@@ -1389,11 +1255,11 @@ class ReinforcePolicy:
         self._reset_episode_buffers()
         return stats
 
-    def optimize_ppo(
+    def optimize_ppo_batch(
         self,
-        transitions: list[Transition],
-        advantages: list[float],
-        returns: list[float],
+        rollout_batch: RolloutBatch,
+        advantages: np.ndarray | torch.Tensor | None = None,
+        returns: np.ndarray | torch.Tensor | None = None,
         clip_epsilon: float = 0.2,
         ppo_epochs: int = 4,
         max_grad_norm: float = 0.5,
@@ -1402,26 +1268,59 @@ class ReinforcePolicy:
         entropy_floor: float = 0.0,
         max_critic_loss: float = 0.0,
     ) -> OptimizationStats:
-        """Run PPO clipped surrogate update over collected transitions."""
-        n = len(transitions)
+        """Run PPO clipped surrogate update directly over a flat CSR ``RolloutBatch``.
+
+        WHY: Unifies PPO mini-batch evaluation onto ``net.forward_batch`` so
+        rollout inference and optimization share a single batched encoder path
+        with guaranteed numerical parity and zero duplicated collation logic.
+        """
+        adv_src = rollout_batch.advantages if advantages is None else advantages
+        ret_src = rollout_batch.returns if returns is None else returns
+        if adv_src is None or ret_src is None:
+            raise ValueError(
+                "optimize_ppo_batch requires advantages and returns either as arguments "
+                "or attached to rollout_batch"
+            )
+
+        valid_flat = torch.as_tensor(rollout_batch.valid_mask.reshape(-1), dtype=torch.bool)
+        valid_indices = torch.nonzero(valid_flat, as_tuple=False).squeeze(-1)
+        n = int(valid_indices.numel())
         if n == 0:
             return OptimizationStats(
                 loss=0.0, total_reward=0.0, mean_reward=0.0,
                 entropy=0.0, action_count=0,
             )
 
-        adv_t = torch.tensor(advantages, dtype=torch.float32, device=self._device)
-        ret_t = torch.tensor(returns, dtype=torch.float32, device=self._device)
+        def _flat_cpu_f32(src: np.ndarray | torch.Tensor) -> torch.Tensor:
+            if isinstance(src, torch.Tensor):
+                return src.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
+            return torch.as_tensor(np.asarray(src, dtype=np.float32)).reshape(-1)
+
+        adv_all = _flat_cpu_f32(adv_src)
+        ret_all = _flat_cpu_f32(ret_src)
+        if adv_all.numel() != rollout_batch.batch_size or ret_all.numel() != rollout_batch.batch_size:
+            raise ValueError(
+                f"advantages ({adv_all.numel()}) and returns ({ret_all.numel()}) must match "
+                f"rollout_batch.batch_size ({rollout_batch.batch_size})"
+            )
+
+        adv_t = adv_all[valid_indices].to(device=self._device, dtype=torch.float32)
+        ret_t = ret_all[valid_indices].to(device=self._device, dtype=torch.float32)
 
         # Value target normalization: update running stats, normalize targets
         self._value_normalizer.update(ret_t)
         norm_ret_t = self._value_normalizer.normalize(ret_t)
 
-        old_lp = torch.tensor(
-            [t.log_prob for t in transitions], dtype=torch.float32, device=self._device,
+        old_lp = (
+            torch.as_tensor(rollout_batch.log_probs.reshape(-1), dtype=torch.float32)[valid_indices]
+            .to(device=self._device)
+        )
+        action_indices_valid = (
+            torch.as_tensor(rollout_batch.actions.reshape(-1), dtype=torch.long)[valid_indices]
+            .to(device=self._device)
         )
 
-        # Normalize advantages globally
+        # Normalize advantages globally across valid transitions
         if adv_t.numel() > 1:
             std = adv_t.std(unbiased=False)
             if float(std.item()) > 1e-8:
@@ -1432,152 +1331,64 @@ class ReinforcePolicy:
         total_entropy = 0.0
         num_batches = 0
 
-        indices = list(range(n))
         net = self._network
-
-        # ---- Precompute: Python list → tensor conversions (once) ----
-        precomp_action_ids: list[torch.Tensor] = []    # (A_i, 6) long
-        precomp_action_scalars: list[torch.Tensor] = []  # (A_i, ACTION_SCALAR_DIM)
-        precomp_target_ids: list[list[torch.Tensor | None]] = []
-        action_counts: list[int] = []
-        action_indices_all = torch.tensor(
-            [t.action_index for t in transitions],
-            dtype=torch.long, device=self._device,
-        )
-
-        for t in transitions:
-            actions = t.encoded_step.actions
-            n_a = len(actions)
-            action_counts.append(n_a)
-            precomp_action_ids.append(torch.tensor(
-                [[a.action_type_id, a.source_id, a.card_id,
-                  a.unit_id, a.enemy_id, a.skill_id] for a in actions],
-                dtype=torch.long, device=self._device,
-            ))
-            precomp_action_scalars.append(torch.tensor(
-                [a.scalars for a in actions],
-                dtype=torch.float32, device=self._device,
-            ))
-            precomp_target_ids.append([
-                torch.tensor(a.target_enemy_ids, dtype=torch.long, device=self._device)
-                if a.target_enemy_ids else None
-                for a in actions
-            ])
-
-        # ---- Precompute raw tensors ONCE (Python→tensor, no embeddings) ----
-        raw_state = net._precompute_state_raw_tensors(transitions, self._device)
+        net.train()
 
         epochs_used = 0
         epoch_kl = 0.0
 
         for _epoch in range(ppo_epochs):
-            random.shuffle(indices)
+            perm = torch.randperm(n)
             epoch_kl_sum = 0.0
             epoch_kl_count = 0
 
             for start in range(0, n, mini_batch_size):
-                batch = indices[start : start + mini_batch_size]
-                bs = len(batch)
-                batch_t = torch.tensor(batch, dtype=torch.long, device=self._device)
+                mb_pos = perm[start : start + mini_batch_size]
+                bs = int(mb_pos.numel())
+                rollout_idx = valid_indices[mb_pos]
+                mb_pos_dev = mb_pos.to(device=self._device)
 
                 self._optimizer.zero_grad(set_to_none=True)
 
-                # Embedding lookups + attention with live gradients
-                state_inputs, entity_seq, entity_mask = (
-                    net._encode_state_inputs_batched(raw_state, batch)
+                minibatch = rollout_batch.slice_minibatch(rollout_idx, self._device)
+                with self._bf16_autocast():
+                    logits, values = net.forward_batch(minibatch, self._device)
+                logits = logits.float()
+                values = values.float()
+
+                # Clamp finite logits to match rollout sampling, preserving -inf at padded slots
+                max_m = logits.shape[1]
+                ac_t = _to_long_tensor(minibatch["action_counts"], self._device)
+                action_mask = torch.arange(max_m, device=self._device).unsqueeze(0) < ac_t.unsqueeze(1)
+                logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP).masked_fill(
+                    ~action_mask, float("-inf"),
                 )
-                state_reprs = net.state_encoder(state_inputs)  # (bs, hidden)
-                values = net.value_head(state_reprs).squeeze(-1)  # (bs,)
+                log_probs = torch.log_softmax(logits, dim=-1)
 
-                # ---- Batched action encoding ----
-                max_A = max(action_counts[idx] for idx in batch)
-                flat_size = bs * max_A
-                emb_dim = net.emb_dim
-
-                # Pad precomputed action tensors into flat (bs*max_A, ...) arrays
-                padded_ids = torch.zeros(
-                    flat_size, 6, dtype=torch.long, device=self._device,
-                )
-                padded_scalars = torch.zeros(
-                    flat_size, ACTION_SCALAR_DIM,
-                    dtype=torch.float32, device=self._device,
-                )
-                padded_targets = torch.zeros(
-                    flat_size, emb_dim, device=self._device,
-                )
-                mask = torch.zeros(
-                    bs, max_A, dtype=torch.bool, device=self._device,
-                )
-
-                for i, idx in enumerate(batch):
-                    n_a = action_counts[idx]
-                    offset = i * max_A
-                    padded_ids[offset : offset + n_a] = precomp_action_ids[idx]
-                    padded_scalars[offset : offset + n_a] = precomp_action_scalars[idx]
-                    for j, tid in enumerate(precomp_target_ids[idx]):
-                        if tid is not None:
-                            padded_targets[offset + j] = net.enemy_emb(tid).mean(dim=0)
-                    mask[i, :n_a] = True
-
-                # Single batched embedding lookup + action encoder MLP
-                flat_action_input = torch.cat([
-                    net.action_type_emb(padded_ids[:, 0]),
-                    net.source_emb(padded_ids[:, 1]),
-                    net.card_emb(padded_ids[:, 2]),
-                    net.unit_emb(padded_ids[:, 3]),
-                    net.enemy_emb(padded_ids[:, 4]),
-                    net.skill_emb(padded_ids[:, 5]),
-                    padded_targets,
-                    padded_scalars,
-                ], dim=-1)  # (flat_size, 7*emb_dim + ACTION_SCALAR_DIM)
-
-                flat_action_reprs = net.action_encoder(
-                    flat_action_input,
-                )  # (flat_size, hidden)
-                action_reprs = flat_action_reprs.view(
-                    bs, max_A, -1,
-                )  # (bs, max_A, hidden)
-
-                # Cross-attention scoring
-                logits = net.cross_attn_scorer(
-                    state_reprs, action_reprs, entity_seq, entity_mask,
-                )  # (bs, max_A)
-
-                # Clamp finite logits to match rollout sampling, then mask padded slots to -inf
-                logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP)
-                logits = logits.masked_fill(~mask, float("-inf"))
-                log_probs = torch.log_softmax(logits, dim=-1)  # (bs, max_A)
-
-                # Gather selected action log probs
-                batch_action_idx = action_indices_all[batch_t]  # (bs,)
+                batch_action_idx = action_indices_valid[mb_pos_dev]
                 arange_bs = torch.arange(bs, device=self._device)
-                new_lps = log_probs[arange_bs, batch_action_idx]  # (bs,)
+                new_lps = log_probs[arange_bs, batch_action_idx]
 
-                # Vectorized PPO loss
-                ratios = torch.exp(new_lps - old_lp[batch_t])
-                surr1 = ratios * adv_t[batch_t]
+                # Vectorized PPO clipped surrogate loss (strictly float32)
+                ratios = torch.exp(new_lps - old_lp[mb_pos_dev])
+                surr1 = ratios * adv_t[mb_pos_dev]
                 surr2 = torch.clamp(
                     ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon,
-                ) * adv_t[batch_t]
+                ) * adv_t[mb_pos_dev]
                 b_policy = -torch.min(surr1, surr2).sum()
 
-                # Entropy: compute per-sample then sum, matching policy/critic reduction.
-                # mask: (bs, max_A), log_probs: (bs, max_A) with -inf where masked.
-                # Zero out masked positions to avoid 0*(-inf)=NaN.
-                safe_lp = log_probs.masked_fill(~mask, 0.0)
-                safe_p = log_probs.exp().masked_fill(~mask, 0.0)
-                per_sample_entropy = -(safe_p * safe_lp).sum(dim=-1)  # (bs,)
+                # Zero out masked positions to avoid 0 * (-inf) = NaN
+                safe_lp = log_probs.masked_fill(~action_mask, 0.0)
+                safe_p = log_probs.exp().masked_fill(~action_mask, 0.0)
+                per_sample_entropy = -(safe_p * safe_lp).sum(dim=-1)
                 b_entropy = per_sample_entropy.sum()
 
                 b_critic = nn.functional.mse_loss(
-                    values, norm_ret_t[batch_t], reduction="sum",
+                    values, norm_ret_t[mb_pos_dev], reduction="sum",
                 )
-
-                # Cap critic loss to prevent gradient spikes through shared backbone
                 if max_critic_loss > 0:
                     b_critic = torch.clamp(b_critic / bs, max=max_critic_loss) * bs
 
-                # Adaptive entropy coefficient: boost when entropy drops below floor
                 ent_coef = self.config.entropy_coefficient
                 if entropy_floor > 0:
                     avg_entropy = float(b_entropy.detach().item()) / bs
@@ -1598,9 +1409,8 @@ class ReinforcePolicy:
                 total_entropy += float(b_entropy.detach().cpu().item()) / bs
                 num_batches += 1
 
-                # Track KL divergence for early stopping
                 with torch.no_grad():
-                    log_ratio = new_lps - old_lp[batch_t]
+                    log_ratio = new_lps - old_lp[mb_pos_dev]
                     approx_kl_batch = float(((torch.exp(log_ratio) - 1) - log_ratio).mean().item())
                     epoch_kl_sum += approx_kl_batch * bs
                     epoch_kl_count += bs
@@ -1612,12 +1422,13 @@ class ReinforcePolicy:
                 break
 
         d = max(num_batches, 1)
-        total_reward = sum(t.reward for t in transitions)
-        # Compute effective entropy coef for logging (last batch value)
+        total_reward = float(rollout_batch.rewards.reshape(-1)[valid_flat.numpy()].sum())
         final_entropy = total_entropy / d if d > 0 else 0.0
         effective_ent_coef = self.config.entropy_coefficient
         if entropy_floor > 0 and final_entropy < entropy_floor:
-            effective_ent_coef = self.config.entropy_coefficient * (entropy_floor / max(final_entropy, 1e-6))
+            effective_ent_coef = self.config.entropy_coefficient * (
+                entropy_floor / max(final_entropy, 1e-6)
+            )
         return OptimizationStats(
             loss=total_loss / d,
             total_reward=total_reward,
@@ -1628,6 +1439,39 @@ class ReinforcePolicy:
             epochs_used=epochs_used,
             approx_kl=epoch_kl,
             effective_entropy_coef=effective_ent_coef,
+        )
+
+    def optimize_ppo(
+        self,
+        transitions: list[Transition],
+        advantages: list[float],
+        returns: list[float],
+        clip_epsilon: float = 0.2,
+        ppo_epochs: int = 4,
+        max_grad_norm: float = 0.5,
+        mini_batch_size: int = 256,
+        target_kl: float | None = None,
+        entropy_floor: float = 0.0,
+        max_critic_loss: float = 0.0,
+    ) -> OptimizationStats:
+        """Run PPO clipped surrogate update over legacy ``list[Transition]``."""
+        if not transitions:
+            return OptimizationStats(
+                loss=0.0, total_reward=0.0, mean_reward=0.0,
+                entropy=0.0, action_count=0,
+            )
+        from .vec_env_runner import RolloutBatch
+
+        rollout_batch = RolloutBatch.from_transitions(transitions, advantages, returns)
+        return self.optimize_ppo_batch(
+            rollout_batch,
+            clip_epsilon=clip_epsilon,
+            ppo_epochs=ppo_epochs,
+            max_grad_norm=max_grad_norm,
+            mini_batch_size=mini_batch_size,
+            target_kl=target_kl,
+            entropy_floor=entropy_floor,
+            max_critic_loss=max_critic_loss,
         )
 
     def update_learning_rate(self, progress_remaining: float) -> None:
@@ -1657,7 +1501,19 @@ class ReinforcePolicy:
             payload["metadata"] = metadata
         if reward_normalizer_state is not None:
             payload["reward_normalizer"] = reward_normalizer_state
-        torch.save(payload, target)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+        )
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            torch.save(payload, tmp_path)
+            os.replace(tmp_path, target)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
     @classmethod
     def validate_checkpoint(cls, path: str | Path) -> None:
@@ -1669,11 +1525,17 @@ class ReinforcePolicy:
         cls,
         path: str | Path,
         device_override: str | None = None,
+        use_bf16_override: bool | None = None,
     ) -> tuple[ReinforcePolicy, dict[str, Any]]:
         """Load policy and optimizer from checkpoint. Returns (policy, metadata dict)."""
         payload, config = _load_and_validate_checkpoint_payload(path)
         device = device_override if device_override is not None else config.device
-        policy = cls(config=PolicyGradientConfig(**{**asdict(config), "device": device}))
+        use_bf16 = use_bf16_override if use_bf16_override is not None else config.use_bf16
+        policy = cls(
+            config=PolicyGradientConfig(
+                **{**asdict(config), "device": device, "use_bf16": use_bf16},
+            )
+        )
         policy._network.load_state_dict(payload["model_state_dict"])
         if "optimizer_state_dict" in payload:
             policy._optimizer.load_state_dict(payload["optimizer_state_dict"])
@@ -1712,56 +1574,53 @@ def compute_gae(
 ) -> tuple[list[Transition], list[float], list[float]]:
     """Compute GAE advantages and target returns for collected episodes.
 
-    Args:
-        episodes: list of episode transition lists.
-        gamma: discount factor.
-        gae_lambda: GAE lambda parameter.
-        terminated: per-episode flag, True if episode ended naturally,
-                    False if truncated (hit max_steps). If None, all episodes
-                    are assumed to be terminated (backwards compatible).
-
-    Returns (flat_transitions, advantages, returns) — all aligned lists.
+    Delegates to the shared ``compute_gae_arrays`` kernel so episodic and
+    fixed-horizon matrix GAE use one single-source-of-truth recurrence.
     """
     all_transitions: list[Transition] = []
-    all_advantages: list[float] = []
-    all_returns: list[float] = []
+    dones_list: list[bool] = []
+    trunc_list: list[bool] = []
+    bootstraps_list: list[float] = []
 
     for ep_idx, episode in enumerate(episodes):
         if not episode:
             continue
-        values = [t.value for t in episode]
-        rewards = [t.reward for t in episode]
-        n = len(episode)
-
-        # For truncated episodes, bootstrap from critic's last value estimate
-        # instead of assuming 0.0 (which systematically undervalues long episodes)
         ep_terminated = True if terminated is None else terminated[ep_idx]
+        bootstrap_value = 0.0
+        if not ep_terminated:
+            if episode[-1].bootstrap_value is None:
+                raise ValueError(
+                    "truncated episode is missing its post-step bootstrap value"
+                )
+            bootstrap_value = float(episode[-1].bootstrap_value)
 
-        advantages = [0.0] * n
-        gae = 0.0
-        for t in reversed(range(n)):
-            if t == n - 1:
-                if ep_terminated:
-                    next_value = 0.0
-                else:
-                    bootstrap_value = episode[-1].bootstrap_value
-                    if bootstrap_value is None:
-                        raise ValueError(
-                            "truncated episode is missing its post-step bootstrap value"
-                        )
-                    next_value = bootstrap_value
-            else:
-                next_value = values[t + 1]
-            delta = rewards[t] + gamma * next_value - values[t]
-            gae = delta + gamma * gae_lambda * gae
-            advantages[t] = gae
-
-        returns = [adv + val for adv, val in zip(advantages, values)]
+        n = len(episode)
         all_transitions.extend(episode)
-        all_advantages.extend(advantages)
-        all_returns.extend(returns)
+        dones_list.extend([False] * (n - 1) + [True])
+        trunc_list.extend([False] * (n - 1) + [not ep_terminated])
+        bootstraps_list.extend([0.0] * (n - 1) + [bootstrap_value])
 
-    return all_transitions, all_advantages, all_returns
+    if not all_transitions:
+        return [], [], []
+
+    t_len = len(all_transitions)
+    adv_arr, ret_arr = compute_gae_arrays(
+        rewards=np.asarray([tr.reward for tr in all_transitions], dtype=np.float64).reshape(t_len, 1),
+        values=np.asarray([tr.value for tr in all_transitions], dtype=np.float64).reshape(t_len, 1),
+        dones=np.asarray(dones_list, dtype=np.bool_).reshape(t_len, 1),
+        truncated=np.asarray(trunc_list, dtype=np.bool_).reshape(t_len, 1),
+        panicked=np.zeros((t_len, 1), dtype=np.bool_),
+        bootstrap_values=np.asarray(bootstraps_list, dtype=np.float64).reshape(t_len, 1),
+        final_values=np.zeros((1,), dtype=np.float64),
+        valid_mask=np.ones((t_len, 1), dtype=np.bool_),
+        gamma=gamma,
+        gae_lambda=gae_lambda,
+    )
+    return (
+        all_transitions,
+        adv_arr.reshape(-1).tolist(),
+        ret_arr.reshape(-1).tolist(),
+    )
 
 
 def _resolve_device(requested: str) -> torch.device:

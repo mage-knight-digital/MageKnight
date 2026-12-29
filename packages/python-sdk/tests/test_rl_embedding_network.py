@@ -1512,6 +1512,8 @@ class CrossAttentionAndPoolMaskContractTest(unittest.TestCase):
         self.assertGreater(float(action_reprs.grad[1].abs().sum().item()), 0.0)
 
     def test_finite_backward_on_mixed_batch_with_all_empty_row(self) -> None:
+        from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
+
         torch.manual_seed(17)
         device = torch.device("cpu")
         net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
@@ -1522,19 +1524,9 @@ class CrossAttentionAndPoolMaskContractTest(unittest.TestCase):
             Transition(populated_step, action_index=0, log_prob=-1.0, value=0.0, reward=1.0),
             Transition(empty_step, action_index=1, log_prob=-1.0, value=0.0, reward=0.5),
         ]
-        raw = net._precompute_state_raw_tensors(transitions, device)
-        state_inputs, entity_seq, entity_mask = net._encode_state_inputs_batched(raw, [0, 1])
-
-        # Padded slots must remain strictly zero even after entity_type_emb addition.
-        self.assertTrue(torch.equal(entity_seq[~entity_mask], torch.zeros_like(entity_seq[~entity_mask])))
-
-        state_reprs = net.state_encoder(state_inputs)
-        action_reprs = torch.stack([
-            net.encode_actions(populated_step, device),
-            net.encode_actions(empty_step, device),
-        ])
-        logits = net.cross_attn_scorer(state_reprs, action_reprs, entity_seq, entity_mask)
-        values = net.value_head(state_reprs).squeeze(-1)
+        rollout = RolloutBatch.from_transitions(transitions, [0.5, -0.5], [1.0, 0.5])
+        minibatch = rollout.slice_minibatch(torch.tensor([0, 1]), device)
+        logits, values = net.forward_batch(minibatch, device)
 
         # Empty-row logits inside mixed batch must match single-step forward(empty_step).
         with torch.no_grad():
@@ -1577,10 +1569,8 @@ class LogitClampParityTest(unittest.TestCase):
     def test_optimize_ppo_logit_clamp_matches_rollout_and_preserves_masked_neg_inf(self) -> None:
         import math
         from mk_python import PyVecEnv
-        from mage_knight_sdk.sim.rl.vec_env_runner import (
-            _extract_vec_transition,
-            vec_transition_to_transition,
-        )
+        from mage_knight_sdk.sim.rl.rewards import RewardConfig
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
 
         step_3 = _make_step()  # 3 actions
         step_1 = EncodedStep(state=_make_state_features(), actions=_make_actions()[:1])  # 1 action
@@ -1634,33 +1624,224 @@ class LogitClampParityTest(unittest.TestCase):
                 # If padded slots leaked -50.0 instead of -inf, step_1 entropy would be ln(3).
                 self.assertAlmostEqual(stats_single.entropy, 0.5 * math.log(3.0), places=4)
 
-                # 2. Batched rollout parity (choose_actions_batch -> optimize_ppo, lr=0.0)
-                env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
-                batch = env.encode_batch()
-                batch["action_counts"] = batch["action_counts"].copy()
-                batch["action_counts"][1] = 1
-                actions, log_probs, values = policy.choose_actions_batch(batch)
-                transitions_batch = [
-                    vec_transition_to_transition(
-                        _extract_vec_transition(
-                            batch,
-                            i,
-                            action_index=int(actions[i]),
-                            log_prob=float(log_probs[i]),
-                            value=float(values[i]),
-                            reward=1.0,
-                        )
-                    )
-                    for i in range(2)
-                ]
-                stats_batch = policy.optimize_ppo(
-                    transitions_batch,
-                    advantages=[0.5, -0.5],
-                    returns=[1.0, 0.5],
+                # 2. Batched rollout parity (collect_fixed_horizon_rollout -> optimize_ppo_batch, lr=0.0)
+                class TruncatedActionCountEnv:
+                    def __init__(self, inner: PyVecEnv) -> None:
+                        self._inner = inner
+
+                    def num_envs(self) -> int:
+                        return self._inner.num_envs()
+
+                    def seeds(self) -> list[int]:
+                        return self._inner.seeds()
+
+                    def heroes(self) -> list[str]:
+                        return self._inner.heroes()
+
+                    def encode_batch(self) -> dict:
+                        b = self._inner.encode_batch()
+                        b["action_counts"] = b["action_counts"].copy()
+                        b["action_counts"][1] = 1
+                        return b
+
+                    def step_batch(self, actions) -> dict:
+                        return self._inner.step_batch(actions)
+
+                rollout_res = collect_fixed_horizon_rollout(
+                    TruncatedActionCountEnv(PyVecEnv(num_envs=2, base_seed=42, max_steps=20)),
+                    policy,
+                    RewardConfig(),
+                    rollout_steps=1,
+                )
+                stats_batch = policy.optimize_ppo_batch(
+                    rollout_res.batch,
+                    advantages=[[0.5, -0.5]],
+                    returns=[[1.0, 0.5]],
                     ppo_epochs=1,
                     mini_batch_size=2,
                 )
                 self.assertLess(abs(stats_batch.approx_kl), 1e-6)
+
+
+class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
+    def test_atomic_checkpoint_preserves_existing_file_and_cleans_tmp_on_save_failure(self) -> None:
+        policy_v1 = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8, hidden_size=32, device="cpu", d_model=32,
+        ))
+        policy_v2 = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8, hidden_size=32, device="cpu", d_model=32,
+        ))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            ckpt_path = root / "policy.pt"
+            policy_v1.save_checkpoint(ckpt_path, metadata={"episode": 10})
+            original_bytes = ckpt_path.read_bytes()
+
+            def failing_save(_payload: object, dest: Path) -> None:
+                Path(dest).write_bytes(b"corrupt-partial-write")
+                raise OSError("simulated disk full")
+
+            with patch("torch.save", side_effect=failing_save):
+                with self.assertRaisesRegex(OSError, "simulated disk full"):
+                    policy_v2.save_checkpoint(ckpt_path, metadata={"episode": 20})
+
+            # Original checkpoint is untouched and still loads cleanly.
+            self.assertEqual(ckpt_path.read_bytes(), original_bytes)
+            _, meta = ReinforcePolicy.load_checkpoint(ckpt_path, device_override="cpu")
+            self.assertEqual(meta["episode"], 10)
+            # No stray .tmp files left behind.
+            self.assertEqual(list(root.iterdir()), [ckpt_path])
+
+    def test_bf16_fails_fast_on_unsupported_cuda_device_and_cli_exits_early(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import main as train_rl_main
+
+        with patch("torch.cuda.is_bf16_supported", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "bfloat16"):
+                ReinforcePolicy(PolicyGradientConfig(device="cuda", use_bf16=True))
+
+            # Explicit multi-GPU index (cuda:1) must scope capability check to cuda:1.
+            selected_devices: list[torch.device] = []
+
+            @contextlib.contextmanager
+            def recording_cuda_device(dev: torch.device):
+                selected_devices.append(dev)
+                yield
+
+            with patch("torch.cuda.device", side_effect=recording_cuda_device):
+                with self.assertRaisesRegex(RuntimeError, "bfloat16"):
+                    ReinforcePolicy(PolicyGradientConfig(device="cuda:1", use_bf16=True))
+            self.assertEqual(selected_devices, [torch.device("cuda:1")])
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                run_dir = Path(tmpdir) / "should_not_exist_bf16"
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    rc = train_rl_main([
+                        "--ppo",
+                        "--device", "cuda",
+                        "--bf16",
+                        "--episodes", "1",
+                        "--checkpoint-dir", str(run_dir),
+                    ])
+                self.assertEqual(rc, 2)
+                self.assertIn("bfloat16", stderr.getvalue())
+                self.assertFalse(run_dir.exists())
+
+            # --no-bf16 on --resume overrides a checkpoint saved with use_bf16=True.
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                bf16_ckpt = root / "bf16_saved.pt"
+                cpu_policy = ReinforcePolicy(PolicyGradientConfig(
+                    embedding_dim=8, hidden_size=32, device="cpu", d_model=32, use_bf16=True,
+                ))
+                cpu_policy.save_checkpoint(bf16_ckpt, metadata={"episode": 3})
+                loaded, _ = ReinforcePolicy.load_checkpoint(
+                    bf16_ckpt, device_override="cpu", use_bf16_override=False,
+                )
+                self.assertFalse(loaded.config.use_bf16)
+
+                with patch("mage_knight_sdk.cli.train_rl._train_ppo_native", return_value=0) as mock_train:
+                    rc_override = train_rl_main([
+                        "--ppo",
+                        "--device", "cpu",
+                        "--no-bf16",
+                        "--episodes", "1",
+                        "--resume", str(bf16_ckpt),
+                        "--checkpoint-dir", str(root / "resumed_fp32"),
+                    ])
+                self.assertEqual(rc_override, 0)
+                resumed_policy = mock_train.call_args.args[1]
+                self.assertFalse(resumed_policy.config.use_bf16)
+
+    def test_bf16_outputs_are_unconditionally_upcast_to_float32_before_sampling_and_loss(
+        self,
+    ) -> None:
+        import contextlib
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8, hidden_size=32, device="cpu", d_model=32,
+        ))
+        env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
+        batch = env.encode_batch()
+
+        # 1. Real bfloat16 autocast on CPU must still return float32 logits & values from forward_batch.
+        with torch.amp.autocast("cpu", dtype=torch.bfloat16, enabled=True):
+            amp_logits, amp_values = policy._network.forward_batch(batch, torch.device("cpu"))
+        self.assertEqual(amp_logits.dtype, torch.float32)
+        self.assertEqual(amp_values.dtype, torch.float32)
+        self.assertTrue(torch.isfinite(amp_values).all())
+
+        # 2. All four batched policy boundaries enter CUDA bf16 autocast when _use_bf16 is enabled
+        #    and upcast returned bfloat16 tensors to float32 before log_softmax/multinomial/loss.
+        orig_forward_batch = policy._network.forward_batch
+        observed_log_softmax_dtypes: list[torch.dtype] = []
+        observed_mse_dtypes: list[tuple[torch.dtype, torch.dtype]] = []
+        observed_autocast_calls: list[tuple[str, torch.dtype, bool]] = []
+        orig_log_softmax = torch.log_softmax
+        orig_mse_loss = torch.nn.functional.mse_loss
+
+        @contextlib.contextmanager
+        def spy_autocast(device_type: str, dtype: torch.dtype, enabled: bool = True):
+            observed_autocast_calls.append((device_type, dtype, enabled))
+            yield
+
+        def bf16_forward_batch(batch_dict: dict, device: torch.device):
+            logits, values = orig_forward_batch(batch_dict, device)
+            return logits.to(torch.bfloat16), values.to(torch.bfloat16)
+
+        def spy_log_softmax(input_t: torch.Tensor, *args, **kwargs):
+            observed_log_softmax_dtypes.append(input_t.dtype)
+            return orig_log_softmax(input_t, *args, **kwargs)
+
+        def spy_mse_loss(input_t: torch.Tensor, target_t: torch.Tensor, *args, **kwargs):
+            observed_mse_dtypes.append((input_t.dtype, target_t.dtype))
+            return orig_mse_loss(input_t, target_t, *args, **kwargs)
+
+        step = _make_step()
+        transitions = [
+            Transition(step, action_index=0, log_prob=-1.0, value=0.0, reward=1.0),
+            Transition(step, action_index=1, log_prob=-1.0, value=0.0, reward=0.5),
+        ]
+        rollout = RolloutBatch.from_transitions(transitions, [0.5, -0.5], [1.0, 0.5])
+
+        policy._use_bf16 = True
+        try:
+            with (
+                patch("torch.amp.autocast", side_effect=spy_autocast),
+                patch.object(policy._network, "forward_batch", side_effect=bf16_forward_batch),
+                patch("torch.log_softmax", side_effect=spy_log_softmax),
+                patch("torch.nn.functional.mse_loss", side_effect=spy_mse_loss),
+            ):
+                actions, log_probs, values = policy.choose_actions_batch(batch)
+                self.assertEqual(actions.shape, (2,))
+                self.assertEqual(log_probs.dtype, torch.empty(0, dtype=torch.float32).numpy().dtype)
+                self.assertEqual(values.dtype, torch.empty(0, dtype=torch.float32).numpy().dtype)
+
+                priors, search_vals = policy.evaluate_search_batch(batch)
+                self.assertEqual(priors.shape[0], 2)
+                self.assertEqual(search_vals.shape, (2,))
+
+                eval_vals = policy.evaluate_values_batch(batch)
+                self.assertEqual(eval_vals.shape, (2,))
+
+                stats = policy.optimize_ppo_batch(rollout, ppo_epochs=1, mini_batch_size=2)
+                self.assertEqual(stats.action_count, 2)
+        finally:
+            policy._use_bf16 = False
+
+        self.assertEqual(
+            observed_autocast_calls,
+            [("cuda", torch.bfloat16, True)] * 4,
+        )
+        self.assertGreaterEqual(len(observed_log_softmax_dtypes), 2)
+        self.assertTrue(all(dt == torch.float32 for dt in observed_log_softmax_dtypes))
+        self.assertGreaterEqual(len(observed_mse_dtypes), 1)
+        self.assertTrue(all(a == torch.float32 and b == torch.float32 for a, b in observed_mse_dtypes))
 
 
 if __name__ == "__main__":

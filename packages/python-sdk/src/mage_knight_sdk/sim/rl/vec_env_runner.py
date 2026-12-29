@@ -1,25 +1,42 @@
-"""VecEnv collection loop — batched rollout collection for vectorized training.
+"""Fixed-horizon vectorized rollout collector with flat CSR tensor storage.
 
-Runs N parallel games via PyVecEnv, using batched network forward passes
-for 10-50x throughput compared to serial per-step inference.
+Runs N parallel games for a fixed horizon of T steps via PyVecEnv, packing
+variable-length entity pools and legal actions into contiguous CSR arrays
+(zero per-env Python extraction loops, zero `.tolist()` conversions) and
+computing vectorized horizon-bootstrapped GAE.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import logging
-from dataclasses import dataclass, field, replace
+from typing import Any
 
 import numpy as np
+import torch
 
-from .policy_gradient import ReinforcePolicy, Transition
+from ... import termination_codes
+from .features import (
+    ACTION_SCALAR_DIM,
+    COMBAT_ENEMY_SCALAR_DIM,
+    HEX_SCALAR_DIM,
+    MAP_ENEMY_SCALAR_DIM,
+    SITE_SCALAR_DIM,
+    STATE_SCALAR_DIM,
+    UNIT_SCALAR_DIM,
+)
+from .policy_gradient import (
+    ReinforcePolicy,
+    Transition,
+    compute_gae_arrays,
+    expand_csr_gather_indices,
+)
 from .rewards import (
     EpisodeRewardAccumulator,
     RewardBreakdown,
     RewardConfig,
     StepRewardSignals,
 )
-from .features import EncodedStep, StateFeatures, ActionFeatures
-from ... import termination_codes
 
 TERMINATION_CAUSE_ONGOING = termination_codes.TERMINATION_CAUSE_ONGOING
 TERMINATION_CAUSE_NATURAL_END = termination_codes.TERMINATION_CAUSE_NATURAL_END
@@ -31,6 +48,7 @@ TERMINATION_NATURAL_END = termination_codes.TERMINATION_NATURAL_END
 
 logger = logging.getLogger(__name__)
 
+
 def termination_cause_name(code: int) -> str:
     """Map the stable Rust termination code to its logged name."""
     try:
@@ -40,181 +58,717 @@ def termination_cause_name(code: int) -> str:
 
 
 @dataclass(frozen=True)
-class VecTransition:
-    """Lightweight transition for VecEnv collection.
+class _PoolSpec:
+    name: str
+    ids_key: str
+    counts_key: str
+    scalars_key: str | None
+    scalar_dim: int
+    sf_ids_attr: str
+    sf_scalars_attr: str | None
 
-    Stores numpy slices from the batch rather than full EncodedStep objects.
+
+_POOL_SPECS: tuple[_PoolSpec, ...] = (
+    _PoolSpec("hand", "hand_card_ids", "hand_counts", None, 0, "hand_card_ids", None),
+    _PoolSpec("deck", "deck_card_ids", "deck_counts", None, 0, "deck_card_ids", None),
+    _PoolSpec("discard", "discard_card_ids", "discard_counts", None, 0, "discard_card_ids", None),
+    _PoolSpec(
+        "unit", "unit_ids", "unit_counts", "unit_scalars",
+        UNIT_SCALAR_DIM, "unit_ids", "unit_scalars",
+    ),
+    _PoolSpec(
+        "combat_enemy", "combat_enemy_ids", "combat_enemy_counts", "combat_enemy_scalars",
+        COMBAT_ENEMY_SCALAR_DIM, "combat_enemy_ids", "combat_enemy_scalars",
+    ),
+    _PoolSpec("skill", "skill_ids", "skill_counts", None, 0, "skill_ids", None),
+    _PoolSpec(
+        "visible_site", "visible_site_ids", "visible_site_counts", "visible_site_scalars",
+        SITE_SCALAR_DIM, "visible_site_ids", "visible_site_scalars",
+    ),
+    _PoolSpec(
+        "map_enemy", "map_enemy_ids", "map_enemy_counts", "map_enemy_scalars",
+        MAP_ENEMY_SCALAR_DIM, "map_enemy_ids", "map_enemy_scalars",
+    ),
+    _PoolSpec(
+        "revealed_hex", "revealed_hex_terrain_ids", "revealed_hex_counts", "revealed_hex_scalars",
+        HEX_SCALAR_DIM, "revealed_hex_terrain_ids", "revealed_hex_scalars",
+    ),
+)
+
+
+@dataclass
+class CsrPool:
+    """Contiguous CSR storage for one variable-length entity pool."""
+
+    ids: np.ndarray  # (Total,) int32
+    offsets: np.ndarray  # (B + 1,) int64
+    scalars: np.ndarray | None = None  # (Total, D) float32 or None
+    scalar_dim: int = 0
+
+    def __post_init__(self) -> None:
+        self.ids = np.ascontiguousarray(self.ids, dtype=np.int32)
+        self.offsets = np.ascontiguousarray(self.offsets, dtype=np.int64)
+        if self.scalars is not None:
+            self.scalars = np.ascontiguousarray(self.scalars, dtype=np.float32)
+
+    @property
+    def nbytes(self) -> int:
+        total = self.ids.nbytes + self.offsets.nbytes
+        if self.scalars is not None:
+            total += self.scalars.nbytes
+        return total
+
+
+def _gather_csr_pool(
+    flat_ids: torch.Tensor,
+    flat_scalars: torch.Tensor | None,
+    offsets: torch.Tensor,
+    indices: torch.Tensor,
+    scalar_dim: int,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+    """Gather a dense mini-batch from flat CSR arrays via pure vectorized indexing."""
+    bs = int(indices.shape[0])
+    starts = offsets[indices]
+    ends = offsets[indices + 1]
+    counts = ends - starts
+    max_l = int(counts.max().item()) if bs > 0 else 0
+
+    if max_l == 0:
+        padded_ids = torch.zeros((bs, 1), dtype=torch.long, device=device)
+        counts_dev = torch.zeros((bs,), dtype=torch.long, device=device)
+        padded_sc = (
+            torch.zeros((bs, 1, scalar_dim), dtype=torch.float32, device=device)
+            if flat_scalars is not None
+            else None
+        )
+        return padded_ids, counts_dev, padded_sc
+
+    col = torch.arange(max_l, dtype=torch.long)
+    valid = col.unsqueeze(0) < counts.unsqueeze(1)
+    # Clamp padded indices into [0, len(flat_ids) - 1] before masking to zero;
+    # max_l > 0 guarantees flat_ids.shape[0] >= 1.
+    gather_idx = (starts.unsqueeze(1) + col.unsqueeze(0)).clamp(max=flat_ids.shape[0] - 1)
+
+    gathered_ids = flat_ids[gather_idx].to(dtype=torch.long).masked_fill(~valid, 0)
+    padded_sc: torch.Tensor | None = None
+    if flat_scalars is not None:
+        gathered_sc = flat_scalars[gather_idx].masked_fill(~valid.unsqueeze(-1), 0.0)
+        padded_sc = gathered_sc.to(device=device, non_blocking=True)
+
+    return (
+        gathered_ids.to(device=device, non_blocking=True),
+        counts.to(device=device, non_blocking=True),
+        padded_sc,
+    )
+
+
+@dataclass
+class RolloutBatch:
+    """Fixed-horizon (T, N) rollout storage with flat CSR entity & action pools.
+
+    WHY: Worst-case Mage Knight branching factors (>150 actions) are ~10x the mean
+    (~18). Packing variable-length entity pools and legal actions into contiguous
+    CSR arrays keeps a 128x128 Solo Conquest rollout around ~100 MB instead of
+    800+ MB of dense padding, while allowing vectorized mini-batch gather into
+    the exact dict schema expected by ``forward_batch``.
     """
 
-    # State: numpy arrays (from batch slice)
-    state_scalars: np.ndarray          # (STATE_SCALAR_DIM,) float32
-    state_ids: np.ndarray              # (3,) int32
-    hand_card_ids: np.ndarray          # (H,) int32 (trimmed to actual count)
-    deck_card_ids: np.ndarray          # (D,) int32
-    discard_card_ids: np.ndarray       # (DC,) int32
-    unit_ids: np.ndarray               # (U,) int32
-    unit_scalars: np.ndarray           # (U, UNIT_SCALAR_DIM) float32
-    combat_enemy_ids: np.ndarray       # (CE,) int32
-    combat_enemy_scalars: np.ndarray   # (CE, COMBAT_ENEMY_SCALAR_DIM) float32
-    skill_ids: np.ndarray              # (S,) int32
-    visible_site_ids: np.ndarray       # (VS,) int32
-    visible_site_scalars: np.ndarray   # (VS, SITE_SCALAR_DIM) float32
-    map_enemy_ids: np.ndarray          # (ME,) int32
-    map_enemy_scalars: np.ndarray      # (ME, MAP_ENEMY_SCALAR_DIM) float32
-    revealed_hex_terrain_ids: np.ndarray  # (RH,) int32
-    revealed_hex_scalars: np.ndarray      # (RH, HEX_SCALAR_DIM) float32
+    num_steps: int
+    num_envs: int
 
-    # Action: numpy arrays (trimmed to actual count)
-    action_ids: np.ndarray             # (A, 6) int32
-    action_scalars: np.ndarray         # (A, 34) float32
-    action_target_enemy_ids: tuple[tuple[int, ...], ...]  # (A,) ENEMY_VOCAB target IDs per action
+    # Fixed-shape contiguous (T, N, ...) arrays
+    state_scalars: np.ndarray     # (T, N, STATE_SCALAR_DIM) float32
+    state_ids: np.ndarray         # (T, N, 3) int32
+    actions: np.ndarray           # (T, N) int64
+    log_probs: np.ndarray         # (T, N) float32
+    values: np.ndarray            # (T, N) float32
+    rewards: np.ndarray           # (T, N) float32
+    dones: np.ndarray             # (T, N) bool
+    truncated: np.ndarray         # (T, N) bool
+    panicked: np.ndarray          # (T, N) bool
+    bootstrap_values: np.ndarray  # (T, N) float32
+    is_turn_boundary: np.ndarray  # (T, N) bool
+    valid_mask: np.ndarray        # (T, N) bool
+    final_values: np.ndarray      # (N,) float32
 
-    # PPO scalars
-    action_index: int
-    log_prob: float
-    value: float
-    reward: float
-    bootstrap_value: float | None = None
+    # Variable-length CSR entity pools (all 9 pools keyed by _PoolSpec.name)
+    pools: dict[str, CsrPool]
 
+    # Variable-length legal actions + nested multi-target enemy IDs (2-level CSR)
+    action_ids: np.ndarray             # (TotalActions, 6) int32
+    action_scalars: np.ndarray         # (TotalActions, ACTION_SCALAR_DIM) float32
+    action_offsets: np.ndarray         # (B + 1,) int64
+    action_target_ids: np.ndarray      # (TotalTargets,) int32
+    action_target_offsets: np.ndarray  # (TotalActions + 1,) int64
 
-def _extract_vec_transition(
-    batch_dict: dict[str, np.ndarray],
-    env_idx: int,
-    action_index: int,
-    log_prob: float,
-    value: float,
-    reward: float,
-) -> VecTransition:
-    """Extract a single env's state/action data from the batch dict."""
-    i = env_idx
-    hc = int(batch_dict["hand_counts"][i])
-    dc = int(batch_dict["deck_counts"][i])
-    dcc = int(batch_dict["discard_counts"][i])
-    uc = int(batch_dict["unit_counts"][i])
-    cec = int(batch_dict["combat_enemy_counts"][i])
-    sc = int(batch_dict["skill_counts"][i])
-    vsc = int(batch_dict["visible_site_counts"][i])
-    mec = int(batch_dict["map_enemy_counts"][i])
-    rhc = int(batch_dict["revealed_hex_counts"][i])
-    ac = int(batch_dict["action_counts"][i])
+    # Optional precomputed GAE outputs (e.g. from from_transitions)
+    advantages: np.ndarray | None = None
+    returns: np.ndarray | None = None
 
-    n = batch_dict["state_scalars"].shape[0]
-    max_u = batch_dict["unit_ids"].shape[1]
-    max_ce = batch_dict["combat_enemy_ids"].shape[1]
-    max_vs = batch_dict["visible_site_ids"].shape[1]
-    max_me = batch_dict["map_enemy_ids"].shape[1]
-    max_rh = batch_dict["revealed_hex_terrain_ids"].shape[1]
+    # Cached zero-copy CPU tensor views for fast repeated mini-batch slicing
+    _state_scalars_t: torch.Tensor = field(init=False, repr=False)
+    _state_ids_t: torch.Tensor = field(init=False, repr=False)
+    _pool_tensors: dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]] = field(
+        init=False, repr=False,
+    )
+    _action_ids_t: torch.Tensor = field(init=False, repr=False)
+    _action_scalars_t: torch.Tensor = field(init=False, repr=False)
+    _action_offsets_t: torch.Tensor = field(init=False, repr=False)
+    _action_target_ids_t: torch.Tensor = field(init=False, repr=False)
+    _action_target_offsets_t: torch.Tensor = field(init=False, repr=False)
 
-    # Reshape 3D arrays that come as (N*max, dim) → index by env
-    u_scalars_raw = batch_dict["unit_scalars"]
-    u_scalars_3d = u_scalars_raw.reshape(n, max_u, -1)
+    def __post_init__(self) -> None:
+        self.state_scalars = np.ascontiguousarray(self.state_scalars, dtype=np.float32)
+        self.state_ids = np.ascontiguousarray(self.state_ids, dtype=np.int32)
+        self.actions = np.ascontiguousarray(self.actions, dtype=np.int64)
+        self.log_probs = np.ascontiguousarray(self.log_probs, dtype=np.float32)
+        self.values = np.ascontiguousarray(self.values, dtype=np.float32)
+        self.rewards = np.ascontiguousarray(self.rewards, dtype=np.float32)
+        self.dones = np.ascontiguousarray(self.dones, dtype=np.bool_)
+        self.truncated = np.ascontiguousarray(self.truncated, dtype=np.bool_)
+        self.panicked = np.ascontiguousarray(self.panicked, dtype=np.bool_)
+        self.bootstrap_values = np.ascontiguousarray(self.bootstrap_values, dtype=np.float32)
+        self.is_turn_boundary = np.ascontiguousarray(self.is_turn_boundary, dtype=np.bool_)
+        self.valid_mask = np.ascontiguousarray(self.valid_mask, dtype=np.bool_)
+        self.final_values = np.ascontiguousarray(self.final_values, dtype=np.float32)
+        self.action_ids = np.ascontiguousarray(self.action_ids, dtype=np.int32)
+        self.action_scalars = np.ascontiguousarray(self.action_scalars, dtype=np.float32)
+        self.action_offsets = np.ascontiguousarray(self.action_offsets, dtype=np.int64)
+        self.action_target_ids = np.ascontiguousarray(self.action_target_ids, dtype=np.int32)
+        self.action_target_offsets = np.ascontiguousarray(self.action_target_offsets, dtype=np.int64)
+        if self.advantages is not None:
+            self.advantages = np.ascontiguousarray(self.advantages, dtype=np.float32)
+        if self.returns is not None:
+            self.returns = np.ascontiguousarray(self.returns, dtype=np.float32)
 
-    ce_scalars_raw = batch_dict["combat_enemy_scalars"]
-    ce_scalars_3d = ce_scalars_raw.reshape(n, max_ce, -1)
+        b = self.num_steps * self.num_envs
+        scalar_dim = self.state_scalars.shape[-1] if self.state_scalars.ndim >= 1 else STATE_SCALAR_DIM
+        self._state_scalars_t = torch.from_numpy(self.state_scalars.reshape(b, scalar_dim))
+        self._state_ids_t = torch.from_numpy(self.state_ids.reshape(b, 3))
+        self._pool_tensors = {
+            spec.name: (
+                torch.from_numpy(self.pools[spec.name].ids),
+                torch.from_numpy(self.pools[spec.name].offsets),
+                (
+                    torch.from_numpy(self.pools[spec.name].scalars)
+                    if self.pools[spec.name].scalars is not None
+                    else None
+                ),
+            )
+            for spec in _POOL_SPECS
+        }
+        self._action_ids_t = torch.from_numpy(self.action_ids)
+        self._action_scalars_t = torch.from_numpy(self.action_scalars)
+        self._action_offsets_t = torch.from_numpy(self.action_offsets)
+        self._action_target_ids_t = torch.from_numpy(self.action_target_ids)
+        self._action_target_offsets_t = torch.from_numpy(self.action_target_offsets)
 
-    vs_scalars_raw = batch_dict["visible_site_scalars"]
-    vs_scalars_3d = vs_scalars_raw.reshape(n, max_vs, -1)
+    @property
+    def batch_size(self) -> int:
+        return self.num_steps * self.num_envs
 
-    me_scalars_raw = batch_dict["map_enemy_scalars"]
-    me_scalars_3d = me_scalars_raw.reshape(n, max_me, -1)
-
-    rh_scalars_raw = batch_dict["revealed_hex_scalars"]
-    rh_scalars_3d = rh_scalars_raw.reshape(n, max_rh, -1)
-
-    # Action arrays come as (N*max_M, dim)
-    max_m = batch_dict["action_ids"].shape[0] // n
-    action_ids_3d = batch_dict["action_ids"].reshape(n, max_m, 6)
-    action_scalars_3d = batch_dict["action_scalars"].reshape(n, max_m, -1)
-
-    target_offsets = batch_dict.get("action_target_offsets")
-    target_ids_np = batch_dict.get("action_target_ids")
-    if target_offsets is not None and target_ids_np is not None:
-        base = i * (max_m + 1)
-        action_target_enemy_ids = tuple(
-            tuple(int(tid) for tid in target_ids_np[int(target_offsets[base + j]):int(target_offsets[base + j + 1])])
-            for j in range(ac)
+    @property
+    def nbytes(self) -> int:
+        total = (
+            self.state_scalars.nbytes
+            + self.state_ids.nbytes
+            + self.actions.nbytes
+            + self.log_probs.nbytes
+            + self.values.nbytes
+            + self.rewards.nbytes
+            + self.dones.nbytes
+            + self.truncated.nbytes
+            + self.panicked.nbytes
+            + self.bootstrap_values.nbytes
+            + self.is_turn_boundary.nbytes
+            + self.valid_mask.nbytes
+            + self.final_values.nbytes
+            + self.action_ids.nbytes
+            + self.action_scalars.nbytes
+            + self.action_offsets.nbytes
+            + self.action_target_ids.nbytes
+            + self.action_target_offsets.nbytes
+            + sum(pool.nbytes for pool in self.pools.values())
         )
-    else:
-        action_target_enemy_ids = tuple(() for _ in range(ac))
+        if self.advantages is not None:
+            total += self.advantages.nbytes
+        if self.returns is not None:
+            total += self.returns.nbytes
+        return total
 
-    return VecTransition(
-        state_scalars=batch_dict["state_scalars"][i].copy(),
-        state_ids=batch_dict["state_ids"][i].copy(),
-        hand_card_ids=batch_dict["hand_card_ids"][i, :hc].copy(),
-        deck_card_ids=batch_dict["deck_card_ids"][i, :dc].copy(),
-        discard_card_ids=batch_dict["discard_card_ids"][i, :dcc].copy(),
-        unit_ids=batch_dict["unit_ids"][i, :uc].copy(),
-        unit_scalars=u_scalars_3d[i, :uc].copy(),
-        combat_enemy_ids=batch_dict["combat_enemy_ids"][i, :cec].copy(),
-        combat_enemy_scalars=ce_scalars_3d[i, :cec].copy(),
-        skill_ids=batch_dict["skill_ids"][i, :sc].copy(),
-        visible_site_ids=batch_dict["visible_site_ids"][i, :vsc].copy(),
-        visible_site_scalars=vs_scalars_3d[i, :vsc].copy(),
-        map_enemy_ids=batch_dict["map_enemy_ids"][i, :mec].copy(),
-        map_enemy_scalars=me_scalars_3d[i, :mec].copy(),
-        revealed_hex_terrain_ids=batch_dict["revealed_hex_terrain_ids"][i, :rhc].copy(),
-        revealed_hex_scalars=rh_scalars_3d[i, :rhc].copy(),
-        action_ids=action_ids_3d[i, :ac].copy(),
-        action_scalars=action_scalars_3d[i, :ac].copy(),
-        action_target_enemy_ids=action_target_enemy_ids,
-        action_index=action_index,
-        log_prob=log_prob,
-        value=value,
-        reward=reward,
-        bootstrap_value=None,
-    )
+    def slice_minibatch(
+        self,
+        indices: torch.Tensor,
+        device: torch.device,
+    ) -> dict[str, Any]:
+        """Gather a dense mini-batch dict matching ``forward_batch``'s exact schema."""
+        idx = indices.detach().to(device="cpu", dtype=torch.long)
+        bs = int(idx.shape[0])
+
+        batch: dict[str, Any] = {
+            "state_scalars": self._state_scalars_t[idx].to(
+                device=device, dtype=torch.float32, non_blocking=True,
+            ),
+            "state_ids": self._state_ids_t[idx].to(
+                device=device, dtype=torch.long, non_blocking=True,
+            ),
+        }
+
+        for spec in _POOL_SPECS:
+            flat_ids, offsets, flat_scalars = self._pool_tensors[spec.name]
+            ids_dev, counts_dev, scalars_dev = _gather_csr_pool(
+                flat_ids, flat_scalars, offsets, idx, spec.scalar_dim, device,
+            )
+            batch[spec.ids_key] = ids_dev
+            batch[spec.counts_key] = counts_dev
+            if spec.scalars_key is not None:
+                assert scalars_dev is not None
+                batch[spec.scalars_key] = scalars_dev.reshape(
+                    bs * ids_dev.shape[1], spec.scalar_dim,
+                )
+
+        # Gather legal actions + nested action_target_ids
+        a_starts = self._action_offsets_t[idx]
+        a_ends = self._action_offsets_t[idx + 1]
+        a_counts = a_ends - a_starts
+        max_m = int(a_counts.max().item()) if bs > 0 else 0
+
+        if max_m == 0:
+            batch["action_ids"] = torch.zeros((bs, 6), dtype=torch.long, device=device)
+            batch["action_scalars"] = torch.zeros(
+                (bs, ACTION_SCALAR_DIM), dtype=torch.float32, device=device,
+            )
+            batch["action_counts"] = torch.zeros((bs,), dtype=torch.long, device=device)
+            batch["action_target_offsets"] = torch.zeros(
+                (bs * 2,), dtype=torch.long, device=device,
+            )
+            batch["action_target_ids"] = torch.empty((0,), dtype=torch.long, device=device)
+            batch["max_actions"] = 1
+            return batch
+
+        col = torch.arange(max_m, dtype=torch.long)
+        a_valid = col.unsqueeze(0) < a_counts.unsqueeze(1)
+        a_gather = (a_starts.unsqueeze(1) + col.unsqueeze(0)).clamp(
+            max=self._action_ids_t.shape[0] - 1,
+        )
+
+        mb_action_ids = (
+            self._action_ids_t[a_gather]
+            .to(dtype=torch.long)
+            .masked_fill(~a_valid.unsqueeze(-1), 0)
+            .reshape(bs * max_m, 6)
+        )
+        mb_action_scalars = (
+            self._action_scalars_t[a_gather]
+            .masked_fill(~a_valid.unsqueeze(-1), 0.0)
+            .reshape(bs * max_m, ACTION_SCALAR_DIM)
+        )
+
+        if self._action_target_ids_t.numel() == 0:
+            mb_target_offsets = torch.zeros(
+                (bs * (max_m + 1),), dtype=torch.long, device=device,
+            )
+            mb_target_ids = torch.empty((0,), dtype=torch.long, device=device)
+        else:
+            t_starts = self._action_target_offsets_t[a_gather]
+            t_ends = self._action_target_offsets_t[a_gather + 1]
+            t_counts = torch.where(a_valid, t_ends - t_starts, torch.zeros_like(t_starts))
+            t_counts_flat = t_counts.reshape(-1)
+            total_mb_targets = int(t_counts_flat.sum().item())
+            if total_mb_targets == 0:
+                mb_target_offsets = torch.zeros(
+                    (bs * (max_m + 1),), dtype=torch.long, device=device,
+                )
+                mb_target_ids = torch.empty((0,), dtype=torch.long, device=device)
+            else:
+                cum_flat = t_counts_flat.cumsum(0)
+                start_flat = cum_flat - t_counts_flat
+                start_2d = start_flat.view(bs, max_m)
+                end_2d = cum_flat.view(bs, max_m)
+                mb_target_offsets_2d = torch.cat([start_2d, end_2d[:, -1:]], dim=1)
+
+                _, gather_idx = expand_csr_gather_indices(t_starts.reshape(-1), t_counts_flat)
+                mb_target_ids_cpu = self._action_target_ids_t[gather_idx].to(dtype=torch.long)
+                mb_target_offsets = mb_target_offsets_2d.reshape(-1).to(
+                    device=device, non_blocking=True,
+                )
+                mb_target_ids = mb_target_ids_cpu.to(device=device, non_blocking=True)
+
+        batch["action_ids"] = mb_action_ids.to(device=device, non_blocking=True)
+        batch["action_scalars"] = mb_action_scalars.to(device=device, non_blocking=True)
+        batch["action_counts"] = a_counts.to(device=device, non_blocking=True)
+        batch["action_target_offsets"] = mb_target_offsets
+        batch["action_target_ids"] = mb_target_ids
+        batch["max_actions"] = max_m
+        return batch
+
+    @classmethod
+    def from_transitions(
+        cls,
+        transitions: list[Transition],
+        advantages: list[float] | np.ndarray,
+        returns: list[float] | np.ndarray,
+    ) -> RolloutBatch:
+        """Pack legacy ``list[Transition]`` into a (T, 1) CSR ``RolloutBatch``."""
+        t_len = len(transitions)
+        adv_arr = np.asarray(advantages, dtype=np.float32).reshape(t_len, 1)
+        ret_arr = np.asarray(returns, dtype=np.float32).reshape(t_len, 1)
+
+        if t_len == 0:
+            empty_pools = {
+                spec.name: CsrPool(
+                    ids=np.empty(0, dtype=np.int32),
+                    offsets=np.zeros(1, dtype=np.int64),
+                    scalars=(
+                        np.empty((0, spec.scalar_dim), dtype=np.float32)
+                        if spec.scalars_key is not None
+                        else None
+                    ),
+                    scalar_dim=spec.scalar_dim,
+                )
+                for spec in _POOL_SPECS
+            }
+            return cls(
+                num_steps=0,
+                num_envs=1,
+                state_scalars=np.empty((0, 1, STATE_SCALAR_DIM), dtype=np.float32),
+                state_ids=np.empty((0, 1, 3), dtype=np.int32),
+                actions=np.empty((0, 1), dtype=np.int64),
+                log_probs=np.empty((0, 1), dtype=np.float32),
+                values=np.empty((0, 1), dtype=np.float32),
+                rewards=np.empty((0, 1), dtype=np.float32),
+                dones=np.empty((0, 1), dtype=np.bool_),
+                truncated=np.empty((0, 1), dtype=np.bool_),
+                panicked=np.empty((0, 1), dtype=np.bool_),
+                bootstrap_values=np.empty((0, 1), dtype=np.float32),
+                is_turn_boundary=np.empty((0, 1), dtype=np.bool_),
+                valid_mask=np.empty((0, 1), dtype=np.bool_),
+                final_values=np.zeros((1,), dtype=np.float32),
+                pools=empty_pools,
+                action_ids=np.empty((0, 6), dtype=np.int32),
+                action_scalars=np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32),
+                action_offsets=np.zeros(1, dtype=np.int64),
+                action_target_ids=np.empty(0, dtype=np.int32),
+                action_target_offsets=np.zeros(1, dtype=np.int64),
+                advantages=adv_arr,
+                returns=ret_arr,
+            )
+
+        state_scalars = np.asarray(
+            [tr.encoded_step.state.scalars for tr in transitions], dtype=np.float32,
+        ).reshape(t_len, 1, -1)
+        state_ids = np.asarray(
+            [
+                [
+                    tr.encoded_step.state.mode_id,
+                    tr.encoded_step.state.current_terrain_id,
+                    tr.encoded_step.state.current_site_type_id,
+                ]
+                for tr in transitions
+            ],
+            dtype=np.int32,
+        ).reshape(t_len, 1, 3)
+
+        pools: dict[str, CsrPool] = {}
+        for spec in _POOL_SPECS:
+            ids_list: list[int] = []
+            scalars_list: list[list[float]] = []
+            offsets = np.empty(t_len + 1, dtype=np.int64)
+            offsets[0] = 0
+            cursor = 0
+            for idx, tr in enumerate(transitions):
+                sf = tr.encoded_step.state
+                item_ids = getattr(sf, spec.sf_ids_attr)
+                if item_ids:
+                    ids_list.extend(item_ids)
+                    if spec.sf_scalars_attr is not None:
+                        scalars_list.extend(getattr(sf, spec.sf_scalars_attr))
+                    cursor += len(item_ids)
+                offsets[idx + 1] = cursor
+            ids_arr = np.asarray(ids_list, dtype=np.int32) if ids_list else np.empty(0, dtype=np.int32)
+            if spec.scalars_key is not None:
+                sc_arr = (
+                    np.asarray(scalars_list, dtype=np.float32).reshape(-1, spec.scalar_dim)
+                    if scalars_list
+                    else np.empty((0, spec.scalar_dim), dtype=np.float32)
+                )
+            else:
+                sc_arr = None
+            pools[spec.name] = CsrPool(
+                ids=ids_arr, offsets=offsets, scalars=sc_arr, scalar_dim=spec.scalar_dim,
+            )
+
+        action_ids_list: list[list[int]] = []
+        action_scalars_list: list[list[float]] = []
+        action_offsets = np.empty(t_len + 1, dtype=np.int64)
+        action_offsets[0] = 0
+        target_ids_list: list[int] = []
+        target_counts_list: list[int] = []
+        action_cursor = 0
+        for idx, tr in enumerate(transitions):
+            for a in tr.encoded_step.actions:
+                action_ids_list.append([
+                    a.action_type_id, a.source_id, a.card_id,
+                    a.unit_id, a.enemy_id, a.skill_id,
+                ])
+                action_scalars_list.append(a.scalars)
+                if a.target_enemy_ids:
+                    target_ids_list.extend(a.target_enemy_ids)
+                    target_counts_list.append(len(a.target_enemy_ids))
+                else:
+                    target_counts_list.append(0)
+            action_cursor += len(tr.encoded_step.actions)
+            action_offsets[idx + 1] = action_cursor
+
+        action_ids_arr = (
+            np.asarray(action_ids_list, dtype=np.int32).reshape(-1, 6)
+            if action_ids_list
+            else np.empty((0, 6), dtype=np.int32)
+        )
+        action_scalars_arr = (
+            np.asarray(action_scalars_list, dtype=np.float32).reshape(-1, ACTION_SCALAR_DIM)
+            if action_scalars_list
+            else np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32)
+        )
+        action_target_ids_arr = (
+            np.asarray(target_ids_list, dtype=np.int32)
+            if target_ids_list
+            else np.empty(0, dtype=np.int32)
+        )
+        action_target_offsets_arr = np.empty(action_cursor + 1, dtype=np.int64)
+        action_target_offsets_arr[0] = 0
+        if action_cursor > 0:
+            np.cumsum(
+                np.asarray(target_counts_list, dtype=np.int64),
+                out=action_target_offsets_arr[1:],
+            )
+
+        return cls(
+            num_steps=t_len,
+            num_envs=1,
+            state_scalars=state_scalars,
+            state_ids=state_ids,
+            actions=np.asarray([tr.action_index for tr in transitions], dtype=np.int64).reshape(t_len, 1),
+            log_probs=np.asarray([tr.log_prob for tr in transitions], dtype=np.float32).reshape(t_len, 1),
+            values=np.asarray([tr.value for tr in transitions], dtype=np.float32).reshape(t_len, 1),
+            rewards=np.asarray([tr.reward for tr in transitions], dtype=np.float32).reshape(t_len, 1),
+            dones=np.zeros((t_len, 1), dtype=np.bool_),
+            truncated=np.zeros((t_len, 1), dtype=np.bool_),
+            panicked=np.zeros((t_len, 1), dtype=np.bool_),
+            bootstrap_values=np.asarray(
+                [tr.bootstrap_value if tr.bootstrap_value is not None else 0.0 for tr in transitions],
+                dtype=np.float32,
+            ).reshape(t_len, 1),
+            is_turn_boundary=np.zeros((t_len, 1), dtype=np.bool_),
+            valid_mask=np.ones((t_len, 1), dtype=np.bool_),
+            final_values=np.zeros((1,), dtype=np.float32),
+            pools=pools,
+            action_ids=action_ids_arr,
+            action_scalars=action_scalars_arr,
+            action_offsets=action_offsets,
+            action_target_ids=action_target_ids_arr,
+            action_target_offsets=action_target_offsets_arr,
+            advantages=adv_arr,
+            returns=ret_arr,
+        )
 
 
-def vec_transition_to_transition(vt: VecTransition) -> Transition:
-    """Convert a VecTransition back to a standard Transition for optimize_ppo."""
-    sf = StateFeatures(
-        scalars=vt.state_scalars.tolist(),
-        mode_id=int(vt.state_ids[0]),
-        hand_card_ids=vt.hand_card_ids.tolist(),
-        deck_card_ids=vt.deck_card_ids.tolist(),
-        discard_card_ids=vt.discard_card_ids.tolist(),
-        unit_ids=vt.unit_ids.tolist(),
-        unit_scalars=vt.unit_scalars.tolist(),
-        current_terrain_id=int(vt.state_ids[1]),
-        current_site_type_id=int(vt.state_ids[2]),
-        combat_enemy_ids=vt.combat_enemy_ids.tolist(),
-        combat_enemy_scalars=vt.combat_enemy_scalars.tolist(),
-        skill_ids=vt.skill_ids.tolist(),
-        visible_site_ids=vt.visible_site_ids.tolist(),
-        visible_site_scalars=vt.visible_site_scalars.tolist(),
-        map_enemy_ids=vt.map_enemy_ids.tolist(),
-        map_enemy_scalars=vt.map_enemy_scalars.tolist(),
-        revealed_hex_terrain_ids=vt.revealed_hex_terrain_ids.tolist(),
-        revealed_hex_scalars=vt.revealed_hex_scalars.tolist(),
-    )
-    n_actions = vt.action_ids.shape[0]
-    actions = []
-    for j in range(n_actions):
-        ids = vt.action_ids[j]
-        actions.append(ActionFeatures(
-            action_type_id=int(ids[0]),
-            source_id=int(ids[1]),
-            card_id=int(ids[2]),
-            unit_id=int(ids[3]),
-            enemy_id=int(ids[4]),
-            skill_id=int(ids[5]),
-            target_enemy_ids=list(vt.action_target_enemy_ids[j]),
-            scalars=vt.action_scalars[j].tolist(),
-        ))
-    step = EncodedStep(state=sf, actions=actions)
-    return Transition(
-        encoded_step=step,
-        action_index=vt.action_index,
-        log_prob=vt.log_prob,
-        value=vt.value,
-        reward=vt.reward,
-        bootstrap_value=vt.bootstrap_value,
-    )
+class _RolloutBuilder:
+    """Step-wise vectorized CSR accumulator for a single (T, N) rollout."""
+
+    def __init__(self, num_steps: int, num_envs: int, state_scalar_dim: int) -> None:
+        self.num_steps = num_steps
+        self.num_envs = num_envs
+
+        self.state_scalars = np.empty((num_steps, num_envs, state_scalar_dim), dtype=np.float32)
+        self.state_ids = np.empty((num_steps, num_envs, 3), dtype=np.int32)
+        self.actions = np.empty((num_steps, num_envs), dtype=np.int64)
+        self.log_probs = np.empty((num_steps, num_envs), dtype=np.float32)
+        self.values = np.empty((num_steps, num_envs), dtype=np.float32)
+        self.rewards = np.empty((num_steps, num_envs), dtype=np.float32)
+        self.dones = np.empty((num_steps, num_envs), dtype=np.bool_)
+        self.truncated = np.empty((num_steps, num_envs), dtype=np.bool_)
+        self.panicked = np.empty((num_steps, num_envs), dtype=np.bool_)
+        self.bootstrap_values = np.zeros((num_steps, num_envs), dtype=np.float32)
+        self.is_turn_boundary = np.zeros((num_steps, num_envs), dtype=np.bool_)
+        self.valid_mask = np.ones((num_steps, num_envs), dtype=np.bool_)
+
+        self._pool_counts: dict[str, np.ndarray] = {
+            spec.name: np.empty((num_steps, num_envs), dtype=np.int32)
+            for spec in _POOL_SPECS
+        }
+        self._pool_id_chunks: dict[str, list[np.ndarray]] = {
+            spec.name: [] for spec in _POOL_SPECS
+        }
+        self._pool_scalar_chunks: dict[str, list[np.ndarray]] = {
+            spec.name: [] for spec in _POOL_SPECS if spec.scalars_key is not None
+        }
+
+        self._action_counts = np.empty((num_steps, num_envs), dtype=np.int32)
+        self._action_id_chunks: list[np.ndarray] = []
+        self._action_scalar_chunks: list[np.ndarray] = []
+        self._target_count_chunks: list[np.ndarray] = []
+        self._target_id_chunks: list[np.ndarray] = []
+
+    def record_step(
+        self,
+        t: int,
+        batch_dict: dict[str, Any],
+        *,
+        actions: np.ndarray,
+        log_probs: np.ndarray,
+        values: np.ndarray,
+        rewards: np.ndarray,
+        dones: np.ndarray,
+        truncated: np.ndarray,
+        panicked: np.ndarray,
+        is_turn_boundary: np.ndarray | None,
+    ) -> None:
+        n = self.num_envs
+        self.state_scalars[t] = batch_dict["state_scalars"]
+        self.state_ids[t] = batch_dict["state_ids"]
+        self.actions[t] = actions
+        self.log_probs[t] = log_probs
+        self.values[t] = values
+        self.rewards[t] = rewards
+        self.dones[t] = dones
+        self.truncated[t] = truncated
+        self.panicked[t] = panicked
+        if is_turn_boundary is not None:
+            self.is_turn_boundary[t] = is_turn_boundary
+
+        # Compact all 9 entity pools via vectorized NumPy boolean masking
+        for spec in _POOL_SPECS:
+            ids = batch_dict[spec.ids_key]
+            counts = batch_dict[spec.counts_key]
+            self._pool_counts[spec.name][t] = counts
+            max_l = ids.shape[1]
+            mask = np.arange(max_l, dtype=np.int32)[None, :] < counts[:, None]
+            compact_ids = ids[mask]
+            if compact_ids.size > 0:
+                self._pool_id_chunks[spec.name].append(compact_ids.astype(np.int32, copy=False))
+                if spec.scalars_key is not None:
+                    sc_3d = batch_dict[spec.scalars_key].reshape(n, max_l, spec.scalar_dim)
+                    self._pool_scalar_chunks[spec.name].append(
+                        sc_3d[mask].astype(np.float32, copy=False),
+                    )
+
+        # Compact legal actions + nested multi-target enemy IDs
+        ac = batch_dict["action_counts"]
+        self._action_counts[t] = ac
+        max_m = int(batch_dict.get("max_actions", ac.max()))
+        a_mask = np.arange(max_m, dtype=np.int32)[None, :] < ac[:, None]
+        compact_a_ids = batch_dict["action_ids"].reshape(n, max_m, 6)[a_mask]
+        compact_a_sc = batch_dict["action_scalars"].reshape(n, max_m, ACTION_SCALAR_DIM)[a_mask]
+        k_act = int(compact_a_ids.shape[0])
+        if k_act > 0:
+            self._action_id_chunks.append(compact_a_ids.astype(np.int32, copy=False))
+            self._action_scalar_chunks.append(compact_a_sc.astype(np.float32, copy=False))
+
+        target_ids_step = batch_dict.get("action_target_ids")
+        target_offsets_step = batch_dict.get("action_target_offsets")
+        if (
+            target_ids_step is None
+            or target_offsets_step is None
+            or target_ids_step.size == 0
+            or k_act == 0
+        ):
+            if k_act > 0:
+                self._target_count_chunks.append(np.zeros(k_act, dtype=np.int32))
+        else:
+            to_2d = target_offsets_step.reshape(n, max_m + 1)
+            t_starts = to_2d[:, :-1][a_mask]
+            t_ends = to_2d[:, 1:][a_mask]
+            compact_t_counts = np.maximum(t_ends - t_starts, 0).astype(np.int32, copy=False)
+            self._target_count_chunks.append(compact_t_counts)
+            total_t = int(compact_t_counts.sum())
+            if total_t > 0:
+                _, gather_idx = expand_csr_gather_indices(
+                    torch.as_tensor(t_starts, dtype=torch.long),
+                    torch.as_tensor(compact_t_counts, dtype=torch.long),
+                )
+                self._target_id_chunks.append(
+                    target_ids_step[gather_idx.numpy()].astype(np.int32, copy=False),
+                )
+
+    def build(self, final_values: np.ndarray) -> RolloutBatch:
+        b = self.num_steps * self.num_envs
+        pools: dict[str, CsrPool] = {}
+        for spec in _POOL_SPECS:
+            offsets = np.empty(b + 1, dtype=np.int64)
+            offsets[0] = 0
+            np.cumsum(self._pool_counts[spec.name].reshape(-1), dtype=np.int64, out=offsets[1:])
+            id_chunks = self._pool_id_chunks[spec.name]
+            flat_ids = np.concatenate(id_chunks) if id_chunks else np.empty(0, dtype=np.int32)
+            if spec.scalars_key is not None:
+                sc_chunks = self._pool_scalar_chunks[spec.name]
+                flat_scalars = (
+                    np.concatenate(sc_chunks, axis=0)
+                    if sc_chunks
+                    else np.empty((0, spec.scalar_dim), dtype=np.float32)
+                )
+            else:
+                flat_scalars = None
+            pools[spec.name] = CsrPool(
+                ids=flat_ids, offsets=offsets, scalars=flat_scalars, scalar_dim=spec.scalar_dim,
+            )
+
+        action_offsets = np.empty(b + 1, dtype=np.int64)
+        action_offsets[0] = 0
+        np.cumsum(self._action_counts.reshape(-1), dtype=np.int64, out=action_offsets[1:])
+        total_actions = int(action_offsets[-1])
+
+        flat_action_ids = (
+            np.concatenate(self._action_id_chunks, axis=0)
+            if self._action_id_chunks
+            else np.empty((0, 6), dtype=np.int32)
+        )
+        flat_action_scalars = (
+            np.concatenate(self._action_scalar_chunks, axis=0)
+            if self._action_scalar_chunks
+            else np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32)
+        )
+        flat_target_ids = (
+            np.concatenate(self._target_id_chunks)
+            if self._target_id_chunks
+            else np.empty(0, dtype=np.int32)
+        )
+        action_target_offsets = np.empty(total_actions + 1, dtype=np.int64)
+        action_target_offsets[0] = 0
+        if total_actions > 0:
+            all_t_counts = np.concatenate(self._target_count_chunks)
+            np.cumsum(all_t_counts, dtype=np.int64, out=action_target_offsets[1:])
+
+        return RolloutBatch(
+            num_steps=self.num_steps,
+            num_envs=self.num_envs,
+            state_scalars=self.state_scalars,
+            state_ids=self.state_ids,
+            actions=self.actions,
+            log_probs=self.log_probs,
+            values=self.values,
+            rewards=self.rewards,
+            dones=self.dones,
+            truncated=self.truncated,
+            panicked=self.panicked,
+            bootstrap_values=self.bootstrap_values,
+            is_turn_boundary=self.is_turn_boundary,
+            valid_mask=self.valid_mask,
+            final_values=np.asarray(final_values, dtype=np.float32),
+            pools=pools,
+            action_ids=flat_action_ids,
+            action_scalars=flat_action_scalars,
+            action_offsets=action_offsets,
+            action_target_ids=flat_target_ids,
+            action_target_offsets=action_target_offsets,
+        )
 
 
 @dataclass(frozen=True)
 class CompletedEpisodeMeta:
-    """Metadata for a completed episode: seed and action indices for replay."""
+    """Metadata for a completed episode: seed, hero, reward breakdown, and replay trace."""
+
     seed: int
     action_indices: list[int]
     truncated: bool = False  # True for any artificial cutoff (early or hard limit)
@@ -229,40 +783,61 @@ class CompletedEpisodeMeta:
     total_achievement_delta: int = 0  # Cumulative achievement score change (excluding wounds)
     game_score: int = 0  # Official Mage Knight game score (fame + all achievements)
     achievement_breakdown: dict[str, int] | None = None  # Per-category base points
+    hero: str = ""  # Snake-case hero name for this episode
+    cities_conquered: int = 0  # Number of cities conquered during the episode
+    steps: int = 0  # Total steps taken in the episode
+    total_reward: float = 0.0  # Total raw shaped reward across the episode
+
+
+def _vec_env_heroes(vec_env: Any, num_envs: int) -> list[str]:
+    if hasattr(vec_env, "heroes"):
+        return [str(h) for h in vec_env.heroes()]
+    return [""] * num_envs
 
 
 @dataclass
-class EpisodeBuffers:
-    """Persistent per-env episode buffers that survive across batch boundaries."""
-    buffers: list[list[VecTransition]] = field(default_factory=list)
+class EpisodeTracker:
+    """Metadata-only per-env episode state persisted across fixed-horizon rollouts."""
+
     seeds: list[int] = field(default_factory=list)
+    heroes: list[str] = field(default_factory=list)
     action_indices: list[list[int]] = field(default_factory=list)
     reward_accumulators: list[EpisodeRewardAccumulator] = field(default_factory=list)
+    episode_rewards: list[float] = field(default_factory=list)
     combats_entered: list[int] = field(default_factory=list)
     prev_in_combat: list[bool] = field(default_factory=list)
     turns_resting: list[int] = field(default_factory=list)
+    cached_batch: dict[str, Any] | None = None
+    _initialized: bool = False
 
-    def ensure_size(self, num_envs: int) -> None:
-        while len(self.buffers) < num_envs:
-            self.buffers.append([])
-        while len(self.seeds) < num_envs:
-            self.seeds.append(0)
-        while len(self.action_indices) < num_envs:
-            self.action_indices.append([])
-        while len(self.reward_accumulators) < num_envs:
-            self.reward_accumulators.append(EpisodeRewardAccumulator())
-        while len(self.combats_entered) < num_envs:
-            self.combats_entered.append(0)
-        while len(self.prev_in_combat) < num_envs:
-            self.prev_in_combat.append(False)
-        while len(self.turns_resting) < num_envs:
-            self.turns_resting.append(0)
+    def ensure_initialized(self, vec_env: Any) -> None:
+        num_envs = int(vec_env.num_envs())
+        if self._initialized:
+            if len(self.seeds) != num_envs:
+                raise ValueError(
+                    f"EpisodeTracker initialized for {len(self.seeds)} envs, "
+                    f"got vec_env with {num_envs}"
+                )
+            return
+        current_seeds = vec_env.seeds()
+        current_heroes = _vec_env_heroes(vec_env, num_envs)
+        self.seeds = [int(current_seeds[i]) for i in range(num_envs)]
+        self.heroes = list(current_heroes)
+        self.action_indices = [[] for _ in range(num_envs)]
+        self.reward_accumulators = [EpisodeRewardAccumulator() for _ in range(num_envs)]
+        self.episode_rewards = [0.0] * num_envs
+        self.combats_entered = [0] * num_envs
+        self.prev_in_combat = [False] * num_envs
+        self.turns_resting = [0] * num_envs
+        self._initialized = True
 
-    def reset_env(self, env_idx: int) -> None:
-        """Reset per-episode tracking for one environment slot."""
-        self.buffers[env_idx] = []
+    def reset_env(self, env_idx: int, *, new_seed: int, new_hero: str) -> None:
+        """Reset per-episode tracking for one environment slot after completion/panic."""
+        self.seeds[env_idx] = new_seed
+        self.heroes[env_idx] = new_hero
         self.action_indices[env_idx] = []
         self.reward_accumulators[env_idx].reset()
+        self.episode_rewards[env_idx] = 0.0
         self.combats_entered[env_idx] = 0
         self.prev_in_combat[env_idx] = False
         self.turns_resting[env_idx] = 0
@@ -270,8 +845,9 @@ class EpisodeBuffers:
 
 @dataclass
 class CollectionResult:
-    """Result from collect_vecenv_rollout."""
-    episodes: list[list[VecTransition]]
+    """Result from collect_fixed_horizon_rollout."""
+
+    batch: RolloutBatch
     total_steps: int
     total_episodes: int
     panicked_episodes: int
@@ -279,89 +855,85 @@ class CollectionResult:
     failed_episode_metas: list[CompletedEpisodeMeta] = field(default_factory=list)
 
 
-def collect_vecenv_rollout(
-    vec_env: object,
+def collect_fixed_horizon_rollout(
+    vec_env: Any,
     policy: ReinforcePolicy,
     reward_config: RewardConfig,
-    total_steps: int,
-    episode_buffers: EpisodeBuffers | None = None,
+    rollout_steps: int,
+    tracker: EpisodeTracker | None = None,
 ) -> CollectionResult:
-    """Collect transitions using vectorized environments.
+    """Collect a fixed-horizon (T x N) CSR rollout across vectorized environments.
 
-    Runs vec_env in a loop, collecting transitions until total_steps are reached.
-    Episodes complete when the engine signals done or max_steps is hit.
-
-    Args:
-        vec_env: PyVecEnv instance from mk_python
-        policy: ReinforcePolicy with choose_actions_batch
-        reward_config: reward shaping config
-        total_steps: target number of total steps to collect
-        episode_buffers: persistent per-env buffers from previous batch.
-            Pass the same EpisodeBuffers object across calls so episodes that
-            straddle batch boundaries are collected correctly.
-
-    Returns:
-        CollectionResult with completed episodes and step count
+    Executes exactly ``rollout_steps`` batched environment steps across all
+    ``N`` environments, caching the post-horizon encoded batch on ``tracker``
+    so step 0 of the next rollout reuses it without a redundant Rust encode.
     """
-    num_envs = vec_env.num_envs()
+    if rollout_steps < 1:
+        raise ValueError(f"rollout_steps must be >= 1, got {rollout_steps}")
 
-    if episode_buffers is None:
-        episode_buffers = EpisodeBuffers()
-    episode_buffers.ensure_size(num_envs)
-    bufs = episode_buffers.buffers
+    num_envs = int(vec_env.num_envs())
+    if tracker is None:
+        tracker = EpisodeTracker()
+    tracker.ensure_initialized(vec_env)
 
-    completed_episodes: list[list[VecTransition]] = []
     completed_metas: list[CompletedEpisodeMeta] = []
     failed_metas: list[CompletedEpisodeMeta] = []
     panicked_count = 0
-    steps_collected = 0
+    ep_start_in_rollout = [0] * num_envs
+    builder: _RolloutBuilder | None = None
 
-    # Snapshot seeds for any env whose episode buffer is empty (new episode)
-    current_seeds = vec_env.seeds()
-    for i in range(num_envs):
-        if not bufs[i]:
-            episode_buffers.seeds[i] = int(current_seeds[i])
-            episode_buffers.action_indices[i] = []
-            episode_buffers.reward_accumulators[i].reset()
+    for t in range(rollout_steps):
+        if t == 0 and tracker.cached_batch is not None:
+            batch_dict = tracker.cached_batch
+            tracker.cached_batch = None
+        else:
+            batch_dict = vec_env.encode_batch()
 
-    while steps_collected < total_steps:
-        # 1. Encode all envs → batched numpy dict
-        batch_dict = vec_env.encode_batch()
+        if builder is None:
+            state_scalar_dim = int(batch_dict["state_scalars"].shape[1])
+            builder = _RolloutBuilder(rollout_steps, num_envs, state_scalar_dim)
 
-        # Check for envs with 0 legal actions (engine bug).
-        # The Rust side already dumped crash files to training/crashes/ with the
-        # game state and full LegalAction history for reproduction.
         if "action_counts" in batch_dict:
-            for i in range(num_envs):
-                if batch_dict["action_counts"][i] == 0:
-                    seed = episode_buffers.seeds[i]
-                    step = len(episode_buffers.action_indices[i])
-                    raise RuntimeError(
-                        f"Engine bug: env {i} has 0 legal actions at step {step}. "
-                        f"seed={seed}. Check training/crashes/crash_{seed}_*_actions.json "
-                        f"for the full LegalAction replay sequence."
-                    )
-
-        # 2. Batched forward pass
-        actions, log_probs, values = policy.choose_actions_batch(batch_dict)
-
-        # 3. Step all envs
-        step_result = vec_env.step_batch(actions)
-        bootstrap_values_by_env: dict[int, float] = {}
-        bootstrap_batch = step_result["bootstrap_batch"]
-        if bootstrap_batch is not None:
-            bootstrap_values = policy.evaluate_values_batch(bootstrap_batch)
-            bootstrap_values_by_env = {
-                int(env_index): float(value)
-                for env_index, value in zip(
-                    step_result["bootstrap_indices"], bootstrap_values,
+            zero_envs = np.flatnonzero(batch_dict["action_counts"] == 0)
+            if zero_envs.size > 0:
+                i = int(zero_envs[0])
+                seed = tracker.seeds[i]
+                step = len(tracker.action_indices[i])
+                raise RuntimeError(
+                    f"Engine bug: env {i} has 0 legal actions at step {step}. "
+                    f"seed={seed}. Check training/crashes/crash_{seed}_*_actions.json "
+                    f"for the full LegalAction replay sequence."
                 )
-            }
-        fame_deltas = step_result["fame_deltas"]
-        final_fames = step_result["fames"]
+
+        actions, log_probs, values = policy.choose_actions_batch(batch_dict)
+        step_result = vec_env.step_batch(actions)
+
         dones = step_result["dones"]
         panicked = step_result["panicked"]
         truncated_flags = step_result["truncated"]
+
+        bootstrap_batch = step_result["bootstrap_batch"]
+        expected_bootstrap = set(
+            int(idx) for idx in np.flatnonzero(dones & truncated_flags & ~panicked)
+        )
+        if bootstrap_batch is not None:
+            bootstrap_vals = policy.evaluate_values_batch(bootstrap_batch)
+            bootstrap_indices = np.asarray(step_result["bootstrap_indices"], dtype=np.int64)
+            covered = set(int(idx) for idx in bootstrap_indices.tolist())
+            if not expected_bootstrap.issubset(covered):
+                missing = sorted(expected_bootstrap - covered)
+                raise ValueError(
+                    f"truncated episode is missing its post-step bootstrap value for env(s): {missing}"
+                )
+            builder.bootstrap_values[t, bootstrap_indices] = bootstrap_vals
+        elif expected_bootstrap:
+            raise ValueError(
+                "truncated episode is missing its post-step bootstrap value for env(s): "
+                f"{sorted(expected_bootstrap)}"
+            )
+
+        fame_deltas = step_result["fame_deltas"]
+        final_fames = step_result["fames"]
         termination_causes = step_result["termination_causes"]
         scenario_flags = step_result["scenario_end_triggered"]
         new_hexes = step_result["new_hexes"]
@@ -378,10 +950,16 @@ def collect_vecenv_rollout(
         game_scores = step_result["game_scores"]
         achievement_categories = step_result["achievement_categories"]
         applied_actions = step_result["applied_actions"]
+        is_turn_boundary = step_result.get("is_turn_boundary")
+        cities_conquered = step_result.get("cities_conquered")
 
-        # 4. Process each env
+        has_done = bool(np.any(dones))
+        new_seeds = vec_env.seeds() if has_done else None
+        new_heroes = _vec_env_heroes(vec_env, num_envs) if has_done else None
+        step_rewards = np.empty(num_envs, dtype=np.float32)
+
         for i in range(num_envs):
-            acc = episode_buffers.reward_accumulators[i]
+            acc = tracker.reward_accumulators[i]
             reward = acc.record_step(
                 reward_config,
                 policy.config.gamma,
@@ -399,52 +977,43 @@ def collect_vecenv_rollout(
                 ),
             )
 
-            # Track combat entries (transition from not-in-combat to in-combat)
             currently_in_combat = bool(in_combat_flags[i])
-            if currently_in_combat and not episode_buffers.prev_in_combat[i]:
-                episode_buffers.combats_entered[i] += 1
-            episode_buffers.prev_in_combat[i] = currently_in_combat
+            if currently_in_combat and not tracker.prev_in_combat[i]:
+                tracker.combats_entered[i] += 1
+            tracker.prev_in_combat[i] = currently_in_combat
 
-            # Track rest turns
             if rested_turns_step[i] > 0:
-                episode_buffers.turns_resting[i] += int(rested_turns_step[i])
+                tracker.turns_resting[i] += int(rested_turns_step[i])
 
-            # Record the actual clamped action index (what the engine applied),
-            # not the raw policy output, so replays are faithful.
-            applied_idx = int(applied_actions[i])
-            episode_buffers.action_indices[i].append(applied_idx)
-
-            # Use raw policy action for gradient computation (matches log_prob)
-            action_idx = int(actions[i])
-            vt = _extract_vec_transition(
-                batch_dict, i,
-                action_index=action_idx,
-                log_prob=float(log_probs[i]),
-                value=float(values[i]),
-                reward=reward,
-            )
-            bufs[i].append(vt)
-            steps_collected += 1
+            tracker.action_indices[i].append(int(applied_actions[i]))
+            tracker.episode_rewards[i] += reward
 
             if dones[i]:
+                assert new_seeds is not None and new_heroes is not None
                 termination_cause = termination_cause_name(int(termination_causes[i]))
+                conquered = int(cities_conquered[i]) if cities_conquered is not None else 0
                 if panicked[i]:
-                    # Engine crashed — discard this episode entirely
                     panicked_count += 1
+                    builder.valid_mask[ep_start_in_rollout[i] : t + 1, i] = False
+                    ep_start_in_rollout[i] = t + 1
+                    step_rewards[i] = 0.0
                     failed_metas.append(CompletedEpisodeMeta(
-                        seed=episode_buffers.seeds[i],
-                        action_indices=list(episode_buffers.action_indices[i]),
+                        seed=tracker.seeds[i],
+                        action_indices=list(tracker.action_indices[i]),
                         truncated=False,
                         termination_cause=termination_cause,
+                        hero=tracker.heroes[i],
+                        cities_conquered=conquered,
+                        steps=len(tracker.action_indices[i]),
+                        total_reward=0.0,
                     ))
-                    episode_buffers.reset_env(i)
-                    # Snapshot seed for the new (reset) episode
-                    new_seeds = vec_env.seeds()
-                    episode_buffers.seeds[i] = int(new_seeds[i])
+                    tracker.reset_env(
+                        i,
+                        new_seed=int(new_seeds[i]),
+                        new_hero=new_heroes[i],
+                    )
                     continue
 
-                # Normal completion — add terminal reward
-                episode = bufs[i]
                 is_truncated = bool(truncated_flags[i])
                 terminal = acc.record_terminal(
                     reward_config,
@@ -452,28 +1021,23 @@ def collect_vecenv_rollout(
                     final_fame=int(final_fames[i]),
                     non_wound_hand_size=int(non_wound_hand_sizes[i]),
                 )
-                last = episode[-1]
-                episode[-1] = replace(
-                    last,
-                    reward=last.reward + terminal,
-                    bootstrap_value=(
-                        bootstrap_values_by_env.get(i) if is_truncated else None
-                    ),
-                )
-                breakdown = acc.breakdown()
-                completed_episodes.append(episode)
+                reward += terminal
+                tracker.episode_rewards[i] += terminal
+                step_rewards[i] = reward
+                ep_start_in_rollout[i] = t + 1
+
                 completed_metas.append(CompletedEpisodeMeta(
-                    seed=episode_buffers.seeds[i],
-                    action_indices=list(episode_buffers.action_indices[i]),
+                    seed=tracker.seeds[i],
+                    action_indices=list(tracker.action_indices[i]),
                     truncated=is_truncated,
                     termination_cause=termination_cause,
                     scenario_end_triggered=acc.scenario_end_triggered,
                     total_fame_delta=acc.total_fame_delta,
                     tiles_explored=acc.tiles_explored,
-                    reward_breakdown=breakdown,
+                    reward_breakdown=acc.breakdown(),
                     total_wounds=acc.total_wounds,
-                    combats_entered=episode_buffers.combats_entered[i],
-                    turns_resting=episode_buffers.turns_resting[i],
+                    combats_entered=tracker.combats_entered[i],
+                    turns_resting=tracker.turns_resting[i],
                     total_achievement_delta=acc.total_achievement_delta,
                     game_score=int(game_scores[i]),
                     achievement_breakdown={
@@ -484,17 +1048,66 @@ def collect_vecenv_rollout(
                         "adventurer": int(achievement_categories[i][4]),
                         "beating": int(achievement_categories[i][5]),
                     },
+                    hero=tracker.heroes[i],
+                    cities_conquered=conquered,
+                    steps=len(tracker.action_indices[i]),
+                    total_reward=tracker.episode_rewards[i],
                 ))
-                episode_buffers.reset_env(i)
-                # Snapshot seed for the new (reset) episode
-                new_seeds = vec_env.seeds()
-                episode_buffers.seeds[i] = int(new_seeds[i])
+                tracker.reset_env(
+                    i,
+                    new_seed=int(new_seeds[i]),
+                    new_hero=new_heroes[i],
+                )
+            else:
+                step_rewards[i] = reward
 
+        builder.record_step(
+            t,
+            batch_dict,
+            actions=actions,
+            log_probs=log_probs,
+            values=values,
+            rewards=step_rewards,
+            dones=dones,
+            truncated=truncated_flags,
+            panicked=panicked,
+            is_turn_boundary=is_turn_boundary,
+        )
+
+    assert builder is not None
+    final_batch = vec_env.encode_batch()
+    final_values = policy.evaluate_values_batch(final_batch)
+    tracker.cached_batch = final_batch
+
+    rollout_batch = builder.build(final_values)
     return CollectionResult(
-        episodes=completed_episodes,
-        total_steps=steps_collected,
-        total_episodes=len(completed_episodes),
+        batch=rollout_batch,
+        total_steps=rollout_steps * num_envs,
+        total_episodes=len(completed_metas),
         panicked_episodes=panicked_count,
         episode_metas=completed_metas,
         failed_episode_metas=failed_metas,
     )
+
+
+def compute_gae_matrix(
+    batch: RolloutBatch,
+    gamma: float,
+    gae_lambda: float,
+    *,
+    rewards: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized GAE over a (T, N) RolloutBatch with exact horizon & truncation semantics."""
+    advantages, returns = compute_gae_arrays(
+        rewards=batch.rewards if rewards is None else rewards,
+        values=batch.values,
+        dones=batch.dones,
+        truncated=batch.truncated,
+        panicked=batch.panicked,
+        bootstrap_values=batch.bootstrap_values,
+        final_values=batch.final_values,
+        valid_mask=batch.valid_mask,
+        gamma=gamma,
+        gae_lambda=gae_lambda,
+    )
+    return advantages.astype(np.float32), returns.astype(np.float32)

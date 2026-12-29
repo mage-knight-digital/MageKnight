@@ -11,6 +11,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..native_runner import DEFAULT_SCENARIO_ID
 from .features import ActionFeatures, EncodedStep, StateFeatures
 from .policy_gradient import OptimizationStats, ReinforcePolicy, Transition
 from .rewards import (
@@ -161,6 +162,8 @@ def run_native_rl_game(
     reward_config: RewardConfig | None = None,
     max_steps: int = 10000,
     rng: random.Random | None = None,
+    scenario_id: str = DEFAULT_SCENARIO_ID,
+    enabled_expansions: list[str] | None = None,
 ) -> tuple[NativeRunResult, EpisodeTrainingStats | None]:
     """Run a single RL training game using the native Rust engine.
 
@@ -173,7 +176,12 @@ def run_native_rl_game(
         rng = random.Random(seed)
 
     GameEngine = _get_engine_class()
-    engine = GameEngine(seed=seed, hero=hero)
+    engine = GameEngine(
+        seed=seed,
+        hero=hero,
+        scenario_id=scenario_id,
+        enabled_expansions=enabled_expansions,
+    )
     engine.set_rl_mode(True)
 
     step = 0
@@ -274,6 +282,8 @@ def run_native_rl_game_ppo(
     reward_config: RewardConfig | None = None,
     max_steps: int = 10000,
     rng: random.Random | None = None,
+    scenario_id: str = DEFAULT_SCENARIO_ID,
+    enabled_expansions: list[str] | None = None,
 ) -> tuple[NativeRunResult, list[Transition], bool]:
     """Run a single game, collecting PPO transitions instead of optimizing.
 
@@ -287,7 +297,12 @@ def run_native_rl_game_ppo(
         rng = random.Random(seed)
 
     GameEngine = _get_engine_class()
-    engine = GameEngine(seed=seed, hero=hero)
+    engine = GameEngine(
+        seed=seed,
+        hero=hero,
+        scenario_id=scenario_id,
+        enabled_expansions=enabled_expansions,
+    )
     engine.set_rl_mode(True)
 
     step = 0
