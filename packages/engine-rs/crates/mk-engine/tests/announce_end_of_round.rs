@@ -1,0 +1,1363 @@
+//! Integration tests for `LegalAction::AnnounceEndOfRound` turn-start gating,
+//! immediate turn forfeiture, event synthesis, and mid-turn last-card completion (#1640).
+
+use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_GLORY, CARD_MARCH, CARD_RAGE, CARD_WOUND};
+use mk_data::faction_tokens::HEALING_HERBS;
+use mk_data::scenarios::{
+    full_cooperation_2p, get_scenario, SCENARIO_FULL_COOPERATION_2P, SCENARIO_ONE_TO_RETURN_3P,
+};
+use mk_data::skills::{
+    SKILL_ARYTHEA_MOTIVATION, SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_GOLDYX_POTION_MAKING,
+    SKILL_KRANG_MASTER_OF_CHAOS, SKILL_NOROWAS_LEAVES_IN_THE_WIND,
+    SKILL_NOROWAS_PRAYER_OF_WEATHER,
+};
+use mk_data::tactics::{
+    TACTIC_EARLY_BIRD, TACTIC_MANA_SEARCH, TACTIC_MIDNIGHT_MEDITATION, TACTIC_PLANNING,
+    TACTIC_PREPARATION, TACTIC_SPARING_POWER, TACTIC_THE_RIGHT_MOMENT,
+};
+use mk_data::units::UNIT_PEASANTS;
+use mk_engine::action_pipeline::{apply_legal_action, ApplyError};
+use mk_engine::legal_actions::{active_player_id, enumerate_legal_actions_with_undo};
+use mk_engine::setup::{create_multiplayer_game, create_two_player_game, place_initial_tiles};
+use mk_engine::undo::UndoStack;
+use mk_engine::volkare::spawn_volkare;
+use mk_types::enums::{
+    BasicManaColor, GamePhase, Hero, ManaColor, RoundPhase, SiteType, Terrain, UnitState,
+};
+use mk_types::events::GameEvent;
+use mk_types::hex::HexCoord;
+use mk_types::ids::{
+    CardId, FactionTokenId, PlayerId, SkillId, SourceDieId, TacticId, UnitId, UnitInstanceId,
+};
+use mk_types::legal_action::{LegalAction, TacticDecisionData};
+use mk_types::pending::{ActivePending, PendingTacticDecision};
+use mk_types::state::{
+    BannerAttachment, GameState, InteractiveSkillPayload, InteractiveSkillPlacement,
+    MagicalSeal, ManaToken, ManaTokenSource, MasterOfChaosState, OwnedFactionToken, PlayerFlags,
+    PlayerUnit, Site, SourceDie, VolkareMovementMode, VOLKARE_ACTOR_ID,
+};
+
+const ACTION_ANNOUNCE_END_OF_ROUND: &str = "AnnounceEndOfRound";
+const UNIT_INSTANCE_PEASANTS: &str = "peasants_0";
+const DIE_0: &str = "die_0";
+
+/// Advance a 2P game past tactics selection so `player_1` goes first (`TACTIC_EARLY_BIRD`)
+/// and `player_0` goes second (`TACTIC_PLANNING`).
+fn setup_2p_player_turns(seed: u32, hero_0: Hero, hero_1: Hero) -> (GameState, UndoStack) {
+    let mut state = create_two_player_game(seed, hero_0, hero_1);
+    let mut undo = UndoStack::new();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_PLANNING),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+    assert_eq!(active_player_id(&state), Some(&state.players[1].id));
+    (state, undo)
+}
+
+fn make_unit(instance_id: &str, unit_id: &str, unit_state: UnitState) -> PlayerUnit {
+    PlayerUnit {
+        instance_id: UnitInstanceId::from(instance_id),
+        unit_id: UnitId::from(unit_id),
+        level: 1,
+        state: unit_state,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    }
+}
+
+fn place_site_hex(state: &mut GameState, coord: HexCoord, site: Site) {
+    let hex = state
+        .map
+        .hexes
+        .get_mut(&coord.key())
+        .expect("coord should exist on starting tile");
+    hex.terrain = Terrain::Plains;
+    hex.site = Some(site);
+    hex.rampaging_enemies.clear();
+    hex.enemies.clear();
+}
+
+fn assert_announce_rejected_atomically(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    context: &str,
+) {
+    let legal = enumerate_legal_actions_with_undo(state, player_idx, undo);
+    assert!(
+        !legal.actions.contains(&LegalAction::AnnounceEndOfRound),
+        "{context}: AnnounceEndOfRound must not be enumerated, got {:?}",
+        legal.actions
+    );
+
+    let before_json = serde_json::to_value(&*state).unwrap();
+    let before_epoch = state.action_epoch;
+    let before_undo_depth = undo.depth();
+    let before_can_undo = undo.can_undo();
+    let before_checkpoint = undo.is_checkpoint_active();
+
+    let err = apply_legal_action(
+        state,
+        undo,
+        player_idx,
+        &LegalAction::AnnounceEndOfRound,
+        before_epoch,
+    )
+    .expect_err(&format!(
+        "{context}: direct AnnounceEndOfRound must return Err"
+    ));
+    assert!(
+        matches!(&err, ApplyError::InternalError(msg) if msg.contains(ACTION_ANNOUNCE_END_OF_ROUND)),
+        "{context}: unexpected error {err:?}"
+    );
+    assert_eq!(
+        serde_json::to_value(&*state).unwrap(),
+        before_json,
+        "{context}: rejected AnnounceEndOfRound must leave GameState untouched"
+    );
+    assert_eq!(state.action_epoch, before_epoch);
+    assert_eq!(undo.depth(), before_undo_depth);
+    assert_eq!(undo.can_undo(), before_can_undo);
+    assert_eq!(undo.is_checkpoint_active(), before_checkpoint);
+}
+
+// =============================================================================
+// 1. Confirmed Repro 1 — Immediate Forfeit & Events
+// =============================================================================
+
+#[test]
+fn repro1_announce_end_of_round_immediately_forfeits_turn_and_advances_player() {
+    let (mut state, mut undo) = setup_2p_player_turns(42, Hero::Arythea, Hero::Tovak);
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+
+    state.players[1].deck.clear();
+    let original_hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+    state.players[1].hand = original_hand.clone();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AnnounceEndOfRound,
+        legal.epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.end_of_round_announced_by.as_ref(), Some(&p1_id));
+    assert_eq!(state.players_with_final_turn, vec![p0_id.clone()]);
+    assert_eq!(
+        active_player_id(&state),
+        Some(&p0_id),
+        "AnnounceEndOfRound must immediately forfeit and advance active player to player_0"
+    );
+    assert_eq!(
+        state.players[1].hand, original_hand,
+        "Unplayed hand cards must remain in hand until round reshuffle"
+    );
+    assert_eq!(
+        res.events,
+        vec![
+            GameEvent::ActionTaken {
+                player_id: p1_id.clone(),
+                action_type: ACTION_ANNOUNCE_END_OF_ROUND.to_string(),
+                detail: None,
+            },
+            GameEvent::TurnEnded { player_id: p1_id },
+            GameEvent::TurnStarted {
+                player_id: p0_id,
+                round: state.round,
+                time_of_day: state.time_of_day,
+            },
+        ]
+    );
+}
+
+// =============================================================================
+// 2. Confirmed Repro 2 + Undo
+// =============================================================================
+
+#[test]
+fn repro2_playing_card_mid_turn_blocks_announce_and_undo_restores_it() {
+    let (mut state, mut undo) = setup_2p_player_turns(43, Hero::Arythea, Hero::Tovak);
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+
+    state.players[1].deck.clear();
+    state.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+
+    let pre_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(pre_legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+    // Play CARD_MARCH basic mid-turn.
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        pre_legal.epoch,
+    )
+    .unwrap();
+    assert!(state.players[1].flags.contains(PlayerFlags::HAS_LEFT_TURN_START));
+    assert!(undo.can_undo());
+
+    // AnnounceEndOfRound must be removed and rejected atomically (preserving UndoStack).
+    assert_announce_rejected_atomically(&mut state, &mut undo, 1, "after PlayCardBasic");
+
+    // Undo restores turn start -> AnnounceEndOfRound reappears and executes cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::Undo, epoch).unwrap();
+    assert!(!state.players[1].flags.contains(PlayerFlags::HAS_LEFT_TURN_START));
+
+    let restored_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(restored_legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AnnounceEndOfRound,
+        restored_legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(state.end_of_round_announced_by.as_ref(), Some(&p1_id));
+    assert_eq!(active_player_id(&state), Some(&p0_id));
+}
+
+// =============================================================================
+// 3. Flagless Mid-Turn Actions Immediately Close Turn-Start Window
+// =============================================================================
+
+#[test]
+fn flagless_mid_turn_actions_remove_and_reject_announce_end_of_round() {
+    // 3a. OncePerRound skill (Leaves in the Wind)
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(50, Hero::Arythea, Hero::Norowas);
+        state.players[1].deck.clear();
+        state.players[1]
+            .skills
+            .push(SkillId::from(SKILL_NOROWAS_LEAVES_IN_THE_WIND));
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::UseSkill {
+                skill_id: SkillId::from(SKILL_NOROWAS_LEAVES_IN_THE_WIND),
+            },
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "OncePerRound Leaves in the Wind");
+    }
+
+    // 3b. OncePerRound skill (Potion Making)
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(51, Hero::Arythea, Hero::Goldyx);
+        state.players[1].deck.clear();
+        state.players[1]
+            .skills
+            .push(SkillId::from(SKILL_GOLDYX_POTION_MAKING));
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::UseSkill {
+                skill_id: SkillId::from(SKILL_GOLDYX_POTION_MAKING),
+            },
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "OncePerRound Potion Making");
+    }
+
+    // 3c. Interactive skill (Ritual of Pain)
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(52, Hero::Tovak, Hero::Arythea);
+        state.players[1].deck.clear();
+        state.players[1].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+        state.players[1]
+            .skills
+            .push(SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN));
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::UseSkill {
+                skill_id: SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
+            },
+            pre.epoch,
+        )
+        .unwrap();
+        if state.players[1].pending.has_active() {
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                1,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+        }
+        assert!(!state.players[1].pending.has_active());
+        assert!(state.players[1].flags.contains(PlayerFlags::HAS_LEFT_TURN_START));
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "Interactive Ritual of Pain");
+    }
+
+    // 3d. ActivateUnit
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(53, Hero::Arythea, Hero::Tovak);
+        state.players[1].deck.clear();
+        state.players[1]
+            .units
+            .push(make_unit(UNIT_INSTANCE_PEASANTS, UNIT_PEASANTS, UnitState::Ready));
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+        let activate_action = pre
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { .. }))
+            .expect("Peasants Move ability must be enumerated")
+            .clone();
+
+        apply_legal_action(&mut state, &mut undo, 1, &activate_action, pre.epoch).unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "ActivateUnit");
+    }
+
+    // 3e. AssignBanner
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(54, Hero::Arythea, Hero::Tovak);
+        state.players[1].deck.clear();
+        state.players[1].hand = vec![CardId::from(CARD_BANNER_OF_GLORY), CardId::from(CARD_MARCH)];
+        state.players[1]
+            .units
+            .push(make_unit(UNIT_INSTANCE_PEASANTS, UNIT_PEASANTS, UnitState::Ready));
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::AssignBanner {
+                hand_index: 0,
+                card_id: CardId::from(CARD_BANNER_OF_GLORY),
+                unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_PEASANTS),
+            },
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "AssignBanner");
+    }
+
+    // 3f. UseBannerCourage
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(55, Hero::Arythea, Hero::Tovak);
+        state.players[1].deck.clear();
+        state.players[1]
+            .units
+            .push(make_unit(UNIT_INSTANCE_PEASANTS, UNIT_PEASANTS, UnitState::Spent));
+        state.players[1].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_PEASANTS),
+            is_used_this_round: false,
+        });
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::UseBannerCourage {
+                unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_PEASANTS),
+            },
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "UseBannerCourage");
+    }
+
+    // 3g. UseFactionToken
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(56, Hero::Arythea, Hero::Tovak);
+        state.players[1].deck.clear();
+        state.players[1].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+        state.players[1].faction_tokens.push(OwnedFactionToken {
+            token_id: FactionTokenId::from(HEALING_HERBS),
+            acquired_this_turn: false,
+        });
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(pre.actions.contains(&LegalAction::UseFactionToken {
+            token_id: FactionTokenId::from(HEALING_HERBS),
+        }));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::UseFactionToken {
+                token_id: FactionTokenId::from(HEALING_HERBS),
+            },
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "UseFactionToken");
+    }
+
+    // 3h. RemoveMagicalSeal
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(57, Hero::Arythea, Hero::Tovak);
+        state.players[1].deck.clear();
+        state.magical_seals.push(MagicalSeal {
+            row: 1,
+            threshold: 3,
+            color: ManaColor::Red,
+        });
+        state.players[1].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(pre.actions.contains(&LegalAction::RemoveMagicalSeal {
+            row: 1,
+            mana_color: ManaColor::Red,
+        }));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::RemoveMagicalSeal {
+                row: 1,
+                mana_color: ManaColor::Red,
+            },
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "RemoveMagicalSeal");
+    }
+
+    // 3i. InitiateManaSearch (both immediately while pending AND after SubsetConfirm clears pending)
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(58, Hero::Arythea, Hero::Tovak);
+        state.players[1].deck.clear();
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MANA_SEARCH));
+        state.source.dice = vec![SourceDie {
+            id: SourceDieId::from(DIE_0),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: None,
+        }];
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(pre.actions.contains(&LegalAction::InitiateManaSearch));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::InitiateManaSearch,
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(state.players[1].flags.contains(PlayerFlags::HAS_LEFT_TURN_START));
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "InitiateManaSearch pending");
+
+        // Confirm selection (pool_size == 1 auto-confirms on SubsetSelect { index: 0 }).
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::SubsetSelect { index: 0 },
+            epoch,
+        )
+        .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "after ManaSearch confirmed");
+    }
+
+    // 3j. ActivateTactic(TACTIC_THE_RIGHT_MOMENT)
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(59, Hero::Arythea, Hero::Tovak);
+        state.players[1].deck.clear();
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(pre.actions.contains(&LegalAction::ActivateTactic));
+
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::ActivateTactic, pre.epoch)
+            .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(
+            &mut state,
+            &mut undo,
+            1,
+            "ActivateTactic(TACTIC_THE_RIGHT_MOMENT)",
+        );
+    }
+
+    // 3k. RotateMasterOfChaosFree
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(60, Hero::Arythea, Hero::Krang);
+        state.players[1].deck.clear();
+        state.players[1]
+            .skills
+            .push(SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS));
+        state.players[1].master_of_chaos_state = Some(MasterOfChaosState {
+            position: ManaColor::Blue,
+            free_rotate_available: true,
+        });
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(pre.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::RotateMasterOfChaosFree,
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "RotateMasterOfChaosFree");
+    }
+
+    // 3l. Active-player ReturnInteractiveSkill blocks announce; out-of-turn ReturnInteractiveSkill
+    // by non-active player must NOT set HAS_LEFT_TURN_START on that player.
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(61, Hero::Norowas, Hero::Tovak);
+        let p0_id = state.players[0].id.clone();
+        state.players[1].deck.clear();
+        state.interactive_skill_center.push(InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            owner_id: p0_id,
+            placement_turn: state.turn_number,
+            payload: InteractiveSkillPayload::PrayerOfWeather,
+        });
+        let pre = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(pre.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(pre.actions.contains(&LegalAction::ReturnInteractiveSkill {
+            skill_id: SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        }));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ReturnInteractiveSkill {
+                skill_id: SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            },
+            pre.epoch,
+        )
+        .unwrap();
+        assert!(!state.players[1].pending.has_active());
+        assert_announce_rejected_atomically(
+            &mut state,
+            &mut undo,
+            1,
+            "active-player ReturnInteractiveSkill",
+        );
+
+        // Out-of-turn return by player_0 (non-active during player_1's turn) must not mark player_0
+        // as having left turn start.
+        let (mut oot_state, mut oot_undo) = setup_2p_player_turns(62, Hero::Tovak, Hero::Norowas);
+        let p1_id = oot_state.players[1].id.clone();
+        oot_state.players[0].deck.clear();
+        oot_state.interactive_skill_center.push(InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            owner_id: p1_id,
+            placement_turn: oot_state.turn_number,
+            payload: InteractiveSkillPayload::PrayerOfWeather,
+        });
+        let epoch = oot_state.action_epoch;
+        apply_legal_action(
+            &mut oot_state,
+            &mut oot_undo,
+            0,
+            &LegalAction::ReturnInteractiveSkill {
+                skill_id: SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(
+            !oot_state.players[0]
+                .flags
+                .contains(PlayerFlags::HAS_LEFT_TURN_START),
+            "out-of-turn ReturnInteractiveSkill must not set HAS_LEFT_TURN_START"
+        );
+    }
+}
+
+// =============================================================================
+// 4. Rulebook §1e Before-Turn Effects Emptying Deck Keep AnnounceEndOfRound Legal
+// =============================================================================
+
+#[test]
+fn before_turn_effects_emptying_deck_keep_announce_end_of_round_legal() {
+    // 4a. PlunderSite drawing last 2 cards
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(70, Hero::Arythea, Hero::Tovak);
+        let village = HexCoord::new(1, 0);
+        place_site_hex(
+            &mut state,
+            village,
+            Site {
+                site_type: SiteType::Village,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            },
+        );
+        state.players[1].position = Some(village);
+        state.players[1].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        state.players[1].pending.active = Some(ActivePending::PlunderDecision);
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::PlunderSite, epoch).unwrap();
+        assert!(state.players[1].deck.is_empty());
+
+        let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            legal.actions.contains(&LegalAction::AnnounceEndOfRound),
+            "PlunderSite emptying deck must keep AnnounceEndOfRound legal"
+        );
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::AnnounceEndOfRound,
+            legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+    }
+
+    // 4b. SparingPowerStash stashing last card
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(71, Hero::Arythea, Hero::Tovak);
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
+        state.players[1].deck = vec![CardId::from(CARD_MARCH)];
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::SparingPower,
+        ));
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::SparingPowerStash,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(state.players[1].deck.is_empty());
+
+        let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            legal.actions.contains(&LegalAction::AnnounceEndOfRound),
+            "SparingPowerStash emptying deck must keep AnnounceEndOfRound legal"
+        );
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::AnnounceEndOfRound,
+            legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+    }
+
+    // 4c. Preparation taking last card
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(72, Hero::Arythea, Hero::Tovak);
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_PREPARATION));
+        state.players[1].deck = vec![CardId::from(CARD_MARCH)];
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::Preparation {
+                deck_snapshot: vec![CardId::from(CARD_MARCH)],
+            },
+        ));
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::Preparation { deck_card_index: 0 },
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(state.players[1].deck.is_empty());
+
+        let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            legal.actions.contains(&LegalAction::AnnounceEndOfRound),
+            "Preparation emptying deck must keep AnnounceEndOfRound legal"
+        );
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::AnnounceEndOfRound,
+            legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+    }
+
+    // 4d. MidnightMeditation on empty deck
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(73, Hero::Arythea, Hero::Tovak);
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
+        state.players[1].deck.clear();
+        state.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::ActivateTactic, epoch).unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::SubsetSelect { index: 0 },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::SubsetConfirm, epoch).unwrap();
+        assert!(state.players[1].deck.is_empty());
+
+        let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            legal.actions.contains(&LegalAction::AnnounceEndOfRound),
+            "MidnightMeditation on empty deck must keep AnnounceEndOfRound legal"
+        );
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::AnnounceEndOfRound,
+            legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+    }
+
+    // 4e. Motivation skill emptying deck
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(74, Hero::Tovak, Hero::Arythea);
+        state.players[1].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        state.players[1]
+            .skills
+            .push(SkillId::from(SKILL_ARYTHEA_MOTIVATION));
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::UseSkill {
+                skill_id: SkillId::from(SKILL_ARYTHEA_MOTIVATION),
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(state.players[1].deck.is_empty());
+
+        let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            legal.actions.contains(&LegalAction::AnnounceEndOfRound),
+            "Motivation emptying deck must keep AnnounceEndOfRound legal"
+        );
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::AnnounceEndOfRound,
+            legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+    }
+}
+
+// =============================================================================
+// 5. Site Benefits & Turn-Start Mana Denied on Forfeit
+// =============================================================================
+
+#[test]
+fn announce_end_of_round_denies_mine_deep_mine_glade_benefits_and_wipes_turn_start_mana() {
+    // 5a. Mine: grants 0 crystals
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(80, Hero::Arythea, Hero::Tovak);
+        let mine_coord = HexCoord::new(1, 0);
+        place_site_hex(
+            &mut state,
+            mine_coord,
+            Site {
+                site_type: SiteType::Mine,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: Some(BasicManaColor::Red),
+                deep_mine_colors: None,
+            },
+        );
+        state.players[1].position = Some(mine_coord);
+        state.players[1].deck.clear();
+        state.players[1].crystals.red = 0;
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::AnnounceEndOfRound, epoch)
+            .unwrap();
+        assert_eq!(state.players[1].crystals.red, 0);
+        assert!(!state.players[1].pending.has_active());
+    }
+
+    // 5b. Deep Mine: grants 0 crystals and installs 0 pending choices
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(81, Hero::Arythea, Hero::Tovak);
+        let deep_mine = HexCoord::new(1, 0);
+        place_site_hex(
+            &mut state,
+            deep_mine,
+            Site {
+                site_type: SiteType::DeepMine,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: Some(
+                    [BasicManaColor::Red, BasicManaColor::Blue]
+                        .into_iter()
+                        .collect(),
+                ),
+            },
+        );
+        state.players[1].position = Some(deep_mine);
+        state.players[1].deck.clear();
+        state.players[1].crystals = Default::default();
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::AnnounceEndOfRound, epoch)
+            .unwrap();
+        assert_eq!(state.players[1].crystals, Default::default());
+        assert!(!state.players[1].pending.has_active());
+    }
+
+    // 5c. Magical Glade + turn-start Glade/Tower mana: removes 0 wounds, 0 pending, wipes pure_mana
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(82, Hero::Arythea, Hero::Tovak);
+        let glade = HexCoord::new(1, 0);
+        place_site_hex(
+            &mut state,
+            glade,
+            Site {
+                site_type: SiteType::MagicalGlade,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            },
+        );
+        state.players[1].position = Some(glade);
+        state.players[1].deck.clear();
+        state.players[1].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+        state.players[1].discard = vec![CardId::from(CARD_WOUND)];
+        // Simulate turn-start Glade + conquered Mage Tower mana tokens.
+        state.players[1].pure_mana.push(ManaToken {
+            color: ManaColor::Gold,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[1].pure_mana.push(ManaToken {
+            color: ManaColor::Gold,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::AnnounceEndOfRound, epoch)
+            .unwrap();
+        assert_eq!(
+            state.players[1]
+                .hand
+                .iter()
+                .filter(|c| c.as_str() == CARD_WOUND)
+                .count(),
+            1,
+            "Magical Glade must not remove hand wound on AnnounceEndOfRound forfeit"
+        );
+        assert_eq!(
+            state.players[1]
+                .discard
+                .iter()
+                .filter(|c| c.as_str() == CARD_WOUND)
+                .count(),
+            1,
+            "Magical Glade must not remove discard wound on AnnounceEndOfRound forfeit"
+        );
+        assert!(!state.players[1].pending.has_active());
+        assert!(
+            state.players[1].pure_mana.is_empty(),
+            "Turn-start Glade/Tower mana must be wiped on AnnounceEndOfRound forfeit"
+        );
+    }
+}
+
+// =============================================================================
+// 6. Flipped Opponent -> Immediate Round 2 Transition & HAS_LEFT_TURN_START Cleared
+// =============================================================================
+
+#[test]
+fn announce_end_of_round_with_flipped_opponent_transitions_immediately_to_round_2() {
+    let (mut state, mut undo) = setup_2p_player_turns(90, Hero::Arythea, Hero::Tovak);
+    let p1_id = state.players[1].id.clone();
+
+    state.players[1].deck.clear();
+    // Opponent player_0 has a flipped Round Order token and a lingering HAS_LEFT_TURN_START.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED | PlayerFlags::HAS_LEFT_TURN_START);
+
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AnnounceEndOfRound,
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.round, 2);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    assert!(
+        !state.players[0].flags.contains(PlayerFlags::HAS_LEFT_TURN_START),
+        "HAS_LEFT_TURN_START must be cleared for player_0 in Round 2"
+    );
+    assert!(
+        !state.players[1].flags.contains(PlayerFlags::HAS_LEFT_TURN_START),
+        "HAS_LEFT_TURN_START must be cleared for player_1 in Round 2"
+    );
+    assert!(matches!(
+        res.events.as_slice(),
+        [
+            GameEvent::ActionTaken { player_id: a_id, action_type, detail: None },
+            GameEvent::TurnEnded { player_id: e_id },
+            GameEvent::RoundEnded { round: 1 },
+            GameEvent::TurnStarted { round: 2, .. },
+        ] if *a_id == p1_id && action_type == ACTION_ANNOUNCE_END_OF_ROUND && *e_id == p1_id
+    ));
+}
+
+// =============================================================================
+// 7. Mid-Turn Last-Card Completion (Spend Points + Mine/Glade Benefits + Auto-EoR)
+// =============================================================================
+
+#[test]
+fn mid_turn_last_card_allows_spending_move_collecting_site_benefits_and_auto_announcing_eor() {
+    // 7a. Play last CARD_MARCH, spend 2 Move onto Mine, finish via EndTurn -> crystal + auto-EoR.
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(100, Hero::Arythea, Hero::Tovak);
+        let origin = HexCoord::new(0, 0);
+        let mine_coord = HexCoord::new(1, 0);
+        place_site_hex(
+            &mut state,
+            mine_coord,
+            Site {
+                site_type: SiteType::Mine,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: Some(BasicManaColor::Blue),
+                deep_mine_colors: None,
+            },
+        );
+        state.players[1].position = Some(origin);
+        state.players[1].deck.clear();
+        state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[1].crystals.blue = 0;
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(state.players[1].hand.is_empty());
+        assert!(state.players[1].deck.is_empty());
+
+        let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            legal.actions.contains(&LegalAction::Move {
+                target: mine_coord,
+                cost: 2,
+            }),
+            "Player must be able to spend Move points after playing last card with empty deck"
+        );
+        assert!(legal.actions.contains(&LegalAction::EndTurn));
+        assert!(!legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(!legal.actions.contains(&LegalAction::ForfeitTurn));
+
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::Move {
+                target: mine_coord,
+                cost: 2,
+            },
+            legal.epoch,
+        )
+        .unwrap();
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
+        assert_eq!(
+            state.players[1].crystals.blue, 1,
+            "Mine crystal must be granted on regular EndTurn after playing last card"
+        );
+        assert_eq!(
+            state.end_of_round_announced_by.as_ref(),
+            Some(&state.players[1].id),
+            "EndTurn with empty hand+deck must auto-announce End of Round"
+        );
+        assert_eq!(state.players_with_final_turn, vec![state.players[0].id.clone()]);
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+    }
+
+    // 7b. Standing on Magical Glade: play last CARD_MARCH with a wound in discard -> EndTurn
+    // removes the discard wound and auto-announces End of Round.
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(101, Hero::Arythea, Hero::Tovak);
+        let glade = HexCoord::new(1, 0);
+        place_site_hex(
+            &mut state,
+            glade,
+            Site {
+                site_type: SiteType::MagicalGlade,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            },
+        );
+        state.players[1].position = Some(glade);
+        state.players[1].deck.clear();
+        state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[1].discard = vec![CardId::from(CARD_WOUND)];
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .unwrap();
+
+        let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(legal.actions.contains(&LegalAction::EndTurn));
+        assert!(!legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(!legal.actions.contains(&LegalAction::ForfeitTurn));
+
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, legal.epoch).unwrap();
+        assert!(
+            !state.players[1]
+                .discard
+                .iter()
+                .any(|c| c.as_str() == CARD_WOUND),
+            "Magical Glade must remove wound on regular EndTurn after playing last card"
+        );
+        assert_eq!(
+            state.end_of_round_announced_by.as_ref(),
+            Some(&state.players[1].id)
+        );
+    }
+}
+
+// =============================================================================
+// 8. Scenario Variants & Atomicity
+// =============================================================================
+
+#[test]
+fn announce_end_of_round_scenario_variants_and_rejection_atomicity() {
+    // 8a. Coop 2P with Dummy (empty Dummy deck does not overwrite announcer)
+    {
+        let mut state = create_multiplayer_game(
+            110,
+            &[Hero::Arythea, Hero::Tovak],
+            full_cooperation_2p(),
+            SCENARIO_FULL_COOPERATION_2P,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![
+            p0_id.clone(),
+            PlayerId::from(mk_engine::dummy_player::DUMMY_PLAYER_ID),
+            p1_id.clone(),
+        ];
+        state.current_player_index = 0;
+        state.players[0].deck.clear();
+        let dummy = state.dummy_player.as_mut().unwrap();
+        dummy.deck.clear();
+        dummy.current_turn_index = dummy.precomputed_turns.len();
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AnnounceEndOfRound, epoch)
+            .unwrap();
+        assert_eq!(state.end_of_round_announced_by.as_ref(), Some(&p0_id));
+        assert_eq!(state.players_with_final_turn, vec![p1_id.clone()]);
+        assert_eq!(active_player_id(&state), Some(&p1_id));
+    }
+
+    // 8b. 2P Volkare (Volkare skipped, advances directly to P1)
+    {
+        let mut state = create_two_player_game(111, Hero::Arythea, Hero::Tovak);
+        spawn_volkare(&mut state, Some(HexCoord::new(0, 0)), VolkareMovementMode::Moving);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![
+            p0_id.clone(),
+            PlayerId::from(VOLKARE_ACTOR_ID),
+            p1_id.clone(),
+        ];
+        state.current_player_index = 0;
+        state.players[0].deck.clear();
+        state.volkare.as_mut().unwrap().round_order_token_flipped = true;
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AnnounceEndOfRound, epoch)
+            .unwrap();
+        assert_eq!(state.end_of_round_announced_by.as_ref(), Some(&p0_id));
+        assert_eq!(active_player_id(&state), Some(&p1_id));
+        assert!(
+            state.volkare.as_ref().unwrap().round_order_token_flipped,
+            "Volkare's turn must be skipped without flipping its token back"
+        );
+    }
+
+    // 8c. 3P One to Return with 1 eliminated player
+    {
+        let config = get_scenario(SCENARIO_ONE_TO_RETURN_3P).unwrap();
+        let mut state = create_multiplayer_game(
+            112,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            config,
+            SCENARIO_ONE_TO_RETURN_3P,
+        );
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].flags.insert(PlayerFlags::ELIMINATED);
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        state.turn_order = vec![p1_id.clone(), p2_id.clone()];
+        state.current_player_index = 0;
+        state.players[1].deck.clear();
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::AnnounceEndOfRound, epoch)
+            .unwrap();
+        assert_eq!(state.end_of_round_announced_by.as_ref(), Some(&p1_id));
+        assert_eq!(state.players_with_final_turn, vec![p2_id.clone()]);
+        assert_eq!(active_player_id(&state), Some(&p2_id));
+    }
+
+    // 8d. scenario_end_triggered with final_turns_remaining == Some(1) immediately ends game
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(113, Hero::Arythea, Hero::Tovak);
+        let p1_id = state.players[1].id.clone();
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(1);
+        state.players[1].deck.clear();
+
+        let epoch = state.action_epoch;
+        let res = apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::AnnounceEndOfRound,
+            epoch,
+        )
+        .unwrap();
+        assert!(res.game_ended);
+        assert!(state.game_ended);
+        assert_eq!(state.phase, GamePhase::End);
+        assert!(matches!(
+            res.events.as_slice(),
+            [
+                GameEvent::ActionTaken { player_id: a_id, action_type, detail: None },
+                GameEvent::TurnEnded { player_id: e_id },
+                GameEvent::GameEnded { .. },
+            ] if *a_id == p1_id && action_type == ACTION_ANNOUNCE_END_OF_ROUND && *e_id == p1_id
+        ));
+    }
+
+    // 8e. Rejected direct AnnounceEndOfRound (non-empty deck & mid-turn) leaves state & UndoStack untouched
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(114, Hero::Arythea, Hero::Tovak);
+        assert!(!state.players[1].deck.is_empty());
+        undo.save(&state);
+        assert_announce_rejected_atomically(&mut state, &mut undo, 1, "non-empty deck");
+    }
+
+    // 8f. Direct validation guards & IS_TIME_BENT_TURN allowance
+    {
+        // TacticsSelection phase rejects AnnounceEndOfRound
+        let mut state = create_two_player_game(115, Hero::Arythea, Hero::Tovak);
+        state.players[0].deck.clear();
+        let mut undo = UndoStack::new();
+        assert_announce_rejected_atomically(&mut state, &mut undo, 0, "during TacticsSelection");
+
+        // Solo game (active_player_count == 1) rejects AnnounceEndOfRound
+        let mut solo = mk_engine::setup::create_solo_game(116, Hero::Arythea);
+        solo.round_phase = RoundPhase::PlayerTurns;
+        solo.players[0].deck.clear();
+        let mut solo_undo = UndoStack::new();
+        assert_announce_rejected_atomically(&mut solo, &mut solo_undo, 0, "solo game");
+
+        // Already announced, active pending, immediate-spend mana, eliminated, out-of-bounds index
+        let (mut s, mut u) = setup_2p_player_turns(117, Hero::Arythea, Hero::Tovak);
+        s.players[1].deck.clear();
+
+        let mut s_announced = s.clone();
+        s_announced.end_of_round_announced_by = Some(s_announced.players[0].id.clone());
+        assert_announce_rejected_atomically(&mut s_announced, &mut u, 1, "already announced");
+
+        let mut s_pending = s.clone();
+        s_pending.players[1].pending.active = Some(ActivePending::PlunderDecision);
+        assert_announce_rejected_atomically(&mut s_pending, &mut u, 1, "active pending choice");
+
+        let mut s_imm = s.clone();
+        s_imm.players[1].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Immediate,
+            cannot_power_spells: false,
+        });
+        assert_announce_rejected_atomically(&mut s_imm, &mut u, 1, "immediate-spend mana");
+
+        let mut s_elim = s.clone();
+        s_elim.players[1].flags.insert(PlayerFlags::ELIMINATED);
+        assert_announce_rejected_atomically(&mut s_elim, &mut u, 1, "eliminated player");
+
+        let mut s_pending_coop = s.clone();
+        s_pending_coop.pending_cooperative_assault =
+            Some(mk_types::state::CooperativeAssaultProposal {
+                target: mk_types::state::CooperativeAssaultTarget::City,
+                proposer_idx: 1,
+                hex_coord: HexCoord::new(1, 0),
+                invited_player_idxs: vec![0],
+                distribution: vec![(1, 1), (0, 1)],
+                accepted_player_idxs: vec![],
+            });
+        assert_announce_rejected_atomically(
+            &mut s_pending_coop,
+            &mut u,
+            1,
+            "pending cooperative assault proposal",
+        );
+
+        // IS_TIME_BENT_TURN explicitly allows AnnounceEndOfRound at turn start with empty deck.
+        let mut s_tb = s.clone();
+        s_tb.players[1].flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
+        let legal_tb = enumerate_legal_actions_with_undo(&s_tb, 1, &u);
+        assert!(legal_tb.actions.contains(&LegalAction::AnnounceEndOfRound));
+        apply_legal_action(&mut s_tb, &mut u, 1, &LegalAction::AnnounceEndOfRound, legal_tb.epoch)
+            .unwrap();
+        assert_eq!(active_player_id(&s_tb), Some(&s_tb.players[0].id));
+    }
+}
