@@ -23,7 +23,7 @@ from mage_knight_sdk.sim.reporting import (
     build_state_update_frame,
 )
 from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
-from mage_knight_sdk.sim.rl.native_rl_runner import _get_engine_class, py_encoded_to_encoded_step
+from mage_knight_sdk.sim.rl.native_rl_runner import _get_engine_class
 from mage_knight_sdk.sim.hero_selection import resolve_hero
 
 
@@ -119,8 +119,7 @@ def run_game_for_replay(
                     break
                 continue
 
-            py_encoded = engine.encode_step()
-            encoded_step = py_encoded_to_encoded_step(py_encoded)
+            py_encoded = engine.encode_step_v2()
 
             # Get action descriptions before applying (for artifact policy_info)
             policy_info = None
@@ -128,7 +127,7 @@ def run_game_for_replay(
                 legal_actions = json.loads(engine.legal_actions_json())
 
             with torch.no_grad():
-                logits, _ = policy._network.forward(encoded_step, torch.device('cpu'))
+                logits, _ = policy._network.forward(py_encoded, torch.device('cpu'))
                 probs = torch.softmax(logits, dim=0)
                 if greedy:
                     action_index = int(logits.argmax().item())
@@ -234,7 +233,11 @@ def main(argv: list[str] | None = None) -> int:
     # Load checkpoint
     print(f"Loading checkpoint: {args.checkpoint}")
     policy, metadata = ReinforcePolicy.load_checkpoint(args.checkpoint, device_override="cpu")
-    print(f"  Config: hidden={policy.config.hidden_size}, layers={policy.config.num_hidden_layers}, embed={policy.config.embedding_dim}")
+    print(
+        f"  Config: d_model={policy.config.d_model}, heads={policy.config.n_heads}, "
+        f"layers={policy.config.n_layers}, ffn_mult={policy.config.ffn_mult}, "
+        f"embed={policy.config.embedding_dim}"
+    )
 
     # Generate replays
     suffix = "artifacts" if args.artifact else "replays"

@@ -41,10 +41,11 @@ DEFAULT_FLAGS=(
     --ppo
     --curriculum default
     --hero arythea
-    --hidden-size 512
-    --embedding-dim 16
-    --num-hidden-layers 2
-    --d-model 64
+    --embedding-dim 32
+    --d-model 192
+    --n-heads 6
+    --n-layers 3
+    --ffn-mult 4
     --mini-batch-size 256
     --checkpoint-every 10000
     --learning-rate 3e-4
@@ -449,12 +450,14 @@ for name in os.listdir(runs_dir):
         pc = cfg.get("policy_config", {})
         cli = cfg.get("cli", {})
         parts = []
-        h = pc.get("hidden_size", "?")
+        d_model = pc.get("d_model", "?")
+        n_heads = pc.get("n_heads", "?")
+        n_layers = pc.get("n_layers", "?")
+        ffn_mult = pc.get("ffn_mult", "?")
         emb = pc.get("embedding_dim", "?")
-        layers = pc.get("num_hidden_layers", "?")
         lr = pc.get("learning_rate", cli.get("learning_rate", "?"))
         algo = "PPO" if cli.get("ppo") else "REINFORCE"
-        parts.append(f"{algo} h={h} emb={emb} layers={layers} lr={lr}")
+        parts.append(f"{algo} d={d_model} h={n_heads} L={n_layers} ffn={ffn_mult} emb={emb} lr={lr}")
         config_summary = " ".join(parts)
 
     rows.append((name, started_dt, eps, avg_r, max_r, gps, config_summary))

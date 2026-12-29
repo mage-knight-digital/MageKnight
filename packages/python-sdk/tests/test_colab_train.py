@@ -430,13 +430,13 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
 
         # Exercise the real verify_mk_python_versions() check against a stale wheel stub.
         stale_ext = SimpleNamespace(
-            FEATURE_ENCODING_VERSION=CHECKPOINT_ENCODING_VERSION - 1,
+            FEATURE_ENCODING_VERSION_V2=CHECKPOINT_ENCODING_VERSION - 1,
             FEATURE_VOCABULARY_VERSION=CHECKPOINT_VOCABULARY_VERSION,
         )
         with patch.dict("sys.modules", {"mk_python": stale_ext}):
             with self.assertRaisesRegex(
                 RuntimeError,
-                r"(?s)version drift detected.*FEATURE_ENCODING_VERSION.*maturin develop --release",
+                r"(?s)version drift detected.*FEATURE_ENCODING_VERSION_V2.*maturin develop --release",
             ):
                 colab_train.run_preflight_version_check()
 
@@ -499,9 +499,11 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
                 "--",
                 "--episodes", "2",
                 "--max-steps", "2",
-                "--hidden-size", "32",
                 "--embedding-dim", "8",
                 "--d-model", "32",
+                "--n-heads", "2",
+                "--n-layers", "1",
+                "--ffn-mult", "2",
             ]
             # Run 1: fresh start creates policy_ep_000004.pt.
             self.assertEqual(colab_train.main(common_args), 0)

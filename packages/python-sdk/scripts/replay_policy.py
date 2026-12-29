@@ -159,7 +159,7 @@ def load_policy(checkpoint_path: str) -> ReinforcePolicy:
 
 def replay_seed(policy: ReinforcePolicy, seed: int, scenario_json: str, max_steps: int = 200):
     """Replay one episode with the trained policy. Returns dict with results."""
-    env = PyVecEnv(1, seed, "arythea", max_steps, scenario_json)
+    env = PyVecEnv(1, seed, "arythea", max_steps, scenario_json, encoder_version=2)
 
     steps = []
     total_fame = 0

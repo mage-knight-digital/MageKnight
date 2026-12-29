@@ -281,11 +281,13 @@ class RealEngineMCTSIntegrationTest(unittest.TestCase):
         )
         from mk_python import PyVecEnv
 
-        env = PyVecEnv(num_envs=2, base_seed=220, max_steps=100)
+        env = PyVecEnv(num_envs=2, base_seed=220, max_steps=100, encoder_version=2)
         policy = ReinforcePolicy(PolicyGradientConfig(
-            hidden_size=32,
             embedding_dim=8,
             d_model=32,
+            n_heads=2,
+            n_layers=1,
+            ffn_mult=2,
             device="cpu",
         ))
         real_before = self._copy_batch(env.encode_batch())

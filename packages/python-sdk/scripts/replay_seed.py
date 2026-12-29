@@ -35,7 +35,7 @@ def replay_seed(seed: int, max_steps: int = 60):
         "is_fortified": False,
         "hand_override": ["rage", "determination", "stamina", "stamina", "arythea_mana_pull"],
     })
-    env = PyVecEnv(1, seed, "arythea", 200, scenario_json)
+    env = PyVecEnv(1, seed, "arythea", 200, scenario_json, encoder_version=2)
 
     print(f"\n{'=' * 70}")
     print(f"SEED {seed} REPLAY (action-0 policy)")
@@ -84,7 +84,7 @@ def find_kill_trace(env_seed: int, max_policy_seeds: int = 200):
 
     import random
     for ps in range(max_policy_seeds):
-        env = PyVecEnv(1, env_seed, "arythea", 200, scenario_json)
+        env = PyVecEnv(1, env_seed, "arythea", 200, scenario_json, encoder_version=2)
         rng = random.Random(env_seed * 7 + 13 + ps)
         total_fame = 0
         action_seq = []
@@ -102,7 +102,7 @@ def find_kill_trace(env_seed: int, max_policy_seeds: int = 200):
             print(f"\n{'=' * 70}")
             print(f"KILL TRACE: env_seed={env_seed} policy_seed={ps} fame={total_fame}")
             print(f"{'=' * 70}")
-            env2 = PyVecEnv(1, env_seed, "arythea", 200, scenario_json)
+            env2 = PyVecEnv(1, env_seed, "arythea", 200, scenario_json, encoder_version=2)
             for step, a in enumerate(action_seq):
                 batch = env2.encode_batch()
                 n = int(batch["action_counts"][0])

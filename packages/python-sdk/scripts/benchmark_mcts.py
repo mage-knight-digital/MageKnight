@@ -30,9 +30,11 @@ def _policy(args: argparse.Namespace) -> ReinforcePolicy:
         return policy
     torch.manual_seed(args.seed)
     return ReinforcePolicy(PolicyGradientConfig(
-        hidden_size=args.hidden_size,
         embedding_dim=args.embedding_dim,
         d_model=args.d_model,
+        n_heads=args.n_heads,
+        n_layers=args.n_layers,
+        ffn_mult=args.ffn_mult,
         device=args.device,
     ))
 
@@ -43,6 +45,7 @@ def _varied_real_states(num_envs: int, seed: int) -> PyVecEnv:
         base_seed=seed,
         hero="arythea",
         max_steps=500,
+        encoder_version=2,
     )
     initial = env.encode_batch()
     actions = np.asarray(
@@ -127,9 +130,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--leaves-per-root-per-wave", type=int, default=4)
     parser.add_argument("--combat-mode", default="cheap")
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--hidden-size", type=int, default=64)
     parser.add_argument("--embedding-dim", type=int, default=8)
     parser.add_argument("--d-model", type=int, default=32)
+    parser.add_argument("--n-heads", type=int, default=2)
+    parser.add_argument("--n-layers", type=int, default=1)
+    parser.add_argument("--ffn-mult", type=int, default=2)
     parser.add_argument("--checkpoint")
     args = parser.parse_args()
     if args.num_envs <= 0:

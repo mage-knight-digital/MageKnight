@@ -11,14 +11,13 @@ sys.path.insert(0, "src")
 
 from collections import defaultdict
 from mk_python import GameEngine
-from mage_knight_sdk.sim.rl.native_rl_runner import py_encoded_to_encoded_step
+from mage_knight_sdk.sim.rl.features import EncodedStepV2
 
 
 def audit_step(engine: GameEngine, step_num: int):
     """Check one game state for duplicate action encodings. Returns count of duplicate groups."""
-    py_enc = engine.encode_step()
-    step = py_encoded_to_encoded_step(py_enc)
-    actions = step.actions
+    py_enc = engine.encode_step_v2()
+    step = EncodedStepV2.from_py_encoded(py_enc)
     n_actions = engine.legal_action_count()
 
     # Get action JSON descriptions
@@ -37,11 +36,13 @@ def audit_step(engine: GameEngine, step_num: int):
 
     # Group by full encoding signature
     sig_to_indices: dict[tuple, list[int]] = defaultdict(list)
-    for i, a in enumerate(actions):
+    for i in range(step.action_count()):
+        a_ids = step.action_ids[i]
+        a_sc = step.action_scalars[i]
         sig = (
-            a.action_type_id, a.source_id, a.card_id,
-            a.unit_id, a.enemy_id, a.skill_id,
-            tuple(round(x, 4) for x in a.scalars),
+            int(a_ids[0]), int(a_ids[1]), int(a_ids[2]),
+            int(a_ids[3]), int(a_ids[4]), int(a_ids[5]),
+            tuple(round(float(x), 4) for x in a_sc),
         )
         sig_to_indices[sig].append(i)
 
@@ -51,7 +52,7 @@ def audit_step(engine: GameEngine, step_num: int):
             # Check if this is a "benign" duplicate (same card_id means same card type)
             # For CompleteRest with same card_id, these are truly equivalent actions
             all_same_type = len(set(action_jsons[i].split("{")[0] if i < len(action_jsons) else "" for i in indices)) == 1
-            card_ids = set(actions[i].card_id for i in indices)
+            card_ids = {int(step.action_ids[i, 2]) for i in indices}
             benign = all_same_type and len(card_ids) == 1 and list(card_ids)[0] > 0
             tag = "BENIGN (same card type)" if benign else "BUG"
 
@@ -117,23 +118,24 @@ def run_multi_seed_audit(seeds: list[int], max_steps: int = 100):
 
         step = 0
         while not engine.is_game_ended() and step < max_steps:
-            py_enc = engine.encode_step()
-            es = py_encoded_to_encoded_step(py_enc)
-            actions = es.actions
+            py_enc = engine.encode_step_v2()
+            es = EncodedStepV2.from_py_encoded(py_enc)
             n = engine.legal_action_count()
 
             sig_to_indices: dict[tuple, list[int]] = defaultdict(list)
-            for i, a in enumerate(actions):
+            for i in range(es.action_count()):
+                a_ids = es.action_ids[i]
+                a_sc = es.action_scalars[i]
                 sig = (
-                    a.action_type_id, a.source_id, a.card_id,
-                    a.unit_id, a.enemy_id, a.skill_id,
-                    tuple(round(x, 4) for x in a.scalars),
+                    int(a_ids[0]), int(a_ids[1]), int(a_ids[2]),
+                    int(a_ids[3]), int(a_ids[4]), int(a_ids[5]),
+                    tuple(round(float(x), 4) for x in a_sc),
                 )
                 sig_to_indices[sig].append(i)
 
             for sig, indices in sig_to_indices.items():
                 if len(indices) > 1:
-                    card_ids = set(actions[i].card_id for i in indices)
+                    card_ids = {int(es.action_ids[i, 2]) for i in indices}
                     if len(card_ids) == 1 and list(card_ids)[0] > 0:
                         total_benign += 1
                     else:

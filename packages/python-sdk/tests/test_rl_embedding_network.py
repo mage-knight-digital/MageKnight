@@ -1,4 +1,4 @@
-"""Tests for the embedding-based action scoring network and checkpoint compat."""
+"""Tests for EntityTransformerNetwork, PointerActionHead, and v2 checkpoint compat."""
 from __future__ import annotations
 
 import tempfile
@@ -6,364 +6,227 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import torch
 
-from mage_knight_sdk.sim.rl.features import (
-    ACTION_SCALAR_DIM,
-    COMBAT_ENEMY_SCALAR_DIM,
-    HEX_SCALAR_DIM,
-    MAP_ENEMY_SCALAR_DIM,
-    SITE_SCALAR_DIM,
-    STATE_SCALAR_DIM,
-    UNIT_SCALAR_DIM,
-    ActionFeatures,
-    EncodedStep,
-    StateFeatures,
+from mage_knight_sdk.sim.rl.entity_transformer import (
+    DistributionalValueHead,
+    EntityTransformerNetwork,
+    PointerActionHead,
+    PreLNTransformerBlock,
 )
-from mage_knight_sdk.sim.rl.entity_transformer import DistributionalValueHead
+from mage_knight_sdk.sim.rl.features import (
+    ACTION_ID_COUNT,
+    ACTION_SCALAR_DIM,
+    ENTITY_ID_COUNT_V2,
+    ENTITY_SCALAR_DIM_V2,
+    STATE_SCALAR_DIM_V2,
+    EncodedStepV2,
+)
 from mage_knight_sdk.sim.rl.policy_gradient import (
     CHECKPOINT_ARCH_VERSION,
     CHECKPOINT_ENCODING_VERSION,
     CHECKPOINT_VOCABULARY_VERSION,
-    CrossAttentionScorer,
-    EntityPoolEncoder,
     PolicyGradientConfig,
     ReinforcePolicy,
     Transition,
-    _EmbeddingActionScoringNetwork,
 )
 from mage_knight_sdk.sim.rl.vocabularies import SOURCE_VOCAB
 
 
-def _make_state_features() -> StateFeatures:
-    return StateFeatures(
-        scalars=[0.0] * STATE_SCALAR_DIM,
-        mode_id=1,
-        hand_card_ids=[1, 2, 3],
-        deck_card_ids=[1, 4, 5],
-        discard_card_ids=[2, 3],
-        unit_ids=[1],
-        unit_scalars=[[0.0] * UNIT_SCALAR_DIM],
-        current_terrain_id=1,
-        current_site_type_id=0,
-        combat_enemy_ids=[],
-        combat_enemy_scalars=[],
-        skill_ids=[1, 2],
-        visible_site_ids=[1],
-        visible_site_scalars=[[0.0] * SITE_SCALAR_DIM],
-        map_enemy_ids=[1],
-        map_enemy_scalars=[[0.0] * MAP_ENEMY_SCALAR_DIM],
-        revealed_hex_terrain_ids=[1, 2],
-        revealed_hex_scalars=[[0.0] * HEX_SCALAR_DIM, [0.0] * HEX_SCALAR_DIM],
+def _small_config(**overrides) -> PolicyGradientConfig:
+    defaults = dict(
+        embedding_dim=8,
+        d_model=32,
+        n_heads=2,
+        n_layers=1,
+        ffn_mult=2,
+        device="cpu",
+    )
+    defaults.update(overrides)
+    return PolicyGradientConfig(**defaults)
+
+
+def _make_step(
+    *,
+    entity_count: int = 4,
+    action_count: int = 3,
+    with_pointers: bool = True,
+) -> EncodedStepV2:
+    rng = np.random.default_rng(1234)
+    state_scalars = np.zeros(STATE_SCALAR_DIM_V2, dtype=np.float32)
+    state_ids = np.array([1, 1, 0, 1, 2], dtype=np.int32)
+
+    if entity_count > 0:
+        # Mix of entity types: Hex (0), HandCard (1), Unit (2), CombatEnemy (4), Offer (8).
+        base_types = np.array([0, 1, 2, 4, 8], dtype=np.int32)
+        entity_types = base_types[np.arange(entity_count) % len(base_types)].astype(np.int32)
+        entity_ids = np.zeros((entity_count, ENTITY_ID_COUNT_V2), dtype=np.int32)
+        entity_ids[:, 0] = (np.arange(entity_count, dtype=np.int32) % 3) + 1
+        entity_scalars = np.zeros((entity_count, ENTITY_SCALAR_DIM_V2), dtype=np.float32)
+        for idx in range(entity_count):
+            et = int(entity_types[idx])
+            if et == 0:
+                entity_ids[idx, 1] = 1
+                entity_ids[idx, 2] = 2
+            elif et == 8:
+                # Offer kind in s[0..5]; default to card offer (s[1] = 1.0)
+                entity_scalars[idx, 1] = 1.0
+            entity_scalars[idx, 10] = float(idx + 1) * 0.25
+    else:
+        entity_types = np.empty(0, dtype=np.int32)
+        entity_ids = np.empty((0, ENTITY_ID_COUNT_V2), dtype=np.int32)
+        entity_scalars = np.empty((0, ENTITY_SCALAR_DIM_V2), dtype=np.float32)
+
+    action_ids = np.zeros((action_count, ACTION_ID_COUNT), dtype=np.int32)
+    for j in range(action_count):
+        action_ids[j, 0] = 1 if j < 2 else 2
+        action_ids[j, 1] = 1 if j < 2 else 2
+        action_ids[j, 2] = j + 1 if j < 2 else 0
+    action_scalars = rng.uniform(-0.2, 0.2, size=(action_count, ACTION_SCALAR_DIM)).astype(np.float32)
+
+    if with_pointers and entity_count > 0:
+        primary = np.array(
+            [(j if j < entity_count else -1) if j != 1 else -1 for j in range(action_count)],
+            dtype=np.int32,
+        )
+        secondary = np.array(
+            [(entity_count - 1 if j == 2 and entity_count >= 2 else -1) for j in range(action_count)],
+            dtype=np.int32,
+        )
+        if action_count >= 2 and entity_count >= 2:
+            e_offsets = np.zeros(action_count + 1, dtype=np.int32)
+            e_indices: list[int] = []
+            for j in range(action_count):
+                e_offsets[j] = len(e_indices)
+                if j == 1:
+                    e_indices.extend([0, entity_count - 1])
+            e_offsets[action_count] = len(e_indices)
+            e_indices_arr = np.array(e_indices, dtype=np.int32)
+        else:
+            e_offsets = np.zeros(action_count + 1, dtype=np.int32)
+            e_indices_arr = np.empty(0, dtype=np.int32)
+    else:
+        primary = np.full(action_count, -1, dtype=np.int32)
+        secondary = np.full(action_count, -1, dtype=np.int32)
+        e_offsets = np.zeros(action_count + 1, dtype=np.int32)
+        e_indices_arr = np.empty(0, dtype=np.int32)
+
+    return EncodedStepV2(
+        state_scalars=state_scalars,
+        state_ids=state_ids,
+        entity_types=entity_types,
+        entity_ids=entity_ids,
+        entity_scalars=entity_scalars,
+        action_ids=action_ids,
+        action_scalars=action_scalars,
+        action_target_entity_idx=primary,
+        action_secondary_entity_idx=secondary,
+        action_target_offsets=np.zeros(action_count + 1, dtype=np.int32),
+        action_target_ids=np.empty(0, dtype=np.int32),
+        action_target_entity_offsets=e_offsets,
+        action_target_entity_indices=e_indices_arr,
     )
 
 
-def _make_actions() -> list[ActionFeatures]:
-    return [
-        ActionFeatures(
-            action_type_id=1, source_id=1, card_id=1, unit_id=0,
-            enemy_id=0, skill_id=0, target_enemy_ids=[], scalars=[0.0] * ACTION_SCALAR_DIM,
-        ),
-        ActionFeatures(
-            action_type_id=1, source_id=1, card_id=2, unit_id=0,
-            enemy_id=0, skill_id=0, target_enemy_ids=[], scalars=[0.0] * ACTION_SCALAR_DIM,
-        ),
-        ActionFeatures(
-            action_type_id=2, source_id=2, card_id=0, unit_id=0,
-            enemy_id=0, skill_id=0, target_enemy_ids=[], scalars=[0.0] * ACTION_SCALAR_DIM,
-        ),
-    ]
+def _make_empty_state_step(action_count: int = 3) -> EncodedStepV2:
+    return _make_step(entity_count=0, action_count=action_count, with_pointers=False)
 
 
-def _make_step() -> EncodedStep:
-    return EncodedStep(state=_make_state_features(), actions=_make_actions())
+class EntityTransformerForwardTest(unittest.TestCase):
+    def test_parameter_budgets_for_default_and_scaled_configs(self) -> None:
+        default_net = EntityTransformerNetwork(
+            emb_dim=32, d_model=192, n_heads=6, n_layers=3, ffn_mult=4,
+        )
+        default_params = sum(p.numel() for p in default_net.parameters())
+        self.assertGreaterEqual(default_params, 1_800_000)
+        self.assertLessEqual(default_params, 2_000_000)
 
+        scaled_net = EntityTransformerNetwork(
+            emb_dim=32, d_model=256, n_heads=8, n_layers=4, ffn_mult=4,
+        )
+        scaled_params = sum(p.numel() for p in scaled_net.parameters())
+        self.assertGreaterEqual(scaled_params, 3_700_000)
+        self.assertLessEqual(scaled_params, 4_000_000)
 
-class EmbeddingNetworkForwardTest(unittest.TestCase):
-    def test_forward_returns_correct_shape(self) -> None:
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
+    def test_config_invariants_reject_invalid_transformer_dims(self) -> None:
+        with self.assertRaises(ValueError):
+            PolicyGradientConfig(d_model=0)
+        with self.assertRaises(ValueError):
+            PolicyGradientConfig(n_heads=0)
+        with self.assertRaises(ValueError):
+            PolicyGradientConfig(d_model=100, n_heads=6)
+        with self.assertRaises(ValueError):
+            PolicyGradientConfig(n_layers=0)
+        with self.assertRaises(ValueError):
+            PolicyGradientConfig(ffn_mult=0)
+        with self.assertRaises(ValueError):
+            PolicyGradientConfig(embedding_dim=0)
+        with self.assertRaises(ValueError):
+            PreLNTransformerBlock(d_model=30, n_heads=4)
+        with self.assertRaises(ValueError):
+            PointerActionHead(d_model=30, n_heads=4, emb_dim=8)
+
+    def test_forward_returns_correct_shape_and_finite_values(self) -> None:
+        net = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2)
         step = _make_step()
-        device = torch.device("cpu")
-        logits, value = net(step, device)
+        logits, value = net(step, torch.device("cpu"))
         self.assertEqual(logits.shape, (3,))
-
-    def test_forward_produces_finite_values(self) -> None:
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        step = _make_step()
-        device = torch.device("cpu")
-        logits, value = net(step, device)
-        self.assertTrue(torch.isfinite(logits).all())
-
-    def test_value_head_returns_scalar(self) -> None:
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        step = _make_step()
-        device = torch.device("cpu")
-        logits, value = net(step, device)
         self.assertEqual(value.shape, ())
+        self.assertTrue(torch.isfinite(logits).all())
         self.assertTrue(torch.isfinite(value))
 
-    def test_different_cards_different_logits(self) -> None:
-        """Play march vs play rage should produce different scores."""
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
+    def test_different_actions_produce_different_logits(self) -> None:
+        net = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2)
         step = _make_step()
-        device = torch.device("cpu")
-        logits, _ = net(step, device)
+        logits, _ = net(step, torch.device("cpu"))
         self.assertFalse(torch.allclose(logits, logits[0].expand_as(logits), atol=1e-6))
 
-    def test_encode_state_returns_triple(self) -> None:
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        step = _make_step()
-        device = torch.device("cpu")
-        state_repr, entity_seq, entity_mask = net.encode_state(step, device)
-        self.assertEqual(state_repr.shape, (64,))
-        self.assertEqual(entity_seq.ndim, 3)  # (1, E, d_model)
-        self.assertEqual(entity_seq.shape[0], 1)
-        self.assertEqual(entity_seq.shape[2], 32)  # d_model
-        self.assertEqual(entity_mask.shape, entity_seq.shape[:2])
+    def test_adding_entity_changes_value_and_logits(self) -> None:
+        net = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2)
+        with torch.no_grad():
+            net.value_head.proj.weight.normal_(std=0.1)
+        net.eval()
+        step_few = _make_step(entity_count=1, with_pointers=False)
+        step_many = _make_step(entity_count=5, with_pointers=False)
+        with torch.no_grad():
+            logits1, val1 = net(step_few, torch.device("cpu"))
+            logits2, val2 = net(step_many, torch.device("cpu"))
+        self.assertFalse(torch.allclose(logits1, logits2, atol=1e-6))
+        self.assertFalse(torch.allclose(val1, val2, atol=1e-6))
 
-    def test_state_input_dim(self) -> None:
-        """Verify the network's actual state input dimension matches formula."""
-        emb_dim = 8
-        d_model = 32
-        # scalars + 3 fixed embs (mode, terrain, site) + 9 pool summaries
-        expected_dim = STATE_SCALAR_DIM + 3 * emb_dim + 9 * d_model
-        net = _EmbeddingActionScoringNetwork(
-            hidden_size=64, emb_dim=emb_dim, d_model=d_model,
-        )
-        self.assertEqual(net.state_encoder[0].in_features, expected_dim)
+    def test_forward_batch_matches_single_step_on_mixed_and_single_batches(self) -> None:
+        from mage_knight_sdk.sim.rl.entity_transformer import encoded_step_to_batch_dict
 
-    def test_encode_actions_returns_correct_shape(self) -> None:
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        step = _make_step()
-        device = torch.device("cpu")
-        action_reprs = net.encode_actions(step, device)
-        self.assertEqual(action_reprs.shape, (3, 64))
-
-    def test_empty_hand_doesnt_crash(self) -> None:
-        sf = _make_state_features()
-        sf = StateFeatures(**{**sf.__dict__, "hand_card_ids": []})
-        step = EncodedStep(state=sf, actions=_make_actions())
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        logits, value = net(step, torch.device("cpu"))
-        self.assertEqual(logits.shape, (3,))
-
-    def test_empty_units_doesnt_crash(self) -> None:
-        sf = _make_state_features()
-        sf = StateFeatures(**{**sf.__dict__, "unit_ids": [], "unit_scalars": []})
-        step = EncodedStep(state=sf, actions=_make_actions())
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        logits, value = net(step, torch.device("cpu"))
-        self.assertEqual(logits.shape, (3,))
-
-    def test_empty_map_doesnt_crash(self) -> None:
-        """No sites, no enemies -> zero vector pools should work."""
-        sf = _make_state_features()
-        sf = StateFeatures(**{
-            **sf.__dict__,
-            "visible_site_ids": [],
-            "visible_site_scalars": [],
-            "map_enemy_ids": [],
-            "map_enemy_scalars": [],
-        })
-        step = EncodedStep(state=sf, actions=_make_actions())
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        logits, value = net(step, torch.device("cpu"))
-        self.assertEqual(logits.shape, (3,))
-        self.assertTrue(torch.isfinite(logits).all())
-
-    def test_combat_state_doesnt_crash(self) -> None:
-        """Combat with enemies should encode without errors."""
-        sf = _make_state_features()
-        sf = StateFeatures(**{
-            **sf.__dict__,
-            "combat_enemy_ids": [1, 2],
-            "combat_enemy_scalars": [
-                [0.0] * COMBAT_ENEMY_SCALAR_DIM,
-                [0.0] * COMBAT_ENEMY_SCALAR_DIM,
-            ],
-        })
-        step = EncodedStep(state=sf, actions=_make_actions())
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        logits, value = net(step, torch.device("cpu"))
-        self.assertEqual(logits.shape, (3,))
-        self.assertTrue(torch.isfinite(logits).all())
-
-    def test_empty_skills_doesnt_crash(self) -> None:
-        sf = _make_state_features()
-        sf = StateFeatures(**{**sf.__dict__, "skill_ids": []})
-        step = EncodedStep(state=sf, actions=_make_actions())
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        logits, value = net(step, torch.device("cpu"))
-        self.assertEqual(logits.shape, (3,))
-
-    def test_visible_site_pool_affects_state(self) -> None:
-        """Adding more sites to the map should change state encoding."""
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        device = torch.device("cpu")
-
-        step1 = _make_step()
-        repr1, _, _ = net.encode_state(step1, device)
-
-        sf2 = _make_state_features()
-        sf2 = StateFeatures(**{
-            **sf2.__dict__,
-            "visible_site_ids": [1, 2],
-            "visible_site_scalars": [
-                [0.0] * SITE_SCALAR_DIM,
-                [1.0] * SITE_SCALAR_DIM,
-            ],
-        })
-        step2 = EncodedStep(state=sf2, actions=_make_actions())
-        repr2, _, _ = net.encode_state(step2, device)
-
-        self.assertFalse(torch.allclose(repr1, repr2, atol=1e-6))
-
-    def test_map_enemy_pool_affects_state(self) -> None:
-        """Adding map enemies should change state encoding."""
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        device = torch.device("cpu")
-
-        sf1 = _make_state_features()
-        sf1 = StateFeatures(**{
-            **sf1.__dict__,
-            "map_enemy_ids": [],
-            "map_enemy_scalars": [],
-        })
-        step1 = EncodedStep(state=sf1, actions=_make_actions())
-        repr1, _, _ = net.encode_state(step1, device)
-
-        step2 = _make_step()
-        repr2, _, _ = net.encode_state(step2, device)
-
-        self.assertFalse(torch.allclose(repr1, repr2, atol=1e-6))
-
-    def test_encode_state_batch_matches_individual(self) -> None:
-        """Batch state encoding must produce same results as individual calls."""
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
+        net = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=2, ffn_mult=2)
         net.eval()
         device = torch.device("cpu")
 
-        step1 = _make_step()
-        sf2 = _make_state_features()
-        sf2 = StateFeatures(**{
-            **sf2.__dict__,
-            "scalars": [1.0] * STATE_SCALAR_DIM,
-            "hand_card_ids": [],
-        })
-        step2 = EncodedStep(state=sf2, actions=_make_actions())
+        step1 = _make_step(entity_count=5, action_count=3)
+        step2 = _make_empty_state_step(action_count=2)
 
         with torch.no_grad():
-            individual_1, _, _ = net.encode_state(step1, device)
-            individual_2, _, _ = net.encode_state(step2, device)
-            batched, _, _ = net.encode_state_batch([step1, step2], device)
+            s1_logits, s1_val = net(step1, device)
+            s2_logits, s2_val = net(step2, device)
+            single_batch_logits, single_batch_vals = net.forward_batch(
+                encoded_step_to_batch_dict(step1), device,
+            )
 
-        self.assertEqual(batched.shape, (2, 64))
-        self.assertTrue(torch.allclose(individual_1, batched[0], atol=1e-5))
-        self.assertTrue(torch.allclose(individual_2, batched[1], atol=1e-5))
+        self.assertEqual(single_batch_logits.shape, (1, 3))
+        torch.testing.assert_close(single_batch_logits[0], s1_logits, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(single_batch_vals[0], s1_val, atol=1e-5, rtol=1e-5)
+        self.assertTrue(torch.isfinite(s2_logits).all())
+        self.assertTrue(torch.isfinite(s2_val))
 
-    def test_encode_state_batch_single_item(self) -> None:
-        """Batch with a single item should match individual encode."""
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        net.eval()
-        device = torch.device("cpu")
+    def test_multi_layer_transformer_depth(self) -> None:
+        net1 = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2)
+        net3 = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=3, ffn_mult=4)
+        self.assertEqual(len(net1.blocks), 1)
+        self.assertEqual(len(net3.blocks), 3)
         step = _make_step()
-
-        with torch.no_grad():
-            individual, _, _ = net.encode_state(step, device)
-            batched, _, _ = net.encode_state_batch([step], device)
-
-        self.assertEqual(batched.shape, (1, 64))
-        self.assertTrue(torch.allclose(individual, batched[0], atol=1e-5))
-
-    def test_multi_layer_forward(self) -> None:
-        """2-layer encoder should produce correct output shapes and finite values."""
-        net = _EmbeddingActionScoringNetwork(
-            hidden_size=64, emb_dim=8, num_hidden_layers=2, d_model=32,
-        )
-        step = _make_step()
-        device = torch.device("cpu")
-        logits, value = net(step, device)
+        logits, value = net3(step, torch.device("cpu"))
         self.assertEqual(logits.shape, (3,))
-        self.assertTrue(torch.isfinite(logits).all())
         self.assertEqual(value.shape, ())
-        self.assertTrue(torch.isfinite(value))
-
-    def test_multi_layer_state_input_dim(self) -> None:
-        """state_encoder[0].in_features should be unchanged by depth."""
-        emb_dim = 8
-        hidden = 64
-        d_model = 32
-        expected_dim = STATE_SCALAR_DIM + 3 * emb_dim + 9 * d_model
-        net1 = _EmbeddingActionScoringNetwork(
-            hidden_size=hidden, emb_dim=emb_dim, num_hidden_layers=1, d_model=d_model,
-        )
-        net3 = _EmbeddingActionScoringNetwork(
-            hidden_size=hidden, emb_dim=emb_dim, num_hidden_layers=3, d_model=d_model,
-        )
-        # First layer input dim unchanged
-        self.assertEqual(net1.state_encoder[0].in_features, expected_dim)
-        self.assertEqual(net3.state_encoder[0].in_features, expected_dim)
-        # Intermediate layers are hidden->hidden
-        self.assertEqual(net3.state_encoder[2].in_features, hidden)
-        self.assertEqual(net3.state_encoder[2].out_features, hidden)
-        # Action encoder also scales with depth
-        self.assertEqual(net3.action_encoder[2].in_features, hidden)
-        self.assertEqual(net3.action_encoder[2].out_features, hidden)
-
-    def test_cross_attention_individual_vs_batch(self) -> None:
-        """Individual forward and batched scoring should produce consistent logits."""
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        net.eval()
-        device = torch.device("cpu")
-
-        step1 = _make_step()  # 3 actions
-        step2 = EncodedStep(state=_make_state_features(), actions=_make_actions()[:2])  # 2 actions
-
-        with torch.no_grad():
-            logits1, _ = net(step1, device)
-            logits2, _ = net(step2, device)
-
-        self.assertEqual(logits1.shape, (3,))
-        self.assertEqual(logits2.shape, (2,))
-        self.assertTrue(torch.isfinite(logits1).all())
-        self.assertTrue(torch.isfinite(logits2).all())
-
-    def test_entity_sequence_populated(self) -> None:
-        """Entity sequence should have entries for non-empty pools."""
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        step = _make_step()
-        device = torch.device("cpu")
-        _, entity_seq, entity_mask = net.encode_state(step, device)
-        # hand=3 + deck=3 + discard=2 + unit=1 + combat=0 + skill=2 + site=1 + map_enemy=1 + hex=2 = 15
-        self.assertEqual(int(entity_mask.sum().item()), 15)
-        self.assertEqual(entity_seq.shape[1], 15)
-
-    def test_all_pools_empty_doesnt_crash(self) -> None:
-        """State with every pool empty should still produce finite outputs."""
-        sf = StateFeatures(
-            scalars=[0.0] * STATE_SCALAR_DIM,
-            mode_id=0,
-            hand_card_ids=[],
-            deck_card_ids=[],
-            discard_card_ids=[],
-            unit_ids=[],
-            unit_scalars=[],
-            current_terrain_id=0,
-            current_site_type_id=0,
-            combat_enemy_ids=[],
-            combat_enemy_scalars=[],
-            skill_ids=[],
-            visible_site_ids=[],
-            visible_site_scalars=[],
-            map_enemy_ids=[],
-            map_enemy_scalars=[],
-            revealed_hex_terrain_ids=[],
-            revealed_hex_scalars=[],
-        )
-        step = EncodedStep(state=sf, actions=_make_actions())
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        logits, value = net(step, torch.device("cpu"))
-        self.assertEqual(logits.shape, (3,))
         self.assertTrue(torch.isfinite(logits).all())
         self.assertTrue(torch.isfinite(value))
 
@@ -372,10 +235,8 @@ class ReinforcePolicyTest(unittest.TestCase):
     def test_choose_actions_batch_disables_autograd(self) -> None:
         from mk_python import PyVecEnv
 
-        policy = ReinforcePolicy(PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        ))
-        batch = PyVecEnv(num_envs=2, base_seed=42).encode_batch()
+        policy = ReinforcePolicy(_small_config())
+        batch = PyVecEnv(num_envs=2, base_seed=42, encoder_version=2).encode_batch()
         grad_enabled_during_forward: list[bool] = []
         original_forward = policy._network.forward_batch
 
@@ -393,30 +254,22 @@ class ReinforcePolicyTest(unittest.TestCase):
         self.assertEqual(grad_enabled_during_forward, [False])
 
     def test_choose_action_from_encoded(self) -> None:
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        )
-        policy = ReinforcePolicy(config)
+        policy = ReinforcePolicy(_small_config())
         step = _make_step()
         result = policy.choose_action_from_encoded(step)
         self.assertIn(result, range(3))
 
     def test_choose_action_empty_actions(self) -> None:
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        )
-        policy = ReinforcePolicy(config)
-        step = EncodedStep(state=_make_state_features(), actions=[])
+        policy = ReinforcePolicy(_small_config())
+        step = _make_step(action_count=0)
         result = policy.choose_action_from_encoded(step)
         self.assertEqual(result, 0)
 
     def test_evaluate_search_batch_returns_priors_without_recording_training_state(self) -> None:
         from mk_python import PyVecEnv
 
-        policy = ReinforcePolicy(PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        ))
-        batch = PyVecEnv(num_envs=3, base_seed=42).encode_batch()
+        policy = ReinforcePolicy(_small_config())
+        batch = PyVecEnv(num_envs=3, base_seed=42, encoder_version=2).encode_batch()
         policy._network.train()
 
         priors, values = policy.evaluate_search_batch(batch)
@@ -435,10 +288,8 @@ class ReinforcePolicyTest(unittest.TestCase):
     def test_evaluate_search_batch_handles_all_terminal_rows(self) -> None:
         from mk_python import PyVecEnv
 
-        policy = ReinforcePolicy(PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        ))
-        batch = PyVecEnv(num_envs=2, base_seed=84).encode_batch()
+        policy = ReinforcePolicy(_small_config())
+        batch = PyVecEnv(num_envs=2, base_seed=84, encoder_version=2).encode_batch()
         batch["action_counts"] = batch["action_counts"] * 0
 
         priors, values = policy.evaluate_search_batch(batch)
@@ -450,9 +301,7 @@ class ReinforcePolicyTest(unittest.TestCase):
 
 class CheckpointRoundTripTest(unittest.TestCase):
     def test_reward_normalizer_checkpoint_round_trip(self) -> None:
-        policy = ReinforcePolicy(PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        ))
+        policy = ReinforcePolicy(_small_config())
         reward_state = {"mean": 1.25, "var": 3.5, "count": 99}
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "test.pt"
@@ -466,10 +315,7 @@ class CheckpointRoundTripTest(unittest.TestCase):
         self.assertEqual(meta["reward_normalizer"], reward_state)
 
     def test_checkpoint_save_load(self) -> None:
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        )
-        policy = ReinforcePolicy(config)
+        policy = ReinforcePolicy(_small_config())
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "test.pt"
             policy.save_checkpoint(path, metadata={"episode": 5})
@@ -477,42 +323,25 @@ class CheckpointRoundTripTest(unittest.TestCase):
             self.assertEqual(meta["episode"], 5)
             self.assertEqual(loaded_policy.config.embedding_dim, 8)
             self.assertEqual(loaded_policy.config.d_model, 32)
+            self.assertEqual(loaded_policy.config.n_heads, 2)
+            self.assertEqual(loaded_policy.config.n_layers, 1)
+            self.assertEqual(loaded_policy.config.ffn_mult, 2)
 
-    def test_num_hidden_layers_checkpoint_round_trip(self) -> None:
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu",
-            num_hidden_layers=3, d_model=32,
-        )
+    def test_transformer_dims_checkpoint_round_trip(self) -> None:
+        config = _small_config(d_model=64, n_heads=4, n_layers=3, ffn_mult=3)
         policy = ReinforcePolicy(config)
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "test.pt"
             policy.save_checkpoint(path, metadata={"episode": 1})
             loaded_policy, _ = ReinforcePolicy.load_checkpoint(path, device_override="cpu")
-            self.assertEqual(loaded_policy.config.num_hidden_layers, 3)
-            # Verify the loaded network actually has 3 layers (6 modules: 3 Linear + 3 Tanh)
-            self.assertEqual(len(loaded_policy._network.state_encoder), 6)
-
-    def test_old_checkpoint_defaults_num_hidden_layers(self) -> None:
-        """Simulate loading a checkpoint saved before num_hidden_layers existed."""
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        )
-        policy = ReinforcePolicy(config)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "test.pt"
-            policy.save_checkpoint(path)
-            # Manually remove num_hidden_layers from saved config to simulate old checkpoint
-            payload = torch.load(path, map_location="cpu", weights_only=True)
-            del payload["config"]["num_hidden_layers"]
-            torch.save(payload, path)
-            loaded_policy, _ = ReinforcePolicy.load_checkpoint(path, device_override="cpu")
-            self.assertEqual(loaded_policy.config.num_hidden_layers, 1)
+            self.assertEqual(loaded_policy.config.d_model, 64)
+            self.assertEqual(loaded_policy.config.n_heads, 4)
+            self.assertEqual(loaded_policy.config.n_layers, 3)
+            self.assertEqual(loaded_policy.config.ffn_mult, 3)
+            self.assertEqual(len(loaded_policy._network.blocks), 3)
 
     def test_loaded_policy_can_choose_action(self) -> None:
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        )
-        policy = ReinforcePolicy(config)
+        policy = ReinforcePolicy(_small_config())
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "test.pt"
             policy.save_checkpoint(path)
@@ -526,12 +355,8 @@ class BatchedActionEncodingTest(unittest.TestCase):
 
     def test_optimize_ppo_batched(self) -> None:
         """optimize_ppo with batched encoding runs without error."""
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        )
-        policy = ReinforcePolicy(config)
+        policy = ReinforcePolicy(_small_config())
 
-        # Collect transitions via choose_action_from_encoded
         transitions = []
         for step_i in range(5):
             step = _make_step()
@@ -556,16 +381,13 @@ class BatchedActionEncodingTest(unittest.TestCase):
         )
         self.assertEqual(stats.action_count, len(transitions))
         self.assertIsInstance(stats.loss, float)
-        self.assertTrue(abs(stats.loss) < 1000)  # sanity
+        self.assertTrue(abs(stats.loss) < 1000)
         self.assertGreater(stats.entropy, 0.0)
         self.assertGreater(stats.critic_loss, 0.0)
 
-    def test_ppo_gradients_flow_through_attention(self) -> None:
-        """Verify EntityPoolEncoder parameters receive gradients during PPO."""
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        )
-        policy = ReinforcePolicy(config)
+    def test_ppo_gradients_flow_through_transformer_and_pointer_head(self) -> None:
+        """Verify Transformer blocks and PointerActionHead receive gradients during PPO."""
+        policy = ReinforcePolicy(_small_config())
 
         transitions = []
         for step_i in range(5):
@@ -582,28 +404,23 @@ class BatchedActionEncodingTest(unittest.TestCase):
                     reward=0.1 * step_i,
                 ))
 
-        # Snapshot attention weights before PPO
-        hand_proj_before = policy._network.hand_pool_enc.input_proj.weight.data.clone()
-        cross_proj_before = policy._network.cross_attn_scorer.action_proj.weight.data.clone()
+        qkv_before = policy._network.blocks[0].qkv_proj.weight.data.clone()
+        cross_q_before = policy._network.action_head.cross_q_proj.weight.data.clone()
+        action_proj_before = policy._network.action_head.action_proj[0].weight.data.clone()
 
         policy.optimize_ppo(
             transitions, [0.5] * len(transitions), [1.0] * len(transitions),
             ppo_epochs=2, mini_batch_size=3,
         )
 
-        # Weights should have changed
-        hand_proj_after = policy._network.hand_pool_enc.input_proj.weight.data
-        cross_proj_after = policy._network.cross_attn_scorer.action_proj.weight.data
-        self.assertFalse(torch.allclose(hand_proj_before, hand_proj_after))
-        self.assertFalse(torch.allclose(cross_proj_before, cross_proj_after))
+        self.assertFalse(torch.allclose(qkv_before, policy._network.blocks[0].qkv_proj.weight.data))
+        self.assertFalse(torch.allclose(cross_q_before, policy._network.action_head.cross_q_proj.weight.data))
+        self.assertFalse(torch.allclose(action_proj_before, policy._network.action_head.action_proj[0].weight.data))
 
 
 class OptimizeEpisodeTest(unittest.TestCase):
     def test_optimize_with_actor_critic(self) -> None:
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32,
-        )
-        policy = ReinforcePolicy(config)
+        policy = ReinforcePolicy(_small_config())
 
         for _ in range(3):
             policy.choose_action_from_encoded(_make_step())
@@ -617,11 +434,7 @@ class OptimizeEpisodeTest(unittest.TestCase):
 
     def test_actor_critic_produces_critic_loss(self) -> None:
         """Optimizer should report non-zero critic loss."""
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu",
-            critic_coefficient=0.5, d_model=32,
-        )
-        policy = ReinforcePolicy(config)
+        policy = ReinforcePolicy(_small_config(critic_coefficient=0.5))
 
         for _ in range(5):
             policy.choose_action_from_encoded(_make_step())
@@ -634,11 +447,7 @@ class OptimizeEpisodeTest(unittest.TestCase):
 
     def test_value_head_gradients_flow(self) -> None:
         """Value head parameters should receive gradients during Actor-Critic training."""
-        config = PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu",
-            critic_coefficient=0.5, d_model=32,
-        )
-        policy = ReinforcePolicy(config)
+        policy = ReinforcePolicy(_small_config(critic_coefficient=0.5))
 
         for _ in range(3):
             policy.choose_action_from_encoded(_make_step())
@@ -654,19 +463,20 @@ class OptimizeEpisodeTest(unittest.TestCase):
 
 class CheckpointCompatibilityTest(unittest.TestCase):
     def test_current_policy_and_optimizer_checkpoint_round_trip(self) -> None:
-        config = PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32)
-        policy = ReinforcePolicy(config)
+        policy = ReinforcePolicy(_small_config())
         for _ in range(3):
             policy.choose_action_from_encoded(_make_step())
             policy.record_step_reward(0.25)
         policy.add_terminal_reward(1.0)
         policy.optimize_episode()
 
-        # Ensure Adam moments exist on all three migrated embedding tables.
+        # Ensure Adam moments exist on core embedding and transformer tables.
         for param in (
             policy._network.action_type_emb.weight,
             policy._network.source_emb.weight,
             policy._network.mode_emb.weight,
+            policy._network.hero_emb.weight,
+            policy._network.entity_type_emb.weight,
         ):
             self.assertIn(param, policy._optimizer.state)
             self.assertIn("exp_avg", policy._optimizer.state[param])
@@ -679,7 +489,8 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertEqual(payload["encoding_version"], CHECKPOINT_ENCODING_VERSION)
             self.assertEqual(payload["arch_version"], CHECKPOINT_ARCH_VERSION)
             self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 30)
-            self.assertEqual(CHECKPOINT_ARCH_VERSION, 2)
+            self.assertEqual(CHECKPOINT_ENCODING_VERSION, 6)
+            self.assertEqual(CHECKPOINT_ARCH_VERSION, 3)
             self.assertNotIn("value_normalizer", payload)
 
             ReinforcePolicy.validate_checkpoint(path)
@@ -716,7 +527,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertFalse(torch.equal(action_weight_before, loaded._network.action_type_emb.weight))
 
     def test_load_checkpoint_rejects_incompatible_versions_and_shapes(self) -> None:
-        policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
+        policy = ReinforcePolicy(_small_config())
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "current.pt"
             policy.save_checkpoint(path)
@@ -751,8 +562,8 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "encoding_version"):
                     ReinforcePolicy.load_checkpoint(stale_path, device_override="cpu")
 
-            # Legacy scalar-critic / stale arch_version fails with an arch_version message.
-            for stale_arch in (None, 0, 1):
+            # Legacy scalar-critic / #1704 v1 arch_version fails with an arch_version message.
+            for stale_arch in (None, 0, 1, 2):
                 stale_path = Path(tmpdir) / f"arch_{stale_arch}.pt"
                 stale_payload = dict(payload)
                 if stale_arch is None:
@@ -796,15 +607,26 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source_emb.weight"):
                 ReinforcePolicy.load_checkpoint(bad_width_path, device_override="cpu")
 
+            for bad_tensor_key, bad_tensor in (
+                ("hero_emb.weight", torch.zeros((99, 8))),
+                ("entity_type_emb.weight", torch.zeros((99, 32))),
+            ):
+                bad_key_path = Path(tmpdir) / f"bad_{bad_tensor_key.replace('.', '_')}.pt"
+                bad_key_model = dict(payload["model_state_dict"])
+                bad_key_model[bad_tensor_key] = bad_tensor
+                torch.save({**payload, "model_state_dict": bad_key_model}, bad_key_path)
+                with self.assertRaisesRegex(ValueError, bad_tensor_key):
+                    ReinforcePolicy.validate_checkpoint(bad_key_path)
+
     def test_checkpoint_verifies_mk_python_encoding_and_vocabulary_versions(self) -> None:
         import sys
         from types import SimpleNamespace
         import mk_python
 
-        self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), CHECKPOINT_ENCODING_VERSION)
+        self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION_V2", None), CHECKPOINT_ENCODING_VERSION)
         self.assertEqual(getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None), CHECKPOINT_VOCABULARY_VERSION)
 
-        policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
+        policy = ReinforcePolicy(_small_config())
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "current.pt"
             policy.save_checkpoint(path)
@@ -814,7 +636,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 SimpleNamespace(FEATURE_VOCABULARY_VERSION=CHECKPOINT_VOCABULARY_VERSION),
                 *(
                     SimpleNamespace(
-                        FEATURE_ENCODING_VERSION=stale_enc,
+                        FEATURE_ENCODING_VERSION_V2=stale_enc,
                         FEATURE_VOCABULARY_VERSION=CHECKPOINT_VOCABULARY_VERSION,
                     )
                     for stale_enc in range(2, CHECKPOINT_ENCODING_VERSION)
@@ -822,16 +644,16 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             ]
             for stale_ext in stale_encoding_exts:
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
-                    with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION"):
+                    with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION_V2"):
                         policy.save_checkpoint(Path(tmpdir) / "stale_enc_save.pt")
-                    with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION"):
+                    with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION_V2"):
                         ReinforcePolicy.validate_checkpoint(path)
-                    with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION"):
+                    with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION_V2"):
                         ReinforcePolicy.load_checkpoint(path, device_override="cpu")
 
             # Test vocabulary version guard independently (encoding version is current).
             for version in (None, *range(1, CHECKPOINT_VOCABULARY_VERSION)):
-                stale_ext = SimpleNamespace(FEATURE_ENCODING_VERSION=CHECKPOINT_ENCODING_VERSION)
+                stale_ext = SimpleNamespace(FEATURE_ENCODING_VERSION_V2=CHECKPOINT_ENCODING_VERSION)
                 if version is not None:
                     stale_ext.FEATURE_VOCABULARY_VERSION = version
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
@@ -852,7 +674,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         from mage_knight_sdk.cli.train_rl import main as train_rl_main
         from mage_knight_sdk.evaluation.runner import CheckpointEvaluationPolicy
 
-        policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
+        policy = ReinforcePolicy(_small_config())
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             current_ckpt = root / "current.pt"
@@ -1005,7 +827,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             stale_site = root / "stale_site"
             stale_site.mkdir()
             (stale_site / "mk_python.py").write_text(
-                f"FEATURE_ENCODING_VERSION = {CHECKPOINT_ENCODING_VERSION}\n"
+                f"FEATURE_ENCODING_VERSION_V2 = {CHECKPOINT_ENCODING_VERSION}\n"
                 "FEATURE_VOCABULARY_VERSION = 4\n"
                 "def get_vocabularies():\n"
                 "    return {\n"
@@ -1187,7 +1009,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             fresh_run_dir = root / "fresh_stale_ext_dir"
             fresh_stderr = io.StringIO()
             stale_ext = SimpleNamespace(
-                FEATURE_ENCODING_VERSION=CHECKPOINT_ENCODING_VERSION,
+                FEATURE_ENCODING_VERSION_V2=CHECKPOINT_ENCODING_VERSION,
                 FEATURE_VOCABULARY_VERSION=4,
             )
             with patch.dict(sys.modules, {"mk_python": stale_ext}), redirect_stderr(fresh_stderr):
@@ -1212,9 +1034,11 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         train_script = Path(__file__).resolve().parents[1] / "scripts" / "train"
         expected_config = {
             "policy_config": {
-                "hidden_size": 64,
+                "d_model": 64,
+                "n_heads": 4,
+                "n_layers": 2,
+                "ffn_mult": 2,
                 "embedding_dim": 8,
-                "num_hidden_layers": 2,
                 "learning_rate": 0.0003,
             },
             "cli": {"ppo": True},
@@ -1317,7 +1141,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
 
             expected_stats_row = (
                 "  stats-run    2020-01-01       101      50.5   100.0      2.0  "
-                "PPO h=64 emb=8 layers=2 lr=0.0003"
+                "PPO d=64 h=4 L=2 ffn=2 emb=8 lr=0.0003"
             )
             expected_empty_row = "  empty-run    2020-01-02         0         —       —        —  "
             self.assertIn(expected_empty_row, list_lines, msg=list_proc.stdout)
@@ -1328,29 +1152,6 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 msg=list_proc.stdout,
             )
             self.assertIn(f"tensorboard --logdir {runs_dir}", list_proc.stdout)
-
-
-def _make_all_empty_state_features() -> StateFeatures:
-    return StateFeatures(
-        scalars=[0.0] * STATE_SCALAR_DIM,
-        mode_id=0,
-        hand_card_ids=[],
-        deck_card_ids=[],
-        discard_card_ids=[],
-        unit_ids=[],
-        unit_scalars=[],
-        current_terrain_id=0,
-        current_site_type_id=0,
-        combat_enemy_ids=[],
-        combat_enemy_scalars=[],
-        skill_ids=[],
-        visible_site_ids=[],
-        visible_site_scalars=[],
-        map_enemy_ids=[],
-        map_enemy_scalars=[],
-        revealed_hex_terrain_ids=[],
-        revealed_hex_scalars=[],
-    )
 
 
 class DistributionalCriticContractTest(unittest.TestCase):
@@ -1421,9 +1222,7 @@ class DistributionalCriticContractTest(unittest.TestCase):
         for max_critic_loss in (0.0, 2.0):
             with self.subTest(max_critic_loss=max_critic_loss):
                 torch.manual_seed(7)
-                policy = ReinforcePolicy(PolicyGradientConfig(
-                    embedding_dim=8, hidden_size=64, device="cpu", d_model=32, learning_rate=3e-3,
-                ))
+                policy = ReinforcePolicy(_small_config(learning_rate=3e-3))
                 transitions = []
                 for _ in range(4):
                     policy.choose_action_from_encoded(step)
@@ -1467,14 +1266,12 @@ class DistributionalCriticContractTest(unittest.TestCase):
         from mk_python import PyVecEnv
 
         step = _make_step()
-        batch = PyVecEnv(num_envs=2, base_seed=42).encode_batch()
+        batch = PyVecEnv(num_envs=2, base_seed=42, encoder_version=2).encode_batch()
 
         for target_val, tol in ((5.0, 0.5), (250.0, 10.0)):
             with self.subTest(target=target_val):
                 torch.manual_seed(11)
-                policy = ReinforcePolicy(PolicyGradientConfig(
-                    embedding_dim=8, hidden_size=64, device="cpu", d_model=32, learning_rate=5e-3,
-                ))
+                policy = ReinforcePolicy(_small_config(learning_rate=5e-3))
                 transitions = []
                 for _ in range(8):
                     policy.choose_action_from_encoded(step)
@@ -1537,122 +1334,252 @@ class DistributionalCriticContractTest(unittest.TestCase):
             )
 
 
-class CrossAttentionAndPoolMaskContractTest(unittest.TestCase):
-    def test_action_discrimination_and_gradients_with_zero_and_one_entities(self) -> None:
-        torch.manual_seed(11)
+class EntityTransformerAndPointerEdgeCasesTest(unittest.TestCase):
+    def test_mixed_length_batch_pointer_alignment_and_gradient_isolation(self) -> None:
+        """Edge Case 1: mixed entity counts (15 vs 85), pointer alignment, -1 never leaks slot 0."""
+        from dataclasses import replace
+
+        torch.manual_seed(41)
         device = torch.device("cpu")
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
+        net = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2)
+        net.eval()
 
-        # Case 1: E == 0 (single-step all-empty state)
-        empty_step = EncodedStep(state=_make_all_empty_state_features(), actions=_make_actions())
+        # Construct two steps of vastly different entity lengths: E0=15, E1=85.
+        # Ensure primary, secondary, and multi-target pointers index distinct slots,
+        # and leave action 0 with primary=-1, secondary=-1, empty multi-target.
+        step0 = _make_step(entity_count=15, action_count=3, with_pointers=False)
+        step0.action_target_entity_idx[:] = np.array([-1, 3, 14], dtype=np.int32)
+        step0.action_secondary_entity_idx[:] = np.array([-1, 12, -1], dtype=np.int32)
+        step0 = replace(
+            step0,
+            action_target_entity_offsets=np.array([0, 0, 2, 2], dtype=np.int32),
+            action_target_entity_indices=np.array([2, 10], dtype=np.int32),
+        )
+
+        step1 = _make_step(entity_count=85, action_count=4, with_pointers=False)
+        step1.action_target_entity_idx[:] = np.array([-1, 70, 5, 84], dtype=np.int32)
+        step1.action_secondary_entity_idx[:] = np.array([-1, -1, 80, 1], dtype=np.int32)
+        step1 = replace(
+            step1,
+            action_target_entity_offsets=np.array([0, 0, 0, 3, 3], dtype=np.int32),
+            action_target_entity_indices=np.array([4, 42, 83], dtype=np.int32),
+        )
+
+        # Build padded batch dictionary [E0=15, E1=85].
+        max_e = 85
+        max_a = 4
+        b_entity_types = np.zeros((2, max_e), dtype=np.int32)
+        b_entity_ids = np.zeros((2, max_e, ENTITY_ID_COUNT_V2), dtype=np.int32)
+        b_entity_scalars = np.zeros((2, max_e, ENTITY_SCALAR_DIM_V2), dtype=np.float32)
+        b_action_ids = np.zeros((2 * max_a, ACTION_ID_COUNT), dtype=np.int32)
+        b_action_scalars = np.zeros((2 * max_a, ACTION_SCALAR_DIM), dtype=np.float32)
+        b_primary = np.full(2 * max_a, -1, dtype=np.int32)
+        b_secondary = np.full(2 * max_a, -1, dtype=np.int32)
+        b_e_offsets = np.zeros(2 * (max_a + 1), dtype=np.int32)
+        b_e_indices_list: list[int] = []
+
+        for b_idx, st in enumerate((step0, step1)):
+            ec = st.entity_count()
+            ac = st.action_count()
+            b_entity_types[b_idx, :ec] = st.entity_types
+            b_entity_ids[b_idx, :ec] = st.entity_ids
+            b_entity_scalars[b_idx, :ec] = st.entity_scalars
+            row_start = b_idx * max_a
+            b_action_ids[row_start : row_start + ac] = st.action_ids
+            b_action_scalars[row_start : row_start + ac] = st.action_scalars
+            b_primary[row_start : row_start + ac] = st.action_target_entity_idx
+            b_secondary[row_start : row_start + ac] = st.action_secondary_entity_idx
+            csr_base = b_idx * (max_a + 1)
+            for j in range(max_a):
+                b_e_offsets[csr_base + j] = len(b_e_indices_list)
+                if j < ac:
+                    s_j = int(st.action_target_entity_offsets[j])
+                    e_j = int(st.action_target_entity_offsets[j + 1])
+                    b_e_indices_list.extend(st.action_target_entity_indices[s_j:e_j].tolist())
+            b_e_offsets[csr_base + max_a] = len(b_e_indices_list)
+
+        batch_dict = {
+            "state_scalars": np.stack([step0.state_scalars, step1.state_scalars]),
+            "state_ids": np.stack([step0.state_ids, step1.state_ids]),
+            "entity_counts": np.array([15, 85], dtype=np.int32),
+            "max_entities": max_e,
+            "entity_types": b_entity_types,
+            "entity_ids": b_entity_ids,
+            "entity_scalars": b_entity_scalars,
+            "action_counts": np.array([3, 4], dtype=np.int32),
+            "max_actions": max_a,
+            "action_ids": b_action_ids,
+            "action_scalars": b_action_scalars,
+            "action_target_entity_idx": b_primary,
+            "action_secondary_entity_idx": b_secondary,
+            "action_target_offsets": np.zeros(2 * (max_a + 1), dtype=np.int32),
+            "action_target_ids": np.empty(0, dtype=np.int32),
+            "action_target_entity_offsets": b_e_offsets,
+            "action_target_entity_indices": np.array(b_e_indices_list, dtype=np.int32),
+        }
+
+        with torch.no_grad():
+            logits_b, vals_b = net.forward_batch(batch_dict, device)
+            logits_s0, val_s0 = net.forward(step0, device)
+            logits_s1, val_s1 = net.forward(step1, device)
+
+        torch.testing.assert_close(logits_b[0, :3], logits_s0, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(logits_b[1, :4], logits_s1, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(vals_b[0], val_s0, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(vals_b[1], val_s1, atol=1e-5, rtol=1e-5)
+        self.assertTrue(bool((logits_b[0, 3:] == float("-inf")).all().item()))
+
+        # Gradient flow to exact pointed entity slots across primary, secondary, and multi-target CSR.
+        leaf_scalars = torch.tensor(b_entity_scalars, dtype=torch.float32, requires_grad=True)
+        grad_batch = {**batch_dict, "entity_scalars": leaf_scalars}
+        net.train()
         net.zero_grad(set_to_none=True)
-        logits_e0, _ = net(empty_step, device)
-        self.assertFalse(
-            torch.allclose(logits_e0, logits_e0[0].expand_as(logits_e0), atol=1e-5),
-            f"Distinct actions produced identical logits when E == 0: {logits_e0}",
-        )
-        (logits_e0 * torch.tensor([1.0, -1.0, 0.5])).sum().backward()
-        action_grad_e0 = net.action_encoder[0].weight.grad
-        self.assertIsNotNone(action_grad_e0)
-        assert action_grad_e0 is not None
-        self.assertGreater(float(action_grad_e0.abs().sum().item()), 0.0)
+        grad_logits, _ = net.forward_batch(grad_batch, device)
+        # Differentiate action 1 on row 0 (primary=3, secondary=12, multi=[2, 10]) + action 3 on row 1 (primary=84, sec=1)
+        (grad_logits[0, 1] + grad_logits[1, 3]).backward()
+        assert leaf_scalars.grad is not None
+        for b_idx, slot in ((0, 3), (0, 12), (0, 2), (0, 10), (1, 84), (1, 1)):
+            self.assertGreater(
+                float(leaf_scalars.grad[b_idx, slot].abs().sum().item()),
+                0.0,
+                f"Expected non-zero gradient on entity ({b_idx}, {slot})",
+            )
 
-        # Case 2: E == 1 (single valid entity)
-        sf_one = _make_all_empty_state_features()
-        sf_one = StateFeatures(**{**sf_one.__dict__, "hand_card_ids": [1]})
-        one_ent_step = EncodedStep(state=sf_one, actions=_make_actions())
-        net.zero_grad(set_to_none=True)
-        logits_e1, _ = net(one_ent_step, device)
-        self.assertFalse(
-            torch.allclose(logits_e1, logits_e1[0].expand_as(logits_e1), atol=1e-5),
-            f"Distinct actions produced identical logits when E == 1: {logits_e1}",
-        )
-        (logits_e1 * torch.tensor([1.0, -1.0, 0.5])).sum().backward()
-        action_grad_e1 = net.action_encoder[0].weight.grad
-        self.assertIsNotNone(action_grad_e1)
-        assert action_grad_e1 is not None
-        self.assertGreater(float(action_grad_e1.abs().sum().item()), 0.0)
+        # Isolate PointerActionHead gating: -1 primary/secondary pointers & empty multi-target
+        # must NEVER leak entity slot 0 (`tokens[:, 1, :]`) when cross-attention residual is zeroed.
+        head = PointerActionHead(d_model=32, n_heads=2, emb_dim=8)
+        with torch.no_grad():
+            head.cross_out_proj.weight.zero_()
+            head.cross_out_proj.bias.zero_()
+        action_raw = torch.randn(2, 2, 7 * 8 + ACTION_SCALAR_DIM)
+        tokens_a = torch.randn(2, 1 + 4, 32, requires_grad=True)
+        tokens_b = tokens_a.detach().clone()
+        with torch.no_grad():
+            tokens_b[:, 1, :] += 50.0  # Perturb ONLY entity slot 0 (seq index 1)
+        token_mask = torch.ones(2, 5, dtype=torch.bool)
+        action_mask = torch.ones(2, 2, dtype=torch.bool)
+        neg1_primary = torch.full((2, 2), -1, dtype=torch.long)
+        neg1_secondary = torch.full((2, 2), -1, dtype=torch.long)
+        empty_csr_off = torch.zeros(2 * 3, dtype=torch.long)
+        empty_csr_idx = torch.empty(0, dtype=torch.long)
 
-        # Case 3: E > 0 with ~any_valid (all-empty row inside a non-empty batch)
-        scorer = CrossAttentionScorer(hidden_size=64, d_model=32)
-        state_repr = torch.randn(2, 64)
-        action_reprs = torch.randn(2, 3, 64, requires_grad=True)
-        entity_seq = torch.randn(2, 4, 32)
-        entity_seq[1].zero_()
-        entity_mask = torch.tensor([
-            [True, True, False, False],
-            [False, False, False, False],
-        ])
-        logits_mixed = scorer(state_repr, action_reprs, entity_seq, entity_mask)
-        # Row 1 has no valid entities: distinct actions must still have distinct logits.
-        self.assertFalse(
-            torch.allclose(logits_mixed[1], logits_mixed[1, 0].expand_as(logits_mixed[1]), atol=1e-5),
-            f"All-empty batch row collapsed action logits: {logits_mixed[1]}",
+        logits_a = head(
+            action_raw, tokens_a, token_mask, action_mask,
+            neg1_primary, neg1_secondary, empty_csr_off, empty_csr_idx,
         )
-        # Row 1 must match E == 0 output for the same state/actions.
-        logits_row1_e0 = scorer(
-            state_repr[1:2], action_reprs[1:2],
-            torch.zeros(1, 0, 32), torch.zeros(1, 0, dtype=torch.bool),
-        )
-        torch.testing.assert_close(logits_mixed[1:2], logits_row1_e0, atol=1e-5, rtol=1e-5)
-        (logits_mixed[1] * torch.tensor([1.0, -1.0, 0.5])).sum().backward()
-        self.assertIsNotNone(action_reprs.grad)
-        assert action_reprs.grad is not None
-        self.assertTrue(torch.isfinite(action_reprs.grad).all())
-        self.assertGreater(float(action_reprs.grad[1].abs().sum().item()), 0.0)
+        with torch.no_grad():
+            logits_perturbed = head(
+                action_raw, tokens_b, token_mask, action_mask,
+                neg1_primary, neg1_secondary, empty_csr_off, empty_csr_idx,
+            )
+        torch.testing.assert_close(logits_a, logits_perturbed, atol=0.0, rtol=0.0)
+        logits_a.sum().backward()
+        assert tokens_a.grad is not None
+        self.assertEqual(float(tokens_a.grad[:, 1:, :].abs().sum().item()), 0.0)
 
-    def test_finite_backward_on_mixed_batch_with_all_empty_row(self) -> None:
+    def test_sdpa_mask_polarity_zero_entities_bf16_autocast_and_padded_slot_invariance(self) -> None:
+        """Edge Case 2: SDPA mask polarity, max_E==0, mixed zero-entity batch, padded noise == 0.0, bf16."""
         from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
 
         torch.manual_seed(17)
         device = torch.device("cpu")
-        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
-        populated_step = _make_step()
-        empty_step = EncodedStep(state=_make_all_empty_state_features(), actions=_make_actions())
+        net = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=2, ffn_mult=2)
 
+        # 1. max_E == 0 single-step & batched forward/backward
+        empty_step = _make_empty_state_step(action_count=3)
+        empty_rollout = RolloutBatch.from_transitions(
+            [Transition(empty_step, action_index=0, log_prob=-1.0, value=0.0, reward=1.0)],
+            [0.5],
+            [1.0],
+        )
+        empty_mb = empty_rollout.slice_minibatch(torch.tensor([0]), device)
+        self.assertEqual(empty_mb["max_entities"], 0)
+        logits_e0_single, val_e0_single = net(empty_step, device)
+        logits_e0_batch, val_e0_batch = net.forward_batch(empty_mb, device)
+        self.assertFalse(
+            torch.allclose(logits_e0_single, logits_e0_single[0].expand_as(logits_e0_single), atol=1e-5),
+        )
+        torch.testing.assert_close(logits_e0_batch[0], logits_e0_single, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(val_e0_batch[0], val_e0_single, atol=1e-5, rtol=1e-5)
+        net.zero_grad(set_to_none=True)
+        (logits_e0_batch.pow(2).mean() + val_e0_batch.pow(2).mean()).backward()
+        for name, param in net.named_parameters():
+            if param.grad is not None:
+                self.assertTrue(torch.isfinite(param.grad).all(), f"Non-finite grad for {name}")
+
+        # 2. Mixed populated + zero-entity batch, including bf16 autocast and padded slot noise == 0.0
+        populated_step = _make_step(entity_count=4, action_count=3)
         transitions = [
             Transition(populated_step, action_index=0, log_prob=-1.0, value=0.0, reward=1.0),
             Transition(empty_step, action_index=1, log_prob=-1.0, value=0.0, reward=0.5),
         ]
         rollout = RolloutBatch.from_transitions(transitions, [0.5, -0.5], [1.0, 0.5])
         minibatch = rollout.slice_minibatch(torch.tensor([0, 1]), device)
-        logits, values = net.forward_batch(minibatch, device)
 
-        # Empty-row logits inside mixed batch must match single-step forward(empty_step).
+        net.eval()
         with torch.no_grad():
             single_empty_logits, _ = net(empty_step, device)
-        torch.testing.assert_close(logits[1], single_empty_logits, atol=1e-5, rtol=1e-5)
+            logits_mixed, values_mixed = net.forward_batch(minibatch, device)
+        torch.testing.assert_close(logits_mixed[1], single_empty_logits, atol=1e-5, rtol=1e-5)
 
-        loss = logits.pow(2).mean() + values.pow(2).mean()
+        # Padded slots (>= entity_counts[b]) perturbed with extreme noise must change outputs by exact 0.0.
+        mb_noisy = dict(minibatch)
+        noisy_types = mb_noisy["entity_types"].clone()
+        noisy_ids = mb_noisy["entity_ids"].clone()
+        noisy_scalars = mb_noisy["entity_scalars"].clone()
+        noisy_types[1, :] = 4
+        noisy_ids[1, :, :] = 3
+        noisy_scalars[1, :, :] = 1000.0
+        mb_noisy["entity_types"] = noisy_types
+        mb_noisy["entity_ids"] = noisy_ids
+        mb_noisy["entity_scalars"] = noisy_scalars
+        with torch.no_grad():
+            logits_noisy, values_noisy = net.forward_batch(mb_noisy, device)
+        torch.testing.assert_close(logits_mixed, logits_noisy, atol=0.0, rtol=0.0)
+        torch.testing.assert_close(values_mixed, values_noisy, atol=0.0, rtol=0.0)
+
+        # CPU bf16 autocast produces finite float32 outputs and finite backward grads.
+        net.train()
         net.zero_grad(set_to_none=True)
-        loss.backward()
-        grad_count = 0
+        with torch.amp.autocast("cpu", dtype=torch.bfloat16, enabled=True):
+            amp_logits, amp_val_logits = net.forward_batch_raw(minibatch, device)
+            amp_actions, amp_vals = net.forward_batch(minibatch, device)
+        self.assertEqual(amp_logits.dtype, torch.float32)
+        self.assertEqual(amp_val_logits.dtype, torch.float32)
+        self.assertEqual(amp_actions.dtype, torch.float32)
+        self.assertEqual(amp_vals.dtype, torch.float32)
+        self.assertTrue(torch.isfinite(amp_actions).all())
+        self.assertTrue(torch.isfinite(amp_vals).all())
+        (amp_actions.pow(2).mean() + amp_vals.pow(2).mean()).backward()
         for name, param in net.named_parameters():
             if param.grad is not None:
-                grad_count += 1
-                self.assertTrue(
-                    torch.isfinite(param.grad).all(),
-                    f"Non-finite gradient on parameter {name}",
-                )
-        self.assertGreater(grad_count, 0)
+                self.assertTrue(torch.isfinite(param.grad).all(), f"Non-finite bf16 grad for {name}")
 
-    def test_entity_pool_encoder_ignores_masked_slot_zero_when_non_left_aligned(self) -> None:
-        torch.manual_seed(23)
-        pool = EntityPoolEncoder(input_dim=8, d_model=16, n_heads=2)
-        mask = torch.tensor([[False, True]])
-        slot1 = torch.randn(1, 1, 8)
-        x_a = torch.cat([torch.full((1, 1, 8), 100.0), slot1], dim=1)
-        x_b = torch.cat([torch.full((1, 1, 8), -100.0), slot1], dim=1)
+    def test_zero_dot_item_calls_in_forward_batch_raw(self) -> None:
+        """Edge Case 3: forward_batch_raw must contain zero .item() calls (torch.compile safe)."""
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
 
-        for mode_name, use_eval in (("train", False), ("eval", True)):
-            with self.subTest(mode=mode_name):
-                pool.eval() if use_eval else pool.train()
-                with torch.no_grad():
-                    sum_a, ent_a = pool(x_a, mask)
-                    sum_b, ent_b = pool(x_b, mask)
-                torch.testing.assert_close(sum_a, sum_b, atol=1e-5, rtol=1e-5)
-                torch.testing.assert_close(ent_a, ent_b, atol=1e-5, rtol=1e-5)
-                self.assertTrue(torch.equal(ent_a[:, 0, :], torch.zeros_like(ent_a[:, 0, :])))
+        net = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2)
+        device = torch.device("cpu")
+        vec_batch = PyVecEnv(num_envs=2, base_seed=42, encoder_version=2).encode_batch()
+        empty_batch = RolloutBatch.from_transitions(
+            [Transition(_make_empty_state_step(action_count=2), 0, -0.5, 0.0, 0.0)],
+            [0.0],
+            [0.0],
+        ).slice_minibatch(torch.tensor([0]), device)
+
+        def forbid_item(self_t: torch.Tensor):
+            raise AssertionError("Tensor.item() must not be called inside forward_batch_raw")
+
+        with patch.object(torch.Tensor, "item", new=forbid_item):
+            logits_vec, val_vec = net.forward_batch_raw(vec_batch, device)
+            logits_e0, val_e0 = net.forward_batch_raw(empty_batch, device)
+
+        self.assertEqual(logits_vec.dtype, torch.float32)
+        self.assertEqual(val_vec.dtype, torch.float32)
+        self.assertEqual(logits_e0.dtype, torch.float32)
+        self.assertEqual(val_e0.dtype, torch.float32)
 
 
 class LogitClampParityTest(unittest.TestCase):
@@ -1662,22 +1589,20 @@ class LogitClampParityTest(unittest.TestCase):
         from mage_knight_sdk.sim.rl.rewards import RewardConfig
         from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
 
-        step_3 = _make_step()  # 3 actions
-        step_1 = EncodedStep(state=_make_state_features(), actions=_make_actions()[:1])  # 1 action
+        step_3 = _make_step(action_count=3)
+        step_1 = _make_step(action_count=1)
 
         for bias_val in (-5000.0, 5000.0):
             with self.subTest(bias=bias_val):
                 torch.manual_seed(31)
-                policy = ReinforcePolicy(PolicyGradientConfig(
-                    embedding_dim=8, hidden_size=64, device="cpu", d_model=32, learning_rate=0.0,
-                ))
+                policy = ReinforcePolicy(_small_config(learning_rate=0.0))
 
                 # Scale final scoring layer weights and shift bias so raw logits exceed ±100
                 # with non-trivial spread between actions. Variable action counts (A_0 != A_1)
                 # under negative saturation also catch clamp-after-mask leakage onto padded slots.
                 with torch.no_grad():
-                    policy._network.cross_attn_scorer.scoring_mlp[-1].weight.mul_(500.0)
-                    policy._network.cross_attn_scorer.scoring_mlp[-1].bias.fill_(bias_val)
+                    policy._network.action_head.fusion_mlp[-1].weight.mul_(500.0)
+                    policy._network.action_head.fusion_mlp[-1].bias.fill_(bias_val)
 
                 with torch.no_grad():
                     raw_3, _ = policy._network(step_3, torch.device("cpu"))
@@ -1738,7 +1663,7 @@ class LogitClampParityTest(unittest.TestCase):
                         return self._inner.step_batch(actions)
 
                 rollout_res = collect_fixed_horizon_rollout(
-                    TruncatedActionCountEnv(PyVecEnv(num_envs=2, base_seed=42, max_steps=20)),
+                    TruncatedActionCountEnv(PyVecEnv(num_envs=2, base_seed=42, max_steps=20, encoder_version=2)),
                     policy,
                     RewardConfig(),
                     rollout_steps=1,
@@ -1755,12 +1680,8 @@ class LogitClampParityTest(unittest.TestCase):
 
 class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
     def test_atomic_checkpoint_preserves_existing_file_and_cleans_tmp_on_save_failure(self) -> None:
-        policy_v1 = ReinforcePolicy(PolicyGradientConfig(
-            embedding_dim=8, hidden_size=32, device="cpu", d_model=32,
-        ))
-        policy_v2 = ReinforcePolicy(PolicyGradientConfig(
-            embedding_dim=8, hidden_size=32, device="cpu", d_model=32,
-        ))
+        policy_v1 = ReinforcePolicy(_small_config())
+        policy_v2 = ReinforcePolicy(_small_config())
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -1824,9 +1745,7 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmpdir:
                 root = Path(tmpdir)
                 bf16_ckpt = root / "bf16_saved.pt"
-                cpu_policy = ReinforcePolicy(PolicyGradientConfig(
-                    embedding_dim=8, hidden_size=32, device="cpu", d_model=32, use_bf16=True,
-                ))
+                cpu_policy = ReinforcePolicy(_small_config(use_bf16=True))
                 cpu_policy.save_checkpoint(bf16_ckpt, metadata={"episode": 3})
                 loaded, _ = ReinforcePolicy.load_checkpoint(
                     bf16_ckpt, device_override="cpu", use_bf16_override=False,
@@ -1853,10 +1772,8 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
         from mk_python import PyVecEnv
         from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
 
-        policy = ReinforcePolicy(PolicyGradientConfig(
-            embedding_dim=8, hidden_size=32, device="cpu", d_model=32,
-        ))
-        env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
+        policy = ReinforcePolicy(_small_config())
+        env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20, encoder_version=2)
         batch = env.encode_batch()
 
         # 1. Real bfloat16 autocast on CPU must still return float32 outputs from forward_batch and forward_batch_raw.
