@@ -91,7 +91,7 @@ pub struct StateFeaturesV2 {
 }
 
 /// Exact flat `0..E_i` entity index lookups produced alongside `StateFeaturesV2`
-/// so action encoders (#1702) can resolve entity pointers in O(1).
+/// so action encoders (#1702) can resolve entity pointers in O(log n).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EntityIndexMap {
     pub hex_by_coord: BTreeMap<HexCoord, usize>,

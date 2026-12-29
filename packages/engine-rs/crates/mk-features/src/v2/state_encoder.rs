@@ -33,13 +33,13 @@ use mk_types::enums::{
     ManaColor, ResistanceElement, ScenarioEndTrigger, TimeOfDay, UnitState,
 };
 use mk_types::hex::{HexCoord, HexDirection, TILE_HEX_OFFSETS};
-use mk_types::ids::{EnemyTokenId, RuinsTokenId};
+use mk_types::ids::{EnemyId, EnemyTokenId, RuinsTokenId};
 use mk_types::modifier::{
     CombatValueType, EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect, ModifierScope,
     ModifierSource, RuleOverride,
 };
 use mk_types::state::{
-    CombatState, GameState, InteractiveCombatRevealStatus, PlayerFlags, PlayerState,
+    CombatEnemyOrigin, GameState, InteractiveCombatRevealStatus, PlayerFlags, PlayerState,
 };
 
 use crate::mode_derivation::derive_mode;
@@ -120,7 +120,21 @@ fn redact_hidden_info_for_viewer(state: &GameState, player_idx: usize) -> Cow<'_
     let mut redacted = state.clone();
     if let Some(ref mut combat) = redacted.combat {
         if needs_summoner_redaction {
-            combat.enemies.retain(|e| !e.is_summoner_hidden);
+            for enemy in &mut combat.enemies {
+                if enemy.is_summoner_hidden {
+                    // Redact in-place rather than removing so `summoned_by_instance_id`
+                    // lookups (e.g., `effective_city_colors_for_enemy`) preserve
+                    // `summoner.is_required_for_conquest` for visible summoned enemies.
+                    enemy.enemy_id = EnemyId::from(ENEMY_PROWLERS);
+                    enemy.is_blocked = false;
+                    enemy.is_defeated = false;
+                    enemy.damage_assigned = false;
+                    enemy.attacks_blocked.fill(false);
+                    enemy.attacks_damage_assigned.fill(false);
+                    enemy.attacks_cancelled.fill(false);
+                    enemy.origin = CombatEnemyOrigin::EncounterOnly { token_id: None };
+                }
+            }
         }
         if needs_ic_redaction {
             if let Some(ref mut ic) = combat.interactive_combat {
@@ -200,15 +214,9 @@ pub fn encode_state_v2(raw_state: &GameState, player_idx: usize) -> (StateFeatur
     pool_offsets[EntityType::Offer.index()] = entities.len() as u32;
     emit_offer_entities(state, &mut entities, &mut index_map);
 
-    // 10. CombatEnemy (pass raw combat to preserve original raw_idx gaps for hidden summoners)
+    // 10. CombatEnemy
     pool_offsets[EntityType::CombatEnemy.index()] = entities.len() as u32;
-    emit_combat_enemy_entities(
-        raw_state.combat.as_deref(),
-        state,
-        player,
-        &mut entities,
-        &mut index_map,
-    );
+    emit_combat_enemy_entities(state, player, &mut entities, &mut index_map);
 
     // 11. OtherPlayer
     pool_offsets[EntityType::OtherPlayer.index()] = entities.len() as u32;
@@ -1647,13 +1655,12 @@ fn emit_offer_entities(
 // =============================================================================
 
 fn emit_combat_enemy_entities(
-    raw_combat: Option<&CombatState>,
     state: &GameState,
     player: &PlayerState,
     entities: &mut Vec<EntityTokenV2>,
     index_map: &mut EntityIndexMap,
 ) {
-    let (Some(raw_combat), Some(combat)) = (raw_combat, state.combat.as_deref()) else {
+    let Some(combat) = state.combat.as_deref() else {
         return;
     };
 
@@ -1668,16 +1675,13 @@ fn emit_combat_enemy_entities(
 
     index_map
         .combat_enemy_by_raw_idx
-        .reserve(raw_combat.enemies.len());
+        .reserve(combat.enemies.len());
 
-    let mut vis_idx = 0usize;
-    for raw_enemy in &raw_combat.enemies {
-        if raw_enemy.is_summoner_hidden {
+    for enemy in &combat.enemies {
+        if enemy.is_summoner_hidden {
             index_map.combat_enemy_by_raw_idx.push(None);
             continue;
         }
-        let enemy = &combat.enemies[vis_idx];
-        vis_idx += 1;
 
         let def = enemy_definition(enemy);
         let base_armor = def.map_or(0, |d| d.armor);

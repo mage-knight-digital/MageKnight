@@ -13,7 +13,9 @@ use mk_data::scenarios::{
 use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
 use mk_engine::setup::{create_multiplayer_game, create_solo_game, place_initial_tiles};
 use mk_features::v2::{encode_state_v2, StateFeaturesV2};
-use mk_types::enums::{CombatPhase, EnemyColor, Hero, RampagingEnemyType, RoundPhase, Terrain, TileId};
+use mk_types::enums::{
+    BasicManaColor, CombatPhase, EnemyColor, Hero, RampagingEnemyType, RoundPhase, Terrain, TileId,
+};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CombatInstanceId, EnemyId, EnemyTokenId};
 use mk_types::state::{HexEnemy, HexState, VolkareCampState};
@@ -157,5 +159,58 @@ fn next_city_level_accounts_for_volkare_camp_city_replacement() {
     assert!(
         (actual - expected).abs() < 1e-6,
         "next_city_level should index revealed_cities (8/15 = {expected}), got {actual}"
+    );
+}
+
+#[test]
+fn hidden_city_defender_summoner_preserves_city_bonus_on_visible_summoned_enemy() {
+    let mut state = create_solo_game(303, Hero::Arythea);
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+
+    let summoner_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_FIRE_MAGES, 1));
+    let summoned_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    execute_enter_combat_entries(
+        &mut state,
+        0,
+        &[
+            CombatEnemyEntry::encounter_only(summoner_tok, true),
+            CombatEnemyEntry::encounter_only(summoned_tok, false),
+        ],
+        false,
+        None,
+        EnterCombatOptions::default(),
+    )
+    .unwrap();
+
+    let summoner_id = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    {
+        let combat = state.combat.as_deref_mut().unwrap();
+        combat.city_color = Some(BasicManaColor::White);
+        combat.phase = CombatPhase::Attack;
+        combat.enemies[0].is_summoner_hidden = true;
+        combat.enemies[0].is_required_for_conquest = true;
+        combat.enemies[1].is_required_for_conquest = false;
+        combat.enemies[1].summoned_by_instance_id = Some(summoner_id);
+    }
+
+    let (before, map_before) = encode_state_v2(&state, 0);
+    assert_eq!(map_before.combat_enemy_by_raw_idx[0], None);
+    let summoned_vis_idx = map_before.combat_enemy_by_raw_idx[1].expect("summoned enemy visible");
+    // Prowlers base armor is 3; White city bonus adds +1 => effective_armor = 4 (4/20 = 0.2)
+    let eff_armor = before.entities[summoned_vis_idx].scalars[1];
+    assert!(
+        (eff_armor - 4.0 / 20.0).abs() < 1e-6,
+        "visible summoned enemy must inherit White city +1 armor from hidden city-defender summoner (expected 0.2, got {eff_armor})"
+    );
+
+    // Mutating the hidden summoner's enemy_id (to Defend-bearing Elven Protectors) must stay bit-exact
+    state.combat.as_deref_mut().unwrap().enemies[0].enemy_id =
+        EnemyId::from(ENEMY_ELVEN_PROTECTORS);
+    let (after, _) = encode_state_v2(&state, 0);
+    assert_bit_exact_eq(
+        &before,
+        &after,
+        "hidden city-defender summoner enemy_id must not leak while preserving city bonus link",
     );
 }

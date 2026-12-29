@@ -739,6 +739,17 @@ fn proof2_spatial_entity_index_map_hidden_summoner_and_dist1_only_move_eval() {
     for &idx in &map.hand_by_index {
         assert_eq!(features.entities[idx].entity_type, EntityType::HandCard);
     }
+    for card_id in &state.players[0].deck {
+        let deck_idx = map.deck_by_card_id[card_id.as_str()];
+        assert_eq!(features.entities[deck_idx].entity_type, EntityType::DeckCard);
+    }
+    assert_eq!(map.play_area_by_index.len(), state.players[0].play_area.len());
+    for &pa_idx in &map.play_area_by_index {
+        assert_eq!(
+            features.entities[pa_idx].entity_type,
+            EntityType::PlayAreaOrModifier
+        );
+    }
     let march_discard_idx = map.discard_by_card_id[CARD_MARCH];
     assert_eq!(features.entities[march_discard_idx].entity_type, EntityType::DiscardCard);
     assert!((features.entities[march_discard_idx].scalars[59] - 2.0 / 20.0).abs() < 1e-6);
@@ -1088,4 +1099,23 @@ fn edge_cases_frontier_explore_parity_and_maze_unit_and_multi_attack_enemy() {
     assert_eq!(leader.scalars[43], 1.0, "is_faction_leader");
     assert!((leader.scalars[44] - 5.0 / 12.0).abs() < 1e-6, "leader_level 5");
     assert_eq!(leader.scalars[18 + 14], 1.0, "ArcaneImmunity ability bit");
+
+    // Mismatched enemy color (e.g. Red Dragon token on OrcMarauder rampage hex) still marks is_rampaging
+    let ramp_coord = HexCoord::new(1, -1);
+    if let Some(hex) = state.map.hexes.get_mut(&ramp_coord.key()) {
+        hex.rampaging_enemies.clear();
+        hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        hex.enemies.clear();
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            color: EnemyColor::Red,
+            is_revealed: false,
+        });
+    }
+    let (mismatch_obs, mismatch_map) = encode_state_v2(&state, 0);
+    let ramp_hex_idx = mismatch_map.hex_by_coord[&ramp_coord];
+    assert_eq!(
+        mismatch_obs.entities[ramp_hex_idx].scalars[42], 1.0,
+        "mismatched enemy color on rampage hex must still set is_rampaging"
+    );
 }
