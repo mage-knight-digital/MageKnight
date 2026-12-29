@@ -40,6 +40,73 @@ class TestEvaluationSuite(unittest.TestCase):
         self.assertTrue(all(case.engine_seed >= 2**31 for case in cases))
         self.assertEqual(sum(case.adaptive_eligible for case in cases), 128)
 
+    def test_solo_conquest_suite_is_locked_disjoint_and_valid_ids(self) -> None:
+        from mk_python import PyVecEnv, get_vocabularies
+        from mage_knight_sdk.evaluation.suite import load_builtin_suite
+
+        skill = load_builtin_suite("mk-solo-skill-v1")
+        conquest = load_builtin_suite("mk-solo-conquest-v1")
+        cases = conquest.expand_cases()
+
+        self.assertEqual(conquest.schema_version, 1)
+        self.assertTrue(conquest.locked)
+        self.assertEqual(
+            conquest.content_hash,
+            "ef01db517f1b3fda330d7096475a6392fa35eda68a5ba8c6291401743912504b",
+        )
+        self.assertEqual(len(cases), 240)
+        self.assertEqual(sum(case.adaptive_eligible for case in cases), 128)
+
+        conquest_seeds = {case.engine_seed for case in cases}
+        skill_seeds = {case.engine_seed for case in skill.expand_cases()}
+        self.assertEqual(len(conquest_seeds), 240)
+        self.assertTrue(all(2**31 <= seed < 2**32 for seed in conquest_seeds))
+        self.assertTrue(conquest_seeds.isdisjoint(skill_seeds))
+
+        core_cases = [case for case in cases if case.category == "full_game_core"]
+        self.assertEqual(len(core_cases), 112)
+        self.assertEqual(
+            {case.hero for case in core_cases},
+            {"arythea", "tovak", "goldyx", "norowas", "wolfhawk", "krang", "braevalar"},
+        )
+        self.assertTrue(all(case.scenario_id == "solo_conquest" for case in cases))
+        self.assertTrue(all(case.success_metric == "all_cities_conquered" for case in core_cases))
+
+        vocabs = get_vocabularies()
+        known_cards = set(vocabs["card"])
+        known_units = set(vocabs["unit"])
+        known_enemies = set(vocabs["enemy"])
+
+        for bucket in conquest.buckets:
+            if not bucket.scenario:
+                continue
+            scenario = bucket.scenario
+            for token in scenario.get("enemy_tokens", ()):
+                enemy_id = token.rsplit("_", 1)[0]
+                self.assertIn(enemy_id, known_enemies, f"unknown enemy {token} in {bucket.bucket_id}")
+            for unit_id in scenario.get("units", ()):
+                self.assertIn(unit_id, known_units, f"unknown unit {unit_id} in {bucket.bucket_id}")
+            for card_id in scenario.get("extra_cards", ()):
+                self.assertIn(card_id, known_cards, f"unknown extra card {card_id} in {bucket.bucket_id}")
+            for card_id in scenario.get("hand_override", ()):
+                self.assertIn(card_id, known_cards, f"unknown hand card {card_id} in {bucket.bucket_id}")
+                self.assertIn(
+                    card_id,
+                    scenario.get("extra_cards", ()),
+                    f"hand_override card {card_id} must be present in extra_cards in {bucket.bucket_id}",
+                )
+            # Verify Rust PyVecEnv accepts and initializes every drill bucket cleanly.
+            env = PyVecEnv(
+                num_envs=1,
+                base_seed=bucket.base_seed,
+                hero=bucket.hero,
+                max_steps=bucket.max_steps,
+                scenario=json.dumps(scenario),
+                scenario_id=bucket.scenario_id,
+            )
+            batch = env.encode_batch()
+            self.assertEqual(len(batch["action_counts"]), 1)
+
     def test_suite_validation_enforces_u32_high_bit_and_metric_thresholds(self) -> None:
         from mage_knight_sdk.evaluation.suite import EvaluationSuite
 
