@@ -552,7 +552,7 @@ class TestBatchedForward(unittest.TestCase):
 
 
 class TestVecEnvRunner(unittest.TestCase):
-    """Tests for the VecEnv collection loop."""
+    """Tests for fixed-horizon CSR rollout collection, slicing, and GAE matrix."""
 
     def test_terminal_end_bonus_is_not_applied_to_hard_limit(self) -> None:
         """A time-limit truncation must not be rewarded as a natural ending."""
@@ -562,7 +562,7 @@ class TestVecEnvRunner(unittest.TestCase):
             ReinforcePolicy,
         )
         from mage_knight_sdk.sim.rl.rewards import RewardConfig
-        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
 
         policy = ReinforcePolicy(PolicyGradientConfig(
             hidden_size=32, embedding_dim=8, device="cpu",
@@ -575,15 +575,16 @@ class TestVecEnvRunner(unittest.TestCase):
             terminal_max_steps_penalty=0.0,
         )
 
-        result = collect_vecenv_rollout(env, policy, rewards, total_steps=2)
+        result = collect_fixed_horizon_rollout(env, policy, rewards, rollout_steps=1)
 
         self.assertEqual(result.total_episodes, 2)
         self.assertTrue(all(meta.truncated for meta in result.episode_metas))
         self.assertTrue(
             all(meta.termination_cause == "hard_limit" for meta in result.episode_metas)
         )
-        for episode in result.episodes:
-            self.assertAlmostEqual(sum(t.reward for t in episode), 0.0)
+        for env_i, meta in enumerate(result.episode_metas):
+            self.assertAlmostEqual(meta.total_reward, 0.0)
+            self.assertAlmostEqual(float(result.batch.rewards[0, env_i]), 0.0)
 
     def test_terminal_fame_reward_is_applied_to_natural_end(self) -> None:
         """Natural endings receive final fame through the dedicated scale."""
@@ -594,7 +595,7 @@ class TestVecEnvRunner(unittest.TestCase):
             ReinforcePolicy,
         )
         from mage_knight_sdk.sim.rl.rewards import RewardConfig
-        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
 
         scenario = TrainingScenario.combat_drill(
             enemy_tokens=["diggers_1"],
@@ -616,14 +617,15 @@ class TestVecEnvRunner(unittest.TestCase):
             terminal_max_steps_penalty=-3.0,
         )
 
-        result = collect_vecenv_rollout(env, policy, rewards, total_steps=2)
+        result = collect_fixed_horizon_rollout(env, policy, rewards, rollout_steps=1)
 
         self.assertEqual(result.total_episodes, 2)
-        for episode, meta in zip(result.episodes, result.episode_metas):
+        for env_i, meta in enumerate(result.episode_metas):
             self.assertFalse(meta.truncated)
             self.assertEqual(meta.termination_cause, "natural_end")
             expected = 0.5 * meta.total_fame_delta
-            self.assertAlmostEqual(sum(t.reward for t in episode), expected)
+            self.assertAlmostEqual(meta.total_reward, expected)
+            self.assertAlmostEqual(float(result.batch.rewards[0, env_i]), expected)
             self.assertAlmostEqual(meta.reward_breakdown.terminal_fame, expected)
             self.assertAlmostEqual(meta.reward_breakdown.terminal_bonus, 0.0)
 
@@ -634,7 +636,7 @@ class TestVecEnvRunner(unittest.TestCase):
             ReinforcePolicy,
         )
         from mage_knight_sdk.sim.rl.rewards import RewardConfig
-        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
 
         env = PyVecEnv(
             num_envs=2,
@@ -646,11 +648,11 @@ class TestVecEnvRunner(unittest.TestCase):
             hidden_size=32, embedding_dim=8, device="cpu",
         ))
 
-        result = collect_vecenv_rollout(
+        result = collect_fixed_horizon_rollout(
             env,
             policy,
             RewardConfig(fame_delta_scale=0.0),
-            total_steps=2,
+            rollout_steps=1,
         )
 
         self.assertEqual(result.total_episodes, 2)
@@ -669,7 +671,7 @@ class TestVecEnvRunner(unittest.TestCase):
             ReinforcePolicy,
         )
         from mage_knight_sdk.sim.rl.rewards import RewardConfig
-        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
 
         policy = ReinforcePolicy(PolicyGradientConfig(
             hidden_size=32, embedding_dim=8, device="cpu",
@@ -681,80 +683,87 @@ class TestVecEnvRunner(unittest.TestCase):
             terminal_max_steps_penalty=-3.0,
         )
 
-        result = collect_vecenv_rollout(env, policy, rewards, total_steps=2)
+        result = collect_fixed_horizon_rollout(env, policy, rewards, rollout_steps=1)
 
         self.assertEqual(result.total_episodes, 2)
-        for episode in result.episodes:
-            self.assertAlmostEqual(sum(t.reward for t in episode), -3.0)
+        for env_i, meta in enumerate(result.episode_metas):
+            self.assertAlmostEqual(meta.total_reward, -3.0)
+            self.assertAlmostEqual(float(result.batch.rewards[0, env_i]), -3.0)
 
-    def test_hard_limit_captures_post_step_bootstrap_value(self) -> None:
-        """The runner evaluates the pre-reset resulting state at truncation."""
+    def test_simultaneous_horizon_and_truncation_bootstraps_from_pre_reset_not_final_batch(
+        self,
+    ) -> None:
+        """When t == T-1 and truncated[T-1, i] == True, GAE MUST use bootstrap_values, not final_values."""
         from mk_python import PyVecEnv
         from mage_knight_sdk.sim.rl.policy_gradient import (
             PolicyGradientConfig,
             ReinforcePolicy,
         )
         from mage_knight_sdk.sim.rl.rewards import RewardConfig
-        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+        from mage_knight_sdk.sim.rl.vec_env_runner import (
+            collect_fixed_horizon_rollout,
+            compute_gae_matrix,
+        )
 
         policy = ReinforcePolicy(PolicyGradientConfig(
             hidden_size=32, embedding_dim=8, device="cpu",
         ))
-        evaluated_batches: list[dict] = []
+        eval_calls: list[int] = []
 
-        def fixed_post_step_values(batch: dict) -> np.ndarray:
-            evaluated_batches.append(batch)
-            return np.full(len(batch["action_counts"]), 7.0, dtype=np.float32)
+        # Call 1 is pre-reset bootstrap_batch (+17.0); call 2 is post-reset final_batch (-99.0).
+        def scripted_eval_values(batch: dict) -> np.ndarray:
+            eval_calls.append(len(batch["action_counts"]))
+            val = 17.0 if len(eval_calls) == 1 else -99.0
+            return np.full(len(batch["action_counts"]), val, dtype=np.float32)
 
-        policy.evaluate_values_batch = fixed_post_step_values  # type: ignore[method-assign]
-        env = PyVecEnv(num_envs=2, base_seed=42, max_steps=1)
+        policy.evaluate_values_batch = scripted_eval_values  # type: ignore[method-assign]
+        env = PyVecEnv(num_envs=2, base_seed=42, max_steps=3)
 
-        result = collect_vecenv_rollout(
+        result = collect_fixed_horizon_rollout(
             env,
             policy,
-            RewardConfig(fame_delta_scale=0.0, terminal_max_steps_penalty=0.0),
-            total_steps=2,
+            RewardConfig(fame_delta_scale=0.0, terminal_max_steps_penalty=-2.0),
+            rollout_steps=3,
         )
 
-        self.assertEqual(len(evaluated_batches), 1)
-        self.assertEqual(len(evaluated_batches[0]["action_counts"]), 2)
-        for episode in result.episodes:
-            self.assertAlmostEqual(episode[-1].bootstrap_value or 0.0, 7.0)
+        self.assertEqual(eval_calls, [2, 2])
+        batch = result.batch
+        self.assertTrue(bool(np.all(batch.dones[2])))
+        self.assertTrue(bool(np.all(batch.truncated[2])))
+        np.testing.assert_allclose(batch.bootstrap_values[2], [17.0, 17.0])
+        np.testing.assert_allclose(batch.final_values, [-99.0, -99.0])
 
-    def test_collect_rollout(self) -> None:
-        """Collect a small rollout and verify structure."""
-        from mk_python import PyVecEnv
-        from mage_knight_sdk.sim.rl.policy_gradient import (
-            PolicyGradientConfig,
-            ReinforcePolicy,
+        gamma = 0.9
+        advantages, returns = compute_gae_matrix(batch, gamma=gamma, gae_lambda=0.95)
+        for env_i in range(2):
+            expected_ret = float(batch.rewards[2, env_i]) + gamma * 17.0
+            self.assertAlmostEqual(float(returns[2, env_i]), expected_ret, places=4)
+            self.assertAlmostEqual(
+                float(advantages[2, env_i]),
+                expected_ret - float(batch.values[2, env_i]),
+                places=4,
+            )
+
+        # Verify ongoing env at t == T-1 DOES use final_values (-99.0) when not done.
+        batch_mixed = result.batch
+        batch_mixed.dones[2, 1] = False
+        batch_mixed.truncated[2, 1] = False
+        _, mixed_returns = compute_gae_matrix(batch_mixed, gamma=gamma, gae_lambda=0.95)
+        self.assertAlmostEqual(
+            float(mixed_returns[2, 0]),
+            float(batch_mixed.rewards[2, 0]) + gamma * 17.0,
+            places=4,
         )
-        from mage_knight_sdk.sim.rl.rewards import RewardConfig
-        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+        self.assertAlmostEqual(
+            float(mixed_returns[2, 1]),
+            float(batch_mixed.rewards[2, 1]) + gamma * (-99.0),
+            places=4,
+        )
 
-        policy = ReinforcePolicy(PolicyGradientConfig(
-            hidden_size=32, embedding_dim=8, device="cpu",
-        ))
-        reward_config = RewardConfig()
-        env = PyVecEnv(num_envs=4, base_seed=42, max_steps=50)
-
-        result = collect_vecenv_rollout(env, policy, reward_config, total_steps=200)
-
-        self.assertGreater(result.total_steps, 0)
-        self.assertGreaterEqual(result.total_steps, 200)
-        # With max_steps=50 and 200 total steps, we should have some episodes
-        self.assertGreater(result.total_episodes, 0)
-
-        # Check first episode structure
-        ep = result.episodes[0]
-        self.assertGreater(len(ep), 0)
-
-        vt = ep[0]
-        self.assertEqual(vt.state_scalars.shape, (STATE_SCALAR_DIM,))
-        self.assertEqual(vt.state_ids.shape, (3,))
-        self.assertGreater(vt.action_ids.shape[0], 0)
-
-    def test_vec_transition_to_transition(self) -> None:
-        """VecTransition should convert to Transition for optimize_ppo."""
+    def test_fixed_horizon_rollout_caches_final_batch_and_tracks_hero_across_horizons(
+        self,
+    ) -> None:
+        """EpisodeTracker caches final_batch as step 0 of next rollout and records hero/cities."""
         from mk_python import PyVecEnv
         from mage_knight_sdk.sim.rl.policy_gradient import (
             PolicyGradientConfig,
@@ -762,39 +771,190 @@ class TestVecEnvRunner(unittest.TestCase):
         )
         from mage_knight_sdk.sim.rl.rewards import RewardConfig
         from mage_knight_sdk.sim.rl.vec_env_runner import (
-            collect_vecenv_rollout,
-            vec_transition_to_transition,
+            EpisodeTracker,
+            collect_fixed_horizon_rollout,
+            compute_gae_matrix,
         )
+
+        class CountingVecEnv:
+            def __init__(self, inner: PyVecEnv) -> None:
+                self._inner = inner
+                self.encode_calls = 0
+
+            def num_envs(self) -> int:
+                return self._inner.num_envs()
+
+            def seeds(self) -> list[int]:
+                return self._inner.seeds()
+
+            def heroes(self) -> list[str]:
+                return self._inner.heroes()
+
+            def encode_batch(self) -> dict:
+                self.encode_calls += 1
+                return self._inner.encode_batch()
+
+            def step_batch(self, actions) -> dict:
+                return self._inner.step_batch(actions)
 
         policy = ReinforcePolicy(PolicyGradientConfig(
             hidden_size=32, embedding_dim=8, device="cpu",
         ))
-        env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
+        inner = PyVecEnv(
+            num_envs=4,
+            base_seed=42,
+            hero="random",
+            scenario_id="solo_conquest",
+            max_steps=10,
+        )
+        initial_heroes = list(inner.heroes())
+        env = CountingVecEnv(inner)
+        tracker = EpisodeTracker()
 
-        result = collect_vecenv_rollout(env, policy, RewardConfig(), total_steps=100)
-        self.assertGreater(len(result.episodes), 0)
+        # Rollout 1 (T=6): episodes straddle the boundary (max_steps=10).
+        r1 = collect_fixed_horizon_rollout(env, policy, RewardConfig(), rollout_steps=6, tracker=tracker)
+        self.assertEqual(env.encode_calls, 7)  # 6 steps + 1 final_batch
+        self.assertIsNotNone(tracker.cached_batch)
+        self.assertEqual(r1.batch.state_scalars.shape, (6, 4, STATE_SCALAR_DIM))
+        self.assertEqual(r1.batch.state_ids.shape, (6, 4, 3))
+        self.assertEqual(r1.batch.is_turn_boundary.shape, (6, 4))
+        self.assertEqual(r1.total_steps, 24)
 
-        vt = result.episodes[0][0]
-        t = vec_transition_to_transition(vt)
+        # Rollout 2 (T=6): reuses cached_batch for step 0 -> only 6 encode calls (5 steps + 1 final_batch).
+        r2 = collect_fixed_horizon_rollout(env, policy, RewardConfig(), rollout_steps=6, tracker=tracker)
+        self.assertEqual(env.encode_calls, 13)
+        self.assertEqual(r2.total_episodes, 4)
+        self.assertEqual([m.hero for m in r2.episode_metas], initial_heroes)
+        self.assertTrue(all(m.steps == 10 for m in r2.episode_metas))
+        self.assertTrue(all(m.cities_conquered >= 0 for m in r2.episode_metas))
 
-        self.assertEqual(len(t.encoded_step.state.scalars), STATE_SCALAR_DIM)
-        self.assertGreater(len(t.encoded_step.actions), 0)
-        self.assertIsInstance(t.reward, float)
+        adv, ret = compute_gae_matrix(r2.batch, gamma=0.99, gae_lambda=0.95)
+        opt_stats = policy.optimize_ppo_batch(r2.batch, advantages=adv, returns=ret, ppo_epochs=1, mini_batch_size=8)
+        self.assertEqual(opt_stats.action_count, 24)
+        self.assertTrue(np.isfinite(opt_stats.loss))
 
-    def test_vec_transition_preserves_target_enemy_ids(self) -> None:
-        """VecTransition must preserve action_target_enemy_ids for PPO parity."""
+    def test_empty_entity_pools_slice_minibatch_without_oob(self) -> None:
+        """All-empty entity pools in a mini-batch must yield (bs, 1) zero tensors with zero counts."""
+        import torch
+        from mage_knight_sdk.sim.rl.features import (
+            ACTION_SCALAR_DIM,
+            COMBAT_ENEMY_SCALAR_DIM,
+            HEX_SCALAR_DIM,
+            MAP_ENEMY_SCALAR_DIM,
+            SITE_SCALAR_DIM,
+            UNIT_SCALAR_DIM,
+            ActionFeatures,
+            EncodedStep,
+            StateFeatures,
+        )
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+            Transition,
+        )
+        from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
+
+        empty_sf = StateFeatures(
+            scalars=[0.0] * STATE_SCALAR_DIM,
+            mode_id=1,
+            hand_card_ids=[],
+            deck_card_ids=[],
+            discard_card_ids=[],
+            unit_ids=[],
+            unit_scalars=[],
+            current_terrain_id=0,
+            current_site_type_id=0,
+            combat_enemy_ids=[],
+            combat_enemy_scalars=[],
+            skill_ids=[],
+            visible_site_ids=[],
+            visible_site_scalars=[],
+            map_enemy_ids=[],
+            map_enemy_scalars=[],
+            revealed_hex_terrain_ids=[],
+            revealed_hex_scalars=[],
+        )
+        actions = [
+            ActionFeatures(
+                action_type_id=1, source_id=1, card_id=0, unit_id=0,
+                enemy_id=0, skill_id=0, target_enemy_ids=[],
+                scalars=[0.0] * ACTION_SCALAR_DIM,
+            ),
+            ActionFeatures(
+                action_type_id=2, source_id=1, card_id=0, unit_id=0,
+                enemy_id=0, skill_id=0, target_enemy_ids=[],
+                scalars=[1.0] * ACTION_SCALAR_DIM,
+            ),
+        ]
+        transitions = [
+            Transition(
+                encoded_step=EncodedStep(state=empty_sf, actions=actions),
+                action_index=0,
+                log_prob=-0.69,
+                value=0.1,
+                reward=0.5,
+            )
+            for _ in range(3)
+        ]
+        batch = RolloutBatch.from_transitions(transitions, [0.1, 0.2, 0.3], [0.5, 0.6, 0.7])
+        # Flat arrays for every entity pool and target_enemy_ids are completely empty.
+        for pool in batch.pools.values():
+            self.assertEqual(pool.ids.shape, (0,))
+        self.assertEqual(batch.action_target_ids.shape, (0,))
+
+        device = torch.device("cpu")
+        mb = batch.slice_minibatch(torch.tensor([0, 2]), device)
+        bs = 2
+        for ids_key, counts_key in (
+            ("hand_card_ids", "hand_counts"),
+            ("deck_card_ids", "deck_counts"),
+            ("discard_card_ids", "discard_counts"),
+            ("unit_ids", "unit_counts"),
+            ("combat_enemy_ids", "combat_enemy_counts"),
+            ("skill_ids", "skill_counts"),
+            ("visible_site_ids", "visible_site_counts"),
+            ("map_enemy_ids", "map_enemy_counts"),
+            ("revealed_hex_terrain_ids", "revealed_hex_counts"),
+        ):
+            self.assertEqual(tuple(mb[ids_key].shape), (bs, 1), ids_key)
+            self.assertTrue(torch.equal(mb[ids_key], torch.zeros((bs, 1), dtype=torch.long)), ids_key)
+            self.assertEqual(tuple(mb[counts_key].shape), (bs,), counts_key)
+            self.assertTrue(torch.equal(mb[counts_key], torch.zeros((bs,), dtype=torch.long)), counts_key)
+        for sc_key, dim in (
+            ("unit_scalars", UNIT_SCALAR_DIM),
+            ("combat_enemy_scalars", COMBAT_ENEMY_SCALAR_DIM),
+            ("visible_site_scalars", SITE_SCALAR_DIM),
+            ("map_enemy_scalars", MAP_ENEMY_SCALAR_DIM),
+            ("revealed_hex_scalars", HEX_SCALAR_DIM),
+        ):
+            self.assertEqual(tuple(mb[sc_key].shape), (bs, dim), sc_key)
+            self.assertTrue(torch.equal(mb[sc_key], torch.zeros((bs, dim), dtype=torch.float32)), sc_key)
+        self.assertEqual(tuple(mb["action_target_ids"].shape), (0,))
+
+        policy = ReinforcePolicy(PolicyGradientConfig(hidden_size=32, embedding_dim=8, device="cpu"))
+        logits, values = policy._network.forward_batch(mb, device)
+        self.assertEqual(tuple(logits.shape), (bs, 2))
+        self.assertTrue(torch.isfinite(logits).all())
+        self.assertTrue(torch.isfinite(values).all())
+
+    def test_multi_target_action_pooling_parity_across_forward_batch_slice_minibatch_and_single(
+        self,
+    ) -> None:
+        """Vectorized index_add_ target pooling in forward_batch + slice_minibatch must match forward() to 1e-5."""
         from mk_python import PyVecEnv
         import torch
+        from mage_knight_sdk.sim.rl.features import ActionFeatures, EncodedStep, StateFeatures
         from mage_knight_sdk.sim.rl.policy_gradient import (
             PolicyGradientConfig,
             ReinforcePolicy,
+            Transition,
         )
+        from mage_knight_sdk.sim.rl.rewards import RewardConfig
         from mage_knight_sdk.sim.rl.vec_env_runner import (
-            _extract_vec_transition,
-            vec_transition_to_transition,
+            RolloutBatch,
+            collect_fixed_horizon_rollout,
         )
 
-        # Build a realistic 2-env batch from PyVecEnv, then inject multi-target enemy IDs.
         env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
         batch = env.encode_batch()
         n = 2
@@ -804,7 +964,7 @@ class TestVecEnvRunner(unittest.TestCase):
         self.assertGreaterEqual(ac0, 2)
         self.assertGreaterEqual(ac1, 2)
 
-        # Construct CSR offsets: env 0 action 1 targets [12, 34]; env 1 action 0 targets [56]
+        # Inject multi-target enemy IDs: env 0 action 1 -> [12, 34]; env 1 action 0 -> [5, 19, 27]
         target_ids: list[int] = []
         offsets = np.zeros(n * (max_m + 1), dtype=np.int32)
         for env_i in range(n):
@@ -814,37 +974,271 @@ class TestVecEnvRunner(unittest.TestCase):
                 if env_i == 0 and j == 1:
                     target_ids.extend([12, 34])
                 elif env_i == 1 and j == 0:
-                    target_ids.extend([56])
+                    target_ids.extend([5, 19, 27])
             offsets[base + max_m] = len(target_ids)
 
         batch["action_target_offsets"] = offsets
         batch["action_target_ids"] = np.array(target_ids, dtype=np.int32)
 
-        vt0 = _extract_vec_transition(batch, 0, action_index=1, log_prob=-0.5, value=0.1, reward=0.0)
-        vt1 = _extract_vec_transition(batch, 1, action_index=0, log_prob=-0.3, value=0.2, reward=0.0)
-        t0 = vec_transition_to_transition(vt0)
-        t1 = vec_transition_to_transition(vt1)
+        # Build matching single-step EncodedSteps for direct ground-truth comparison.
+        def _batch_row_to_encoded_step(b: dict, i: int, targets_by_action: dict[int, list[int]]) -> EncodedStep:
+            ac = int(b["action_counts"][i])
+            max_u = b["unit_ids"].shape[1]
+            max_ce = b["combat_enemy_ids"].shape[1]
+            max_vs = b["visible_site_ids"].shape[1]
+            max_me = b["map_enemy_ids"].shape[1]
+            max_rh = b["revealed_hex_terrain_ids"].shape[1]
+            sf = StateFeatures(
+                scalars=b["state_scalars"][i].tolist(),
+                mode_id=int(b["state_ids"][i, 0]),
+                hand_card_ids=b["hand_card_ids"][i, : int(b["hand_counts"][i])].tolist(),
+                deck_card_ids=b["deck_card_ids"][i, : int(b["deck_counts"][i])].tolist(),
+                discard_card_ids=b["discard_card_ids"][i, : int(b["discard_counts"][i])].tolist(),
+                unit_ids=b["unit_ids"][i, : int(b["unit_counts"][i])].tolist(),
+                unit_scalars=b["unit_scalars"].reshape(n, max_u, -1)[i, : int(b["unit_counts"][i])].tolist(),
+                current_terrain_id=int(b["state_ids"][i, 1]),
+                current_site_type_id=int(b["state_ids"][i, 2]),
+                combat_enemy_ids=b["combat_enemy_ids"][i, : int(b["combat_enemy_counts"][i])].tolist(),
+                combat_enemy_scalars=b["combat_enemy_scalars"].reshape(n, max_ce, -1)[i, : int(b["combat_enemy_counts"][i])].tolist(),
+                skill_ids=b["skill_ids"][i, : int(b["skill_counts"][i])].tolist(),
+                visible_site_ids=b["visible_site_ids"][i, : int(b["visible_site_counts"][i])].tolist(),
+                visible_site_scalars=b["visible_site_scalars"].reshape(n, max_vs, -1)[i, : int(b["visible_site_counts"][i])].tolist(),
+                map_enemy_ids=b["map_enemy_ids"][i, : int(b["map_enemy_counts"][i])].tolist(),
+                map_enemy_scalars=b["map_enemy_scalars"].reshape(n, max_me, -1)[i, : int(b["map_enemy_counts"][i])].tolist(),
+                revealed_hex_terrain_ids=b["revealed_hex_terrain_ids"][i, : int(b["revealed_hex_counts"][i])].tolist(),
+                revealed_hex_scalars=b["revealed_hex_scalars"].reshape(n, max_rh, -1)[i, : int(b["revealed_hex_counts"][i])].tolist(),
+            )
+            a_ids = b["action_ids"].reshape(n, max_m, 6)[i]
+            a_sc = b["action_scalars"].reshape(n, max_m, -1)[i]
+            acts = [
+                ActionFeatures(
+                    action_type_id=int(a_ids[j, 0]),
+                    source_id=int(a_ids[j, 1]),
+                    card_id=int(a_ids[j, 2]),
+                    unit_id=int(a_ids[j, 3]),
+                    enemy_id=int(a_ids[j, 4]),
+                    skill_id=int(a_ids[j, 5]),
+                    target_enemy_ids=list(targets_by_action.get(j, [])),
+                    scalars=a_sc[j].tolist(),
+                )
+                for j in range(ac)
+            ]
+            return EncodedStep(state=sf, actions=acts)
 
-        self.assertEqual(t0.encoded_step.actions[0].target_enemy_ids, [])
-        self.assertEqual(t0.encoded_step.actions[1].target_enemy_ids, [12, 34])
-        self.assertEqual(t1.encoded_step.actions[0].target_enemy_ids, [56])
-        self.assertEqual(t1.encoded_step.actions[1].target_enemy_ids, [])
+        step0 = _batch_row_to_encoded_step(batch, 0, {1: [12, 34]})
+        step1 = _batch_row_to_encoded_step(batch, 1, {0: [5, 19, 27]})
 
-        # Rollout forward_batch and PPO single-step forward must produce identical logits.
+        class InjectedBatchEnv:
+            def __init__(self, inner: PyVecEnv, injected: dict) -> None:
+                self._inner = inner
+                self._injected = injected
+                self._used = False
+
+            def num_envs(self) -> int:
+                return self._inner.num_envs()
+
+            def seeds(self) -> list[int]:
+                return self._inner.seeds()
+
+            def heroes(self) -> list[str]:
+                return self._inner.heroes()
+
+            def encode_batch(self) -> dict:
+                if not self._used:
+                    self._used = True
+                    return self._injected
+                return self._inner.encode_batch()
+
+            def step_batch(self, actions) -> dict:
+                return self._inner.step_batch(actions)
+
         policy = ReinforcePolicy(PolicyGradientConfig(
             hidden_size=32, embedding_dim=8, device="cpu",
         ))
-        policy._network.eval()
+        rollout_res = collect_fixed_horizon_rollout(
+            InjectedBatchEnv(env, batch),
+            policy,
+            RewardConfig(),
+            rollout_steps=1,
+        )
+        from_tr_batch = RolloutBatch.from_transitions(
+            [
+                Transition(step0, action_index=1, log_prob=-0.5, value=0.0, reward=0.0),
+                Transition(step1, action_index=0, log_prob=-0.5, value=0.0, reward=0.0),
+            ],
+            advantages=[0.5, -0.5],
+            returns=[1.0, 0.5],
+        )
+
+        device = torch.device("cpu")
+        net = policy._network
+        net.eval()
+        # Slice in reversed order [1, 0] too, proving non-sequential CSR gather parity!
         with torch.no_grad():
-            batch_logits, _ = policy._network.forward_batch(batch, torch.device("cpu"))
-            logits0, _ = policy._network.forward(t0.encoded_step, torch.device("cpu"))
-            logits1, _ = policy._network.forward(t1.encoded_step, torch.device("cpu"))
-        np.testing.assert_allclose(
-            batch_logits[0, :ac0].numpy(), logits0.numpy(), atol=1e-5, rtol=1e-5,
+            direct_logits, _ = net.forward_batch(batch, device)
+            logits0, _ = net.forward(step0, device)
+            logits1, _ = net.forward(step1, device)
+            mb_rollout = rollout_res.batch.slice_minibatch(torch.tensor([1, 0]), device)
+            rollout_slice_logits, _ = net.forward_batch(mb_rollout, device)
+            mb_tr = from_tr_batch.slice_minibatch(torch.tensor([0, 1]), device)
+            tr_slice_logits, _ = net.forward_batch(mb_tr, device)
+
+        np.testing.assert_allclose(direct_logits[0, :ac0].numpy(), logits0.numpy(), atol=1e-5, rtol=1e-5)
+        np.testing.assert_allclose(direct_logits[1, :ac1].numpy(), logits1.numpy(), atol=1e-5, rtol=1e-5)
+        np.testing.assert_allclose(rollout_slice_logits[0, :ac1].numpy(), logits1.numpy(), atol=1e-5, rtol=1e-5)
+        np.testing.assert_allclose(rollout_slice_logits[1, :ac0].numpy(), logits0.numpy(), atol=1e-5, rtol=1e-5)
+        np.testing.assert_allclose(tr_slice_logits[0, :ac0].numpy(), logits0.numpy(), atol=1e-5, rtol=1e-5)
+        np.testing.assert_allclose(tr_slice_logits[1, :ac1].numpy(), logits1.numpy(), atol=1e-5, rtol=1e-5)
+
+        # Verify gradients flow through index_add_ into enemy_emb for targeted enemy IDs.
+        net.train()
+        net.zero_grad(set_to_none=True)
+        grad_mb = rollout_res.batch.slice_minibatch(torch.tensor([0, 1]), device)
+        grad_logits, _ = net.forward_batch(grad_mb, device)
+        (grad_logits[0, 1] + grad_logits[1, 0]).backward()
+        assert net.enemy_emb.weight.grad is not None
+        for enemy_id in (12, 34, 5, 19, 27):
+            self.assertGreater(
+                float(net.enemy_emb.weight.grad[enemy_id].abs().sum().item()),
+                0.0,
+                f"Expected non-zero gradient for targeted enemy_id={enemy_id}",
+            )
+
+    def test_panic_mid_rollout_masks_only_crashed_episode_segment_and_isolates_adjacent_envs(
+        self,
+    ) -> None:
+        """A mid-rollout panic masks only t_ep_start..=t in that column, keeps reset steps valid, and isolates other envs."""
+        from mk_python import PyVecEnv
+        import torch
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
         )
-        np.testing.assert_allclose(
-            batch_logits[1, :ac1].numpy(), logits1.numpy(), atol=1e-5, rtol=1e-5,
+        from mage_knight_sdk.sim.rl.rewards import RewardConfig
+        from mage_knight_sdk.sim.rl.vec_env_runner import (
+            TERMINATION_CAUSE_ENGINE_FAILURE,
+            TERMINATION_CAUSE_NATURAL_END,
+            collect_fixed_horizon_rollout,
+            compute_gae_matrix,
         )
+
+        # Env 1 finishes a clean 1-step episode at t=0, starts a 2nd episode at t=1..2
+        # that panics at t=2, then runs a clean reset episode at t=3..4.
+        # Envs 0 and 2 run uninterrupted throughout t=0..4.
+        class PanicInjectingEnv:
+            def __init__(self, inner: PyVecEnv, inject_panic: bool) -> None:
+                self._inner = inner
+                self._inject_panic = inject_panic
+                self._step = 0
+
+            def num_envs(self) -> int:
+                return self._inner.num_envs()
+
+            def seeds(self) -> list[int]:
+                return self._inner.seeds()
+
+            def heroes(self) -> list[str]:
+                return self._inner.heroes()
+
+            def encode_batch(self) -> dict:
+                return self._inner.encode_batch()
+
+            def step_batch(self, actions) -> dict:
+                res = dict(self._inner.step_batch(actions))
+                res["dones"] = res["dones"].copy()
+                res["panicked"] = res["panicked"].copy()
+                res["truncated"] = res["truncated"].copy()
+                res["termination_causes"] = res["termination_causes"].copy()
+                res["fame_deltas"] = res["fame_deltas"].copy()
+                # Deterministic distinct rewards so GAE cross-talk is impossible to miss.
+                res["fame_deltas"][:] = np.array([1, 2, 3], dtype=np.int32)
+                if self._inject_panic:
+                    if self._step == 0:
+                        res["dones"][1] = True
+                        res["truncated"][1] = False
+                        res["panicked"][1] = False
+                        res["termination_causes"][1] = TERMINATION_CAUSE_NATURAL_END
+                    elif self._step == 2:
+                        res["dones"][1] = True
+                        res["truncated"][1] = False
+                        res["panicked"][1] = True
+                        res["termination_causes"][1] = TERMINATION_CAUSE_ENGINE_FAILURE
+                self._step += 1
+                return res
+
+        torch.manual_seed(101)
+        policy_panic = ReinforcePolicy(PolicyGradientConfig(hidden_size=32, embedding_dim=8, device="cpu"))
+        torch.manual_seed(101)
+        policy_clean = ReinforcePolicy(PolicyGradientConfig(hidden_size=32, embedding_dim=8, device="cpu"))
+
+        torch.manual_seed(202)
+        res_panic = collect_fixed_horizon_rollout(
+            PanicInjectingEnv(PyVecEnv(num_envs=3, base_seed=50, max_steps=100), inject_panic=True),
+            policy_panic,
+            RewardConfig(fame_delta_scale=1.0),
+            rollout_steps=5,
+        )
+        torch.manual_seed(202)
+        res_clean = collect_fixed_horizon_rollout(
+            PanicInjectingEnv(PyVecEnv(num_envs=3, base_seed=50, max_steps=100), inject_panic=False),
+            policy_clean,
+            RewardConfig(fame_delta_scale=1.0),
+            rollout_steps=5,
+        )
+
+        # Verify valid_mask: column 1 has t=0 valid (prior completed ep), t=1..2 masked (crashed ep),
+        # t=3..4 valid (reset ep); columns 0 and 2 are all True.
+        expected_mask = np.array([
+            [True, True, True],
+            [True, False, True],
+            [True, False, True],
+            [True, True, True],
+            [True, True, True],
+        ])
+        np.testing.assert_array_equal(res_panic.batch.valid_mask, expected_mask)
+        self.assertEqual(res_panic.panicked_episodes, 1)
+        self.assertEqual(len(res_panic.failed_episode_metas), 1)
+        self.assertEqual(res_panic.failed_episode_metas[0].termination_cause, "engine_failure")
+        self.assertEqual(res_panic.total_episodes, 1)  # clean t=0 episode in col 1
+
+        gamma = 0.99
+        lam = 0.95
+        adv_p, ret_p = compute_gae_matrix(res_panic.batch, gamma=gamma, gae_lambda=lam)
+        adv_c, ret_c = compute_gae_matrix(res_clean.batch, gamma=gamma, gae_lambda=lam)
+
+        # Crashed segment (t=1, 2 in col 1) must be zeroed.
+        self.assertEqual(float(adv_p[1, 1]), 0.0)
+        self.assertEqual(float(adv_p[2, 1]), 0.0)
+        self.assertEqual(float(ret_p[1, 1]), 0.0)
+        self.assertEqual(float(ret_p[2, 1]), 0.0)
+
+        # Clean episode at t=0 in col 1 ended naturally -> return == reward[0, 1] (no leak from panic).
+        self.assertAlmostEqual(float(ret_p[0, 1]), float(res_panic.batch.rewards[0, 1]), places=5)
+
+        # Reset episode at t=3..4 in col 1 computes exact horizon-bootstrapped GAE cleanly.
+        v3 = float(res_panic.batch.values[3, 1])
+        v4 = float(res_panic.batch.values[4, 1])
+        vf = float(res_panic.batch.final_values[1])
+        r3 = float(res_panic.batch.rewards[3, 1])
+        r4 = float(res_panic.batch.rewards[4, 1])
+        delta4 = r4 + gamma * vf - v4
+        delta3 = r3 + gamma * v4 - v3
+        expected_adv3 = delta3 + gamma * lam * delta4
+        self.assertAlmostEqual(float(adv_p[4, 1]), delta4, places=5)
+        self.assertAlmostEqual(float(adv_p[3, 1]), expected_adv3, places=5)
+
+        # Adjacent envs (cols 0 and 2) must be completely unaffected by col 1's panic.
+        np.testing.assert_allclose(adv_p[:, 0], adv_c[:, 0], atol=1e-5)
+        np.testing.assert_allclose(ret_p[:, 0], ret_c[:, 0], atol=1e-5)
+        np.testing.assert_allclose(adv_p[:, 2], adv_c[:, 2], atol=1e-5)
+        np.testing.assert_allclose(ret_p[:, 2], ret_c[:, 2], atol=1e-5)
+
+        # optimize_ppo_batch must exclude the 2 masked transitions (15 - 2 = 13 valid actions).
+        opt_stats = policy_panic.optimize_ppo_batch(
+            res_panic.batch, advantages=adv_p, returns=ret_p, ppo_epochs=1, mini_batch_size=8,
+        )
+        self.assertEqual(opt_stats.action_count, 13)
+        self.assertTrue(np.isfinite(opt_stats.loss))
 
     def test_choose_actions_batch_nan_debug_uses_action_counts(self) -> None:
         """NaN debug block must read batch_dict['action_counts'] and log scalars."""
@@ -882,18 +1276,17 @@ class TestVecEnvRunner(unittest.TestCase):
         self.assertIn(f"action_counts: {expected_count}", output)
         self.assertIn("action[0] scalars:", output)
 
-    def test_empty_hand_batch_parity_across_forward_batch_single_and_ppo(self) -> None:
-        """Empty-hand row batched with non-empty-hand row must match single-step and PPO logits."""
+    def test_empty_hand_batch_parity_across_forward_batch_slice_minibatch_and_single(self) -> None:
+        """Empty-hand row batched with non-empty-hand row must match single-step and CSR minibatch logits."""
         from mk_python import PyVecEnv
         import torch
+        from mage_knight_sdk.sim.rl.features import ActionFeatures, EncodedStep, StateFeatures
         from mage_knight_sdk.sim.rl.policy_gradient import (
             PolicyGradientConfig,
             ReinforcePolicy,
+            Transition,
         )
-        from mage_knight_sdk.sim.rl.vec_env_runner import (
-            _extract_vec_transition,
-            vec_transition_to_transition,
-        )
+        from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
 
         torch.manual_seed(19)
         env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
@@ -906,14 +1299,57 @@ class TestVecEnvRunner(unittest.TestCase):
         batch["hand_counts"][1] = 0
         batch["hand_card_ids"][1, :] = 0
 
+        n = 2
+        max_m = int(batch["max_actions"])
         ac0 = int(batch["action_counts"][0])
         ac1 = int(batch["action_counts"][1])
-        t0 = vec_transition_to_transition(
-            _extract_vec_transition(batch, 0, action_index=0, log_prob=-0.5, value=0.0, reward=0.0)
-        )
-        t1 = vec_transition_to_transition(
-            _extract_vec_transition(batch, 1, action_index=0, log_prob=-0.5, value=0.0, reward=0.0)
-        )
+
+        def _row_to_transition(i: int) -> Transition:
+            ac = int(batch["action_counts"][i])
+            max_u = batch["unit_ids"].shape[1]
+            max_ce = batch["combat_enemy_ids"].shape[1]
+            max_vs = batch["visible_site_ids"].shape[1]
+            max_me = batch["map_enemy_ids"].shape[1]
+            max_rh = batch["revealed_hex_terrain_ids"].shape[1]
+            sf = StateFeatures(
+                scalars=batch["state_scalars"][i].tolist(),
+                mode_id=int(batch["state_ids"][i, 0]),
+                hand_card_ids=batch["hand_card_ids"][i, : int(batch["hand_counts"][i])].tolist(),
+                deck_card_ids=batch["deck_card_ids"][i, : int(batch["deck_counts"][i])].tolist(),
+                discard_card_ids=batch["discard_card_ids"][i, : int(batch["discard_counts"][i])].tolist(),
+                unit_ids=batch["unit_ids"][i, : int(batch["unit_counts"][i])].tolist(),
+                unit_scalars=batch["unit_scalars"].reshape(n, max_u, -1)[i, : int(batch["unit_counts"][i])].tolist(),
+                current_terrain_id=int(batch["state_ids"][i, 1]),
+                current_site_type_id=int(batch["state_ids"][i, 2]),
+                combat_enemy_ids=batch["combat_enemy_ids"][i, : int(batch["combat_enemy_counts"][i])].tolist(),
+                combat_enemy_scalars=batch["combat_enemy_scalars"].reshape(n, max_ce, -1)[i, : int(batch["combat_enemy_counts"][i])].tolist(),
+                skill_ids=batch["skill_ids"][i, : int(batch["skill_counts"][i])].tolist(),
+                visible_site_ids=batch["visible_site_ids"][i, : int(batch["visible_site_counts"][i])].tolist(),
+                visible_site_scalars=batch["visible_site_scalars"].reshape(n, max_vs, -1)[i, : int(batch["visible_site_counts"][i])].tolist(),
+                map_enemy_ids=batch["map_enemy_ids"][i, : int(batch["map_enemy_counts"][i])].tolist(),
+                map_enemy_scalars=batch["map_enemy_scalars"].reshape(n, max_me, -1)[i, : int(batch["map_enemy_counts"][i])].tolist(),
+                revealed_hex_terrain_ids=batch["revealed_hex_terrain_ids"][i, : int(batch["revealed_hex_counts"][i])].tolist(),
+                revealed_hex_scalars=batch["revealed_hex_scalars"].reshape(n, max_rh, -1)[i, : int(batch["revealed_hex_counts"][i])].tolist(),
+            )
+            a_ids = batch["action_ids"].reshape(n, max_m, 6)[i]
+            a_sc = batch["action_scalars"].reshape(n, max_m, -1)[i]
+            acts = [
+                ActionFeatures(
+                    action_type_id=int(a_ids[j, 0]),
+                    source_id=int(a_ids[j, 1]),
+                    card_id=int(a_ids[j, 2]),
+                    unit_id=int(a_ids[j, 3]),
+                    enemy_id=int(a_ids[j, 4]),
+                    skill_id=int(a_ids[j, 5]),
+                    target_enemy_ids=[],
+                    scalars=a_sc[j].tolist(),
+                )
+                for j in range(ac)
+            ]
+            return Transition(EncodedStep(state=sf, actions=acts), 0, -0.5, 0.0, 0.0)
+
+        t0 = _row_to_transition(0)
+        t1 = _row_to_transition(1)
         self.assertEqual(t1.encoded_step.state.hand_card_ids, [])
 
         policy = ReinforcePolicy(PolicyGradientConfig(
@@ -923,28 +1359,21 @@ class TestVecEnvRunner(unittest.TestCase):
         device = torch.device("cpu")
         net.eval()
 
+        rollout = RolloutBatch.from_transitions([t0, t1], [0.5, -0.5], [1.0, 0.5])
         with torch.no_grad():
             batch_logits, _ = net.forward_batch(batch, device)
             single_logits1, _ = net.forward(t1.encoded_step, device)
+            mb = rollout.slice_minibatch(torch.tensor([0, 1]), device)
+            ppo_logits, _ = net.forward_batch(mb, device)
 
-            # Also verify optimize_ppo's _encode_state_inputs_batched path matches.
-            raw = net._precompute_state_raw_tensors([t0, t1], device)
-            state_inputs, entity_seq, entity_mask = net._encode_state_inputs_batched(raw, [0, 1])
-            state_reprs = net.state_encoder(state_inputs)
-            max_a = max(ac0, ac1)
-            action_reprs = torch.zeros(2, max_a, 32, device=device)
-            action_reprs[0, :ac0] = net.encode_actions(t0.encoded_step, device)
-            action_reprs[1, :ac1] = net.encode_actions(t1.encoded_step, device)
-            ppo_logits = net.cross_attn_scorer(state_reprs, action_reprs, entity_seq, entity_mask)
-
+        np.testing.assert_allclose(
+            batch_logits[0, :ac0].numpy(), ppo_logits[0, :ac0].numpy(), atol=1e-5, rtol=1e-5,
+        )
         np.testing.assert_allclose(
             batch_logits[1, :ac1].numpy(), single_logits1.numpy(), atol=1e-5, rtol=1e-5,
         )
         np.testing.assert_allclose(
             ppo_logits[1, :ac1].numpy(), single_logits1.numpy(), atol=1e-5, rtol=1e-5,
-        )
-        np.testing.assert_allclose(
-            batch_logits[1, :ac1].numpy(), ppo_logits[1, :ac1].numpy(), atol=1e-5, rtol=1e-5,
         )
 
 
