@@ -649,6 +649,71 @@ class TestVecEnvRunner(unittest.TestCase):
         self.assertIn(f"action_counts: {expected_count}", output)
         self.assertIn("action[0] scalars:", output)
 
+    def test_empty_hand_batch_parity_across_forward_batch_single_and_ppo(self) -> None:
+        """Empty-hand row batched with non-empty-hand row must match single-step and PPO logits."""
+        from mk_python import PyVecEnv
+        import torch
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+        )
+        from mage_knight_sdk.sim.rl.vec_env_runner import (
+            _extract_vec_transition,
+            vec_transition_to_transition,
+        )
+
+        torch.manual_seed(19)
+        env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
+        batch = env.encode_batch()
+        self.assertGreater(int(batch["hand_counts"][0]), 0)
+
+        # Make env 1 an empty-hand state while env 0 retains its non-empty hand.
+        batch["hand_counts"] = batch["hand_counts"].copy()
+        batch["hand_card_ids"] = batch["hand_card_ids"].copy()
+        batch["hand_counts"][1] = 0
+        batch["hand_card_ids"][1, :] = 0
+
+        ac0 = int(batch["action_counts"][0])
+        ac1 = int(batch["action_counts"][1])
+        t0 = vec_transition_to_transition(
+            _extract_vec_transition(batch, 0, action_index=0, log_prob=-0.5, value=0.0, reward=0.0)
+        )
+        t1 = vec_transition_to_transition(
+            _extract_vec_transition(batch, 1, action_index=0, log_prob=-0.5, value=0.0, reward=0.0)
+        )
+        self.assertEqual(t1.encoded_step.state.hand_card_ids, [])
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32, embedding_dim=8, d_model=32, device="cpu", learning_rate=0.0,
+        ))
+        net = policy._network
+        device = torch.device("cpu")
+        net.eval()
+
+        with torch.no_grad():
+            batch_logits, _ = net.forward_batch(batch, device)
+            single_logits1, _ = net.forward(t1.encoded_step, device)
+
+            # Also verify optimize_ppo's _encode_state_inputs_batched path matches.
+            raw = net._precompute_state_raw_tensors([t0, t1], device)
+            state_inputs, entity_seq, entity_mask = net._encode_state_inputs_batched(raw, [0, 1])
+            state_reprs = net.state_encoder(state_inputs)
+            max_a = max(ac0, ac1)
+            action_reprs = torch.zeros(2, max_a, 32, device=device)
+            action_reprs[0, :ac0] = net.encode_actions(t0.encoded_step, device)
+            action_reprs[1, :ac1] = net.encode_actions(t1.encoded_step, device)
+            ppo_logits = net.cross_attn_scorer(state_reprs, action_reprs, entity_seq, entity_mask)
+
+        np.testing.assert_allclose(
+            batch_logits[1, :ac1].numpy(), single_logits1.numpy(), atol=1e-5, rtol=1e-5,
+        )
+        np.testing.assert_allclose(
+            ppo_logits[1, :ac1].numpy(), single_logits1.numpy(), atol=1e-5, rtol=1e-5,
+        )
+        np.testing.assert_allclose(
+            batch_logits[1, :ac1].numpy(), ppo_logits[1, :ac1].numpy(), atol=1e-5, rtol=1e-5,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,9 +23,12 @@ from mage_knight_sdk.sim.rl.features import (
 from mage_knight_sdk.sim.rl.policy_gradient import (
     CHECKPOINT_ENCODING_VERSION,
     CHECKPOINT_VOCABULARY_VERSION,
+    CrossAttentionScorer,
+    EntityPoolEncoder,
     PolicyGradientConfig,
     ReinforcePolicy,
     Transition,
+    ValueNormalizer,
     _EmbeddingActionScoringNetwork,
 )
 from mage_knight_sdk.sim.rl.vocabularies import SOURCE_VOCAB
@@ -1288,6 +1291,367 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 msg=list_proc.stdout,
             )
             self.assertIn(f"tensorboard --logdir {runs_dir}", list_proc.stdout)
+
+
+def _make_all_empty_state_features() -> StateFeatures:
+    return StateFeatures(
+        scalars=[0.0] * STATE_SCALAR_DIM,
+        mode_id=0,
+        hand_card_ids=[],
+        deck_card_ids=[],
+        discard_card_ids=[],
+        unit_ids=[],
+        unit_scalars=[],
+        current_terrain_id=0,
+        current_site_type_id=0,
+        combat_enemy_ids=[],
+        combat_enemy_scalars=[],
+        skill_ids=[],
+        visible_site_ids=[],
+        visible_site_scalars=[],
+        map_enemy_ids=[],
+        map_enemy_scalars=[],
+        revealed_hex_terrain_ids=[],
+        revealed_hex_scalars=[],
+    )
+
+
+class ValueNormalizerContractTest(unittest.TestCase):
+    def test_cold_start_empty_update_and_negative_zero_var(self) -> None:
+        norm = ValueNormalizer()
+        v = torch.tensor([1.5, -2.0], requires_grad=True)
+
+        # Cold-start: denormalize and normalize are identity; empty update is a no-op.
+        self.assertTrue(torch.equal(norm.denormalize(v), v))
+        self.assertTrue(torch.allclose(norm.normalize(v), v))
+        norm.update(torch.empty(0, dtype=torch.float32))
+        self.assertEqual(norm.state_dict(), {"mean": 0.0, "var": 1.0, "count": 0.0})
+
+        # Negative-zero variance after updates must not raise TypeError.
+        norm.update(torch.tensor([20.0, 20.0, 20.0]))
+        norm._var = -1e-18
+        denorm = norm.denormalize(v)
+        self.assertTrue(torch.isfinite(denorm).all())
+        self.assertTrue(denorm.requires_grad)
+        denorm.sum().backward()
+        self.assertIsNotNone(v.grad)
+        assert v.grad is not None
+        self.assertTrue(torch.isfinite(v.grad).all())
+
+        norm_out = norm.normalize(torch.tensor([20.0, 20.0]))
+        self.assertTrue(torch.isfinite(norm_out).all())
+
+    def test_all_policy_value_boundaries_denormalize_and_survive_checkpoint_round_trip(self) -> None:
+        from mk_python import PyVecEnv
+
+        torch.manual_seed(7)
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8, hidden_size=64, device="cpu", d_model=32, learning_rate=1e-3,
+        ))
+        step = _make_step()
+        batch = PyVecEnv(num_envs=2, base_seed=42).encode_batch()
+
+        # Train PPO on returns centered around +20.0 so ValueNormalizer shifts far from 0.
+        transitions = []
+        for _ in range(8):
+            policy.choose_action_from_encoded(step)
+            info = policy.last_step_info
+            assert info is not None
+            transitions.append(Transition(
+                encoded_step=info.encoded_step,
+                action_index=info.action_index,
+                log_prob=info.log_prob,
+                value=info.value,
+                reward=20.0,
+            ))
+        policy._reset_episode_buffers()
+        policy.optimize_ppo(
+            transitions,
+            advantages=[0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4],
+            returns=[18.0, 19.0, 20.0, 21.0, 22.0, 19.5, 20.5, 20.0],
+            ppo_epochs=2,
+            mini_batch_size=8,
+        )
+        self.assertGreater(policy._value_normalizer.state_dict()["mean"], 15.0)
+
+        # Compute raw normalized values directly from the network for comparison.
+        policy._network.eval()
+        with torch.inference_mode():
+            _, raw_step_v = policy._network(step, torch.device("cpu"))
+            _, raw_batch_v = policy._network.forward_batch(batch, torch.device("cpu"))
+            expected_step_v = float(policy._value_normalizer.denormalize(raw_step_v).item())
+            expected_batch_v = policy._value_normalizer.denormalize(raw_batch_v).numpy()
+
+        # Raw head sits near 0; denormalized value sits near +20.
+        self.assertLess(abs(float(raw_step_v.item())), 5.0)
+        self.assertGreater(expected_step_v, 10.0)
+
+        # 1. choose_action_from_encoded -> last_step_info.value and _episode_values
+        policy._reset_episode_buffers()
+        policy.choose_action_from_encoded(step)
+        assert policy.last_step_info is not None
+        self.assertAlmostEqual(policy.last_step_info.value, expected_step_v, delta=1e-5)
+        self.assertAlmostEqual(float(policy._episode_values[-1].item()), expected_step_v, delta=1e-5)
+        policy._reset_episode_buffers()
+
+        # 2. evaluate_encoded_value
+        self.assertAlmostEqual(policy.evaluate_encoded_value(step), expected_step_v, delta=1e-5)
+
+        # 3. choose_actions_batch
+        _, _, chosen_batch_v = policy.choose_actions_batch(batch)
+        torch.testing.assert_close(
+            torch.from_numpy(chosen_batch_v),
+            torch.from_numpy(expected_batch_v),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+        # 4. evaluate_values_batch
+        eval_batch_v = policy.evaluate_values_batch(batch)
+        torch.testing.assert_close(
+            torch.from_numpy(eval_batch_v),
+            torch.from_numpy(expected_batch_v),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+        # 5. evaluate_search_batch
+        _, search_batch_v = policy.evaluate_search_batch(batch)
+        torch.testing.assert_close(
+            torch.from_numpy(search_batch_v),
+            torch.from_numpy(expected_batch_v),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+        # Checkpoint save/load round-trip preserves denormalized outputs immediately.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ckpt = Path(tmpdir) / "norm_policy.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 1})
+            reloaded, _ = ReinforcePolicy.load_checkpoint(ckpt, device_override="cpu")
+            self.assertAlmostEqual(reloaded.evaluate_encoded_value(step), expected_step_v, delta=1e-5)
+            torch.testing.assert_close(
+                torch.from_numpy(reloaded.evaluate_values_batch(batch)),
+                torch.from_numpy(expected_batch_v),
+                atol=1e-5,
+                rtol=1e-5,
+            )
+
+
+class CrossAttentionAndPoolMaskContractTest(unittest.TestCase):
+    def test_action_discrimination_and_gradients_with_zero_and_one_entities(self) -> None:
+        torch.manual_seed(11)
+        device = torch.device("cpu")
+        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
+
+        # Case 1: E == 0 (single-step all-empty state)
+        empty_step = EncodedStep(state=_make_all_empty_state_features(), actions=_make_actions())
+        net.zero_grad(set_to_none=True)
+        logits_e0, _ = net(empty_step, device)
+        self.assertFalse(
+            torch.allclose(logits_e0, logits_e0[0].expand_as(logits_e0), atol=1e-5),
+            f"Distinct actions produced identical logits when E == 0: {logits_e0}",
+        )
+        (logits_e0 * torch.tensor([1.0, -1.0, 0.5])).sum().backward()
+        action_grad_e0 = net.action_encoder[0].weight.grad
+        self.assertIsNotNone(action_grad_e0)
+        assert action_grad_e0 is not None
+        self.assertGreater(float(action_grad_e0.abs().sum().item()), 0.0)
+
+        # Case 2: E == 1 (single valid entity)
+        sf_one = _make_all_empty_state_features()
+        sf_one = StateFeatures(**{**sf_one.__dict__, "hand_card_ids": [1]})
+        one_ent_step = EncodedStep(state=sf_one, actions=_make_actions())
+        net.zero_grad(set_to_none=True)
+        logits_e1, _ = net(one_ent_step, device)
+        self.assertFalse(
+            torch.allclose(logits_e1, logits_e1[0].expand_as(logits_e1), atol=1e-5),
+            f"Distinct actions produced identical logits when E == 1: {logits_e1}",
+        )
+        (logits_e1 * torch.tensor([1.0, -1.0, 0.5])).sum().backward()
+        action_grad_e1 = net.action_encoder[0].weight.grad
+        self.assertIsNotNone(action_grad_e1)
+        assert action_grad_e1 is not None
+        self.assertGreater(float(action_grad_e1.abs().sum().item()), 0.0)
+
+        # Case 3: E > 0 with ~any_valid (all-empty row inside a non-empty batch)
+        scorer = CrossAttentionScorer(hidden_size=64, d_model=32)
+        state_repr = torch.randn(2, 64)
+        action_reprs = torch.randn(2, 3, 64, requires_grad=True)
+        entity_seq = torch.randn(2, 4, 32)
+        entity_seq[1].zero_()
+        entity_mask = torch.tensor([
+            [True, True, False, False],
+            [False, False, False, False],
+        ])
+        logits_mixed = scorer(state_repr, action_reprs, entity_seq, entity_mask)
+        # Row 1 has no valid entities: distinct actions must still have distinct logits.
+        self.assertFalse(
+            torch.allclose(logits_mixed[1], logits_mixed[1, 0].expand_as(logits_mixed[1]), atol=1e-5),
+            f"All-empty batch row collapsed action logits: {logits_mixed[1]}",
+        )
+        # Row 1 must match E == 0 output for the same state/actions.
+        logits_row1_e0 = scorer(
+            state_repr[1:2], action_reprs[1:2],
+            torch.zeros(1, 0, 32), torch.zeros(1, 0, dtype=torch.bool),
+        )
+        torch.testing.assert_close(logits_mixed[1:2], logits_row1_e0, atol=1e-5, rtol=1e-5)
+        (logits_mixed[1] * torch.tensor([1.0, -1.0, 0.5])).sum().backward()
+        self.assertIsNotNone(action_reprs.grad)
+        assert action_reprs.grad is not None
+        self.assertTrue(torch.isfinite(action_reprs.grad).all())
+        self.assertGreater(float(action_reprs.grad[1].abs().sum().item()), 0.0)
+
+    def test_finite_backward_on_mixed_batch_with_all_empty_row(self) -> None:
+        torch.manual_seed(17)
+        device = torch.device("cpu")
+        net = _EmbeddingActionScoringNetwork(hidden_size=64, emb_dim=8, d_model=32)
+        populated_step = _make_step()
+        empty_step = EncodedStep(state=_make_all_empty_state_features(), actions=_make_actions())
+
+        transitions = [
+            Transition(populated_step, action_index=0, log_prob=-1.0, value=0.0, reward=1.0),
+            Transition(empty_step, action_index=1, log_prob=-1.0, value=0.0, reward=0.5),
+        ]
+        raw = net._precompute_state_raw_tensors(transitions, device)
+        state_inputs, entity_seq, entity_mask = net._encode_state_inputs_batched(raw, [0, 1])
+
+        # Padded slots must remain strictly zero even after entity_type_emb addition.
+        self.assertTrue(torch.equal(entity_seq[~entity_mask], torch.zeros_like(entity_seq[~entity_mask])))
+
+        state_reprs = net.state_encoder(state_inputs)
+        action_reprs = torch.stack([
+            net.encode_actions(populated_step, device),
+            net.encode_actions(empty_step, device),
+        ])
+        logits = net.cross_attn_scorer(state_reprs, action_reprs, entity_seq, entity_mask)
+        values = net.value_head(state_reprs).squeeze(-1)
+
+        # Empty-row logits inside mixed batch must match single-step forward(empty_step).
+        with torch.no_grad():
+            single_empty_logits, _ = net(empty_step, device)
+        torch.testing.assert_close(logits[1], single_empty_logits, atol=1e-5, rtol=1e-5)
+
+        loss = logits.pow(2).mean() + values.pow(2).mean()
+        net.zero_grad(set_to_none=True)
+        loss.backward()
+        grad_count = 0
+        for name, param in net.named_parameters():
+            if param.grad is not None:
+                grad_count += 1
+                self.assertTrue(
+                    torch.isfinite(param.grad).all(),
+                    f"Non-finite gradient on parameter {name}",
+                )
+        self.assertGreater(grad_count, 0)
+
+    def test_entity_pool_encoder_ignores_masked_slot_zero_when_non_left_aligned(self) -> None:
+        torch.manual_seed(23)
+        pool = EntityPoolEncoder(input_dim=8, d_model=16, n_heads=2)
+        mask = torch.tensor([[False, True]])
+        slot1 = torch.randn(1, 1, 8)
+        x_a = torch.cat([torch.full((1, 1, 8), 100.0), slot1], dim=1)
+        x_b = torch.cat([torch.full((1, 1, 8), -100.0), slot1], dim=1)
+
+        for mode_name, use_eval in (("train", False), ("eval", True)):
+            with self.subTest(mode=mode_name):
+                pool.eval() if use_eval else pool.train()
+                with torch.no_grad():
+                    sum_a, ent_a = pool(x_a, mask)
+                    sum_b, ent_b = pool(x_b, mask)
+                torch.testing.assert_close(sum_a, sum_b, atol=1e-5, rtol=1e-5)
+                torch.testing.assert_close(ent_a, ent_b, atol=1e-5, rtol=1e-5)
+                self.assertTrue(torch.equal(ent_a[:, 0, :], torch.zeros_like(ent_a[:, 0, :])))
+
+
+class LogitClampParityTest(unittest.TestCase):
+    def test_optimize_ppo_logit_clamp_matches_rollout_and_preserves_masked_neg_inf(self) -> None:
+        import math
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.vec_env_runner import (
+            _extract_vec_transition,
+            vec_transition_to_transition,
+        )
+
+        step_3 = _make_step()  # 3 actions
+        step_1 = EncodedStep(state=_make_state_features(), actions=_make_actions()[:1])  # 1 action
+
+        for bias_val in (-5000.0, 5000.0):
+            with self.subTest(bias=bias_val):
+                torch.manual_seed(31)
+                policy = ReinforcePolicy(PolicyGradientConfig(
+                    embedding_dim=8, hidden_size=64, device="cpu", d_model=32, learning_rate=0.0,
+                ))
+
+                # Scale final scoring layer weights and shift bias so raw logits exceed ±100
+                # with non-trivial spread between actions. Variable action counts (A_0 != A_1)
+                # under negative saturation also catch clamp-after-mask leakage onto padded slots.
+                with torch.no_grad():
+                    policy._network.cross_attn_scorer.scoring_mlp[-1].weight.mul_(500.0)
+                    policy._network.cross_attn_scorer.scoring_mlp[-1].bias.fill_(bias_val)
+
+                with torch.no_grad():
+                    raw_3, _ = policy._network(step_3, torch.device("cpu"))
+                    raw_1, _ = policy._network(step_1, torch.device("cpu"))
+                self.assertGreater(float(raw_3.abs().max().item()), 100.0)
+                self.assertGreater(float((raw_3.max() - raw_3.min()).item()), 1.0)
+                self.assertGreater(float(raw_1.abs().max().item()), 100.0)
+
+                # 1. Single-step rollout parity (choose_action_from_encoded -> optimize_ppo, lr=0.0)
+                transitions_single = []
+                for step in (step_3, step_1):
+                    policy.choose_action_from_encoded(step)
+                    info = policy.last_step_info
+                    assert info is not None
+                    transitions_single.append(Transition(
+                        encoded_step=info.encoded_step,
+                        action_index=info.action_index,
+                        log_prob=info.log_prob,
+                        value=info.value,
+                        reward=1.0,
+                    ))
+                policy._reset_episode_buffers()
+
+                stats_single = policy.optimize_ppo(
+                    transitions_single,
+                    advantages=[0.5, -0.5],
+                    returns=[1.0, 0.5],
+                    ppo_epochs=1,
+                    mini_batch_size=2,
+                )
+                self.assertLess(abs(stats_single.approx_kl), 1e-6)
+                # All 3 logits on step_3 clamp to the same ±50 bound (entropy = ln 3), while
+                # step_1 has 1 valid action (entropy = 0); mean entropy = 0.5 * ln(3).
+                # If padded slots leaked -50.0 instead of -inf, step_1 entropy would be ln(3).
+                self.assertAlmostEqual(stats_single.entropy, 0.5 * math.log(3.0), places=4)
+
+                # 2. Batched rollout parity (choose_actions_batch -> optimize_ppo, lr=0.0)
+                env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
+                batch = env.encode_batch()
+                batch["action_counts"] = batch["action_counts"].copy()
+                batch["action_counts"][1] = 1
+                actions, log_probs, values = policy.choose_actions_batch(batch)
+                transitions_batch = [
+                    vec_transition_to_transition(
+                        _extract_vec_transition(
+                            batch,
+                            i,
+                            action_index=int(actions[i]),
+                            log_prob=float(log_probs[i]),
+                            value=float(values[i]),
+                            reward=1.0,
+                        )
+                    )
+                    for i in range(2)
+                ]
+                stats_batch = policy.optimize_ppo(
+                    transitions_batch,
+                    advantages=[0.5, -0.5],
+                    returns=[1.0, 0.5],
+                    ppo_epochs=1,
+                    mini_batch_size=2,
+                )
+                self.assertLess(abs(stats_batch.approx_kl), 1e-6)
 
 
 if __name__ == "__main__":

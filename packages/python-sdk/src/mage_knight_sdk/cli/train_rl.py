@@ -14,11 +14,18 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from mage_knight_sdk.sim.hero_selection import resolve_hero
+from mage_knight_sdk.sim.hero_selection import ALL_HEROES, resolve_hero
 
 
 class RunningMeanStd:
-    """Track running mean/std using Welford's online algorithm."""
+    """Track running reward statistics and scale rewards by uncentered RMS.
+
+    WHY: Subtracting the running mean injects a constant per-step reward bias
+    that distorts optimal episode length in variable-horizon games. Scaling by
+    uncentered RMS sqrt(var + mean^2) preserves 0.0 -> 0.0, sign, and exact
+    component additivity while avoiding 1/1e-8 explosions on constant non-zero
+    batches where var == 0.
+    """
 
     def __init__(self) -> None:
         self.mean: float = 0.0
@@ -34,14 +41,17 @@ class RunningMeanStd:
             # Use Welford's M2 update; var = M2 / count
             self.var += (delta * delta2 - self.var) / self.count
 
+    def _scale(self) -> float:
+        if self.count == 0:
+            return 1.0
+        return max((max(self.var, 0.0) + self.mean ** 2) ** 0.5, 1e-8)
+
     def normalize(self, values: list[float]) -> list[float]:
-        std = max(self.var ** 0.5, 1e-8)
-        return [(v - self.mean) / std for v in values]
+        return [self.normalize_component(v) for v in values]
 
     def normalize_component(self, value: float) -> float:
-        """Scale one additive reward component without applying the total-reward mean."""
-        std = max(self.var ** 0.5, 1e-8)
-        return value / std
+        """Scale one additive reward component by running RMS without mean subtraction."""
+        return value / self._scale()
 
     def state_dict(self) -> dict[str, float | int]:
         return {"mean": self.mean, "var": self.var, "count": self.count}
@@ -279,6 +289,67 @@ def _apply_curriculum_reward_overrides(
     )
 
 
+def _resolve_curriculum_hero(schedule: Any, hero_arg: str) -> str:
+    """Resolve and validate the concrete hero for vectorized curriculum training.
+
+    WHY: Rust PyVecEnv currently accepts a single hero per vectorized env
+    (#1672 / #1681). Rejecting --hero random under built-in curricula prevents
+    silent collapse to 'arythea' while keeping run_config.json and startup
+    banners honest.
+    """
+    normalized_arg = hero_arg.strip().lower()
+    if schedule.hero is not None:
+        schedule_hero = str(schedule.hero).strip().lower()
+        if not schedule_hero or schedule_hero == "random" or schedule_hero not in ALL_HEROES:
+            raise ValueError(
+                f"Invalid adaptive plan hero {schedule.hero!r}. "
+                f"Expected one of: {', '.join(ALL_HEROES)}"
+            )
+        if normalized_arg != "random" and normalized_arg != schedule_hero:
+            raise ValueError(
+                f"--hero {hero_arg!r} conflicts with adaptive plan hero "
+                f"{schedule.hero!r}"
+            )
+        return schedule_hero
+    if not normalized_arg or normalized_arg == "random":
+        raise ValueError(
+            "--curriculum requires an explicit --hero <name> (e.g. --hero arythea); "
+            "vectorized curriculum training does not support --hero random until "
+            "multi-hero PyVecEnv lands (#1672 / #1681)"
+        )
+    if normalized_arg not in ALL_HEROES:
+        raise ValueError(
+            f"Unknown --hero {hero_arg!r}. Expected one of: {', '.join(ALL_HEROES)}"
+        )
+    return normalized_arg
+
+
+def _load_curriculum_schedule(args: argparse.Namespace) -> tuple[Any, str]:
+    """Load and hero-validate a curriculum schedule from parsed CLI arguments."""
+    from mage_knight_sdk.sim.rl.curriculum import (
+        CURRICULA,
+        load_adaptive_curriculum_plan,
+    )
+
+    if args.curriculum_plan:
+        try:
+            schedule = load_adaptive_curriculum_plan(args.curriculum_plan)
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+            raise ValueError(f"Invalid curriculum plan: {error}") from error
+        curriculum_label = f"adaptive:{Path(args.curriculum_plan).resolve()}"
+    else:
+        schedule_factory = CURRICULA.get(args.curriculum)
+        if schedule_factory is None:
+            raise ValueError(
+                f"Unknown curriculum: {args.curriculum!r}. Available: {', '.join(CURRICULA)}"
+            )
+        schedule = schedule_factory()
+        curriculum_label = args.curriculum
+
+    curriculum_hero = _resolve_curriculum_hero(schedule, args.hero)
+    return replace(schedule, hero=curriculum_hero), curriculum_label
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -311,36 +382,18 @@ def main(argv: list[str] | None = None) -> int:
     resolved_schedule: Any | None = None
     curriculum_label: str | None = None
     if is_curriculum:
-        from mage_knight_sdk.sim.rl.curriculum import (
-            CURRICULA,
-            load_adaptive_curriculum_plan,
-        )
+        try:
+            schedule, curriculum_label = _load_curriculum_schedule(args)
+        except (FileNotFoundError, ValueError) as error:
+            print(str(error), file=sys.stderr)
+            return 2
+
         if args.curriculum_plan:
-            try:
-                schedule = load_adaptive_curriculum_plan(args.curriculum_plan)
-            except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-                print(f"Invalid curriculum plan: {error}", file=sys.stderr)
-                return 2
-            if args.hero.lower() != "random" and args.hero.lower() != schedule.hero:
-                print(
-                    f"--hero {args.hero!r} conflicts with adaptive plan hero "
-                    f"{schedule.hero!r}",
-                    file=sys.stderr,
-                )
-                return 2
             requirements = schedule.source.get("requirements", {})
             if "combat_oracle" in requirements:
                 args.combat_oracle = bool(requirements["combat_oracle"])
             if "commerce_oracle" in requirements:
                 args.commerce_oracle = bool(requirements["commerce_oracle"])
-            curriculum_label = f"adaptive:{Path(args.curriculum_plan).resolve()}"
-        else:
-            schedule_factory = CURRICULA.get(args.curriculum)
-            if schedule_factory is None:
-                print(f"Unknown curriculum: {args.curriculum!r}. Available: {', '.join(CURRICULA)}", file=sys.stderr)
-                return 2
-            schedule = schedule_factory()
-            curriculum_label = args.curriculum
 
         resolved_schedule = _apply_curriculum_reward_overrides(
             schedule,
@@ -391,7 +444,12 @@ def main(argv: list[str] | None = None) -> int:
     metrics_path = run_dir / "training_log.ndjson"
 
     algo = "PPO" if args.ppo else "REINFORCE"
-    hero_display = args.hero if args.hero.lower() != "random" else "random (seeded rotation)"
+    if resolved_schedule is not None:
+        hero_display = resolved_schedule.hero
+    elif args.hero.lower() != "random":
+        hero_display = args.hero
+    else:
+        hero_display = "random (seeded rotation)"
     seed_display = f"{args.seed} (FIXED)" if args.fixed_seed else str(args.seed)
     print(f"Training episodes={args.episodes} seed={seed_display} max_steps={args.max_steps} algorithm={algo} hero={hero_display}")
 
@@ -801,10 +859,7 @@ def _train_curriculum(
     reward_normalizer = RunningMeanStd()
     if resume_reward_normalizer_state is not None:
         reward_normalizer.load_state_dict(resume_reward_normalizer_state)
-    hero = (
-        schedule.hero
-        or (args.hero if args.hero.lower() != "random" else "arythea")
-    )
+    hero = _resolve_curriculum_hero(schedule, args.hero)
 
     for phase_idx, phase in enumerate(schedule.phases):
         print(f"\n{'=' * 88}")

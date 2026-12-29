@@ -30,6 +30,8 @@ from mage_knight_sdk.sim.rl.policy_gradient import (
 from mage_knight_sdk.sim.rl.rewards import RewardConfig
 from mage_knight_sdk.sim.rl.vec_env_runner import (
     CollectionResult,
+    CompletedEpisodeMeta,
+    VecTransition,
     collect_vecenv_rollout,
     vec_transition_to_transition,
 )
@@ -221,35 +223,41 @@ def main() -> int:
             raise AssertionError("GAE did not use the post-step bootstrap value")
 
     # Also prove terminal fame is withheld when a truncated game has positive fame.
-    torch.manual_seed(1)
-    positive_fame_policy = ReinforcePolicy(PolicyGradientConfig(
-        embedding_dim=8,
-        hidden_size=32,
-        d_model=32,
-        device="cpu",
-    ))
-    positive_fame_truncations = _collect(
-        positive_fame_policy,
-        RewardConfig(
-            fame_delta_scale=0.0,
-            terminal_end_bonus=7.0,
-            terminal_fame_scale=5.0,
-            terminal_max_steps_penalty=0.0,
-        ),
-        num_envs=8,
-        total_steps=8 * 30,
-        base_seed=40_000,
-        max_steps=30,
-        early_term_fame_step=0,
-    )
-    positive_fame_cases = [
-        (episode, meta)
-        for episode, meta in zip(
-            positive_fame_truncations.episodes,
-            positive_fame_truncations.episode_metas,
+    # Search deterministic seed batches so network forward changes (which reroute
+    # an untrained policy's random walk) do not flake on a single hardcoded seed.
+    positive_fame_cases: list[tuple[list[VecTransition], CompletedEpisodeMeta]] = []
+    for attempt in range(1, 11):
+        torch.manual_seed(attempt)
+        positive_fame_policy = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8,
+            hidden_size=32,
+            d_model=32,
+            device="cpu",
+        ))
+        positive_fame_truncations = _collect(
+            positive_fame_policy,
+            RewardConfig(
+                fame_delta_scale=0.0,
+                terminal_end_bonus=7.0,
+                terminal_fame_scale=5.0,
+                terminal_max_steps_penalty=0.0,
+            ),
+            num_envs=8,
+            total_steps=8 * 30,
+            base_seed=40_000 + (attempt - 1) * 8,
+            max_steps=30,
+            early_term_fame_step=0,
         )
-        if meta.total_fame_delta > 0
-    ]
+        positive_fame_cases = [
+            (episode, meta)
+            for episode, meta in zip(
+                positive_fame_truncations.episodes,
+                positive_fame_truncations.episode_metas,
+            )
+            if meta.total_fame_delta > 0
+        ]
+        if positive_fame_cases:
+            break
     if not positive_fame_cases:
         raise AssertionError("positive-fame truncation fixture did not produce fame")
     for episode, meta in positive_fame_cases:

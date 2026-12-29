@@ -66,6 +66,7 @@ from .vocabularies import (
 # - vocabulary v30 (#492): added Action Upgrades deck-building variant action, mode, and sources.
 CHECKPOINT_VOCABULARY_VERSION = 30
 CHECKPOINT_ENCODING_VERSION = 4
+_LOGIT_CLAMP = 50.0
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
     ("card_emb.weight", CARD_VOCAB),
@@ -191,9 +192,11 @@ class ValueNormalizer:
         self._count = 0
 
     def update(self, values: torch.Tensor) -> None:
+        batch_count = values.numel()
+        if batch_count == 0:
+            return
         batch_mean = float(values.mean().item())
         batch_var = float(values.var(unbiased=False).item())
-        batch_count = values.numel()
 
         delta = batch_mean - self._mean
         total = self._count + batch_count
@@ -205,16 +208,23 @@ class ValueNormalizer:
         self._var = m2 / max(total, 1)
         self._count = total
 
+    def _std(self) -> float:
+        return max(max(self._var, 0.0) ** 0.5, 1e-6)
+
     def normalize(self, values: torch.Tensor) -> torch.Tensor:
-        std = max(self._var ** 0.5, 1e-6)
-        return (values - self._mean) / std
+        return (values - self._mean) / self._std()
+
+    def denormalize(self, values: torch.Tensor) -> torch.Tensor:
+        if self._count == 0:
+            return values
+        return values * self._std() + self._mean
 
     def state_dict(self) -> dict[str, float]:
         return {"mean": self._mean, "var": self._var, "count": float(self._count)}
 
     def load_state_dict(self, d: dict[str, float]) -> None:
-        self._mean = d["mean"]
-        self._var = d["var"]
+        self._mean = float(d["mean"])
+        self._var = float(d["var"])
         self._count = int(d["count"])
 
 
@@ -247,6 +257,21 @@ def _build_encoder(input_dim: int, hidden_size: int, num_layers: int) -> nn.Sequ
     for _ in range(num_layers - 1):
         layers.extend([nn.Linear(hidden_size, hidden_size), nn.Tanh()])
     return nn.Sequential(*layers)
+
+
+def _safe_key_padding_mask(valid_mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Build a key_padding_mask (True = ignore) with at least one unmasked key per row.
+
+    Unmasks slot 0 only on all-empty rows so attention softmax never sees all -inf
+    (which yields NaN gradients during backward) without leaking slot 0 on rows
+    that have valid entries in later positions. Done vectorially to avoid CUDA
+    host-device synchronization per pool.
+    """
+    any_valid = valid_mask.any(dim=1)
+    safe_pad_mask = ~valid_mask
+    if safe_pad_mask.shape[1] > 0:
+        safe_pad_mask[:, 0] &= any_valid
+    return safe_pad_mask, any_valid
 
 
 class EntityPoolEncoder(nn.Module):
@@ -289,15 +314,7 @@ class EntityPoolEncoder(nn.Module):
             return z, x.new_zeros(B, 0, self.d_model)
 
         h = self.input_proj(x)  # (B, L, d_model)
-        any_valid = mask.any(dim=1)  # (B,)
-
-        # Ensure at least one position is always "valid" for attention.
-        # This prevents NaN attention weights (softmax of all -inf) which
-        # cause NaN gradients during backward even with nan_to_num.
-        # For empty-pool samples, position 0 (padding embed) is attended
-        # but the summary is zeroed by any_valid masking.
-        safe_pad_mask = (~mask).clone()
-        safe_pad_mask[:, 0] = False  # position 0 always valid for attention
+        safe_pad_mask, any_valid = _safe_key_padding_mask(mask)
 
         h = self.self_attn(h, src_key_padding_mask=safe_pad_mask)
 
@@ -355,16 +372,16 @@ class CrossAttentionScorer(nn.Module):
 
         E = entity_seq.shape[1]
         if E == 0:
-            enriched = torch.zeros(B, A, self.d_model, device=state_repr.device)
+            attn_out = torch.zeros_like(queries)
         else:
-            # Ensure at least one key position is valid to prevent NaN
-            # attention weights (and NaN gradients during backward).
-            safe_pad_mask = (~entity_mask).clone()
-            safe_pad_mask[:, 0] = False
-            enriched, _ = self.cross_attn(
+            safe_pad_mask, any_valid = _safe_key_padding_mask(entity_mask)
+            attn_out, _ = self.cross_attn(
                 queries, entity_seq, entity_seq, key_padding_mask=safe_pad_mask,
             )
-        enriched = self.cross_norm(enriched)  # (B, A, d_model)
+            attn_out = attn_out * any_valid.view(B, 1, 1).float()
+        # WHY: Residual preserves action identity when 0 or 1 entities exist
+        # without widening scoring_mlp (preserving checkpoint tensor shapes).
+        enriched = self.cross_norm(queries + attn_out)  # (B, A, d_model)
 
         state_expanded = state_repr.unsqueeze(1).expand(-1, A, -1)  # (B, A, hidden)
         combined = torch.cat([state_expanded, enriched], dim=-1)  # (B, A, hidden+d_model)
@@ -448,9 +465,12 @@ class _EmbeddingActionScoringNetwork(nn.Module):
             m: torch.Tensor, type_idx: int,
         ) -> None:
             s, ent = pool_enc(x, m)
+            m_1d = m.squeeze(0)
             summaries.append(s.squeeze(0))
-            entity_parts.append(ent.squeeze(0) + self.entity_type_emb.weight[type_idx])
-            mask_parts.append(m.squeeze(0))
+            entity_parts.append(
+                (ent.squeeze(0) + self.entity_type_emb.weight[type_idx]) * m_1d.unsqueeze(-1).float()
+            )
+            mask_parts.append(m_1d)
 
         emb = self.emb_dim
 
@@ -739,7 +759,9 @@ class _EmbeddingActionScoringNetwork(nn.Module):
                 ent = torch.zeros(bs, 0, d, device=device)
                 mask = torch.zeros(bs, 0, dtype=torch.bool, device=device)
             summaries.append(s)
-            entity_parts.append(ent + self.entity_type_emb.weight[type_idx])
+            entity_parts.append(
+                (ent + self.entity_type_emb.weight[type_idx]) * mask.unsqueeze(-1).float()
+            )
             mask_parts.append(mask)
 
         def _pad_and_run_emb_scalar_pool(
@@ -770,7 +792,9 @@ class _EmbeddingActionScoringNetwork(nn.Module):
                 ent = torch.zeros(bs, 0, d, device=device)
                 mask = torch.zeros(bs, 0, dtype=torch.bool, device=device)
             summaries.append(s)
-            entity_parts.append(ent + self.entity_type_emb.weight[type_idx])
+            entity_parts.append(
+                (ent + self.entity_type_emb.weight[type_idx]) * mask.unsqueeze(-1).float()
+            )
             mask_parts.append(mask)
 
         # Pool 0: hand cards (emb only)
@@ -960,7 +984,9 @@ class _EmbeddingActionScoringNetwork(nn.Module):
                 ent = torch.zeros(n, 0, d, device=device)
                 mask = torch.zeros(n, 0, dtype=torch.bool, device=device)
             pool_summaries.append(s)
-            entity_parts.append(ent + self.entity_type_emb.weight[type_idx])
+            entity_parts.append(
+                (ent + self.entity_type_emb.weight[type_idx]) * mask.unsqueeze(-1).float()
+            )
             mask_parts.append(mask)
 
         def _run_emb_scalar_pool(
@@ -983,7 +1009,9 @@ class _EmbeddingActionScoringNetwork(nn.Module):
                 ent = torch.zeros(n, 0, d, device=device)
                 mask = torch.zeros(n, 0, dtype=torch.bool, device=device)
             pool_summaries.append(s)
-            entity_parts.append(ent + self.entity_type_emb.weight[type_idx])
+            entity_parts.append(
+                (ent + self.entity_type_emb.weight[type_idx]) * mask.unsqueeze(-1).float()
+            )
             mask_parts.append(mask)
 
         # Pool 0: hand cards
@@ -1135,10 +1163,13 @@ class ReinforcePolicy:
             return 0
 
         self._network.train()
-        logits, value = self._network(encoded_step, self._device)
+        logits, raw_value = self._network(encoded_step, self._device)
+        # WHY: ValueNormalizer trains value_head in normalized space; denormalize
+        # at ReinforcePolicy boundaries so GAE, MCTS, and metrics share return scale.
+        value = self._value_normalizer.denormalize(raw_value)
 
         # Clamp finite logits to prevent NaN from exploding gradients
-        logits = logits.clamp(min=-50.0, max=50.0)
+        logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP)
         log_probs = torch.log_softmax(logits, dim=0)
         selected_index = int(torch.multinomial(log_probs.exp(), 1).item())
 
@@ -1146,14 +1177,13 @@ class ReinforcePolicy:
         probs = log_probs.exp()
         self._episode_entropies.append(-(probs * log_probs).sum())
         self._episode_rewards.append(0.0)
-        if value is not None:
-            self._episode_values.append(value)
+        self._episode_values.append(value)
 
         self.last_step_info = StepInfo(
             encoded_step=encoded_step,
             action_index=selected_index,
             log_prob=float(log_probs[selected_index].detach().cpu().item()),
-            value=float(value.detach().cpu().item()) if value is not None else 0.0,
+            value=float(value.detach().cpu().item()),
         )
 
         return selected_index
@@ -1172,11 +1202,14 @@ class ReinforcePolicy:
             actions: int32, log_probs: float32, values: float32.
         """
         self._network.train()
-        logits, values = self._network.forward_batch(batch_dict, self._device)
+        logits, raw_values = self._network.forward_batch(batch_dict, self._device)
+        values = self._value_normalizer.denormalize(raw_values)
         # logits: (N, max_M) with -inf at invalid positions
         # Clamp finite logits to prevent NaN from exploding gradients
         finite_mask = logits != float("-inf")
-        logits = logits.clamp(min=-50.0, max=50.0).masked_fill(~finite_mask, float("-inf"))
+        logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP).masked_fill(
+            ~finite_mask, float("-inf"),
+        )
         log_probs_all = torch.log_softmax(logits, dim=-1)  # (N, max_M)
         probs = log_probs_all.exp()
         if torch.isnan(probs).any() or torch.isinf(probs).any() or (probs < 0).any():
@@ -1236,8 +1269,9 @@ class ReinforcePolicy:
         self._network.eval()
         try:
             with torch.inference_mode():
-                logits, values = self._network.forward_batch(batch_dict, self._device)
-                logits = logits.clamp(min=-50.0, max=50.0)
+                logits, raw_values = self._network.forward_batch(batch_dict, self._device)
+                values = self._value_normalizer.denormalize(raw_values)
+                logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP)
                 priors = torch.zeros_like(logits)
                 for row, raw_count in enumerate(action_counts):
                     action_count = int(raw_count)
@@ -1259,7 +1293,8 @@ class ReinforcePolicy:
         self._network.eval()
         try:
             with torch.inference_mode():
-                _, values = self._network.forward_batch(batch_dict, self._device)
+                _, raw_values = self._network.forward_batch(batch_dict, self._device)
+                values = self._value_normalizer.denormalize(raw_values)
         finally:
             self._network.train(was_training)
         return values.cpu().numpy().astype(np.float32)
@@ -1270,7 +1305,8 @@ class ReinforcePolicy:
         self._network.eval()
         try:
             with torch.inference_mode():
-                _, value = self._network(encoded_step, self._device)
+                _, raw_value = self._network(encoded_step, self._device)
+                value = self._value_normalizer.denormalize(raw_value)
         finally:
             self._network.train(was_training)
         return float(value.detach().cpu().item())
@@ -1505,7 +1541,8 @@ class ReinforcePolicy:
                     state_reprs, action_reprs, entity_seq, entity_mask,
                 )  # (bs, max_A)
 
-                # Masked log_softmax
+                # Clamp finite logits to match rollout sampling, then mask padded slots to -inf
+                logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP)
                 logits = logits.masked_fill(~mask, float("-inf"))
                 log_probs = torch.log_softmax(logits, dim=-1)  # (bs, max_A)
 
