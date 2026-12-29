@@ -5,7 +5,6 @@ use mk_data::tactics::{
     TACTIC_MIDNIGHT_MEDITATION, TACTIC_PREPARATION, TACTIC_RETHINK, TACTIC_THE_RIGHT_MOMENT,
 };
 use mk_types::enums::*;
-use mk_types::events::GameEvent;
 use mk_types::ids::{CardId, CombatInstanceId};
 use mk_types::legal_action::TacticDecisionData;
 use mk_types::pending::{
@@ -303,7 +302,6 @@ pub(super) fn apply_resolve_tactic_decision(
     player_idx: usize,
     data: &TacticDecisionData,
 ) -> Result<ApplyResult, ApplyError> {
-    let mut events: Vec<GameEvent> = Vec::new();
     match data {
         TacticDecisionData::ManaSteal { die_index } => {
             if !state.source.dice.get(*die_index)
@@ -353,10 +351,6 @@ pub(super) fn apply_resolve_tactic_decision(
             // Remove first occurrence from actual deck
             if let Some(pos) = player.deck.iter().position(|c| *c == card_id) {
                 player.deck.remove(pos);
-                events.push(GameEvent::CardGained {
-                    player_id: player.id.clone(),
-                    card_id: card_id.clone(),
-                });
                 player.hand.push(card_id);
             }
 
@@ -382,12 +376,6 @@ pub(super) fn apply_resolve_tactic_decision(
         TacticDecisionData::SparingPowerTake => {
             let player = &mut state.players[player_idx];
             let stored: Vec<CardId> = std::mem::take(&mut player.tactic_state.sparing_power_stored);
-            for card_id in &stored {
-                events.push(GameEvent::CardGained {
-                    player_id: player.id.clone(),
-                    card_id: card_id.clone(),
-                });
-            }
             player.hand.extend(stored);
             player
                 .flags
@@ -426,7 +414,7 @@ pub(super) fn apply_resolve_tactic_decision(
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
-        events,
+        events: Vec::new(),
     })
 }
 

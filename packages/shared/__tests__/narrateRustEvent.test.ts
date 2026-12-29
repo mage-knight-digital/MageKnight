@@ -1082,4 +1082,51 @@ describe("narrateRustEvent", () => {
       playerId: "player_1",
     });
   });
+
+  it("narrates PreparationSelect, SparingPowerTake, and SparingPowerStash without card names", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "actionTaken",
+          player_id: "player_0",
+          action_type: "PreparationSelect",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang selected a card (Preparation)",
+      category: "lifecycle",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "actionTaken",
+          player_id: "player_0",
+          action_type: "SparingPowerTake",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang took stashed cards (Sparing Power)",
+      category: "lifecycle",
+      playerId: "player_0",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "actionTaken",
+          player_id: "player_1",
+          action_type: "SparingPowerStash",
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea stashed a card (Sparing Power)",
+      category: "lifecycle",
+      playerId: "player_1",
+    });
+  });
 });
