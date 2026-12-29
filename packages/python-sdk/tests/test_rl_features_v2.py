@@ -477,5 +477,128 @@ class TestV2PythonBindings(unittest.TestCase):
         )
 
 
+class TestEncodedStepV2(unittest.TestCase):
+    def test_from_py_encoded_copies_arrays_with_expected_shapes_and_dtypes(self) -> None:
+        from mk_python import GameEngine
+        from mage_knight_sdk.sim.rl.features import (
+            ACTION_ID_COUNT,
+            ACTION_SCALAR_DIM,
+            ENTITY_ID_COUNT_V2,
+            ENTITY_SCALAR_DIM_V2,
+            NUM_ENTITY_TYPES_V2,
+            STATE_ID_COUNT_V2,
+            STATE_SCALAR_DIM_V2,
+            EncodedStepV2,
+        )
+
+        engine = GameEngine(seed=42, hero="arythea")
+        engine.set_rl_mode(True)
+        py_enc = engine.encode_step_v2()
+        step = EncodedStepV2.from_py_encoded(py_enc)
+
+        ec = step.entity_count()
+        ac = step.action_count()
+        self.assertGreater(ec, 0)
+        self.assertGreater(ac, 0)
+        self.assertEqual(step.state_scalars.shape, (STATE_SCALAR_DIM_V2,))
+        self.assertEqual(step.state_scalars.dtype, np.float32)
+        self.assertEqual(step.state_ids.shape, (STATE_ID_COUNT_V2,))
+        self.assertEqual(step.state_ids.dtype, np.int32)
+        self.assertEqual(step.entity_types.shape, (ec,))
+        self.assertEqual(step.entity_types.dtype, np.int32)
+        self.assertEqual(step.entity_ids.shape, (ec, ENTITY_ID_COUNT_V2))
+        self.assertEqual(step.entity_ids.dtype, np.int32)
+        self.assertEqual(step.entity_scalars.shape, (ec, ENTITY_SCALAR_DIM_V2))
+        self.assertEqual(step.entity_scalars.dtype, np.float32)
+        self.assertEqual(step.action_ids.shape, (ac, ACTION_ID_COUNT))
+        self.assertEqual(step.action_ids.dtype, np.int32)
+        self.assertEqual(step.action_scalars.shape, (ac, ACTION_SCALAR_DIM))
+        self.assertEqual(step.action_scalars.dtype, np.float32)
+        self.assertEqual(step.action_target_entity_idx.shape, (ac,))
+        self.assertEqual(step.action_target_entity_idx.dtype, np.int32)
+        self.assertEqual(step.action_secondary_entity_idx.shape, (ac,))
+        self.assertEqual(step.action_secondary_entity_idx.dtype, np.int32)
+        self.assertEqual(step.action_target_offsets.shape, (ac + 1,))
+        self.assertEqual(step.action_target_offsets.dtype, np.int32)
+        self.assertEqual(step.action_target_ids.dtype, np.int32)
+        self.assertEqual(step.action_target_entity_offsets.shape, (ac + 1,))
+        self.assertEqual(step.action_target_entity_offsets.dtype, np.int32)
+        self.assertEqual(step.action_target_entity_indices.dtype, np.int32)
+        assert step.pool_offsets is not None
+        self.assertEqual(step.pool_offsets.shape, (NUM_ENTITY_TYPES_V2 + 1,))
+        self.assertEqual(step.pool_offsets.dtype, np.int32)
+        self.assertEqual(step.fame, int(py_enc.fame()))
+
+        # Copy isolation: mutating EncodedStepV2 arrays does not alias py_enc or share memory.
+        orig_scalar0 = float(py_enc.state_scalars()[0])
+        orig_action0_id0 = int(py_enc.action_ids()[0, 0])
+        step.state_scalars[0] = orig_scalar0 + 99.0
+        step.action_ids[0, 0] = orig_action0_id0 + 7
+        self.assertFalse(np.shares_memory(step.state_scalars, py_enc.state_scalars()))
+        self.assertFalse(np.shares_memory(step.action_ids, py_enc.action_ids()))
+        self.assertEqual(float(py_enc.state_scalars()[0]), orig_scalar0)
+        self.assertEqual(int(py_enc.action_ids()[0, 0]), orig_action0_id0)
+
+    def test_slice_actions_truncates_actions_and_csr_spans_and_validates_bounds(self) -> None:
+        from mage_knight_sdk.sim.rl.features import (
+            ACTION_ID_COUNT,
+            ACTION_SCALAR_DIM,
+            ENTITY_ID_COUNT_V2,
+            ENTITY_SCALAR_DIM_V2,
+            STATE_ID_COUNT_V2,
+            STATE_SCALAR_DIM_V2,
+            EncodedStepV2,
+        )
+
+        step = EncodedStepV2(
+            state_scalars=np.arange(STATE_SCALAR_DIM_V2, dtype=np.float32),
+            state_ids=np.arange(STATE_ID_COUNT_V2, dtype=np.int32),
+            entity_types=np.array([0, 4, 4], dtype=np.int32),
+            entity_ids=np.ones((3, ENTITY_ID_COUNT_V2), dtype=np.int32),
+            entity_scalars=np.zeros((3, ENTITY_SCALAR_DIM_V2), dtype=np.float32),
+            action_ids=np.arange(3 * ACTION_ID_COUNT, dtype=np.int32).reshape(3, ACTION_ID_COUNT),
+            action_scalars=np.arange(3 * ACTION_SCALAR_DIM, dtype=np.float32).reshape(3, ACTION_SCALAR_DIM),
+            action_target_entity_idx=np.array([1, -1, 2], dtype=np.int32),
+            action_secondary_entity_idx=np.array([-1, 0, 1], dtype=np.int32),
+            action_target_offsets=np.array([0, 2, 3, 5], dtype=np.int32),
+            action_target_ids=np.array([10, 11, 20, 30, 31], dtype=np.int32),
+            action_target_entity_offsets=np.array([0, 1, 3, 4], dtype=np.int32),
+            action_target_entity_indices=np.array([1, 0, 2, 2], dtype=np.int32),
+            pool_offsets=np.zeros(12, dtype=np.int32),
+            fame=7,
+        )
+
+        for k in (0, 1, 2, 3):
+            sliced = step.slice_actions(k)
+            self.assertEqual(sliced.action_count(), k)
+            self.assertEqual(sliced.entity_count(), 3)
+            self.assertEqual(sliced.fame, 7)
+            np.testing.assert_array_equal(sliced.action_ids, step.action_ids[:k])
+            np.testing.assert_array_equal(sliced.action_scalars, step.action_scalars[:k])
+            np.testing.assert_array_equal(
+                sliced.action_target_entity_idx, step.action_target_entity_idx[:k],
+            )
+            np.testing.assert_array_equal(
+                sliced.action_secondary_entity_idx, step.action_secondary_entity_idx[:k],
+            )
+            np.testing.assert_array_equal(
+                sliced.action_target_offsets, step.action_target_offsets[: k + 1],
+            )
+            v_end = int(step.action_target_offsets[k])
+            np.testing.assert_array_equal(sliced.action_target_ids, step.action_target_ids[:v_end])
+            np.testing.assert_array_equal(
+                sliced.action_target_entity_offsets, step.action_target_entity_offsets[: k + 1],
+            )
+            e_end = int(step.action_target_entity_offsets[k])
+            np.testing.assert_array_equal(
+                sliced.action_target_entity_indices, step.action_target_entity_indices[:e_end],
+            )
+
+        with self.assertRaises(ValueError):
+            step.slice_actions(-1)
+        with self.assertRaises(ValueError):
+            step.slice_actions(4)
+
+
 if __name__ == "__main__":
     unittest.main()

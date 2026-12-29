@@ -1477,6 +1477,121 @@ class EntityTransformerAndPointerEdgeCasesTest(unittest.TestCase):
         assert tokens_a.grad is not None
         self.assertEqual(float(tokens_a.grad[:, 1:, :].abs().sum().item()), 0.0)
 
+    def test_pointer_head_positive_routing_and_multi_target_csr_override(self) -> None:
+        """Isolated PointerActionHead: positive index k reads ONLY tokens[:, k + 1, :] and CSR override zeros primary grad."""
+        torch.manual_seed(53)
+        head = PointerActionHead(d_model=32, n_heads=2, emb_dim=8)
+        with torch.no_grad():
+            head.cross_out_proj.weight.zero_()
+            head.cross_out_proj.bias.zero_()
+
+        # B=2, E=6 -> tokens shape (2, 7, 32): slot 0 is [CLS], slot k+1 is entity k.
+        action_raw = torch.randn(2, 2, 7 * 8 + ACTION_SCALAR_DIM)
+        token_mask = torch.ones(2, 7, dtype=torch.bool)
+        action_mask = torch.ones(2, 2, dtype=torch.bool)
+        # Row 0, Action 0: primary=2, secondary=4, multi=[]
+        # Row 0, Action 1: primary=1 (OVERRIDDEN by multi=[0, 3]), secondary=5
+        # Row 1: primary=[0, -1], secondary=[-1, 2], multi=[[], []]
+        pri = torch.tensor([[2, 1], [0, -1]], dtype=torch.long)
+        sec = torch.tensor([[4, 5], [-1, 2]], dtype=torch.long)
+        csr_off = torch.tensor([0, 0, 2, 2, 2, 2], dtype=torch.long)
+        csr_idx = torch.tensor([0, 3], dtype=torch.long)
+
+        # 1. Row 0, Action 0: reads tokens[0, 3] (entity 2) and tokens[0, 5] (entity 4) ONLY.
+        tokens_g0 = torch.randn(2, 7, 32, requires_grad=True)
+        logits_0 = head(action_raw, tokens_g0, token_mask, action_mask, pri, sec, csr_off, csr_idx)
+        logits_0[0, 0].backward()
+        assert tokens_g0.grad is not None
+        self.assertGreater(float(tokens_g0.grad[0, 3].abs().sum().item()), 0.0)  # entity 2 (2 + 1)
+        self.assertGreater(float(tokens_g0.grad[0, 5].abs().sum().item()), 0.0)  # entity 4 (4 + 1)
+        for unselected_seq in (1, 2, 4, 6):
+            self.assertEqual(float(tokens_g0.grad[0, unselected_seq].abs().sum().item()), 0.0)
+        self.assertEqual(float(tokens_g0.grad[1, 1:].abs().sum().item()), 0.0)
+
+        # Perturbing tokens[:, 2] (sequence idx k=2, i.e. entity 1) must NOT affect logits[0, 0] (primary=2 -> seq 3).
+        tokens_p = tokens_g0.detach().clone()
+        with torch.no_grad():
+            tokens_p[0, 2, :] += 100.0
+            logits_p = head(action_raw, tokens_p, token_mask, action_mask, pri, sec, csr_off, csr_idx)
+        torch.testing.assert_close(logits_p[0, 0], logits_0[0, 0], atol=0.0, rtol=0.0)
+
+        # Perturbing tokens[0, 3] (seq idx 2 + 1 = 3) MUST change logits[0, 0].
+        tokens_p2 = tokens_g0.detach().clone()
+        with torch.no_grad():
+            tokens_p2[0, 3, :] += 10.0
+            logits_p2 = head(action_raw, tokens_p2, token_mask, action_mask, pri, sec, csr_off, csr_idx)
+        self.assertGreater(float((logits_p2[0, 0] - logits_0[0, 0]).abs().item()), 0.0)
+
+        # 2. Row 0, Action 1: CSR [0, 3] overrides primary=1; secondary=5 -> grads on seq [1, 4, 6], 0.0 on seq 2 (entity 1)!
+        tokens_g1 = tokens_g0.detach().clone().requires_grad_(True)
+        logits_1 = head(action_raw, tokens_g1, token_mask, action_mask, pri, sec, csr_off, csr_idx)
+        logits_1[0, 1].backward()
+        assert tokens_g1.grad is not None
+        for selected_seq in (1, 4, 6):
+            self.assertGreater(float(tokens_g1.grad[0, selected_seq].abs().sum().item()), 0.0)
+        for unselected_seq in (2, 3, 5):  # seq 2 is overridden primary=1
+            self.assertEqual(float(tokens_g1.grad[0, unselected_seq].abs().sum().item()), 0.0)
+        self.assertEqual(float(tokens_g1.grad[1, 1:].abs().sum().item()), 0.0)
+
+        # Perturbing overridden primary entity 1 (tokens[0, 2]) causes exact 0.0 change in logits[0, 1].
+        tokens_p3 = tokens_g0.detach().clone()
+        with torch.no_grad():
+            tokens_p3[0, 2, :] += 100.0
+            logits_p3 = head(action_raw, tokens_p3, token_mask, action_mask, pri, sec, csr_off, csr_idx)
+        torch.testing.assert_close(logits_p3[0, 1], logits_1[0, 1], atol=0.0, rtol=0.0)
+
+    def test_active_modifier_omits_slot0_card_emb_while_play_area_card_uses_card_emb(self) -> None:
+        """EntityType::PlayAreaOrModifier (5): ActiveModifier omits slot-0 lookup; PlayAreaCard uses card_emb."""
+        from mage_knight_sdk.sim.rl.entity_transformer import encoded_step_to_batch_dict
+
+        torch.manual_seed(61)
+        device = torch.device("cpu")
+        net = EntityTransformerNetwork(emb_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2)
+
+        def _single_play_area_or_modifier_step(is_play_area: bool, is_active_mod: bool, id0: int) -> EncodedStepV2:
+            sc = np.zeros((1, ENTITY_SCALAR_DIM_V2), dtype=np.float32)
+            if is_play_area:
+                sc[0, 0] = 1.0
+            if is_active_mod:
+                sc[0, 1] = 1.0
+            return EncodedStepV2(
+                state_scalars=np.zeros(STATE_SCALAR_DIM_V2, dtype=np.float32),
+                state_ids=np.array([1, 1, 0, 1, 0], dtype=np.int32),
+                entity_types=np.array([5], dtype=np.int32),
+                entity_ids=np.array([[id0, 0, 0]], dtype=np.int32),
+                entity_scalars=sc,
+                action_ids=np.array([[1, 1, 0, 0, 0, 0]], dtype=np.int32),
+                action_scalars=np.zeros((1, ACTION_SCALAR_DIM), dtype=np.float32),
+                action_target_entity_idx=np.array([0], dtype=np.int32),
+                action_secondary_entity_idx=np.array([-1], dtype=np.int32),
+                action_target_offsets=np.array([0, 0], dtype=np.int32),
+                action_target_ids=np.empty(0, dtype=np.int32),
+                action_target_entity_offsets=np.array([0, 0], dtype=np.int32),
+                action_target_entity_indices=np.empty(0, dtype=np.int32),
+            )
+
+        # 1. ActiveModifier with non-card id0 (beyond CARD_VOCAB size) must NOT index card_emb or fail,
+        # and varying id0 must produce exact 0.0 change and 0.0 gradient on vocab embedding tables.
+        mod_step_a = _single_play_area_or_modifier_step(False, True, id0=5)
+        mod_step_b = _single_play_area_or_modifier_step(False, True, id0=9999)
+        net.zero_grad(set_to_none=True)
+        logits_mod_a, val_mod_a = net.forward_batch(encoded_step_to_batch_dict(mod_step_a), device)
+        (logits_mod_a.sum() + val_mod_a.sum()).backward()
+        if net.card_emb.weight.grad is not None:
+            self.assertEqual(float(net.card_emb.weight.grad[5].abs().sum().item()), 0.0)
+        with torch.no_grad():
+            logits_mod_b, val_mod_b = net.forward_batch(encoded_step_to_batch_dict(mod_step_b), device)
+        torch.testing.assert_close(logits_mod_a, logits_mod_b, atol=0.0, rtol=0.0)
+        torch.testing.assert_close(val_mod_a, val_mod_b, atol=0.0, rtol=0.0)
+
+        # 2. PlayAreaCard MUST index self.card_emb[id0] (non-zero gradient on card_emb.weight[3]).
+        card_step = _single_play_area_or_modifier_step(True, False, id0=3)
+        net.zero_grad(set_to_none=True)
+        logits_card, val_card = net.forward_batch(encoded_step_to_batch_dict(card_step), device)
+        (logits_card.sum() + val_card.sum()).backward()
+        assert net.card_emb.weight.grad is not None
+        self.assertGreater(float(net.card_emb.weight.grad[3].abs().sum().item()), 0.0)
+
     def test_sdpa_mask_polarity_zero_entities_bf16_autocast_and_padded_slot_invariance(self) -> None:
         """Edge Case 2: SDPA mask polarity, max_E==0, mixed zero-entity batch, padded noise == 0.0, bf16."""
         from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch

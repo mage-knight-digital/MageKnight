@@ -14,6 +14,37 @@ from mk_python import GameEngine
 from mage_knight_sdk.sim.rl.features import EncodedStepV2
 
 
+def action_encoding_signature(step: EncodedStepV2, idx: int) -> tuple:
+    """Build a canonical v2 signature including vocab IDs, scalars, pointers, and CSR targets."""
+    a_ids = step.action_ids[idx]
+    a_sc = step.action_scalars[idx]
+    v_start = int(step.action_target_offsets[idx])
+    v_end = int(step.action_target_offsets[idx + 1])
+    e_start = int(step.action_target_entity_offsets[idx])
+    e_end = int(step.action_target_entity_offsets[idx + 1])
+    return (
+        int(a_ids[0]),
+        int(a_ids[1]),
+        int(a_ids[2]),
+        int(a_ids[3]),
+        int(a_ids[4]),
+        int(a_ids[5]),
+        int(step.action_target_entity_idx[idx]),
+        int(step.action_secondary_entity_idx[idx]),
+        tuple(int(x) for x in step.action_target_ids[v_start:v_end]),
+        tuple(int(x) for x in step.action_target_entity_indices[e_start:e_end]),
+        tuple(round(float(x), 4) for x in a_sc),
+    )
+
+
+def group_duplicate_actions(step: EncodedStepV2) -> dict[tuple, list[int]]:
+    """Group legal action indices by full v2 encoding signature."""
+    sig_to_indices: dict[tuple, list[int]] = defaultdict(list)
+    for i in range(step.action_count()):
+        sig_to_indices[action_encoding_signature(step, i)].append(i)
+    return sig_to_indices
+
+
 def audit_step(engine: GameEngine, step_num: int):
     """Check one game state for duplicate action encodings. Returns count of duplicate groups."""
     py_enc = engine.encode_step_v2()
@@ -34,17 +65,7 @@ def audit_step(engine: GameEngine, step_num: int):
         except Exception:
             action_jsons.append(f"action_{i}")
 
-    # Group by full encoding signature
-    sig_to_indices: dict[tuple, list[int]] = defaultdict(list)
-    for i in range(step.action_count()):
-        a_ids = step.action_ids[i]
-        a_sc = step.action_scalars[i]
-        sig = (
-            int(a_ids[0]), int(a_ids[1]), int(a_ids[2]),
-            int(a_ids[3]), int(a_ids[4]), int(a_ids[5]),
-            tuple(round(float(x), 4) for x in a_sc),
-        )
-        sig_to_indices[sig].append(i)
+    sig_to_indices = group_duplicate_actions(step)
 
     dup_groups = 0
     for sig, indices in sig_to_indices.items():
@@ -122,16 +143,7 @@ def run_multi_seed_audit(seeds: list[int], max_steps: int = 100):
             es = EncodedStepV2.from_py_encoded(py_enc)
             n = engine.legal_action_count()
 
-            sig_to_indices: dict[tuple, list[int]] = defaultdict(list)
-            for i in range(es.action_count()):
-                a_ids = es.action_ids[i]
-                a_sc = es.action_scalars[i]
-                sig = (
-                    int(a_ids[0]), int(a_ids[1]), int(a_ids[2]),
-                    int(a_ids[3]), int(a_ids[4]), int(a_ids[5]),
-                    tuple(round(float(x), 4) for x in a_sc),
-                )
-                sig_to_indices[sig].append(i)
+            sig_to_indices = group_duplicate_actions(es)
 
             for sig, indices in sig_to_indices.items():
                 if len(indices) > 1:

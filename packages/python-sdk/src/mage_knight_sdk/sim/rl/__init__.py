@@ -7,7 +7,7 @@ from .entity_transformer import (
     PreLNTransformerBlock,
     encoded_step_to_batch_dict,
 )
-from .features import ActionFeatures, EncodedStep, EncodedStepV2, StateFeatures
+from .features import EncodedStepV2
 from .mcts import BatchedMCTS, MCTSConfig, MCTSNode, MCTSSearchReport, MCTSTree
 from .native_rl_runner import (
     EpisodeTrainingStats,
@@ -48,7 +48,6 @@ from .vocabularies import (
 )
 
 __all__ = [
-    "ActionFeatures",
     "ACTION_TYPE_VOCAB",
     "BatchedMCTS",
     "CARD_VOCAB",
@@ -57,7 +56,6 @@ __all__ = [
     "CHECKPOINT_VOCABULARY_VERSION",
     "DistributionalValueHead",
     "ENEMY_VOCAB",
-    "EncodedStep",
     "EncodedStepV2",
     "EntityTransformerNetwork",
     "EpisodeRewardAccumulator",
@@ -78,7 +76,6 @@ __all__ = [
     "SITE_VOCAB",
     "SKILL_VOCAB",
     "SOURCE_VOCAB",
-    "StateFeatures",
     "StepRewardSignals",
     "TERRAIN_VOCAB",
     "StepInfo",

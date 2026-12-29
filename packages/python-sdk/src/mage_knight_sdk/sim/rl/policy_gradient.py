@@ -1035,6 +1035,6 @@ def _resolve_device(requested: str) -> torch.device:
         return torch.device("cuda")
     # MPS (Apple GPU) is deliberately excluded from auto-detection:
     # the CPU↔GPU sync overhead per step far exceeds compute savings
-    # for our small network (~60K params) and tiny batch sizes (5-25).
+    # for our entity transformer (~1.86M default params) and tiny batch sizes (5-25).
     # CPU is ~6x faster end-to-end. Use --device mps to force it.
     return torch.device("cpu")

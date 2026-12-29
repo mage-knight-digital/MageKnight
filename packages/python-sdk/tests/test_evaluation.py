@@ -274,8 +274,20 @@ class TestEvaluationSuite(unittest.TestCase):
             summary = run_suite(suite, eval_policy, root / "results")
             cases = load_cases(root / "results")
 
+        from mage_knight_sdk.termination_codes import (
+            TERMINATION_ENGINE_FAILURE,
+            TERMINATION_HARD_LIMIT,
+            TERMINATION_NATURAL_END,
+        )
+
         self.assertEqual(summary["metrics"]["case_count"], 2)
         self.assertEqual(len(cases), 2)
+        for case in cases:
+            self.assertNotEqual(case["termination_cause"], TERMINATION_ENGINE_FAILURE)
+            self.assertIn(
+                case["termination_cause"],
+                {TERMINATION_NATURAL_END, TERMINATION_HARD_LIMIT},
+            )
         self.assertEqual(summary["manifest"]["policy"]["policy_type"], "checkpoint_greedy")
         self.assertEqual(summary["manifest"]["policy"]["policy_config"]["d_model"], 32)
 

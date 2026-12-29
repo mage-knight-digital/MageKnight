@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -72,6 +73,31 @@ def expand_csr_gather_indices(
 def symexp(x: torch.Tensor) -> torch.Tensor:
     """Inverse of symlog: sign(x) * (exp(|x|) - 1)."""
     return torch.sign(x) * torch.expm1(x.abs())
+
+
+def _pool_masked_csr(
+    offsets: torch.Tensor,
+    action_mask: torch.Tensor,
+    gather_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+    *,
+    batch_size: int,
+    max_actions: int,
+    feature_dim: int,
+    dtype: torch.dtype,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Mean-pool variable-length CSR payloads per valid action slot."""
+    offsets_2d = offsets.reshape(batch_size, max_actions + 1)
+    starts = offsets_2d[:, :-1].reshape(-1)
+    ends = offsets_2d[:, 1:].reshape(-1)
+    counts = (ends - starts).clamp(min=0) * action_mask.reshape(-1).to(torch.long)
+    slot_idx, gather_idx = expand_csr_gather_indices(starts, counts)
+    pooled = torch.zeros(batch_size * max_actions, feature_dim, device=device, dtype=dtype)
+    if slot_idx.numel() > 0:
+        gathered = gather_fn(slot_idx, gather_idx).to(dtype=dtype)
+        pooled.index_add_(0, slot_idx, gathered)
+        pooled = pooled / counts.clamp(min=1).unsqueeze(-1).to(dtype)
+    return pooled, counts
 
 
 class DistributionalValueHead(nn.Module):
@@ -333,23 +359,21 @@ class PointerActionHead(nn.Module):
 
         # Multi-target CSR pointer (SubsetConfirm AttackTargets): overrides primary_ctx when non-empty.
         if target_entity_indices.numel() > 0:
-            ent_offsets_2d = target_entity_offsets.reshape(b, max_a + 1)
-            e_starts = ent_offsets_2d[:, :-1].reshape(-1)
-            e_ends = ent_offsets_2d[:, 1:].reshape(-1)
-            e_counts = (e_ends - e_starts).clamp(min=0) * action_mask.reshape(-1).to(torch.long)
-            slot_idx, gather_idx = expand_csr_gather_indices(e_starts, e_counts)
-            if slot_idx.numel() > 0:
-                b_for_slot = torch.div(slot_idx, max_a, rounding_mode="floor")
-                gathered_multi = tokens[b_for_slot, target_entity_indices[gather_idx] + 1]
-                multi_sum = torch.zeros(
-                    b * max_a, self.d_model, device=device, dtype=tokens.dtype,
-                )
-                multi_sum.index_add_(0, slot_idx, gathered_multi)
-                multi_mean = (
-                    multi_sum / e_counts.clamp(min=1).unsqueeze(-1).to(tokens.dtype)
-                ).view(b, max_a, self.d_model)
-                has_multi = (e_counts > 0).view(b, max_a, 1)
-                primary_ctx = torch.where(has_multi, multi_mean, primary_ctx)
+            multi_mean, e_counts = _pool_masked_csr(
+                target_entity_offsets,
+                action_mask,
+                lambda slot_idx, gather_idx: tokens[
+                    torch.div(slot_idx, max_a, rounding_mode="floor"),
+                    target_entity_indices[gather_idx] + 1,
+                ],
+                batch_size=b,
+                max_actions=max_a,
+                feature_dim=self.d_model,
+                dtype=tokens.dtype,
+                device=device,
+            )
+            has_multi = (e_counts > 0).view(b, max_a, 1)
+            primary_ctx = torch.where(has_multi, multi_mean.view(b, max_a, self.d_model), primary_ctx)
 
         # Secondary pointer (AssignBanner, AssignDamageToUnit, UseBannerFear).
         has_secondary = (secondary_entity_idx >= 0) & action_mask
@@ -465,15 +489,18 @@ class EntityTransformerNetwork(nn.Module):
         id1 = safe_ids[..., 1]
         id2 = safe_ids[..., 2]
 
-        # Slot 0: Terrain (Hex), Card (Hand/Deck/Discard/PlayArea/Modifier/CardOffer),
+        # Slot 0: Terrain (Hex), Card (Hand/Deck/Discard/PlayAreaCard/CardOffer),
         # Unit (Unit/UnitOffer), Skill (Skill/InteractiveSkill/SkillOffer),
         # Enemy (CombatEnemy/KeptEnemy), Hero (OtherPlayer).
+        # ActiveModifier (`safe_et == 5` with `s[1] > 0.5`) stores CARD_VOCAB/SKILL_VOCAB/SITE_VOCAB
+        # indices in slot 0 without a source-vocab discriminator; omit slot-0 lookup here because its
+        # duration/scope/applies-to/effect are already encoded in `entity_scalars`.
         is_terrain_0 = entity_mask & (safe_et == 0)
         is_card_0 = entity_mask & (
             (safe_et == 2)
             | (safe_et == 3)
             | (safe_et == 4)
-            | ((safe_et == 5) & ((entity_scalars[..., 0] > 0.5) | (entity_scalars[..., 1] > 0.5)))
+            | ((safe_et == 5) & (entity_scalars[..., 0] > 0.5))
             | (
                 (safe_et == 8)
                 & (
@@ -613,26 +640,22 @@ class EntityTransformerNetwork(nn.Module):
         action_mask = torch.arange(max_m, device=device).unsqueeze(0) < ac_t.unsqueeze(1)
 
         target_ids_t = _to_long_tensor(batch_dict["action_target_ids"], device)
-        flat_targets = torch.zeros(
-            b * max_m, self.emb_dim, device=device, dtype=self.enemy_emb.weight.dtype,
-        )
         if target_ids_t.numel() > 0:
-            offsets_2d = _to_long_tensor(
-                batch_dict["action_target_offsets"], device,
-            ).reshape(b, max_m + 1)
-            starts = offsets_2d[:, :-1].reshape(-1)
-            ends = offsets_2d[:, 1:].reshape(-1)
-            counts = (ends - starts).clamp(min=0) * action_mask.reshape(-1).to(torch.long)
-            slot_idx, gather_idx = expand_csr_gather_indices(starts, counts)
-            if slot_idx.numel() > 0:
-                gathered_embs = self.enemy_emb(target_ids_t[gather_idx])
-                flat_targets = torch.zeros(
-                    b * max_m, self.emb_dim, device=device, dtype=gathered_embs.dtype,
-                )
-                flat_targets.index_add_(0, slot_idx, gathered_embs)
-                flat_targets = (
-                    flat_targets / counts.clamp(min=1).unsqueeze(-1).to(flat_targets.dtype)
-                )
+            offsets_t = _to_long_tensor(batch_dict["action_target_offsets"], device)
+            flat_targets, _ = _pool_masked_csr(
+                offsets_t,
+                action_mask,
+                lambda _slot_idx, gather_idx: self.enemy_emb(target_ids_t[gather_idx]),
+                batch_size=b,
+                max_actions=max_m,
+                feature_dim=self.emb_dim,
+                dtype=self.enemy_emb.weight.dtype,
+                device=device,
+            )
+        else:
+            flat_targets = torch.zeros(
+                b * max_m, self.emb_dim, device=device, dtype=self.enemy_emb.weight.dtype,
+            )
 
         action_raw = torch.cat(
             [
