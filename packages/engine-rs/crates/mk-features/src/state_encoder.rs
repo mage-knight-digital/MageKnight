@@ -6,7 +6,7 @@ use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
 use mk_data::enemies::attack_count;
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_engine::combat_resolution::{
-    add_elements, can_attack_player, effective_block_elements_for_enemy, effective_enemy_armor,
+    can_attack_player, effective_block_elements_for_enemy, effective_enemy_armor,
     effective_enemy_attack, enemy_definition, enemy_has_resistance, evaluate_attack_result,
     evaluate_block,
 };
@@ -505,9 +505,9 @@ fn extract_combat(
     // WHY: Delegate combat attack/block evaluation directly to mk_engine::combat_resolution
     // instead of summing CombatAccumulator fields locally so phase pools, AddSiegeToAttacks
     // mirroring, fortification, resistances, Swift 2x, Cold Toughness, Cumbersome, and city
-    // modifiers cannot drift from engine resolution rules.
+    // modifiers cannot drift from engine resolution rules. PvE block resolution reads only
+    // `block_elements` (`swift_block_elements` is PvP-only).
     let acc = &player.combat_accumulator;
-    let raw_block = add_elements(&acc.block_elements, &acc.swift_block_elements);
     let attack_type = combat.declared_attack_type.unwrap_or(
         if combat.phase == CombatPhase::RangedSiege {
             CombatType::Siege
@@ -521,6 +521,7 @@ fn extract_combat(
         let armor = def.map_or(0, |d| {
             effective_enemy_armor(combat, enemy, d, &state.active_modifiers, &player.id, 0)
         });
+        let can_attack = can_attack_player(combat, enemy, &player.id, &state.active_modifiers);
 
         let (
             attack_damage,
@@ -556,7 +557,7 @@ fn extract_combat(
                         Element::ColdFire => [0.0, 0.0, 0.0, 1.0],
                     };
                     let eff_block_elems = effective_block_elements_for_enemy(
-                        &raw_block,
+                        &acc.block_elements,
                         d,
                         &state.active_modifiers,
                         &player.id,
@@ -565,15 +566,18 @@ fn extract_combat(
                         evaluate_block(&eff_block_elems, atk.damage, atk.element, atk.is_swift);
                     let eff_b = block_res.effective_block as f32;
                     let req_b = block_res.required as f32;
+                    // Match `mk_engine::legal_actions::combat::enumerate_block_declarations`:
+                    // requires `can_attack_player` and non-zero effective block elements.
                     let can_b = f32::from(
-                        !enemy.is_defeated
+                        can_attack
+                            && eff_block_elems.total() > 0
                             && !enemy.attack_is_prevented(idx)
                             && (atk.damage > 0 || atk.reduced_to_zero)
                             && block_res.success,
                     );
                     let prog_b = if block_res.required > 0 {
                         (eff_b / req_b).min(1.0)
-                    } else if atk.reduced_to_zero {
+                    } else if can_attack && atk.reduced_to_zero {
                         1.0
                     } else {
                         0.0
@@ -597,7 +601,7 @@ fn extract_combat(
             active_enemy_count += 1;
             total_armor += armor;
             if let Some(d) = def {
-                if can_attack_player(combat, enemy, &player.id, &state.active_modifiers) {
+                if can_attack {
                     for i in 0..attack_count(d) {
                         if !enemy.attack_is_prevented(i) {
                             total_attack += effective_enemy_attack(
@@ -1394,13 +1398,45 @@ mod tests {
             created_at_round: 1,
             created_by_player_id: pid.clone(),
         });
-        // Add Fire swift_block_elements = 2 (efficient vs Ice -> +2, total = 4 + 2 = 6 >= 6!).
-        state.players[0].combat_accumulator.swift_block_elements.fire = 2;
+        // Add Fire block_elements = 2 (efficient vs Ice -> +2, total = 4 + 2 = 6 >= 6!)
+        // and verify exact parity with live `DeclareBlock` legality.
+        state.players[0].combat_accumulator.block_elements.fire = 2;
         let f2 = encode_state(&state, 0);
         let frz2 = &f2.combat_enemy_scalars[0];
-        assert_eq!(frz2[16], scale(6.0, 20.0), "ColdToughness +4 Ice (ineff) + 2 Fire swift_block = 6");
+        assert_eq!(frz2[16], scale(6.0, 20.0), "ColdToughness +4 Ice (ineff) + 2 Fire block = 6");
         assert_eq!(frz2[17], 1.0, "6 >= 6 can_block");
         assert_eq!(frz2[19], 1.0, "block_progress = 1.0");
+        let legal_blk = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal_blk.actions.iter().any(|a| matches!(a, LegalAction::DeclareBlock { .. })),
+            "can_block == 1.0 must agree with DeclareBlock legality"
+        );
+
+        // EnemySkipAttack modifier prevents blocking even when block is sufficient.
+        let frz_iid = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        const MOD_SKIP_ATK: &str = "test_skip_attack";
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_SKIP_ATK),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_DETERMINATION),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: frz_iid.as_str().to_string(),
+            },
+            effect: ModifierEffect::EnemySkipAttack,
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+        let f_skip = encode_state(&state, 0);
+        assert_eq!(f_skip.combat_enemy_scalars[0][17], 0.0, "EnemySkipAttack clears can_block");
+        let legal_skip = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal_skip.actions.iter().any(|a| matches!(a, LegalAction::DeclareBlock { .. })),
+            "EnemySkipAttack must also suppress DeclareBlock"
+        );
+        state.active_modifiers.pop();
 
         // 3. Blue City adds +2 to Ice attack (3 -> 5, Swift req_block = 10); Red City grants Brutal to Physical attacker.
         state.combat.as_mut().unwrap().city_color = Some(BasicManaColor::Blue);
@@ -1441,7 +1477,9 @@ mod tests {
         assert_eq!(st[12], 1.0, "Red city grants Brutal to Physical attacker");
         assert_eq!(st[18], scale(4.0, 20.0), "req_block = 4 after Cumbersome -3");
 
-        // Cumbersome reduced all the way to 0 -> reduced_to_zero=true -> can_block=1.0, block_progress=1.0.
+        // Cumbersome reduced all the way to 0:
+        // - With 0 block elements: block_progress=1.0 (neutralized), can_block=0.0 (matching DeclareBlock).
+        // - With >0 block elements: can_block=1.0 (matching DeclareBlock).
         cumb_state
             .combat
             .as_mut()
@@ -1450,11 +1488,28 @@ mod tests {
             .entry(st_iid)
             .or_default()
             .insert(0, 7);
-        let f_zero = encode_state(&cumb_state, 0);
-        let st0 = &f_zero.combat_enemy_scalars[0];
+        let cumb_undo = UndoStack::new();
+        let f_zero_no_blk = encode_state(&cumb_state, 0);
+        let st0 = &f_zero_no_blk.combat_enemy_scalars[0];
         assert_eq!(st0[1], 0.0, "Cumbersome -7 reduces attack to 0");
-        assert_eq!(st0[17], 1.0, "reduced_to_zero enemy can be blocked with 0 block");
+        assert_eq!(st0[17], 0.0, "0 block elements -> no DeclareBlock offered");
         assert_eq!(st0[19], 1.0, "reduced_to_zero block_progress = 1.0");
+        assert!(
+            !enumerate_legal_actions_with_undo(&cumb_state, 0, &cumb_undo)
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::DeclareBlock { .. }))
+        );
+
+        cumb_state.players[0].combat_accumulator.block_elements.physical = 1;
+        let f_zero_with_blk = encode_state(&cumb_state, 0);
+        assert_eq!(f_zero_with_blk.combat_enemy_scalars[0][17], 1.0, ">0 block elements -> DeclareBlock legal");
+        assert!(
+            enumerate_legal_actions_with_undo(&cumb_state, 0, &cumb_undo)
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::DeclareBlock { .. }))
+        );
     }
 
     #[test]
@@ -1573,20 +1628,23 @@ mod tests {
         });
 
         // Cleared rampaging hex (metadata retained, hex.enemies empty): must emit 0 enemies and has_enemies = 0.
-        let cleared_coord = HexCoord::new(0, 1);
-        if let Some(cleared_hex) = state.map.hexes.get_mut(&cleared_coord.key()) {
-            cleared_hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
-            cleared_hex.site = Some(Site {
-                site_type: SiteType::Village,
-                owner: None,
-                is_conquered: false,
-                is_burned: false,
-                is_secret: false,
-                city_color: None,
-                mine_color: None,
-                deep_mine_colors: None,
-            });
-        }
+        let cleared_coord = HexCoord::new(1, -1);
+        let cleared_hex = state
+            .map
+            .hexes
+            .get_mut(&cleared_coord.key())
+            .expect("starting tile should contain (1, -1)");
+        cleared_hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        cleared_hex.site = Some(Site {
+            site_type: SiteType::Village,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
 
         let features = encode_state(&state, 0);
         assert_eq!(features.map_enemy_ids.len(), 1, "must emit exactly 1 map enemy (no <UNK> duplicate)");
@@ -1612,16 +1670,19 @@ mod tests {
         );
         assert_eq!(features.visible_site_scalars[active_site_idx][5], 1.0, "active rampaging site flag");
 
-        if let Some(cleared_site_idx) = state
+        let cleared_site_idx = state
             .map
             .hexes
             .values()
             .filter(|h| h.site.is_some())
             .position(|h| h.coord == cleared_coord)
-        {
-            assert_eq!(features.visible_site_scalars[cleared_site_idx][3], 0.0);
-            assert_eq!(features.visible_site_scalars[cleared_site_idx][5], 0.0, "cleared rampaging hex has is_rampaging=0");
-        }
+            .expect("cleared rampaging hex site should be present");
+        assert_eq!(features.visible_site_scalars[cleared_site_idx][3], 0.0);
+        assert_eq!(
+            features.visible_site_scalars[cleared_site_idx][5],
+            0.0,
+            "cleared rampaging hex has is_rampaging=0"
+        );
     }
 
     #[test]

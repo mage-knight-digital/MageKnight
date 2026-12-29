@@ -1334,9 +1334,10 @@ fn populate_action_features(
                 .sum();
             scalars[SLOT_AMOUNT] = scale(self_total as f32, 10.0);
             scalars[SLOT_COST] = scale(invited_player_idxs.len() as f32, 5.0);
-            scalars[SLOT_CHOICE_INDEX] = coop_split_choice_index(
+            scalars[SLOT_CHOICE_INDEX] = coop_city_split_choice_index(
+                player_idx,
                 invited_player_idxs,
-                distribution.iter().map(|&(idx, count)| (idx, count, 0)),
+                distribution,
             );
         }
         LegalAction::ProposeVolkareCoop {
@@ -1362,11 +1363,10 @@ fn populate_action_features(
                 .sum();
             scalars[SLOT_AMOUNT] = scale(self_total as f32, 10.0);
             scalars[SLOT_COST] = scale(invited_player_idxs.len() as f32, 5.0);
-            scalars[SLOT_CHOICE_INDEX] = coop_split_choice_index(
+            scalars[SLOT_CHOICE_INDEX] = coop_volkare_split_choice_index(
+                player_idx,
                 invited_player_idxs,
-                distribution
-                    .iter()
-                    .map(|e| (e.player_idx, e.elite_count, e.common_count)),
+                distribution,
             );
         }
 
@@ -1587,15 +1587,31 @@ fn faction_token_choice_index(token_id: &str) -> Option<f32> {
         .map(|idx| scale(idx as f32, ALL_FACTION_TOKENS.len() as f32))
 }
 
-fn coop_split_choice_index(
+/// Map invited player indices (`!= proposer_idx`) into a compact 3-bit mask for up to 4 players.
+fn coop_invited_mask_3bit(proposer_idx: usize, invited: &[usize]) -> Option<u32> {
+    let mut mask = 0u32;
+    for &idx in invited {
+        if idx == proposer_idx {
+            continue;
+        }
+        let slot = if idx < proposer_idx { idx } else { idx - 1 };
+        if slot >= 3 {
+            return None;
+        }
+        mask |= 1u32 << slot;
+    }
+    Some(mask)
+}
+
+fn coop_hash_fallback(
     invited: &[usize],
     split: impl IntoIterator<Item = (usize, u32, u32)>,
 ) -> f32 {
-    let mut hash: u32 = 0x811c_9dc5;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |v: u32| {
         for b in v.to_le_bytes() {
-            hash ^= u32::from(b);
-            hash = hash.wrapping_mul(0x0100_0193);
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
     };
     mix(invited.len() as u32);
@@ -1603,12 +1619,89 @@ fn coop_split_choice_index(
         mix(idx as u32);
     }
     mix(0xff_ff_ff_ff);
-    for (player_idx, a, b) in split {
-        mix(player_idx as u32);
+    for (p_idx, a, b) in split {
+        mix(p_idx as u32);
         mix(a);
         mix(b);
     }
     (hash % 49_999) as f32 / 10_000.0
+}
+
+/// Bijective split key for city `ProposeCooperativeAssault` (given `self_total` in `SLOT_AMOUNT`
+/// and `invited.len()` in `SLOT_COST`). Covers all 2P–4P cities up to 15 enemies with zero collisions.
+fn coop_city_split_choice_index(
+    proposer_idx: usize,
+    invited: &[usize],
+    distribution: &[(usize, u32)],
+) -> f32 {
+    if let Some(mask) = coop_invited_mask_3bit(proposer_idx, invited) {
+        let count_for = |p_idx: usize| -> u32 {
+            distribution
+                .iter()
+                .filter(|&&(idx, _)| idx == p_idx)
+                .map(|&(_, c)| c)
+                .sum()
+        };
+        let key = match invited {
+            [] | [_] => Some(mask),
+            [p0, _] => {
+                let c0 = count_for(*p0);
+                (c0 < 16).then_some(mask * 16 + c0)
+            }
+            [p0, p1, _] => {
+                let c0 = count_for(*p0);
+                let c1 = count_for(*p1);
+                (c0 < 16 && c1 < 16).then_some((mask * 16 + c0) * 16 + c1)
+            }
+            _ => None,
+        };
+        if let Some(k) = key {
+            return k as f32 / 10_000.0;
+        }
+    }
+    coop_hash_fallback(
+        invited,
+        distribution.iter().map(|&(idx, count)| (idx, count, 0)),
+    )
+}
+
+/// Bijective split key for `ProposeVolkareCoop` (given `self_total` in `SLOT_AMOUNT` and
+/// `invited.len()` in `SLOT_COST`). Covers all 2P and 3P Volkare dial levels (1..=15) with
+/// guaranteed zero collisions (`<= 32_767 / 10_000.0`).
+fn coop_volkare_split_choice_index(
+    proposer_idx: usize,
+    invited: &[usize],
+    distribution: &[mk_types::state::VolkareCoopDistributionEntry],
+) -> f32 {
+    if let Some(mask) = coop_invited_mask_3bit(proposer_idx, invited) {
+        let counts_for = |p_idx: usize| -> (u32, u32) {
+            distribution
+                .iter()
+                .filter(|e| e.player_idx == p_idx)
+                .fold((0, 0), |(e_acc, c_acc), e| {
+                    (e_acc + e.elite_count, c_acc + e.common_count)
+                })
+        };
+        let (self_e, _) = counts_for(proposer_idx);
+        let key = match invited {
+            [] | [_] => (self_e < 16).then_some(mask * 16 + self_e),
+            [p0, _] => {
+                let (e0, c0) = counts_for(*p0);
+                (self_e < 16 && e0 < 16 && c0 < 16)
+                    .then_some(((mask * 16 + self_e) * 16 + e0) * 16 + c0)
+            }
+            _ => None,
+        };
+        if let Some(k) = key {
+            return k as f32 / 10_000.0;
+        }
+    }
+    coop_hash_fallback(
+        invited,
+        distribution
+            .iter()
+            .map(|e| (e.player_idx, e.elite_count, e.common_count)),
+    )
 }
 
 fn set_mana_color_one_hot(scalars: &mut [f32], color: ManaColor) {
@@ -4354,27 +4447,130 @@ mod tests {
         assert_all_distinct("ProposeCooperativeAssault", &prop_city);
 
         mk_engine::volkare::spawn_volkare(&mut state, Some(HexCoord::new(1, -1)), VolkareMovementMode::Moving);
-        let prop_volk = encode_actions(
+        // Pin all Volkare dial level 8 (elite=3, common=3) and level 15 (elite=5, common=7) 2P splits
+        // plus representative 3P splits for strict zero collisions (including equal self_total pairs).
+        let mut volk_lvl8 = Vec::new();
+        for e0 in 0..=3u32 {
+            for c0 in 0..=3u32 {
+                let s0 = e0 + c0;
+                let s1 = 6 - s0;
+                if s0 > 0 && s1 > 0 {
+                    volk_lvl8.push(LegalAction::ProposeVolkareCoop {
+                        invited_player_idxs: vec![1],
+                        distribution: vec![
+                            VolkareCoopDistributionEntry { player_idx: 0, elite_count: e0, common_count: c0 },
+                            VolkareCoopDistributionEntry { player_idx: 1, elite_count: 3 - e0, common_count: 3 - c0 },
+                        ],
+                    });
+                }
+            }
+        }
+        assert_all_distinct("ProposeVolkareCoop level 8 all 2P splits", &encode_actions(&state, 0, &volk_lvl8));
+
+        let mut volk_lvl15 = Vec::new();
+        for e0 in 0..=5u32 {
+            for c0 in 0..=7u32 {
+                let s0 = e0 + c0;
+                let s1 = 12 - s0;
+                if s0 > 0 && s1 > 0 {
+                    volk_lvl15.push(LegalAction::ProposeVolkareCoop {
+                        invited_player_idxs: vec![1],
+                        distribution: vec![
+                            VolkareCoopDistributionEntry { player_idx: 0, elite_count: e0, common_count: c0 },
+                            VolkareCoopDistributionEntry { player_idx: 1, elite_count: 5 - e0, common_count: 7 - c0 },
+                        ],
+                    });
+                }
+            }
+        }
+        assert_all_distinct("ProposeVolkareCoop level 15 all 2P splits", &encode_actions(&state, 0, &volk_lvl15));
+
+        let volk_3p = encode_actions(
             &state,
             0,
             &[
                 LegalAction::ProposeVolkareCoop {
-                    invited_player_idxs: vec![1],
+                    invited_player_idxs: vec![1, 2],
                     distribution: vec![
                         VolkareCoopDistributionEntry { player_idx: 0, elite_count: 1, common_count: 1 },
-                        VolkareCoopDistributionEntry { player_idx: 1, elite_count: 0, common_count: 2 },
+                        VolkareCoopDistributionEntry { player_idx: 1, elite_count: 1, common_count: 1 },
+                        VolkareCoopDistributionEntry { player_idx: 2, elite_count: 1, common_count: 1 },
                     ],
                 },
                 LegalAction::ProposeVolkareCoop {
-                    invited_player_idxs: vec![1],
+                    invited_player_idxs: vec![1, 2],
                     distribution: vec![
-                        VolkareCoopDistributionEntry { player_idx: 0, elite_count: 0, common_count: 2 },
+                        VolkareCoopDistributionEntry { player_idx: 0, elite_count: 1, common_count: 1 },
+                        VolkareCoopDistributionEntry { player_idx: 1, elite_count: 2, common_count: 0 },
+                        VolkareCoopDistributionEntry { player_idx: 2, elite_count: 0, common_count: 2 },
+                    ],
+                },
+                LegalAction::ProposeVolkareCoop {
+                    invited_player_idxs: vec![1, 2],
+                    distribution: vec![
+                        VolkareCoopDistributionEntry { player_idx: 0, elite_count: 2, common_count: 0 },
                         VolkareCoopDistributionEntry { player_idx: 1, elite_count: 1, common_count: 1 },
+                        VolkareCoopDistributionEntry { player_idx: 2, elite_count: 0, common_count: 2 },
                     ],
                 },
             ],
         );
-        assert_all_distinct("ProposeVolkareCoop", &prop_volk);
+        assert_all_distinct("ProposeVolkareCoop 3P splits", &volk_3p);
+    }
+
+    /// True ONLY when two legal actions are duplicate copies of the exact same card/unit
+    /// differing solely in hand/offer/discard index (never waives distinct mana colors,
+    /// targets, or other payload fields).
+    fn actions_are_benign_duplicate_copies(
+        state: &GameState,
+        player_idx: usize,
+        a: &LegalAction,
+        b: &LegalAction,
+    ) -> bool {
+        let player = &state.players[player_idx];
+        match (a, b) {
+            (
+                LegalAction::PlayCardBasic { card_id: c1, .. },
+                LegalAction::PlayCardBasic { card_id: c2, .. },
+            ) => c1 == c2,
+            (
+                LegalAction::PlayCardPowered { card_id: c1, mana_color: m1, .. },
+                LegalAction::PlayCardPowered { card_id: c2, mana_color: m2, .. },
+            ) => c1 == c2 && m1 == m2,
+            (
+                LegalAction::PlayCardSideways { card_id: c1, sideways_as: s1, .. },
+                LegalAction::PlayCardSideways { card_id: c2, sideways_as: s2, .. },
+            ) => c1 == c2 && s1 == s2,
+            (
+                LegalAction::CompleteRest { discard_hand_index: Some(i1) },
+                LegalAction::CompleteRest { discard_hand_index: Some(i2) },
+            ) => player.hand.get(*i1).is_some() && player.hand.get(*i1) == player.hand.get(*i2),
+            (
+                LegalAction::ResolveDecompose { hand_index: i1 },
+                LegalAction::ResolveDecompose { hand_index: i2 },
+            )
+            | (
+                LegalAction::ResolveMaximalEffect { hand_index: i1 },
+                LegalAction::ResolveMaximalEffect { hand_index: i2 },
+            ) => player.hand.get(*i1).is_some() && player.hand.get(*i1) == player.hand.get(*i2),
+            (
+                LegalAction::BuySpell { card_id: c1, mana_color: m1, .. },
+                LegalAction::BuySpell { card_id: c2, mana_color: m2, .. },
+            ) => c1 == c2 && m1 == m2,
+            (
+                LegalAction::LearnAdvancedAction { card_id: c1, .. },
+                LegalAction::LearnAdvancedAction { card_id: c2, .. },
+            )
+            | (
+                LegalAction::BuyCityAdvancedAction { card_id: c1, .. },
+                LegalAction::BuyCityAdvancedAction { card_id: c2, .. },
+            ) => c1 == c2,
+            (
+                LegalAction::RecruitUnit { unit_id: u1, influence_cost: c1, use_bonds_of_loyalty: b1, .. },
+                LegalAction::RecruitUnit { unit_id: u2, influence_cost: c2, use_bonds_of_loyalty: b2, .. },
+            ) => u1 == u2 && c1 == c2 && b1 == b2,
+            _ => false,
+        }
     }
 
     #[test]
@@ -4402,11 +4598,10 @@ mod tests {
                 }
                 for indices in groups.values() {
                     if indices.len() > 1 {
-                        // Match `audit_encodings.py` benign check: identical known card_id
-                        // (e.g. two copies of March in hand).
-                        let first_card = encoded[indices[0]].card_id;
-                        let benign = first_card > 0
-                            && indices.iter().all(|&i| encoded[i].card_id == first_card);
+                        let first = &legal.actions[indices[0]];
+                        let benign = indices[1..].iter().all(|&i| {
+                            actions_are_benign_duplicate_copies(&state, 0, first, &legal.actions[i])
+                        });
                         assert!(
                             benign,
                             "Collision bug on seed={seed} step={step}: {:?}",
@@ -4415,9 +4610,10 @@ mod tests {
                     }
                 }
                 let action = legal.actions[0].clone();
-                if apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).is_err() {
-                    break;
-                }
+                apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch)
+                    .unwrap_or_else(|err| {
+                        panic!("apply_legal_action failed on seed={seed} step={step} action={action:?}: {err:?}")
+                    });
             }
         }
     }
