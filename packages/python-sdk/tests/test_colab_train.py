@@ -565,10 +565,22 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             )
             self.assertEqual(allowed, fake_mount / "mage-knight-rl" / "runs" / "solo-v1")
 
+            # An ordinary local directory (e.g. left over from --allow-unmounted-drive) must
+            # still be rejected when Drive is not actually mounted.
             fake_mount.mkdir(parents=True)
-            mounted = colab_train.resolve_checkpoint_dir(
-                None, "solo-v1", drive_mount=fake_mount,
-            )
+            with self.assertRaisesRegex(RuntimeError, "drive.mount"):
+                colab_train.resolve_checkpoint_dir(
+                    None, "solo-v1", drive_mount=fake_mount,
+                )
+
+            with patch.object(
+                colab_train.os.path,
+                "ismount",
+                side_effect=lambda p: Path(p) == fake_mount.parent,
+            ):
+                mounted = colab_train.resolve_checkpoint_dir(
+                    None, "solo-v1", drive_mount=fake_mount,
+                )
             self.assertEqual(mounted, fake_mount / "mage-knight-rl" / "runs" / "solo-v1")
 
     def test_gcs_sync_preserves_newer_local_files_handles_empty_prefix_and_excludes_tmp(self) -> None:

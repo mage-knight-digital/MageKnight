@@ -336,12 +336,19 @@ def resolve_checkpoint_dir(
     # Resolve both paths (including symlinks and `..` segments on non-existent leaves)
     # so relative paths from `/content` or symlinked roots are checked accurately against Drive.
     normalized_target = target.expanduser().resolve()
-    normalized_drive_root = drive_mount.expanduser().resolve().parent
+    normalized_drive_mount = drive_mount.expanduser().resolve()
+    normalized_drive_root = normalized_drive_mount.parent
     is_under_drive = (
         normalized_target == normalized_drive_root
         or normalized_drive_root in normalized_target.parents
     )
-    if is_under_drive and not allow_unmounted_drive and not drive_mount.exists():
+    # Check actual mount status (not just directory existence) so a leftover local folder
+    # from a previous `--allow-unmounted-drive` run cannot silently bypass the guard.
+    drive_is_mounted = normalized_drive_mount.is_dir() and (
+        os.path.ismount(normalized_drive_mount)
+        or os.path.ismount(normalized_drive_root)
+    )
+    if is_under_drive and not allow_unmounted_drive and not drive_is_mounted:
         raise RuntimeError(
             f"Google Drive does not appear to be mounted at {drive_mount}.\n"
             "Mount Drive first in a Colab cell:\n"

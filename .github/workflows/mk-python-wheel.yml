@@ -196,6 +196,7 @@ jobs:
     concurrency:
       group: mk-python-wheel-publish
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Download mk_python wheel artifact
         uses: actions/download-artifact@v8
@@ -239,13 +240,23 @@ jobs:
 
           if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             # Prevent an out-of-order slower main build from moving mk-python-latest backward.
-            published_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" --jq '.object.sha' 2>/dev/null || true)"
-            published_type="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" --jq '.object.type' 2>/dev/null || true)"
-            if [[ "${published_type}" == "tag" && -n "${published_sha}" ]]; then
-              published_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${published_sha}" --jq '.object.sha' 2>/dev/null || true)"
+            # Fail loudly if the tag lookup or ancestry check fails rather than risking regression.
+            ref_json="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}")"
+            published_sha="$(jq -r '.object.sha' <<< "${ref_json}")"
+            published_type="$(jq -r '.object.type' <<< "${ref_json}")"
+            if [[ "${published_type}" == "tag" ]]; then
+              published_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${published_sha}" --jq '.object.sha')"
             fi
-            if [[ -n "${published_sha}" && "${published_sha}" != "${GITHUB_SHA}" ]]; then
-              compare_status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${published_sha}" --jq '.status' 2>/dev/null || true)"
+            if [[ -z "${published_sha}" || "${published_sha}" == "null" ]]; then
+              echo "ERROR: failed to resolve published commit SHA for ${RELEASE_TAG}" >&2
+              exit 1
+            fi
+            if [[ "${published_sha}" != "${GITHUB_SHA}" ]]; then
+              compare_status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${published_sha}" --jq '.status')"
+              if [[ -z "${compare_status}" || "${compare_status}" == "null" ]]; then
+                echo "ERROR: failed to compare ${GITHUB_SHA} against published ${published_sha}" >&2
+                exit 1
+              fi
               if [[ "${compare_status}" == "ahead" ]]; then
                 echo "Skipping publish: ${RELEASE_TAG} is already at newer descendant commit ${published_sha} (ahead of ${GITHUB_SHA})."
                 exit 0
