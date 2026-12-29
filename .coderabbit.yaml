@@ -22,6 +22,7 @@ reviews:
       - "!packages/engine-rs/Cargo.lock"
       - "!packages/client/public/**"
       - "!packages/client/src/rust/generated/**"
+      - "!packages/engine-rs/crates/mk-engine/tests/fixtures/*_main.json"
       - "!**/dist/**"
     profile: chill
 version: 3
