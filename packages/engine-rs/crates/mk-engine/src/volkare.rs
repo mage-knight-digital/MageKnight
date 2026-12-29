@@ -949,9 +949,9 @@ fn withdraw_heroes_on_volkare_hex(
             crate::movement::is_multi_hero_space(state, n)
                 || crate::pvp::other_players_on_hex(state, player_idx, n).is_empty()
         };
-        // WHY: Prefer safe came_from (Tier 2) and unoccupied passable non-Ocean hexes
-        // (Tier 3) before falling back onto an ally's single-occupancy hex (Tier 4),
-        // avoiding unnecessary hero stacking when Volkare displaces a hero.
+        // WHY: Step down quality levels monotonically (Safe -> Passable & Unoccupied ->
+        // Passable -> Any Revealed), preferring non-came_from within each level so Volkare
+        // displacement avoids hero stacking and impassable terrain whenever possible.
         let safe = candidates_excl
             .iter()
             .copied()
@@ -967,12 +967,12 @@ fn withdraw_heroes_on_volkare_hex(
                     .copied()
                     .find(|&n| is_passable(n) && is_unoccupied_or_multi_hero(n))
             })
-            .or_else(|| candidates_excl.iter().copied().find(|&n| is_passable(n)))
             .or_else(|| {
                 all_candidates
                     .into_iter()
                     .find(|&n| is_passable(n) && is_unoccupied_or_multi_hero(n))
             })
+            .or_else(|| candidates_excl.iter().copied().find(|&n| is_passable(n)))
             .or_else(|| all_candidates.into_iter().find(|&n| is_passable(n)))
             .or_else(|| {
                 all_candidates

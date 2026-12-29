@@ -1280,14 +1280,16 @@ fn volkare_withdrawal_prefers_safe_came_from_and_unoccupied_non_ocean_over_ally(
         "Tier 4 must pick ally-occupied passable hex over Ocean"
     );
 
-    // Case D (Tier 5): all candidates_excl are Lakes/Ocean, came_from is unoccupied unconquered
-    // Keep -> picks came_from rather than Ocean/Lake.
+    // Case D (Tier 4): candidates_excl has ally-occupied Plains (NE) + Ocean/Lakes, while
+    // came_from is an unoccupied passable unconquered Keep -> picks unoccupied came_from
+    // rather than stacking onto ally or dropping onto Ocean.
     let mut state_d = setup_coop_return(
         153,
         &[Hero::Arythea, Hero::Tovak],
         VolkareDifficultyConfig::default(),
     );
     state_d.map.hexes.clear();
+    let ally_ne = target.neighbor(HexDirection::NE);
     insert_plain_hex(
         &mut state_d,
         origin,
@@ -1303,12 +1305,13 @@ fn volkare_withdrawal_prefers_safe_came_from_and_unoccupied_non_ocean_over_ally(
         }),
     );
     insert_plain_hex(&mut state_d, target, None);
-    insert_terrain_hex(&mut state_d, target.neighbor(HexDirection::NE), Terrain::Ocean, None);
-    for dir in [HexDirection::E, HexDirection::SE, HexDirection::SW, HexDirection::W] {
+    insert_plain_hex(&mut state_d, ally_ne, None);
+    insert_terrain_hex(&mut state_d, target.neighbor(HexDirection::E), Terrain::Ocean, None);
+    for dir in [HexDirection::SE, HexDirection::SW, HexDirection::W] {
         insert_terrain_hex(&mut state_d, target.neighbor(dir), Terrain::Lake, None);
     }
     state_d.players[0].position = Some(target);
-    state_d.players[1].position = Some(HexCoord::new(-5, -5));
+    state_d.players[1].position = Some(ally_ne);
     state_d.volkare.as_mut().unwrap().position = Some(origin);
     state_d.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
 
@@ -1320,7 +1323,7 @@ fn volkare_withdrawal_prefers_safe_came_from_and_unoccupied_non_ocean_over_ally(
     assert_eq!(
         state_d.players[0].position,
         Some(origin),
-        "Tier 5 must pick unoccupied passable came_from over Ocean/Lake"
+        "must pick unoccupied passable came_from over ally-occupied candidates_excl and Ocean"
     );
 
     // Case E (Tier 6 passable all_candidates): all candidates_excl are Ocean/Lake and
