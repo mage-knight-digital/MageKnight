@@ -413,6 +413,14 @@ describe("Pass 3 Wave 3: Combat Awareness, Card Staging, Offers, Muster & Chroni
         expect(dom.query('[data-testid="hero-selection-state"]')?.textContent).toContain("Selected: Arythea");
         expect(dom.query('[data-testid="hero-hex-selected-arythea"]')).not.toBeNull();
         expect(dom.query('[data-testid="signature-card-inactive"]')).toBeNull();
+
+        // Guard against Bun CSS bundler dropping `border-image: none;` shorthand on disabled brass CTAs.
+        const setupCss = readFileSync(
+          resolve(import.meta.dir, "../src/components/Setup/SetupScreen.css"),
+          "utf8",
+        );
+        expect(setupCss).toContain("border-image-source: none;");
+        expect(setupCss).not.toMatch(/border-image\s*:\s*none\s*;/);
       } finally {
         dom.unmount();
       }

@@ -82,7 +82,7 @@
   color: var(--day-text-soft);
   background: var(--day-ground-lit);
   border-color: var(--day-iron);
-  border-image: none;
+  border-image-source: none;
   border-radius: 3px;
   box-shadow: none;
   filter: none;
