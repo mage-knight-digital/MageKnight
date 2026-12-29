@@ -1,13 +1,14 @@
 # RFC: one vector environment and a separately evaluated Rust trainer
 
-Status: proposed for maintainer review. Related: #1221, #1222, #1247, #1253.
+Status: Decision 1 completed (#1669 retired `rl-core` and `mk-adapter`, leaving `mk-env::VecEnv` as the sole Rust vector environment); Decision 2 (Rust trainer evaluation) remains proposed. Related: #1221, #1222, #1247, #1253, #1665, #1669.
 
 ## Decisions proposed
 
-1. Retain `mk-env::VecEnv` as the canonical runtime and move any reusable
-   pieces out of `rl-core` / `mk-adapter` only after the compatibility gates
-   below pass. Do not remove those crates in this RFC. This decision does not
-   require a new model framework.
+1. **Completed (#1669):** Retain `mk-env::VecEnv` as the canonical runtime.
+   The unused duplicate `rl-core` and `mk-adapter` crates (including `rl-core`'s
+   unsound `unsafe impl Sync for SingleEnv`) have been retired in #1669 under
+   #1665 so `mk-env` can evolve without maintaining two parallel runtimes. This
+   decision does not require a new model framework.
 2. Keep the Python/PyTorch trainer in production. A small Candle experiment
    tests whether a Rust candidate can express attention and PPO gradients; it
    does not establish full-model parity or an end-to-end speedup. Revisit a
@@ -127,9 +128,10 @@ production network or its training workload.
 
 1. Review this RFC with the maintainer; file only approved implementation
    phases. Keep #1247 and #1222 independent of this work.
-2. Add production runtime contract and differential tests; safely extract any
-   useful generic code. Retire duplicates only after the removal gates pass.
-   No trainer migration is needed for this phase.
+2. **Completed (#1669):** Because `mk-env::VecEnv` was retained unchanged with no
+   caller migration and `rl-core` / `mk-adapter` had zero production callers,
+   both duplicate crates were retired directly in #1669 (under #1665) without
+   extracting code from `rl-core`. No trainer migration is needed for this phase.
 3. Extend the experiment to actual encoded batches, the full network and
    representative action/pool shapes; compare fixed weights, forward outputs,
    losses, gradients, optimizer updates and multi-step trajectories. Benchmark
