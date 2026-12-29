@@ -8,6 +8,7 @@ import random
 from typing import Any
 
 from .suite import EvaluationSuite
+from mage_knight_sdk.sim.native_runner import DEFAULT_SCENARIO_ID
 
 
 def weighted_bucket_sequence(
@@ -133,7 +134,7 @@ class AdaptiveCurriculum:
             episodes = chunks_by_bucket[bucket_id].pop()
             if not chunks_by_bucket[bucket_id]:
                 del chunks_by_bucket[bucket_id]
-            phases.append({
+            phase: dict[str, Any] = {
                 "name": f"adaptive_{len(phases) + 1:03d}_{bucket_id}",
                 "bucket_id": bucket_id,
                 "episodes": episodes,
@@ -143,7 +144,12 @@ class AdaptiveCurriculum:
                 "reward_config": bucket.training_reward,
                 "measured_success_rate": rates[bucket_id],
                 "sampling_weight": weights[bucket_id],
-            })
+            }
+            if bucket.scenario_id != DEFAULT_SCENARIO_ID:
+                phase["scenario_id"] = bucket.scenario_id
+            if bucket.enabled_expansions:
+                phase["enabled_expansions"] = list(bucket.enabled_expansions)
+            phases.append(phase)
         return {
             "schema_version": 1,
             "plan_type": "adaptive_curriculum",

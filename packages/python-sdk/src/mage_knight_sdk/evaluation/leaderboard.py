@@ -22,9 +22,32 @@ def _load_result(path: Path) -> dict[str, Any]:
     }
 
 
+def _core_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
+    by_category = metrics.get("by_category", {})
+    if "full_game_core" in by_category:
+        return by_category["full_game_core"]
+    return metrics.get("by_bucket", {}).get("full_arythea_core", metrics)
+
+
+def _uses_oracle(result: dict[str, Any]) -> bool:
+    manifest = result["manifest"]
+    oracles = manifest.get("oracles") or {}
+    policy_type = str(manifest["policy"].get("policy_type", ""))
+    return (
+        bool(oracles.get("combat"))
+        or bool(oracles.get("commerce"))
+        or policy_type.endswith("_oracle")
+    )
+
+
+def _is_champion_eligible(result: dict[str, Any]) -> bool:
+    policy_type = str(result["manifest"]["policy"].get("policy_type", ""))
+    return policy_type == "checkpoint_greedy" and not _uses_oracle(result)
+
+
 def _skill_key(result: dict[str, Any]) -> tuple[float, float, float, float]:
     metrics = result["summary"]["metrics"]
-    core = metrics["by_bucket"].get("full_arythea_core", metrics)
+    core = _core_metrics(metrics)
     mechanics_cases = [
         case for case in result["cases"]
         if case["category"] in {"combat_mechanics", "exploration_mechanics"}
@@ -63,25 +86,29 @@ def build_leaderboard(
         raise ValueError("Leaderboard results must contain identical frozen case IDs")
 
     ranked = sorted(results, key=_skill_key, reverse=True)
-    non_random = [
-        result for result in ranked
-        if result["manifest"]["policy"].get("policy_type") != "uniform_random"
-    ]
-    champion = non_random[0] if non_random else ranked[0]
+    eligible = [result for result in ranked if _is_champion_eligible(result)]
+    champion = eligible[0] if eligible else ranked[0]
     thresholds = results[0]["manifest"].get("regression_thresholds", {})
     baseline = next(
         (result for result in results if result["policy_id"] == baseline_policy_id),
         None,
     )
+    show_city_conquest = any(
+        case.get("success_metric") == "all_cities_conquered"
+        or case.get("scenario_id") == "solo_conquest"
+        for case in results[0]["cases"]
+    )
 
     rows: list[dict[str, Any]] = []
     for rank, result in enumerate(ranked, start=1):
         metrics = result["summary"]["metrics"]
-        core = metrics["by_bucket"].get("full_arythea_core", metrics)
+        core = _core_metrics(metrics)
+        is_oracle = _uses_oracle(result)
         row: dict[str, Any] = {
             "rank": rank,
             "policy_id": result["policy_id"],
             "policy_type": result["manifest"]["policy"]["policy_type"],
+            "is_oracle_anchor": is_oracle,
             "core_success_rate": core["success_rate"],
             "core_mean_score": core["game_score"]["mean"],
             "core_mean_fame": core["fame"]["mean"],
@@ -90,14 +117,14 @@ def build_leaderboard(
             "is_champion": result is champion,
             "result_dir": str(result["path"]),
         }
+        if show_city_conquest:
+            row["core_city_1_conquest_rate"] = float(core.get("city_1_conquest_rate", 0.0))
+            row["core_city_2_conquest_rate"] = float(core.get("city_2_conquest_rate", 0.0))
         if baseline is not None and result is not baseline:
             row["vs_baseline"] = compare_case_sets(result["cases"], baseline["cases"])
         if result is not champion:
             comparison = compare_case_sets(result["cases"], champion["cases"])
-            champion_metrics = champion["summary"]["metrics"]
-            champion_core = champion_metrics["by_bucket"].get(
-                "full_arythea_core", champion_metrics,
-            )
+            champion_core = _core_metrics(champion["summary"]["metrics"])
             core_completion_drop = max(
                 0.0,
                 float(champion_core["success_rate"]) - float(core["success_rate"]),
@@ -140,27 +167,52 @@ def build_leaderboard(
         "suite_hash": results[0]["manifest"]["suite_hash"],
         "baseline_policy_id": baseline["policy_id"] if baseline else None,
         "champion_policy_id": champion["policy_id"],
+        "champion_is_pure_neural": _is_champion_eligible(champion),
         "regression_thresholds": thresholds,
         "rows": rows,
     }
 
 
 def leaderboard_markdown(leaderboard: dict[str, Any]) -> str:
+    rows = leaderboard["rows"]
+    show_city_conquest = any(
+        "core_city_1_conquest_rate" in row or "core_city_2_conquest_rate" in row
+        for row in rows
+    )
+    if show_city_conquest:
+        header = "| Rank | Policy | Core completion | City 1 | City 2 | Core score | Core fame | Wounds | Overall success | Gate |"
+        sep = "|---:|---|---:|---:|---:|---:|---:|---:|---:|:---:|"
+    else:
+        header = "| Rank | Policy | Core completion | Core score | Core fame | Wounds | Overall success | Gate |"
+        sep = "|---:|---|---:|---:|---:|---:|---:|:---:|"
     lines = [
         f"# {leaderboard['suite_id']} leaderboard",
         "",
-        "| Rank | Policy | Core completion | Core score | Core fame | Wounds | Overall success | Gate |",
-        "|---:|---|---:|---:|---:|---:|---:|:---:|",
+        header,
+        sep,
     ]
-    for row in leaderboard["rows"]:
+    for row in rows:
         marker = " ★" if row["is_champion"] else ""
-        lines.append(
-            f"| {row['rank']} | {row['policy_id']}{marker} | "
-            f"{row['core_success_rate']:.1%} | {row['core_mean_score']:.2f} | "
-            f"{row['core_mean_fame']:.2f} | {row['core_mean_wounds']:.2f} | "
-            f"{row['overall_success_rate']:.1%} | "
-            f"{'PASS' if row['regression_gate']['passed'] else 'FAIL'} |"
-        )
+        anchor = " (oracle anchor)" if row.get("is_oracle_anchor") else ""
+        if show_city_conquest:
+            lines.append(
+                f"| {row['rank']} | {row['policy_id']}{marker}{anchor} | "
+                f"{row['core_success_rate']:.1%} | "
+                f"{row.get('core_city_1_conquest_rate', 0.0):.1%} | "
+                f"{row.get('core_city_2_conquest_rate', 0.0):.1%} | "
+                f"{row['core_mean_score']:.2f} | "
+                f"{row['core_mean_fame']:.2f} | {row['core_mean_wounds']:.2f} | "
+                f"{row['overall_success_rate']:.1%} | "
+                f"{'PASS' if row['regression_gate']['passed'] else 'FAIL'} |"
+            )
+        else:
+            lines.append(
+                f"| {row['rank']} | {row['policy_id']}{marker}{anchor} | "
+                f"{row['core_success_rate']:.1%} | {row['core_mean_score']:.2f} | "
+                f"{row['core_mean_fame']:.2f} | {row['core_mean_wounds']:.2f} | "
+                f"{row['overall_success_rate']:.1%} | "
+                f"{'PASS' if row['regression_gate']['passed'] else 'FAIL'} |"
+            )
     lines.extend([
         "",
         f"Champion: **{leaderboard['champion_policy_id']}**",

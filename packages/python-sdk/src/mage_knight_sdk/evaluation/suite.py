@@ -9,6 +9,8 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from mage_knight_sdk.sim.native_runner import DEFAULT_SCENARIO_ID
+
 
 @dataclass(frozen=True)
 class EvaluationCase:
@@ -25,6 +27,9 @@ class EvaluationCase:
     scenario: dict[str, Any] | None = None
     difficulty: str = "unspecified"
     adaptive_eligible: bool = False
+    scenario_id: str = DEFAULT_SCENARIO_ID
+    enabled_expansions: tuple[str, ...] = ()
+    success_threshold: int | None = None
 
 
 @dataclass(frozen=True)
@@ -43,9 +48,13 @@ class EvaluationBucket:
     difficulty: str = "unspecified"
     adaptive_eligible: bool = False
     training_reward: dict[str, float] = field(default_factory=dict)
+    scenario_id: str = DEFAULT_SCENARIO_ID
+    enabled_expansions: tuple[str, ...] = ()
+    success_threshold: int | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EvaluationBucket:
+        raw_threshold = data.get("success_threshold")
         return cls(
             bucket_id=str(data["bucket_id"]),
             category=str(data["category"]),
@@ -62,7 +71,30 @@ class EvaluationBucket:
                 str(key): float(value)
                 for key, value in data.get("training_reward", {}).items()
             },
+            scenario_id=(
+                str(data["scenario_id"])
+                if "scenario_id" in data
+                else DEFAULT_SCENARIO_ID
+            ),
+            enabled_expansions=tuple(
+                str(value) for value in data.get("enabled_expansions", ())
+            ),
+            success_threshold=(
+                int(raw_threshold) if raw_threshold is not None else None
+            ),
         )
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        if self.scenario_id == DEFAULT_SCENARIO_ID:
+            payload.pop("scenario_id", None)
+        if not self.enabled_expansions:
+            payload.pop("enabled_expansions", None)
+        else:
+            payload["enabled_expansions"] = list(self.enabled_expansions)
+        if self.success_threshold is None:
+            payload.pop("success_threshold", None)
+        return payload
 
     def expand_cases(self) -> list[EvaluationCase]:
         return [
@@ -78,6 +110,9 @@ class EvaluationBucket:
                 scenario=self.scenario,
                 difficulty=self.difficulty,
                 adaptive_eligible=self.adaptive_eligible,
+                scenario_id=self.scenario_id,
+                enabled_expansions=self.enabled_expansions,
+                success_threshold=self.success_threshold,
             )
             for index in range(self.count)
         ]
@@ -130,7 +165,7 @@ class EvaluationSuite:
             "score_version": self.score_version,
             "action_mode": self.action_mode,
             "regression_thresholds": self.regression_thresholds,
-            "buckets": [asdict(bucket) for bucket in self.buckets],
+            "buckets": [bucket.to_dict() for bucket in self.buckets],
         }
 
     @property
@@ -157,17 +192,36 @@ class EvaluationSuite:
             raise ValueError("Evaluation case IDs must be unique")
         if len(seeds) != len(set(seeds)):
             raise ValueError("Evaluation engine seeds must be unique")
-        if self.locked and any(seed < 2**31 for seed in seeds):
+        if self.locked and any(not (2**31 <= seed < 2**32) for seed in seeds):
             raise ValueError("Locked evaluation seeds must use the held-out high-bit namespace")
         for bucket in self.buckets:
             if bucket.count < 1 or bucket.max_steps < 1:
                 raise ValueError(f"Invalid bucket size or max_steps: {bucket.bucket_id}")
+            if not bucket.scenario_id or not bucket.scenario_id.strip():
+                raise ValueError(f"scenario_id must not be empty: {bucket.bucket_id}")
             if bucket.success_metric not in {
-                "scenario_triggered", "fame_positive", "natural_end",
+                "scenario_triggered",
+                "fame_positive",
+                "natural_end",
+                "all_cities_conquered",
+                "fame_at_least",
             }:
                 raise ValueError(
                     f"Unsupported success metric for {bucket.bucket_id}: "
                     f"{bucket.success_metric}"
+                )
+            if bucket.success_metric == "fame_at_least" and (
+                bucket.success_threshold is None or bucket.success_threshold < 1
+            ):
+                raise ValueError(
+                    f"fame_at_least requires success_threshold >= 1: {bucket.bucket_id}"
+                )
+            if (
+                bucket.success_threshold is not None
+                and bucket.success_threshold < 1
+            ):
+                raise ValueError(
+                    f"success_threshold must be >= 1: {bucket.bucket_id}"
                 )
 
 

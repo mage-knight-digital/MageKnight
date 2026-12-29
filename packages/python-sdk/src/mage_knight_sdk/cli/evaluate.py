@@ -26,8 +26,15 @@ def _suite(value: str) -> EvaluationSuite:
 
 def _run(args: argparse.Namespace) -> int:
     suite = _suite(args.suite)
+    combat_oracle = bool(args.combat_oracle)
+    commerce_oracle = bool(args.commerce_oracle)
     if args.random:
-        policy = RandomEvaluationPolicy(args.name or "random")
+        default_name = "random-oracle" if (combat_oracle or commerce_oracle) else "random"
+        policy = RandomEvaluationPolicy(
+            args.name or default_name,
+            combat_oracle=combat_oracle,
+            commerce_oracle=commerce_oracle,
+        )
     else:
         if not args.checkpoint:
             raise ValueError("--checkpoint is required unless --random is used")
@@ -43,6 +50,8 @@ def _run(args: argparse.Namespace) -> int:
     summary = run_suite(
         suite, policy, output,
         bucket_ids=set(args.bucket) if args.bucket else None,
+        combat_oracle=combat_oracle,
+        commerce_oracle=commerce_oracle,
     )
     metrics = summary["metrics"]
     print(
@@ -119,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--name")
     run.add_argument("--device", default="cpu")
     run.add_argument("--bucket", action="append", help="Run only one bucket (repeatable; result is not leaderboard-eligible)")
+    run.add_argument("--combat-oracle", action="store_true", help="Enable combat search oracle (non-champion reference run)")
+    run.add_argument("--commerce-oracle", action="store_true", help="Enable commerce search oracle (non-champion reference run)")
     run.add_argument("--output-root", default="evaluation/results")
     run.set_defaults(func=_run)
 
