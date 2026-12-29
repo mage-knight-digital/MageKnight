@@ -22,7 +22,8 @@ use mk_engine::setup::{create_multiplayer_game, create_two_player_game, place_in
 use mk_engine::undo::UndoStack;
 use mk_engine::volkare::spawn_volkare;
 use mk_types::enums::{
-    BasicManaColor, GamePhase, Hero, ManaColor, RoundPhase, SiteType, Terrain, UnitState,
+    BasicManaColor, GamePhase, Hero, ManaColor, PvpDefenderAttendance, RoundPhase, SiteType,
+    Terrain, UnitState,
 };
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
@@ -1359,5 +1360,262 @@ fn announce_end_of_round_scenario_variants_and_rejection_atomicity() {
         apply_legal_action(&mut s_tb, &mut u, 1, &LegalAction::AnnounceEndOfRound, legal_tb.epoch)
             .unwrap();
         assert_eq!(active_player_id(&s_tb), Some(&s_tb.players[0].id));
+
+        // Non-active player calling AnnounceEndOfRound directly is rejected atomically.
+        let mut s_inactive = s.clone();
+        s_inactive.players[0].deck.clear();
+        assert_announce_rejected_atomically(&mut s_inactive, &mut u, 0, "non-active player");
+
+        // Active player cannot announce while another player holds an immediate blocking pending.
+        let mut s_other_pending = s.clone();
+        s_other_pending.players[0].pending.active = Some(ActivePending::PlunderDecision);
+        assert_announce_rejected_atomically(
+            &mut s_other_pending,
+            &mut u,
+            1,
+            "cross-player immediate blocking pending",
+        );
+    }
+}
+
+// =============================================================================
+// 9. Partial PvP Defender Carryover Does Not Block Next-Turn AnnounceEndOfRound
+// =============================================================================
+
+#[test]
+fn partial_pvp_defender_card_play_and_mana_search_preserve_next_turn_announce_end_of_round() {
+    let finish_pvp_draw = |state: &mut GameState, undo: &mut UndoStack| {
+        for _ in 0..8 {
+            if state.pvp_combat.is_none() {
+                break;
+            }
+            let active_id = active_player_id(state).expect("active PvP player").clone();
+            let active_idx = state
+                .players
+                .iter()
+                .position(|p| p.id == active_id)
+                .unwrap();
+            let epoch = state.action_epoch;
+            apply_legal_action(state, undo, active_idx, &LegalAction::EndCombatPhase, epoch)
+                .unwrap();
+        }
+        assert!(state.pvp_combat.is_none());
+    };
+
+    // 9a. Partial defender plays last card during PvP -> at next regular turn start with
+    //     empty hand+deck, must get AnnounceEndOfRound (NOT ForfeitTurn).
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(120, Hero::Arythea, Hero::Tovak);
+        state.scenario_config.pvp_enabled = true;
+        let origin = HexCoord::new(0, 0);
+        let shared = HexCoord::new(1, 0);
+        state.players[1].position = Some(origin);
+        state.players[1].move_points = 4;
+        state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].position = Some(shared);
+        state.players[0].deck.clear();
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::Move {
+                target: shared,
+                cost: 2,
+            },
+            epoch,
+        )
+        .unwrap();
+        let p0_id = state.players[0].id.clone();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::InitiatePvp {
+                target_player_id: p0_id,
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChoosePvpAttendance {
+                attendance: PvpDefenderAttendance::Partial,
+            },
+            epoch,
+        )
+        .unwrap();
+        // Advance through RangedSiege into Melee until player_0 can play their last card.
+        let mut played_pvp_card = false;
+        for _ in 0..8 {
+            if state.pvp_combat.is_none() {
+                break;
+            }
+            let active_id = active_player_id(&state).expect("active PvP player").clone();
+            let active_idx = state
+                .players
+                .iter()
+                .position(|p| p.id == active_id)
+                .unwrap();
+            if active_idx == 0 && !played_pvp_card {
+                let pvp_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+                if let Some(card_play) = pvp_legal
+                    .actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+                    .cloned()
+                {
+                    apply_legal_action(&mut state, &mut undo, 0, &card_play, pvp_legal.epoch)
+                        .unwrap();
+                    assert!(
+                        state.players[0].cards_played_this_turn > 0,
+                        "PvP card play must increment cards_played_this_turn"
+                    );
+                    played_pvp_card = true;
+                }
+            }
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, active_idx, &LegalAction::EndCombatPhase, epoch)
+                .unwrap();
+        }
+        assert!(played_pvp_card, "Partial PvP defender must have played their last card");
+        assert!(state.pvp_combat.is_none());
+
+        // Aggressor finishes turn -> defender (player_0) starts regular turn with empty hand & deck.
+        assert_eq!(state.players[0].cards_played_this_turn, 0);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+        assert!(state.players[0].hand.is_empty());
+        assert!(state.players[0].deck.is_empty());
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal.actions.contains(&LegalAction::AnnounceEndOfRound),
+            "Partial PvP defender starting turn with empty hand+deck must get AnnounceEndOfRound, got {:?}",
+            legal.actions
+        );
+        assert!(!legal.actions.contains(&LegalAction::ForfeitTurn));
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AnnounceEndOfRound,
+            legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(
+            state.end_of_round_announced_by.as_ref(),
+            Some(&state.players[0].id)
+        );
+    }
+
+    // 9b. Partial defender uses Mana Search during DefenderAttendance -> at next regular turn
+    //     start, mana_search_used_this_turn remains true (no double Mana Search) AND
+    //     AnnounceEndOfRound is still legal.
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(121, Hero::Arythea, Hero::Tovak);
+        state.scenario_config.pvp_enabled = true;
+        let origin = HexCoord::new(0, 0);
+        let shared = HexCoord::new(1, 0);
+        state.players[1].position = Some(origin);
+        state.players[1].move_points = 4;
+        state.players[0].position = Some(shared);
+        state.players[0].deck.clear();
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_MANA_SEARCH));
+        state.source.dice = vec![SourceDie {
+            id: SourceDieId::from(DIE_0),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: None,
+        }];
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::Move {
+                target: shared,
+                cost: 2,
+            },
+            epoch,
+        )
+        .unwrap();
+        let p0_id = state.players[0].id.clone();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::InitiatePvp {
+                target_player_id: p0_id,
+            },
+            epoch,
+        )
+        .unwrap();
+        // Defender uses Mana Search before choosing Partial attendance.
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::InitiateManaSearch, epoch)
+            .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SubsetSelect { index: 0 },
+            epoch,
+        )
+        .unwrap();
+        assert!(state.players[0].tactic_state.mana_search_used_this_turn);
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChoosePvpAttendance {
+                attendance: PvpDefenderAttendance::Partial,
+            },
+            epoch,
+        )
+        .unwrap();
+        finish_pvp_draw(&mut state, &mut undo);
+
+        // Aggressor ends turn -> defender's regular turn starts.
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+        assert!(
+            state.players[0].tactic_state.mana_search_used_this_turn,
+            "Partial PvP Mana Search cooldown must carry over into the defender's regular turn"
+        );
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.contains(&LegalAction::InitiateManaSearch));
+        assert!(
+            legal.actions.contains(&LegalAction::AnnounceEndOfRound),
+            "Partial PvP pre-attendance Mana Search must not block regular-turn AnnounceEndOfRound, got {:?}",
+            legal.actions
+        );
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AnnounceEndOfRound,
+            legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(
+            state.end_of_round_announced_by.as_ref(),
+            Some(&state.players[0].id)
+        );
     }
 }

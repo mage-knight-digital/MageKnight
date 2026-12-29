@@ -138,6 +138,10 @@ pub(crate) fn is_at_turn_start(state: &GameState, player_idx: usize) -> bool {
     let Some(player) = state.players.get(player_idx) else {
         return false;
     };
+    // WHY: Do not check `tactic_state.mana_search_used_this_turn` here; regular-turn
+    // `InitiateManaSearch` sets `HAS_LEFT_TURN_START`, while Partial PvP pre-attendance
+    // Mana Search intentionally carries `mana_search_used_this_turn = true` into the
+    // defender's regular turn (matching `SPARING_POWER_USED_THIS_TURN` / `HAS_PLUNDERED_THIS_TURN`).
     !player.flags.intersects(
         PlayerFlags::HAS_LEFT_TURN_START
             | PlayerFlags::HAS_MOVED_THIS_TURN
@@ -155,7 +159,6 @@ pub(crate) fn is_at_turn_start(state: &GameState, player_idx: usize) -> bool {
             | PlayerFlags::MOVEMENT_ENDED_THIS_TURN
             | PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT,
     ) && !player.tactic_state.extra_turn_pending
-        && !player.tactic_state.mana_search_used_this_turn
         && player.used_die_ids.is_empty()
         && player.mana_used_this_turn.is_empty()
         && player.skill_cooldowns.used_this_turn.is_empty()
@@ -193,6 +196,12 @@ pub(crate) fn validate_announce_end_of_round(
         || state.game_ended
     {
         return Err("AnnounceEndOfRound: only allowed during PlayerTurns in an active round");
+    }
+    if !super::is_active_player(state, player_idx) {
+        return Err("AnnounceEndOfRound: only the active player may announce end of round");
+    }
+    if super::immediate_blocking_pending_player_idx(state).is_some() {
+        return Err("AnnounceEndOfRound: cannot announce while a blocking pending choice is active");
     }
     if crate::end_turn::active_player_count(state) <= 1 {
         return Err("AnnounceEndOfRound: requires more than one active player");

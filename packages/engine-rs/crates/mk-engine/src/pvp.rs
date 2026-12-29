@@ -3623,6 +3623,7 @@ fn cleanup_partial_defender_on_combat_end(
     defender.move_points = 0;
     defender.influence_points = 0;
     defender.healing_points = 0;
+    defender.cards_played_this_turn = 0;
     defender.spent_crystals_this_turn = Crystals::default();
     defender.spell_colors_cast_this_turn.clear();
     defender.spells_cast_by_color_this_turn.clear();
