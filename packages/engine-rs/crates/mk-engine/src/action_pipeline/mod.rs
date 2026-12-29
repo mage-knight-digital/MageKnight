@@ -63,7 +63,7 @@ pub use crate::action_result::{ApplyError, ApplyResult, CheckedApplyError};
 /// Validate epoch and current legality before applying an untrusted action.
 ///
 /// Intended for untrusted boundaries (`mk-server`). Internal simulation callers
-/// (`mk-env`, `mk-adapter`, `combat_search`, `commerce_search`, `mk-cli`) call
+/// (`mk-env`, `combat_search`, `commerce_search`, `mk-cli`) call
 /// `apply_legal_action()` directly on freshly enumerated actions.
 ///
 /// Any `Err` leaves `state`, `state.action_epoch`, and `undo_stack` untouched.

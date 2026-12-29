@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/mage-knight-digital/MageKnight/actions/workflows/ci.yml"><img src="https://github.com/mage-knight-digital/MageKnight/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-d4a574" alt="MIT License" /></a>
-  <a href="packages/engine-rs"><img src="https://img.shields.io/badge/engine-Rust_(8_crates)-c94a42?logo=rust" alt="Rust Game Engine" /></a>
+  <a href="packages/engine-rs"><img src="https://img.shields.io/badge/engine-Rust_(6_crates)-c94a42?logo=rust" alt="Rust Game Engine" /></a>
   <a href="packages/client"><img src="https://img.shields.io/badge/client-React_19_%2B_PixiJS_v8-4a86b8?logo=react" alt="React 19 and PixiJS v8 Web Client" /></a>
   <a href="packages/python-sdk"><img src="https://img.shields.io/badge/RL-Python_%2B_PyO3-529965?logo=python" alt="Python PyO3 Reinforcement Learning SDK" /></a>
   <a href="#non-commercial-disclaimer--attribution"><img src="https://img.shields.io/badge/project-non--commercial_fan_work-5c4a3a" alt="Non-Commercial Fan Project" /></a>
@@ -23,7 +23,7 @@
 
 Designed around *"The Quiet Map Room"* philosophy ([PRODUCT.md](PRODUCT.md), [DESIGN.md](DESIGN.md)), the project prioritizes **canonical rules accuracy**, **tactical legibility**, and **deterministic simulation throughput** over flashy fantasy chrome:
 
-1. **Canonical Rust Rules Engine (`packages/engine-rs`)** — A deterministic 8-crate Rust workspace backed by **2,300+ tests**, modeling multi-step card and skill effects via an explicit `VecDeque` effect queue, 4-phase elemental combat, day/night mana rules, terrain modifiers, site conquests, and snapshot-based undo.
+1. **Canonical Rust Rules Engine (`packages/engine-rs`)** — A deterministic 6-crate Rust workspace backed by **2,300+ tests**, modeling multi-step card and skill effects via an explicit `VecDeque` effect queue, 4-phase elemental combat, day/night mana rules, terrain modifiers, site conquests, and snapshot-based undo.
 2. **Tactile Hex-Map Web Client (`packages/client`)** — A browser interface powered by **React 19**, **PixiJS v8**, and **TypeScript** communicating over WebSockets (`mk-server`). Every button, playable card, and valid hex move is driven directly by the engine's `LegalActionSet`.
 3. **High-Throughput Python RL Environment (`packages/python-sdk`)** — Native **PyO3** bindings (`mk-python`) and **Rayon**-vectorized parallel environments (`mk-env`) for training **PPO** and **REINFORCE** policy-gradient agents without IPC overhead, paired with an exhaustive DFS **Combat Search Oracle**, TensorBoard logging, and a game replay viewer.
 
@@ -143,12 +143,10 @@ MageKnight/
 ├── packages/
 │   ├── engine-rs/              # Canonical Rust game engine & RL core
 │   │   ├── crates/
-│   │   │   ├── rl-core/            # Generic vectorized RL framework for turn-based games
 │   │   │   ├── mk-types/           # Branded IDs, enums, GameState, PlayerAction, Mulberry32 RNG
 │   │   │   ├── mk-data/            # Static cards, skills, units, enemies, tiles, sites, tactics
 │   │   │   ├── mk-engine/          # Action pipeline, VecDeque effect queue, combat, undo, oracle
 │   │   │   ├── mk-features/        # RL state (85 scalars + pools) & action feature encoders
-│   │   │   ├── mk-adapter/         # Mage Knight adapter implementing rl-core traits
 │   │   │   ├── mk-env/             # Rayon-parallelized VecEnv / SingleEnv with combat oracle
 │   │   │   └── mk-python/          # PyO3 native extension module for Python
 │   │   └── tools/
@@ -173,8 +171,6 @@ flowchart LR
     Engine --> Features["mk-features"]
     Features --> Env["mk-env (Rayon)"]
     Env --> Py["mk-python (PyO3)"]
-    RLCore["rl-core"] --> Adapter["mk-adapter (separate tested runtime)"]
-    Features --> Adapter
     Engine --> Server["mk-server (WS)"]
   end
 
