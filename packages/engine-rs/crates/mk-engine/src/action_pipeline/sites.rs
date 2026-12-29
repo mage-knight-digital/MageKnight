@@ -4,7 +4,7 @@ use mk_data::cards::{
     BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_WOUND,
 };
 use mk_data::enemy_piles::{enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
-use mk_data::offers::take_from_offer;
+use mk_data::offers::{take_from_offer, take_from_offer_at};
 use mk_data::pile_helpers::TokenPileStore;
 use mk_data::sites::{BURN_MONASTERY_REP_PENALTY, MIN_REPUTATION};
 use mk_types::enums::*;
@@ -21,14 +21,6 @@ use super::{ApplyError, ApplyResult};
 
 
 // apply_undo delegated to turn_flow module
-
-fn take_from_offer_at(offer: &mut Vec<CardId>, deck: &mut Vec<CardId>, offer_index: usize) {
-    offer.remove(offer_index);
-    if !deck.is_empty() {
-        let new_card = deck.remove(0);
-        offer.push(new_card);
-    }
-}
 
 // =============================================================================
 // Site interactions

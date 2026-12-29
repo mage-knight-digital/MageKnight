@@ -262,17 +262,62 @@ fn powered_magic_talent_multiple_red_spells_and_green_tremor() {
 }
 
 #[test]
+fn powered_magic_talent_multiple_red_pause_resume_replenishes_top_from_deck_top() {
+    use mk_data::cards::{CARD_FLAME_WALL, CARD_MANA_BOLT};
+    let mut state = setup(&[CARD_FIREBALL, CARD_FLAME_WALL], true);
+    state.decks.spell_deck = vec![CardId::from(CARD_MANA_BOLT), CardId::from(CARD_RESTORATION)];
+    let mut undo = UndoStack::new();
+    let mut trace = Vec::new();
+    step(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        &mut trace,
+    );
+    assert!(state.players[0].pending.has_active());
+
+    let bytes = serde_json::to_vec(&state).unwrap();
+    let paused: GameState = serde_json::from_slice(&bytes).unwrap();
+
+    for (choice_index, expected_gained, expected_remaining) in [
+        (0, CARD_FIREBALL, CARD_FLAME_WALL),
+        (1, CARD_FLAME_WALL, CARD_FIREBALL),
+    ] {
+        let mut resumed = paused.clone();
+        let mut resumed_undo = undo.clone();
+        let legal = enumerate_legal_actions_with_undo(&resumed, 0, &resumed_undo);
+        let action = LegalAction::ResolveChoice { choice_index };
+        assert!(legal.actions.contains(&action), "{action:?} not in {:?}", legal.actions);
+        apply_legal_action(&mut resumed, &mut resumed_undo, 0, &action, legal.epoch).unwrap();
+
+        assert!(!resumed.players[0].pending.has_active());
+        assert!(resumed.players[0].discard.contains(&CardId::from(expected_gained)));
+        assert_eq!(
+            resumed.offers.spells,
+            vec![CardId::from(CARD_MANA_BOLT), CardId::from(expected_remaining)]
+        );
+        assert_eq!(resumed.decks.spell_deck, vec![CardId::from(CARD_RESTORATION)]);
+        assert!(!resumed_undo.can_undo());
+    }
+}
+
+#[test]
 fn baseline_pauses_resume_with_the_same_results() {
     let baseline: Value =
         serde_json::from_str(include_str!("fixtures/magic_talent_main.json")).unwrap();
+    // Exclude SCENARIO_POWERED_MULTIPLE / SCENARIO_POWERED_MULTIPLE_SECOND: both assumed Red
+    // Tremor (excluded in magic_talent_matches_main_baseline) and recorded the pre-fix
+    // bottom-append spell order; covered explicitly above.
     for scenario in [
         SCENARIO_BASIC_ONE_NESTED,
         SCENARIO_BASIC_MULTIPLE_NESTED,
         SCENARIO_BASIC_MULTIPLE_DISCARDS,
-        SCENARIO_POWERED_MULTIPLE,
         SCENARIO_NESTED_CONTINUATION,
         SCENARIO_BASIC_MULTIPLE_SECOND,
-        SCENARIO_POWERED_MULTIPLE_SECOND,
     ] {
         let trace = baseline[scenario].as_array().unwrap();
         for index in 0..trace.len() - 1 {

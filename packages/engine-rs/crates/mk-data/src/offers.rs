@@ -71,22 +71,46 @@ pub fn create_spell_deck_and_offer_excluding(
     (pool, offer)
 }
 
-/// Remove a card from the offer by ID and replenish from the top of the deck.
-/// If the card is not in the offer, this is a no-op.
-/// If the deck is empty, the offer shrinks by one.
-///
-/// Replenishment matches TypeScript: the new card is appended at the end of the
-/// offer (oldest position, removed first at round refresh), not at index 0.
-/// TS: `spells: { cards: [...newCards, newCard] }`.
-pub fn take_from_offer(offer: &mut Vec<CardId>, deck: &mut Vec<CardId>, card_id: &str) {
-    if let Some(pos) = offer.iter().position(|c| c.as_str() == card_id) {
-        offer.remove(pos);
-        // Replenish from deck top (index 0); new card goes at end (oldest), matching TS
-        if !deck.is_empty() {
-            let new_card = deck.remove(0);
-            offer.push(new_card);
-        }
+/// Draw the top card from `deck` (index 0) and insert it at the top slot of
+/// `offer` (index 0), shifting remaining offer cards down.
+/// Returns `true` iff a card was drawn from `deck` (`docs/rules/rulebook.md:326`).
+pub fn replenish_offer_top(offer: &mut Vec<CardId>, deck: &mut Vec<CardId>) -> bool {
+    if deck.is_empty() {
+        return false;
     }
+    let new_card = deck.remove(0);
+    offer.insert(0, new_card);
+    true
+}
+
+/// Remove the card at `offer_index` from `offer` and replenish from the top of
+/// `deck` into slot 0 (`docs/rules/rulebook.md:326,867`).
+/// Returns `None` without mutating `offer` or `deck` if `offer_index` is out of bounds.
+/// Otherwise returns `Some((removed_card, replenished))`.
+pub fn take_from_offer_at(
+    offer: &mut Vec<CardId>,
+    deck: &mut Vec<CardId>,
+    offer_index: usize,
+) -> Option<(CardId, bool)> {
+    if offer_index >= offer.len() {
+        return None;
+    }
+    let removed = offer.remove(offer_index);
+    let replenished = replenish_offer_top(offer, deck);
+    Some((removed, replenished))
+}
+
+/// Remove a card from `offer` by ID and replenish from the top of `deck` into
+/// slot 0 (`docs/rules/rulebook.md:326,867`).
+/// Returns `None` without mutating `offer` or `deck` if the card is not in `offer`.
+/// Otherwise returns `Some((removed_card, replenished))`.
+pub fn take_from_offer(
+    offer: &mut Vec<CardId>,
+    deck: &mut Vec<CardId>,
+    card_id: &str,
+) -> Option<(CardId, bool)> {
+    let pos = offer.iter().position(|c| c.as_str() == card_id)?;
+    take_from_offer_at(offer, deck, pos)
 }
 
 /// End-of-round offer refresh with optional middle-card removal and replenish-to-size.
@@ -124,10 +148,7 @@ pub fn refresh_offer_slots(
         }
     }
 
-    while offer.len() < target_size && !deck.is_empty() {
-        let new_card = deck.remove(0);
-        offer.insert(0, new_card);
-    }
+    while offer.len() < target_size && replenish_offer_top(offer, deck) {}
 }
 
 /// End-of-round offer refresh: remove the oldest card (last index),
@@ -348,85 +369,126 @@ mod tests {
     }
 
     #[test]
-    fn take_from_offer_removes_and_replenishes() {
-        let mut offer = vec![
-            CardId::from("a"),
-            CardId::from("b"),
-            CardId::from("c"),
-        ];
-        let mut deck = vec![
-            CardId::from("d"),
-            CardId::from("e"),
+    fn take_from_offer_at_replenishes_top_slot_for_every_position() {
+        use crate::cards::{
+            CARD_AGILITY, CARD_BLOOD_RAGE, CARD_DIPLOMACY, CARD_IN_NEED, CARD_INTIMIDATE,
+        };
+        let cases = [
+            (0, CARD_AGILITY, [CARD_BLOOD_RAGE, CARD_DIPLOMACY, CARD_IN_NEED]),
+            (1, CARD_DIPLOMACY, [CARD_BLOOD_RAGE, CARD_AGILITY, CARD_IN_NEED]),
+            (2, CARD_IN_NEED, [CARD_BLOOD_RAGE, CARD_AGILITY, CARD_DIPLOMACY]),
         ];
 
-        take_from_offer(&mut offer, &mut deck, "b");
+        for (index, expected_removed, expected_offer) in cases {
+            let mut offer = vec![
+                CardId::from(CARD_AGILITY),
+                CardId::from(CARD_DIPLOMACY),
+                CardId::from(CARD_IN_NEED),
+            ];
+            let mut deck = vec![CardId::from(CARD_BLOOD_RAGE), CardId::from(CARD_INTIMIDATE)];
 
-        // Offer should still have 3 cards; replenishment at end (oldest), matching TS
-        assert_eq!(offer.len(), 3);
-        assert_eq!(offer[0].as_str(), "a");
-        assert_eq!(offer[1].as_str(), "c");
-        assert_eq!(offer[2].as_str(), "d"); // new card at end (oldest)
-        assert_eq!(deck.len(), 1);
-        assert_eq!(deck[0].as_str(), "e");
+            let result = take_from_offer_at(&mut offer, &mut deck, index);
+
+            assert_eq!(result, Some((CardId::from(expected_removed), true)));
+            assert_eq!(offer, expected_offer.map(CardId::from));
+            assert_eq!(deck, vec![CardId::from(CARD_INTIMIDATE)]);
+        }
     }
 
     #[test]
-    fn take_from_offer_no_deck_shrinks() {
-        let mut offer = vec![
-            CardId::from("a"),
-            CardId::from("b"),
+    fn take_from_offer_by_id_replenishes_top_slot_for_every_position() {
+        use crate::cards::{
+            CARD_AGILITY, CARD_BLOOD_RAGE, CARD_DIPLOMACY, CARD_IN_NEED, CARD_INTIMIDATE,
+        };
+        let cases = [
+            (CARD_AGILITY, [CARD_BLOOD_RAGE, CARD_DIPLOMACY, CARD_IN_NEED]),
+            (CARD_DIPLOMACY, [CARD_BLOOD_RAGE, CARD_AGILITY, CARD_IN_NEED]),
+            (CARD_IN_NEED, [CARD_BLOOD_RAGE, CARD_AGILITY, CARD_DIPLOMACY]),
         ];
-        let mut deck: Vec<CardId> = vec![];
 
-        take_from_offer(&mut offer, &mut deck, "a");
+        for (target, expected_offer) in cases {
+            let mut offer = vec![
+                CardId::from(CARD_AGILITY),
+                CardId::from(CARD_DIPLOMACY),
+                CardId::from(CARD_IN_NEED),
+            ];
+            let mut deck = vec![CardId::from(CARD_BLOOD_RAGE), CardId::from(CARD_INTIMIDATE)];
 
-        assert_eq!(offer.len(), 1);
-        assert_eq!(offer[0].as_str(), "b");
+            let result = take_from_offer(&mut offer, &mut deck, target);
+
+            assert_eq!(result, Some((CardId::from(target), true)));
+            assert_eq!(offer, expected_offer.map(CardId::from));
+            assert_eq!(deck, vec![CardId::from(CARD_INTIMIDATE)]);
+        }
     }
 
     #[test]
-    fn take_from_offer_nonexistent_is_noop() {
-        let mut offer = vec![CardId::from("a")];
-        let mut deck = vec![CardId::from("b")];
+    fn take_from_offer_empty_deck_shrinks_and_reports_unreplenished() {
+        use crate::cards::{CARD_AGILITY, CARD_DIPLOMACY};
+        let mut offer_by_index = vec![CardId::from(CARD_AGILITY), CardId::from(CARD_DIPLOMACY)];
+        let mut deck_by_index: Vec<CardId> = vec![];
+        assert_eq!(
+            take_from_offer_at(&mut offer_by_index, &mut deck_by_index, 0),
+            Some((CardId::from(CARD_AGILITY), false))
+        );
+        assert_eq!(offer_by_index, vec![CardId::from(CARD_DIPLOMACY)]);
+        assert!(deck_by_index.is_empty());
 
-        take_from_offer(&mut offer, &mut deck, "z");
-
-        assert_eq!(offer.len(), 1);
-        assert_eq!(deck.len(), 1);
+        let mut offer_by_id = vec![CardId::from(CARD_AGILITY), CardId::from(CARD_DIPLOMACY)];
+        let mut deck_by_id: Vec<CardId> = vec![];
+        assert_eq!(
+            take_from_offer(&mut offer_by_id, &mut deck_by_id, CARD_AGILITY),
+            Some((CardId::from(CARD_AGILITY), false))
+        );
+        assert_eq!(offer_by_id, vec![CardId::from(CARD_DIPLOMACY)]);
+        assert!(deck_by_id.is_empty());
     }
 
-    /// Regression: match TypeScript behavior. When you take from the offer, the
-    /// replacement from the deck goes at the END of the offer (oldest position),
-    /// not at the start. TS: [...newCards, newCard]; index 0 = newest, last = oldest.
     #[test]
-    fn take_from_offer_replenished_card_at_oldest_position_matches_ts() {
-        let mut offer = vec![
-            CardId::from("newest"),
-            CardId::from("middle"),
-            CardId::from("oldest"),
+    fn take_from_offer_oob_or_absent_returns_none_without_mutation() {
+        use crate::cards::{
+            CARD_AGILITY, CARD_BLOOD_RAGE, CARD_DIPLOMACY, CARD_FIREBALL, CARD_IN_NEED,
+        };
+        let initial_offer = vec![
+            CardId::from(CARD_AGILITY),
+            CardId::from(CARD_DIPLOMACY),
+            CardId::from(CARD_IN_NEED),
         ];
-        let mut deck = vec![CardId::from("from_deck")];
+        let initial_deck = vec![CardId::from(CARD_BLOOD_RAGE)];
 
-        take_from_offer(&mut offer, &mut deck, "middle");
+        let mut offer = initial_offer.clone();
+        let mut deck = initial_deck.clone();
+        assert_eq!(take_from_offer_at(&mut offer, &mut deck, 3), None);
+        assert_eq!(offer, initial_offer);
+        assert_eq!(deck, initial_deck);
 
-        // Offer must still have 3 cards. Replacement must be at end (oldest), not at 0.
-        assert_eq!(offer.len(), 3, "offer should stay size 3 when deck replenishes");
+        assert_eq!(take_from_offer(&mut offer, &mut deck, CARD_FIREBALL), None);
+        assert_eq!(offer, initial_offer);
+        assert_eq!(deck, initial_deck);
+    }
+
+    #[test]
+    fn replenish_offer_top_draws_deck_top_to_offer_top_or_returns_false() {
+        use crate::cards::{CARD_AGILITY, CARD_BLOOD_RAGE, CARD_DIPLOMACY, CARD_INTIMIDATE};
+        let mut offer = vec![CardId::from(CARD_AGILITY), CardId::from(CARD_DIPLOMACY)];
+        let mut deck = vec![CardId::from(CARD_BLOOD_RAGE), CardId::from(CARD_INTIMIDATE)];
+
+        assert!(replenish_offer_top(&mut offer, &mut deck));
         assert_eq!(
-            offer[0].as_str(),
-            "newest",
-            "newest stays at index 0 (top)"
+            offer,
+            vec![
+                CardId::from(CARD_BLOOD_RAGE),
+                CardId::from(CARD_AGILITY),
+                CardId::from(CARD_DIPLOMACY),
+            ]
         );
-        assert_eq!(
-            offer[1].as_str(),
-            "oldest",
-            "oldest slides to index 1"
-        );
-        assert_eq!(
-            offer[2].as_str(),
-            "from_deck",
-            "replenishment from deck must be at end (oldest position), matching TS"
-        );
-        assert!(deck.is_empty());
+        assert_eq!(deck, vec![CardId::from(CARD_INTIMIDATE)]);
+
+        let mut empty_deck: Vec<CardId> = vec![];
+        let offer_before = offer.clone();
+        assert!(!replenish_offer_top(&mut offer, &mut empty_deck));
+        assert_eq!(offer, offer_before);
+        assert!(empty_deck.is_empty());
     }
 
     #[test]
