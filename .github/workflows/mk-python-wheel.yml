@@ -145,6 +145,9 @@ jobs:
               if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                   if node.targets[0].id in ("CHECKPOINT_ENCODING_VERSION", "CHECKPOINT_VOCABULARY_VERSION"):
                       constants[node.targets[0].id] = ast.literal_eval(node.value)
+              elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+                  if node.target.id in ("CHECKPOINT_ENCODING_VERSION", "CHECKPOINT_VOCABULARY_VERSION"):
+                      constants[node.target.id] = ast.literal_eval(node.value)
           assert mk_python.FEATURE_ENCODING_VERSION == constants["CHECKPOINT_ENCODING_VERSION"], (
               f"Encoding version mismatch: wheel={mk_python.FEATURE_ENCODING_VERSION} vs sdk={constants['CHECKPOINT_ENCODING_VERSION']}"
           )
@@ -235,6 +238,20 @@ jobs:
           )"
 
           if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            # Prevent an out-of-order slower main build from moving mk-python-latest backward.
+            published_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" --jq '.object.sha' 2>/dev/null || true)"
+            published_type="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" --jq '.object.type' 2>/dev/null || true)"
+            if [[ "${published_type}" == "tag" && -n "${published_sha}" ]]; then
+              published_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${published_sha}" --jq '.object.sha' 2>/dev/null || true)"
+            fi
+            if [[ -n "${published_sha}" && "${published_sha}" != "${GITHUB_SHA}" ]]; then
+              compare_status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${published_sha}" --jq '.status' 2>/dev/null || true)"
+              if [[ "${compare_status}" == "ahead" ]]; then
+                echo "Skipping publish: ${RELEASE_TAG} is already at newer descendant commit ${published_sha} (ahead of ${GITHUB_SHA})."
+                exit 0
+              fi
+            fi
+
             # Move the rolling tag to the newly tested main commit before replacing the asset.
             gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" \
               -f sha="${GITHUB_SHA}" \
