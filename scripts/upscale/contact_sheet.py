@@ -70,7 +70,8 @@ def build_contact_sheet(
                 card_id = it["id"].split("/", 1)[-1]
                 src = sroot / "slices" / it["sheet"] / f"{card_id}.png"
             else:
-                src = main_repo / it["source_rel"]
+                orig_backup = sroot / "originals" / it["batch"] / Path(it["target_rel"]).name
+                src = orig_backup if orig_backup.exists() else (main_repo / it["source_rel"])
             staged = sroot / it["staged_rel"]
             if not src.exists():
                 raise SystemExit(f"Missing source: {src}")
@@ -102,6 +103,12 @@ def build_contact_sheet(
                     "(",
                     "(",
                     str(src),
+                    "-background",
+                    "#1b212e",
+                    "-alpha",
+                    "remove",
+                    "-alpha",
+                    "off",
                     "-resize",
                     f"{tile_w}x{tile_h}!",
                     ")",
@@ -112,6 +119,12 @@ def build_contact_sheet(
                     ")",
                     "(",
                     str(staged),
+                    "-background",
+                    "#1b212e",
+                    "-alpha",
+                    "remove",
+                    "-alpha",
+                    "off",
                     "-resize",
                     f"{tile_w}x{tile_h}!",
                     ")",

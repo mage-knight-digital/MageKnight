@@ -13,13 +13,14 @@ Resumable workflow for restoring and upscaling Mage Knight game assets with Nano
 | `scripts/upscale/manifest.json` | Machine-readable per-asset status (`pending` → `generated` → `verified` → `installed` → `published_r2`) | Yes |
 | `packages/client/public/assets/` | Active local assets (symlinked into worktrees) | No (gitignored) |
 
-## Wave Order (317 Assets — All Installed Locally)
+## Wave Order (359 Assets — All Installed Locally)
 
 1. **Wave 1 — Skills (`80 / 80` installed)**: 8 hero batches of 10 (`arythea`, `braevalar`, `goldyx`, `krang`, `norowas`, `tovak`, `wolfhawk`, `ymirgh`). Native `3:2` (`450×300` → `1248×832`).
 2. **Wave 2 — Enemies (`72 / 72` installed)**: Sourced from untouched `512×512` originals (`enemies-original/` / `_local/sprites/enemies/`), NOT the earlier `gpt-image-1.5` upscales. Native `1:1` (`512×512` → `1024×1024`).
 3. **Wave 3 — Tactics & Misc Cards (`14 / 14` installed)**: 12 tactics repacked into `tactics_spritesheet.png` (`6000×2800`) + `wound.jpg` + `card_back.jpg` (`1000×1400`).
 4. **Wave 4 — Basic Actions (`28 / 28`) & Spells (`24 / 24` installed)**: Repacked into `basic_actions.jpg` (`7000×5600`) and `spells.jpg` (`6000×5600`) via the exact `3:4` pad-before / trim-after `5:7` pipeline.
 5. **Wave 5 — Units (`30 / 30`), Artifacts (`25 / 25`), Advanced Actions (`44 / 44` installed)**: Repacked into `units_regular.jpg` (`4000×5600`), `units_elite.jpg` (`4000×5600`), `artifacts.jpg` (`5000×7000`), and `advanced_actions.jpg` (`8000×8400`) + lossless split into `advanced_actions_1.jpg` / `advanced_actions_2.jpg` (`AE=0`).
+6. **Wave 6 — Map Tiles (`27 / 27`) & Ancient Ruins Tokens (`15 / 15` installed)**: All 27 7-hex map tiles (`550×529` → `1024×985` RGBA via `#141920` dark-slate `1:1` pad + exact original alpha mask re-application for zero edge halo) and all 15 front-face Ancient Ruins tokens (`435×500` → `891×1024` sRGB via black-sidebar `500×500` `1:1` pad + trim). Hero portrait tokens (`heroes/*_card.png`, `648×648` RGBA) were inspected and skipped as already crisp digital art.
 
 ## Per-Batch Commands
 
@@ -39,7 +40,7 @@ python3 scripts/upscale/manifest_cli.py install --wave wave1_skills --batch aryt
 
 ## Final `v2` Cloudflare CDN Cutover
 
-Keep `mageknight/v1/assets/` untouched on R2 while working through Waves 1–5 so production players and `e2e/assets-manifest.json` CI checks stay unbroken. Once all desired waves are `installed` and smoke-tested locally (`bun run dev`):
+Keep `mageknight/v1/assets/` untouched on R2 while working through Waves 1–6 so production players and `e2e/assets-manifest.json` CI checks stay unbroken. Once all desired waves are `installed` and smoke-tested locally (`bun run dev`):
 
 1. Re-run `./scripts/split-advanced-actions-sheet.sh` if `advanced_actions.jpg` changed.
 2. Publish the upgraded asset tree to a fresh `v2` prefix on Cloudflare R2:

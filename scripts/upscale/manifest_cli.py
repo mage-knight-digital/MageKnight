@@ -271,6 +271,43 @@ def discover_items(main_repo: Path) -> list[dict[str, Any]]:
                 }
             )
 
+    # Wave 6: Map Tiles (27, 550x529 RGBA -> 1024x985 RGBA) & Ruins Tokens (15, 435x500 -> 891x1024)
+    tiles_dir = assets_dir / "tiles"
+    for p in sorted(tiles_dir.glob("*.png")):
+        items.append(
+            {
+                "id": f"tiles/{p.stem}",
+                "wave": "wave6_tiles_and_ruins",
+                "batch": "tiles",
+                "kind": "file",
+                "target_rel": f"tiles/{p.name}",
+                "source_rel": str(p.relative_to(main_repo)),
+                "source_dims": "550x529",
+                "target_dims": "1024x985",
+                "aspect_ratio": "1:1",
+                "pad_to_3x4": False,
+                "status": "pending",
+            }
+        )
+
+    ruins_dir = assets_dir / "sites" / "ruins"
+    for p in sorted(ruins_dir.glob("*.png")):
+        items.append(
+            {
+                "id": f"ruins/{p.stem}",
+                "wave": "wave6_tiles_and_ruins",
+                "batch": "ruins",
+                "kind": "file",
+                "target_rel": f"sites/ruins/{p.name}",
+                "source_rel": str(p.relative_to(main_repo)),
+                "source_dims": "435x500",
+                "target_dims": "891x1024",
+                "aspect_ratio": "1:1",
+                "pad_to_3x4": False,
+                "status": "pending",
+            }
+        )
+
     return items
 
 
