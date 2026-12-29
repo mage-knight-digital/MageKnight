@@ -1725,6 +1725,60 @@ class TurnBoundaryGaeTest(unittest.TestCase):
         self.assertAlmostEqual(float(res.batch.rewards[0, 0]), -0.4, places=5)
         self.assertAlmostEqual(float(res.batch.rewards[0, 1]), -0.2, places=5)
 
+    def test_missing_is_turn_boundary_defaults_to_turn_gamma_for_shaping_and_gae(self) -> None:
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.policy_gradient import PolicyGradientConfig, ReinforcePolicy
+        from mage_knight_sdk.sim.rl.rewards import RewardConfig
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout, compute_gae_matrix
+
+        class NoTurnBoundaryEnv:
+            def __init__(self, inner: PyVecEnv) -> None:
+                self._inner = inner
+
+            def num_envs(self) -> int:
+                return self._inner.num_envs()
+
+            def seeds(self) -> list[int]:
+                return self._inner.seeds()
+
+            def heroes(self) -> list[str]:
+                return self._inner.heroes()
+
+            def encode_batch(self) -> dict:
+                return self._inner.encode_batch()
+
+            def step_batch(self, actions) -> dict:
+                res = dict(self._inner.step_batch(actions))
+                res.pop("is_turn_boundary", None)
+                res["wound_counts"] = np.array([2], dtype=np.int32)
+                res["total_card_counts"] = np.array([10], dtype=np.int32)
+                return res
+
+        gamma_turn = 0.5
+        gamma_intra = 1.0
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32, embedding_dim=8, d_model=32, device="cpu",
+            gamma=gamma_turn, gamma_intra=gamma_intra,
+        ))
+        res = collect_fixed_horizon_rollout(
+            NoTurnBoundaryEnv(PyVecEnv(num_envs=1, base_seed=42, max_steps=10)),
+            policy,
+            RewardConfig(fame_delta_scale=0.0, wound_shaping_k=10.0),
+            rollout_steps=3,
+        )
+        self.assertTrue(bool(np.all(res.batch.is_turn_boundary)))
+        # phi_new = -0.4 -> step 0 shaping uses gamma_turn=0.5: 0.5 * (-0.4) - 0 = -0.2
+        self.assertAlmostEqual(float(res.batch.rewards[0, 0]), -0.2, places=5)
+        # GAE with gamma_intra=1.0 must agree with scalar gamma=0.5 since is_turn_boundary defaulted to True.
+        adv_turn, ret_turn = compute_gae_matrix(
+            res.batch, gamma=gamma_turn, gae_lambda=0.95, gamma_intra=gamma_intra,
+        )
+        adv_scalar, ret_scalar = compute_gae_matrix(
+            res.batch, gamma=gamma_turn, gae_lambda=0.95,
+        )
+        np.testing.assert_allclose(adv_turn, adv_scalar, atol=1e-6)
+        np.testing.assert_allclose(ret_turn, ret_scalar, atol=1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()

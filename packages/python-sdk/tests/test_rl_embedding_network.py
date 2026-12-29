@@ -1408,6 +1408,10 @@ class DistributionalCriticContractTest(unittest.TestCase):
             DistributionalValueHead(in_dim=16, symlog_max=0.0)
         with self.assertRaises(ValueError):
             PolicyGradientConfig(value_symlog_max=-1.0)
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            DistributionalValueHead(in_dim=16, symlog_max=1000.0)
+        with self.assertRaisesRegex(ValueError, "strictly increasing"):
+            DistributionalValueHead(in_dim=16, num_bins=65, symlog_max=1e-44)
 
     def test_zero_init_distributional_critic_updates_on_step_one_and_ignores_max_critic_loss(self) -> None:
         import warnings

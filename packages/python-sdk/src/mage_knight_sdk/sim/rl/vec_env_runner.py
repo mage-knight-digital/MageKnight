@@ -591,7 +591,7 @@ class _RolloutBuilder:
         self.truncated = np.empty((num_steps, num_envs), dtype=np.bool_)
         self.panicked = np.empty((num_steps, num_envs), dtype=np.bool_)
         self.bootstrap_values = np.zeros((num_steps, num_envs), dtype=np.float32)
-        self.is_turn_boundary = np.zeros((num_steps, num_envs), dtype=np.bool_)
+        self.is_turn_boundary = np.ones((num_steps, num_envs), dtype=np.bool_)
         self.valid_mask = np.ones((num_steps, num_envs), dtype=np.bool_)
 
         self._pool_counts: dict[str, np.ndarray] = {
@@ -637,6 +637,8 @@ class _RolloutBuilder:
         self.panicked[t] = panicked
         if is_turn_boundary is not None:
             self.is_turn_boundary[t] = is_turn_boundary
+        else:
+            self.is_turn_boundary[t] = True
 
         # Compact all 9 entity pools via vectorized NumPy boolean masking
         for spec in _POOL_SPECS:

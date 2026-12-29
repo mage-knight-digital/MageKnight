@@ -204,7 +204,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--learning-rate", type=float, default=3e-4, help="Adam learning rate")
     parser.add_argument("--gamma", type=float, default=0.99, help="Turn-boundary discount factor (default: 0.99)")
-    parser.add_argument("--gamma-intra", type=float, default=1.0, help="Intra-turn discount factor (default: 1.0)")
+    parser.add_argument("--gamma-intra", type=float, default=None, help="Intra-turn discount factor for vectorized --curriculum training (default: 1.0)")
     parser.add_argument("--entropy-coef", type=float, default=0.03, help="Entropy regularization coefficient")
     parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
     parser.add_argument("--hidden-size", type=int, default=128, help="Hidden size for action scoring network")
@@ -215,7 +215,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--d-model", type=int, default=64, help="Attention dimension for entity pool encoders (default: 64)")
     parser.add_argument("--num-value-bins", type=int, default=65, help="Number of symlog value bins for distributional critic (odd >= 3, default: 65)")
     parser.add_argument("--value-symlog-max", type=float, default=6.5, help="Symmetric log bound for distributional value bins (default: 6.5 -> [-664, +664])")
-    parser.add_argument("--reward-norm", choices=("none", "rms"), default="none", help="Per-step reward scaling before GAE: 'none' (default, direct score scale) or 'rms' (opt-in uncentered RunningMeanStd)")
+    parser.add_argument("--reward-norm", choices=("none", "rms"), default=None, help="Per-step reward scaling before GAE: 'none' (default, direct score scale; preserved on --resume unless overridden) or 'rms' (opt-in uncentered RunningMeanStd)")
 
     parser.add_argument("--fame-delta-scale", type=float, default=None, help="Reward multiplier for fame deltas (default: 1.0)")
     parser.add_argument("--step-penalty", type=float, default=None, help="Per-step reward penalty (default: 0.0)")
@@ -402,9 +402,12 @@ def main(argv: list[str] | None = None) -> int:
     explicit_episodes = args.episodes
     explicit_max_steps = args.max_steps
     explicit_rollout_steps = args.rollout_steps
+    explicit_gamma_intra = args.gamma_intra
+    explicit_reward_norm = args.reward_norm
     args.episodes = explicit_episodes if explicit_episodes is not None else 100
     args.max_steps = explicit_max_steps if explicit_max_steps is not None else 10000
     args.rollout_steps = explicit_rollout_steps if explicit_rollout_steps is not None else DEFAULT_ROLLOUT_STEPS
+    args.gamma_intra = explicit_gamma_intra if explicit_gamma_intra is not None else 1.0
 
     if args.episodes < 1:
         print("--episodes must be >= 1", file=sys.stderr)
@@ -444,6 +447,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.num_envs is not None or explicit_rollout_steps is not None:
             print(
                 "--num-envs and --rollout-steps require vectorized --curriculum training",
+                file=sys.stderr,
+            )
+            return 2
+        if explicit_gamma_intra is not None:
+            print(
+                "--gamma-intra requires vectorized --curriculum training",
                 file=sys.stderr,
             )
             return 2
@@ -492,8 +501,15 @@ def main(argv: list[str] | None = None) -> int:
         saved_reward_normalizer = resume_meta.get("reward_normalizer")
         if isinstance(saved_reward_normalizer, dict):
             resume_reward_normalizer_state = saved_reward_normalizer
+        if explicit_reward_norm is not None:
+            args.reward_norm = explicit_reward_norm
+        elif resume_reward_normalizer_state is not None:
+            args.reward_norm = "rms"
+        else:
+            args.reward_norm = "none"
         print(f"Resumed from {args.resume} (episode {resume_episode_offset})")
     else:
+        args.reward_norm = explicit_reward_norm if explicit_reward_norm is not None else "none"
         from mage_knight_sdk.sim.rl.policy_gradient import verify_mk_python_versions
 
         try:
@@ -1083,7 +1099,7 @@ def _train_curriculum(
 
                 advantages, returns = compute_gae_matrix(
                     rollout_batch,
-                    args.gamma,
+                    policy.config.gamma,
                     args.gae_lambda,
                     rewards=gae_rewards,
                     gamma_intra=policy.config.gamma_intra,

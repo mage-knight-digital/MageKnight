@@ -1767,9 +1767,28 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         self.assertIsNone(parsed.episodes)
         self.assertNotIn("--max-critic-loss", default_argv)
         self.assertEqual(parsed.max_critic_loss, 0.0)
-        self.assertEqual(parsed.reward_norm, "none")
+        self.assertIsNone(parsed.reward_norm)
         self.assertEqual(parsed.num_value_bins, 65)
-        self.assertEqual(parsed.gamma_intra, 1.0)
+        self.assertIsNone(parsed.gamma_intra)
+
+    def test_cli_rejects_gamma_intra_in_non_curriculum_native_mode(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "should_not_exist_gamma_intra"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc = main([
+                    "--ppo",
+                    "--episodes", "1",
+                    "--gamma-intra", "0.95",
+                    "--checkpoint-dir", str(run_dir),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("--gamma-intra requires vectorized --curriculum training", stderr.getvalue())
+            self.assertFalse(run_dir.exists())
 
     def test_cli_reward_norm_default_none_vs_opt_in_rms_and_value_bins(self) -> None:
         import contextlib
@@ -1826,12 +1845,51 @@ class CurriculumHeroValidationTest(unittest.TestCase):
             self.assertIn("--max-critic-loss is deprecated", stderr.getvalue())
             rms_cfg = json.loads((rms_dir / "run_config.json").read_text(encoding="utf-8"))
             self.assertEqual(rms_cfg["cli"]["reward_norm"], "rms")
-            _, rms_meta = ReinforcePolicy.load_checkpoint(
-                rms_dir / "checkpoints" / "policy_final.pt",
+            rms_ckpt = rms_dir / "checkpoints" / "policy_final.pt"
+            _, rms_meta = ReinforcePolicy.load_checkpoint(rms_ckpt, device_override="cpu")
+            self.assertIn("reward_normalizer", rms_meta)
+            initial_rms_count = rms_meta["reward_normalizer"]["count"]
+            self.assertGreater(initial_rms_count, 0)
+
+            # Resuming an RMS checkpoint with --reward-norm omitted preserves RMS mode and updates state.
+            resumed_rms_dir = root / "resumed_rms_preserved"
+            rc_resumed_rms = main([
+                "--ppo",
+                "--episodes", "2",
+                "--batch-episodes", "2",
+                "--ppo-epochs", "1",
+                "--max-steps", "4",
+                "--resume", str(rms_ckpt),
+                "--checkpoint-dir", str(resumed_rms_dir),
+                "--device", "cpu",
+            ])
+            self.assertEqual(rc_resumed_rms, 0)
+            _, preserved_meta = ReinforcePolicy.load_checkpoint(
+                resumed_rms_dir / "checkpoints" / "policy_final.pt",
                 device_override="cpu",
             )
-            self.assertIn("reward_normalizer", rms_meta)
-            self.assertGreater(rms_meta["reward_normalizer"]["count"], 0)
+            self.assertIn("reward_normalizer", preserved_meta)
+            self.assertGreater(preserved_meta["reward_normalizer"]["count"], initial_rms_count)
+
+            # Explicit --reward-norm none disables RMS even when resuming an RMS checkpoint.
+            resumed_none_dir = root / "resumed_rms_disabled"
+            rc_resumed_none = main([
+                "--ppo",
+                "--episodes", "2",
+                "--batch-episodes", "2",
+                "--ppo-epochs", "1",
+                "--max-steps", "4",
+                "--reward-norm", "none",
+                "--resume", str(rms_ckpt),
+                "--checkpoint-dir", str(resumed_none_dir),
+                "--device", "cpu",
+            ])
+            self.assertEqual(rc_resumed_none, 0)
+            _, disabled_meta = ReinforcePolicy.load_checkpoint(
+                resumed_none_dir / "checkpoints" / "policy_final.pt",
+                device_override="cpu",
+            )
+            self.assertNotIn("reward_normalizer", disabled_meta)
 
     def test_scripts_train_preflight_rejects_invalid_hero_before_creating_run_dir(self) -> None:
         import os

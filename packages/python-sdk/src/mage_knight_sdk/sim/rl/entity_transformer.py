@@ -53,6 +53,16 @@ class DistributionalValueHead(nn.Module):
         bin_centers = symexp(bin_symlog)
         bin_centers[mid] = 0.0
 
+        if not torch.isfinite(bin_centers).all():
+            raise ValueError(
+                f"symlog_max={self.symlog_max} produced non-finite bin centers"
+            )
+        if not (bin_centers[1:] > bin_centers[:-1]).all():
+            raise ValueError(
+                f"bin_centers must be strictly increasing for num_bins={self.num_bins}, "
+                f"symlog_max={self.symlog_max}"
+            )
+
         self.register_buffer("bin_symlog", bin_symlog)
         self.register_buffer("bin_centers", bin_centers)
 

@@ -1306,7 +1306,7 @@ class ReinforcePolicy:
     ) -> OptimizationStats:
         """Run PPO clipped surrogate update directly over a flat CSR ``RolloutBatch``.
 
-        WHY: Unifies PPO mini-batch evaluation onto ``net.forward_batch`` so
+        WHY: Unifies PPO mini-batch evaluation onto ``net.forward_batch_raw`` so
         rollout inference and optimization share a single batched encoder path
         with guaranteed numerical parity and zero duplicated collation logic.
         """
