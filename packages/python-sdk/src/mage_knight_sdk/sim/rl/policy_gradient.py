@@ -64,8 +64,10 @@ from .vocabularies import (
 # - vocabulary v28 (#475): added Auctioning the Heroes PickAuctionHero, BidHeroAuction, PassHeroAuction, mode, and sources.
 # - vocabulary v29 (#493): added Drafting at the Start InitialAaDraft & DraftedAaDeckInsert actions, modes, and sources.
 # - vocabulary v30 (#492): added Action Upgrades deck-building variant action, mode, and sources.
+# - encoding v5 (#1671): combat_resolution parity in state/action encoders, rampager deduplication,
+#   Fame / 100.0 scaling, and distinct encodings for supported payloads (identical unit copies remain indistinguishable).
 CHECKPOINT_VOCABULARY_VERSION = 30
-CHECKPOINT_ENCODING_VERSION = 4
+CHECKPOINT_ENCODING_VERSION = 5
 _LOGIT_CLAMP = 50.0
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (

@@ -219,7 +219,7 @@ fn volkare_attack_encodes_defender_and_distinguishes_responses() {
 
 #[test]
 fn golden_v2_slot_indices_are_pinned_independently_of_encoder() {
-    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 4);
+    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 5);
     assert_eq!(ACTION_SCALAR_DIM, 34);
 
     // Pin every scalar slot index to its exact v2 wire position so swapping any
@@ -436,9 +436,11 @@ fn faction_leader_observations_and_legal_blocks_use_the_combat_level() {
     let declare_block = known_action_type(ACTION_TYPE_DECLARE_BLOCK);
     assert_ne!(elementalist, crusader);
 
-    // Each row pins armor, primary damage, element one-hot, Swift and number of blocks.
+    // Each row pins effective armor, primary damage, element one-hot, Swift and number of blocks.
+    // Level 9 Elementalist is Elusive (3/6): effective armor in unblocked Block phase is 6.0;
+    // Swift doubles required block (4.0 -> 8.0) in both state_encoder and DeclareBlock.
     for (faction, level, id, armor, attack, element, swift, blocks) in [
-        (Faction::Elementalist, 9, elementalist, 3.0, 4.0, [0.0, 0.0, 1.0, 0.0], 1.0, 3),
+        (Faction::Elementalist, 9, elementalist, 6.0, 4.0, [0.0, 0.0, 1.0, 0.0], 1.0, 3),
         (Faction::Elementalist, 12, elementalist, 4.0, 8.0, [0.0, 1.0, 0.0, 0.0], 0.0, 2),
         (Faction::DarkCrusaders, 1, crusader, 5.0, 5.0, [1.0, 0.0, 0.0, 0.0], 0.0, 1),
         (Faction::DarkCrusaders, 10, crusader, 4.0, 0.0, [0.0; 4], 0.0, 0),
@@ -456,20 +458,23 @@ fn faction_leader_observations_and_legal_blocks_use_the_combat_level() {
         let step = mk_features::encode_step(&state, 0, &legal);
         assert_eq!(step.state.combat_enemy_ids, [id]);
         let enemy = &step.state.combat_enemy_scalars[0];
+        let expected_req = if swift > 0.0 { attack * 2.0 } else { attack };
         assert_eq!(enemy[0], scale(armor, 20.0));
         assert_eq!(enemy[1], scale(attack, 10.0));
         assert_eq!(enemy[2..6], element);
         assert_eq!(enemy[11], swift);
-        assert_eq!(enemy[18], scale(attack, 20.0));
+        assert_eq!(enemy[18], scale(expected_req, 20.0));
 
         let declarations: Vec<_> = step.actions.iter()
             .filter(|action| action.action_type_id == declare_block)
             .collect();
         assert_eq!(declarations.len(), blocks);
-        for action in declarations {
+        for (atk_idx, action) in declarations.iter().enumerate() {
             assert_eq!(action.enemy_id, id);
+            assert_eq!(action.scalars[SLOT_CHOICE_INDEX], scale(atk_idx as f32, 5.0));
             assert_eq!(action.scalars[SLOT_ENEMY_ARMOR], scale(armor, 20.0));
             assert_eq!(action.scalars[SLOT_ENEMY_ATTACK], scale(attack, 10.0));
+            assert_eq!(action.scalars[SLOT_REQUIRED_BLOCK], scale(expected_req, 20.0));
             assert_eq!(action.scalars[SLOT_ENEMY_SWIFT], swift);
         }
     }
@@ -505,7 +510,8 @@ fn golden_combat_declare_block_and_resolve_attack_pin_all_34_slots() {
         encoded[0].scalars,
         golden_scalars(&[
             (SLOT_HAS_ENEMY_TARGET, 1.0),
-            (SLOT_REQUIRED_BLOCK, scale(3.0, 20.0)),
+            (SLOT_ELEMENT_ICE, 1.0),
+            (SLOT_REQUIRED_BLOCK, scale(6.0, 20.0)),
             (SLOT_ENEMY_ATTACK, scale(3.0, 10.0)),
             (SLOT_ENEMY_SWIFT, 1.0),
             (SLOT_ENEMY_ARMOR, scale(7.0, 20.0)),
@@ -517,6 +523,7 @@ fn golden_combat_declare_block_and_resolve_attack_pin_all_34_slots() {
         encoded[1].scalars,
         golden_scalars(&[
             (SLOT_HAS_ENEMY_TARGET, 1.0),
+            (SLOT_ELEMENT_PHYSICAL, 1.0),
             (SLOT_REQUIRED_BLOCK, scale(5.0, 20.0)),
             (SLOT_ENEMY_ATTACK, scale(5.0, 10.0)),
             (SLOT_ENEMY_BRUTAL, 1.0),
