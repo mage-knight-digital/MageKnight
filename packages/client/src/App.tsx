@@ -106,7 +106,6 @@ function resolveViewFromLocation(): AppView {
 }
 
 const RUNTIME_RUST_CONFIG = getRuntimeRustConfig();
-const REPLAY_MODE_REQUESTED = isReplayModeRequested();
 
 function GameShell({ onReturnToMenu }: { readonly onReturnToMenu?: () => void }) {
   const [debugToggleHost, setDebugToggleHost] = useState<HTMLElement | null>(null);
@@ -139,6 +138,7 @@ export function App() {
   const onlineOpEpochRef = useRef(0);
 
   // Replay mode state
+  const [isReplayMode, setIsReplayMode] = useState<boolean>(() => isReplayModeRequested());
   const [replayArtifact, setReplayArtifact] = useState<ArtifactData | null>(null);
   const [replayPlayerId, setReplayPlayerId] = useState<string | null>(null);
   const [replayArtifactName, setReplayArtifactName] = useState<string | null>(null);
@@ -148,6 +148,7 @@ export function App() {
       onlineOpEpochRef.current += 1;
       setIsCreatingRoom(false);
       setCreateError(null);
+      setIsReplayMode(isReplayModeRequested());
       setView(resolveViewFromLocation());
     };
     window.addEventListener("popstate", handlePopState);
@@ -158,6 +159,18 @@ export function App() {
     setReplayArtifact(artifact);
     setReplayPlayerId(playerId);
     setReplayArtifactName(artifactName);
+  }, []);
+
+  const handleExitReplay = useCallback(() => {
+    const params = new URLSearchParams(window.location.search);
+    params.delete(MODE_PARAM);
+    const search = params.toString();
+    window.history.pushState(null, "", buildRootPath(search ? `?${search}` : ""));
+    setReplayArtifact(null);
+    setReplayPlayerId(null);
+    setReplayArtifactName(null);
+    setIsReplayMode(false);
+    setView({ kind: "menu" });
   }, []);
 
   const navigateToMenu = useCallback(() => {
@@ -284,9 +297,9 @@ export function App() {
   }, []);
 
   // Replay mode: load artifact, then play back through existing UI
-  if (REPLAY_MODE_REQUESTED) {
+  if (isReplayMode) {
     if (!replayArtifact || !replayPlayerId) {
-      return <ReplayLoadScreen onLoad={handleReplayLoad} />;
+      return <ReplayLoadScreen onLoad={handleReplayLoad} onBackToMenu={handleExitReplay} />;
     }
     return (
       <ReplayProvider artifact={replayArtifact} playerId={replayPlayerId} artifactName={replayArtifactName ?? undefined}>

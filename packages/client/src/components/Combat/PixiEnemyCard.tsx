@@ -47,19 +47,63 @@ import { Easing } from "../GameBoard/pixi/animations";
 import type { EnemyMovePreviewTone, EnemyStatusReadout } from "./combatMathPreview";
 import type { EnemyMove } from "./enemyMoves";
 
+export interface EnemyCardTheme {
+  readonly plate: number;
+  readonly plateEdge: number;
+  readonly plateEdgeMuted: number;
+  readonly text: number;
+  readonly textQuiet: number;
+  readonly moveQuiet: number;
+  readonly moveQuietHover: number;
+  readonly moveQuietEdge: number;
+  readonly fortifiedBg: number;
+  readonly fortifiedEdge: number;
+}
+
+const ENEMY_CARD_THEME_DAY: EnemyCardTheme = {
+  plate: 0x1b212e,
+  plateEdge: 0x9a8150,
+  plateEdgeMuted: 0x5c687c,
+  text: 0xf6f1db,
+  textQuiet: 0xc8d0d6,
+  moveQuiet: 0x2a3346,
+  moveQuietHover: 0x3b4861,
+  moveQuietEdge: 0x7a88a0,
+  fortifiedBg: 0x2d2821,
+  fortifiedEdge: 0x9a8150,
+};
+
+const ENEMY_CARD_THEME_NIGHT: EnemyCardTheme = {
+  plate: 0x0e1222,
+  plateEdge: 0x96a4c2,
+  plateEdgeMuted: 0x5a688c,
+  text: 0xeef1f8,
+  textQuiet: 0xcfd6e6,
+  moveQuiet: 0x1d2540,
+  moveQuietHover: 0x2a3559,
+  moveQuietEdge: 0x7b8db3,
+  fortifiedBg: 0x1b1f2e,
+  fortifiedEdge: 0x96a4c2,
+};
+
+/** Synchronize Pixi combat enemy plate and trim colors with Day (antique brass) vs Night (tarnished silver). */
+export function getEnemyCardTheme(isNight: boolean): EnemyCardTheme {
+  return isNight ? ENEMY_CARD_THEME_NIGHT : ENEMY_CARD_THEME_DAY;
+}
+
 const COLORS = {
-  PLATE: 0x1b212e,
-  PLATE_EDGE: 0x9a8150,
-  PLATE_EDGE_MUTED: 0x5c687c,
-  TEXT: 0xf6f1db,
-  TEXT_QUIET: 0xc8d0d6,
+  PLATE: ENEMY_CARD_THEME_DAY.plate,
+  PLATE_EDGE: ENEMY_CARD_THEME_DAY.plateEdge,
+  PLATE_EDGE_MUTED: ENEMY_CARD_THEME_DAY.plateEdgeMuted,
+  TEXT: ENEMY_CARD_THEME_DAY.text,
+  TEXT_QUIET: ENEMY_CARD_THEME_DAY.textQuiet,
   ARMOR_REDUCED: 0x7dd87d,
   ARMOR_INCREASED: 0xd4a574,
   MOVE: 0xefc337,
   MOVE_HOVER: 0xffd95c,
-  MOVE_QUIET: 0x2a3346,
-  MOVE_QUIET_HOVER: 0x3b4861,
-  MOVE_QUIET_EDGE: 0x7a88a0,
+  MOVE_QUIET: ENEMY_CARD_THEME_DAY.moveQuiet,
+  MOVE_QUIET_HOVER: ENEMY_CARD_THEME_DAY.moveQuietHover,
+  MOVE_QUIET_EDGE: ENEMY_CARD_THEME_DAY.moveQuietEdge,
   MOVE_TEXT: 0x191f2b,
   MOVE_FOCUS: 0xfffdf0,
   PREVIEW_PASS_BG: 0x163829,
@@ -71,8 +115,8 @@ const COLORS = {
   PREVIEW_MUTED_BG: 0x222b3d,
   PREVIEW_MUTED_EDGE: 0x8697b5,
   PREVIEW_MUTED_TEXT: 0xe8eef8,
-  TAG_FORTIFIED_BG: 0x2d2821,
-  TAG_FORTIFIED_EDGE: 0x9a8150,
+  TAG_FORTIFIED_BG: ENEMY_CARD_THEME_DAY.fortifiedBg,
+  TAG_FORTIFIED_EDGE: ENEMY_CARD_THEME_DAY.fortifiedEdge,
   TAG_SIEGE_BG: 0x5a2228,
   TAG_SIEGE_EDGE: 0xd98070,
   TAG_LETHAL_BG: 0x4b1d24,
@@ -188,6 +232,7 @@ export interface EnemyCardData {
 
 interface PixiEnemyCardProps {
   enemies: readonly EnemyCardData[];
+  isNight?: boolean;
   onEnemyClick?: (instanceId: string) => void;
   onMove?: (enemy: ClientCombatEnemy, move: EnemyMove) => void;
   onMoveHover?: (hovered: HoveredEnemyMove | null) => void;
@@ -309,9 +354,11 @@ const SECONDARY_TACTICAL_ABILITIES: ReadonlyArray<readonly [EnemyAbilityType, En
  */
 export function getEnemyTraitTags(
   data: Pick<EnemyCardData, "enemy" | "phase" | "isAtFortifiedSite" | "isWallFortified" | "isEligibleTarget">,
+  isNight = false,
 ): EnemyTraitTag[] {
   const { enemy, phase, isAtFortifiedSite = false, isWallFortified = false, isEligibleTarget } = data;
   if (enemy.isDefeated) return [];
+  const theme = getEnemyCardTheme(isNight);
   const tags: EnemyTraitTag[] = [];
   const seenLabels = new Set<string>();
   const pushUnique = (tag: EnemyTraitTag) => {
@@ -328,9 +375,9 @@ export function getEnemyTraitTags(
     pushUnique({
       label: isDoubleFortified ? "Fortified ×2" : "Fortified",
       icon: "fortified",
-      fill: COLORS.TAG_FORTIFIED_BG,
-      stroke: COLORS.TAG_FORTIFIED_EDGE,
-      textColor: 0xf6e6be,
+      fill: theme.fortifiedBg,
+      stroke: theme.fortifiedEdge,
+      textColor: isNight ? 0xeef1f8 : 0xf6e6be,
     });
   } else if (enemy.abilities.includes(ABILITY_UNFORTIFIED)) {
     pushUnique({
@@ -547,6 +594,7 @@ function createNamePlate(
   width: number,
   height: number,
   isFocused: boolean,
+  theme: EnemyCardTheme,
   onClick: () => void,
 ): Container {
   const section = new Container();
@@ -556,13 +604,17 @@ function createNamePlate(
     createPlate(
       width,
       height,
-      COLORS.PLATE,
-      isFocused ? COLORS.MOVE_FOCUS : COLORS.PLATE_EDGE,
+      theme.plate,
+      isFocused ? COLORS.MOVE_FOCUS : theme.plateEdge,
       isFocused ? 2 : 1,
     ),
   );
 
-  const name = createText(enemy.name, { fontSize: height <= NAME_HEIGHT_COMPACT ? 14 : 16, align: "center" });
+  const name = createText(enemy.name, {
+    fontSize: height <= NAME_HEIGHT_COMPACT ? 14 : 16,
+    fill: theme.text,
+    align: "center",
+  });
   name.anchor.set(0.5);
   name.scale.set(Math.min(1, (width - BADGE_PADDING * 2) / Math.max(name.width, 1)));
   name.position.set(width / 2, height / 2);
@@ -665,14 +717,20 @@ function createStatusReadoutBadge(
 }
 
 /** Shows the printed armor struck out beside what it is worth now. */
-function createArmorBadge(baseArmor: number, effectiveArmor: number, maxWidth: number, height: number): Container {
+function createArmorBadge(
+  baseArmor: number,
+  effectiveArmor: number,
+  maxWidth: number,
+  height: number,
+  theme: EnemyCardTheme,
+): Container {
   const badge = new Container();
   badge.label = "armor-badge";
   const accent = effectiveArmor < baseArmor ? COLORS.ARMOR_REDUCED : COLORS.ARMOR_INCREASED;
 
-  const label = createText("Armor", { fontWeight: "500", fill: COLORS.TEXT_QUIET });
+  const label = createText("Armor", { fontWeight: "500", fill: theme.textQuiet });
   label.label = "armor-label";
-  const base = createText(String(baseArmor), { fill: COLORS.TEXT_QUIET });
+  const base = createText(String(baseArmor), { fill: theme.textQuiet });
   base.label = "armor-base";
   const effective = createText(String(effectiveArmor), { fontSize: 16, fontWeight: "700", fill: accent });
   effective.label = "armor-effective";
@@ -681,7 +739,7 @@ function createArmorBadge(baseArmor: number, effectiveArmor: number, maxWidth: n
   const contentWidth = parts.reduce((total, part) => total + part.width, 0) + BADGE_GAP * (parts.length - 1);
   const { width, scale } = fitBadgeWidth(contentWidth, maxWidth);
   badge.layout = { ...enemyCardBadgeLayout(), width, height };
-  badge.addChild(createPlate(width, height, COLORS.PLATE, accent));
+  badge.addChild(createPlate(width, height, theme.plate, accent));
 
   let x = (width - contentWidth * scale) / 2;
   for (const part of parts) {
@@ -696,7 +754,7 @@ function createArmorBadge(baseArmor: number, effectiveArmor: number, maxWidth: n
   strike.label = "armor-strike";
   strike.moveTo(base.x - 1, height / 2);
   strike.lineTo(base.x + base.width + 1, height / 2);
-  strike.stroke({ color: COLORS.TEXT_QUIET, width: 1.5 });
+  strike.stroke({ color: theme.textQuiet, width: 1.5 });
   badge.addChildAt(strike, badge.getChildIndex(effective));
   return badge;
 }
@@ -712,13 +770,18 @@ function getStanding({ enemy, isTargeted }: EnemyCardData): EnemyStanding | null
   return enemy.isBlocked ? { label: "blocked-badge", text: "Blocked" } : null;
 }
 
-function createStandingBadge({ label, text }: EnemyStanding, maxWidth: number, height: number): Container {
+function createStandingBadge(
+  { label, text }: EnemyStanding,
+  maxWidth: number,
+  height: number,
+  theme: EnemyCardTheme,
+): Container {
   const badge = new Container();
   badge.label = label;
-  const words = createText(text, { fontSize: height <= BADGE_HEIGHT_COMPACT ? 12 : 13 });
+  const words = createText(text, { fontSize: height <= BADGE_HEIGHT_COMPACT ? 12 : 13, fill: theme.text });
   const { width, scale } = fitBadgeWidth(words.width, maxWidth);
   badge.layout = { ...enemyCardBadgeLayout(), width, height };
-  badge.addChild(createPlate(width, height, COLORS.PLATE, COLORS.PLATE_EDGE_MUTED));
+  badge.addChild(createPlate(width, height, theme.plate, theme.plateEdgeMuted));
   words.anchor.set(0.5);
   words.scale.set(scale);
   words.position.set(width / 2, height / 2);
@@ -732,6 +795,7 @@ function createMoveButton(
   width: number,
   height: number,
   isFocused: boolean,
+  theme: EnemyCardTheme,
   onClick: () => void,
   onHover?: (hovered: HoveredEnemyMove | null) => void,
 ): Container {
@@ -741,16 +805,16 @@ function createMoveButton(
 
   const preview = move.preview;
   const labelFontSize = height <= MOVE_HEIGHT_COMPACT ? 13 : 15;
-  const restColor = move.isQuiet ? COLORS.MOVE_QUIET : COLORS.MOVE;
-  const restStroke = move.isQuiet ? COLORS.MOVE_QUIET_EDGE : undefined;
+  const restColor = move.isQuiet ? theme.moveQuiet : COLORS.MOVE;
+  const restStroke = move.isQuiet ? theme.moveQuietEdge : undefined;
 
   if (!preview) {
     const rest = createPlate(width, height, isFocused ? COLORS.MOVE_FOCUS : restColor, restStroke);
-    const hover = createPlate(width, height, move.isQuiet ? COLORS.MOVE_QUIET_HOVER : COLORS.MOVE_HOVER, restStroke);
+    const hover = createPlate(width, height, move.isQuiet ? theme.moveQuietHover : COLORS.MOVE_HOVER, restStroke);
     hover.visible = false;
     const text = createText(move.label, {
       fontSize: labelFontSize,
-      fill: move.isQuiet && !isFocused ? COLORS.TEXT : COLORS.MOVE_TEXT,
+      fill: move.isQuiet && !isFocused ? theme.text : COLORS.MOVE_TEXT,
     });
     text.anchor.set(0.5);
     text.scale.set(Math.min(1, (width - BADGE_PADDING) / Math.max(text.width, 1)));
@@ -786,7 +850,7 @@ function createMoveButton(
     restLayer.addChild(accentBar);
   }
 
-  const textColor = move.isQuiet ? COLORS.TEXT : COLORS.MOVE_TEXT;
+  const textColor = move.isQuiet ? theme.text : COLORS.MOVE_TEXT;
   const restText = createText(move.label, { fontSize: labelFontSize, fill: textColor });
   restText.anchor.set(0.5);
 
@@ -858,7 +922,7 @@ interface RenderedCardEntry {
   readonly container: Container;
 }
 
-function computeEnemyCardSignature(data: EnemyCardData): string {
+function computeEnemyCardSignature(data: EnemyCardData, isNight: boolean): string {
   const {
     enemy,
     position,
@@ -886,6 +950,7 @@ function computeEnemyCardSignature(data: EnemyCardData): string {
     ? `${statusReadout.tone}:${statusReadout.label}:${Math.round(statusReadout.progress * 100)}`
     : "";
   return [
+    isNight ? 1 : 0,
     enemy.instanceId,
     enemy.name,
     enemy.armor,
@@ -912,7 +977,7 @@ function computeEnemyCardSignature(data: EnemyCardData): string {
   ].join("|");
 }
 
-export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, onEnemyClick, onMove, onMoveHover }: PixiEnemyCardProps) {
+export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = false, onEnemyClick, onMove, onMoveHover }: PixiEnemyCardProps) {
   const uniqueId = useId();
   const renderedCardsRef = useRef<Map<string, RenderedCardEntry>>(new Map());
   const latestCardDataRef = useRef<Map<string, EnemyCardData>>(new Map());
@@ -948,7 +1013,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, onEnemyClick
   // Enemies whose plate has already faded in, so later redraws don't flicker.
   const arrivedRef = useRef<Set<string>>(new Set());
 
-  const buildEnemyCard = useCallback((data: EnemyCardData): Container => {
+  const buildEnemyCard = useCallback((data: EnemyCardData, nightMode: boolean): Container => {
     const {
       enemy,
       position,
@@ -960,6 +1025,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, onEnemyClick
       isNameFocused = false,
       focusedMoveId,
     } = data;
+    const theme = getEnemyCardTheme(nightMode);
     const plateGap = isCompact ? TOKEN_TO_PLATE_GAP_COMPACT : TOKEN_TO_PLATE_GAP;
     const nameHeight = isCompact ? NAME_HEIGHT_COMPACT : NAME_HEIGHT;
     const badgeHeight = isCompact ? BADGE_HEIGHT_COMPACT : BADGE_HEIGHT;
@@ -971,18 +1037,22 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, onEnemyClick
     card.position.set(position.x - width / 2, position.y + tokenRadius + plateGap);
     card.layout = { ...enemyCardRootLayout(rowGap), width };
 
-    card.addChild(createNamePlate(enemy, width, nameHeight, isNameFocused, () => onEnemyClickRef.current?.(enemy.instanceId)));
+    card.addChild(
+      createNamePlate(enemy, width, nameHeight, isNameFocused, theme, () =>
+        onEnemyClickRef.current?.(enemy.instanceId),
+      ),
+    );
 
-    const traitTags = getEnemyTraitTags(data);
+    const traitTags = getEnemyTraitTags(data, nightMode);
     if (traitTags.length > 0) {
       card.addChild(createTraitRows(traitTags, width, traitHeight));
     }
     const effectiveArmor = enemy.effectiveArmor;
     if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
-      card.addChild(createArmorBadge(enemy.armor, effectiveArmor, width, badgeHeight));
+      card.addChild(createArmorBadge(enemy.armor, effectiveArmor, width, badgeHeight, theme));
     }
     const standing = getStanding(data);
-    if (standing) card.addChild(createStandingBadge(standing, width, badgeHeight));
+    if (standing) card.addChild(createStandingBadge(standing, width, badgeHeight, theme));
     if (statusReadout) {
       card.addChild(createStatusReadoutBadge(statusReadout, width, badgeHeight));
     }
@@ -995,6 +1065,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, onEnemyClick
           width,
           moveHeight,
           moveId === focusedMoveId,
+          theme,
           () => {
             // Always dispatch the latest move/enemy snapshot so reused cards never fire stale actions.
             const latest = latestCardDataRef.current.get(enemy.instanceId);
@@ -1038,7 +1109,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, onEnemyClick
     let rebuiltAny = false;
     for (const data of enemies) {
       const id = data.enemy.instanceId;
-      const signature = computeEnemyCardSignature(data);
+      const signature = computeEnemyCardSignature(data, isNight);
       const existing = renderedCards.get(id);
       if (
         existing &&
@@ -1059,7 +1130,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, onEnemyClick
         renderedCards.delete(id);
       }
 
-      const card = buildEnemyCard(data);
+      const card = buildEnemyCard(data, isNight);
       root.addChild(card);
       renderedCards.set(id, { signature, container: card });
       if (arrived.has(id) || prefersReducedMotion()) continue;
@@ -1088,6 +1159,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, onEnemyClick
     isDestroyedRef,
     scheduleTimeout,
     enemies,
+    isNight,
     buildEnemyCard,
   ]);
 

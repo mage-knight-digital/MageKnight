@@ -1,4 +1,6 @@
-/* Where the phase track stands in a fight: top of the table, in the middle. */
+/* Where the phase track stands in a fight: top of the table, in the middle.
+   Shared by 6 map-targeting prompt overlays (HexCostReduction, FreeExplore,
+   PursuitMoveChoice, RampagingChallenge, PvpInitiation, etc.). */
 .map-prompt {
   position: fixed;
   top: 0;
@@ -6,29 +8,86 @@
   z-index: 160;
   display: grid;
   justify-items: center;
-  padding: 0.7em 1.8em 0.8em;
+  gap: 0.18em;
+  max-width: min(92vw, 44em);
+  padding: 0.72em 1.85em 0.85em;
+  font-family: var(--font-ui);
   font-size: var(--table-unit);
+  text-align: center;
   color: var(--text-primary);
-  background: var(--table-deep);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  box-shadow: var(--elev-plate), var(--elev-3);
   transform: translateX(-50%);
 }
 
-.map-prompt--over-combat { z-index: 180; }
-.map-prompt__title { font-family: var(--font-title); font-size: 1.5em; font-weight: 400; line-height: 1.15; }
-.map-prompt__note { color: var(--text-secondary); }
+.map-prompt--over-combat {
+  z-index: 180;
+}
+
+.map-prompt__title {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: max(18px, 1.5em);
+  font-weight: 400;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.map-prompt__note {
+  margin: 0;
+  font-size: max(12px, 0.96em);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.map-prompt__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45em;
+  margin-top: 0.35em;
+}
 
 .map-prompt__undo {
   display: inline-flex;
   align-items: center;
   gap: 0.45em;
-  margin-top: 0.4em;
-  padding: 0.3em 0.8em;
+  min-height: 30px;
+  margin-top: 0.35em;
+  padding: 0.3em 0.85em;
   font-family: var(--font-ui);
-  font-size: 1em;
+  font-size: max(12px, 0.95em);
+  font-weight: 600;
   color: var(--text-primary);
   background: var(--table-lit);
-  border: 0;
+  border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
   cursor: pointer;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
 }
-.map-prompt__undo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.map-prompt__actions .map-prompt__undo {
+  margin-top: 0;
+}
+
+.map-prompt__undo:hover {
+  color: var(--accent);
+  background: var(--table-ground);
+  border-color: var(--brass-rim);
+}
+
+.map-prompt__undo:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-prompt__undo {
+    transition: none;
+  }
+}

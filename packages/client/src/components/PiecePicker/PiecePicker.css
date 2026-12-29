@@ -3,17 +3,55 @@
   flex-direction: column;
   align-items: center;
   padding: 1.5rem 0;
+  font-family: var(--font-ui);
+}
+
+/* Architectural slate-and-brass header plaque (structured cleanly for Wave 2 --ui-overlay-banner). */
+.piece-picker__header {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: min(46rem, 92vw);
+  padding: 0.95rem 2.2rem 1.2rem;
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-plate), var(--elev-3);
+}
+
+.piece-picker__header::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-xs);
+  pointer-events: none;
+}
+
+.piece-picker__header::after {
+  content: "";
+  position: absolute;
+  left: 1.5rem;
+  right: 1.5rem;
+  bottom: -0.42rem;
+  height: 0.95rem;
+  background: var(--ui-card-divider) center / 100% auto no-repeat;
+  opacity: 0.9;
+  pointer-events: none;
 }
 
 .piece-picker__question {
-  max-width: 44rem;
+  margin: 0;
+  max-width: 42rem;
   font-family: var(--font-title);
-  font-size: 2.1rem;
+  font-size: clamp(1.65rem, 2.8vw, 2.15rem);
   font-weight: 400;
   line-height: 1.1;
   text-align: center;
   text-wrap: balance;
   color: var(--text-primary);
+  text-shadow: 0 1px 4px rgb(6 9 16 / 0.72);
 }
 
 .piece-picker__heading {
@@ -23,41 +61,91 @@
   line-height: 1.2;
   text-align: center;
   color: var(--text-primary);
+  text-shadow: 0 1px 4px rgb(6 9 16 / 0.75);
 }
 
 .piece-picker__note {
   max-width: 40rem;
-  margin: 0.4rem auto 0;
-  font-size: 1.1rem;
+  margin: 0.42rem auto 0;
+  font-size: max(13px, 1.05rem);
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.35;
   text-align: center;
   text-wrap: balance;
   color: var(--text-secondary);
 }
 
-.piece-picker__group { margin-top: 1.5rem; }
-.piece-picker__group .piece-row { margin-top: 1rem; }
+.piece-picker__group {
+  margin-top: 1.65rem;
+}
+
+.piece-picker__group .piece-row {
+  margin-top: 1rem;
+}
 
 .piece-picker__buttons {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 0.75rem;
-  margin-top: 1.5rem;
+  margin-top: 1.6rem;
 }
 
 .piece-picker__button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.5rem;
   min-height: 3rem;
-  padding: 0.4rem 1.4rem;
+  padding: 0.45rem 1.45rem;
   font-family: var(--font-ui);
-  font-size: 1.15rem;
+  font-size: max(14px, 1.1rem);
+  font-weight: 600;
   color: var(--text-primary);
-  background: var(--table-lit);
-  border: 0;
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-rim);
   border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight), var(--elev-2);
   cursor: pointer;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast), filter var(--dur-fast), transform var(--dur-fast);
 }
-.piece-picker__button:hover { filter: brightness(1.15); }
-.piece-picker__button:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 3px; }
-.piece-picker__button--confirm { font-weight: 600; color: var(--accent-ink); background: var(--accent); }
+
+.piece-picker__button:hover {
+  background: var(--table-lit);
+  border-color: var(--accent);
+}
+
+.piece-picker__button:active {
+  transform: translateY(1px);
+}
+
+.piece-picker__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.piece-picker__button--confirm {
+  font-family: var(--font-title);
+  font-size: max(16px, 1.3rem);
+  font-weight: 400;
+  color: var(--accent-ink);
+  background: linear-gradient(175deg, #f8d45a 0%, var(--accent) 55%, #c9981f 100%);
+  border-color: #8c6a12;
+  box-shadow: inset 0 1px 0 rgb(255 248 214 / 0.55), var(--elev-2);
+}
+
+.piece-picker__button--confirm:hover {
+  background: linear-gradient(175deg, #f8d45a 0%, var(--accent) 55%, #c9981f 100%);
+  border-color: #8c6a12;
+  filter: brightness(1.08);
+}
+
+.piece-picker__button--confirm:focus-visible {
+  outline-color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piece-picker__button {
+    transition: none;
+  }
+}

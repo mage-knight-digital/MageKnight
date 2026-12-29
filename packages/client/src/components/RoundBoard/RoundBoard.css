@@ -395,27 +395,45 @@
 }
 
 .concede-dialog__modal {
+  position: relative;
   box-sizing: border-box;
-  width: min(92vw, 26rem);
-  padding: 1.4rem 1.6rem;
-  background: var(--table-ground);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--elev-3);
+  width: min(92vw, 27rem);
+  padding: 1.45rem 1.65rem;
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-plate), var(--elev-3);
 }
+.concede-dialog__modal::before,
+.concede-dialog__modal::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  width: 24px;
+  height: 24px;
+  background: var(--ui-brass-corner) center / contain no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
+}
+.concede-dialog__modal::before { left: 3px; }
+.concede-dialog__modal::after { right: 3px; transform: scaleX(-1); }
 .concede-dialog__modal:focus { outline: none; }
 
 .concede-dialog__title {
   margin: 0 0 0.6rem;
   font-family: var(--font-title);
-  font-size: 1.5rem;
+  font-size: 1.6rem;
   font-weight: 400;
   line-height: 1.15;
+  color: var(--text-primary);
 }
 
 .concede-dialog__body {
   margin: 0 0 1.25rem;
-  font-size: 1rem;
-  line-height: 1.4;
+  font-size: max(13px, 1rem);
+  line-height: 1.42;
   color: var(--text-secondary);
 }
 
@@ -426,22 +444,33 @@
 }
 
 .concede-dialog__btn {
-  padding: 0.45rem 1rem;
+  min-height: 34px;
+  padding: 0.45rem 1.05rem;
   font-family: var(--font-ui);
-  font-size: 0.95rem;
+  font-size: max(12px, 0.95rem);
   font-weight: 600;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
   cursor: pointer;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), filter var(--dur-fast);
 }
 .concede-dialog__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .concede-dialog__btn--cancel {
   color: var(--text-primary);
   background: var(--table-lit);
+  border-color: var(--brass-subtle);
+}
+.concede-dialog__btn--cancel:hover {
+  border-color: var(--brass-rim);
 }
 .concede-dialog__btn--confirm {
   color: var(--alert-text);
   background: var(--alert-bg);
+  border-color: color-mix(in srgb, var(--alert-text) 35%, var(--alert-bg));
+}
+.concede-dialog__btn--confirm:hover {
+  filter: brightness(1.1);
 }
 
 @media (max-height: 680px) {

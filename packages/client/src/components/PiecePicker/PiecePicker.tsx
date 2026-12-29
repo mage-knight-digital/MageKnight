@@ -87,8 +87,10 @@ export function PiecePicker({ question, note, groups, confirm, decline, extraAct
   return (
     <TableQuestion testId={testId} phase={phase} isSpread>
       <div className="piece-picker" role="dialog" aria-modal="true" aria-label={question}>
-        <h2 className="piece-picker__question">{question}</h2>
-        {note && <p className="piece-picker__note">{note}</p>}
+        <header className="piece-picker__header">
+          <h2 className="piece-picker__question">{question}</h2>
+          {note && <p className="piece-picker__note">{note}</p>}
+        </header>
         {groups.map((group) => (
           <Group key={group.id} group={group} height={height} />
         ))}

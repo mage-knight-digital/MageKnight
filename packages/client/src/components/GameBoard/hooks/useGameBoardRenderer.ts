@@ -505,6 +505,7 @@ export function useGameBoardRenderer({
               world,
               currentMap,
               currentSignatures,
+              isNight: latestIsNightRef.current,
               animManager,
               particleManager,
               sessionId,
@@ -533,7 +534,7 @@ export function useGameBoardRenderer({
 
         if (layerPlan.renderBoardShape) {
           if (tileSlots) {
-            renderBoardShape(layers, tileSlots);
+            renderBoardShape(layers, tileSlots, latestIsNightRef.current);
           } else {
             layers.boardShape.removeChildren();
           }
@@ -873,6 +874,15 @@ export function useGameBoardRenderer({
       revealingHexKeysRef.current,
     );
   }, [isInitialized, siteMarkersSignature, revealingUpdateCounter, layersRef]);
+
+  useEffect(() => {
+    const layers = layersRef.current;
+    const currentMap = latestMapRef.current;
+    if (!isInitialized || !layers || !currentMap || !introPlayedRef.current) return;
+    if (currentMap.tileSlots) {
+      renderBoardShape(layers, currentMap.tileSlots, isNight);
+    }
+  }, [isInitialized, isNight, layersRef]);
 
   useHeroTokenRenderer({
     isInitialized,

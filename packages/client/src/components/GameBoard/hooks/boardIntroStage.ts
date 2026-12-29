@@ -23,6 +23,7 @@ import {
   type ParticleManager,
 } from "../pixi/particles";
 import {
+  getBoardShapePalette,
   getOrCreateHeroContainer,
   renderBoardShape,
   renderCityMarkers,
@@ -44,13 +45,13 @@ import { buildHerosByHex } from "./useHeroTokenRenderer";
 
 const BOARD_FADE_DURATION_MS = 800;
 const PAUSE_BEFORE_INTRO_MS = 450;
-const BOARD_SHAPE_STROKE_COLOR = 0x8b7355;
 
 export interface RunBoardIntroStageParams {
   layers: WorldLayers;
   world: Container;
   currentMap: ClientMapState;
   currentSignatures: MapRenderSignatures;
+  isNight: boolean;
   animManager: AnimationManager;
   particleManager: ParticleManager;
   sessionId: number;
@@ -151,6 +152,7 @@ export function runBoardIntroStage(
     world,
     currentMap,
     currentSignatures,
+    isNight,
     animManager,
     particleManager,
     sessionId,
@@ -177,7 +179,7 @@ export function runBoardIntroStage(
   const tileSlots = currentMap.tileSlots;
 
   if (tileSlots) {
-    renderBoardShape(layers, tileSlots);
+    renderBoardShape(layers, tileSlots, isNight);
   } else {
     layers.boardShape.removeChildren();
   }
@@ -186,7 +188,7 @@ export function runBoardIntroStage(
     layers.boardShape,
     currentMap.tiles,
     0.6,
-    BOARD_SHAPE_STROKE_COLOR
+    getBoardShapePalette(isNight).stroke
   );
 
   animManager.animate("board-fade-in", world, {

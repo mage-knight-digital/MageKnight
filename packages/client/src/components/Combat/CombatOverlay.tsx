@@ -7,6 +7,7 @@
  */
 
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import type { ClientCombatEnemy, ClientCombatState, ClientFactionLeaderState } from "../../rust/types";
 import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
@@ -518,6 +519,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
       />
       <PixiEnemyCard
         enemies={cards}
+        isNight={state?.timeOfDay === TIME_OF_DAY_NIGHT}
         onEnemyClick={handleOpenEnemyDetail}
         onMove={handleMove}
         onMoveHover={handleMoveHover}
