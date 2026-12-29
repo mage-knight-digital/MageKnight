@@ -1239,7 +1239,7 @@ impl ActivePending {
 
 /// Deferred entries that coexist and get promoted when conditions are met.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum DeferredPending {
     /// A scenario's compound reward can contain arbitrarily many choices.
     Rewards(std::collections::VecDeque<SiteReward>),
@@ -1384,5 +1384,43 @@ mod tests {
     fn pending_queue_deserializes_without_continuation() {
         let q: PendingQueue = serde_json::from_str(r#"{"active":null,"deferred":[]}"#).unwrap();
         assert!(q.continuation.is_empty());
+    }
+
+    #[test]
+    fn deferred_pending_all_variants_serialize_and_round_trip() {
+        let variants = vec![
+            DeferredPending::Rewards(std::collections::VecDeque::from([SiteReward::Spell {
+                count: 1,
+            }])),
+            DeferredPending::LevelUps(ArrayVec::from_iter([2, 3])),
+            DeferredPending::LevelUpRewards(vec![PendingLevelUpReward {
+                level: 2,
+                drawn_skills: [SkillId::from("s1"), SkillId::from("s2")].into(),
+                phase: default_level_up_phase(),
+            }]),
+            DeferredPending::AttackDefeatFame(ArrayVec::from_iter([AttackDefeatFameTracker {
+                source_card_id: None,
+                attack_type: CombatType::Melee,
+                element: AttackElement::Physical,
+                amount: 1,
+                remaining: 1,
+                fame: 1,
+                reputation_per_defeat: None,
+                fame_per_defeat: None,
+                armor_reduction_per_defeat: None,
+            }])),
+            DeferredPending::FreeExplores(2),
+        ];
+
+        for variant in &variants {
+            let bytes = serde_json::to_vec(variant)
+                .unwrap_or_else(|err| panic!("failed to serialize {variant:?}: {err}"));
+            let round_tripped: DeferredPending = serde_json::from_slice(&bytes)
+                .unwrap_or_else(|err| panic!("failed to deserialize {variant:?}: {err}"));
+            assert_eq!(
+                std::mem::discriminant(variant),
+                std::mem::discriminant(&round_tripped)
+            );
+        }
     }
 }
