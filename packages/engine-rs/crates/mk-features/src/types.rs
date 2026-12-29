@@ -13,6 +13,12 @@ use mk_types::hex::HexCoord;
 /// Number of scalar features per state observation.
 pub const STATE_SCALAR_DIM: usize = 99;
 
+/// Number of categorical IDs in v1 `StateFeatures` (`[mode_id, terrain_id, site_type_id]`).
+pub const STATE_ID_COUNT: usize = 3;
+
+/// Number of categorical IDs per encoded action (`[action_type, source, card, unit, enemy, skill]`).
+pub const ACTION_ID_COUNT: usize = 6;
+
 /// Number of scalar features per action.
 pub const ACTION_SCALAR_DIM: usize = 34;
 

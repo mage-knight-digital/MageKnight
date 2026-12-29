@@ -8,6 +8,17 @@ import numpy as np
 
 from mage_knight_sdk.sim.rl.features import STATE_SCALAR_DIM
 
+try:
+    from tests.vec_env_helpers import (
+        assert_gil_released_during,
+        assert_writable_contiguous_arrays,
+    )
+except ModuleNotFoundError:
+    from vec_env_helpers import (
+        assert_gil_released_during,
+        assert_writable_contiguous_arrays,
+    )
+
 
 class TestPyVecEnv(unittest.TestCase):
     """Tests for the PyVecEnv Rust-backed vectorized environment."""
@@ -129,27 +140,7 @@ class TestPyVecEnv(unittest.TestCase):
         self.assertEqual(batch["action_scalars"].shape[1], 34)
 
     def _assert_all_arrays_writable_and_contiguous(self, payload: dict) -> None:
-        import warnings
-        import torch
-
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            for key, value in payload.items():
-                if not isinstance(value, np.ndarray):
-                    continue
-                self.assertTrue(value.flags.writeable, f"{key} must be writable")
-                self.assertTrue(value.flags.c_contiguous, f"{key} must be C-contiguous")
-                self.assertIn(
-                    value.dtype,
-                    (np.dtype(np.float32), np.dtype(np.int32), np.dtype(np.bool_)),
-                    f"unexpected dtype for {key}: {value.dtype}",
-                )
-                tensor = torch.from_numpy(value)
-                self.assertEqual(tuple(tensor.shape), value.shape)
-        non_writable = [
-            w for w in caught if "not writable" in str(w.message).lower()
-        ]
-        self.assertEqual(non_writable, [], f"unexpected non-writable torch warnings: {non_writable}")
+        assert_writable_contiguous_arrays(self, payload.items())
 
     def test_zero_copy_arrays_are_writable_contiguous_and_handle_empty_slices(self) -> None:
         n = 4
@@ -275,72 +266,13 @@ class TestPyVecEnv(unittest.TestCase):
 
     def test_gil_release_allows_concurrent_python_thread_progress(self) -> None:
         import json
-        import threading
-        import time
-
-        def assert_gil_released_during(label: str, fn) -> None:
-            stop = threading.Event()
-            started = threading.Event()
-            lock = threading.Lock()
-            active = False
-            t0 = 0.0
-            t1 = 0.0
-            inside_count = 0
-            last_inside: float | None = None
-            max_gap = 0.0
-
-            def sampler() -> None:
-                nonlocal inside_count, last_inside, max_gap
-                started.set()
-                while not stop.is_set():
-                    with lock:
-                        if active:
-                            now = time.perf_counter()
-                            if now > t0:
-                                prev = t0 if last_inside is None else last_inside
-                                gap = now - prev
-                                if gap > max_gap:
-                                    max_gap = gap
-                                last_inside = now
-                                inside_count += 1
-                    time.sleep(0.0001)
-
-            worker = threading.Thread(target=sampler)
-            worker.start()
-            self.assertTrue(started.wait(timeout=5.0))
-            with lock:
-                t0 = time.perf_counter()
-                active = True
-            try:
-                fn()
-            finally:
-                with lock:
-                    t1 = time.perf_counter()
-                    active = False
-                stop.set()
-                worker.join(timeout=5.0)
-
-            elapsed = t1 - t0
-            self.assertGreaterEqual(
-                inside_count,
-                2,
-                f"{label}: worker recorded only {inside_count} timestamps inside {elapsed*1000:.2f}ms call",
-            )
-            assert last_inside is not None
-            max_gap = max(max_gap, t1 - last_inside)
-            # If Rust held the GIL for the native call, the worker would freeze for the
-            # entire native duration (max_gap >= ~0.95 * elapsed).
-            self.assertLess(
-                max_gap,
-                0.75 * elapsed,
-                f"{label}: worker stalled for {max_gap*1000:.2f}ms out of {elapsed*1000:.2f}ms (GIL not released)",
-            )
 
         # 1. PyVecEnv.__new__ has zero post-detach Python FFI work before returning
         assert_gil_released_during(
+            self,
             "PyVecEnv.__new__",
             lambda: self.PyVecEnv(
-                num_envs=256, base_seed=1, hero="random", scenario_id="solo_conquest",
+                num_envs=1024, base_seed=1, hero="random", scenario_id="solo_conquest",
             ),
         )
 
@@ -359,7 +291,9 @@ class TestPyVecEnv(unittest.TestCase):
             combat_oracle=True,
         )
         actions = [0] * 256
-        assert_gil_released_during("PyVecEnv.step_batch", lambda: drill_env.step_batch(actions))
+        assert_gil_released_during(
+            self, "PyVecEnv.step_batch", lambda: drill_env.step_batch(actions)
+        )
 
 
 class TestSearchStateApi(unittest.TestCase):

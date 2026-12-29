@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import json
-import threading
-import time
 import unittest
-import warnings
 
 import numpy as np
-import torch
+
+try:
+    from tests.vec_env_helpers import (
+        assert_gil_released_during,
+        assert_writable_contiguous_arrays,
+    )
+except ModuleNotFoundError:
+    from vec_env_helpers import (
+        assert_gil_released_during,
+        assert_writable_contiguous_arrays,
+    )
 
 
 EXPECTED_V2_BATCH_KEYS = frozenset({
@@ -93,19 +100,16 @@ class TestV2PythonBindings(unittest.TestCase):
             "fames": ((num_envs,), np.int32),
         }
 
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            for key, (shape, dtype) in expected_shapes.items():
-                arr = batch[key]
-                self.assertIsInstance(arr, np.ndarray, key)
-                self.assertEqual(arr.shape, shape, key)
-                self.assertEqual(arr.dtype, np.dtype(dtype), key)
-                self.assertTrue(arr.flags.writeable, f"{key} must be writable")
-                self.assertTrue(arr.flags.c_contiguous, f"{key} must be C-contiguous")
-                tensor = torch.from_numpy(arr)
-                self.assertEqual(tuple(tensor.shape), shape, key)
-        non_writable = [w for w in caught if "not writable" in str(w.message).lower()]
-        self.assertEqual(non_writable, [])
+        for key, (shape, dtype) in expected_shapes.items():
+            arr = batch[key]
+            self.assertIsInstance(arr, np.ndarray, key)
+            self.assertEqual(arr.shape, shape, key)
+            self.assertEqual(arr.dtype, np.dtype(dtype), key)
+        assert_writable_contiguous_arrays(
+            self,
+            ((key, batch[key]) for key in expected_shapes),
+            allowed_dtypes=(np.dtype(np.float32), np.dtype(np.int32)),
+        )
 
     def _assert_single_step_matches_batch_row(self, step_v2, batch: dict) -> None:
         self.assertEqual(batch["entity_counts"][0], step_v2.entity_count())
@@ -150,7 +154,7 @@ class TestV2PythonBindings(unittest.TestCase):
         live0 = engine.encode_step_v2()
 
         # PyEncodedStepV2 arrays must also be writable and C-contiguous.
-        for name in (
+        step_array_names = (
             "state_scalars",
             "state_ids",
             "entity_types",
@@ -165,11 +169,12 @@ class TestV2PythonBindings(unittest.TestCase):
             "action_target_ids",
             "action_target_entity_offsets",
             "action_target_entity_indices",
-        ):
-            arr = getattr(live0, name)()
-            self.assertIsInstance(arr, np.ndarray, name)
-            self.assertTrue(arr.flags.writeable, name)
-            self.assertTrue(arr.flags.c_contiguous, name)
+        )
+        assert_writable_contiguous_arrays(
+            self,
+            ((name, getattr(live0, name)()) for name in step_array_names),
+            allowed_dtypes=(np.dtype(np.float32), np.dtype(np.int32)),
+        )
 
         env = PyVecEnv(
             num_envs=1,
@@ -422,68 +427,15 @@ class TestV2PythonBindings(unittest.TestCase):
         self.assertIn("hand_card_ids", v1_batch)
         self.assertNotIn("entity_types", v1_batch)
 
-        for invalid in (-1, 0, 3, 99):
-            with self.assertRaises(ValueError):
+        none_env = PyVecEnv(num_envs=1, base_seed=42, encoder_version=None)
+        self.assertEqual(none_env.encoder_version(), 1)
+
+        for invalid in (-2**100, -1, 0, 3, 99, 2**64, True, False, "2"):
+            with self.assertRaises(ValueError, msg=f"expected ValueError for {invalid!r}"):
                 PyVecEnv(num_envs=1, encoder_version=invalid)
 
     def test_v2_gil_release_allows_concurrent_python_thread_progress(self) -> None:
         from mk_python import PyVecEnv
-
-        def assert_gil_released_during(label: str, fn) -> None:
-            stop = threading.Event()
-            started = threading.Event()
-            lock = threading.Lock()
-            active = False
-            t0 = 0.0
-            t1 = 0.0
-            inside_count = 0
-            last_inside: float | None = None
-            max_gap = 0.0
-
-            def sampler() -> None:
-                nonlocal inside_count, last_inside, max_gap
-                started.set()
-                while not stop.is_set():
-                    with lock:
-                        if active:
-                            now = time.perf_counter()
-                            if now > t0:
-                                prev = t0 if last_inside is None else last_inside
-                                gap = now - prev
-                                if gap > max_gap:
-                                    max_gap = gap
-                                last_inside = now
-                                inside_count += 1
-                    time.sleep(0.0001)
-
-            worker = threading.Thread(target=sampler)
-            worker.start()
-            self.assertTrue(started.wait(timeout=5.0))
-            with lock:
-                t0 = time.perf_counter()
-                active = True
-            try:
-                fn()
-            finally:
-                with lock:
-                    t1 = time.perf_counter()
-                    active = False
-                stop.set()
-                worker.join(timeout=5.0)
-
-            elapsed = t1 - t0
-            self.assertGreaterEqual(
-                inside_count,
-                2,
-                f"{label}: worker recorded only {inside_count} timestamps inside {elapsed*1000:.2f}ms call",
-            )
-            assert last_inside is not None
-            max_gap = max(max_gap, t1 - last_inside)
-            self.assertLess(
-                max_gap,
-                0.75 * elapsed,
-                f"{label}: worker stalled for {max_gap*1000:.2f}ms out of {elapsed*1000:.2f}ms (GIL not released)",
-            )
 
         env = PyVecEnv(
             num_envs=1024,
@@ -493,10 +445,11 @@ class TestV2PythonBindings(unittest.TestCase):
             scenario_id="solo_conquest",
             encoder_version=2,
         )
-        assert_gil_released_during("PyVecEnv(v2).encode_batch", env.encode_batch)
+        assert_gil_released_during(self, "PyVecEnv(v2).encode_batch", env.encode_batch)
 
         roots = env.fork_roots(list(range(1024)))
         assert_gil_released_during(
+            self,
             "PyVecEnv(v2).encode_search_batch",
             lambda: env.encode_search_batch(roots * 4),
         )
@@ -518,6 +471,7 @@ class TestV2PythonBindings(unittest.TestCase):
         )
         actions = [0] * 256
         assert_gil_released_during(
+            self,
             "PyVecEnv(v2).step_batch",
             lambda: drill_env.step_batch(actions),
         )

@@ -1,7 +1,8 @@
 //! Batched v2 output from VecEnv encoding — pre-padded arrays ready for zero-copy numpy export.
 
 use mk_features::{
-    EncodedStepV2, ACTION_SCALAR_DIM, ENTITY_SCALAR_DIM_V2, NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
+    EncodedStepV2, ACTION_ID_COUNT, ACTION_SCALAR_DIM, ENTITY_ID_COUNT_V2, ENTITY_SCALAR_DIM_V2,
+    NUM_POOLS_V2, STATE_ID_COUNT_V2, STATE_SCALAR_DIM_V2,
 };
 
 /// Pre-padded v2 batch output ready for zero-copy numpy export.
@@ -79,15 +80,15 @@ impl BatchOutputV2 {
 
         // ── Pass 2: allocate and fill with tail-only padding ───────
         let mut state_scalars = vec![0.0f32; n * STATE_SCALAR_DIM_V2];
-        let mut state_ids = vec![0i32; n * 5];
+        let mut state_ids = vec![0i32; n * STATE_ID_COUNT_V2];
 
         let mut entity_types = vec![0i32; n * max_entities];
-        let mut entity_ids = vec![0i32; n * max_entities * 3];
+        let mut entity_ids = vec![0i32; n * max_entities * ENTITY_ID_COUNT_V2];
         let mut entity_scalars = vec![0.0f32; n * max_entities * ENTITY_SCALAR_DIM_V2];
         let mut entity_counts = Vec::with_capacity(n);
         let mut pool_offsets = vec![0i32; n * (NUM_POOLS_V2 + 1)];
 
-        let mut action_ids = vec![0i32; n * max_actions * 6];
+        let mut action_ids = vec![0i32; n * max_actions * ACTION_ID_COUNT];
         let mut action_scalars = vec![0.0f32; n * max_actions * ACTION_SCALAR_DIM];
         let mut action_target_entity_idx = vec![-1i32; n * max_actions];
         let mut action_secondary_entity_idx = vec![-1i32; n * max_actions];
@@ -109,7 +110,7 @@ impl BatchOutputV2 {
             let ss_off = i * STATE_SCALAR_DIM_V2;
             state_scalars[ss_off..ss_off + STATE_SCALAR_DIM_V2].copy_from_slice(&s.scalars);
 
-            let si_off = i * 5;
+            let si_off = i * STATE_ID_COUNT_V2;
             for (k, &id) in s.ids.iter().enumerate() {
                 state_ids[si_off + k] = id as i32;
             }
@@ -117,14 +118,14 @@ impl BatchOutputV2 {
             let ec = s.entities.len();
             entity_counts.push(ec as i32);
             let et_off = i * max_entities;
-            let eid_off = i * max_entities * 3;
+            let eid_off = i * max_entities * ENTITY_ID_COUNT_V2;
             let esc_off = i * max_entities * ENTITY_SCALAR_DIM_V2;
             for (j, entity) in s.entities.iter().enumerate() {
                 entity_types[et_off + j] = entity.entity_type.as_i32();
-                let id_row = eid_off + j * 3;
-                entity_ids[id_row] = entity.vocab_ids[0] as i32;
-                entity_ids[id_row + 1] = entity.vocab_ids[1] as i32;
-                entity_ids[id_row + 2] = entity.vocab_ids[2] as i32;
+                let id_row = eid_off + j * ENTITY_ID_COUNT_V2;
+                for k in 0..ENTITY_ID_COUNT_V2 {
+                    entity_ids[id_row + k] = entity.vocab_ids[k] as i32;
+                }
                 let sc_row = esc_off + j * ENTITY_SCALAR_DIM_V2;
                 entity_scalars[sc_row..sc_row + ENTITY_SCALAR_DIM_V2]
                     .copy_from_slice(&entity.scalars);
@@ -161,12 +162,12 @@ impl BatchOutputV2 {
 
             action_counts.push(na as i32);
 
-            let a_id_off = i * max_actions * 6;
+            let a_id_off = i * max_actions * ACTION_ID_COUNT;
             let a_sc_off = i * max_actions * ACTION_SCALAR_DIM;
             let a_ptr_off = i * max_actions;
             for j in 0..na {
-                let id_row = a_id_off + j * 6;
-                for k in 0..6 {
+                let id_row = a_id_off + j * ACTION_ID_COUNT;
+                for k in 0..ACTION_ID_COUNT {
                     action_ids[id_row + k] = a.action_ids[j][k] as i32;
                 }
                 let sc_row = a_sc_off + j * ACTION_SCALAR_DIM;
