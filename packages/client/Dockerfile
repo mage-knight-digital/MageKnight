@@ -5,13 +5,11 @@ WORKDIR /build
 COPY package.json bun.lock tsconfig.json ./
 COPY packages/client/package.json packages/client/
 COPY packages/shared/package.json packages/shared/
-COPY packages/mage-dev/package.json packages/mage-dev/
 RUN bun install
 
 # Source
 COPY packages/client/ packages/client/
 COPY packages/shared/ packages/shared/
-COPY packages/mage-dev/ packages/mage-dev/
 
 ARG MK_ASSETS_BASE_URL=/assets
 ARG MK_RUST_SERVER_URL=wss://api.mageknightdigital.app/ws
