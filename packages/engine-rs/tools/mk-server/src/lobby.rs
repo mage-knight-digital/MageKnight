@@ -1932,7 +1932,7 @@ mod tests {
         actor_id: &str,
         expected_action_type: &str,
         expected_hand_count: usize,
-        secret_card_ids: &[&str],
+        moved_card_ids: &[&str],
     ) {
         let owner_val = serde_json::to_value(owner_msg).unwrap();
         let opp_str = serde_json::to_string(&opp_msg).unwrap();
@@ -1957,7 +1957,7 @@ mod tests {
 
         let owner_hand = owner_val["state"]["players"][0]["hand"].as_array().unwrap();
         assert_eq!(owner_hand.len(), expected_hand_count);
-        for &card_id in secret_card_ids {
+        for &card_id in moved_card_ids {
             assert!(
                 !opp_str.contains(card_id),
                 "opponent StateUpdate leaked {card_id}: {opp_str}"
