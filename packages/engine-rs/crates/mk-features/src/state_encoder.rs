@@ -540,7 +540,7 @@ fn extract_combat(
             req_block,
             block_progress,
         ) = match def {
-            Some(d) => {
+            Some(d) if can_attack => {
                 let num_attacks = attack_count(d);
                 match combat.phase {
                     CombatPhase::RangedSiege | CombatPhase::Block => {
@@ -571,16 +571,15 @@ fn extract_combat(
                             let eff_b = block_res.effective_block as f32;
                             let req_b = block_res.required as f32;
                             // Match `mk_engine::legal_actions::combat::enumerate_block_declarations`:
-                            // requires `can_attack_player` and non-zero effective block elements.
+                            // `can_attack` is verified above, and blocking requires >0 effective block elements.
                             let can_b = f32::from(
-                                can_attack
-                                    && eff_block_elems.total() > 0
+                                eff_block_elems.total() > 0
                                     && (atk.damage > 0 || atk.reduced_to_zero)
                                     && block_res.success,
                             );
                             let prog_b = if block_res.required > 0 {
                                 (eff_b / req_b).min(1.0)
-                            } else if can_attack && atk.reduced_to_zero {
+                            } else if atk.reduced_to_zero {
                                 1.0
                             } else {
                                 0.0
@@ -601,34 +600,30 @@ fn extract_combat(
                         }
                     }
                     CombatPhase::AssignDamage => {
-                        if can_attack {
-                            if let Some(atk) = (0..num_attacks)
-                                .filter(|&i| enemy.attack_awaits_assignment(i))
-                                .map(|i| {
-                                    effective_enemy_attack(
-                                        combat,
-                                        enemy,
-                                        d,
-                                        i,
-                                        &state.active_modifiers,
-                                        &player.id,
-                                    )
-                                })
-                                .find(|atk| atk.remaining_damage() > 0)
-                            {
-                                (
-                                    atk.remaining_damage() as f32,
-                                    element_one_hot(atk.element),
-                                    f32::from(atk.is_swift),
-                                    f32::from(atk.is_brutal),
-                                    0.0,
-                                    0.0,
-                                    0.0,
-                                    0.0,
+                        if let Some(atk) = (0..num_attacks)
+                            .filter(|&i| enemy.attack_awaits_assignment(i))
+                            .map(|i| {
+                                effective_enemy_attack(
+                                    combat,
+                                    enemy,
+                                    d,
+                                    i,
+                                    &state.active_modifiers,
+                                    &player.id,
                                 )
-                            } else {
-                                (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                            }
+                            })
+                            .find(|atk| atk.remaining_damage() > 0)
+                        {
+                            (
+                                atk.remaining_damage() as f32,
+                                element_one_hot(atk.element),
+                                f32::from(atk.is_swift),
+                                f32::from(atk.is_brutal),
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                            )
                         } else {
                             (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
                         }
@@ -636,7 +631,7 @@ fn extract_combat(
                     CombatPhase::Attack => (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
                 }
             }
-            None => (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            _ => (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         };
 
         if !enemy.is_defeated && !enemy.is_summoner_hidden {
@@ -1492,7 +1487,14 @@ mod tests {
             created_by_player_id: pid.clone(),
         });
         let f_skip = encode_state(&state, 0);
-        assert_eq!(f_skip.combat_enemy_scalars[0][17], 0.0, "EnemySkipAttack clears can_block");
+        let skip_e = &f_skip.combat_enemy_scalars[0];
+        assert_eq!(skip_e[1], 0.0, "EnemySkipAttack clears attack_damage");
+        assert_eq!(skip_e[2..6], [0.0; 4], "EnemySkipAttack clears attack element one-hot");
+        assert_eq!(skip_e[11], 0.0, "EnemySkipAttack clears is_swift");
+        assert_eq!(skip_e[16], 0.0, "EnemySkipAttack clears eff_block");
+        assert_eq!(skip_e[17], 0.0, "EnemySkipAttack clears can_block");
+        assert_eq!(skip_e[18], 0.0, "EnemySkipAttack clears req_block");
+        assert_eq!(skip_e[19], 0.0, "EnemySkipAttack clears block_progress");
         let legal_skip = enumerate_legal_actions_with_undo(&state, 0, &undo);
         assert!(
             !legal_skip.actions.iter().any(|a| matches!(a, LegalAction::DeclareBlock { .. })),
