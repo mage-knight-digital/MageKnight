@@ -142,16 +142,24 @@ async function build() {
   const entryJsName = basename(entryJsOutput.path);
   const entryCssName = basename(entryCssOutput.path);
   const templateHtml = await readFile(join(ROOT, "index.html"), "utf8");
-  const scriptPattern = /<script\s+type="module"\s+src="\/src\/main\.tsx"\s*><\/script>/;
-  if (!scriptPattern.test(templateHtml)) {
-    throw new Error("Expected <script type=\"module\" src=\"/src/main.tsx\"></script> in index.html");
+  const devEntryTag = '<script type="module" src="/src/main.tsx"></script>';
+  const headCloseTag = "</head>";
+  const devTagIdx = templateHtml.indexOf(devEntryTag);
+  if (devTagIdx === -1) {
+    throw new Error(`Expected ${devEntryTag} in index.html`);
   }
-  const builtHtml = templateHtml
-    .replace(
-      "</head>",
-      `  <link rel="stylesheet" crossorigin href="/${entryCssName}"><script type="module" crossorigin src="/${entryJsName}"></script></head>`,
-    )
-    .replace(scriptPattern, "");
+  const withoutDevScript =
+    templateHtml.slice(0, devTagIdx) +
+    templateHtml.slice(devTagIdx + devEntryTag.length);
+  const headCloseIdx = withoutDevScript.indexOf(headCloseTag);
+  if (headCloseIdx === -1) {
+    throw new Error(`Expected ${headCloseTag} in index.html`);
+  }
+  const injectedTags = `  <link rel="stylesheet" crossorigin href="/${entryCssName}"><script type="module" crossorigin src="/${entryJsName}"></script>`;
+  const builtHtml =
+    withoutDevScript.slice(0, headCloseIdx) +
+    injectedTags +
+    withoutDevScript.slice(headCloseIdx);
 
   await writeFile(join(DIST, "index.html"), builtHtml, "utf8");
 

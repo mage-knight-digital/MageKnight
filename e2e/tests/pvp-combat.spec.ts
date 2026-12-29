@@ -265,7 +265,7 @@ test("two-player PvP exchange covers initiation, attendance, combat HUD, block, 
   await pageA.getByRole("button", { name: /^Full Conquest Conquer every city/i }).click();
   await pageA.getByRole("button", { name: "2 players" }).click();
   await pageA.getByRole("button", { name: "Choose your hero" }).click();
-  await pageA.getByRole("button", { name: /Arythea/i }).click();
+  await pageA.getByRole("button", { name: /^Arythea\b/i }).click();
   await pageA.getByRole("button", { name: "Create room" }).click();
 
   await expect(pageA).toHaveURL(/\/game\/[A-Za-z0-9_-]+\?.*serverUrl=/);
@@ -276,7 +276,7 @@ test("two-player PvP exchange covers initiation, attendance, combat HUD, block, 
   const inviteUrl = await pageA.getByLabel("Invite link").inputValue();
 
   await pageB.goto(inviteUrl);
-  await pageB.getByRole("button", { name: /Tovak/i }).click();
+  await pageB.getByRole("button", { name: /^Tovak\b/i }).click();
   await pageB.getByRole("button", { name: "Join game" }).click();
 
   const waitStarted = async (observer: NetworkObserver, label: string) => {
