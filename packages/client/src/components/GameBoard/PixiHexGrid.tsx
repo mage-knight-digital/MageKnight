@@ -269,6 +269,18 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   const { settings: debugDisplaySettings } = useDebugDisplay();
   const { setApp, setOverlayLayer } = usePixiApp();
 
+  const bottomClearanceStateRef = useRef<{
+    inCombat: boolean;
+    isIntroComplete: boolean;
+    hasPlayedCards: boolean;
+    heroPosition: HexCoord | null;
+  }>({
+    inCombat: false,
+    isIntroComplete: false,
+    hasPlayedCards: false,
+    heroPosition: null,
+  });
+
   const handlePixiResize = useCallback(
     (width: number, height: number) => {
       syncCameraOnResize(cameraRef.current, width, height);
@@ -276,6 +288,23 @@ export const PixiHexGrid = memo(function PixiHexGrid({
       const world = worldRef.current;
       if (app && world && cameraReadyRef.current) {
         applyCamera(app, world, cameraRef.current);
+        const clearance = bottomClearanceStateRef.current;
+        if (
+          clearance.isIntroComplete &&
+          !clearance.inCombat &&
+          clearance.hasPlayedCards &&
+          clearance.heroPosition
+        ) {
+          const bottomTrayTopY = getPlayedCardTrayTopY({ width, height }, "ready");
+          adjustCameraForBottomClearance({
+            app,
+            world,
+            camera: cameraRef.current,
+            heroPosition: clearance.heroPosition,
+            bottomTrayTopY,
+            instant: true,
+          });
+        }
       }
     },
     [cameraRef, cameraReadyRef]
@@ -564,6 +593,15 @@ export const PixiHexGrid = memo(function PixiHexGrid({
 
   // Gently lift the map when played cards populate the bottom tray so the hero hex stays uncovered.
   const hasPlayedCards = (player?.playArea.length ?? 0) > 0;
+  useEffect(() => {
+    bottomClearanceStateRef.current = {
+      inCombat,
+      isIntroComplete,
+      hasPlayedCards,
+      heroPosition: playerPosition ?? null,
+    };
+  }, [inCombat, isIntroComplete, hasPlayedCards, playerPosition]);
+
   useEffect(() => {
     const app = appRef.current;
     const world = worldRef.current;

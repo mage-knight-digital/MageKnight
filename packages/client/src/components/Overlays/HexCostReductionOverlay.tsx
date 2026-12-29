@@ -8,6 +8,8 @@ import { useOverlay } from "../../contexts/OverlayContext";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
+import { getTopHudGapBannerStyle } from "../../utils/topGapLayout";
 import {
   extractHexCostReductionTargets,
   findAction,
@@ -52,6 +54,7 @@ export function HexCostReductionOverlay() {
     () => buildHexCostReductionModel(player, legalActions),
     [player, legalActions],
   );
+  const hud = useTopHudGap(isActive);
 
   const handleUndo = useCallback(() => {
     if (undoAction) sendAction(undoAction, epoch);
@@ -65,7 +68,12 @@ export function HexCostReductionOverlay() {
   if (!isActive) return null;
 
   return (
-    <div className="map-prompt" role="status" data-testid="hex-cost-reduction-overlay">
+    <div
+      className="map-prompt"
+      style={getTopHudGapBannerStyle(hud)}
+      role="status"
+      data-testid="hex-cost-reduction-overlay"
+    >
       <h2 className="map-prompt__title">Pick a space on the map</h2>
       <p className="map-prompt__note">Moving into it costs less this turn.</p>
       {undoAction && (

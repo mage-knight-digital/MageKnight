@@ -6,7 +6,10 @@
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useOptionalRegisterOverlay } from "../../contexts/OverlayContext";
 import type { SiteActionInfo } from "../../rust/legalActionUtils";
+import { isUnhandledEscapeKey } from "../../utils/hotkeys";
+import { observeElementsResize } from "../../utils/observeResize";
 import { buildSiteActionItems, type SiteAction, type SiteActionItem } from "./siteActionItems";
 import "./SiteActionList.css";
 
@@ -19,6 +22,39 @@ const DETAILS: SiteActionItem = {
 
 /** Pixels kept free between the list and the edge of the screen. */
 const SCREEN_MARGIN = 8;
+/** Horizontal separation when flipping the menu to the hero's left side. */
+const FLIP_OFFSET_PX = 16;
+
+export interface ClampedSiteActionListPosition {
+  readonly left: number;
+  readonly top: number;
+}
+
+/**
+ * Clamp SiteActionList inside `[margin, W - width - margin] × [halfH + margin, H - halfH - margin]`,
+ * flipping to the hero's left when placing it on the right would overflow the right edge.
+ */
+export function computeSiteActionListPosition(params: {
+  readonly position: { readonly x: number; readonly y: number };
+  readonly listSize: { readonly width: number; readonly height: number };
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly margin?: number;
+}): ClampedSiteActionListPosition {
+  const { position, listSize, viewport, margin = SCREEN_MARGIN } = params;
+  const maxLeft = Math.max(margin, viewport.width - listSize.width - margin);
+  const desiredLeft =
+    position.x + listSize.width <= viewport.width - margin
+      ? position.x
+      : position.x - listSize.width - FLIP_OFFSET_PX;
+  const left = Math.round(Math.max(margin, Math.min(desiredLeft, maxLeft)));
+
+  const halfHeight = listSize.height / 2;
+  const minTop = halfHeight + margin;
+  const maxTop = Math.max(minTop, viewport.height - halfHeight - margin);
+  const top = Math.round(Math.max(minTop, Math.min(position.y, maxTop)));
+
+  return { left, top };
+}
 
 export interface SiteActionListProps {
   siteInfo: SiteActionInfo;
@@ -45,6 +81,8 @@ export const SiteActionList = memo(function SiteActionList({
   onAction,
   onClose,
 }: SiteActionListProps) {
+  useOptionalRegisterOverlay(true);
+
   const items = useMemo(
     () =>
       hasSiteDetails
@@ -55,12 +93,13 @@ export const SiteActionList = memo(function SiteActionList({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      const key = event.key.toLowerCase();
-      if (key === "escape") {
+      if (isUnhandledEscapeKey(event)) {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
         return;
       }
+      const key = event.key.toLowerCase();
       if (key === " ") {
         if (isInsideButton(event.target)) {
           return;
@@ -78,19 +117,45 @@ export const SiteActionList = memo(function SiteActionList({
     [items, onAction, onClose]
   );
 
-  // Centred on the hero, unless that would push an end of the list off the screen.
+  // Clamp horizontally (flipping left near right edge) and vertically on mount & resize.
   const listRef = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    const halfHeight = list.offsetHeight / 2;
-    const lowest = window.innerHeight - halfHeight - SCREEN_MARGIN;
-    list.style.top = `${Math.max(halfHeight + SCREEN_MARGIN, Math.min(position.y, lowest))}px`;
-  }, [position.y, items]);
+    const syncPosition = () => {
+      const rect = list.getBoundingClientRect();
+      const width = list.offsetWidth || Math.ceil(rect.width);
+      const height = list.offsetHeight || Math.ceil(rect.height);
+      const clamped = computeSiteActionListPosition({
+        position,
+        listSize: { width, height },
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      });
+      list.style.left = `${clamped.left}px`;
+      list.style.top = `${clamped.top}px`;
+    };
+
+    syncPosition();
+    let rafId: number | null = null;
+    const handleResize = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        syncPosition();
+      });
+    };
+    window.addEventListener("resize", handleResize, { passive: true });
+    const stopObserving = observeElementsResize([list], syncPosition);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", handleResize);
+      stopObserving();
+    };
+  }, [position, items]);
 
   useEffect(() => {
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [handleKeyDown]);
 
   return (

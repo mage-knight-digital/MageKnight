@@ -220,7 +220,7 @@
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   word-break: break-word;
 }
 
@@ -260,7 +260,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--accent);
   padding: 0.15rem 0.25rem;
@@ -285,19 +285,19 @@
 
 .debug-panel__action-index {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   color: var(--text-faint);
 }
 
 .debug-panel__action-label {
-  font-size: 0.73rem;
+  font-size: 0.75rem;
   color: var(--text-primary);
   word-break: break-word;
 }
 
 .debug-panel__action-data {
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
   word-break: break-all;
 }
@@ -310,7 +310,7 @@
   background: var(--surface-raised);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -323,7 +323,7 @@
   margin-top: 0.4rem;
   padding: 0.35rem 0.5rem;
   border-radius: var(--radius-sm);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .debug-panel__feedback--ok {
@@ -376,7 +376,7 @@
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
 }
 
@@ -388,7 +388,7 @@
   border-radius: var(--radius-sm);
   padding: 0.5rem;
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   min-height: 200px;
   max-height: 400px;
 }
@@ -527,7 +527,7 @@
 
 .debug-panel__sound-preview-btn {
   padding: 0.35rem 0.5rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   text-align: left;
   background: var(--surface-raised);
   border: 1px solid var(--border-subtle);
@@ -568,7 +568,7 @@
 
 .debug-panel__sound-test-btn {
   padding: 0.2rem 0.5rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   background: #27ae60;
   border: none;
   border-radius: var(--radius-xs);
@@ -596,7 +596,7 @@
   border: 1px solid var(--border-default);
   background: var(--surface-ground);
   color: var(--text-secondary);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .debug-panel__sound-select option {
@@ -604,7 +604,7 @@
 }
 
 .debug-panel__volume-label--small {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .debug-panel__volume-label--small .debug-panel__volume-slider {
@@ -644,7 +644,7 @@
 
 .debug-panel__ambient-preview-btn {
   padding: 0.35rem 0.5rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   text-align: left;
   background: var(--surface-raised);
   border: 1px solid var(--border-subtle);
@@ -695,7 +695,7 @@
 
 .debug-panel__rating-btn {
   padding: 0.2rem 0.35rem;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   background: var(--surface-raised);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xs);
@@ -721,7 +721,7 @@
 .debug-panel__clear-ratings-btn {
   margin-left: 0.5rem;
   padding: 0.1rem 0.4rem;
-  font-size: 0.6rem;
+  font-size: 0.75rem;
   background: var(--surface-raised);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xs);
@@ -762,7 +762,7 @@
 
 .debug-panel__layer-controls button {
   padding: 0.2rem 0.5rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 /* Track category grouping in preview list */
@@ -771,7 +771,7 @@
 }
 
 .debug-panel__track-category-label {
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -790,7 +790,7 @@
 
 .playtest-tab__label {
   width: 100%;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
 }
 
@@ -817,6 +817,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
 }

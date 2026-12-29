@@ -183,6 +183,7 @@ export function adjustCameraForBottomClearance({
   heroPosition,
   bottomTrayTopY,
   paddingPx = 16,
+  instant = false,
 }: {
   app: Application;
   world: Container;
@@ -190,17 +191,21 @@ export function adjustCameraForBottomClearance({
   heroPosition: HexCoord;
   bottomTrayTopY: number;
   paddingPx?: number;
+  instant?: boolean;
 }): boolean {
   if (camera.isPanning) return false;
+  const safeZoom = Math.max(camera.zoom, 0.1);
+  camera.screenWidth = app.screen.width;
+  camera.screenHeight = app.screen.height;
   const heroWorld = hexToPixel(heroPosition);
-  const heroBottomScreenY = world.toGlobal({ x: heroWorld.x, y: heroWorld.y + HEX_SIZE }).y;
+  const currentHeroBottomY = world.toGlobal({ x: heroWorld.x, y: heroWorld.y + HEX_SIZE }).y;
+  const targetHeroBottomY =
+    camera.screenHeight / 2 + (heroWorld.y + HEX_SIZE - camera.targetCenter.y) * safeZoom;
+  const heroBottomScreenY = Math.max(currentHeroBottomY, targetHeroBottomY);
   const maxAllowedBottomY = bottomTrayTopY - paddingPx;
   const overlapPx = heroBottomScreenY - maxAllowedBottomY;
   if (overlapPx <= 1) return false;
 
-  const safeZoom = Math.max(camera.zoom, 0.1);
-  camera.screenWidth = app.screen.width;
-  camera.screenHeight = app.screen.height;
   const desiredCenterY = camera.targetCenter.y + overlapPx / safeZoom;
   const halfVisibleH = camera.screenHeight / (2 * safeZoom);
   // Expand vertical pan headroom when the hero stands on the southern rim so clampCameraCenter preserves the lift.
@@ -208,6 +213,10 @@ export function adjustCameraForBottomClearance({
   camera.bounds.maxY = Math.max(camera.bounds.maxY, desiredCenterY + halfVisibleH + 16);
   camera.targetCenter.y = desiredCenterY;
   clampCameraCenter(camera);
+  if (instant) {
+    camera.center.y = camera.targetCenter.y;
+    applyCamera(app, world, camera);
+  }
   return true;
 }
 

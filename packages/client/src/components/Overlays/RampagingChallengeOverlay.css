@@ -10,9 +10,10 @@
 }
 
 .rampaging-challenge-banner {
-  position: relative;
-  left: auto;
-  transform: none;
+  position: fixed;
+  top: 0.35em;
+  left: 50%;
+  transform: translateX(-50%);
   max-width: min(92vw, 42em);
   pointer-events: auto;
 }
@@ -29,12 +30,13 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4em;
+  min-height: 30px;
   padding: 0.35em 0.75em;
   font-family: var(--font-ui);
-  font-size: 0.95em;
+  font-size: max(12px, 0.95em);
   color: var(--text-primary);
-  background: var(--table-lit);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
@@ -50,7 +52,8 @@
 
 .rampaging-challenge__coord {
   color: var(--text-secondary);
-  font-size: 0.9em;
+  font-size: max(12px, 0.9em);
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .rampaging-challenge__actions {
@@ -61,9 +64,10 @@
 }
 
 .rampaging-challenge__confirm-btn {
+  min-height: 30px;
   padding: 0.38em 1em;
   font-family: var(--font-ui);
-  font-size: 1em;
+  font-size: max(12px, 1em);
   font-weight: 600;
   color: var(--text-on-accent, #1b140d);
   background: var(--accent);

@@ -15,10 +15,10 @@
 }
 
 .pvp-initiation-banner {
-  position: relative;
-  top: auto;
-  left: auto;
-  transform: none;
+  position: fixed;
+  top: 0.35em;
+  left: 50%;
+  transform: translateX(-50%);
   max-width: min(92vw, 44em);
   pointer-events: auto;
 }
@@ -103,6 +103,11 @@
 
 /* Top PvP HUD */
 .pvp-hud {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
   pointer-events: auto;
   display: flex;
   flex-direction: column;

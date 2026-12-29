@@ -31,6 +31,7 @@ import { extractChoiceOptions, hasAction, type ChoiceOption } from "../../rust/l
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { playSound } from "../../utils/audioManager";
 import { useCombatEnemyControlsBottom } from "../../utils/combatLayoutSync";
+import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import {
   CARD_CATEGORY_WOUND,
   getCardCategory,
@@ -321,7 +322,11 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
   useEffect(() => {
     if (interactionState.type === CARD_INTERACTION_STATE_IDLE) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") handleCancel(true);
+      if (isUnhandledEscapeKey(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        handleCancel(true);
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

@@ -41,6 +41,8 @@ const SITE_PANEL_TUCK_WIDTH_PX = 1360;
 const SITE_PANEL_DRAWER_WIDTH_PX = 404;
 const MONASTERY_COMBINED_LIMIT = 5;
 const MIN_PIECE_HEIGHT_PX = 112;
+const COMPACT_MIN_PIECE_HEIGHT_PX = 92;
+const COMPACT_VIEWPORT_HEIGHT_PX = 640;
 const MAX_PIECE_HEIGHT_PX = 212;
 const SLOT_PADDING_X_PX = 14;
 const ROW_GAP_PX = 12;
@@ -202,9 +204,14 @@ export const SiteParleyTray = memo(function SiteParleyTray({
   const bottomCeiling = Math.min(playedTrayTopY, hud.bottomPlatesTop);
   const trayMaxHeight = Math.max(150, bottomCeiling - trayTop - TRAY_BOTTOM_MARGIN_PX);
 
-  const trayMaxWidth = hasDismissiblePanel
+  const topCornerBottom = Math.max(hud.plateBottom, hud.sourceBottom);
+  const sitsInTopCornerBand = !hasDismissiblePanel && topCornerBottom > 0 && trayTop < topCornerBottom;
+  const baseTrayMaxWidth = hasDismissiblePanel
     ? Math.max(320, Math.min(980, viewport.width - SITE_PANEL_DRAWER_WIDTH_PX - 24))
     : Math.min(Math.round(viewport.width * 0.92), 980);
+  const trayMaxWidth = sitsInTopCornerBand
+    ? Math.min(baseTrayMaxWidth, Math.max(260, hud.gap.width))
+    : baseTrayMaxWidth;
 
   const servicesRowAllowance = model.services.length > 0 ? 54 : 0;
   const tabsRowAllowance = showTabs ? 36 : 0;
@@ -217,24 +224,29 @@ export const SiteParleyTray = memo(function SiteParleyTray({
     (trayMaxWidth - 28 - Math.max(0, cardCount - 1) * ROW_GAP_PX) / cardCount - SLOT_PADDING_X_PX,
   );
   const horizontalBudgetForPiece = Math.floor(horizontalWidthPerCard / CARD_ASPECT);
+  const minPieceHeight =
+    viewport.height <= COMPACT_VIEWPORT_HEIGHT_PX ? COMPACT_MIN_PIECE_HEIGHT_PX : MIN_PIECE_HEIGHT_PX;
   const pieceHeight = Math.max(
-    MIN_PIECE_HEIGHT_PX,
+    minPieceHeight,
     Math.min(MAX_PIECE_HEIGHT_PX, verticalBudgetForPiece, horizontalBudgetForPiece),
   );
 
-  // Align horizontally with SiteParleyBar's top-HUD gap axis when it fits cleanly inside the viewport.
+  // Align horizontally with SiteParleyBar's top-HUD gap axis so the tray clears RoundBoard & ManaSource.
   const estimatedRowWidth =
     visibleCards.length > 0
       ? visibleCards.length * (Math.round(pieceHeight * CARD_ASPECT) + SLOT_PADDING_X_PX) +
         Math.max(0, visibleCards.length - 1) * ROW_GAP_PX +
         12
       : 320;
-  const clampedTrayHalf = Math.min(trayMaxWidth, Math.max(320, estimatedRowWidth)) / 2;
+  const clampedTrayHalf = Math.min(trayMaxWidth, Math.max(260, estimatedRowWidth)) / 2;
+  const leftEdgeMin = sitsInTopCornerBand ? hud.gap.left + clampedTrayHalf : clampedTrayHalf + 12;
+  const rightEdgeMax = sitsInTopCornerBand
+    ? hud.gap.right - clampedTrayHalf
+    : viewport.width - clampedTrayHalf - 12;
   const alignedCenterX = Math.round(
-    Math.max(
-      clampedTrayHalf + 12,
-      Math.min(hud.gap.center, viewport.width - clampedTrayHalf - 12),
-    ),
+    leftEdgeMin <= rightEdgeMax
+      ? Math.max(leftEdgeMin, Math.min(hud.gap.center, rightEdgeMax))
+      : hud.gap.center,
   );
   const trayStyle: CSSProperties = {
     top: `${trayTop}px`,

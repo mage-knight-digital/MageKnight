@@ -42,6 +42,47 @@
   pointer-events: none;
 }
 
+.unit-row__unit--fallback {
+  background: var(--parchment-surface);
+  border: 1px solid var(--brass-rim);
+}
+
+.unit-row__fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.55rem 0.45rem;
+  box-sizing: border-box;
+  text-align: center;
+  background:
+    radial-gradient(ellipse at 50% 24%, rgb(183 156 103 / 0.16) 0%, transparent 72%),
+    var(--parchment-surface);
+  border: 1px solid var(--brass-subtle);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.unit-row__fallback-name {
+  font-family: var(--font-title);
+  font-size: max(13px, 0.96rem);
+  line-height: 1.15;
+  color: var(--text-primary);
+  text-wrap: balance;
+}
+
+.unit-row__fallback-meta {
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.78rem);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.2;
+  color: var(--text-secondary);
+}
+
 /* The same light rim as a playable card in the hand. */
 .unit-row__unit--ready { box-shadow: 0 0 0 2px var(--text-primary), var(--elev-2); cursor: pointer; }
 

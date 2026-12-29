@@ -7,6 +7,8 @@ import { useMemo } from "react";
 import { formatEntityName, hexKey } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
+import { getTopHudGapBannerStyle } from "../../utils/topGapLayout";
 import { extractMazeEntryActions, findAction } from "../../rust/legalActionUtils";
 import { ACTION_UNDO } from "../../rust/types";
 import { formatMazePathReward, MAZE_PATHS } from "../MazePathSummary";
@@ -23,6 +25,8 @@ export function MazePathOverlay() {
     [legalActions],
   );
   const undoAction = findAction(legalActions, ACTION_UNDO);
+  const isActive = Boolean(player && entry);
+  const hud = useTopHudGap(isActive);
 
   if (!player || !entry) {
     return null;
@@ -40,8 +44,13 @@ export function MazePathOverlay() {
 
   return (
     <div className="maze-path-shell">
-      <div className="spoken-banner maze-path-banner" role="region" aria-label={`${siteName} path selection`}>
-        <h2 className="spoken-banner__title">
+      <div
+        className="map-prompt maze-path-banner"
+        style={getTopHudGapBannerStyle(hud)}
+        role="region"
+        aria-label={`${siteName} path selection`}
+      >
+        <h2 className="map-prompt__title">
           {siteName}: Spend Move to Choose a Path
         </h2>
         <div className="maze-path__meta">

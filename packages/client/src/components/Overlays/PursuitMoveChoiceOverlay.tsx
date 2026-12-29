@@ -9,6 +9,8 @@ import { useOverlay } from "../../contexts/OverlayContext";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
+import { getTopHudGapBannerStyle } from "../../utils/topGapLayout";
 import { extractPursuitMoveTargets, findAction } from "../../rust/legalActionUtils";
 import {
   ACTION_UNDO,
@@ -53,6 +55,7 @@ export function PursuitMoveChoiceOverlay() {
     () => buildPursuitMoveChoiceModel(player, legalActions),
     [player, legalActions],
   );
+  const hud = useTopHudGap(isActive);
 
   const handleUndo = useCallback(() => {
     if (undoAction) sendAction(undoAction, epoch);
@@ -68,6 +71,7 @@ export function PursuitMoveChoiceOverlay() {
   return (
     <div
       className={isOverCombat ? "map-prompt map-prompt--over-combat" : "map-prompt"}
+      style={getTopHudGapBannerStyle(hud)}
       role="status"
       data-testid="pursuit-move-choice-overlay"
     >

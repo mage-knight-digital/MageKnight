@@ -10,15 +10,17 @@
 }
 
 .maze-path-banner {
-  position: relative;
-  left: auto;
-  transform: none;
+  position: fixed;
+  top: 0.35em;
+  left: 50%;
+  transform: translateX(-50%);
   max-width: min(92vw, 44em);
   pointer-events: auto;
 }
 
 .maze-path__meta {
-  font-size: 0.92em;
+  font-size: max(12px, 0.92em);
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--text-secondary);
   margin-top: 0.3em;
 }
@@ -35,13 +37,15 @@
   display: inline-flex;
   align-items: center;
   gap: 0.35em;
+  min-height: 30px;
   padding: 0.38em 0.85em;
   font-family: var(--font-ui);
-  font-size: 0.95em;
+  font-size: max(12px, 0.95em);
   font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--text-primary);
-  background: var(--table-lit);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-subtle);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }

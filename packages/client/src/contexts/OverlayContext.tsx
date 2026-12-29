@@ -162,6 +162,19 @@ export function useRegisterOverlay(isActive: boolean): void {
 }
 
 /**
+ * Optional variant of `useRegisterOverlay` for dialogs that may also render in
+ * isolated unit tests without an `OverlayProvider` ancestor.
+ */
+export function useOptionalRegisterOverlay(isActive: boolean): void {
+  const actions = useContext(OverlayActionsContext);
+  useEffect(() => {
+    if (isActive && actions) {
+      return actions.registerOverlay();
+    }
+  }, [isActive, actions]);
+}
+
+/**
  * Register a non-blocking Escape-dismissible panel (such as SitePanel) so lower-priority
  * map prompts yield Escape to it without blocking map clicks or tooltips.
  */
