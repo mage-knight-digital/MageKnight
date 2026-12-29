@@ -13,6 +13,8 @@ import { useViewport } from "../../hooks/useViewport";
 import { PIXI_FONT_TITLE } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { getCircularTokenTexture } from "../../utils/circularTokenTexture";
+import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import type { EnemyMovePreviewTone } from "./combatMathPreview";
 import { getEnemyRow, type EnemyRow } from "./combatLayout";
 import { getEnemyImageUrl } from "../../assets/assetPaths";
@@ -226,7 +228,15 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     };
   }, [enemies, textureKey]);
 
-  const applyHoveredRimHighlight = useCallback((target: HoveredTokenPreview | null) => {
+  const applyHoveredRimHighlight = useCallback((target: HoveredTokenPreview | null, force = false) => {
+    const prev = activeHoveredTargetRef.current;
+    if (
+      !force &&
+      prev?.instanceId === target?.instanceId &&
+      prev?.tone === target?.tone
+    ) {
+      return;
+    }
     activeHoveredTargetRef.current = target;
     for (const [instanceId, record] of rimRecordsRef.current.entries()) {
       if (record.border.destroyed) continue;
@@ -372,11 +382,6 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
 
       const { ringDiameter, artRadius, outerRadius } = computeEnemyTokenRingGeometry(radius);
 
-      // Circular mask seating enemy art cleanly inside the sculpted ring's inner shadow lip
-      const mask = new Graphics();
-      mask.circle(0, 0, artRadius);
-      mask.fill({ color: 0xffffff });
-
       // State halo + contact shadow behind the sculpted metal battle bezel
       const isStanding = !enemy.isDefeated;
       const isAimedAt = Boolean(isTargeted) && isStanding;
@@ -398,23 +403,30 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
       border.zIndex = 0;
       tokenContainer.addChild(border);
 
-      // Enemy image sprite
+      // Enemy image sprite: prefer pre-clipped circular texture to eliminate WebGL stencil push/pop.
       const imageUrl = getEnemyImageUrl(enemy.enemyId);
-      let texture: Texture;
+      let rawTexture: Texture;
       try {
-        texture = Assets.get(imageUrl) ?? Texture.EMPTY;
+        rawTexture = Assets.get(imageUrl) ?? Texture.EMPTY;
       } catch {
-        texture = Texture.EMPTY;
+        rawTexture = Texture.EMPTY;
       }
 
-      const sprite = new Sprite(texture);
+      const circularTexture = getCircularTokenTexture(rawTexture);
+      const sprite = new Sprite(circularTexture ?? rawTexture);
       sprite.anchor.set(0.5);
       sprite.width = artRadius * 2;
       sprite.height = artRadius * 2;
-      sprite.mask = mask;
       sprite.zIndex = 1;
 
-      tokenContainer.addChild(mask);
+      if (!circularTexture) {
+        // Fallback circular stencil mask when Canvas 2D pre-clipping is unavailable (e.g. unit tests)
+        const mask = new Graphics();
+        mask.circle(0, 0, artRadius);
+        mask.fill({ color: 0xffffff });
+        sprite.mask = mask;
+        tokenContainer.addChild(mask);
+      }
       tokenContainer.addChild(sprite);
 
       // Out of the fight: defeated, or stopped for now
@@ -491,9 +503,13 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         onEnemyClickRef.current?.(enemy.instanceId);
       });
 
-      // Hover effect
+      // Hover effect: snap cleanly on software WebGL/reduced-motion to avoid multi-frame CPU stalls.
       tokenContainer.on("pointerenter", () => {
         if (isDestroyedRef.current) return;
+        if (prefersReducedMotion() || isSoftwareWebGLRenderer()) {
+          tokenContainer.scale.set(1.05);
+          return;
+        }
         animManager.animate(trackTokenAnim(`hover-${enemy.instanceId}`), tokenContainer, {
           endScale: 1.05,
           duration: 100,
@@ -503,6 +519,10 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
 
       tokenContainer.on("pointerleave", () => {
         if (isDestroyedRef.current) return;
+        if (prefersReducedMotion() || isSoftwareWebGLRenderer()) {
+          tokenContainer.scale.set(1);
+          return;
+        }
         animManager.animate(trackTokenAnim(`hover-${enemy.instanceId}`), tokenContainer, {
           endScale: 1,
           duration: 100,
@@ -654,7 +674,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     });
 
     if (rebuiltAny && activeHoveredTargetRef.current) {
-      applyHoveredRimHighlight(activeHoveredTargetRef.current);
+      applyHoveredRimHighlight(activeHoveredTargetRef.current, true);
     }
   }, [
     app,

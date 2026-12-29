@@ -166,7 +166,7 @@ test("S4: two-player lobby creation, invite join, sequential tactics, per-viewer
   await pageA.getByRole("button", { name: /^Full Conquest Conquer every city/i }).click();
   await pageA.getByRole("button", { name: "2 players" }).click();
   await pageA.getByRole("button", { name: "Choose your hero" }).click();
-  await pageA.getByRole("button", { name: /Arythea/i }).click();
+  await pageA.getByRole("button", { name: /^Arythea\b/i }).click();
   await pageA.getByRole("button", { name: "Create room" }).click();
 
   await expect(pageA).toHaveURL(/\/game\/[A-Za-z0-9_-]+\?.*serverUrl=/);
@@ -197,7 +197,7 @@ test("S4: two-player lobby creation, invite join, sequential tactics, per-viewer
   await expect(pageB.getByText("Pick a hero nobody has taken.")).toBeVisible();
   await expect(pageB.getByRole("button", { name: /Create Game/i })).toHaveCount(0);
 
-  const takenArytheaBtn = pageB.getByRole("button", { name: /Arythea/i });
+  const takenArytheaBtn = pageB.getByRole("button", { name: /^Arythea\b/i });
   await expect(takenArytheaBtn).toHaveClass(/is-taken/);
   await expect(takenArytheaBtn).toHaveAttribute("aria-disabled", "true");
   const joinGameBtn = pageB.getByRole("button", { name: "Join game" });
@@ -205,7 +205,7 @@ test("S4: two-player lobby creation, invite join, sequential tactics, per-viewer
   await takenArytheaBtn.click({ force: true });
   await expect(joinGameBtn).toBeDisabled();
 
-  await pageB.getByRole("button", { name: /Tovak/i }).click();
+  await pageB.getByRole("button", { name: /^Tovak\b/i }).click();
   await expect(joinGameBtn).toBeEnabled();
   await joinGameBtn.click();
 
@@ -418,7 +418,7 @@ test("S4: two-player lobby creation, invite join, sequential tactics, per-viewer
 
   const cardDialogB = pageB.getByRole("dialog");
   await expect(cardDialogB).toBeVisible();
-  const moveSidewaysBtn = cardDialogB.getByRole("button", { name: "Move", exact: true });
+  const moveSidewaysBtn = cardDialogB.getByRole("button", { name: "+1 Move", exact: true });
   await expect(moveSidewaysBtn).toBeVisible();
 
   const cursorBeforePlayB = observerB.getFrameCursor();

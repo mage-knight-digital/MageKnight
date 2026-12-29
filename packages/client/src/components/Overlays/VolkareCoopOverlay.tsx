@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { HERO_NAMES } from "@mage-knight/shared";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
@@ -248,7 +248,9 @@ interface VolkareCoopOverlayProps {
  *
  * Attention-to-Combat choices (`ResolveVolkareAttack`) reuse `VolkareAttackOverlay`.
  */
-export function VolkareCoopOverlay({ launcherHost }: VolkareCoopOverlayProps = {}) {
+export const VolkareCoopOverlay = memo(function VolkareCoopOverlay({
+  launcherHost,
+}: VolkareCoopOverlayProps = {}) {
   const { state, legalActions, sendAction, epoch, sessionMode } = useGame();
   const myPlayer = useMyPlayer();
   const [openAtEpoch, setOpenAtEpoch] = useState<number | null>(null);
@@ -585,4 +587,4 @@ export function VolkareCoopOverlay({ launcherHost }: VolkareCoopOverlayProps = {
       </div>
     </div>
   );
-}
+});

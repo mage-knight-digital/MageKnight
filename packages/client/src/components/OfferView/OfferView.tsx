@@ -11,7 +11,7 @@
  * remain inspectable with the reward banner and forfeit button always visible.
  */
 
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatEntityName } from "@mage-knight/shared";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
@@ -22,6 +22,9 @@ import { useViewport } from "../../hooks/useViewport";
 import { isEditableHotkeyTarget, isUnhandledEscapeKey, matchesHotkey } from "../../utils/hotkeys";
 import { observeElementsResize } from "../../utils/observeResize";
 import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
+import { getInsetSpriteSourceRect, type SpriteData } from "../../utils/cardAtlas";
+import { requestCroppedSprite } from "../../utils/warmedSpriteCanvas";
+import { shouldSkipSpeculativeAssetWarming } from "../../utils/webglCapabilities";
 import type { ClientGameState } from "../../rust/types";
 import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT, type PieceKind } from "../PiecePicker";
 import { getPieceSpriteData } from "../PiecePicker/pieceFace";
@@ -42,18 +45,23 @@ import {
 import "./OfferView.css";
 
 /**
- * Softly pre-warm sprite sheets for one offer tab on hover/focus so opening
- * OfferView or switching tabs avoids waiting on a cold sheet decode.
+ * Softly pre-warm sprite sheets (and optional pre-cropped thumbnails) for one offer
+ * tab on hover/focus so opening OfferView or switching tabs blits immediately from
+ * the tiny cropped ImageBitmap cache with zero main-thread Skia decode stall.
  */
 export function warmOfferPaneSheets(
   pane: OfferPane,
   offers: ClientGameState["offers"] | null | undefined,
+  displayHeight?: number,
 ): void {
   if (!offers) return;
-  const srcs = new Set<string>();
+  const spritesBySrc = new Map<string, SpriteData[]>();
   const collect = (kind: PieceKind, id: string) => {
     const sprite = getPieceSpriteData(kind, id);
-    if (sprite?.src) srcs.add(sprite.src);
+    if (!sprite?.src) return;
+    const list = spritesBySrc.get(sprite.src);
+    if (list) list.push(sprite);
+    else spritesBySrc.set(sprite.src, [sprite]);
   };
   if (pane === OFFER_PANE_UNITS) {
     for (const id of offers.units) collect(PIECE_UNIT, id);
@@ -63,8 +71,23 @@ export function warmOfferPaneSheets(
   } else {
     for (const id of offers.advancedActions) collect(PIECE_CARD, id);
   }
-  for (const src of srcs) {
-    void loadWarmedSheetSource(src);
+  for (const [src, sprites] of spritesBySrc) {
+    void loadWarmedSheetSource(src).then((source) => {
+      if (!source || !displayHeight || displayHeight <= 0) return;
+      for (const sprite of sprites) {
+        const inset = getInsetSpriteSourceRect(sprite);
+        const displayWidth = displayHeight * inset.aspectRatio;
+        void requestCroppedSprite(
+          source,
+          inset.sx,
+          inset.sy,
+          inset.sw,
+          inset.sh,
+          displayWidth,
+          displayHeight,
+        );
+      }
+    });
   }
 }
 
@@ -147,12 +170,16 @@ function OfferTable({
   const activeRecruitSlotChoice =
     !isRewardMode && recruitSlotSelection?.epoch === epoch ? recruitSlotSelection : null;
 
-  // Warm the active offer tab immediately, then defer the sibling tabs by one frame so
-  // opening OfferView paints immediately without contending multi-MB sheet decodes on frame 0.
+  // Warm the active offer tab immediately, then defer sibling tabs by one frame on
+  // hardware GPUs so opening OfferView paints immediately without contending multi-MB
+  // sheet decodes on frame 0. Skip speculative sibling sheet decodes on software WebGL
+  // / Save-Data (tabs still warm on hover/focus or click).
+  const offerHeightRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     const offers = state?.offers;
     if (!offers) return;
-    warmOfferPaneSheets(pane, offers);
+    warmOfferPaneSheets(pane, offers, offerHeightRef.current);
+    if (shouldSkipSpeculativeAssetWarming()) return;
     const otherPanes = (
       [OFFER_PANE_UNITS, OFFER_PANE_SPELLS, OFFER_PANE_ADVANCED_ACTIONS] as const
     ).filter((p) => p !== pane);
@@ -160,7 +187,7 @@ function OfferTable({
     const warmSiblings = () => {
       if (cancelled) return;
       for (const other of otherPanes) {
-        warmOfferPaneSheets(other, offers);
+        warmOfferPaneSheets(other, offers, offerHeightRef.current);
       }
     };
     const rafId =
@@ -321,6 +348,9 @@ function OfferTable({
           captionHeight: (hasCardCaptions ? 40 : 16) + (hasRecruitSiteBadges ? 28 : 0),
         },
   );
+  useLayoutEffect(() => {
+    offerHeightRef.current = height;
+  }, [height]);
 
   const monasteryAaCount = state?.offers.monasteryAdvancedActions.length ?? 0;
   const tabCounts: Record<OfferPane, number> = {
@@ -401,8 +431,8 @@ function OfferTable({
                 data-offer-pane={offer.pane}
                 aria-pressed={offer.pane === pane}
                 onClick={() => setPane(offer.pane)}
-                onMouseEnter={() => warmOfferPaneSheets(offer.pane, state?.offers)}
-                onFocus={() => warmOfferPaneSheets(offer.pane, state?.offers)}
+                onMouseEnter={() => warmOfferPaneSheets(offer.pane, state?.offers, height)}
+                onFocus={() => warmOfferPaneSheets(offer.pane, state?.offers, height)}
               >
                 <span>{offer.name}</span>
                 <span

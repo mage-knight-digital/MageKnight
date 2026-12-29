@@ -6,7 +6,7 @@
  * the outer wrapper so the player can still move away on the Pixi map.
  */
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { hexKey } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -19,7 +19,7 @@ import { formatPlayerHeroName } from "./pvpDisplayUtils";
 import "../Overlays/HexCostReductionOverlay.css";
 import "./PvpCombat.css";
 
-export function PvpInitiationPrompt() {
+export const PvpInitiationPrompt = memo(function PvpInitiationPrompt() {
   const { state, legalActions, sendAction, epoch } = useGame();
   const isMyTurn = useIsMyTurn();
   const myPlayer = useMyPlayer();
@@ -80,4 +80,4 @@ export function PvpInitiationPrompt() {
       </div>
     </div>
   );
-}
+});

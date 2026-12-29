@@ -6,7 +6,7 @@
  * the next Command token.
  */
 
-import { memo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useMemo, type CSSProperties } from "react";
 import {
   formatEntityName,
   getUnit,
@@ -210,6 +210,10 @@ export function describeNextPlace(
   return level === undefined ? null : `Room for another Unit at level ${level}`;
 }
 
+const EMPTY_BANNERS: readonly BannerAttachment[] = [];
+const EMPTY_RESISTANCES: readonly ResistanceType[] = [];
+const EMPTY_ACTIVATIONS: readonly UnitActivation[] = [];
+
 interface UnitCardButtonProps {
   readonly unit: ClientPlayerUnit;
   readonly displayName: string;
@@ -225,8 +229,7 @@ interface UnitCardButtonProps {
   readonly ariaLabel: string;
   readonly className: string;
   readonly unitBanners: readonly BannerAttachment[];
-  readonly onRaise: (instanceId: string | null) => void;
-  readonly onToggleOpen: () => void;
+  readonly onToggleOpen: (unitInstanceId: string, canAct: boolean, isOpen: boolean) => void;
 }
 
 const UnitCardButton = memo(function UnitCardButton({
@@ -244,7 +247,6 @@ const UnitCardButton = memo(function UnitCardButton({
   ariaLabel,
   className,
   unitBanners,
-  onRaise,
   onToggleOpen,
 }: UnitCardButtonProps) {
   const spriteData = getPieceSpriteData(PIECE_UNIT, unit.unitId);
@@ -278,11 +280,7 @@ const UnitCardButton = memo(function UnitCardButton({
       data-unit-instance-id={unit.instanceId}
       data-raise-scale={raiseScale.toFixed(3)}
       data-sprite-src={spriteSrc}
-      onPointerEnter={() => onRaise(unit.instanceId)}
-      onPointerLeave={() => onRaise(null)}
-      onFocus={() => onRaise(unit.instanceId)}
-      onBlur={() => onRaise(null)}
-      onClick={onToggleOpen}
+      onClick={() => onToggleOpen(unit.instanceId, canAct, isOpen)}
     >
       {useWarmedCanvas && <canvas ref={canvasRef} className="unit-row__canvas" />}
       {!hasSpriteArt && (
@@ -340,7 +338,7 @@ const UnitCardButton = memo(function UnitCardButton({
 
 export const UnitRow = memo(function UnitRow({
   units,
-  attachedBanners = [],
+  attachedBanners = EMPTY_BANNERS,
   commandTokens,
   effectiveCommandTokens = commandTokens,
   bondsOfLoyaltyUnitInstanceId,
@@ -352,17 +350,31 @@ export const UnitRow = memo(function UnitRow({
   isParleying = false,
 }: UnitRowProps) {
   const viewport = useViewport();
-  const [raisedId, setRaisedId] = useState<string | null>(null);
   const combatEnemyBottomY = useCombatEnemyControlsBottom(inCombat && viewMode !== "board");
   const parleyTrayBottomY = useSiteParleyBottom(isParleying && !inCombat && viewMode !== "board");
-  if (viewMode === "board") return null;
 
-  const bannersByUnit = new Map<string, BannerAttachment[]>();
-  for (const attachment of attachedBanners) {
-    const existing = bannersByUnit.get(attachment.unitInstanceId);
-    if (existing) existing.push(attachment);
-    else bannersByUnit.set(attachment.unitInstanceId, [attachment]);
-  }
+  const bannersByUnit = useMemo(() => {
+    const map = new Map<string, BannerAttachment[]>();
+    for (const attachment of attachedBanners) {
+      const existing = map.get(attachment.unitInstanceId);
+      if (existing) existing.push(attachment);
+      else map.set(attachment.unitInstanceId, [attachment]);
+    }
+    return map;
+  }, [attachedBanners]);
+
+  const handleToggleUnit = useCallback(
+    (unitInstanceId: string, canAct: boolean, isOpen: boolean) => {
+      if (canAct) {
+        onOpenChange(isOpen ? null : unitInstanceId);
+      }
+    },
+    [onOpenChange],
+  );
+
+  const handleCloseMenu = useCallback(() => onOpenChange(null), [onOpenChange]);
+
+  if (viewMode === "board") return null;
 
   const nextPlace = describeNextPlace(units.length, commandTokens, effectiveCommandTokens);
   const isFocus = viewMode === "focus";
@@ -393,14 +405,14 @@ export const UnitRow = memo(function UnitRow({
       style={{ gap: isOverlapping ? 0 : stepGap }}
     >
       {units.map((unit, index) => {
-        const unitActivations = activations.get(unit.instanceId) ?? [];
-        const unitBanners = bannersByUnit.get(unit.instanceId) ?? [];
+        const unitActivations = activations.get(unit.instanceId) ?? EMPTY_ACTIVATIONS;
+        const unitBanners = bannersByUnit.get(unit.instanceId) ?? EMPTY_BANNERS;
         const canAct = unitActivations.length > 0;
         const isOpen = openUnitId === unit.instanceId;
         const condition = describeCondition(unit);
         const unitDef = getUnit(unit.unitId);
         const name = unitDef?.name ?? formatEntityName(unit.unitId);
-        const resistances = unitDef?.resistances ?? [];
+        const resistances = unitDef?.resistances ?? EMPTY_RESISTANCES;
         const resistanceSummary =
           resistances.length > 0
             ? `Resists ${resistances.map((r) => RESISTANCE_BADGE_LABELS[r]).join(", ")}`
@@ -431,7 +443,7 @@ export const UnitRow = memo(function UnitRow({
         return (
           <li
             key={unit.instanceId}
-            className={raisedId === unit.instanceId || isOpen ? "unit-row__place--raised" : undefined}
+            className={isOpen ? "unit-row__place--raised" : undefined}
             style={isOverlapping && index > 0 ? { marginInlineStart: stepGap } : undefined}
           >
             {isOpen && (
@@ -441,7 +453,7 @@ export const UnitRow = memo(function UnitRow({
                 activations={unitActivations}
                 placement={menuLayout.placement}
                 maxHeight={menuLayout.maxHeight}
-                onClose={() => onOpenChange(null)}
+                onClose={handleCloseMenu}
               />
             )}
             <UnitCardButton
@@ -459,8 +471,7 @@ export const UnitRow = memo(function UnitRow({
               ariaLabel={ariaLabel}
               className={className}
               unitBanners={unitBanners}
-              onRaise={setRaisedId}
-              onToggleOpen={() => canAct && onOpenChange(isOpen ? null : unit.instanceId)}
+              onToggleOpen={handleToggleUnit}
             />
           </li>
         );

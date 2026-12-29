@@ -14,11 +14,14 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Container, Graphics, Sprite, Text } from "pixi.js";
 import { CARD_WOUND, formatEntityName, type PlayableCard } from "@mage-knight/shared";
 import type { CardId } from "../../rust/types";
-import { getCardTexture, getPlaceholderTexture } from "../../utils/pixiTextureLoader";
+import { getCardTexture, getPlaceholderTexture, getWarmedSheetSource } from "../../utils/pixiTextureLoader";
+import { getCardSpriteData, getInsetSpriteSourceRect } from "../../utils/cardAtlas";
+import { requestCroppedSprite } from "../../utils/warmedSpriteCanvas";
 import { calculateZIndex, CARD_FAN_BASE_SCALE, CARD_FAN_HOVER, type CardFanViewMode } from "../../utils/cardFanLayout";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { playSound } from "../../utils/audioManager";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import { useOverlayFlags } from "../../contexts/OverlayContext";
 import { useViewport } from "../../hooks/useViewport";
 import { useCardInteraction } from "../CardInteraction";
@@ -103,6 +106,20 @@ interface PixiFloatingHandProps {
 
 function animationDuration(durationMs: number): number {
   return prefersReducedMotion() ? 1 : durationMs;
+}
+
+function hoverAnimationDuration(durationMs: number): number {
+  return prefersReducedMotion() || isSoftwareWebGLRenderer() ? 1 : durationMs;
+}
+
+function isAtPose(container: Container, pose: CardPose): boolean {
+  return (
+    Math.abs(container.x - pose.x) < 0.1 &&
+    Math.abs(container.y - pose.y) < 0.1 &&
+    Math.abs(container.rotation - pose.rotation) < 0.001 &&
+    Math.abs(container.scale.x - pose.scale) < 0.001 &&
+    Math.abs(container.scale.y - pose.scale) < 0.001
+  );
 }
 
 function applyPose(container: Container, pose: CardPose): void {
@@ -298,23 +315,65 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         raisedPoses: raised,
         restPoses: rest,
       } = hoverPoseStateRef.current;
+      const hoverMs = hoverAnimationDuration(HOVER_DURATION_MS);
+      const animManager = animationManagerRef.current;
       cardContainersRef.current.forEach((container, index) => {
         const isStackedWound = comp.isCompacted && comp.stackedIndices.has(index);
         container.zIndex = isStackedWound ? -10 - index : calculateZIndex(index, count, topIndexRef.current);
         const pose = !isStackedWound && index === nextHovered ? raised[index] : rest[index];
-        if (pose) poseCard(index, pose, HOVER_DURATION_MS);
+        if (!pose) return;
+        // Skip scheduling no-op tweens on cards already resting at their exact pose.
+        if (isAtPose(container, pose) && !animManager?.isAnimating(`hand-card-${index}`)) {
+          return;
+        }
+        poseCard(index, pose, hoverMs);
       });
       handContainerRef.current?.sortChildren();
     },
-    [poseCard, handContainerRef],
+    [poseCard, handContainerRef, animationManagerRef],
   );
+
+  const sidewaysPreviewStateRef = useRef({ hand, playableCards, viewport, inCombat });
+  useLayoutEffect(() => {
+    sidewaysPreviewStateRef.current = { hand, playableCards, viewport, inCombat };
+  }, [hand, playableCards, viewport, inCombat]);
 
   const hoverCard = useCallback(
     (index: number | null) => {
       if (hoveredIndexRef.current === index) return;
       if (hoveredIndexRef.current === null) playSound("cardHover");
       hoveredIndexRef.current = index;
-      if (index !== null) topIndexRef.current = index;
+      if (index !== null) {
+        topIndexRef.current = index;
+        // Pre-crop the sideways preview thumbnail off-main-thread while the player hovers
+        // a sideways-playable card so clicking to stage it blits synchronously on frame 0 in ~0.1ms.
+        const {
+          hand: currentHand,
+          playableCards: currentPlayable,
+          viewport: vp,
+          inCombat: combat,
+        } = sidewaysPreviewStateRef.current;
+        const hoveredCardId = currentPlayable.get(index)?.canPlaySideways
+          ? currentHand[index]
+          : undefined;
+        const spriteData = hoveredCardId ? getCardSpriteData(hoveredCardId) : null;
+        const warmedSource = spriteData ? getWarmedSheetSource(spriteData.src) : null;
+        if (spriteData && warmedSource) {
+          const inset = getInsetSpriteSourceRect(spriteData);
+          const stageHeight = getCardStageRect(vp, { inCombat: combat }).height;
+          const sidewaysHeight = Math.round(stageHeight * 0.3);
+          const displayWidth = Math.round(sidewaysHeight * (inset.aspectRatio || CARD_ASPECT));
+          void requestCroppedSprite(
+            warmedSource,
+            inset.sx,
+            inset.sy,
+            inset.sw,
+            inset.sh,
+            displayWidth,
+            sidewaysHeight,
+          );
+        }
+      }
       applyHoverAnimations(index);
       onHoverChange?.(index);
     },
@@ -407,33 +466,31 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         applyPose(cardContainer, !isStackedWound && hoveredIndexRef.current === index ? raised : rest);
 
         const radius = card.width * 0.045;
-        const shadow = new Graphics();
-        shadow.roundRect(
+        // Combine drop shadow and card edge into a single Graphics node (halves hand Graphics draw calls).
+        const frame = new Graphics();
+        frame.roundRect(
           -edgeWidth - 3,
           -edgeWidth + 3,
           card.width + edgeWidth * 2,
           card.height + edgeWidth * 2,
           radius + edgeWidth
         );
-        shadow.fill({ color: 0x050810, alpha: isStackedWound ? 0.24 : 0.36 });
-        cardContainer.addChild(shadow);
-
-        const edge = new Graphics();
-        edge.roundRect(
+        frame.fill({ color: 0x050810, alpha: isStackedWound ? 0.24 : 0.36 });
+        frame.roundRect(
           -edgeWidth,
           -edgeWidth,
           card.width + edgeWidth * 2,
           card.height + edgeWidth * 2,
           radius + edgeWidth
         );
-        edge.fill({
+        frame.fill({
           color: isParleyDirect
             ? PARLEY_DIRECT_EDGE_COLOR
             : isPlayable
               ? PLAYABLE_EDGE_COLOR
               : IDLE_EDGE_COLOR,
         });
-        cardContainer.addChild(edge);
+        cardContainer.addChild(frame);
 
         const sprite = new Sprite(textures[index] ?? getPlaceholderTexture());
         sprite.width = card.width;

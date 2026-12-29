@@ -14,6 +14,8 @@ import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { useViewport } from "../../hooks/useViewport";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { getDrawableImageSize } from "../../utils/warmedSpriteCanvas";
+import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import type { Viewport } from "../CardInteraction/cardStageGeometry";
 import { Easing } from "../GameBoard/pixi/animations";
 
@@ -67,6 +69,60 @@ function createShade(viewport: Viewport, shade: string): Texture {
   for (const [at, alpha] of SHADE_STOPS) gradient.addColorStop(at, `rgb(${shade} / ${alpha})`);
   context.fillStyle = gradient;
   context.fillRect(0, 0, canvas.width, canvas.height);
+  return Texture.from(canvas, true);
+}
+
+/**
+ * Pre-composite the 16:9 battlefield vignette, Day/Night tint, and vertical shade
+ * gradient into ONE opaque full-screen texture so combat frames draw 1 backdrop
+ * quad instead of 2 full-screen alpha-blended passes (halving SwiftShader fill cost).
+ */
+function createCompositedBattleground(
+  vignette: Texture,
+  viewport: Viewport,
+  timeOfDay: TimeOfDay,
+  shade: string,
+  rendererResolution: number,
+): Texture | null {
+  const info = getDrawableImageSize(vignette.source?.resource);
+  if (!info || typeof document === "undefined") return null;
+  const width = Math.max(1, Math.round(viewport.width));
+  const height = Math.max(1, Math.round(viewport.height));
+  const dpr = Math.max(1, Math.min(rendererResolution || 1, 2));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * dpr));
+  canvas.height = Math.max(1, Math.round(height * dpr));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    canvas.width = 0;
+    canvas.height = 0;
+    return null;
+  }
+  ctx.scale(dpr, dpr);
+
+  const scale = Math.max(width / info.width, height / info.height);
+  const drawW = info.width * scale;
+  const drawH = info.height * scale;
+  const drawX = (width - drawW) * 0.5;
+  const drawY = (height - drawH) * 0.55;
+
+  ctx.fillStyle = `rgb(${shade})`;
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(info.drawable, drawX, drawY, drawW, drawH);
+
+  if (timeOfDay === TIME_OF_DAY_NIGHT) {
+    ctx.save();
+    ctx.globalCompositeOperation = "multiply";
+    ctx.fillStyle = "rgb(153 169 212)";
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
+  const gradient = ctx.createLinearGradient(0, 0, 0, height);
+  for (const [at, alpha] of SHADE_STOPS) gradient.addColorStop(at, `rgb(${shade} / ${alpha})`);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width, height);
+
   return Texture.from(canvas, true);
 }
 
@@ -139,7 +195,7 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
     };
 
     const reveal = () => {
-      if (prefersReducedMotion()) return;
+      if (prefersReducedMotion() || isSoftwareWebGLRenderer()) return;
       root.alpha = 0;
       animationManager.animate("battleground-fade-in", root, {
         endAlpha: 1,
@@ -153,11 +209,25 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
         const vignette = await Assets.load<Texture>(UI_ART.combatVignette);
         if (!isActive || isDestroyedRef.current || root.destroyed) return;
         clearRoot();
-        const backdrop = new Sprite(vignette);
-        backdrop.tint = BATTLEGROUND_TINTS[timeOfDay];
-        fitCover(backdrop, vignette, viewport);
-        root.addChild(backdrop);
-        fillShade(createShade(viewport, shade));
+        const rendererResolution =
+          app?.renderer?.resolution ??
+          (typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1);
+        const composited = createCompositedBattleground(
+          vignette,
+          viewport,
+          timeOfDay,
+          shade,
+          rendererResolution,
+        );
+        if (composited) {
+          fillShade(composited);
+        } else {
+          const backdrop = new Sprite(vignette);
+          backdrop.tint = BATTLEGROUND_TINTS[timeOfDay];
+          fitCover(backdrop, vignette, viewport);
+          root.addChild(backdrop);
+          fillShade(createShade(viewport, shade));
+        }
       } catch (error: unknown) {
         console.warn("The battleground art could not be loaded", error);
         if (!isActive || isDestroyedRef.current || root.destroyed) return;

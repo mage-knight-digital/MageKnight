@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useViewport } from "./useViewport";
 import { observeElementsResize } from "../utils/observeResize";
-import { measureTopHudMetrics, type TopHudMetrics } from "../utils/topGapLayout";
+import {
+  createFallbackTopHudMetrics,
+  measureTopHudMetrics,
+  type TopHudMetrics,
+} from "../utils/topGapLayout";
 
 const OBSERVED_SELECTORS = [
   ".round-board",
@@ -35,10 +39,12 @@ function metricsEqual(a: TopHudMetrics, b: TopHudMetrics): boolean {
 export function useTopHudGap(enabled = true): TopHudMetrics {
   const viewport = useViewport();
   const [metrics, setMetrics] = useState<TopHudMetrics>(() =>
-    measureTopHudMetrics(viewport.width, viewport.height),
+    enabled
+      ? measureTopHudMetrics(viewport.width, viewport.height)
+      : createFallbackTopHudMetrics(viewport.width, viewport.height),
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled || typeof document === "undefined") return;
 
     const update = () => {

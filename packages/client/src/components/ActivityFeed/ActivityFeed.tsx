@@ -6,7 +6,7 @@ import {
   type ActivityMessage,
   type NarrationPlayer,
 } from "@mage-knight/shared";
-import { useOptionalOverlay } from "../../contexts/OverlayContext";
+import { useOptionalOverlayCountsRef } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
@@ -87,7 +87,7 @@ function getPendingManaPaymentLabel(
 export const ActivityFeed = memo(function ActivityFeed() {
   const { state, events } = useGame();
   const myPlayer = useMyPlayer();
-  const overlay = useOptionalOverlay();
+  const overlayCountsRef = useOptionalOverlayCountsRef();
   const viewport = useViewport();
   const [collapsed, setCollapsed] = useState(true);
   const [dynamicMaxHeight, setDynamicMaxHeight] = useState<number | undefined>(undefined);
@@ -95,17 +95,12 @@ export const ActivityFeed = memo(function ActivityFeed() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inCombat = state?.combat != null;
   const combatEnemyBottomY = useCombatEnemyControlsBottom(!collapsed && inCombat);
-  // GameView registers activeCombat as a baseline overlay (+1) to suppress map hex tooltips.
-  // Chronicle should still dismiss on Escape during combat unless a higher modal/panel is open.
-  const baselineOverlayCount = inCombat ? 1 : 0;
-  const hasModalAboveTable =
-    (overlay?.overlayCount ?? 0) > baselineOverlayCount ||
-    Boolean(overlay?.hasDismissiblePanel);
 
+  const statePlayers = state?.players;
   const players: NarrationPlayer[] = useMemo(() => {
-    if (!state) return [];
-    return state.players.map((p) => ({ id: p.id, hero: p.hero }));
-  }, [state]);
+    if (!statePlayers) return [];
+    return statePlayers.map((p) => ({ id: p.id, hero: p.hero }));
+  }, [statePlayers]);
 
   const messages: ActivityMessage[] = useMemo(() => {
     if (events.length === 0 || players.length === 0) return [];
@@ -163,7 +158,12 @@ export const ActivityFeed = memo(function ActivityFeed() {
   }, [collapsed, inCombat, combatEnemyBottomY, viewport.width, viewport.height]);
 
   useEffect(() => {
+    const baselineOverlayCount = inCombat ? 1 : 0;
     function onKeyDown(e: KeyboardEvent) {
+      const counts = overlayCountsRef?.current;
+      const hasModalAboveTable =
+        (counts?.overlayCount ?? 0) > baselineOverlayCount ||
+        Boolean(counts?.hasDismissiblePanel);
       const hasDetailDialog =
         typeof document !== "undefined" &&
         document.querySelector(
@@ -188,7 +188,7 @@ export const ActivityFeed = memo(function ActivityFeed() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [collapsed, hasModalAboveTable]);
+  }, [collapsed, inCombat, overlayCountsRef]);
 
   // Clicking outside an expanded Chronicle collapses it so it never blocks the table or combat.
   useEffect(() => {

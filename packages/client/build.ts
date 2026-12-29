@@ -3,8 +3,8 @@
  * Production client build using Bun's native bundler.
  */
 
-import { rm, mkdir, cp, readdir } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { rm, mkdir, cp, readdir, readFile, writeFile } from "node:fs/promises";
+import { basename, join, resolve, sep } from "node:path";
 
 const ROOT = import.meta.dir;
 const OUT_DIR_NAME = process.env["MK_CLIENT_OUT_DIR"]?.trim() || "dist";
@@ -77,8 +77,12 @@ async function copyPublicAssets() {
 }
 
 async function build() {
+  // Build directly from src/main.tsx (instead of index.html) because Bun 1.3.x's HTML
+  // entrypoint rewriter mis-targets <script src> onto a split dynamic chunk when dynamic
+  // imports also import CSS. Emitting index.html explicitly guarantees the exact entry-point
+  // JS + consolidated entry CSS are linked and removes redundant unreferenced CSS sidecars.
   const result = await Bun.build({
-    entrypoints: [join(ROOT, "index.html")],
+    entrypoints: [join(ROOT, "src/main.tsx")],
     outdir: DIST,
     target: "browser",
     format: "esm",
@@ -86,6 +90,11 @@ async function build() {
     minify: true,
     sourcemap: E2E_BRIDGE ? "external" : "none",
     splitting: true,
+    naming: {
+      entry: "entry-[hash].[ext]",
+      chunk: "chunk-[hash].[ext]",
+      asset: "[name]-[hash].[ext]",
+    },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
       "__MK_E2E__": JSON.stringify(E2E_BRIDGE),
@@ -105,6 +114,54 @@ async function build() {
     }
     process.exit(1);
   }
+
+  const entryJsOutput = result.outputs.find(
+    (output) => output.kind === "entry-point" && output.path.endsWith(".js"),
+  );
+  if (!entryJsOutput) {
+    throw new Error("Production build did not emit a JS entry-point bundle.");
+  }
+
+  // Bun consolidates all reachable CSS (including dynamic-chunk CSS) into the main
+  // entrypoint stylesheet (`entry-*.css`), while also emitting unreferenced per-chunk
+  // `.css` duplicates. Link the consolidated entry stylesheet and prune duplicates.
+  const cssOutputs = result.outputs.filter((output) => output.path.endsWith(".css"));
+  const entryCssOutput =
+    cssOutputs.find((output) => basename(output.path).startsWith("entry-")) ??
+    cssOutputs.sort((a, b) => b.size - a.size)[0];
+  if (!entryCssOutput) {
+    throw new Error("Production build did not emit an entry CSS stylesheet.");
+  }
+
+  await Promise.all(
+    cssOutputs
+      .filter((output) => output.path !== entryCssOutput.path)
+      .map((output) => rm(output.path, { force: true })),
+  );
+
+  const entryJsName = basename(entryJsOutput.path);
+  const entryCssName = basename(entryCssOutput.path);
+  const templateHtml = await readFile(join(ROOT, "index.html"), "utf8");
+  const devEntryTag = '<script type="module" src="/src/main.tsx"></script>';
+  const headCloseTag = "</head>";
+  const devTagIdx = templateHtml.indexOf(devEntryTag);
+  if (devTagIdx === -1) {
+    throw new Error(`Expected ${devEntryTag} in index.html`);
+  }
+  const withoutDevScript =
+    templateHtml.slice(0, devTagIdx) +
+    templateHtml.slice(devTagIdx + devEntryTag.length);
+  const headCloseIdx = withoutDevScript.indexOf(headCloseTag);
+  if (headCloseIdx === -1) {
+    throw new Error(`Expected ${headCloseTag} in index.html`);
+  }
+  const injectedTags = `  <link rel="stylesheet" crossorigin href="/${entryCssName}"><script type="module" crossorigin src="/${entryJsName}"></script>`;
+  const builtHtml =
+    withoutDevScript.slice(0, headCloseIdx) +
+    injectedTags +
+    withoutDevScript.slice(headCloseIdx);
+
+  await writeFile(join(DIST, "index.html"), builtHtml, "utf8");
 
   return result;
 }

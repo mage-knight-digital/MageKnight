@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useState, type Ref } from "react";
+import { lazy, memo, Suspense, useEffect, useId, useMemo, useState, type Ref } from "react";
 import {
   DAY_NIGHT_MODE_DARKNESS_IS_COMING,
   ENEMIES,
@@ -23,8 +23,11 @@ import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { SITE_TYPE_KEEP } from "../../rust/types";
 import { getTacticMetadata } from "../Hand/tacticCatalog";
 import { PlayerListPanel } from "../PlayerList";
-import { HotkeyHelp } from "./HotkeyHelp";
 import "./RoundBoard.css";
+
+const loadHotkeyHelp = () =>
+  import("./HotkeyHelp").then((m) => ({ default: m.HotkeyHelp }));
+const LazyHotkeyHelp = lazy(loadHotkeyHelp);
 
 const DUMMY_PLAYER_ANNOUNCER_ID = "__dummy__" as const;
 const SITE_TYPE_CITY = "city" as const;
@@ -139,6 +142,42 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
     setIsConcedeOpen(false);
   }
 
+  const mapHexes = state?.map.hexes;
+  const myPlayerIdValue = myPlayer?.id;
+  const { revealedCities, conqueredCities, ownedKeeps } = useMemo(() => {
+    if (!mapHexes) {
+      return { revealedCities: 0, conqueredCities: 0, ownedKeeps: 0 };
+    }
+    let cities = 0;
+    let conquered = 0;
+    let keeps = 0;
+    const countedMegapolisAnchors = new Set<string>();
+    for (const hex of Object.values(mapHexes)) {
+      const site = hex.site;
+      if (!site || site.isDestroyed) continue;
+      if (site.siteType === SITE_TYPE_CITY) {
+        // Avoid double-counting 2-hex Megapolis cities.
+        if (site.partnerCoord) {
+          const keyA = `${hex.coord.q},${hex.coord.r}`;
+          const keyB = `${site.partnerCoord.q},${site.partnerCoord.r}`;
+          const canonical = keyA < keyB ? keyA : keyB;
+          if (countedMegapolisAnchors.has(canonical)) continue;
+          countedMegapolisAnchors.add(canonical);
+        }
+        cities += 1;
+        if (site.isConquered) conquered += 1;
+      } else if (
+        site.siteType === SITE_TYPE_KEEP &&
+        site.isConquered &&
+        myPlayerIdValue &&
+        site.owner === myPlayerIdValue
+      ) {
+        keeps += 1;
+      }
+    }
+    return { revealedCities: cities, conqueredCities: conquered, ownedKeeps: keeps };
+  }, [mapHexes, myPlayerIdValue]);
+
   if (!state || revealState === REVEAL_HIDDEN) return null;
 
   const handleConfirmConcede = () => {
@@ -215,29 +254,6 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
     return `${announcerName} announced end of round`;
   })();
 
-  // Map standing: revealed Cities (conquered / total) and Keeps owned by local player.
-  let revealedCities = 0;
-  let conqueredCities = 0;
-  let ownedKeeps = 0;
-  const countedMegapolisAnchors = new Set<string>();
-  for (const hex of Object.values(state.map.hexes)) {
-    const site = hex.site;
-    if (!site || site.isDestroyed) continue;
-    if (site.siteType === SITE_TYPE_CITY) {
-      // Avoid double-counting 2-hex Megapolis cities.
-      if (site.partnerCoord) {
-        const keyA = `${hex.coord.q},${hex.coord.r}`;
-        const keyB = `${site.partnerCoord.q},${site.partnerCoord.r}`;
-        const canonical = keyA < keyB ? keyA : keyB;
-        if (countedMegapolisAnchors.has(canonical)) continue;
-        countedMegapolisAnchors.add(canonical);
-      }
-      revealedCities += 1;
-      if (site.isConquered) conqueredCities += 1;
-    } else if (site.siteType === SITE_TYPE_KEEP && site.isConquered && myPlayer && site.owner === myPlayer.id) {
-      ownedKeeps += 1;
-    }
-  }
   const showMapStanding = revealedCities > 0 || ownedKeeps > 0;
 
   return (
@@ -457,7 +473,14 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
           )}
         </div>
         <div className="round-board__utils">
-          <button className="round-board__help" type="button" onClick={() => setIsHelpOpen(true)}>
+          <button
+            className="round-board__help"
+            type="button"
+            onClick={() => setIsHelpOpen(true)}
+            onMouseEnter={() => {
+              void loadHotkeyHelp();
+            }}
+          >
             Keys
           </button>
           {canOfferConcede && (
@@ -475,7 +498,11 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
         <PlayerListPanel />
       </header>
       {/* Outside the board, so it lies over the other plates. */}
-      <HotkeyHelp isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
+      {isHelpOpen && (
+        <Suspense fallback={null}>
+          <LazyHotkeyHelp isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
+        </Suspense>
+      )}
       {isConcedeOpen && canOfferConcede && (
         <ConcedeConfirmDialog
           onCancel={() => setIsConcedeOpen(false)}

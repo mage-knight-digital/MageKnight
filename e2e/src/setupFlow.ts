@@ -17,7 +17,7 @@ export async function startSoloGame(
   await page.getByRole("button", { name: /Solo Game/i }).click();
   await page.getByRole("button", { name: new RegExp(options.scenarioTitle, "i") }).click();
   await page.getByRole("button", { name: "Take your seats" }).click();
-  await page.getByRole("button", { name: new RegExp(options.heroName, "i") }).click();
+  await page.getByRole("button", { name: new RegExp(`^${options.heroName}\\b`, "i") }).click();
   await page.getByRole("button", { name: "Review the muster" }).click();
   await page.getByRole("button", { name: "March out" }).click();
   await expect(page.getByTestId("pixi-hex-grid")).toBeVisible();

@@ -3,6 +3,7 @@
  * as what to do with a die or whether a Unit stays.
  */
 
+import { memo } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { findAction } from "../../rust/legalActionUtils";
@@ -11,7 +12,7 @@ import { ChoicePlates } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 import { getSpokenQuestion } from "./spokenAnswers";
 
-export function SpokenQuestionOverlay() {
+export const SpokenQuestionOverlay = memo(function SpokenQuestionOverlay() {
   const { legalActions, sendAction } = useGame();
   const player = useMyPlayer();
   const asked = player && getSpokenQuestion(legalActions, player);
@@ -32,4 +33,4 @@ export function SpokenQuestionOverlay() {
       />
     </TableQuestion>
   );
-}
+});

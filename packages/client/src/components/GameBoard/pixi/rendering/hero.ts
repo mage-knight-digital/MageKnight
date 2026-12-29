@@ -9,13 +9,14 @@
  * - Portal emergence animation (intro)
  */
 
-import { Container, Sprite, Graphics, Assets, Text, TextStyle } from "pixi.js";
+import { Container, Sprite, Graphics, Assets, Text, TextStyle, type Texture } from "pixi.js";
 import type { HexCoord } from "@mage-knight/shared";
 import { getHeroTokenUrl } from "../../../../assets/assetPaths";
 import { UI_ART } from "../../../../assets/ui";
 import type { WorldLayers } from "../types";
 import { HEX_SIZE, HERO_TOKEN_RADIUS } from "../types";
 import { PIXI_FONT_UI } from "../../../../utils/pixiFonts";
+import { getCircularTokenTexture } from "../../../../utils/circularTokenTexture";
 
 /** Minimum readable font size for non-local player name labels on the Pixi map. */
 export const NON_LOCAL_HERO_LABEL_FONT_SIZE = 12;
@@ -81,6 +82,12 @@ export interface HeroRenderOptions {
  * @param options - Rendering options (local indicator, stacking)
  * @param onRightClick - Optional callback when hero token is right-clicked (local only)
  */
+function clearHeroContainer(container: Container): void {
+  for (const child of container.removeChildren()) {
+    child.destroy({ children: true });
+  }
+}
+
 export async function renderHeroIntoContainer(
   container: Container,
   position: HexCoord | null,
@@ -92,7 +99,7 @@ export async function renderHeroIntoContainer(
   heroRenderTokens.set(container, renderToken);
 
   if (!position || !heroId) {
-    container.removeChildren();
+    clearHeroContainer(container);
     container.eventMode = "none";
     return;
   }
@@ -102,16 +109,24 @@ export async function renderHeroIntoContainer(
 
   try {
     const tokenUrl = getHeroTokenUrl(heroId);
-    const [texture, ringTexture] = await Promise.all([
-      Assets.load(tokenUrl),
-      Assets.load(UI_ART.heroMapRing).catch(() => null),
-    ]);
+    const cachedToken = Assets.cache.has(tokenUrl) ? Assets.get<Texture>(tokenUrl) : null;
+    const cachedRing = Assets.cache.has(UI_ART.heroMapRing) ? Assets.get<Texture>(UI_ART.heroMapRing) : null;
+    const [texture, ringTexture] =
+      cachedToken && cachedRing
+        ? [cachedToken, cachedRing]
+        : await Promise.all([
+            cachedToken ? Promise.resolve(cachedToken) : Assets.load<Texture>(tokenUrl),
+            cachedRing
+              ? Promise.resolve(cachedRing)
+              : Assets.load<Texture>(UI_ART.heroMapRing).catch(() => null),
+          ]);
     if (heroRenderTokens.get(container) !== renderToken || container.destroyed) {
       return;
     }
 
-    container.removeChildren();
-    const sprite = new Sprite(texture);
+    clearHeroContainer(container);
+    const circularTexture = getCircularTokenTexture(texture);
+    const sprite = new Sprite(circularTexture ?? texture);
     sprite.label = "hero-token";
 
     // Center the sprite and scale to appropriate size
@@ -138,14 +153,16 @@ export async function renderHeroIntoContainer(
       .circle(offset.x, offset.y + 6, outerRadius * 1.04)
       .fill({ color: 0x060910, alpha: 0.2 });
 
-    // Create circular mask to clip the octagonal asset inside the sculpted bezel hole
-    const mask = new Graphics();
-    mask.circle(offset.x, offset.y, artRadius + 1.5).fill({ color: 0xffffff });
-    sprite.mask = mask;
     sprite.position.set(offset.x, offset.y);
 
     container.addChild(contactShadow);
-    container.addChild(mask);
+    if (!circularTexture) {
+      // Fallback stencil mask when Canvas 2D circular pre-clipping is unavailable
+      const mask = new Graphics();
+      mask.circle(offset.x, offset.y, artRadius + 1.5).fill({ color: 0xffffff });
+      sprite.mask = mask;
+      container.addChild(mask);
+    }
     container.addChild(sprite);
 
     if (ringTexture) {
@@ -207,7 +224,7 @@ export async function renderHeroIntoContainer(
     if (heroRenderTokens.get(container) !== renderToken || container.destroyed) {
       return;
     }
-    container.removeChildren();
+    clearHeroContainer(container);
     // Fallback to simple circle if sprite fails to load
     console.error(`Failed to load hero token for ${heroId}:`, error);
     const heroGraphics = new Graphics();

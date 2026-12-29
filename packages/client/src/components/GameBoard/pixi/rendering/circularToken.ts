@@ -13,6 +13,7 @@ import {
 } from "../animations";
 import type { ParticleManager } from "../particles";
 import { CircleShadow } from "../particles";
+import { getCircularTokenTexture } from "../../../../utils/circularTokenTexture";
 
 export const TOKEN_DROP_DURATION = 250;
 const TOKEN_DROP_HEIGHT = 120;
@@ -80,8 +81,13 @@ async function loadCachedTexture(url: string): Promise<Texture> {
 }
 
 /**
- * Create a circular masked token container with child order `[mask, sprite, border]`.
- * Both drop and flip animations rely on this layout.
+ * Create a circular token container with child order `[maskOrSlot, sprite, border]`.
+ * Both drop and flip animations (and renderer lifecycle tests) rely on `children[1]`
+ * being the token Sprite.
+ *
+ * When Canvas 2D circular pre-clipping is available (real browsers), uses a cached
+ * pre-clipped circular texture and an invisible placeholder at `children[0]` so zero
+ * WebGL stencil push/pop cycles run during map pan/hover.
  */
 function createCircularTokenContainer(
   texture: Texture,
@@ -90,22 +96,31 @@ function createCircularTokenContainer(
   tokenSize: number,
   unrevealedGlyph?: string,
 ): Container {
-  const sprite = new Sprite(texture);
+  const circularTexture = getCircularTokenTexture(texture);
+  const sprite = new Sprite(circularTexture ?? texture);
   sprite.anchor.set(0.5, 0.5);
   sprite.position.set(0, 0);
   sprite.width = tokenSize;
   sprite.height = tokenSize;
 
-  const mask = new Graphics();
-  mask.circle(0, 0, tokenSize / 2);
-  mask.fill({ color: 0xffffff });
-  sprite.mask = mask;
-
   const container = new Container();
   container.label = label;
   container.eventMode = "none";
   container.position.set(position.x, position.y);
-  container.addChild(mask);
+
+  if (circularTexture) {
+    const slot = new Container();
+    slot.visible = false;
+    slot.renderable = false;
+    container.addChild(slot);
+  } else {
+    const mask = new Graphics();
+    mask.circle(0, 0, tokenSize / 2);
+    mask.fill({ color: 0xffffff });
+    sprite.mask = mask;
+    container.addChild(mask);
+  }
+
   container.addChild(sprite);
 
   const border = new Graphics();
@@ -550,7 +565,8 @@ export async function animateTokenFlips({
           additionalScaleTargets,
           onMidpoint: () => {
             if (isCancelled?.() || container.destroyed || sprite.destroyed) return;
-            sprite.texture = revealedTexture;
+            const circularRevealed = sprite.mask ? null : getCircularTokenTexture(revealedTexture);
+            sprite.texture = circularRevealed ?? revealedTexture;
             sprite.width = target.tokenSize;
             sprite.height = target.tokenSize;
             const unrevealedOverlay = container.children.find(

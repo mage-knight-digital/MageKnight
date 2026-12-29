@@ -14,6 +14,8 @@
 .unit-row--focus { bottom: 24vh; }
 
 .unit-row > li { position: relative; flex: none; }
+.unit-row > li:hover,
+.unit-row > li:focus-within,
 .unit-row__place--raised { z-index: 3; }
 
 .unit-row__unit {

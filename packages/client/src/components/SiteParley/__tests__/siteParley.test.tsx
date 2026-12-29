@@ -60,7 +60,11 @@ import {
   useCardInteraction,
   type CardInteractionAction,
 } from "../../CardInteraction";
-import { CARD_INTERACTION_OPEN_MENU } from "../../CardInteraction/types";
+import { CardInteractionContext } from "../../CardInteraction/CardInteractionContext";
+import {
+  CARD_INTERACTION_OPEN_MENU,
+  CARD_INTERACTION_STATE_ACTION_SELECT,
+} from "../../CardInteraction/types";
 import { getBasicDisabledReason } from "../../CardInteraction/UnifiedCardMenu";
 import { SitePanel } from "../../SitePanel/SitePanel";
 import { TurnActions } from "../../TurnActions";
@@ -1108,6 +1112,65 @@ describe("SiteParleyBar, SiteParleyTray, SitePanel, UnifiedCardMenu & TurnAction
 
       // Also verify Mana Blue constant is exercised cleanly for spell color checks
       expect(MANA_BLUE).toBe("blue");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("SiteParleyTray marks data-yielding='true' when CardInteractionContext is non-idle even with isYielding={false}", () => {
+    const village = makeParleyState(
+      makeSite(SITE_VILLAGE),
+      { isInteracting: true, influencePoints: 4 },
+      {
+        offers: {
+          units: [UNIT_PEASANTS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const model = buildSiteParleyModel(village.state, village.player, [
+      { RecruitUnit: { unit_id: UNIT_PEASANTS, offer_index: 0, influence_cost: 4 } },
+    ]);
+    expect(model).not.toBeNull();
+
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(village.state, [])}>
+          <CardInteractionContext.Provider
+            value={{
+              state: {
+                type: CARD_INTERACTION_STATE_ACTION_SELECT,
+                cardId: CARD_MARCH,
+                cardIndex: 0,
+                snapshotEpoch: 1,
+                cardActions: {
+                  cardId: CARD_MARCH,
+                  handIndex: 0,
+                  powered: [],
+                  sideways: [],
+                },
+              },
+              dispatch: () => {},
+            }}
+          >
+            <SiteParleyTray
+              model={model!}
+              epoch={1}
+              isYielding={false}
+              onDispatch={() => {}}
+              onOpenHealing={() => {}}
+            />
+          </CardInteractionContext.Provider>
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+
+    try {
+      const tray = dom.query('[data-testid="site-parley-tray"]');
+      expect(tray).not.toBeNull();
+      expect(tray?.getAttribute("data-yielding")).toBe("true");
     } finally {
       dom.unmount();
     }

@@ -14,6 +14,7 @@ import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import { UI_ART } from "../../../../assets/ui";
 import { prefersReducedMotion } from "../../../../utils/reducedMotion";
 import { isSoftwareWebGLRenderer } from "../../../../utils/webglCapabilities";
+import { getDrawableImageSize } from "../../../../utils/warmedSpriteCanvas";
 
 /** Individual dust mote particle */
 interface DustMote {
@@ -58,8 +59,10 @@ const TIME_OF_DAY_ATTR = "data-time-of-day";
 const TABLE_TILE_SCALE = 1;
 const DUST_TEXTURE_SIZE = 32;
 const TRANSITION_DURATION_MS = 240;
-/** Ambient dust drifts ~3px/s; updating at 30fps halves idle GPU redraws with zero visual loss. */
+/** Ambient dust drifts ~3px/s; updating at 30fps halves active GPU redraws with zero visual loss. */
 const AMBIENT_DUST_STEP_MS = 32;
+/** Pause ambient dust after brief tabletop inactivity so idle WebGL draw calls drop to 0/sec. */
+export const IDLE_DUST_SLEEP_MS = 350;
 
 export interface SetNightOptions {
   readonly immediate?: boolean;
@@ -158,31 +161,6 @@ function createAtmosphereLightingCanvas(isNight: boolean): HTMLCanvasElement {
   return canvas;
 }
 
-function getDrawableDimensions(source: unknown): { width: number; height: number } | null {
-  if (!source || typeof source !== "object") return null;
-  if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
-    return source.width > 0 && source.height > 0
-      ? { width: source.width, height: source.height }
-      : null;
-  }
-  if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
-    return source.complete && source.naturalWidth > 0 && source.naturalHeight > 0
-      ? { width: source.naturalWidth, height: source.naturalHeight }
-      : null;
-  }
-  if (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) {
-    return source.width > 0 && source.height > 0
-      ? { width: source.width, height: source.height }
-      : null;
-  }
-  if (typeof OffscreenCanvas !== "undefined" && source instanceof OffscreenCanvas) {
-    return source.width > 0 && source.height > 0
-      ? { width: source.width, height: source.height }
-      : null;
-  }
-  return null;
-}
-
 function createCompositedBackdropCanvas(
   width: number,
   height: number,
@@ -197,15 +175,13 @@ function createCompositedBackdropCanvas(
   const ctx = canvas.getContext("2d");
   if (!ctx) return canvas;
 
-  const resource = tileTexture?.source?.resource;
-  const dims = getDrawableDimensions(resource);
-  if (resource && dims) {
+  const dims = getDrawableImageSize(tileTexture?.source?.resource);
+  if (dims) {
     const tileW = Math.max(1, dims.width * TABLE_TILE_SCALE);
     const tileH = Math.max(1, dims.height * TABLE_TILE_SCALE);
-    const drawable = resource as CanvasImageSource;
     for (let y = 0; y < canvas.height; y += tileH) {
       for (let x = 0; x < canvas.width; x += tileW) {
-        ctx.drawImage(drawable, x, y, tileW, tileH);
+        ctx.drawImage(dims.drawable, x, y, tileW, tileH);
       }
     }
   } else {
@@ -266,6 +242,10 @@ export class BackgroundAtmosphere {
   private nightBlend: number = 0;
   private targetNightBlend: number = 0;
   private dustAccumMs: number = 0;
+  private idleElapsedMs: number = 0;
+  private activityHandler: (() => void) | null = null;
+  private dayBackdropBuilt = false;
+  private nightBackdropBuilt = false;
 
   constructor(config: Partial<AtmosphereConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -302,7 +282,36 @@ export class BackgroundAtmosphere {
     this.syncSurfaceAlphas();
     this.spawnDustMotes();
     this.observeDomTimeOfDay();
+    this.attachActivityListeners();
+    this.markActive();
     void this.loadTableTextures();
+  }
+
+  /** Wake ambient dust drift after user interaction or camera/state activity. */
+  markActive(): void {
+    this.idleElapsedMs = 0;
+  }
+
+  private attachActivityListeners(): void {
+    if (this.activityHandler || typeof window === "undefined") return;
+    const wake = () => {
+      this.idleElapsedMs = 0;
+    };
+    this.activityHandler = wake;
+    window.addEventListener("pointermove", wake, { passive: true });
+    window.addEventListener("pointerdown", wake, { passive: true });
+    window.addEventListener("wheel", wake, { passive: true });
+    window.addEventListener("keydown", wake, { passive: true });
+  }
+
+  private detachActivityListeners(): void {
+    if (!this.activityHandler || typeof window === "undefined") return;
+    const wake = this.activityHandler;
+    window.removeEventListener("pointermove", wake);
+    window.removeEventListener("pointerdown", wake);
+    window.removeEventListener("wheel", wake);
+    window.removeEventListener("keydown", wake);
+    this.activityHandler = null;
   }
 
   resize(width: number, height: number): void {
@@ -316,6 +325,7 @@ export class BackgroundAtmosphere {
     }
     this.width = width;
     this.height = height;
+    this.markActive();
 
     this.rebuildCompositedBackdrops();
     this.syncSurfaceAlphas();
@@ -335,10 +345,15 @@ export class BackgroundAtmosphere {
   /** Set day/night state (cross-fades smoothly, or snaps immediately in reduced motion / software WebGL / initial sync). */
   setNight(isNight: boolean, options?: SetNightOptions): void {
     this.targetNightBlend = isNight ? 1 : 0;
+    this.markActive();
     if (options?.immediate || prefersReducedMotion() || isSoftwareWebGLRenderer()) {
       this.nightBlend = this.targetNightBlend;
       this.syncSurfaceAlphas();
       this.updateDustTints();
+    } else if (this.targetNightBlend > 0 && !this.nightBackdropBuilt) {
+      this.ensureNightBackdropTexture();
+    } else if (this.targetNightBlend < 1 && !this.dayBackdropBuilt) {
+      this.ensureDayBackdropTexture();
     }
   }
 
@@ -379,25 +394,25 @@ export class BackgroundAtmosphere {
 
   private destroyBackdropSprites(): void {
     if (this.dayBackdropSprite) {
-      this.dayBackdropSprite.destroy({ texture: true, textureSource: true });
+      const destroyTex = this.dayBackdropBuilt;
+      this.dayBackdropSprite.destroy(destroyTex ? { texture: true, textureSource: true } : undefined);
       this.dayBackdropSprite = null;
     }
     if (this.nightBackdropSprite) {
-      this.nightBackdropSprite.destroy({ texture: true, textureSource: true });
+      const destroyTex = this.nightBackdropBuilt;
+      this.nightBackdropSprite.destroy(destroyTex ? { texture: true, textureSource: true } : undefined);
       this.nightBackdropSprite = null;
     }
+    this.dayBackdropBuilt = false;
+    this.nightBackdropBuilt = false;
   }
 
-  private rebuildCompositedBackdrops(): void {
+  private ensureDayBackdropTexture(): void {
+    if (this.dayBackdropBuilt || !this.dayBackdropSprite || this.dayBackdropSprite.destroyed) return;
     if (!this.dayLightingCanvas) {
       this.dayLightingCanvas = createAtmosphereLightingCanvas(false);
     }
-    if (!this.nightLightingCanvas) {
-      this.nightLightingCanvas = createAtmosphereLightingCanvas(true);
-    }
-    this.destroyBackdropSprites();
-
-    const dayTex = Texture.from(
+    this.dayBackdropSprite.texture = Texture.from(
       createCompositedBackdropCanvas(
         this.width,
         this.height,
@@ -407,7 +422,15 @@ export class BackgroundAtmosphere {
       ),
       true
     );
-    const nightTex = Texture.from(
+    this.dayBackdropBuilt = true;
+  }
+
+  private ensureNightBackdropTexture(): void {
+    if (this.nightBackdropBuilt || !this.nightBackdropSprite || this.nightBackdropSprite.destroyed) return;
+    if (!this.nightLightingCanvas) {
+      this.nightLightingCanvas = createAtmosphereLightingCanvas(true);
+    }
+    this.nightBackdropSprite.texture = Texture.from(
       createCompositedBackdropCanvas(
         this.width,
         this.height,
@@ -417,12 +440,26 @@ export class BackgroundAtmosphere {
       ),
       true
     );
+    this.nightBackdropBuilt = true;
+  }
 
-    // Keep "gradient" label for backdrop texture-ownership checks.
-    this.dayBackdropSprite = new Sprite(dayTex);
+  private rebuildCompositedBackdrops(): void {
+    this.destroyBackdropSprites();
+
+    // Keep both sprite children present ("gradient" and "gradient-night") while
+    // compositing only the active time-of-day canvas eagerly; the opposite backdrop
+    // is built lazily on first Day↔Night shift (halving startup & resize upload work).
+    this.dayBackdropSprite = new Sprite(Texture.EMPTY);
     this.dayBackdropSprite.label = "gradient";
-    this.nightBackdropSprite = new Sprite(nightTex);
+    this.nightBackdropSprite = new Sprite(Texture.EMPTY);
     this.nightBackdropSprite.label = "gradient-night";
+
+    if (this.nightBlend < 1 || this.targetNightBlend < 1) {
+      this.ensureDayBackdropTexture();
+    }
+    if (this.nightBlend > 0 || this.targetNightBlend > 0) {
+      this.ensureNightBackdropTexture();
+    }
 
     this.surfaceContainer.addChild(this.dayBackdropSprite);
     this.surfaceContainer.addChild(this.nightBackdropSprite);
@@ -432,11 +469,17 @@ export class BackgroundAtmosphere {
     const t = Math.max(0, Math.min(1, this.nightBlend));
     if (this.dayBackdropSprite && !this.dayBackdropSprite.destroyed) {
       const showDay = t < 1;
+      if (showDay && !this.dayBackdropBuilt) {
+        this.ensureDayBackdropTexture();
+      }
       this.dayBackdropSprite.alpha = showDay ? 1 : 0;
       this.dayBackdropSprite.visible = showDay;
     }
     if (this.nightBackdropSprite && !this.nightBackdropSprite.destroyed) {
       const showNight = t > 0;
+      if (showNight && !this.nightBackdropBuilt) {
+        this.ensureNightBackdropTexture();
+      }
       this.nightBackdropSprite.alpha = t;
       this.nightBackdropSprite.visible = showNight;
     }
@@ -557,6 +600,16 @@ export class BackgroundAtmosphere {
       return;
     }
 
+    // Demand-driven idle sleep: pause ambient dust drift after sustained inactivity
+    // so idle tabletop WebGL draw calls drop to 0/sec even on Hardware GPUs.
+    if (!paletteChanged) {
+      this.idleElapsedMs += Math.max(0, deltaMs);
+      if (this.idleElapsedMs >= IDLE_DUST_SLEEP_MS) {
+        this.dustAccumMs = 0;
+        return;
+      }
+    }
+
     this.dustAccumMs += deltaMs;
     if (!paletteChanged && this.dustAccumMs < AMBIENT_DUST_STEP_MS) {
       return;
@@ -632,6 +685,7 @@ export class BackgroundAtmosphere {
 
   destroy(): void {
     this.isDestroyed = true;
+    this.detachActivityListeners();
     this.domObserver?.disconnect();
     this.domObserver = null;
     this.clearDustSprites();
