@@ -853,7 +853,7 @@ fn finish_attack(effective_attack: u32, total_armor: u32) -> AttackResult {
 
 /// Shield marks and Fame a successful attack earns against a Faction Leader.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FactionLeaderAttackOutcome {
+pub struct FactionLeaderAttackOutcome {
     pub enemy_index: usize,
     pub faction: Faction,
     pub leader_armor: u32,
@@ -896,12 +896,12 @@ pub(crate) fn leader_level_fame(faction: Faction, level: u8) -> u32 {
 }
 
 impl FactionLeaderAttackOutcome {
-    pub(crate) fn levels_reduced(&self) -> u8 {
+    pub fn levels_reduced(&self) -> u8 {
         self.marked_levels.len() as u8
     }
 }
 
-pub(crate) struct AttackEvaluation {
+pub struct AttackEvaluation {
     pub result: AttackResult,
     /// At most one: an attack may not target two Faction Leaders.
     pub leader_outcomes: Vec<FactionLeaderAttackOutcome>,
@@ -922,7 +922,7 @@ pub fn evaluate_attack_result(
 }
 
 /// Evaluate the same declared attack for the legal set, execution and projections.
-pub(crate) fn evaluate_attack(
+pub fn evaluate_attack(
     state: &GameState,
     player: &PlayerState,
     target_ids: &[CombatInstanceId],
@@ -1220,7 +1220,7 @@ pub fn calculate_hero_wounds(
 /// Returns a map of target_instance_id → total defend bonus.
 ///
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct DefendAssignment {
+pub struct DefendAssignment {
     pub defender: CombatInstanceId,
     pub target: CombatInstanceId,
     pub bonus: u32,
@@ -1904,7 +1904,7 @@ pub(crate) fn get_enemy_attack_modifier_for_player(
     (total_change, max_minimum)
 }
 
-pub(crate) fn player_faces_enemy(
+pub fn player_faces_enemy(
     combat: &CombatState,
     player_id: &str,
     enemy: &CombatEnemy,
@@ -2039,7 +2039,7 @@ pub(crate) fn is_enemy_ability_nullified(
 /// Check whether an enemy effectively has `ability` (either printed on `def` or
 /// granted by an applicable `GrantEnemyAbility` modifier, and not suppressed by an
 /// applicable `AbilityNullifier` modifier).
-pub(crate) fn effective_enemy_has_ability(
+pub fn effective_enemy_has_ability(
     def: &EnemyDefinition,
     enemy_id: &str,
     player_id: Option<&PlayerId>,
@@ -2078,7 +2078,7 @@ pub(crate) fn unit_is_healthy_for_damage(unit: &PlayerUnit) -> bool {
 /// In a Maze or Labyrinth (`CombatContext::MazeOrLabyrinth` or when
 /// `allowed_unit_instance_id` is set), only the single chosen unit may be used
 /// (and if no unit was chosen, no unit — including Bonds of Loyalty — may be used).
-pub(crate) fn is_unit_allowed_in_combat(
+pub fn is_unit_allowed_in_combat(
     combat: &CombatState,
     player: &PlayerState,
     unit_instance_id: &str,

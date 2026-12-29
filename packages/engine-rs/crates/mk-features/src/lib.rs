@@ -14,15 +14,21 @@
 //! ```
 
 pub mod action_encoder;
+pub(crate) mod headline;
 pub mod mode_derivation;
 pub mod source_derivation;
 pub mod state_encoder;
 pub mod types;
+pub mod v2;
 pub mod vocab;
 
 pub use types::{
     ActionFeatures, EncodedStep, StateFeatures, ACTION_SCALAR_DIM, COMBAT_ENEMY_SCALAR_DIM,
     HEX_SCALAR_DIM, MAP_ENEMY_SCALAR_DIM, SITE_SCALAR_DIM, STATE_SCALAR_DIM, UNIT_SCALAR_DIM,
+};
+pub use v2::{
+    encode_state_v2, EntityIndexMap, EntityTokenV2, EntityType, OfferKind, StateFeaturesV2,
+    ENTITY_SCALAR_DIM_V2, NUM_ENTITY_TYPES_V2, NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
 };
 pub use vocab::{
     ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, FEATURE_VOCABULARY_VERSION, MODE_VOCAB, SITE_VOCAB,
@@ -43,6 +49,9 @@ pub use vocab::{
 ///   deduplicate rampaging map enemies, and eliminate action-encoding collisions
 ///   across combat/unit/explore/subset/commerce/catch-all variants (#1671)
 pub const FEATURE_ENCODING_VERSION: u32 = 5;
+
+/// Encoding version for the additive v2 observation representation (#1673).
+pub const FEATURE_ENCODING_VERSION_V2: u32 = 6;
 
 use mk_types::legal_action::LegalActionSet;
 use mk_types::state::GameState;

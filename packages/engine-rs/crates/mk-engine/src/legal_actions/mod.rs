@@ -20,7 +20,7 @@
 pub(crate) mod cards;
 pub mod combat;
 mod cooperative;
-pub(crate) mod explore;
+pub mod explore;
 mod faction_tokens;
 mod immediate_mana;
 mod movement;
