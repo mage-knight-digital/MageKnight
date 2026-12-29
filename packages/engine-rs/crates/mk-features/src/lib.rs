@@ -14,6 +14,7 @@
 //! ```
 
 pub mod action_encoder;
+pub(crate) mod headline;
 pub mod mode_derivation;
 pub mod source_derivation;
 pub mod state_encoder;

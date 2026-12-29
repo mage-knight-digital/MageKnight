@@ -151,7 +151,7 @@ fn is_round_claim(state: &GameState, die_id: &SourceDieId) -> bool {
 /// Remaining shared Source dice budget, separating total slots from any-color normal slots.
 /// Source Opening grants a basic-color-only slot, so Gold/Black require `normal_remaining > 0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct SourceDiceBudget {
+pub struct SourceDiceBudget {
     /// Total remaining shared Source dice slots (any-color + basic-only).
     pub total_remaining: usize,
     /// Remaining any-color shared Source dice slots (required for Gold / Black).
@@ -235,7 +235,7 @@ pub(crate) fn source_dice_allowance(state: &GameState, player_idx: usize) -> usi
 }
 
 /// Remaining shared Source dice budget from the common pool. Mana Steal reserves its own die.
-pub(crate) fn source_dice_budget(state: &GameState, player_idx: usize) -> SourceDiceBudget {
+pub fn source_dice_budget(state: &GameState, player_idx: usize) -> SourceDiceBudget {
     if is_rule_active(state, player_idx, RuleOverride::SourceBlocked) {
         return SourceDiceBudget::ZERO;
     }

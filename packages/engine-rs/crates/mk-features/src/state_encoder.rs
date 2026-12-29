@@ -201,7 +201,7 @@ fn extract_resources(player: &PlayerState) -> [f32; 13] {
 ///   always hits a crystal match, maximizing bonus flips (fewest turns).
 /// Max turns = best case for player: arrange remaining cards so position 3
 ///   never hits a crystal match (most turns, exactly ceil(remaining/3)).
-fn compute_dummy_turn_bounds(dummy: &DummyPlayer) -> (u32, u32) {
+pub(crate) fn compute_dummy_turn_bounds(dummy: &DummyPlayer) -> (u32, u32) {
     let remaining = dummy.deck.len();
     if remaining == 0 {
         return (0, 0);

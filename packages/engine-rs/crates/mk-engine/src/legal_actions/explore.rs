@@ -56,13 +56,79 @@ pub(super) fn enumerate_explores(
     }
 }
 
+/// An open unfilled tile slot adjacent to at least one revealed map hex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrontierTileSlot {
+    pub coord: HexCoord,
+    pub row: u32,
+    pub column: i32,
+    pub is_coastline: bool,
+    pub can_place_next_tile: bool,
+    pub slot_tier: Option<PredefinedTileTier>,
+}
+
+/// Enumerate all open unfilled tile slots adjacent to the revealed map, reusing
+/// the exact coastline, overlap, and adjacency rules from `LegalAction::Explore`.
+pub fn open_frontier_tile_slots(state: &GameState) -> Vec<FrontierTileSlot> {
+    let is_predefined = state.scenario_config.map_shape == MapShape::Predefined;
+    let has_any_tiles =
+        !state.map.tile_deck.countryside.is_empty() || !state.map.tile_deck.core.is_empty();
+    let next_tile_is_core = state.map.tile_deck.countryside.is_empty();
+    let only_cities_remain = core_deck_has_only_cities(state);
+
+    let mut open_slots = Vec::new();
+    let mut eligible_candidates: Vec<(HexCoord, std::collections::BTreeSet<TileId>)> = Vec::new();
+
+    for slot in state.map.tile_slots.values() {
+        let Some((target_center, adj)) = open_adjacent_slot_info(state, slot) else {
+            continue;
+        };
+
+        let is_coastline =
+            is_coastline_slot(slot, state.scenario_config.map_shape, &state.map.tile_slots);
+        let base_eligible = has_any_tiles
+            && slot_passes_tile_deck_rules(
+                state,
+                slot,
+                next_tile_is_core,
+                is_coastline,
+                only_cities_remain,
+            );
+
+        if base_eligible && !is_predefined {
+            eligible_candidates.push((target_center, adj));
+        }
+
+        open_slots.push(FrontierTileSlot {
+            coord: target_center,
+            row: slot.row,
+            column: slot.column,
+            is_coastline,
+            can_place_next_tile: base_eligible,
+            slot_tier: slot.slot_tier,
+        });
+    }
+
+    if !is_predefined {
+        let accepted: std::collections::BTreeSet<HexCoord> =
+            filter_adjacent_explore_slots(state, next_tile_is_core, &eligible_candidates)
+                .into_iter()
+                .collect();
+        for slot in &mut open_slots {
+            slot.can_place_next_tile = slot.can_place_next_tile && accepted.contains(&slot.coord);
+        }
+    }
+
+    open_slots
+}
+
 /// Slot-based eligible free-explore targets anywhere on the map (no hero proximity check).
 pub(crate) fn enumerate_free_explore_targets(state: &GameState) -> Vec<HexCoord> {
-    if state.map.tile_deck.countryside.is_empty() && state.map.tile_deck.core.is_empty() {
-        return Vec::new();
-    }
-    let next_tile_is_core = state.map.tile_deck.countryside.is_empty();
-    eligible_explore_slots_inner(state, None, next_tile_is_core)
+    open_frontier_tile_slots(state)
+        .into_iter()
+        .filter(|slot| slot.can_place_next_tile)
+        .map(|slot| slot.coord)
+        .collect()
 }
 
 /// Slot-based eligible explore targets for a given distance (shared by normal explore
@@ -76,63 +142,82 @@ pub(crate) fn eligible_explore_slots(
     eligible_explore_slots_inner(state, Some((pos, explore_distance)), next_tile_is_core)
 }
 
+fn core_deck_has_only_cities(state: &GameState) -> bool {
+    !state.map.tile_deck.core.is_empty()
+        && !state
+            .map
+            .tile_deck
+            .core
+            .iter()
+            .any(|&t| !mk_data::tiles::is_city_tile(t))
+}
+
+fn open_adjacent_slot_info(
+    state: &GameState,
+    slot: &mk_types::state::TileSlot,
+) -> Option<(HexCoord, std::collections::BTreeSet<TileId>)> {
+    if slot.filled {
+        return None;
+    }
+    let target_center = slot.coord;
+    let would_overlap = TILE_HEX_OFFSETS.iter().any(|offset| {
+        let hex = HexCoord::new(target_center.q + offset.q, target_center.r + offset.r);
+        state.map.hexes.contains_key(&hex.key())
+    });
+    if would_overlap {
+        return None;
+    }
+    let adj = collect_adjacent_tile_ids(state, target_center);
+    if adj.is_empty() {
+        return None;
+    }
+    Some((target_center, adj))
+}
+
+fn slot_passes_tile_deck_rules(
+    state: &GameState,
+    slot: &mk_types::state::TileSlot,
+    next_tile_is_core: bool,
+    is_coastline: bool,
+    only_cities_remain: bool,
+) -> bool {
+    if state.scenario_config.map_shape == MapShape::Predefined {
+        match slot.slot_tier {
+            Some(PredefinedTileTier::Countryside) => !state.map.tile_deck.countryside.is_empty(),
+            Some(PredefinedTileTier::Core) => !state.map.tile_deck.core.is_empty(),
+            None => false,
+        }
+    } else {
+        !(next_tile_is_core
+            && (is_coastline
+                || (only_cities_remain
+                    && crate::faction_scenarios::is_forbidden_city_slot(state, slot))))
+    }
+}
+
 fn eligible_explore_slots_inner(
     state: &GameState,
     proximity: Option<(HexCoord, u32)>,
     next_tile_is_core: bool,
 ) -> Vec<HexCoord> {
     let is_predefined = state.scenario_config.map_shape == MapShape::Predefined;
+    let only_cities_remain = core_deck_has_only_cities(state);
     let mut candidates: Vec<(HexCoord, std::collections::BTreeSet<TileId>)> = Vec::new();
 
     for slot in state.map.tile_slots.values() {
-        if slot.filled {
+        let Some((target_center, adj)) = open_adjacent_slot_info(state, slot) else {
             continue;
-        }
+        };
 
-        if is_predefined {
-            // Predefined maps draw from the slot's designated tier pile and skip coastline/adjacency rules.
-            let tier_has_tile = match slot.slot_tier {
-                Some(PredefinedTileTier::Countryside) => !state.map.tile_deck.countryside.is_empty(),
-                Some(PredefinedTileTier::Core) => !state.map.tile_deck.core.is_empty(),
-                None => false,
-            };
-            if !tier_has_tile {
-                continue;
-            }
-        } else if next_tile_is_core
-            && (is_coastline_slot(slot, state.scenario_config.map_shape, &state.map.tile_slots)
-                || (state
-                    .map
-                    .tile_deck
-                    .core
-                    .first()
-                    .is_some_and(|&t| mk_data::tiles::is_city_tile(t))
-                    && !state
-                        .map
-                        .tile_deck
-                        .core
-                        .iter()
-                        .any(|&t| !mk_data::tiles::is_city_tile(t))
-                    && crate::faction_scenarios::is_forbidden_city_slot(state, slot)))
-        {
-            // Coastline filtering & scenario Southern-city bans (aligned with execute_explore_with_params).
-            continue;
-        }
-
-        let target_center = slot.coord;
-
-        // Check: no hex overlap with existing map.
-        let would_overlap = TILE_HEX_OFFSETS.iter().any(|offset| {
-            let hex = HexCoord::new(target_center.q + offset.q, target_center.r + offset.r);
-            state.map.hexes.contains_key(&hex.key())
-        });
-        if would_overlap {
-            continue;
-        }
-
-        // Check: at least one hex adjacent to the existing map.
-        let adj = collect_adjacent_tile_ids(state, target_center);
-        if adj.is_empty() {
+        let is_coastline =
+            is_coastline_slot(slot, state.scenario_config.map_shape, &state.map.tile_slots);
+        if !slot_passes_tile_deck_rules(
+            state,
+            slot,
+            next_tile_is_core,
+            is_coastline,
+            only_cities_remain,
+        ) {
             continue;
         }
 
