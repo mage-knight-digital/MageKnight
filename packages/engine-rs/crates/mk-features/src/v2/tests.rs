@@ -500,6 +500,8 @@ fn proof1_13_category_bit_exact_hidden_info_invariance_solo_and_multiplayer() {
     }
 
     // 2. 2-player & 4-player states (with opponent hands/decks/pending + ScoutFameBonus + non-overseer)
+    // Place player 1 on an adjacent non-multi-hero hex (0, -1) so `evaluate_move_step`
+    // exercises `find_provoked_rampaging_enemies` Pass 2 against the unrevealed rampager at (1, -1).
     let mut mp = create_multiplayer_game(
         77,
         &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
@@ -507,6 +509,7 @@ fn proof1_13_category_bit_exact_hidden_info_invariance_solo_and_multiplayer() {
         SCENARIO_FULL_CONQUEST_4P,
     );
     place_initial_tiles(&mut mp);
+    mp.players[1].position = Some(HexCoord::new(0, -1));
     mp.players[1].drafted_aa_cards = vec![CardId::from(CARD_FIREBALL)];
     mp.players[1].discard = vec![CardId::from(CARD_IMPROVISATION), CardId::from(CARD_PROMISE)];
     mp.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {

@@ -1,13 +1,15 @@
 //! State encoder v2 — pre-unified flat entity sequence, global state features,
 //! and O(1) `EntityIndexMap` for player-centric, hidden-info-safe observations.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use mk_data::cards::CARD_WOUND;
-use mk_data::enemies::{attack_count, get_enemy};
-use mk_data::enemy_piles::enemy_id_from_token;
+use mk_data::enemies::{attack_count, get_enemy, ENEMY_PROWLERS};
+use mk_data::enemy_piles::{enemy_id_from_token, format_enemy_token_id};
 use mk_data::faction_tokens::{get_faction_token, FactionTokenCategory, FactionTokenTiming};
-use mk_data::ruins_tokens::{get_ruins_token, RuinsTokenDef};
+use mk_data::ruins_tokens::{all_ruins_token_ids, get_ruins_token, RuinsTokenDef};
 use mk_data::scenarios::is_cooperative_scenario;
 use mk_data::sites::reputation_influence_bonus;
 use mk_data::tactics::tactic_turn_order;
@@ -31,11 +33,14 @@ use mk_types::enums::{
     ManaColor, ResistanceElement, ScenarioEndTrigger, TimeOfDay, UnitState,
 };
 use mk_types::hex::{HexCoord, HexDirection, TILE_HEX_OFFSETS};
+use mk_types::ids::{EnemyTokenId, RuinsTokenId};
 use mk_types::modifier::{
     CombatValueType, EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect, ModifierScope,
     ModifierSource, RuleOverride,
 };
-use mk_types::state::{GameState, InteractiveCombatRevealStatus, PlayerFlags, PlayerState};
+use mk_types::state::{
+    CombatState, GameState, InteractiveCombatRevealStatus, PlayerFlags, PlayerState,
+};
 
 use crate::mode_derivation::derive_mode;
 use crate::state_encoder::compute_dummy_turn_bounds;
@@ -75,9 +80,20 @@ const ALL_ENEMY_ABILITY_TYPES: [EnemyAbilityType; 19] = [
     EnemyAbilityType::Pursuit,
 ];
 
-/// Encode the full v2 state observation from `player_idx`'s perspective, along with
-/// an `EntityIndexMap` mapping domain identifiers to flat `0..E` token indices.
-pub fn encode_state_v2(state: &GameState, player_idx: usize) -> (StateFeaturesV2, EntityIndexMap) {
+static PLACEHOLDER_ENEMY_TOKEN_ID: LazyLock<EnemyTokenId> =
+    LazyLock::new(|| EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 0)));
+
+static PLACEHOLDER_RUINS_TOKEN_ID: LazyLock<RuinsTokenId> = LazyLock::new(|| {
+    all_ruins_token_ids()
+        .into_iter()
+        .next()
+        .expect("ruins token registry is non-empty")
+});
+
+/// Redact hidden fields that `mk_engine` query helpers (like `evaluate_move_step`,
+/// `evaluate_attack`, `plan_defend`, `effective_enemy_attack/armor`) may read internally
+/// when invoked from a player-centric observation encoder.
+fn redact_hidden_info_for_viewer(state: &GameState, player_idx: usize) -> Cow<'_, GameState> {
     let viewer_id = &state.players[player_idx].id;
     let needs_ic_redaction = state
         .combat
@@ -88,21 +104,52 @@ pub fn encode_state_v2(state: &GameState, player_idx: usize) -> (StateFeaturesV2
                 && ic.overseer_id != *viewer_id
                 && ic.selected_color.is_some()
         });
-    let redacted_owned;
-    let state = if needs_ic_redaction {
-        redacted_owned = {
-            let mut s = state.clone();
-            if let Some(ref mut c) = s.combat {
-                if let Some(ref mut ic) = c.interactive_combat {
-                    ic.selected_color = None;
+    let needs_summoner_redaction = state
+        .combat
+        .as_deref()
+        .is_some_and(|c| c.enemies.iter().any(|e| e.is_summoner_hidden));
+    let needs_hex_token_redaction = state.map.hexes.values().any(|h| {
+        h.enemies.iter().any(|e| !e.is_revealed)
+            || h.ruins_token.as_ref().is_some_and(|rt| !rt.is_revealed)
+    });
+
+    if !needs_ic_redaction && !needs_summoner_redaction && !needs_hex_token_redaction {
+        return Cow::Borrowed(state);
+    }
+
+    let mut redacted = state.clone();
+    if let Some(ref mut combat) = redacted.combat {
+        if needs_summoner_redaction {
+            combat.enemies.retain(|e| !e.is_summoner_hidden);
+        }
+        if needs_ic_redaction {
+            if let Some(ref mut ic) = combat.interactive_combat {
+                ic.selected_color = None;
+            }
+        }
+    }
+    if needs_hex_token_redaction {
+        for hex in redacted.map.hexes.values_mut() {
+            for enemy in &mut hex.enemies {
+                if !enemy.is_revealed {
+                    enemy.token_id = PLACEHOLDER_ENEMY_TOKEN_ID.clone();
                 }
             }
-            s
-        };
-        &redacted_owned
-    } else {
-        state
-    };
+            if let Some(ref mut rt) = hex.ruins_token {
+                if !rt.is_revealed {
+                    rt.token_id = PLACEHOLDER_RUINS_TOKEN_ID.clone();
+                }
+            }
+        }
+    }
+    Cow::Owned(redacted)
+}
+
+/// Encode the full v2 state observation from `player_idx`'s perspective, along with
+/// an `EntityIndexMap` mapping domain identifiers to flat `0..E` token indices.
+pub fn encode_state_v2(raw_state: &GameState, player_idx: usize) -> (StateFeaturesV2, EntityIndexMap) {
+    let view_cow = redact_hidden_info_for_viewer(raw_state, player_idx);
+    let state = view_cow.as_ref();
 
     let player = &state.players[player_idx];
     let pos_opt = player.position;
@@ -153,9 +200,15 @@ pub fn encode_state_v2(state: &GameState, player_idx: usize) -> (StateFeaturesV2
     pool_offsets[EntityType::Offer.index()] = entities.len() as u32;
     emit_offer_entities(state, &mut entities, &mut index_map);
 
-    // 10. CombatEnemy
+    // 10. CombatEnemy (pass raw combat to preserve original raw_idx gaps for hidden summoners)
     pool_offsets[EntityType::CombatEnemy.index()] = entities.len() as u32;
-    emit_combat_enemy_entities(state, player, &mut entities, &mut index_map);
+    emit_combat_enemy_entities(
+        raw_state.combat.as_deref(),
+        state,
+        player,
+        &mut entities,
+        &mut index_map,
+    );
 
     // 11. OtherPlayer
     pool_offsets[EntityType::OtherPlayer.index()] = entities.len() as u32;
@@ -300,7 +353,7 @@ fn append_scenario_metadata(state: &GameState, player: &PlayerState, out: &mut V
         + u32::from(cfg.uses_volkare_camp_city_replacement() && state.volkare_camp.is_some());
     let next_city_level = cfg
         .city_levels
-        .get(state.cities.len())
+        .get(revealed_cities as usize)
         .copied()
         .unwrap_or(cfg.default_city_level);
     out.push(scale(cfg.city_tile_count as f32, 4.0));
@@ -1594,12 +1647,13 @@ fn emit_offer_entities(
 // =============================================================================
 
 fn emit_combat_enemy_entities(
+    raw_combat: Option<&CombatState>,
     state: &GameState,
     player: &PlayerState,
     entities: &mut Vec<EntityTokenV2>,
     index_map: &mut EntityIndexMap,
 ) {
-    let Some(combat) = state.combat.as_deref() else {
+    let (Some(raw_combat), Some(combat)) = (raw_combat, state.combat.as_deref()) else {
         return;
     };
 
@@ -1614,13 +1668,16 @@ fn emit_combat_enemy_entities(
 
     index_map
         .combat_enemy_by_raw_idx
-        .reserve(combat.enemies.len());
+        .reserve(raw_combat.enemies.len());
 
-    for enemy in &combat.enemies {
-        if enemy.is_summoner_hidden {
+    let mut vis_idx = 0usize;
+    for raw_enemy in &raw_combat.enemies {
+        if raw_enemy.is_summoner_hidden {
             index_map.combat_enemy_by_raw_idx.push(None);
             continue;
         }
+        let enemy = &combat.enemies[vis_idx];
+        vis_idx += 1;
 
         let def = enemy_definition(enemy);
         let base_armor = def.map_or(0, |d| d.armor);
