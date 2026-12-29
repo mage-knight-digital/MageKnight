@@ -148,8 +148,8 @@ jobs:
               elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
                   if node.target.id in ("CHECKPOINT_ENCODING_VERSION", "CHECKPOINT_VOCABULARY_VERSION"):
                       constants[node.target.id] = ast.literal_eval(node.value)
-          assert mk_python.FEATURE_ENCODING_VERSION == constants["CHECKPOINT_ENCODING_VERSION"], (
-              f"Encoding version mismatch: wheel={mk_python.FEATURE_ENCODING_VERSION} vs sdk={constants['CHECKPOINT_ENCODING_VERSION']}"
+          assert mk_python.FEATURE_ENCODING_VERSION_V2 == constants["CHECKPOINT_ENCODING_VERSION"], (
+              f"Encoding version mismatch: wheel={mk_python.FEATURE_ENCODING_VERSION_V2} vs sdk={constants['CHECKPOINT_ENCODING_VERSION']}"
           )
           assert mk_python.FEATURE_VOCABULARY_VERSION == constants["CHECKPOINT_VOCABULARY_VERSION"], (
               f"Vocabulary version mismatch: wheel={mk_python.FEATURE_VOCABULARY_VERSION} vs sdk={constants['CHECKPOINT_VOCABULARY_VERSION']}"

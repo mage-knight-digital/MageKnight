@@ -16,20 +16,19 @@ import numpy as np
 import torch
 
 from ... import termination_codes
+from .entity_transformer import _read_step_field, expand_csr_gather_indices
 from .features import (
+    ACTION_ID_COUNT,
     ACTION_SCALAR_DIM,
-    COMBAT_ENEMY_SCALAR_DIM,
-    HEX_SCALAR_DIM,
-    MAP_ENEMY_SCALAR_DIM,
-    SITE_SCALAR_DIM,
-    STATE_SCALAR_DIM,
-    UNIT_SCALAR_DIM,
+    ENTITY_ID_COUNT_V2,
+    ENTITY_SCALAR_DIM_V2,
+    STATE_ID_COUNT_V2,
+    STATE_SCALAR_DIM_V2,
 )
 from .policy_gradient import (
     ReinforcePolicy,
     Transition,
     compute_gae_arrays,
-    expand_csr_gather_indices,
 )
 from .rewards import (
     EpisodeRewardAccumulator,
@@ -57,129 +56,127 @@ def termination_cause_name(code: int) -> str:
         raise ValueError(f"unknown termination cause code: {code}") from error
 
 
-@dataclass(frozen=True)
-class _PoolSpec:
-    name: str
-    ids_key: str
-    counts_key: str
-    scalars_key: str | None
-    scalar_dim: int
-    sf_ids_attr: str
-    sf_scalars_attr: str | None
-
-
-_POOL_SPECS: tuple[_PoolSpec, ...] = (
-    _PoolSpec("hand", "hand_card_ids", "hand_counts", None, 0, "hand_card_ids", None),
-    _PoolSpec("deck", "deck_card_ids", "deck_counts", None, 0, "deck_card_ids", None),
-    _PoolSpec("discard", "discard_card_ids", "discard_counts", None, 0, "discard_card_ids", None),
-    _PoolSpec(
-        "unit", "unit_ids", "unit_counts", "unit_scalars",
-        UNIT_SCALAR_DIM, "unit_ids", "unit_scalars",
-    ),
-    _PoolSpec(
-        "combat_enemy", "combat_enemy_ids", "combat_enemy_counts", "combat_enemy_scalars",
-        COMBAT_ENEMY_SCALAR_DIM, "combat_enemy_ids", "combat_enemy_scalars",
-    ),
-    _PoolSpec("skill", "skill_ids", "skill_counts", None, 0, "skill_ids", None),
-    _PoolSpec(
-        "visible_site", "visible_site_ids", "visible_site_counts", "visible_site_scalars",
-        SITE_SCALAR_DIM, "visible_site_ids", "visible_site_scalars",
-    ),
-    _PoolSpec(
-        "map_enemy", "map_enemy_ids", "map_enemy_counts", "map_enemy_scalars",
-        MAP_ENEMY_SCALAR_DIM, "map_enemy_ids", "map_enemy_scalars",
-    ),
-    _PoolSpec(
-        "revealed_hex", "revealed_hex_terrain_ids", "revealed_hex_counts", "revealed_hex_scalars",
-        HEX_SCALAR_DIM, "revealed_hex_terrain_ids", "revealed_hex_scalars",
-    ),
-)
-
-
 @dataclass
 class CsrPool:
-    """Contiguous CSR storage for one variable-length entity pool."""
+    """Contiguous CSR storage for the unified v2 entity sequence."""
 
-    ids: np.ndarray  # (Total,) int32
+    types: np.ndarray    # (TotalEntities,) int32
+    ids: np.ndarray      # (TotalEntities, ENTITY_ID_COUNT_V2) int32
+    scalars: np.ndarray  # (TotalEntities, ENTITY_SCALAR_DIM_V2) float32
     offsets: np.ndarray  # (B + 1,) int64
-    scalars: np.ndarray | None = None  # (Total, D) float32 or None
-    scalar_dim: int = 0
 
     def __post_init__(self) -> None:
-        self.ids = np.ascontiguousarray(self.ids, dtype=np.int32)
+        self.types = np.ascontiguousarray(self.types, dtype=np.int32)
+        self.ids = np.ascontiguousarray(self.ids, dtype=np.int32).reshape(-1, ENTITY_ID_COUNT_V2)
+        self.scalars = np.ascontiguousarray(self.scalars, dtype=np.float32).reshape(
+            -1, ENTITY_SCALAR_DIM_V2,
+        )
         self.offsets = np.ascontiguousarray(self.offsets, dtype=np.int64)
-        if self.scalars is not None:
-            self.scalars = np.ascontiguousarray(self.scalars, dtype=np.float32)
+
+    @classmethod
+    def empty(cls, batch_size: int = 0) -> CsrPool:
+        return cls(
+            types=np.empty(0, dtype=np.int32),
+            ids=np.empty((0, ENTITY_ID_COUNT_V2), dtype=np.int32),
+            scalars=np.empty((0, ENTITY_SCALAR_DIM_V2), dtype=np.float32),
+            offsets=np.zeros(batch_size + 1, dtype=np.int64),
+        )
 
     @property
     def nbytes(self) -> int:
-        total = self.ids.nbytes + self.offsets.nbytes
-        if self.scalars is not None:
-            total += self.scalars.nbytes
-        return total
+        return self.types.nbytes + self.ids.nbytes + self.scalars.nbytes + self.offsets.nbytes
 
 
-def _gather_csr_pool(
-    flat_ids: torch.Tensor,
-    flat_scalars: torch.Tensor | None,
-    offsets: torch.Tensor,
-    indices: torch.Tensor,
-    scalar_dim: int,
+def _gather_nested_action_csr(
+    flat_values_t: torch.Tensor,
+    offsets_t: torch.Tensor,
+    a_gather: torch.Tensor,
+    a_valid: torch.Tensor,
+    bs: int,
+    max_m: int,
     device: torch.device,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
-    """Gather a dense mini-batch from flat CSR arrays via pure vectorized indexing."""
-    bs = int(indices.shape[0])
-    starts = offsets[indices]
-    ends = offsets[indices + 1]
-    counts = ends - starts
-    max_l = int(counts.max().item()) if bs > 0 else 0
-
-    if max_l == 0:
-        padded_ids = torch.zeros((bs, 1), dtype=torch.long, device=device)
-        counts_dev = torch.zeros((bs,), dtype=torch.long, device=device)
-        padded_sc = (
-            torch.zeros((bs, 1, scalar_dim), dtype=torch.float32, device=device)
-            if flat_scalars is not None
-            else None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Gather a nested per-action CSR list (target vocab IDs or target entity indices)."""
+    if flat_values_t.numel() == 0:
+        return (
+            torch.zeros((bs * (max_m + 1),), dtype=torch.long, device=device),
+            torch.empty((0,), dtype=torch.long, device=device),
         )
-        return padded_ids, counts_dev, padded_sc
+    t_starts = offsets_t[a_gather]
+    t_ends = offsets_t[a_gather + 1]
+    t_counts = torch.where(a_valid, t_ends - t_starts, torch.zeros_like(t_starts))
+    t_counts_flat = t_counts.reshape(-1)
+    total_mb = int(t_counts_flat.sum().item())
+    if total_mb == 0:
+        return (
+            torch.zeros((bs * (max_m + 1),), dtype=torch.long, device=device),
+            torch.empty((0,), dtype=torch.long, device=device),
+        )
+    cum_flat = t_counts_flat.cumsum(0)
+    start_flat = cum_flat - t_counts_flat
+    start_2d = start_flat.view(bs, max_m)
+    end_2d = cum_flat.view(bs, max_m)
+    mb_offsets_2d = torch.cat([start_2d, end_2d[:, -1:]], dim=1)
 
-    col = torch.arange(max_l, dtype=torch.long)
-    valid = col.unsqueeze(0) < counts.unsqueeze(1)
-    # Clamp padded indices into [0, len(flat_ids) - 1] before masking to zero;
-    # max_l > 0 guarantees flat_ids.shape[0] >= 1.
-    gather_idx = (starts.unsqueeze(1) + col.unsqueeze(0)).clamp(max=flat_ids.shape[0] - 1)
-
-    gathered_ids = flat_ids[gather_idx].to(dtype=torch.long).masked_fill(~valid, 0)
-    padded_sc: torch.Tensor | None = None
-    if flat_scalars is not None:
-        gathered_sc = flat_scalars[gather_idx].masked_fill(~valid.unsqueeze(-1), 0.0)
-        padded_sc = gathered_sc.to(device=device, non_blocking=True)
-
+    _, gather_idx = expand_csr_gather_indices(t_starts.reshape(-1), t_counts_flat)
+    mb_values_cpu = flat_values_t[gather_idx].to(dtype=torch.long)
     return (
-        gathered_ids.to(device=device, non_blocking=True),
-        counts.to(device=device, non_blocking=True),
-        padded_sc,
+        mb_offsets_2d.reshape(-1).to(device=device, non_blocking=True),
+        mb_values_cpu.to(device=device, non_blocking=True),
     )
+
+
+def _compact_nested_action_csr(
+    values_step: np.ndarray | None,
+    offsets_step: np.ndarray | None,
+    n: int,
+    max_m: int,
+    a_mask: np.ndarray,
+    k_act: int,
+    count_chunks: list[np.ndarray],
+    value_chunks: list[np.ndarray],
+) -> None:
+    """Compact one step's nested per-action CSR array into rollout builder chunks."""
+    if (
+        values_step is None
+        or offsets_step is None
+        or values_step.size == 0
+        or k_act == 0
+    ):
+        if k_act > 0:
+            count_chunks.append(np.zeros(k_act, dtype=np.int32))
+        return
+
+    to_2d = offsets_step.reshape(n, max_m + 1)
+    t_starts = to_2d[:, :-1][a_mask]
+    t_ends = to_2d[:, 1:][a_mask]
+    compact_counts = np.maximum(t_ends - t_starts, 0).astype(np.int32, copy=False)
+    count_chunks.append(compact_counts)
+    total_t = int(compact_counts.sum())
+    if total_t > 0:
+        _, gather_idx = expand_csr_gather_indices(
+            torch.as_tensor(t_starts, dtype=torch.long),
+            torch.as_tensor(compact_counts, dtype=torch.long),
+        )
+        value_chunks.append(values_step[gather_idx.numpy()].astype(np.int32, copy=False))
 
 
 @dataclass
 class RolloutBatch:
-    """Fixed-horizon (T, N) rollout storage with flat CSR entity & action pools.
+    """Fixed-horizon (T, N) rollout storage with unified v2 CSR entity & pointer storage.
 
     WHY: Worst-case Mage Knight branching factors (>150 actions) are ~10x the mean
-    (~18). Packing variable-length entity pools and legal actions into contiguous
-    CSR arrays keeps a 128x128 Solo Conquest rollout around ~100 MB instead of
-    800+ MB of dense padding, while allowing vectorized mini-batch gather into
-    the exact dict schema expected by ``forward_batch``.
+    (~18). Storing one pre-unified entity CSR array plus per-action entity pointers
+    preserves exact ``0..E_b`` pointer indices across any minibatch shuffle with
+    zero offset remapping while matching ``BatchOutputV2`` directly.
     """
 
     num_steps: int
     num_envs: int
 
     # Fixed-shape contiguous (T, N, ...) arrays
-    state_scalars: np.ndarray     # (T, N, STATE_SCALAR_DIM) float32
-    state_ids: np.ndarray         # (T, N, 3) int32
+    state_scalars: np.ndarray     # (T, N, STATE_SCALAR_DIM_V2) float32
+    state_ids: np.ndarray         # (T, N, STATE_ID_COUNT_V2) int32
     actions: np.ndarray           # (T, N) int64
     log_probs: np.ndarray         # (T, N) float32
     values: np.ndarray            # (T, N) float32
@@ -192,15 +189,19 @@ class RolloutBatch:
     valid_mask: np.ndarray        # (T, N) bool
     final_values: np.ndarray      # (N,) float32
 
-    # Variable-length CSR entity pools (all 9 pools keyed by _PoolSpec.name)
-    pools: dict[str, CsrPool]
+    # Unified 1-pool v2 entity CSR storage
+    entities: CsrPool
 
-    # Variable-length legal actions + nested multi-target enemy IDs (2-level CSR)
-    action_ids: np.ndarray             # (TotalActions, 6) int32
-    action_scalars: np.ndarray         # (TotalActions, ACTION_SCALAR_DIM) float32
-    action_offsets: np.ndarray         # (B + 1,) int64
-    action_target_ids: np.ndarray      # (TotalTargets,) int32
-    action_target_offsets: np.ndarray  # (TotalActions + 1,) int64
+    # Variable-length legal actions + primary/secondary/multi-target pointers
+    action_ids: np.ndarray                   # (TotalActions, ACTION_ID_COUNT) int32
+    action_scalars: np.ndarray               # (TotalActions, ACTION_SCALAR_DIM) float32
+    action_target_entity_idx: np.ndarray     # (TotalActions,) int32
+    action_secondary_entity_idx: np.ndarray  # (TotalActions,) int32
+    action_offsets: np.ndarray               # (B + 1,) int64
+    action_target_ids: np.ndarray            # (TotalTargets,) int32
+    action_target_offsets: np.ndarray        # (TotalActions + 1,) int64
+    action_target_entity_indices: np.ndarray # (TotalEntityTargets,) int32
+    action_target_entity_offsets: np.ndarray # (TotalActions + 1,) int64
 
     # Optional precomputed GAE outputs (e.g. from from_transitions)
     advantages: np.ndarray | None = None
@@ -209,14 +210,19 @@ class RolloutBatch:
     # Cached zero-copy CPU tensor views for fast repeated mini-batch slicing
     _state_scalars_t: torch.Tensor = field(init=False, repr=False)
     _state_ids_t: torch.Tensor = field(init=False, repr=False)
-    _pool_tensors: dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]] = field(
-        init=False, repr=False,
-    )
+    _entity_types_t: torch.Tensor = field(init=False, repr=False)
+    _entity_ids_t: torch.Tensor = field(init=False, repr=False)
+    _entity_scalars_t: torch.Tensor = field(init=False, repr=False)
+    _entity_offsets_t: torch.Tensor = field(init=False, repr=False)
     _action_ids_t: torch.Tensor = field(init=False, repr=False)
     _action_scalars_t: torch.Tensor = field(init=False, repr=False)
+    _action_target_entity_idx_t: torch.Tensor = field(init=False, repr=False)
+    _action_secondary_entity_idx_t: torch.Tensor = field(init=False, repr=False)
     _action_offsets_t: torch.Tensor = field(init=False, repr=False)
     _action_target_ids_t: torch.Tensor = field(init=False, repr=False)
     _action_target_offsets_t: torch.Tensor = field(init=False, repr=False)
+    _action_target_entity_indices_t: torch.Tensor = field(init=False, repr=False)
+    _action_target_entity_offsets_t: torch.Tensor = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.state_scalars = np.ascontiguousarray(self.state_scalars, dtype=np.float32)
@@ -232,37 +238,76 @@ class RolloutBatch:
         self.is_turn_boundary = np.ascontiguousarray(self.is_turn_boundary, dtype=np.bool_)
         self.valid_mask = np.ascontiguousarray(self.valid_mask, dtype=np.bool_)
         self.final_values = np.ascontiguousarray(self.final_values, dtype=np.float32)
-        self.action_ids = np.ascontiguousarray(self.action_ids, dtype=np.int32)
-        self.action_scalars = np.ascontiguousarray(self.action_scalars, dtype=np.float32)
+        self.action_ids = np.ascontiguousarray(self.action_ids, dtype=np.int32).reshape(
+            -1, ACTION_ID_COUNT,
+        )
+        self.action_scalars = np.ascontiguousarray(self.action_scalars, dtype=np.float32).reshape(
+            -1, ACTION_SCALAR_DIM,
+        )
+        self.action_target_entity_idx = np.ascontiguousarray(
+            self.action_target_entity_idx, dtype=np.int32,
+        )
+        self.action_secondary_entity_idx = np.ascontiguousarray(
+            self.action_secondary_entity_idx, dtype=np.int32,
+        )
         self.action_offsets = np.ascontiguousarray(self.action_offsets, dtype=np.int64)
         self.action_target_ids = np.ascontiguousarray(self.action_target_ids, dtype=np.int32)
-        self.action_target_offsets = np.ascontiguousarray(self.action_target_offsets, dtype=np.int64)
+        self.action_target_offsets = np.ascontiguousarray(
+            self.action_target_offsets, dtype=np.int64,
+        )
+        self.action_target_entity_indices = np.ascontiguousarray(
+            self.action_target_entity_indices, dtype=np.int32,
+        )
+        self.action_target_entity_offsets = np.ascontiguousarray(
+            self.action_target_entity_offsets, dtype=np.int64,
+        )
         if self.advantages is not None:
             self.advantages = np.ascontiguousarray(self.advantages, dtype=np.float32)
         if self.returns is not None:
             self.returns = np.ascontiguousarray(self.returns, dtype=np.float32)
 
         b = self.num_steps * self.num_envs
-        scalar_dim = self.state_scalars.shape[-1] if self.state_scalars.ndim >= 1 else STATE_SCALAR_DIM
+        scalar_dim = (
+            self.state_scalars.shape[-1]
+            if self.state_scalars.ndim >= 1
+            else STATE_SCALAR_DIM_V2
+        )
+        id_dim = (
+            self.state_ids.shape[-1]
+            if self.state_ids.ndim >= 1
+            else STATE_ID_COUNT_V2
+        )
         self._state_scalars_t = torch.from_numpy(self.state_scalars.reshape(b, scalar_dim))
-        self._state_ids_t = torch.from_numpy(self.state_ids.reshape(b, 3))
-        self._pool_tensors = {
-            spec.name: (
-                torch.from_numpy(self.pools[spec.name].ids),
-                torch.from_numpy(self.pools[spec.name].offsets),
-                (
-                    torch.from_numpy(self.pools[spec.name].scalars)
-                    if self.pools[spec.name].scalars is not None
-                    else None
-                ),
-            )
-            for spec in _POOL_SPECS
-        }
+        self._state_ids_t = torch.from_numpy(self.state_ids.reshape(b, id_dim))
+        self._entity_types_t = torch.from_numpy(self.entities.types)
+        self._entity_ids_t = torch.from_numpy(self.entities.ids)
+        self._entity_scalars_t = torch.from_numpy(self.entities.scalars)
+        self._entity_offsets_t = torch.from_numpy(self.entities.offsets)
         self._action_ids_t = torch.from_numpy(self.action_ids)
         self._action_scalars_t = torch.from_numpy(self.action_scalars)
+        self._action_target_entity_idx_t = torch.from_numpy(self.action_target_entity_idx)
+        self._action_secondary_entity_idx_t = torch.from_numpy(self.action_secondary_entity_idx)
         self._action_offsets_t = torch.from_numpy(self.action_offsets)
         self._action_target_ids_t = torch.from_numpy(self.action_target_ids)
         self._action_target_offsets_t = torch.from_numpy(self.action_target_offsets)
+        self._action_target_entity_indices_t = torch.from_numpy(self.action_target_entity_indices)
+        self._action_target_entity_offsets_t = torch.from_numpy(self.action_target_entity_offsets)
+
+    @property
+    def entity_types(self) -> np.ndarray:
+        return self.entities.types
+
+    @property
+    def entity_ids(self) -> np.ndarray:
+        return self.entities.ids
+
+    @property
+    def entity_scalars(self) -> np.ndarray:
+        return self.entities.scalars
+
+    @property
+    def entity_offsets(self) -> np.ndarray:
+        return self.entities.offsets
 
     @property
     def batch_size(self) -> int:
@@ -284,12 +329,16 @@ class RolloutBatch:
             + self.is_turn_boundary.nbytes
             + self.valid_mask.nbytes
             + self.final_values.nbytes
+            + self.entities.nbytes
             + self.action_ids.nbytes
             + self.action_scalars.nbytes
+            + self.action_target_entity_idx.nbytes
+            + self.action_secondary_entity_idx.nbytes
             + self.action_offsets.nbytes
             + self.action_target_ids.nbytes
             + self.action_target_offsets.nbytes
-            + sum(pool.nbytes for pool in self.pools.values())
+            + self.action_target_entity_indices.nbytes
+            + self.action_target_entity_offsets.nbytes
         )
         if self.advantages is not None:
             total += self.advantages.nbytes
@@ -302,7 +351,7 @@ class RolloutBatch:
         indices: torch.Tensor,
         device: torch.device,
     ) -> dict[str, Any]:
-        """Gather a dense mini-batch dict matching ``forward_batch``'s exact schema."""
+        """Gather a dense mini-batch dict matching ``BatchOutputV2`` / ``forward_batch``."""
         idx = indices.detach().to(device="cpu", dtype=torch.long)
         bs = int(idx.shape[0])
 
@@ -315,36 +364,71 @@ class RolloutBatch:
             ),
         }
 
-        for spec in _POOL_SPECS:
-            flat_ids, offsets, flat_scalars = self._pool_tensors[spec.name]
-            ids_dev, counts_dev, scalars_dev = _gather_csr_pool(
-                flat_ids, flat_scalars, offsets, idx, spec.scalar_dim, device,
-            )
-            batch[spec.ids_key] = ids_dev
-            batch[spec.counts_key] = counts_dev
-            if spec.scalars_key is not None:
-                assert scalars_dev is not None
-                batch[spec.scalars_key] = scalars_dev.reshape(
-                    bs * ids_dev.shape[1], spec.scalar_dim,
-                )
+        # Gather unified entity pool (tail-padded at E_b..max_e, so pointers stay exact)
+        e_starts = self._entity_offsets_t[idx]
+        e_ends = self._entity_offsets_t[idx + 1]
+        e_counts = e_ends - e_starts
+        max_e = int(e_counts.max().item()) if bs > 0 else 0
 
-        # Gather legal actions + nested action_target_ids
+        if max_e == 0:
+            batch["entity_types"] = torch.zeros((bs, 0), dtype=torch.long, device=device)
+            batch["entity_ids"] = torch.zeros(
+                (bs, 0, ENTITY_ID_COUNT_V2), dtype=torch.long, device=device,
+            )
+            batch["entity_scalars"] = torch.zeros(
+                (bs, 0, ENTITY_SCALAR_DIM_V2), dtype=torch.float32, device=device,
+            )
+            batch["entity_counts"] = torch.zeros((bs,), dtype=torch.long, device=device)
+            batch["max_entities"] = 0
+        else:
+            col_e = torch.arange(max_e, dtype=torch.long)
+            e_valid = col_e.unsqueeze(0) < e_counts.unsqueeze(1)
+            e_gather = (e_starts.unsqueeze(1) + col_e.unsqueeze(0)).clamp(
+                max=self._entity_types_t.shape[0] - 1,
+            )
+            batch["entity_types"] = (
+                self._entity_types_t[e_gather]
+                .to(dtype=torch.long)
+                .masked_fill(~e_valid, 0)
+                .to(device=device, non_blocking=True)
+            )
+            batch["entity_ids"] = (
+                self._entity_ids_t[e_gather]
+                .to(dtype=torch.long)
+                .masked_fill(~e_valid.unsqueeze(-1), 0)
+                .to(device=device, non_blocking=True)
+            )
+            batch["entity_scalars"] = (
+                self._entity_scalars_t[e_gather]
+                .masked_fill(~e_valid.unsqueeze(-1), 0.0)
+                .to(device=device, non_blocking=True)
+            )
+            batch["entity_counts"] = e_counts.to(device=device, non_blocking=True)
+            batch["max_entities"] = max_e
+
+        # Gather legal actions + pointers + nested CSR targets
         a_starts = self._action_offsets_t[idx]
         a_ends = self._action_offsets_t[idx + 1]
         a_counts = a_ends - a_starts
         max_m = int(a_counts.max().item()) if bs > 0 else 0
 
         if max_m == 0:
-            batch["action_ids"] = torch.zeros((bs, 6), dtype=torch.long, device=device)
+            batch["action_ids"] = torch.zeros((0, ACTION_ID_COUNT), dtype=torch.long, device=device)
             batch["action_scalars"] = torch.zeros(
-                (bs, ACTION_SCALAR_DIM), dtype=torch.float32, device=device,
+                (0, ACTION_SCALAR_DIM), dtype=torch.float32, device=device,
             )
+            batch["action_target_entity_idx"] = torch.empty((0,), dtype=torch.long, device=device)
+            batch["action_secondary_entity_idx"] = torch.empty((0,), dtype=torch.long, device=device)
             batch["action_counts"] = torch.zeros((bs,), dtype=torch.long, device=device)
-            batch["action_target_offsets"] = torch.zeros(
-                (bs * 2,), dtype=torch.long, device=device,
-            )
+            batch["action_target_offsets"] = torch.zeros((bs,), dtype=torch.long, device=device)
             batch["action_target_ids"] = torch.empty((0,), dtype=torch.long, device=device)
-            batch["max_actions"] = 1
+            batch["action_target_entity_offsets"] = torch.zeros(
+                (bs,), dtype=torch.long, device=device,
+            )
+            batch["action_target_entity_indices"] = torch.empty(
+                (0,), dtype=torch.long, device=device,
+            )
+            batch["max_actions"] = 0
             return batch
 
         col = torch.arange(max_m, dtype=torch.long)
@@ -357,49 +441,54 @@ class RolloutBatch:
             self._action_ids_t[a_gather]
             .to(dtype=torch.long)
             .masked_fill(~a_valid.unsqueeze(-1), 0)
-            .reshape(bs * max_m, 6)
+            .reshape(bs * max_m, ACTION_ID_COUNT)
         )
         mb_action_scalars = (
             self._action_scalars_t[a_gather]
             .masked_fill(~a_valid.unsqueeze(-1), 0.0)
             .reshape(bs * max_m, ACTION_SCALAR_DIM)
         )
+        mb_primary_ptr = (
+            self._action_target_entity_idx_t[a_gather]
+            .to(dtype=torch.long)
+            .masked_fill(~a_valid, -1)
+            .reshape(bs * max_m)
+        )
+        mb_secondary_ptr = (
+            self._action_secondary_entity_idx_t[a_gather]
+            .to(dtype=torch.long)
+            .masked_fill(~a_valid, -1)
+            .reshape(bs * max_m)
+        )
 
-        if self._action_target_ids_t.numel() == 0:
-            mb_target_offsets = torch.zeros(
-                (bs * (max_m + 1),), dtype=torch.long, device=device,
-            )
-            mb_target_ids = torch.empty((0,), dtype=torch.long, device=device)
-        else:
-            t_starts = self._action_target_offsets_t[a_gather]
-            t_ends = self._action_target_offsets_t[a_gather + 1]
-            t_counts = torch.where(a_valid, t_ends - t_starts, torch.zeros_like(t_starts))
-            t_counts_flat = t_counts.reshape(-1)
-            total_mb_targets = int(t_counts_flat.sum().item())
-            if total_mb_targets == 0:
-                mb_target_offsets = torch.zeros(
-                    (bs * (max_m + 1),), dtype=torch.long, device=device,
-                )
-                mb_target_ids = torch.empty((0,), dtype=torch.long, device=device)
-            else:
-                cum_flat = t_counts_flat.cumsum(0)
-                start_flat = cum_flat - t_counts_flat
-                start_2d = start_flat.view(bs, max_m)
-                end_2d = cum_flat.view(bs, max_m)
-                mb_target_offsets_2d = torch.cat([start_2d, end_2d[:, -1:]], dim=1)
-
-                _, gather_idx = expand_csr_gather_indices(t_starts.reshape(-1), t_counts_flat)
-                mb_target_ids_cpu = self._action_target_ids_t[gather_idx].to(dtype=torch.long)
-                mb_target_offsets = mb_target_offsets_2d.reshape(-1).to(
-                    device=device, non_blocking=True,
-                )
-                mb_target_ids = mb_target_ids_cpu.to(device=device, non_blocking=True)
+        mb_target_offsets, mb_target_ids = _gather_nested_action_csr(
+            self._action_target_ids_t,
+            self._action_target_offsets_t,
+            a_gather,
+            a_valid,
+            bs,
+            max_m,
+            device,
+        )
+        mb_ent_offsets, mb_ent_indices = _gather_nested_action_csr(
+            self._action_target_entity_indices_t,
+            self._action_target_entity_offsets_t,
+            a_gather,
+            a_valid,
+            bs,
+            max_m,
+            device,
+        )
 
         batch["action_ids"] = mb_action_ids.to(device=device, non_blocking=True)
         batch["action_scalars"] = mb_action_scalars.to(device=device, non_blocking=True)
+        batch["action_target_entity_idx"] = mb_primary_ptr.to(device=device, non_blocking=True)
+        batch["action_secondary_entity_idx"] = mb_secondary_ptr.to(device=device, non_blocking=True)
         batch["action_counts"] = a_counts.to(device=device, non_blocking=True)
         batch["action_target_offsets"] = mb_target_offsets
         batch["action_target_ids"] = mb_target_ids
+        batch["action_target_entity_offsets"] = mb_ent_offsets
+        batch["action_target_entity_indices"] = mb_ent_indices
         batch["max_actions"] = max_m
         return batch
 
@@ -410,30 +499,17 @@ class RolloutBatch:
         advantages: list[float] | np.ndarray,
         returns: list[float] | np.ndarray,
     ) -> RolloutBatch:
-        """Pack legacy ``list[Transition]`` into a (T, 1) CSR ``RolloutBatch``."""
+        """Pack ``list[Transition]`` (v2 steps) into a (T, 1) CSR ``RolloutBatch``."""
         t_len = len(transitions)
         adv_arr = np.asarray(advantages, dtype=np.float32).reshape(t_len, 1)
         ret_arr = np.asarray(returns, dtype=np.float32).reshape(t_len, 1)
 
         if t_len == 0:
-            empty_pools = {
-                spec.name: CsrPool(
-                    ids=np.empty(0, dtype=np.int32),
-                    offsets=np.zeros(1, dtype=np.int64),
-                    scalars=(
-                        np.empty((0, spec.scalar_dim), dtype=np.float32)
-                        if spec.scalars_key is not None
-                        else None
-                    ),
-                    scalar_dim=spec.scalar_dim,
-                )
-                for spec in _POOL_SPECS
-            }
             return cls(
                 num_steps=0,
                 num_envs=1,
-                state_scalars=np.empty((0, 1, STATE_SCALAR_DIM), dtype=np.float32),
-                state_ids=np.empty((0, 1, 3), dtype=np.int32),
+                state_scalars=np.empty((0, 1, STATE_SCALAR_DIM_V2), dtype=np.float32),
+                state_ids=np.empty((0, 1, STATE_ID_COUNT_V2), dtype=np.int32),
                 actions=np.empty((0, 1), dtype=np.int64),
                 log_probs=np.empty((0, 1), dtype=np.float32),
                 values=np.empty((0, 1), dtype=np.float32),
@@ -445,103 +521,124 @@ class RolloutBatch:
                 is_turn_boundary=np.empty((0, 1), dtype=np.bool_),
                 valid_mask=np.empty((0, 1), dtype=np.bool_),
                 final_values=np.zeros((1,), dtype=np.float32),
-                pools=empty_pools,
-                action_ids=np.empty((0, 6), dtype=np.int32),
+                entities=CsrPool.empty(0),
+                action_ids=np.empty((0, ACTION_ID_COUNT), dtype=np.int32),
                 action_scalars=np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32),
+                action_target_entity_idx=np.empty(0, dtype=np.int32),
+                action_secondary_entity_idx=np.empty(0, dtype=np.int32),
                 action_offsets=np.zeros(1, dtype=np.int64),
                 action_target_ids=np.empty(0, dtype=np.int32),
                 action_target_offsets=np.zeros(1, dtype=np.int64),
+                action_target_entity_indices=np.empty(0, dtype=np.int32),
+                action_target_entity_offsets=np.zeros(1, dtype=np.int64),
                 advantages=adv_arr,
                 returns=ret_arr,
             )
 
-        state_scalars = np.asarray(
-            [tr.encoded_step.state.scalars for tr in transitions], dtype=np.float32,
-        ).reshape(t_len, 1, -1)
-        state_ids = np.asarray(
-            [
-                [
-                    tr.encoded_step.state.mode_id,
-                    tr.encoded_step.state.current_terrain_id,
-                    tr.encoded_step.state.current_site_type_id,
-                ]
-                for tr in transitions
-            ],
-            dtype=np.int32,
-        ).reshape(t_len, 1, 3)
+        state_scalars = np.empty((t_len, 1, STATE_SCALAR_DIM_V2), dtype=np.float32)
+        state_ids = np.empty((t_len, 1, STATE_ID_COUNT_V2), dtype=np.int32)
 
-        pools: dict[str, CsrPool] = {}
-        for spec in _POOL_SPECS:
-            ids_list: list[int] = []
-            scalars_list: list[list[float]] = []
-            offsets = np.empty(t_len + 1, dtype=np.int64)
-            offsets[0] = 0
-            cursor = 0
-            for idx, tr in enumerate(transitions):
-                sf = tr.encoded_step.state
-                item_ids = getattr(sf, spec.sf_ids_attr)
-                if item_ids:
-                    ids_list.extend(item_ids)
-                    if spec.sf_scalars_attr is not None:
-                        scalars_list.extend(getattr(sf, spec.sf_scalars_attr))
-                    cursor += len(item_ids)
-                offsets[idx + 1] = cursor
-            ids_arr = np.asarray(ids_list, dtype=np.int32) if ids_list else np.empty(0, dtype=np.int32)
-            if spec.scalars_key is not None:
-                sc_arr = (
-                    np.asarray(scalars_list, dtype=np.float32).reshape(-1, spec.scalar_dim)
-                    if scalars_list
-                    else np.empty((0, spec.scalar_dim), dtype=np.float32)
-                )
-            else:
-                sc_arr = None
-            pools[spec.name] = CsrPool(
-                ids=ids_arr, offsets=offsets, scalars=sc_arr, scalar_dim=spec.scalar_dim,
-            )
+        entity_offsets = np.empty(t_len + 1, dtype=np.int64)
+        entity_offsets[0] = 0
+        entity_type_chunks: list[np.ndarray] = []
+        entity_id_chunks: list[np.ndarray] = []
+        entity_scalar_chunks: list[np.ndarray] = []
+        entity_cursor = 0
 
-        action_ids_list: list[list[int]] = []
-        action_scalars_list: list[list[float]] = []
         action_offsets = np.empty(t_len + 1, dtype=np.int64)
         action_offsets[0] = 0
-        target_ids_list: list[int] = []
-        target_counts_list: list[int] = []
+        action_id_chunks: list[np.ndarray] = []
+        action_scalar_chunks: list[np.ndarray] = []
+        primary_ptr_chunks: list[np.ndarray] = []
+        secondary_ptr_chunks: list[np.ndarray] = []
+        target_id_chunks: list[np.ndarray] = []
+        target_count_chunks: list[np.ndarray] = []
+        target_ent_idx_chunks: list[np.ndarray] = []
+        target_ent_count_chunks: list[np.ndarray] = []
         action_cursor = 0
+
         for idx, tr in enumerate(transitions):
-            for a in tr.encoded_step.actions:
-                action_ids_list.append([
-                    a.action_type_id, a.source_id, a.card_id,
-                    a.unit_id, a.enemy_id, a.skill_id,
-                ])
-                action_scalars_list.append(a.scalars)
-                if a.target_enemy_ids:
-                    target_ids_list.extend(a.target_enemy_ids)
-                    target_counts_list.append(len(a.target_enemy_ids))
-                else:
-                    target_counts_list.append(0)
-            action_cursor += len(tr.encoded_step.actions)
+            es = tr.encoded_step
+            state_scalars[idx, 0] = _read_step_field(es, "state_scalars")
+            state_ids[idx, 0] = _read_step_field(es, "state_ids")
+
+            e_types = np.asarray(_read_step_field(es, "entity_types"), dtype=np.int32)
+            e_count = int(e_types.shape[0])
+            if e_count > 0:
+                entity_type_chunks.append(e_types)
+                entity_id_chunks.append(
+                    np.asarray(_read_step_field(es, "entity_ids"), dtype=np.int32),
+                )
+                entity_scalar_chunks.append(
+                    np.asarray(_read_step_field(es, "entity_scalars"), dtype=np.float32),
+                )
+            entity_cursor += e_count
+            entity_offsets[idx + 1] = entity_cursor
+
+            a_ids = np.asarray(_read_step_field(es, "action_ids"), dtype=np.int32)
+            a_count = int(a_ids.shape[0])
+            if a_count > 0:
+                action_id_chunks.append(a_ids)
+                action_scalar_chunks.append(
+                    np.asarray(_read_step_field(es, "action_scalars"), dtype=np.float32),
+                )
+                primary_ptr_chunks.append(
+                    np.asarray(
+                        _read_step_field(es, "action_target_entity_idx"), dtype=np.int32,
+                    ),
+                )
+                secondary_ptr_chunks.append(
+                    np.asarray(
+                        _read_step_field(es, "action_secondary_entity_idx"), dtype=np.int32,
+                    ),
+                )
+                v_off = np.asarray(_read_step_field(es, "action_target_offsets"), dtype=np.int64)
+                target_count_chunks.append(np.diff(v_off))
+                v_ids = np.asarray(_read_step_field(es, "action_target_ids"), dtype=np.int32)
+                if v_ids.size > 0:
+                    target_id_chunks.append(v_ids)
+
+                e_off = np.asarray(
+                    _read_step_field(es, "action_target_entity_offsets"), dtype=np.int64,
+                )
+                target_ent_count_chunks.append(np.diff(e_off))
+                e_idxs = np.asarray(
+                    _read_step_field(es, "action_target_entity_indices"), dtype=np.int32,
+                )
+                if e_idxs.size > 0:
+                    target_ent_idx_chunks.append(e_idxs)
+
+            action_cursor += a_count
             action_offsets[idx + 1] = action_cursor
 
-        action_ids_arr = (
-            np.asarray(action_ids_list, dtype=np.int32).reshape(-1, 6)
-            if action_ids_list
-            else np.empty((0, 6), dtype=np.int32)
+        entities = CsrPool(
+            types=(
+                np.concatenate(entity_type_chunks)
+                if entity_type_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
+            ids=(
+                np.concatenate(entity_id_chunks, axis=0)
+                if entity_id_chunks
+                else np.empty((0, ENTITY_ID_COUNT_V2), dtype=np.int32)
+            ),
+            scalars=(
+                np.concatenate(entity_scalar_chunks, axis=0)
+                if entity_scalar_chunks
+                else np.empty((0, ENTITY_SCALAR_DIM_V2), dtype=np.float32)
+            ),
+            offsets=entity_offsets,
         )
-        action_scalars_arr = (
-            np.asarray(action_scalars_list, dtype=np.float32).reshape(-1, ACTION_SCALAR_DIM)
-            if action_scalars_list
-            else np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32)
-        )
-        action_target_ids_arr = (
-            np.asarray(target_ids_list, dtype=np.int32)
-            if target_ids_list
-            else np.empty(0, dtype=np.int32)
-        )
-        action_target_offsets_arr = np.empty(action_cursor + 1, dtype=np.int64)
-        action_target_offsets_arr[0] = 0
+
+        action_target_offsets = np.empty(action_cursor + 1, dtype=np.int64)
+        action_target_offsets[0] = 0
+        action_target_entity_offsets = np.empty(action_cursor + 1, dtype=np.int64)
+        action_target_entity_offsets[0] = 0
         if action_cursor > 0:
+            np.cumsum(np.concatenate(target_count_chunks), out=action_target_offsets[1:])
             np.cumsum(
-                np.asarray(target_counts_list, dtype=np.int64),
-                out=action_target_offsets_arr[1:],
+                np.concatenate(target_ent_count_chunks),
+                out=action_target_entity_offsets[1:],
             )
 
         return cls(
@@ -549,10 +646,16 @@ class RolloutBatch:
             num_envs=1,
             state_scalars=state_scalars,
             state_ids=state_ids,
-            actions=np.asarray([tr.action_index for tr in transitions], dtype=np.int64).reshape(t_len, 1),
-            log_probs=np.asarray([tr.log_prob for tr in transitions], dtype=np.float32).reshape(t_len, 1),
+            actions=np.asarray(
+                [tr.action_index for tr in transitions], dtype=np.int64,
+            ).reshape(t_len, 1),
+            log_probs=np.asarray(
+                [tr.log_prob for tr in transitions], dtype=np.float32,
+            ).reshape(t_len, 1),
             values=np.asarray([tr.value for tr in transitions], dtype=np.float32).reshape(t_len, 1),
-            rewards=np.asarray([tr.reward for tr in transitions], dtype=np.float32).reshape(t_len, 1),
+            rewards=np.asarray(
+                [tr.reward for tr in transitions], dtype=np.float32,
+            ).reshape(t_len, 1),
             dones=np.zeros((t_len, 1), dtype=np.bool_),
             truncated=np.zeros((t_len, 1), dtype=np.bool_),
             panicked=np.zeros((t_len, 1), dtype=np.bool_),
@@ -563,26 +666,54 @@ class RolloutBatch:
             is_turn_boundary=np.zeros((t_len, 1), dtype=np.bool_),
             valid_mask=np.ones((t_len, 1), dtype=np.bool_),
             final_values=np.zeros((1,), dtype=np.float32),
-            pools=pools,
-            action_ids=action_ids_arr,
-            action_scalars=action_scalars_arr,
+            entities=entities,
+            action_ids=(
+                np.concatenate(action_id_chunks, axis=0)
+                if action_id_chunks
+                else np.empty((0, ACTION_ID_COUNT), dtype=np.int32)
+            ),
+            action_scalars=(
+                np.concatenate(action_scalar_chunks, axis=0)
+                if action_scalar_chunks
+                else np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32)
+            ),
+            action_target_entity_idx=(
+                np.concatenate(primary_ptr_chunks)
+                if primary_ptr_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
+            action_secondary_entity_idx=(
+                np.concatenate(secondary_ptr_chunks)
+                if secondary_ptr_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
             action_offsets=action_offsets,
-            action_target_ids=action_target_ids_arr,
-            action_target_offsets=action_target_offsets_arr,
+            action_target_ids=(
+                np.concatenate(target_id_chunks)
+                if target_id_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
+            action_target_offsets=action_target_offsets,
+            action_target_entity_indices=(
+                np.concatenate(target_ent_idx_chunks)
+                if target_ent_idx_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
+            action_target_entity_offsets=action_target_entity_offsets,
             advantages=adv_arr,
             returns=ret_arr,
         )
 
 
 class _RolloutBuilder:
-    """Step-wise vectorized CSR accumulator for a single (T, N) rollout."""
+    """Step-wise vectorized CSR accumulator for a single (T, N) v2 rollout."""
 
     def __init__(self, num_steps: int, num_envs: int, state_scalar_dim: int) -> None:
         self.num_steps = num_steps
         self.num_envs = num_envs
 
         self.state_scalars = np.empty((num_steps, num_envs, state_scalar_dim), dtype=np.float32)
-        self.state_ids = np.empty((num_steps, num_envs, 3), dtype=np.int32)
+        self.state_ids = np.empty((num_steps, num_envs, STATE_ID_COUNT_V2), dtype=np.int32)
         self.actions = np.empty((num_steps, num_envs), dtype=np.int64)
         self.log_probs = np.empty((num_steps, num_envs), dtype=np.float32)
         self.values = np.empty((num_steps, num_envs), dtype=np.float32)
@@ -594,22 +725,20 @@ class _RolloutBuilder:
         self.is_turn_boundary = np.ones((num_steps, num_envs), dtype=np.bool_)
         self.valid_mask = np.ones((num_steps, num_envs), dtype=np.bool_)
 
-        self._pool_counts: dict[str, np.ndarray] = {
-            spec.name: np.empty((num_steps, num_envs), dtype=np.int32)
-            for spec in _POOL_SPECS
-        }
-        self._pool_id_chunks: dict[str, list[np.ndarray]] = {
-            spec.name: [] for spec in _POOL_SPECS
-        }
-        self._pool_scalar_chunks: dict[str, list[np.ndarray]] = {
-            spec.name: [] for spec in _POOL_SPECS if spec.scalars_key is not None
-        }
+        self._entity_counts = np.empty((num_steps, num_envs), dtype=np.int32)
+        self._entity_type_chunks: list[np.ndarray] = []
+        self._entity_id_chunks: list[np.ndarray] = []
+        self._entity_scalar_chunks: list[np.ndarray] = []
 
         self._action_counts = np.empty((num_steps, num_envs), dtype=np.int32)
         self._action_id_chunks: list[np.ndarray] = []
         self._action_scalar_chunks: list[np.ndarray] = []
+        self._primary_ptr_chunks: list[np.ndarray] = []
+        self._secondary_ptr_chunks: list[np.ndarray] = []
         self._target_count_chunks: list[np.ndarray] = []
         self._target_id_chunks: list[np.ndarray] = []
+        self._target_ent_count_chunks: list[np.ndarray] = []
+        self._target_ent_idx_chunks: list[np.ndarray] = []
 
     def record_step(
         self,
@@ -635,112 +764,108 @@ class _RolloutBuilder:
         self.dones[t] = dones
         self.truncated[t] = truncated
         self.panicked[t] = panicked
-        if is_turn_boundary is not None:
-            self.is_turn_boundary[t] = is_turn_boundary
-        else:
-            self.is_turn_boundary[t] = True
+        self.is_turn_boundary[t] = True if is_turn_boundary is None else is_turn_boundary
 
-        # Compact all 9 entity pools via vectorized NumPy boolean masking
-        for spec in _POOL_SPECS:
-            ids = batch_dict[spec.ids_key]
-            counts = batch_dict[spec.counts_key]
-            self._pool_counts[spec.name][t] = counts
-            max_l = ids.shape[1]
-            mask = np.arange(max_l, dtype=np.int32)[None, :] < counts[:, None]
-            compact_ids = ids[mask]
-            if compact_ids.size > 0:
-                self._pool_id_chunks[spec.name].append(compact_ids.astype(np.int32, copy=False))
-                if spec.scalars_key is not None:
-                    sc_3d = batch_dict[spec.scalars_key].reshape(n, max_l, spec.scalar_dim)
-                    self._pool_scalar_chunks[spec.name].append(
-                        sc_3d[mask].astype(np.float32, copy=False),
-                    )
+        # Compact unified entity sequence via vectorized NumPy boolean masking
+        ec = batch_dict["entity_counts"]
+        self._entity_counts[t] = ec
+        max_e = int(batch_dict.get("max_entities", batch_dict["entity_types"].shape[1]))
+        if max_e > 0:
+            e_mask = np.arange(max_e, dtype=np.int32)[None, :] < ec[:, None]
+            compact_e_types = batch_dict["entity_types"][e_mask]
+            if compact_e_types.size > 0:
+                self._entity_type_chunks.append(compact_e_types.astype(np.int32, copy=False))
+                self._entity_id_chunks.append(
+                    batch_dict["entity_ids"][e_mask].astype(np.int32, copy=False),
+                )
+                self._entity_scalar_chunks.append(
+                    batch_dict["entity_scalars"][e_mask].astype(np.float32, copy=False),
+                )
 
-        # Compact legal actions + nested multi-target enemy IDs
+        # Compact legal actions + entity pointers + nested CSR targets
         ac = batch_dict["action_counts"]
         self._action_counts[t] = ac
-        max_m = int(batch_dict.get("max_actions", ac.max()))
+        max_m = int(batch_dict.get("max_actions", ac.max() if ac.size else 0))
+        if max_m == 0:
+            return
         a_mask = np.arange(max_m, dtype=np.int32)[None, :] < ac[:, None]
-        compact_a_ids = batch_dict["action_ids"].reshape(n, max_m, 6)[a_mask]
+        compact_a_ids = batch_dict["action_ids"].reshape(n, max_m, ACTION_ID_COUNT)[a_mask]
         compact_a_sc = batch_dict["action_scalars"].reshape(n, max_m, ACTION_SCALAR_DIM)[a_mask]
+        compact_pri = batch_dict["action_target_entity_idx"].reshape(n, max_m)[a_mask]
+        compact_sec = batch_dict["action_secondary_entity_idx"].reshape(n, max_m)[a_mask]
         k_act = int(compact_a_ids.shape[0])
         if k_act > 0:
             self._action_id_chunks.append(compact_a_ids.astype(np.int32, copy=False))
             self._action_scalar_chunks.append(compact_a_sc.astype(np.float32, copy=False))
+            self._primary_ptr_chunks.append(compact_pri.astype(np.int32, copy=False))
+            self._secondary_ptr_chunks.append(compact_sec.astype(np.int32, copy=False))
 
-        target_ids_step = batch_dict.get("action_target_ids")
-        target_offsets_step = batch_dict.get("action_target_offsets")
-        if (
-            target_ids_step is None
-            or target_offsets_step is None
-            or target_ids_step.size == 0
-            or k_act == 0
-        ):
-            if k_act > 0:
-                self._target_count_chunks.append(np.zeros(k_act, dtype=np.int32))
-        else:
-            to_2d = target_offsets_step.reshape(n, max_m + 1)
-            t_starts = to_2d[:, :-1][a_mask]
-            t_ends = to_2d[:, 1:][a_mask]
-            compact_t_counts = np.maximum(t_ends - t_starts, 0).astype(np.int32, copy=False)
-            self._target_count_chunks.append(compact_t_counts)
-            total_t = int(compact_t_counts.sum())
-            if total_t > 0:
-                _, gather_idx = expand_csr_gather_indices(
-                    torch.as_tensor(t_starts, dtype=torch.long),
-                    torch.as_tensor(compact_t_counts, dtype=torch.long),
-                )
-                self._target_id_chunks.append(
-                    target_ids_step[gather_idx.numpy()].astype(np.int32, copy=False),
-                )
+        _compact_nested_action_csr(
+            batch_dict.get("action_target_ids"),
+            batch_dict.get("action_target_offsets"),
+            n,
+            max_m,
+            a_mask,
+            k_act,
+            self._target_count_chunks,
+            self._target_id_chunks,
+        )
+        _compact_nested_action_csr(
+            batch_dict.get("action_target_entity_indices"),
+            batch_dict.get("action_target_entity_offsets"),
+            n,
+            max_m,
+            a_mask,
+            k_act,
+            self._target_ent_count_chunks,
+            self._target_ent_idx_chunks,
+        )
 
     def build(self, final_values: np.ndarray) -> RolloutBatch:
         b = self.num_steps * self.num_envs
-        pools: dict[str, CsrPool] = {}
-        for spec in _POOL_SPECS:
-            offsets = np.empty(b + 1, dtype=np.int64)
-            offsets[0] = 0
-            np.cumsum(self._pool_counts[spec.name].reshape(-1), dtype=np.int64, out=offsets[1:])
-            id_chunks = self._pool_id_chunks[spec.name]
-            flat_ids = np.concatenate(id_chunks) if id_chunks else np.empty(0, dtype=np.int32)
-            if spec.scalars_key is not None:
-                sc_chunks = self._pool_scalar_chunks[spec.name]
-                flat_scalars = (
-                    np.concatenate(sc_chunks, axis=0)
-                    if sc_chunks
-                    else np.empty((0, spec.scalar_dim), dtype=np.float32)
-                )
-            else:
-                flat_scalars = None
-            pools[spec.name] = CsrPool(
-                ids=flat_ids, offsets=offsets, scalars=flat_scalars, scalar_dim=spec.scalar_dim,
-            )
+        entity_offsets = np.empty(b + 1, dtype=np.int64)
+        entity_offsets[0] = 0
+        np.cumsum(self._entity_counts.reshape(-1), dtype=np.int64, out=entity_offsets[1:])
+
+        entities = CsrPool(
+            types=(
+                np.concatenate(self._entity_type_chunks)
+                if self._entity_type_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
+            ids=(
+                np.concatenate(self._entity_id_chunks, axis=0)
+                if self._entity_id_chunks
+                else np.empty((0, ENTITY_ID_COUNT_V2), dtype=np.int32)
+            ),
+            scalars=(
+                np.concatenate(self._entity_scalar_chunks, axis=0)
+                if self._entity_scalar_chunks
+                else np.empty((0, ENTITY_SCALAR_DIM_V2), dtype=np.float32)
+            ),
+            offsets=entity_offsets,
+        )
 
         action_offsets = np.empty(b + 1, dtype=np.int64)
         action_offsets[0] = 0
         np.cumsum(self._action_counts.reshape(-1), dtype=np.int64, out=action_offsets[1:])
         total_actions = int(action_offsets[-1])
 
-        flat_action_ids = (
-            np.concatenate(self._action_id_chunks, axis=0)
-            if self._action_id_chunks
-            else np.empty((0, 6), dtype=np.int32)
-        )
-        flat_action_scalars = (
-            np.concatenate(self._action_scalar_chunks, axis=0)
-            if self._action_scalar_chunks
-            else np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32)
-        )
-        flat_target_ids = (
-            np.concatenate(self._target_id_chunks)
-            if self._target_id_chunks
-            else np.empty(0, dtype=np.int32)
-        )
         action_target_offsets = np.empty(total_actions + 1, dtype=np.int64)
         action_target_offsets[0] = 0
+        action_target_entity_offsets = np.empty(total_actions + 1, dtype=np.int64)
+        action_target_entity_offsets[0] = 0
         if total_actions > 0:
-            all_t_counts = np.concatenate(self._target_count_chunks)
-            np.cumsum(all_t_counts, dtype=np.int64, out=action_target_offsets[1:])
+            np.cumsum(
+                np.concatenate(self._target_count_chunks),
+                dtype=np.int64,
+                out=action_target_offsets[1:],
+            )
+            np.cumsum(
+                np.concatenate(self._target_ent_count_chunks),
+                dtype=np.int64,
+                out=action_target_entity_offsets[1:],
+            )
 
         return RolloutBatch(
             num_steps=self.num_steps,
@@ -758,12 +883,40 @@ class _RolloutBuilder:
             is_turn_boundary=self.is_turn_boundary,
             valid_mask=self.valid_mask,
             final_values=np.asarray(final_values, dtype=np.float32),
-            pools=pools,
-            action_ids=flat_action_ids,
-            action_scalars=flat_action_scalars,
+            entities=entities,
+            action_ids=(
+                np.concatenate(self._action_id_chunks, axis=0)
+                if self._action_id_chunks
+                else np.empty((0, ACTION_ID_COUNT), dtype=np.int32)
+            ),
+            action_scalars=(
+                np.concatenate(self._action_scalar_chunks, axis=0)
+                if self._action_scalar_chunks
+                else np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32)
+            ),
+            action_target_entity_idx=(
+                np.concatenate(self._primary_ptr_chunks)
+                if self._primary_ptr_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
+            action_secondary_entity_idx=(
+                np.concatenate(self._secondary_ptr_chunks)
+                if self._secondary_ptr_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
             action_offsets=action_offsets,
-            action_target_ids=flat_target_ids,
+            action_target_ids=(
+                np.concatenate(self._target_id_chunks)
+                if self._target_id_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
             action_target_offsets=action_target_offsets,
+            action_target_entity_indices=(
+                np.concatenate(self._target_ent_idx_chunks)
+                if self._target_ent_idx_chunks
+                else np.empty(0, dtype=np.int32)
+            ),
+            action_target_entity_offsets=action_target_entity_offsets,
         )
 
 

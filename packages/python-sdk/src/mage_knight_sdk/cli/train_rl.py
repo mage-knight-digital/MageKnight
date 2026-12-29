@@ -207,12 +207,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--gamma-intra", type=float, default=None, help="Intra-turn discount factor for vectorized --curriculum training (default: 1.0)")
     parser.add_argument("--entropy-coef", type=float, default=0.03, help="Entropy regularization coefficient")
     parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
-    parser.add_argument("--hidden-size", type=int, default=128, help="Hidden size for action scoring network")
     parser.add_argument("--device", default="auto", help="Torch device (auto, cpu, cuda, mps)")
     parser.add_argument("--bf16", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable bfloat16 mixed precision autocast on CUDA (fails fast if unsupported; --no-bf16 disables on --resume)")
-    parser.add_argument("--embedding-dim", type=int, default=16, help="Embedding dimension for entity IDs (default: 16)")
-    parser.add_argument("--num-hidden-layers", type=int, default=1, help="Number of hidden layers in state/action encoders (default: 1)")
-    parser.add_argument("--d-model", type=int, default=64, help="Attention dimension for entity pool encoders (default: 64)")
+    parser.add_argument("--embedding-dim", type=int, default=32, help="Embedding dimension for entity IDs (default: 32)")
+    parser.add_argument("--d-model", type=int, default=192, help="Transformer model width (default: 192)")
+    parser.add_argument("--n-heads", type=int, default=6, help="Number of attention heads in Transformer trunk and cross-attention (default: 6)")
+    parser.add_argument("--n-layers", type=int, default=3, help="Number of Pre-LN Transformer encoder layers (default: 3)")
+    parser.add_argument("--ffn-mult", type=int, default=4, help="FFN expansion multiplier inside Transformer blocks (default: 4)")
     parser.add_argument("--num-value-bins", type=int, default=65, help="Number of symlog value bins for distributional critic (odd >= 3, default: 65)")
     parser.add_argument("--value-symlog-max", type=float, default=6.5, help="Symmetric log bound for distributional value bins (default: 6.5 -> [-664, +664])")
     parser.add_argument("--reward-norm", choices=("none", "rms"), default=None, help="Per-step reward scaling before GAE: 'none' (default, direct score scale; preserved on --resume unless overridden) or 'rms' (opt-in uncentered RunningMeanStd)")
@@ -544,11 +545,12 @@ def main(argv: list[str] | None = None) -> int:
                 learning_rate=args.learning_rate,
                 entropy_coefficient=args.entropy_coef,
                 critic_coefficient=args.critic_coef,
-                hidden_size=args.hidden_size,
                 device=args.device,
                 embedding_dim=args.embedding_dim,
-                num_hidden_layers=args.num_hidden_layers,
                 d_model=args.d_model,
+                n_heads=args.n_heads,
+                n_layers=args.n_layers,
+                ffn_mult=args.ffn_mult,
                 use_bf16=bool(args.bf16),
                 num_value_bins=args.num_value_bins,
                 value_symlog_max=args.value_symlog_max,
@@ -1065,6 +1067,7 @@ def _train_curriculum(
             ),
             scenario_id=scenario_id,
             enabled_expansions=enabled_expansions,
+            encoder_version=2,
         )
 
         tracker = EpisodeTracker()

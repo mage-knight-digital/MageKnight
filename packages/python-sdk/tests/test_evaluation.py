@@ -232,6 +232,65 @@ class TestEvaluationSuite(unittest.TestCase):
         for case in cases:
             self.assertEqual(case["final_resources"]["units"], 1)
 
+    def test_checkpoint_evaluation_policy_runs_suite_with_v2_checkpoint(self) -> None:
+        from mage_knight_sdk.evaluation.runner import (
+            CheckpointEvaluationPolicy,
+            load_cases,
+            run_suite,
+        )
+        from mage_knight_sdk.evaluation.suite import EvaluationSuite
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+        )
+
+        suite = EvaluationSuite.from_dict({
+            "schema_version": 1,
+            "suite_id": "v2-checkpoint-smoke",
+            "locked": True,
+            "buckets": [{
+                "bucket_id": "combat_smoke",
+                "category": "combat",
+                "hero": "arythea",
+                "base_seed": 2**31 + 10,
+                "count": 2,
+                "max_steps": 10,
+                "success_metric": "fame_positive",
+                "scenario": {
+                    "type": "CombatDrill",
+                    "enemy_tokens": ["diggers_1"],
+                    "is_fortified": False,
+                },
+            }],
+        })
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2, device="cpu",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "v2_policy.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 1})
+            eval_policy = CheckpointEvaluationPolicy(ckpt, name="v2-smoke", device="cpu")
+            summary = run_suite(suite, eval_policy, root / "results")
+            cases = load_cases(root / "results")
+
+        from mage_knight_sdk.termination_codes import (
+            TERMINATION_ENGINE_FAILURE,
+            TERMINATION_HARD_LIMIT,
+            TERMINATION_NATURAL_END,
+        )
+
+        self.assertEqual(summary["metrics"]["case_count"], 2)
+        self.assertEqual(len(cases), 2)
+        for case in cases:
+            self.assertNotEqual(case["termination_cause"], TERMINATION_ENGINE_FAILURE)
+            self.assertIn(
+                case["termination_cause"],
+                {TERMINATION_NATURAL_END, TERMINATION_HARD_LIMIT},
+            )
+        self.assertEqual(summary["manifest"]["policy"]["policy_type"], "checkpoint_greedy")
+        self.assertEqual(summary["manifest"]["policy"]["policy_config"]["d_model"], 32)
+
     def test_case_success_distinguishes_victory_defeat_truncation_and_fame_threshold(self) -> None:
         from mage_knight_sdk.evaluation.runner import _case_success
         from mage_knight_sdk.evaluation.suite import EvaluationCase

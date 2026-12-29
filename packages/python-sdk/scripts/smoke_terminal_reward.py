@@ -52,6 +52,7 @@ def _collect(
         early_term_fame_step=early_term_fame_step,
         scenario=scenario,
         combat_oracle=True,
+        encoder_version=2,
     )
     return collect_fixed_horizon_rollout(
         env,
@@ -73,8 +74,10 @@ def main() -> int:
     policy = ReinforcePolicy(PolicyGradientConfig(
         gamma=0.999,
         embedding_dim=16,
-        hidden_size=128,
         d_model=64,
+        n_heads=4,
+        n_layers=2,
+        ffn_mult=2,
         device="cpu",
     ))
     combat_scenario = TrainingScenario.combat_drill(
@@ -206,8 +209,10 @@ def main() -> int:
         torch.manual_seed(attempt)
         positive_fame_policy = ReinforcePolicy(PolicyGradientConfig(
             embedding_dim=8,
-            hidden_size=32,
             d_model=32,
+            n_heads=2,
+            n_layers=1,
+            ffn_mult=2,
             device="cpu",
         ))
         positive_fame_truncations = _collect(

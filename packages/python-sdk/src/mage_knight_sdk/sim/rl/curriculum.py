@@ -4,7 +4,7 @@ Two abstractions:
 - TrainingScenario: Python mirror of Rust enum, serializes to JSON for PyO3 boundary.
 - CurriculumPhase + CurriculumSchedule: building blocks pairing scenario with reward config.
 
-Same neural network throughout — EncodedStep dimensions are identical regardless of scenario.
+Same neural network throughout — EncodedStepV2 dimensions are identical regardless of scenario.
 """
 
 from __future__ import annotations

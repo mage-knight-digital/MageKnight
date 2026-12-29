@@ -203,6 +203,7 @@ def _evaluate_bucket(
         early_term_fame_step=0,
         scenario_id=bucket.scenario_id,
         enabled_expansions=list(bucket.enabled_expansions) or None,
+        encoder_version=2,
     )
     policy.start_bucket(cases)
     active = [True] * len(cases)

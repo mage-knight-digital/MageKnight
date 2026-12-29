@@ -161,9 +161,11 @@ class CurriculumPhaseTerminationTest(unittest.TestCase):
         )
         schedule = CurriculumSchedule(phases=[phase])
         policy = ReinforcePolicy(PolicyGradientConfig(
-            hidden_size=32,
             embedding_dim=8,
             d_model=32,
+            n_heads=2,
+            n_layers=1,
+            ffn_mult=2,
             device="cpu",
         ))
         args = argparse.Namespace(early_term_fame_step=60)
@@ -330,7 +332,7 @@ class TensorBoardFameMetricTest(unittest.TestCase):
             ],
         )
         policy = ReinforcePolicy(PolicyGradientConfig(
-            hidden_size=32, embedding_dim=8, device="cpu",
+            embedding_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2, device="cpu",
         ))
         args = Namespace(
             curriculum="test_single_ep",
@@ -397,8 +399,11 @@ class _DeterministicTestPolicy(ReinforcePolicy):
 
     def __init__(self, action_selector: Any = None) -> None:
         super().__init__(PolicyGradientConfig(
-            hidden_size=32,
             embedding_dim=8,
+            d_model=32,
+            n_heads=2,
+            n_layers=1,
+            ffn_mult=2,
             gamma=0.95,
             gamma_intra=0.95,
             device="cpu",
@@ -411,7 +416,12 @@ class _DeterministicTestPolicy(ReinforcePolicy):
         del rng
         from mage_knight_sdk.sim.rl.policy_gradient import StepInfo
 
-        idx = self._selector(len(encoded_step.actions), self._step_idx)
+        n_actions = (
+            encoded_step.action_count()
+            if callable(getattr(encoded_step, "action_count", None))
+            else len(encoded_step.actions)
+        )
+        idx = self._selector(n_actions, self._step_idx)
         self._step_idx += 1
         self.last_step_info = StepInfo(
             encoded_step=encoded_step,
@@ -525,6 +535,7 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
             combat_oracle=False,
             commerce_oracle=False,
             early_term_fame_step=0,
+            encoder_version=2,
         )
         vec_collection = collect_fixed_horizon_rollout(
             vec_env,
@@ -633,6 +644,7 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
             combat_oracle=False,
             commerce_oracle=False,
             early_term_fame_step=0,
+            encoder_version=2,
         )
         vec_collection = collect_fixed_horizon_rollout(
             vec_env,
@@ -829,9 +841,11 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
                 "--max-steps", "3",
                 "--device", "cpu",
                 "--hero", "arythea",
-                "--hidden-size", "32",
                 "--embedding-dim", "8",
                 "--d-model", "32",
+                "--n-heads", "2",
+                "--n-layers", "1",
+                "--ffn-mult", "2",
                 "--checkpoint-dir", str(run_dir),
                 "--no-final-checkpoint",
             ])
@@ -986,9 +1000,11 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
                     "--max-steps", "4",
                     "--gamma", "0.97",
                     "--gamma-intra", "0.995",
-                    "--hidden-size", "32",
                     "--embedding-dim", "8",
                     "--d-model", "32",
+                    "--n-heads", "2",
+                    "--n-layers", "1",
+                    "--ffn-mult", "2",
                     "--device", "cpu",
                     "--no-final-checkpoint",
                     "--checkpoint-dir", str(run_dir),
@@ -1137,9 +1153,11 @@ class TrainRlCheckpointSeedTest(unittest.TestCase):
             "--max-steps", "3",
             "--device", "cpu",
             "--hero", "arythea",
-            "--hidden-size", "32",
             "--embedding-dim", "8",
             "--d-model", "32",
+            "--n-heads", "2",
+            "--n-layers", "1",
+            "--ffn-mult", "2",
         ]
         if fixed_seed:
             argv.append("--fixed-seed")
@@ -1273,9 +1291,11 @@ class GenerateReplaysScriptTest(unittest.TestCase):
         import shlex
 
         policy = ReinforcePolicy(PolicyGradientConfig(
-            hidden_size=32,
             embedding_dim=8,
             d_model=32,
+            n_heads=2,
+            n_layers=1,
+            ffn_mult=2,
             device="cpu",
         ))
 
@@ -1348,9 +1368,11 @@ class GenerateReplaysScriptTest(unittest.TestCase):
         import io
 
         policy = ReinforcePolicy(PolicyGradientConfig(
-            hidden_size=32,
             embedding_dim=8,
             d_model=32,
+            n_heads=2,
+            n_layers=1,
+            ffn_mult=2,
             device="cpu",
         ))
 
@@ -1527,9 +1549,11 @@ class CurriculumHeroValidationTest(unittest.TestCase):
                     "--no-combat-oracle",
                     "--no-commerce-oracle",
                     "--device", "cpu",
-                    "--hidden-size", "32",
                     "--embedding-dim", "8",
                     "--d-model", "32",
+                    "--n-heads", "2",
+                    "--n-layers", "1",
+                    "--ffn-mult", "2",
                     "--checkpoint-dir", str(run_dir),
                     "--no-final-checkpoint",
                 ])
@@ -1538,6 +1562,7 @@ class CurriculumHeroValidationTest(unittest.TestCase):
             self.assertEqual(recorded_vec_kwargs[0]["scenario_id"], "solo_conquest")
             self.assertEqual(recorded_vec_kwargs[0]["enabled_expansions"], ["krang"])
             self.assertEqual(recorded_vec_kwargs[0]["hero"], "random")
+            self.assertEqual(recorded_vec_kwargs[0]["encoder_version"], 2)
             self.assertEqual(recorded_vec_kwargs[0]["num_envs"], 4)
             self.assertEqual(recorded_vec_kwargs[0]["max_steps"], 4)
 
@@ -1604,9 +1629,11 @@ class CurriculumHeroValidationTest(unittest.TestCase):
                         "--max-steps", "3",
                         "--hero", "krang",
                         "--device", "cpu",
-                        "--hidden-size", "32",
                         "--embedding-dim", "8",
                         "--d-model", "32",
+                        "--n-heads", "2",
+                        "--n-layers", "1",
+                        "--ffn-mult", "2",
                         "--checkpoint-dir", str(run_dir),
                         "--no-final-checkpoint",
                     ])
@@ -1798,9 +1825,11 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         from mage_knight_sdk.cli.train_rl import main
 
         policy = ReinforcePolicy(PolicyGradientConfig(
-            hidden_size=32,
             embedding_dim=8,
             d_model=32,
+            n_heads=2,
+            n_layers=1,
+            ffn_mult=2,
             gamma=0.95,
             gamma_intra=0.98,
             device="cpu",
@@ -1883,9 +1912,11 @@ class CurriculumHeroValidationTest(unittest.TestCase):
                 "--ppo-epochs", "1",
                 "--max-steps", "4",
                 "--terminal-max-steps-penalty", "-3.0",
-                "--hidden-size", "32",
                 "--embedding-dim", "8",
                 "--d-model", "32",
+                "--n-heads", "2",
+                "--n-layers", "1",
+                "--ffn-mult", "2",
                 "--num-value-bins", "33",
                 "--value-symlog-max", "5.0",
                 "--device", "cpu",
@@ -1913,9 +1944,11 @@ class CurriculumHeroValidationTest(unittest.TestCase):
                     "--max-steps", "4",
                     "--reward-norm", "rms",
                     "--max-critic-loss", "2.0",
-                    "--hidden-size", "32",
                     "--embedding-dim", "8",
                     "--d-model", "32",
+                    "--n-heads", "2",
+                    "--n-layers", "1",
+                    "--ffn-mult", "2",
                     "--device", "cpu",
                     "--checkpoint-dir", str(rms_dir),
                 ])

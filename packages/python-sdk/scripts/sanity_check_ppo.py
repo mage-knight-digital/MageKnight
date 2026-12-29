@@ -15,40 +15,36 @@ from mage_knight_sdk.sim.rl.policy_gradient import (
     Transition,
     compute_gae,
 )
-from mage_knight_sdk.sim.rl.native_rl_runner import py_encoded_to_encoded_step
-from mage_knight_sdk.sim.rl.features import EncodedStep
+from mage_knight_sdk.sim.rl.features import EncodedStepV2
 
 import random
 
 
-def get_tactic_step() -> EncodedStep:
+def get_tactic_step() -> EncodedStepV2:
     """Get initial tactic-selection state — tests whether tactic vocab fix works."""
     from mk_python import GameEngine
     engine = GameEngine(seed=42, hero="arythea")
     engine.set_rl_mode(True)
 
-    py_enc = engine.encode_step()
-    step = py_encoded_to_encoded_step(py_enc)
+    py_enc = engine.encode_step_v2()
+    step = EncodedStepV2.from_py_encoded(py_enc)
 
-    print(f"Tactic selection: {len(step.actions)} actions")
-    for i, a in enumerate(step.actions):
-        print(f"  Action {i}: type={a.action_type_id} src={a.source_id} card={a.card_id}")
+    print(f"Tactic selection: {step.action_count()} actions")
+    for i, a_ids in enumerate(step.action_ids):
+        print(f"  Action {i}: type={a_ids[0]} src={a_ids[1]} card={a_ids[2]}")
 
     # Verify distinct encodings
-    sigs = set()
-    for a in step.actions:
-        sigs.add((a.action_type_id, a.source_id, a.card_id))
-    assert len(sigs) == len(step.actions), (
-        f"Only {len(sigs)} unique sigs for {len(step.actions)} actions — "
+    sigs = {(int(a_ids[0]), int(a_ids[1]), int(a_ids[2])) for a_ids in step.action_ids}
+    assert len(sigs) == step.action_count(), (
+        f"Only {len(sigs)} unique sigs for {step.action_count()} actions — "
         f"tactic vocab fix didn't work!"
     )
 
     # Use first 2 for the bandit test
-    step = EncodedStep(state=step.state, actions=step.actions[:2])
-    return step
+    return step.slice_actions(2)
 
 
-def get_gameplay_step() -> EncodedStep:
+def get_gameplay_step() -> EncodedStepV2:
     """Step past tactic selection into gameplay for a state with distinct actions."""
     from mk_python import GameEngine
     engine = GameEngine(seed=42, hero="arythea")
@@ -59,19 +55,18 @@ def get_gameplay_step() -> EncodedStep:
         if engine.is_game_ended():
             break
 
-    py_enc = engine.encode_step()
-    step = py_encoded_to_encoded_step(py_enc)
+    py_enc = engine.encode_step_v2()
+    step = EncodedStepV2.from_py_encoded(py_enc)
 
-    assert len(step.actions) >= 2, f"Need >=2 actions, got {len(step.actions)}"
-    a0, a1 = step.actions[0], step.actions[1]
-    sig0 = (a0.action_type_id, a0.source_id, a0.card_id)
-    sig1 = (a1.action_type_id, a1.source_id, a1.card_id)
-    print(f"Action 0: type={a0.action_type_id} src={a0.source_id} card={a0.card_id}")
-    print(f"Action 1: type={a1.action_type_id} src={a1.source_id} card={a1.card_id}")
+    assert step.action_count() >= 2, f"Need >=2 actions, got {step.action_count()}"
+    a0, a1 = step.action_ids[0], step.action_ids[1]
+    sig0 = (int(a0[0]), int(a0[1]), int(a0[2]))
+    sig1 = (int(a1[0]), int(a1[1]), int(a1[2]))
+    print(f"Action 0: type={sig0[0]} src={sig0[1]} card={sig0[2]}")
+    print(f"Action 1: type={sig1[0]} src={sig1[1]} card={sig1[2]}")
     assert sig0 != sig1, "Actions have identical encodings — can't test learning"
 
-    step = EncodedStep(state=step.state, actions=step.actions[:2])
-    return step
+    return step.slice_actions(2)
 
 
 def run_sanity_check(mode: str = "tactic"):
@@ -80,11 +75,12 @@ def run_sanity_check(mode: str = "tactic"):
         learning_rate=3e-4,
         entropy_coefficient=0.01,
         critic_coefficient=0.5,
-        hidden_size=128,
         device="auto",
         embedding_dim=16,
-        num_hidden_layers=1,
         d_model=64,
+        n_heads=4,
+        n_layers=1,
+        ffn_mult=2,
     )
     policy = ReinforcePolicy(config)
     rng = random.Random(42)
