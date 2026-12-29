@@ -14,5 +14,5 @@ mk-engine = { workspace = true }
 mk-features = { workspace = true }
 mk-env = { workspace = true }
 mk-data = { workspace = true }
-pyo3 = { workspace = true }
+pyo3 = { workspace = true, features = ["abi3-py311"] }
 serde_json = { workspace = true }

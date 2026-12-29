@@ -56,6 +56,31 @@ class TestGameEngine(unittest.TestCase):
         with self.assertRaises(ValueError):
             GameEngine(seed=1, hero="nonexistent")
 
+    def test_multi_scenario_and_validation(self) -> None:
+        import json
+        from mk_python import GameEngine
+
+        solo = GameEngine(seed=42, hero="arythea", scenario_id="solo_conquest")
+        scores = json.loads(solo.final_scores_json())
+        module_types = [m["moduleType"] for m in scores["playerResults"][0]["moduleResults"]]
+        self.assertEqual(module_types, ["objective_completion", "time_efficiency"])
+        self.assertGreater(solo.legal_action_count(), 0)
+
+        volkare = GameEngine(
+            seed=42,
+            hero="wolfhawk",
+            scenario_id="volkares_return_1p",
+            enabled_expansions=["krang"],
+        )
+        self.assertGreater(volkare.legal_action_count(), 0)
+
+        with self.assertRaises(ValueError):
+            GameEngine(seed=1, scenario_id="full_conquest_2p")
+        with self.assertRaises(ValueError):
+            GameEngine(seed=1, scenario_id="nonexistent_scenario")
+        with self.assertRaises(ValueError):
+            GameEngine(seed=1, enabled_expansions=["nonexistent_expansion"])
+
     def test_action_out_of_range_raises(self) -> None:
         from mk_python import GameEngine
         engine = GameEngine(seed=42)

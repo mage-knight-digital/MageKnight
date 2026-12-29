@@ -128,6 +128,178 @@ class TestPyVecEnv(unittest.TestCase):
         self.assertEqual(batch["action_scalars"].shape[0], n * max_m)
         self.assertEqual(batch["action_scalars"].shape[1], 34)
 
+    def _assert_all_arrays_writable_and_contiguous(self, payload: dict) -> None:
+        import warnings
+        import torch
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for key, value in payload.items():
+                if not isinstance(value, np.ndarray):
+                    continue
+                self.assertTrue(value.flags.writeable, f"{key} must be writable")
+                self.assertTrue(value.flags.c_contiguous, f"{key} must be C-contiguous")
+                self.assertIn(
+                    value.dtype,
+                    (np.dtype(np.float32), np.dtype(np.int32), np.dtype(np.bool_)),
+                    f"unexpected dtype for {key}: {value.dtype}",
+                )
+                tensor = torch.from_numpy(value)
+                self.assertEqual(tuple(tensor.shape), value.shape)
+        non_writable = [
+            w for w in caught if "not writable" in str(w.message).lower()
+        ]
+        self.assertEqual(non_writable, [], f"unexpected non-writable torch warnings: {non_writable}")
+
+    def test_zero_copy_arrays_are_writable_contiguous_and_handle_empty_slices(self) -> None:
+        n = 4
+        env = self.PyVecEnv(num_envs=n, base_seed=42, max_steps=100)
+        batch = env.encode_batch()
+        self._assert_all_arrays_writable_and_contiguous(batch)
+
+        # Empty slice edge case 1: no multi-target combat attacks at game start -> shape=(0,)
+        self.assertEqual(batch["action_target_ids"].shape, (0,))
+        self.assertEqual(batch["action_target_ids"].dtype, np.int32)
+        self.assertTrue(batch["action_target_ids"].flags.writeable)
+        self.assertTrue(batch["action_target_ids"].flags.c_contiguous)
+
+        # Empty slice edge case 2: no truncations on step 1 -> bootstrap_indices shape=(0,)
+        res = env.step_batch(np.zeros(n, dtype=np.int32))
+        self._assert_all_arrays_writable_and_contiguous(res)
+        self.assertEqual(res["bootstrap_indices"].shape, (0,))
+        self.assertEqual(res["bootstrap_indices"].dtype, np.int32)
+        self.assertIsNone(res["bootstrap_batch"])
+
+        # Search batch and non-empty bootstrap batch also use the same zero-copy path
+        roots = env.fork_roots([0, 1])
+        search_batch = env.encode_search_batch(roots)
+        self._assert_all_arrays_writable_and_contiguous(search_batch)
+        env.drop_search_states(roots)
+
+        trunc_env = self.PyVecEnv(num_envs=2, base_seed=42, max_steps=1)
+        trunc_res = trunc_env.step_batch([0, 0])
+        self._assert_all_arrays_writable_and_contiguous(trunc_res)
+        self.assertIsNotNone(trunc_res["bootstrap_batch"])
+        self._assert_all_arrays_writable_and_contiguous(trunc_res["bootstrap_batch"])
+
+    def test_step_batch_new_signals_unit_counts_preserved_and_dead_hrl_removed(self) -> None:
+        n = 3
+        env = self.PyVecEnv(num_envs=n, base_seed=42, scenario_id="solo_conquest")
+        result = env.step_batch([0] * n)
+
+        # 4 removed dead HRL keys
+        for removed_key in (
+            "player_positions",
+            "is_interacting",
+            "combat_just_ended",
+            "site_type_ids",
+        ):
+            self.assertNotIn(removed_key, result, f"dead HRL field {removed_key} should be removed")
+
+        # Preserved evaluation snapshot field
+        self.assertIn("unit_counts", result)
+        self.assertEqual(result["unit_counts"].shape, (n,))
+        self.assertEqual(result["unit_counts"].dtype, np.int32)
+
+        # 4 new signals
+        self.assertEqual(result["is_turn_boundary"].shape, (n,))
+        self.assertEqual(result["is_turn_boundary"].dtype, np.bool_)
+        self.assertEqual(result["cities_conquered"].shape, (n,))
+        self.assertEqual(result["cities_conquered"].dtype, np.int32)
+        self.assertEqual(result["objective_score_deltas"].shape, (n,))
+        self.assertEqual(result["objective_score_deltas"].dtype, np.int32)
+        self.assertEqual(result["game_score_deltas"].shape, (n,))
+        self.assertEqual(result["game_score_deltas"].dtype, np.int32)
+
+    def test_multi_scenario_and_validation_errors(self) -> None:
+        # Solo Conquest + expansion scenario with merged extra expansion
+        solo = self.PyVecEnv(
+            num_envs=2, base_seed=42, hero="arythea", scenario_id="solo_conquest",
+        )
+        self.assertEqual(solo.num_envs(), 2)
+        self.assertEqual(solo.heroes(), ["arythea", "arythea"])
+        self.assertGreater(int(solo.encode_batch()["action_counts"][0]), 0)
+
+        volkare = self.PyVecEnv(
+            num_envs=1,
+            base_seed=42,
+            hero="wolfhawk",
+            scenario_id="volkares_return_1p",
+            enabled_expansions=["krang"],
+        )
+        self.assertEqual(volkare.heroes(), ["wolfhawk"])
+
+        # Multiplayer scenario, unknown scenario, unknown expansion, num_envs=0, action len mismatch -> ValueError
+        with self.assertRaises(ValueError):
+            self.PyVecEnv(num_envs=1, scenario_id="full_conquest_2p")
+        with self.assertRaises(ValueError):
+            self.PyVecEnv(num_envs=1, scenario_id="nonexistent_scenario")
+        with self.assertRaises(ValueError):
+            self.PyVecEnv(num_envs=1, enabled_expansions=["nonexistent_expansion"])
+        with self.assertRaises(ValueError):
+            self.PyVecEnv(num_envs=0)
+        with self.assertRaises(ValueError):
+            solo.step_batch([0])
+
+    def test_random_hero_rotates_all_seven_heroes_on_create_and_reset(self) -> None:
+        all_heroes = [
+            "arythea", "tovak", "goldyx", "norowas", "wolfhawk", "krang", "braevalar",
+        ]
+        base_seed = 3
+        env = self.PyVecEnv(
+            num_envs=7,
+            base_seed=base_seed,
+            hero="RANDOM",
+            max_steps=1,
+            scenario_id="solo_conquest",
+        )
+        expected_initial = [all_heroes[(base_seed + i) % 7] for i in range(7)]
+        self.assertEqual(env.heroes(), expected_initial)
+        self.assertEqual(env.seeds(), [base_seed + i for i in range(7)])
+
+        # Auto-reset rotates heroes deterministically with the new seeds
+        res = env.step_batch([0] * 7)
+        self.assertTrue(bool(np.all(res["dones"])))
+        new_seeds = env.seeds()
+        self.assertEqual(new_seeds, [base_seed + 7 + i for i in range(7)])
+        self.assertEqual(env.heroes(), [all_heroes[s % 7] for s in new_seeds])
+
+    def test_gil_release_allows_concurrent_python_thread_progress(self) -> None:
+        import threading
+
+        n = 128
+        env = self.PyVecEnv(num_envs=n, base_seed=1, hero="random", scenario_id="solo_conquest")
+        stop = threading.Event()
+        started = threading.Event()
+        in_step_batch = False
+        ticks_during_step = 0
+
+        def counter_thread() -> None:
+            nonlocal ticks_during_step
+            started.set()
+            while not stop.is_set():
+                if in_step_batch:
+                    ticks_during_step += 1
+
+        worker = threading.Thread(target=counter_thread)
+        worker.start()
+        self.assertTrue(started.wait(timeout=5.0))
+        try:
+            actions = [0] * n
+            for _ in range(30):
+                in_step_batch = True
+                env.step_batch(actions)
+                in_step_batch = False
+        finally:
+            stop.set()
+            worker.join(timeout=5.0)
+
+        self.assertGreaterEqual(
+            ticks_during_step,
+            100,
+            f"background Python thread made insufficient progress ({ticks_during_step} ticks) during step_batch (GIL not released)",
+        )
+
 
 class TestSearchStateApi(unittest.TestCase):
     """Hypothetical states must remain isolated from the live PyVecEnv batch."""
