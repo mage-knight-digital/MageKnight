@@ -436,12 +436,14 @@ fn faction_leader_observations_and_legal_blocks_use_the_combat_level() {
     let declare_block = known_action_type(ACTION_TYPE_DECLARE_BLOCK);
     assert_ne!(elementalist, crusader);
 
-    // Each row pins armor, primary damage, element one-hot, Swift and number of blocks.
-    for (faction, level, id, armor, attack, element, swift, blocks) in [
-        (Faction::Elementalist, 9, elementalist, 3.0, 4.0, [0.0, 0.0, 1.0, 0.0], 1.0, 3),
-        (Faction::Elementalist, 12, elementalist, 4.0, 8.0, [0.0, 1.0, 0.0, 0.0], 0.0, 2),
-        (Faction::DarkCrusaders, 1, crusader, 5.0, 5.0, [1.0, 0.0, 0.0, 0.0], 0.0, 1),
-        (Faction::DarkCrusaders, 10, crusader, 4.0, 0.0, [0.0; 4], 0.0, 0),
+    // Each row pins (state_armor, action_armor, primary damage, element one-hot, Swift, blocks).
+    // Level 9 Elementalist is Elusive (3/6): effective armor in unblocked Block phase is 6.0;
+    // Swift doubles required block in state_encoder (4.0 -> 8.0).
+    for (faction, level, id, state_armor, action_armor, attack, element, swift, blocks) in [
+        (Faction::Elementalist, 9, elementalist, 6.0, 3.0, 4.0, [0.0, 0.0, 1.0, 0.0], 1.0, 3),
+        (Faction::Elementalist, 12, elementalist, 4.0, 4.0, 8.0, [0.0, 1.0, 0.0, 0.0], 0.0, 2),
+        (Faction::DarkCrusaders, 1, crusader, 5.0, 5.0, 5.0, [1.0, 0.0, 0.0, 0.0], 0.0, 1),
+        (Faction::DarkCrusaders, 10, crusader, 4.0, 4.0, 0.0, [0.0; 4], 0.0, 0),
     ] {
         let mut state = setup_base_state();
         let entry = CombatEnemyEntry::faction_leader(faction, level, None, true);
@@ -456,11 +458,12 @@ fn faction_leader_observations_and_legal_blocks_use_the_combat_level() {
         let step = mk_features::encode_step(&state, 0, &legal);
         assert_eq!(step.state.combat_enemy_ids, [id]);
         let enemy = &step.state.combat_enemy_scalars[0];
-        assert_eq!(enemy[0], scale(armor, 20.0));
+        let expected_req = if swift > 0.0 { attack * 2.0 } else { attack };
+        assert_eq!(enemy[0], scale(state_armor, 20.0));
         assert_eq!(enemy[1], scale(attack, 10.0));
         assert_eq!(enemy[2..6], element);
         assert_eq!(enemy[11], swift);
-        assert_eq!(enemy[18], scale(attack, 20.0));
+        assert_eq!(enemy[18], scale(expected_req, 20.0));
 
         let declarations: Vec<_> = step.actions.iter()
             .filter(|action| action.action_type_id == declare_block)
@@ -468,7 +471,7 @@ fn faction_leader_observations_and_legal_blocks_use_the_combat_level() {
         assert_eq!(declarations.len(), blocks);
         for action in declarations {
             assert_eq!(action.enemy_id, id);
-            assert_eq!(action.scalars[SLOT_ENEMY_ARMOR], scale(armor, 20.0));
+            assert_eq!(action.scalars[SLOT_ENEMY_ARMOR], scale(action_armor, 20.0));
             assert_eq!(action.scalars[SLOT_ENEMY_ATTACK], scale(attack, 10.0));
             assert_eq!(action.scalars[SLOT_ENEMY_SWIFT], swift);
         }

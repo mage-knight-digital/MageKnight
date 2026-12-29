@@ -3,12 +3,18 @@
 //! Directly accesses Rust structs instead of crawling JSON dicts.
 
 use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
+use mk_data::enemies::attack_count;
 use mk_data::enemy_piles::enemy_id_from_token;
+use mk_engine::combat_resolution::{
+    add_elements, can_attack_player, effective_block_elements_for_enemy, effective_enemy_armor,
+    effective_enemy_attack, enemy_definition, enemy_has_resistance, evaluate_attack_result,
+    evaluate_block,
+};
 use mk_engine::legal_actions::active_player_id;
 use mk_engine::movement::evaluate_move_step;
 use mk_types::enums::{
-    BasicManaColor, CombatPhase, Element, EnemyAbilityType, EnemyColor, ManaColor,
-    ResistanceElement, TimeOfDay,
+    BasicManaColor, CombatPhase, CombatType, Element, EnemyColor, ManaColor, ResistanceElement,
+    TimeOfDay,
 };
 use mk_types::hex::{HexCoord, HexDirection};
 use mk_types::state::{DummyPlayer, GameState, PlayerFlags, PlayerState};
@@ -136,7 +142,7 @@ fn extract_player_core(state: &GameState, player: &PlayerState) -> [f32; 10] {
         .count() as f32;
 
     [
-        scale(player.fame as f32, 30.0),
+        scale(player.fame as f32, 100.0),
         scale(player.level as f32, 10.0),
         scale(player.reputation as f32, 10.0),
         scale(player.hand.len() as f32, 20.0),
@@ -490,85 +496,173 @@ fn extract_combat(
         CombatPhase::Attack => [0.0, 0.0, 0.0, 1.0],
     };
 
-    let mut total_armor = 0.0f32;
-    let mut total_attack = 0.0f32;
+    let mut active_enemy_count = 0u32;
+    let mut total_armor = 0u32;
+    let mut total_attack = 0u32;
     let mut enemy_ids = Vec::with_capacity(combat.enemies.len());
     let mut enemy_scalars = Vec::with_capacity(combat.enemies.len());
 
+    // WHY: Delegate combat attack/block evaluation directly to mk_engine::combat_resolution
+    // instead of summing CombatAccumulator fields locally so phase pools, AddSiegeToAttacks
+    // mirroring, fortification, resistances, Swift 2x, Cold Toughness, Cumbersome, and city
+    // modifiers cannot drift from engine resolution rules.
     let acc = &player.combat_accumulator;
-    let total_eff_damage = compute_effective_damage(acc);
-    let eff_block = compute_effective_block(acc);
+    let raw_block = add_elements(&acc.block_elements, &acc.swift_block_elements);
+    let attack_type = combat.declared_attack_type.unwrap_or(
+        if combat.phase == CombatPhase::RangedSiege {
+            CombatType::Siege
+        } else {
+            CombatType::Melee
+        },
+    );
 
     for enemy in &combat.enemies {
-        let def = mk_engine::combat_resolution::enemy_definition(enemy);
+        let def = enemy_definition(enemy);
+        let armor = def.map_or(0, |d| {
+            effective_enemy_armor(combat, enemy, d, &state.active_modifiers, &player.id, 0)
+        });
 
-        // Summon-only levels have an empty attack list and no element to encode.
-        let (armor, attack_damage, attack_elem) = match def {
-            Some(d) if matches!(d.attacks, Some([])) => (d.armor as f32, 0.0, None),
+        let (
+            attack_damage,
+            elem_oh,
+            is_swift,
+            is_brutal,
+            eff_block,
+            can_block,
+            req_block,
+            block_progress,
+        ) = match def {
             Some(d) => {
-                let (damage, element, _) = mk_engine::combat_resolution::get_enemy_attack_info(d, 0);
-                (d.armor as f32, damage as f32, Some(element))
+                let num_attacks = attack_count(d);
+                if num_attacks == 0 {
+                    // Summon-only levels have an empty attack list and no element to encode.
+                    (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+                } else {
+                    let idx = (0..num_attacks)
+                        .find(|&i| !enemy.attack_is_prevented(i))
+                        .unwrap_or(0);
+                    let atk = effective_enemy_attack(
+                        combat,
+                        enemy,
+                        d,
+                        idx,
+                        &state.active_modifiers,
+                        &player.id,
+                    );
+                    let elem_oh = match atk.element {
+                        Element::Physical => [1.0, 0.0, 0.0, 0.0],
+                        Element::Fire => [0.0, 1.0, 0.0, 0.0],
+                        Element::Ice => [0.0, 0.0, 1.0, 0.0],
+                        Element::ColdFire => [0.0, 0.0, 0.0, 1.0],
+                    };
+                    let eff_block_elems = effective_block_elements_for_enemy(
+                        &raw_block,
+                        d,
+                        &state.active_modifiers,
+                        &player.id,
+                    );
+                    let block_res =
+                        evaluate_block(&eff_block_elems, atk.damage, atk.element, atk.is_swift);
+                    let eff_b = block_res.effective_block as f32;
+                    let req_b = block_res.required as f32;
+                    let can_b = f32::from(
+                        !enemy.is_defeated
+                            && !enemy.attack_is_prevented(idx)
+                            && (atk.damage > 0 || atk.reduced_to_zero)
+                            && block_res.success,
+                    );
+                    let prog_b = if block_res.required > 0 {
+                        (eff_b / req_b).min(1.0)
+                    } else if atk.reduced_to_zero {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    (
+                        atk.damage as f32,
+                        elem_oh,
+                        f32::from(atk.is_swift),
+                        f32::from(atk.is_brutal),
+                        eff_b,
+                        can_b,
+                        req_b,
+                        prog_b,
+                    )
+                }
             }
-            None => (0.0, 0.0, Some(Element::Physical)),
+            None => (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         };
 
-        total_armor += armor;
-        total_attack += attack_damage;
+        if !enemy.is_defeated && !enemy.is_summoner_hidden {
+            active_enemy_count += 1;
+            total_armor += armor;
+            if let Some(d) = def {
+                if can_attack_player(combat, enemy, &player.id, &state.active_modifiers) {
+                    for i in 0..attack_count(d) {
+                        if !enemy.attack_is_prevented(i) {
+                            total_attack += effective_enemy_attack(
+                                combat,
+                                enemy,
+                                d,
+                                i,
+                                &state.active_modifiers,
+                                &player.id,
+                            )
+                            .damage;
+                        }
+                    }
+                }
+            }
+        }
 
         enemy_ids.push(ENEMY_VOCAB.encode(enemy.enemy_id.as_str()));
 
-        // Attack element one-hot (4)
-        let elem_oh = match attack_elem {
-            Some(Element::Physical) => [1.0, 0.0, 0.0, 0.0],
-            Some(Element::Fire) => [0.0, 1.0, 0.0, 0.0],
-            Some(Element::Ice) => [0.0, 0.0, 1.0, 0.0],
-            Some(Element::ColdFire) => [0.0, 0.0, 0.0, 1.0],
-            None => [0.0; 4],
-        };
+        let res_phys = f32::from(enemy_has_resistance(
+            &state.active_modifiers,
+            enemy,
+            ResistanceElement::Physical,
+            Some(&player.id),
+        ));
+        let res_fire = f32::from(enemy_has_resistance(
+            &state.active_modifiers,
+            enemy,
+            ResistanceElement::Fire,
+            Some(&player.id),
+        ));
+        let res_ice = f32::from(enemy_has_resistance(
+            &state.active_modifiers,
+            enemy,
+            ResistanceElement::Ice,
+            Some(&player.id),
+        ));
 
-        // Resistances (slice of ResistanceElement)
-        let (res_phys, res_fire, res_ice) = if let Some(d) = def {
-            (
-                if d.resistances.contains(&ResistanceElement::Physical) { 1.0 } else { 0.0 },
-                if d.resistances.contains(&ResistanceElement::Fire) { 1.0 } else { 0.0 },
-                if d.resistances.contains(&ResistanceElement::Ice) { 1.0 } else { 0.0 },
-            )
-        } else {
-            (0.0, 0.0, 0.0)
-        };
+        let is_blocked = f32::from(enemy.is_blocked);
+        let is_defeated = f32::from(enemy.is_defeated);
 
-        // Abilities (slice of EnemyAbilityType)
-        let (is_swift, is_brutal) = if let Some(d) = def {
-            (
-                if d.abilities.contains(&EnemyAbilityType::Swift) { 1.0 } else { 0.0 },
-                if d.abilities.contains(&EnemyAbilityType::Brutal) { 1.0 } else { 0.0 },
-            )
-        } else {
-            (0.0, 0.0)
-        };
-
-        let is_blocked = if enemy.is_blocked { 1.0 } else { 0.0 };
-        let is_defeated = if enemy.is_defeated { 1.0 } else { 0.0 };
-
-        // Attack progress: compare hoisted accumulated attack damage vs enemy armor
-        let can_defeat = if armor > 0.0 && total_eff_damage >= armor { 1.0 } else { 0.0 };
-        let damage_progress = if armor > 0.0 {
-            (total_eff_damage / armor).min(1.0)
-        } else {
-            0.0
-        };
-
-        // Block progress: compare hoisted accumulated block vs enemy attack
-        let req_block = attack_damage;
-        let can_block = if eff_block >= req_block && req_block > 0.0 { 1.0 } else { 0.0 };
-        let block_progress = if req_block > 0.0 {
-            (eff_block / req_block).min(1.0)
-        } else {
-            0.0
-        };
+        let (eff_damage, can_defeat, damage_progress) =
+            if !enemy.is_defeated && !enemy.is_summoner_hidden {
+                if let Some(res) = evaluate_attack_result(
+                    state,
+                    player,
+                    std::slice::from_ref(&enemy.instance_id),
+                    attack_type,
+                ) {
+                    let eff_dmg = res.effective_attack as f32;
+                    let prog = if res.total_armor > 0 {
+                        (eff_dmg / res.total_armor as f32).min(1.0)
+                    } else {
+                        0.0
+                    };
+                    (eff_dmg, f32::from(res.success), prog)
+                } else {
+                    (0.0, 0.0, 0.0)
+                }
+            } else {
+                (0.0, 0.0, 0.0)
+            };
 
         let mut scalars = Vec::with_capacity(COMBAT_ENEMY_SCALAR_DIM);
-        scalars.push(scale(armor, 20.0));
+        scalars.push(scale(armor as f32, 20.0));
         scalars.push(scale(attack_damage, 10.0));
         scalars.extend_from_slice(&elem_oh);
         scalars.push(res_phys);
@@ -578,7 +672,7 @@ fn extract_combat(
         scalars.push(is_defeated);
         scalars.push(is_swift);
         scalars.push(is_brutal);
-        scalars.push(scale(total_eff_damage, 20.0));
+        scalars.push(scale(eff_damage, 20.0));
         scalars.push(can_defeat);
         scalars.push(damage_progress);
         scalars.push(scale(eff_block, 20.0));
@@ -588,11 +682,7 @@ fn extract_combat(
         enemy_scalars.push(scalars);
     }
 
-    let is_fortified = if combat.is_at_fortified_site || combat.is_wall_fortified {
-        1.0
-    } else {
-        0.0
-    };
+    let is_fortified = f32::from(combat.is_at_fortified_site || combat.is_wall_fortified);
 
     let combat_scalars = [
         1.0, // in_combat
@@ -600,36 +690,14 @@ fn extract_combat(
         phase_one_hot[1],
         phase_one_hot[2],
         phase_one_hot[3],
-        scale(combat.enemies.len() as f32, 5.0),
-        scale(total_armor, 20.0),
-        scale(total_attack, 20.0),
+        scale(active_enemy_count as f32, 5.0),
+        scale(total_armor as f32, 20.0),
+        scale(total_attack as f32, 20.0),
         is_fortified,
         scale(combat.wounds_this_combat as f32, 5.0),
     ];
 
     (combat_scalars, enemy_ids, enemy_scalars)
-}
-
-/// Compute effective damage dealt to an enemy from the combat accumulator.
-/// Includes both physical and elemental assigned attack values.
-fn compute_effective_damage(
-    acc: &mk_types::state::CombatAccumulator,
-) -> f32 {
-    let phys = acc.assigned_attack.normal
-        + acc.assigned_attack.ranged
-        + acc.assigned_attack.siege;
-    let elem = acc.assigned_attack.normal_elements.total()
-        + acc.assigned_attack.ranged_elements.total()
-        + acc.assigned_attack.siege_elements.total();
-    (phys + elem) as f32
-}
-
-/// Compute total available block from the combat accumulator.
-fn compute_effective_block(acc: &mk_types::state::CombatAccumulator) -> f32 {
-    (acc.block
-        + acc.assigned_block
-        + acc.block_elements.total()
-        + acc.assigned_block_elements.total()) as f32
 }
 
 // =============================================================================
@@ -709,12 +777,8 @@ fn extract_map_hex_features(
         } else {
             (0.0, 1.0)
         };
-        let has_site = if hex.site.is_some() { 1.0 } else { 0.0 };
-        let has_enemies = if !hex.enemies.is_empty() || !hex.rampaging_enemies.is_empty() {
-            1.0
-        } else {
-            0.0
-        };
+        let has_site = f32::from(hex.site.is_some());
+        let has_enemies = f32::from(!hex.enemies.is_empty());
 
         if dist_u32 == 1 {
             if let Some(dir_idx) = neighbor_coords.iter().position(|&c| c == hex.coord) {
@@ -736,13 +800,10 @@ fn extract_map_hex_features(
                     nearest_dr = dr_i32;
                 }
             }
-            let enemy_count = hex.enemies.len() as f32 + hex.rampaging_enemies.len() as f32;
-            let is_conquered = if site.is_conquered { 1.0 } else { 0.0 };
-            let is_rampaging = if !hex.rampaging_enemies.is_empty() {
-                1.0
-            } else {
-                0.0
-            };
+            let enemy_count = hex.enemies.len() as f32;
+            let is_conquered = f32::from(site.is_conquered);
+            let is_rampaging =
+                f32::from(!hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty());
 
             visible_site_ids.push(encode_site_type(site.site_type));
             visible_site_scalars.push(vec![
@@ -873,10 +934,13 @@ fn extract_map_enemies(
         let dq = (hex.coord.q - pos.q) as f32;
         let dr = (hex.coord.r - pos.r) as f32;
 
-        // Stationary enemies
+        // WHY: `hex.rampaging_enemies` is metadata for `hex.enemies` (matching
+        // `mk_engine::movement::hex_has_active_rampaging`); emitting it as a second loop
+        // created <UNK> phantom duplicates and cleared `is_rampaging` on the real token.
+        let is_rampaging = f32::from(!hex.rampaging_enemies.is_empty());
         for enemy in &hex.enemies {
             let color_oh = enemy_color_one_hot(enemy.color);
-            let is_revealed = if enemy.is_revealed { 1.0 } else { 0.0 };
+            let is_revealed = f32::from(enemy.is_revealed);
             let eid = if enemy.is_revealed {
                 let enemy_id = enemy_id_from_token(&enemy.token_id);
                 ENEMY_VOCAB.encode(&enemy_id)
@@ -891,22 +955,7 @@ fn extract_map_enemies(
             s.push(scale(dq, 10.0));
             s.push(scale(dr, 10.0));
             s.push(is_revealed);
-            s.push(0.0); // is_rampaging
-            enemy_scalars.push(s);
-        }
-
-        // Rampaging enemies (always visible)
-        for _ramp in &hex.rampaging_enemies {
-            // Rampaging enemies are RampagingEnemyType, not tokens with IDs
-            // Encode as UNK since we don't have a token_id
-            enemy_ids.push(0);
-            let mut s = Vec::with_capacity(11);
-            s.extend_from_slice(&[0.0; 6]); // no color one-hot for rampaging
-            s.push(scale(dist, 15.0));
-            s.push(scale(dq, 10.0));
-            s.push(scale(dr, 10.0));
-            s.push(1.0); // is_revealed
-            s.push(1.0); // is_rampaging
+            s.push(is_rampaging);
             enemy_scalars.push(s);
         }
     }
@@ -1077,85 +1126,515 @@ mod tests {
     }
 
     #[test]
-    fn combat_encoding_hoisted_damage_and_block_match_per_enemy_thresholds() {
-        use mk_types::ids::{CombatInstanceId, EnemyId};
-        use mk_types::state::{CombatEnemy, CombatState};
+    fn live_card_play_combat_accumulator_tracks_unspent_attack_resistances_and_add_siege() {
+        use mk_data::cards::{CARD_FIREBALL, CARD_RAGE};
+        use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_FIRE_MAGES, ENEMY_ORC_STONETHROWERS};
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_engine::action_pipeline::apply_legal_action;
+        use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
+        use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+        use mk_engine::undo::UndoStack;
+        use mk_types::enums::{BasicManaColor, CombatPhase, ManaColor, RoundPhase};
+        use mk_types::ids::{CardId, EnemyTokenId, ModifierId};
+        use mk_types::legal_action::LegalAction;
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+        use mk_types::state::ManaToken;
+
+        // 1. Live Attack phase: play Rage powered (Attack 4 Physical) against Diggers (armor 3) + Minotaur (armor 5).
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.source.dice.clear();
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let diggers_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1));
+        let minotaur_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1));
+        execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[
+                CombatEnemyEntry::encounter_only(diggers_tok, false),
+                CombatEnemyEntry::encounter_only(minotaur_tok, false),
+            ],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let play_rage = legal
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, mana_color: Some(BasicManaColor::Red), .. }
+                    if card_id.as_str() == CARD_RAGE
+                )
+            })
+            .cloned()
+            .expect("Rage powered should be legal in Attack phase");
+        apply_legal_action(&mut state, &mut undo, 0, &play_rage, legal.epoch).unwrap();
+
+        // Before ResolveAttack: unspent attack is 4 Physical.
+        let before_resolve = encode_state(&state, 0);
+        let diggers = &before_resolve.combat_enemy_scalars[0];
+        assert_eq!(diggers[13], scale(4.0, 20.0), "Diggers eff_damage before ResolveAttack");
+        assert_eq!(diggers[14], 1.0, "Diggers can_defeat before ResolveAttack");
+        assert_eq!(diggers[15], 1.0, "Diggers damage_progress before ResolveAttack");
+        let minotaur = &before_resolve.combat_enemy_scalars[1];
+        assert_eq!(minotaur[13], scale(4.0, 20.0), "Minotaur eff_damage before ResolveAttack");
+        assert_eq!(minotaur[14], 0.0, "Minotaur can_defeat before ResolveAttack");
+        assert!((minotaur[15] - 0.8).abs() < 1e-6, "Minotaur damage_progress 4/5");
+
+        // Declare Diggers target (index 0) + confirm + ResolveAttack.
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetSelect { index: 0 }, legal.epoch).unwrap();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, legal.epoch).unwrap();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, legal.epoch).unwrap();
+
+        // After ResolveAttack: unspent attack drops to 0 for remaining Minotaur, and Diggers is defeated.
+        let after_resolve = encode_state(&state, 0);
+        assert_eq!(after_resolve.combat_enemy_scalars[0][10], 1.0, "Diggers is_defeated");
+        assert_eq!(after_resolve.combat_enemy_scalars[0][13], 0.0, "defeated enemy eff_damage");
+        assert_eq!(after_resolve.combat_enemy_scalars[1][13], 0.0, "unspent attack drops to 0 after ResolveAttack");
+        assert_eq!(after_resolve.combat_enemy_scalars[1][14], 0.0, "can_defeat drops to 0 after ResolveAttack");
+        assert_eq!(after_resolve.combat_enemy_scalars[1][15], 0.0, "damage_progress drops to 0 after ResolveAttack");
+
+        // 2. Fire attack vs Fire-resistant enemy halves damage (Fireball basic = Fire Ranged 5 vs Fire Mages armor 5 -> 2).
+        let mut fire_state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut fire_state);
+        fire_state.round_phase = RoundPhase::PlayerTurns;
+        fire_state.source.dice.clear();
+        fire_state.players[0].hand = vec![CardId::from(CARD_FIREBALL)];
+        fire_state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let fire_mages_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_FIRE_MAGES, 1));
+        execute_enter_combat_entries(
+            &mut fire_state,
+            0,
+            &[CombatEnemyEntry::encounter_only(fire_mages_tok, false)],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        let mut fire_undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&fire_state, 0, &fire_undo);
+        let play_fireball = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_FIREBALL))
+            .cloned()
+            .expect("Fireball basic should be legal in RangedSiege");
+        apply_legal_action(&mut fire_state, &mut fire_undo, 0, &play_fireball, legal.epoch).unwrap();
+
+        let fire_features = encode_state(&fire_state, 0);
+        let fm = &fire_features.combat_enemy_scalars[0];
+        assert_eq!(fm[7], 1.0, "Fire Mages has Fire resistance");
+        assert_eq!(fm[13], scale(2.0, 20.0), "Fire Ranged 5 vs Fire-resistant halves to 2");
+        assert_eq!(fm[14], 0.0, "2 < 5 cannot defeat Fire Mages");
+        assert!((fm[15] - 0.4).abs() < 1e-6, "damage_progress = 2/5");
+
+        // 3. AddSiegeToAttacks mirroring melee into siege must NOT double-count.
+        let mut siege_state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut siege_state);
+        siege_state.round_phase = RoundPhase::PlayerTurns;
+        siege_state.source.dice.clear();
+        siege_state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+        siege_state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let pid = siege_state.players[0].id.clone();
+        const MOD_ADD_SIEGE: &str = "test_add_siege";
+        siege_state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_ADD_SIEGE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_RAGE),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::AddSiegeToAttacks,
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+        let stonethrowers_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_STONETHROWERS, 1));
+        execute_enter_combat_entries(
+            &mut siege_state,
+            0,
+            &[CombatEnemyEntry::encounter_only(stonethrowers_tok, false)],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        let mut siege_undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&siege_state, 0, &siege_undo);
+        let play_rage_siege = legal
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, mana_color: Some(BasicManaColor::Red), .. }
+                    if card_id.as_str() == CARD_RAGE
+                )
+            })
+            .cloned()
+            .expect("Rage powered should be legal in RangedSiege with AddSiegeToAttacks");
+        apply_legal_action(&mut siege_state, &mut siege_undo, 0, &play_rage_siege, legal.epoch).unwrap();
+
+        // Orc Stonethrowers: Fortified, Physical resistant, armor 2.
+        // Rage powered = 4 Physical mirrored into Siege (4 normal + 4 siege).
+        // Must NOT double-count (8 -> 4); effective siege vs Physical resistance = 4 / 2 = 2.
+        let siege_features = encode_state(&siege_state, 0);
+        let st = &siege_features.combat_enemy_scalars[0];
+        assert_eq!(st[13], scale(2.0, 20.0), "AddSiegeToAttacks must not double-count (4 / 2 = 2)");
+        assert_eq!(st[14], 1.0, "2 >= 2 defeats Orc Stonethrowers");
+    }
+
+    #[test]
+    fn state_encoder_block_parity_swift_elemental_cold_toughness_cumbersome_and_cities() {
+        use mk_data::cards::CARD_DETERMINATION;
+        use mk_data::enemies::{ENEMY_FREEZERS, ENEMY_ORC_STONETHROWERS};
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_engine::action_pipeline::apply_legal_action;
+        use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
+        use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+        use mk_engine::undo::UndoStack;
+        use mk_types::enums::{BasicManaColor, CombatPhase, ManaColor, RoundPhase};
+        use mk_types::ids::{CardId, EnemyTokenId, ModifierId};
+        use mk_types::legal_action::LegalAction;
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+        use mk_types::state::ManaToken;
+
+        // 1. Swift (2x) + inefficient Physical block against Ice attack (Freezers: 3 Ice, Swift -> req 6).
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.source.dice.clear();
+        state.players[0].hand = vec![CardId::from(CARD_DETERMINATION)];
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Blue,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let freezers_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_FREEZERS, 1));
+        execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[CombatEnemyEntry::encounter_only(freezers_tok.clone(), true)],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let play_det = legal
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, mana_color: Some(BasicManaColor::Blue), .. }
+                    if card_id.as_str() == CARD_DETERMINATION
+                )
+            })
+            .cloned()
+            .expect("Determination powered should be legal in Block phase");
+        apply_legal_action(&mut state, &mut undo, 0, &play_det, legal.epoch).unwrap();
+
+        // Determination powered = Block 5 Physical. Against Ice attack (3, Swift -> req 6):
+        // effective block = floor(5 / 2) = 2 (NOT 10 from block + block_elements!).
+        let f1 = encode_state(&state, 0);
+        let frz = &f1.combat_enemy_scalars[0];
+        assert_eq!(frz[16], scale(2.0, 20.0), "inefficient Physical 5 vs Ice = floor(5/2) = 2");
+        assert_eq!(frz[17], 0.0, "2 < 6 cannot block Swift Freezers");
+        assert_eq!(frz[18], scale(6.0, 20.0), "Swift 2x req_block = 6");
+        assert!((frz[19] - (2.0 / 6.0)).abs() < 1e-6, "block_progress = 2/6");
+
+        // 2. ColdToughnessBlock bonus adds printed ability/resistance/element count to Ice block.
+        // Freezers has Paralyze + Swift (2 abilities) + Fire resist (1) + Ice attack (1) = +4 Ice block.
+        // Ice block is inefficient vs Ice attack: total inefficient = 5 (phys) + 4 (ice) = 9 -> floor(9/2) = 4.
+        let pid = state.players[0].id.clone();
+        const MOD_COLD_TOUGH: &str = "test_cold_toughness";
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_COLD_TOUGH),
+            source: ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_TOVAK_COLD_TOUGHNESS),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::ColdToughnessBlock {
+                element: Element::Ice,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+        // Add Fire swift_block_elements = 2 (efficient vs Ice -> +2, total = 4 + 2 = 6 >= 6!).
+        state.players[0].combat_accumulator.swift_block_elements.fire = 2;
+        let f2 = encode_state(&state, 0);
+        let frz2 = &f2.combat_enemy_scalars[0];
+        assert_eq!(frz2[16], scale(6.0, 20.0), "ColdToughness +4 Ice (ineff) + 2 Fire swift_block = 6");
+        assert_eq!(frz2[17], 1.0, "6 >= 6 can_block");
+        assert_eq!(frz2[19], 1.0, "block_progress = 1.0");
+
+        // 3. Blue City adds +2 to Ice attack (3 -> 5, Swift req_block = 10); Red City grants Brutal to Physical attacker.
+        state.combat.as_mut().unwrap().city_color = Some(BasicManaColor::Blue);
+        let f_blue = encode_state(&state, 0);
+        let frz_blue = &f_blue.combat_enemy_scalars[0];
+        assert_eq!(frz_blue[1], scale(5.0, 10.0), "Blue city Ice attack +2 -> 5");
+        assert_eq!(frz_blue[18], scale(10.0, 20.0), "Blue city Swift req_block = 10");
+        assert_eq!(frz_blue[17], 0.0, "6 < 10 cannot block in Blue city");
+
+        // 4. Cumbersome reduction + Red City Brutal on Orc Stonethrowers (7 Physical).
+        let mut cumb_state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut cumb_state);
+        cumb_state.round_phase = RoundPhase::PlayerTurns;
+        let st_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_STONETHROWERS, 1));
+        execute_enter_combat_entries(
+            &mut cumb_state,
+            0,
+            &[CombatEnemyEntry::encounter_only(st_tok, true)],
+            false,
+            None,
+            EnterCombatOptions {
+                city_color: Some(BasicManaColor::Red),
+                ..EnterCombatOptions::default()
+            },
+        )
+        .unwrap();
+        let combat = cumb_state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Block;
+        let st_iid = combat.enemies[0].instance_id.as_str().to_string();
+        combat
+            .cumbersome_attack_reductions
+            .entry(st_iid.clone())
+            .or_default()
+            .insert(0, 3);
+        let f_cumb = encode_state(&cumb_state, 0);
+        let st = &f_cumb.combat_enemy_scalars[0];
+        assert_eq!(st[1], scale(4.0, 10.0), "Cumbersome -3 reduces 7 -> 4");
+        assert_eq!(st[12], 1.0, "Red city grants Brutal to Physical attacker");
+        assert_eq!(st[18], scale(4.0, 20.0), "req_block = 4 after Cumbersome -3");
+
+        // Cumbersome reduced all the way to 0 -> reduced_to_zero=true -> can_block=1.0, block_progress=1.0.
+        cumb_state
+            .combat
+            .as_mut()
+            .unwrap()
+            .cumbersome_attack_reductions
+            .entry(st_iid)
+            .or_default()
+            .insert(0, 7);
+        let f_zero = encode_state(&cumb_state, 0);
+        let st0 = &f_zero.combat_enemy_scalars[0];
+        assert_eq!(st0[1], 0.0, "Cumbersome -7 reduces attack to 0");
+        assert_eq!(st0[17], 1.0, "reduced_to_zero enemy can be blocked with 0 block");
+        assert_eq!(st0[19], 1.0, "reduced_to_zero block_progress = 1.0");
+    }
+
+    #[test]
+    fn state_encoder_excludes_defeated_and_hidden_enemies_and_advances_multi_attack_readout() {
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_engine::action_pipeline::apply_legal_action;
+        use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
+        use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+        use mk_engine::undo::UndoStack;
+        use mk_types::enums::{CombatPhase, Faction, RoundPhase};
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::legal_action::LegalAction;
+
+        // 1. Defeated and hidden-summoner enemies excluded from combat_scalars[5..=7] (indices 40..=42).
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let diggers_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1));
+        let minotaur_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1));
+        let prowlers_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[
+                CombatEnemyEntry::encounter_only(diggers_tok, false),
+                CombatEnemyEntry::encounter_only(minotaur_tok, false),
+                CombatEnemyEntry::encounter_only(prowlers_tok, false),
+            ],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.enemies[0].is_defeated = true;
+            combat.enemies[2].is_summoner_hidden = true;
+        }
+        let features = encode_state(&state, 0);
+        // combat_scalars starts at 35 -> [5]=40 (count), [6]=41 (total_armor), [7]=42 (total_attack).
+        // Only Minotaur (armor 5, attack 5) is active.
+        assert_eq!(features.scalars[40], scale(1.0, 5.0), "active_enemy_count excludes defeated & hidden");
+        assert_eq!(features.scalars[41], scale(5.0, 20.0), "total_armor excludes defeated & hidden");
+        assert_eq!(features.scalars[42], scale(5.0, 20.0), "total_attack excludes defeated & hidden");
+
+        // 2. Multi-attack progression: Elementalist Leader level 1 has [Ice 2, Fire 2, ColdFire 2].
+        let mut multi_state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut multi_state);
+        multi_state.round_phase = RoundPhase::PlayerTurns;
+        let leader_entry = CombatEnemyEntry::faction_leader(Faction::Elementalist, 1, None, true);
+        execute_enter_combat_entries(
+            &mut multi_state,
+            0,
+            &[leader_entry],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        multi_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        multi_state.players[0].combat_accumulator.block_elements.cold_fire = 2;
+
+        let before = encode_state(&multi_state, 0);
+        // Attack 0 = Ice 2; total unprevented attack = 2 + 2 + 2 = 6.
+        assert_eq!(before.combat_enemy_scalars[0][2..6], [0.0, 0.0, 1.0, 0.0], "attack 0 is Ice");
+        assert_eq!(before.scalars[42], scale(6.0, 20.0), "total_attack sums all 3 attacks = 6");
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&multi_state, 0, &undo);
+        let block_atk0 = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::DeclareBlock { attack_index: 0, .. }))
+            .cloned()
+            .expect("DeclareBlock attack 0 should be legal");
+        apply_legal_action(&mut multi_state, &mut undo, 0, &block_atk0, legal.epoch).unwrap();
+
+        let after = encode_state(&multi_state, 0);
+        // Attack 0 is now prevented -> representative attack advances to attack 1 (Fire 2); total_attack = 4.
+        assert_eq!(after.combat_enemy_scalars[0][2..6], [0.0, 1.0, 0.0, 0.0], "representative attack advances to attack 1 (Fire)");
+        assert_eq!(after.scalars[42], scale(4.0, 20.0), "total_attack sums remaining unprevented attacks = 4");
+    }
+
+    #[test]
+    fn rampaging_enemy_deduplication_emits_single_map_enemy_and_site_count() {
+        use mk_types::enums::RampagingEnemyType;
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::state::{HexEnemy, Site};
 
         let mut state = create_solo_game(42, Hero::Arythea);
         place_initial_tiles(&mut state);
-        state.players[0].combat_accumulator.assigned_attack.normal = 4;
-        state.players[0].combat_accumulator.block = 3;
+        for hex in state.map.hexes.values_mut() {
+            hex.enemies.clear();
+            hex.rampaging_enemies.clear();
+            hex.site = None;
+        }
 
-        const ENEMY_INST_0: &str = "e0";
-        const ENEMY_INST_1: &str = "e1";
-        const ENEMY_INST_2: &str = "e2";
-        state.combat = Some(Box::new(CombatState {
-            phase: CombatPhase::Attack,
-            enemies: vec![
-                CombatEnemy {
-                    instance_id: CombatInstanceId::from(ENEMY_INST_0),
-                    enemy_id: EnemyId::from(ENEMY_DIGGERS),
-                    is_blocked: false,
-                    is_defeated: false,
-                    damage_assigned: false,
-                    is_required_for_conquest: true,
-                    summoned_by_instance_id: None,
-                    is_summoner_hidden: false,
-                    attacks_blocked: vec![false],
-                    attacks_damage_assigned: vec![false],
-                    attacks_cancelled: vec![false],
-                    origin: Default::default(),
-                },
-                CombatEnemy {
-                    instance_id: CombatInstanceId::from(ENEMY_INST_1),
-                    enemy_id: EnemyId::from(ENEMY_MINOTAUR),
-                    is_blocked: false,
-                    is_defeated: false,
-                    damage_assigned: false,
-                    is_required_for_conquest: true,
-                    summoned_by_instance_id: None,
-                    is_summoner_hidden: false,
-                    attacks_blocked: vec![false],
-                    attacks_damage_assigned: vec![false],
-                    attacks_cancelled: vec![false],
-                    origin: Default::default(),
-                },
-                CombatEnemy {
-                    instance_id: CombatInstanceId::from(ENEMY_INST_2),
-                    enemy_id: EnemyId::from(ENEMY_PROWLERS),
-                    is_blocked: false,
-                    is_defeated: false,
-                    damage_assigned: false,
-                    is_required_for_conquest: true,
-                    summoned_by_instance_id: None,
-                    is_summoner_hidden: false,
-                    attacks_blocked: vec![false],
-                    attacks_damage_assigned: vec![false],
-                    attacks_cancelled: vec![false],
-                    origin: Default::default(),
-                },
-            ],
-            ..CombatState::default()
-        }));
+        // Active rampaging hex with 1 Orc Marauder enemy token and a site.
+        let active_coord = HexCoord::new(1, 0);
+        let active_hex = state.map.hexes.get_mut(&active_coord.key()).unwrap();
+        active_hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        active_hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        active_hex.site = Some(Site {
+            site_type: SiteType::AncientRuins,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+
+        // Cleared rampaging hex (metadata retained, hex.enemies empty): must emit 0 enemies and has_enemies = 0.
+        let cleared_coord = HexCoord::new(0, 1);
+        if let Some(cleared_hex) = state.map.hexes.get_mut(&cleared_coord.key()) {
+            cleared_hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+            cleared_hex.site = Some(Site {
+                site_type: SiteType::Village,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            });
+        }
 
         let features = encode_state(&state, 0);
-        assert_eq!(features.combat_enemy_scalars.len(), 3);
-        // Diggers (armor 3, attack 3): eff_damage=4 >= 3 (can_defeat=1, prog=1), eff_block=3 >= 3 (can_block=1, prog=1)
-        let diggers = &features.combat_enemy_scalars[0];
-        assert_eq!(diggers[13], scale(4.0, 20.0));
-        assert_eq!(diggers[14], 1.0);
-        assert_eq!(diggers[15], 1.0);
-        assert_eq!(diggers[16], scale(3.0, 20.0));
-        assert_eq!(diggers[17], 1.0);
-        assert_eq!(diggers[19], 1.0);
-        // Minotaur (armor 5, attack 5): eff_damage=4 < 5 (can_defeat=0, prog=0.8), eff_block=3 < 5 (can_block=0, prog=0.6)
-        let minotaur = &features.combat_enemy_scalars[1];
-        assert_eq!(minotaur[13], scale(4.0, 20.0));
-        assert_eq!(minotaur[14], 0.0);
-        assert!((minotaur[15] - 0.8).abs() < 1e-6);
-        assert_eq!(minotaur[16], scale(3.0, 20.0));
-        assert_eq!(minotaur[17], 0.0);
-        assert!((minotaur[19] - 0.6).abs() < 1e-6);
+        assert_eq!(features.map_enemy_ids.len(), 1, "must emit exactly 1 map enemy (no <UNK> duplicate)");
+        let expected_prowlers = ENEMY_VOCAB.encode(ENEMY_PROWLERS);
+        assert!(expected_prowlers > 0);
+        assert_eq!(features.map_enemy_ids[0], expected_prowlers);
+        assert_eq!(features.map_enemy_scalars[0][0..6], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], "Green color one-hot");
+        assert_eq!(features.map_enemy_scalars[0][9], 1.0, "is_revealed");
+        assert_eq!(features.map_enemy_scalars[0][10], 1.0, "is_rampaging");
+
+        // Verify visible_site_scalars does not double-count enemy_count and clears is_rampaging when enemies empty.
+        let active_site_idx = state
+            .map
+            .hexes
+            .values()
+            .filter(|h| h.site.is_some())
+            .position(|h| h.coord == active_coord)
+            .unwrap();
+        assert_eq!(
+            features.visible_site_scalars[active_site_idx][3],
+            scale(1.0, 5.0),
+            "visible_site_scalars enemy_count must not double-count rampaging_enemies"
+        );
+        assert_eq!(features.visible_site_scalars[active_site_idx][5], 1.0, "active rampaging site flag");
+
+        if let Some(cleared_site_idx) = state
+            .map
+            .hexes
+            .values()
+            .filter(|h| h.site.is_some())
+            .position(|h| h.coord == cleared_coord)
+        {
+            assert_eq!(features.visible_site_scalars[cleared_site_idx][3], 0.0);
+            assert_eq!(features.visible_site_scalars[cleared_site_idx][5], 0.0, "cleared rampaging hex has is_rampaging=0");
+        }
+    }
+
+    #[test]
+    fn high_fame_does_not_clamp_at_150() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.players[0].fame = 150;
+        let f150 = encode_state(&state, 0).scalars[0];
+        state.players[0].fame = 250;
+        let f250 = encode_state(&state, 0).scalars[0];
+        assert!((f150 - 1.5).abs() < 1e-6, "fame=150 should encode as 1.5, got {f150}");
+        assert!((f250 - 2.5).abs() < 1e-6, "fame=250 should encode as 2.5, got {f250}");
+        assert_ne!(f150, f250);
     }
 
     #[test]
