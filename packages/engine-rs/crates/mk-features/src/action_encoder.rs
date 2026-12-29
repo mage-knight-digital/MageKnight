@@ -6,13 +6,16 @@
 use mk_data::cards::get_card;
 use mk_data::enemies::attack_count;
 use mk_data::faction_tokens::{
-    FACTION_TOKEN_INTERACTION_FAME, FACTION_TOKEN_INTERACTION_INFLUENCE,
+    ALL_FACTION_TOKENS, FACTION_TOKEN_INTERACTION_FAME, FACTION_TOKEN_INTERACTION_INFLUENCE,
 };
+use mk_data::ruins_tokens::{get_ruins_token, RuinsTokenDef};
 use mk_data::sites::{
     CITY_AA_PURCHASE_COST, CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST,
     MONASTERY_AA_PURCHASE_COST, SPELL_PURCHASE_COST, VOLKARE_CAMP_REGULAR_UNIT_COST,
 };
-use mk_data::units::UnitAbility;
+use mk_data::units::{
+    UnitAbility, HEROES_ASSAULT_INFLUENCE_COST, THUGS_DAMAGE_INFLUENCE_COST,
+};
 use mk_engine::choice_description::{
     describe_pending_choice_option_semantics, ChoiceCardTargetKind, ChoiceManaColorKind,
     ChoiceResolutionOptionSemantics, MysteriousBoxOptionMode, PendingChoiceOptionSemantics,
@@ -21,29 +24,30 @@ use mk_engine::combat_resolution::{
     effective_enemy_armor, effective_enemy_attack, enemy_definition, evaluate_block,
     EffectiveEnemyAttack,
 };
-use mk_engine::movement::get_effective_explore_cost_for_state;
+use mk_engine::modifiers::{effective_influence_to_block_cost, effective_move_to_attack_cost};
+use mk_engine::movement::{get_effective_explore_cost_for_state, get_terrain_cost};
 use mk_types::effect::CardEffect;
 use mk_types::enums::{
-    CombatPhase, CombatType, Element, FactionTokenDiscardBonus, ManaColor, ManaSourceType,
-    ResistanceElement, SidewaysAs,
+    BasicManaColor, CombatPhase, CombatType, Element, FactionTokenDiscardBonus, Hero, ManaColor,
+    ManaSourceType, MazePath, ResistanceElement, SidewaysAs,
 };
 use mk_types::legal_action::LegalAction;
-use mk_types::modifier::ShapeshiftTarget;
+use mk_types::modifier::{CombatValueType, ShapeshiftTarget};
 use mk_types::pending::{
-    ActivePending, AltemMagesManaScaling, KnowYourPreyApplyOption, SubsetSelectionKind,
-    UnitAbilityChoiceOption,
+    ActivePending, AltemMagesManaScaling, BookOfWisdomPhase, KnowYourPreyApplyOption,
+    SubsetSelectionKind, TomeOfAllSpellsPhase, UnitAbilityChoiceOption,
 };
 use mk_types::state::{CombatEnemy, CombatState, ElementalValues, GameState, PlayerState};
 
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{
-    ACTION_ABANDON_MAZE_ENTRY, ACTION_ACTIVATE_MAGICAL_GLADE, ACTION_ADD_REGULAR_UNIT_TO_OFFER,
-    ACTION_CANCEL_VOLKARE_COOP, ACTION_DECLINE_VOLKARE_COOP_DEFENSE, ACTION_ENTER_MAZE_PATH,
-    ACTION_FLIP_SKILL_BACK, ACTION_PERFORM_INCANTATION, ACTION_PROPOSE_VOLKARE_COOP,
-    ACTION_PURSUE_STRAGGLERS, ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_VOLKARE_ATTACK,
-    ACTION_RESPOND_TO_VOLKARE_COOP, ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_SEAL_GRAVEYARD,
-    ACTION_SKIP_FREE_EXPLORE,
+    encode_terrain, ACTION_ABANDON_MAZE_ENTRY, ACTION_ACTIVATE_MAGICAL_GLADE,
+    ACTION_ADD_REGULAR_UNIT_TO_OFFER, ACTION_CANCEL_VOLKARE_COOP,
+    ACTION_DECLINE_VOLKARE_COOP_DEFENSE, ACTION_ENTER_MAZE_PATH, ACTION_FLIP_SKILL_BACK,
+    ACTION_PERFORM_INCANTATION, ACTION_PROPOSE_VOLKARE_COOP, ACTION_PURSUE_STRAGGLERS,
+    ACTION_RESOLVE_GHOSTLY_ATTACK, ACTION_RESOLVE_VOLKARE_ATTACK, ACTION_RESPOND_TO_VOLKARE_COOP,
+    ACTION_ROTATE_MASTER_OF_CHAOS_FREE, ACTION_SEAL_GRAVEYARD, ACTION_SKIP_FREE_EXPLORE,
     ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB,
 };
 
@@ -55,7 +59,8 @@ use crate::vocab::{
 // to v4 (`FEATURE_ENCODING_VERSION = 4`).
 //
 // Disjoint slot reuse (`24..=26`):
-// - `Move` actions write target hex context to slots 24–26
+// - Spatial hex/terrain actions (`Move`, `ForcePvpRetreat`, `ResolveHexCostReduction`,
+//   `ResolveTerrainCostReduction`) write hex/terrain context to slots 24–26
 //   (`SLOT_MOVE_TERRAIN_DIFFICULTY`, `SLOT_MOVE_HAS_SITE`, `SLOT_MOVE_HAS_ENEMIES`).
 // - Combat, card, and choice actions write the 4-element one-hot to slots 23–26
 //   (`SLOT_ELEMENT_PHYSICAL` ..= `SLOT_ELEMENT_COLD_FIRE`).
@@ -1051,14 +1056,327 @@ fn populate_action_features(
             set_mana_color_one_hot(scalars, *color);
         }
 
-        // Actions fully characterized by `action_type_id` and `source_id` with no extra
-        // entity or scalar features.
+        LegalAction::EnterMazePath { path } => {
+            scalars[SLOT_COST] = scale(path.move_cost() as f32, 10.0);
+            scalars[SLOT_CHOICE_INDEX] = scale(maze_path_ordinal(*path) as f32, 5.0);
+        }
+        LegalAction::ResolveTraining { selection_index } => {
+            scalars[SLOT_HAS_CARD] = 1.0;
+            scalars[SLOT_CHOICE_INDEX] = scale(*selection_index as f32, 5.0);
+            if let Some(ActivePending::Training(ref tr)) = player.pending.active {
+                let cid = match tr.phase {
+                    BookOfWisdomPhase::SelectCard => player.hand.get(*selection_index),
+                    BookOfWisdomPhase::SelectFromOffer => {
+                        tr.available_offer_cards.get(*selection_index)
+                    }
+                };
+                if let Some(cid) = cid {
+                    entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                }
+            }
+        }
+        LegalAction::ResolveBookOfWisdom { selection_index } => {
+            scalars[SLOT_HAS_CARD] = 1.0;
+            scalars[SLOT_CHOICE_INDEX] = scale(*selection_index as f32, 5.0);
+            if let Some(ActivePending::BookOfWisdom(ref bow)) = player.pending.active {
+                let cid = match bow.phase {
+                    BookOfWisdomPhase::SelectCard => player.hand.get(*selection_index),
+                    BookOfWisdomPhase::SelectFromOffer => {
+                        bow.available_offer_cards.get(*selection_index)
+                    }
+                };
+                if let Some(cid) = cid {
+                    entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                }
+            }
+        }
+        LegalAction::ResolveTomeOfAllSpells { selection_index } => {
+            scalars[SLOT_HAS_CARD] = 1.0;
+            scalars[SLOT_CHOICE_INDEX] = scale(*selection_index as f32, 5.0);
+            if let Some(ActivePending::TomeOfAllSpells(ref tome)) = player.pending.active {
+                let cid = match tome.phase {
+                    TomeOfAllSpellsPhase::SelectCard => player.hand.get(*selection_index),
+                    TomeOfAllSpellsPhase::SelectSpell => tome.available_spells.get(*selection_index),
+                };
+                if let Some(cid) = cid {
+                    entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                }
+            }
+        }
+        LegalAction::ResolveCircletOfProficiency { selection_index } => {
+            scalars[SLOT_CHOICE_INDEX] = scale(*selection_index as f32, 5.0);
+            if let Some(ActivePending::CircletOfProficiency(ref circlet)) = player.pending.active {
+                if let Some(sid) = circlet.available_skills.get(*selection_index) {
+                    entities.skill_id = SKILL_VOCAB.encode(sid.as_str());
+                }
+            }
+        }
+        LegalAction::ResolveCrystalRollColor { color } => {
+            set_mana_color_one_hot(scalars, ManaColor::from(*color));
+        }
+        LegalAction::ResolveHexCostReduction { coordinate } => {
+            let pos = player
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((coordinate.q - pos.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((coordinate.r - pos.r) as f32, 10.0);
+            if let Some(hex) = state.map.hexes.get(&coordinate.key()) {
+                scalars[SLOT_MOVE_TERRAIN_DIFFICULTY] = terrain_difficulty(hex.terrain);
+                scalars[SLOT_MOVE_HAS_SITE] = f32::from(hex.site.is_some());
+                scalars[SLOT_MOVE_HAS_ENEMIES] = f32::from(!hex.enemies.is_empty());
+            }
+        }
+        LegalAction::ResolveTerrainCostReduction { terrain } => {
+            scalars[SLOT_CHOICE_INDEX] = scale(encode_terrain(*terrain) as f32, 10.0);
+            scalars[SLOT_MOVE_TERRAIN_DIFFICULTY] = terrain_difficulty(*terrain);
+            if let Some(cost) = get_terrain_cost(*terrain, state.time_of_day) {
+                scalars[SLOT_COST] = scale(cost as f32, 10.0);
+            }
+        }
+        LegalAction::ConvertMoveToAttack {
+            move_points,
+            attack_type,
+        } => {
+            scalars[SLOT_COST] = scale(*move_points as f32, 10.0);
+            let cost_per_point = effective_move_to_attack_cost(
+                &state.active_modifiers,
+                &player.id,
+                *attack_type,
+                Some(*move_points),
+            )
+            .unwrap_or(1);
+            let atk = *move_points / cost_per_point;
+            scalars[SLOT_AMOUNT] = scale(atk as f32, 10.0);
+            scalars[SLOT_ATTACK_VALUE] = scale(atk as f32, 10.0);
+            match attack_type {
+                CombatValueType::Attack => set_combat_type_one_hot(scalars, CombatType::Melee),
+                CombatValueType::Ranged => set_combat_type_one_hot(scalars, CombatType::Ranged),
+                CombatValueType::Siege => set_combat_type_one_hot(scalars, CombatType::Siege),
+                CombatValueType::Block => {}
+            }
+        }
+        LegalAction::ConvertInfluenceToBlock {
+            influence_points,
+            element,
+        } => {
+            scalars[SLOT_COST] = scale(*influence_points as f32, 10.0);
+            let cost_per_point = effective_influence_to_block_cost(
+                &state.active_modifiers,
+                &player.id,
+                *element,
+                Some(*influence_points),
+            )
+            .unwrap_or(1);
+            let blk = *influence_points / cost_per_point;
+            scalars[SLOT_AMOUNT] = scale(blk as f32, 10.0);
+            set_element_one_hot(scalars, element.unwrap_or(Element::Physical));
+        }
+        LegalAction::AltarTribute { mana_sources } => {
+            scalars[SLOT_NUM_MANA] = scale(mana_sources.len() as f32, 5.0);
+            for src in mana_sources {
+                set_mana_color_one_hot(scalars, src.color);
+            }
+            if let Some(pos) = player.position {
+                if let Some(hex) = state.map.hexes.get(&pos.key()) {
+                    if let Some(ref rt) = hex.ruins_token {
+                        if rt.is_revealed {
+                            if let Some(RuinsTokenDef::Altar(altar)) =
+                                get_ruins_token(rt.token_id.as_str())
+                            {
+                                scalars[SLOT_AMOUNT] = scale(altar.fame as f32, 10.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        LegalAction::UseBannerCourage { unit_instance_id } => {
+            scalars[SLOT_HAS_UNIT] = 1.0;
+            if let Some((unit_idx, u)) = player
+                .units
+                .iter()
+                .enumerate()
+                .find(|(_, u)| u.instance_id == *unit_instance_id)
+            {
+                entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+                scalars[SLOT_CHOICE_INDEX] = scale(unit_idx as f32, 5.0);
+            }
+        }
+        LegalAction::UseBannerFear {
+            unit_instance_id,
+            enemy_instance_id,
+            attack_index,
+        } => {
+            scalars[SLOT_HAS_UNIT] = 1.0;
+            if let Some(u) = player
+                .units
+                .iter()
+                .find(|u| u.instance_id == *unit_instance_id)
+            {
+                entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+            }
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+            if let Some(ref combat) = state.combat {
+                scalars[SLOT_CHOICE_INDEX] = scale(*attack_index as f32, 5.0);
+                if let Some(e) = combat
+                    .enemies
+                    .iter()
+                    .find(|e| e.instance_id == *enemy_instance_id)
+                {
+                    populate_combat_enemy_attack_features(
+                        state,
+                        combat,
+                        player,
+                        e,
+                        *attack_index,
+                        entities,
+                        scalars,
+                    );
+                }
+            } else if let Some(pvp) = state.pvp_combat.as_deref() {
+                if let Some(opp_idx) = mk_engine::pvp::pvp_opponent_idx(pvp, player_idx) {
+                    if let Some(opp_unit_idx) = state.players.get(opp_idx).and_then(|opp| {
+                        opp.units
+                            .iter()
+                            .position(|u| u.instance_id.as_str() == enemy_instance_id.as_str())
+                    }) {
+                        scalars[SLOT_CHOICE_INDEX] = scale(opp_unit_idx as f32, 5.0);
+                    }
+                }
+            }
+        }
+        LegalAction::PayThugsDamageInfluence { unit_instance_id } => {
+            scalars[SLOT_HAS_UNIT] = 1.0;
+            scalars[SLOT_COST] = scale(THUGS_DAMAGE_INFLUENCE_COST as f32, 10.0);
+            if let Some((unit_idx, u)) = player
+                .units
+                .iter()
+                .enumerate()
+                .find(|(_, u)| u.instance_id == *unit_instance_id)
+            {
+                entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+                scalars[SLOT_CHOICE_INDEX] = scale(unit_idx as f32, 5.0);
+            }
+        }
+        LegalAction::PayHeroesAssaultInfluence => {
+            scalars[SLOT_COST] = scale(HEROES_ASSAULT_INFLUENCE_COST as f32, 10.0);
+        }
+        // WHY: Pack dual-parameter variants into existing 34-slot layout via SLOT_CHOICE_INDEX +
+        // existing entity IDs to keep v5 compatible with existing model heads until Encoder v2 (#1673).
+        LegalAction::ResolveUnitMaintenance {
+            unit_instance_id,
+            keep_unit,
+            crystal_color,
+            new_mana_token_color,
+        } => {
+            scalars[SLOT_HAS_UNIT] = 1.0;
+            scalars[SLOT_AMOUNT] = f32::from(*keep_unit);
+            if let Some(u) = player
+                .units
+                .iter()
+                .find(|u| u.instance_id == *unit_instance_id)
+            {
+                entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+            }
+            if let Some(color) = crystal_color {
+                set_mana_color_one_hot(scalars, ManaColor::from(*color));
+            }
+            if let Some(color) = new_mana_token_color {
+                scalars[SLOT_CHOICE_INDEX] = scale(basic_mana_color_ordinal(*color) as f32, 5.0);
+            }
+        }
+        LegalAction::DisbandUnitForReward {
+            unit_instance_id,
+            reward_unit_id,
+        } => {
+            entities.unit_id = UNIT_VOCAB.encode(reward_unit_id.as_str());
+            scalars[SLOT_HAS_UNIT] = 1.0;
+            if let Some((disbanded_idx, u)) = player
+                .units
+                .iter()
+                .enumerate()
+                .find(|(_, u)| u.instance_id == *unit_instance_id)
+            {
+                scalars[SLOT_CHOICE_INDEX] = scale(disbanded_idx as f32, 5.0);
+                scalars[SLOT_AMOUNT] = scale(u.level as f32, 5.0);
+            }
+        }
+        LegalAction::UseFactionToken { token_id } => {
+            if let Some(idx_val) = faction_token_choice_index(token_id.as_str()) {
+                scalars[SLOT_CHOICE_INDEX] = idx_val;
+            }
+        }
+        LegalAction::PickAuctionHero { hero } => {
+            scalars[SLOT_CHOICE_INDEX] = scale(hero_ordinal(*hero) as f32, 10.0);
+        }
+        LegalAction::BidHeroAuction { fame } => {
+            scalars[SLOT_AMOUNT] = scale(*fame as f32, 10.0);
+            scalars[SLOT_COST] = scale(*fame as f32, 10.0);
+        }
+        LegalAction::RespondToCooperativeProposal { accept }
+        | LegalAction::RespondToVolkareCoop { accept } => {
+            scalars[SLOT_AMOUNT] = f32::from(*accept);
+        }
+        LegalAction::ProposeCooperativeAssault {
+            hex_coord,
+            invited_player_idxs,
+            distribution,
+        } => {
+            let pos = player
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((hex_coord.q - pos.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((hex_coord.r - pos.r) as f32, 10.0);
+            let self_total: u32 = distribution
+                .iter()
+                .filter(|&&(idx, _)| idx == player_idx)
+                .map(|&(_, count)| count)
+                .sum();
+            scalars[SLOT_AMOUNT] = scale(self_total as f32, 10.0);
+            scalars[SLOT_COST] = scale(invited_player_idxs.len() as f32, 5.0);
+            scalars[SLOT_CHOICE_INDEX] = coop_split_choice_index(
+                invited_player_idxs,
+                distribution.iter().map(|&(idx, count)| (idx, count, 0)),
+            );
+        }
+        LegalAction::ProposeVolkareCoop {
+            invited_player_idxs,
+            distribution,
+        } => {
+            let pos = player
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            if let Some(target) = state
+                .pending_volkare_coop
+                .as_ref()
+                .map(|c| c.volkare_coord)
+                .or_else(|| state.volkare.as_ref().and_then(|v| v.position))
+            {
+                scalars[SLOT_TARGET_DQ] = scale((target.q - pos.q) as f32, 10.0);
+                scalars[SLOT_TARGET_DR] = scale((target.r - pos.r) as f32, 10.0);
+            }
+            let self_total: u32 = distribution
+                .iter()
+                .filter(|e| e.player_idx == player_idx)
+                .map(|e| e.elite_count + e.common_count)
+                .sum();
+            scalars[SLOT_AMOUNT] = scale(self_total as f32, 10.0);
+            scalars[SLOT_COST] = scale(invited_player_idxs.len() as f32, 5.0);
+            scalars[SLOT_CHOICE_INDEX] = coop_split_choice_index(
+                invited_player_idxs,
+                distribution
+                    .iter()
+                    .map(|e| (e.player_idx, e.elite_count, e.common_count)),
+            );
+        }
+
+        // Parameterless actions + 4 source-distinguished variants fully characterized
+        // by `action_type_id` and `source_id` with no extra entity or scalar features.
         LegalAction::ActivateTactic
         | LegalAction::InitiateManaSearch
         | LegalAction::BeginInteraction
         | LegalAction::BeginPeacefulMomentHealing
         | LegalAction::EnterSite
-        | LegalAction::EnterMazePath { .. }
         | LegalAction::AbandonMazeEntry
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
@@ -1066,45 +1384,22 @@ fn populate_action_features(
         | LegalAction::ResolveGhostlyAttack { .. }
         | LegalAction::ResolveGladeWound { .. }
         | LegalAction::ResolvePityWound { .. }
-        | LegalAction::PickAuctionHero { .. }
-        | LegalAction::BidHeroAuction { .. }
         | LegalAction::PassHeroAuction
         | LegalAction::DeclareRest
         | LegalAction::CompleteRest {
             discard_hand_index: None,
         }
-        | LegalAction::ResolveTraining { .. }
         | LegalAction::MeditationDoneSelecting
         | LegalAction::AnnounceEndOfRound
-        | LegalAction::ProposeCooperativeAssault { .. }
-        | LegalAction::RespondToCooperativeProposal { .. }
         | LegalAction::CancelCooperativeProposal
-        | LegalAction::ProposeVolkareCoop { .. }
-        | LegalAction::RespondToVolkareCoop { .. }
         | LegalAction::CancelVolkareCoop
         | LegalAction::DeclineVolkareCoopDefense
         | LegalAction::BurnMonastery
         | LegalAction::PerformIncantation
-        | LegalAction::AltarTribute { .. }
-        | LegalAction::ResolveBookOfWisdom { .. }
-        | LegalAction::ResolveTomeOfAllSpells { .. }
-        | LegalAction::ResolveCircletOfProficiency { .. }
-        | LegalAction::UseBannerCourage { .. }
-        | LegalAction::UseBannerFear { .. }
-        | LegalAction::ConvertMoveToAttack { .. }
-        | LegalAction::ConvertInfluenceToBlock { .. }
-        | LegalAction::PayHeroesAssaultInfluence
-        | LegalAction::PayThugsDamageInfluence { .. }
-        | LegalAction::ResolveUnitMaintenance { .. }
-        | LegalAction::ResolveHexCostReduction { .. }
-        | LegalAction::ResolveTerrainCostReduction { .. }
-        | LegalAction::ResolveCrystalRollColor { .. }
         | LegalAction::ForfeitUnitReward
-        | LegalAction::DisbandUnitForReward { .. }
         | LegalAction::ConfirmRampagingChallenge
         | LegalAction::EndMovement
         | LegalAction::ForfeitTurn
-        | LegalAction::UseFactionToken { .. }
         | LegalAction::SkipFreeExplore
         | LegalAction::Undo => {}
         LegalAction::SealGraveyard { mana_source } => {
@@ -1125,12 +1420,15 @@ fn populate_action_features(
                 }
             }
         }
-        LegalAction::DiscardFactionTokenForBonus { bonus, .. } => {
+        LegalAction::DiscardFactionTokenForBonus { token_id, bonus } => {
             let amount = match bonus {
                 FactionTokenDiscardBonus::Fame => FACTION_TOKEN_INTERACTION_FAME as f32,
                 FactionTokenDiscardBonus::Influence => FACTION_TOKEN_INTERACTION_INFLUENCE as f32,
             };
             scalars[SLOT_AMOUNT] = scale(amount, 10.0);
+            if let Some(idx_val) = faction_token_choice_index(token_id.as_str()) {
+                scalars[SLOT_CHOICE_INDEX] = idx_val;
+            }
         }
         LegalAction::InitiatePvp { target_player_id } => {
             if let Some(target_idx) = state.players.iter().position(|p| p.id == *target_player_id) {
@@ -1251,6 +1549,66 @@ fn populate_subset_attack_target_enemy(
             scalars[SLOT_ENEMY_ARMOR] = scale(eff_armor as f32, 20.0);
         }
     }
+}
+
+fn basic_mana_color_ordinal(color: BasicManaColor) -> usize {
+    match color {
+        BasicManaColor::Red => 0,
+        BasicManaColor::Blue => 1,
+        BasicManaColor::Green => 2,
+        BasicManaColor::White => 3,
+    }
+}
+
+fn hero_ordinal(hero: Hero) -> usize {
+    match hero {
+        Hero::Arythea => 0,
+        Hero::Tovak => 1,
+        Hero::Goldyx => 2,
+        Hero::Norowas => 3,
+        Hero::Wolfhawk => 4,
+        Hero::Krang => 5,
+        Hero::Braevalar => 6,
+    }
+}
+
+fn maze_path_ordinal(path: MazePath) -> usize {
+    match path {
+        MazePath::Short => 0,
+        MazePath::Medium => 1,
+        MazePath::Long => 2,
+    }
+}
+
+fn faction_token_choice_index(token_id: &str) -> Option<f32> {
+    ALL_FACTION_TOKENS
+        .iter()
+        .position(|def| def.id == token_id)
+        .map(|idx| scale(idx as f32, ALL_FACTION_TOKENS.len() as f32))
+}
+
+fn coop_split_choice_index(
+    invited: &[usize],
+    split: impl IntoIterator<Item = (usize, u32, u32)>,
+) -> f32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    let mut mix = |v: u32| {
+        for b in v.to_le_bytes() {
+            hash ^= u32::from(b);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+    };
+    mix(invited.len() as u32);
+    for &idx in invited {
+        mix(idx as u32);
+    }
+    mix(0xff_ff_ff_ff);
+    for (player_idx, a, b) in split {
+        mix(player_idx as u32);
+        mix(a);
+        mix(b);
+    }
+    (hash % 49_999) as f32 / 10_000.0
 }
 
 fn set_mana_color_one_hot(scalars: &mut [f32], color: ManaColor) {
@@ -3377,5 +3735,690 @@ mod tests {
         assert_eq!(s[SLOT_AMOUNT], scale(3.0, 10.0));
         assert_eq!(s[SLOT_ATTACK_VALUE], 0.0);
         assert_eq!(s[SLOT_MOVE_VALUE], 0.0);
+    }
+
+    /// Quantized signature matching `audit_encodings.py` (`round(x, 4)` on scalars).
+    fn action_sig(af: &ActionFeatures) -> (u16, u16, u16, u16, u16, u16, Vec<i32>) {
+        (
+            af.action_type_id,
+            af.source_id,
+            af.card_id,
+            af.unit_id,
+            af.enemy_id,
+            af.skill_id,
+            af.scalars.iter().map(|&x| (x * 10_000.0).round() as i32).collect(),
+        )
+    }
+
+    fn assert_all_distinct(label: &str, encoded: &[ActionFeatures]) {
+        for i in 0..encoded.len() {
+            for j in (i + 1)..encoded.len() {
+                assert_ne!(
+                    action_sig(&encoded[i]),
+                    action_sig(&encoded[j]),
+                    "{label}: actions {i} and {j} produced identical encodings"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zero_collision_across_all_catch_all_variants_and_dual_parameter_actions() {
+        use mk_data::cards::{CARD_FIREBALL, CARD_ICE_BOLT, CARD_SWIFTNESS};
+        use mk_data::faction_tokens::ALL_FACTION_TOKENS;
+        use mk_data::skills::{SKILL_ARYTHEA_DARK_PATHS, SKILL_TOVAK_RESISTANCE_BREAK};
+        use mk_data::units::{
+            HEROES_ASSAULT_INFLUENCE_COST, THUGS_DAMAGE_INFLUENCE_COST, UNIT_FORESTERS,
+            UNIT_PEASANTS, UNIT_THUGS,
+        };
+        use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
+        use mk_types::enums::{
+            CombatPhase, Faction, MazePath, PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase,
+            RoundPhase, SiteType, Terrain, TileId, UnitState,
+        };
+        use mk_types::hex::HexCoord;
+        use mk_types::ids::{
+            CombatInstanceId, FactionTokenId, ModifierId, RuinsTokenId, SkillId, UnitId,
+            UnitInstanceId,
+        };
+        use mk_types::legal_action::ManaSourceInfo;
+        use mk_types::modifier::{
+            ActiveModifier, CombatValueType, ModifierDuration, ModifierEffect, ModifierScope,
+            ModifierSource,
+        };
+        use mk_types::pending::{
+            BookOfWisdomPhase, EffectMode, PendingBookOfWisdom, PendingCircletOfProficiency,
+            PendingTomeOfAllSpells, PendingTraining, TomeOfAllSpellsPhase,
+        };
+        use mk_types::state::{
+            HexState, PlayerUnit, PvpCombatState, RuinsToken, Site,
+            VolkareCoopDistributionEntry, VolkareMovementMode,
+        };
+
+        const U0: &str = "ca_u0";
+        const U1: &str = "ca_u1";
+        const OPP_U0: &str = "opp_u0";
+        const OPP_U1: &str = "opp_u1";
+        const ALTAR_RED: &str = "altar_red";
+        const MOD_M2A: &str = "mod_m2a";
+        const MOD_M2R: &str = "mod_m2r";
+        const MOD_I2B: &str = "mod_i2b";
+        const MOD_I2BF: &str = "mod_i2bf";
+
+        let make_u = |inst: &str, uid: &str, lvl: u8| PlayerUnit {
+            instance_id: UnitInstanceId::from(inst),
+            unit_id: UnitId::from(uid),
+            level: lvl,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        };
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        state.players[0].units.extend([
+            make_u(U0, UNIT_THUGS, 1),
+            make_u(U1, UNIT_THUGS, 2),
+        ]);
+
+        // 1. EnterMazePath
+        let maze = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::EnterMazePath { path: MazePath::Short },
+                LegalAction::EnterMazePath { path: MazePath::Medium },
+                LegalAction::EnterMazePath { path: MazePath::Long },
+            ],
+        );
+        assert_all_distinct("EnterMazePath", &maze);
+        assert_eq!(maze[0].scalars[SLOT_COST], scale(2.0, 10.0));
+        assert_eq!(maze[2].scalars[SLOT_COST], scale(6.0, 10.0));
+
+        // 2. ResolveTraining (SelectCard + SelectFromOffer)
+        state.players[0].pending.active = Some(ActivePending::Training(PendingTraining {
+            source_card_id: CardId::from(CARD_MARCH),
+            mode: EffectMode::Basic,
+            phase: BookOfWisdomPhase::SelectCard,
+            thrown_card_color: None,
+            available_offer_cards: [CardId::from(CARD_ICE_BOLT), CardId::from(CARD_SWIFTNESS)]
+                .into_iter()
+                .collect(),
+        }));
+        let tr_hand = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveTraining { selection_index: 0 },
+                LegalAction::ResolveTraining { selection_index: 1 },
+            ],
+        );
+        assert_all_distinct("ResolveTraining SelectCard", &tr_hand);
+        assert_eq!(tr_hand[0].card_id, CARD_VOCAB.encode(CARD_MARCH));
+        assert_eq!(tr_hand[1].card_id, CARD_VOCAB.encode(CARD_RAGE));
+
+        state.players[0].pending.active = Some(ActivePending::Training(PendingTraining {
+            source_card_id: CardId::from(CARD_MARCH),
+            mode: EffectMode::Basic,
+            phase: BookOfWisdomPhase::SelectFromOffer,
+            thrown_card_color: None,
+            available_offer_cards: [CardId::from(CARD_ICE_BOLT), CardId::from(CARD_SWIFTNESS)]
+                .into_iter()
+                .collect(),
+        }));
+        let tr_offer = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveTraining { selection_index: 0 },
+                LegalAction::ResolveTraining { selection_index: 1 },
+            ],
+        );
+        assert_all_distinct("ResolveTraining SelectFromOffer", &tr_offer);
+        assert_eq!(tr_offer[0].card_id, CARD_VOCAB.encode(CARD_ICE_BOLT));
+        assert_eq!(tr_offer[1].card_id, CARD_VOCAB.encode(CARD_SWIFTNESS));
+
+        // 3. ResolveBookOfWisdom
+        state.players[0].pending.active = Some(ActivePending::BookOfWisdom(PendingBookOfWisdom {
+            source_card_id: CardId::from(CARD_MARCH),
+            mode: EffectMode::Basic,
+            phase: BookOfWisdomPhase::SelectFromOffer,
+            thrown_card_color: None,
+            available_offer_cards: [CardId::from(CARD_ICE_BOLT), CardId::from(CARD_SWIFTNESS)]
+                .into_iter()
+                .collect(),
+        }));
+        let bow = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveBookOfWisdom { selection_index: 0 },
+                LegalAction::ResolveBookOfWisdom { selection_index: 1 },
+            ],
+        );
+        assert_all_distinct("ResolveBookOfWisdom", &bow);
+        assert_eq!(bow[0].card_id, CARD_VOCAB.encode(CARD_ICE_BOLT));
+
+        // 4. ResolveTomeOfAllSpells
+        state.players[0].pending.active =
+            Some(ActivePending::TomeOfAllSpells(PendingTomeOfAllSpells {
+                source_card_id: CardId::from(CARD_MARCH),
+                mode: EffectMode::Basic,
+                phase: TomeOfAllSpellsPhase::SelectSpell,
+                discarded_color: None,
+                available_spells: vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_ICE_BOLT)],
+            }));
+        let tome = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+                LegalAction::ResolveTomeOfAllSpells { selection_index: 1 },
+            ],
+        );
+        assert_all_distinct("ResolveTomeOfAllSpells", &tome);
+        assert_eq!(tome[0].card_id, CARD_VOCAB.encode(CARD_FIREBALL));
+
+        // 5. ResolveCircletOfProficiency
+        state.players[0].pending.active =
+            Some(ActivePending::CircletOfProficiency(PendingCircletOfProficiency {
+                mode: EffectMode::Basic,
+                available_skills: vec![
+                    SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+                    SkillId::from(SKILL_TOVAK_RESISTANCE_BREAK),
+                ],
+            }));
+        let circlet = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+                LegalAction::ResolveCircletOfProficiency { selection_index: 1 },
+            ],
+        );
+        assert_all_distinct("ResolveCircletOfProficiency", &circlet);
+        assert_eq!(circlet[0].skill_id, SKILL_VOCAB.encode(SKILL_ARYTHEA_DARK_PATHS));
+        assert_eq!(circlet[1].skill_id, SKILL_VOCAB.encode(SKILL_TOVAK_RESISTANCE_BREAK));
+
+        // 6. ResolveCrystalRollColor
+        let crys = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveCrystalRollColor { color: BasicManaColor::Red },
+                LegalAction::ResolveCrystalRollColor { color: BasicManaColor::Blue },
+                LegalAction::ResolveCrystalRollColor { color: BasicManaColor::Green },
+                LegalAction::ResolveCrystalRollColor { color: BasicManaColor::White },
+            ],
+        );
+        assert_all_distinct("ResolveCrystalRollColor", &crys);
+
+        // 7. ResolveHexCostReduction
+        let h1 = HexCoord::new(1, 0);
+        let h2 = HexCoord::new(0, -1);
+        let hex_red = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveHexCostReduction { coordinate: h1 },
+                LegalAction::ResolveHexCostReduction { coordinate: h2 },
+            ],
+        );
+        assert_all_distinct("ResolveHexCostReduction", &hex_red);
+        assert_eq!(hex_red[0].scalars[SLOT_TARGET_DQ], scale(1.0, 10.0));
+
+        // 8. ResolveTerrainCostReduction (Desert vs Wasteland — same terrain_difficulty 0.5!)
+        let terr = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveTerrainCostReduction { terrain: Terrain::Desert },
+                LegalAction::ResolveTerrainCostReduction { terrain: Terrain::Wasteland },
+            ],
+        );
+        assert_all_distinct("ResolveTerrainCostReduction Desert vs Wasteland", &terr);
+        assert_eq!(terr[0].scalars[SLOT_MOVE_TERRAIN_DIFFICULTY], 0.5);
+        assert_eq!(terr[1].scalars[SLOT_MOVE_TERRAIN_DIFFICULTY], 0.5);
+
+        // 9. ConvertMoveToAttack & ConvertInfluenceToBlock
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.extend([
+            ActiveModifier {
+                id: ModifierId::from(MOD_M2A),
+                source: ModifierSource::Card { card_id: CardId::from(CARD_MARCH), player_id: pid.clone() },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::MoveToAttackConversion { cost_per_point: 1, attack_type: CombatValueType::Attack },
+                created_at_round: 1,
+                created_by_player_id: pid.clone(),
+            },
+            ActiveModifier {
+                id: ModifierId::from(MOD_M2R),
+                source: ModifierSource::Card { card_id: CardId::from(CARD_MARCH), player_id: pid.clone() },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::MoveToAttackConversion { cost_per_point: 2, attack_type: CombatValueType::Ranged },
+                created_at_round: 1,
+                created_by_player_id: pid.clone(),
+            },
+            ActiveModifier {
+                id: ModifierId::from(MOD_I2B),
+                source: ModifierSource::Card { card_id: CardId::from(CARD_MARCH), player_id: pid.clone() },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::InfluenceToBlockConversion { cost_per_point: 2, element: None },
+                created_at_round: 1,
+                created_by_player_id: pid.clone(),
+            },
+            ActiveModifier {
+                id: ModifierId::from(MOD_I2BF),
+                source: ModifierSource::Card { card_id: CardId::from(CARD_MARCH), player_id: pid.clone() },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::InfluenceToBlockConversion { cost_per_point: 1, element: Some(Element::Fire) },
+                created_at_round: 1,
+                created_by_player_id: pid,
+            },
+        ]);
+        let m2a = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ConvertMoveToAttack { move_points: 2, attack_type: CombatValueType::Attack },
+                LegalAction::ConvertMoveToAttack { move_points: 2, attack_type: CombatValueType::Ranged },
+                LegalAction::ConvertMoveToAttack { move_points: 4, attack_type: CombatValueType::Ranged },
+            ],
+        );
+        assert_all_distinct("ConvertMoveToAttack", &m2a);
+        assert_eq!(m2a[0].scalars[SLOT_ATTACK_VALUE], scale(2.0, 10.0));
+        assert_eq!(m2a[1].scalars[SLOT_ATTACK_VALUE], scale(1.0, 10.0));
+        assert_eq!(m2a[1].scalars[SLOT_COMBAT_TYPE_RANGED], 1.0);
+
+        let i2b = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ConvertInfluenceToBlock { influence_points: 2, element: None },
+                LegalAction::ConvertInfluenceToBlock { influence_points: 2, element: Some(Element::Fire) },
+                LegalAction::ConvertInfluenceToBlock { influence_points: 4, element: None },
+            ],
+        );
+        assert_all_distinct("ConvertInfluenceToBlock", &i2b);
+        assert_eq!(i2b[0].scalars[SLOT_AMOUNT], scale(1.0, 10.0));
+        assert_eq!(i2b[0].scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
+        assert_eq!(i2b[1].scalars[SLOT_AMOUNT], scale(2.0, 10.0));
+        assert_eq!(i2b[1].scalars[SLOT_ELEMENT_FIRE], 1.0);
+
+        // 10. AltarTribute
+        let pos = state.players[0].position.unwrap();
+        let hex = state.map.hexes.get_mut(&pos.key()).unwrap();
+        hex.site = Some(Site {
+            site_type: SiteType::AncientRuins,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        hex.ruins_token = Some(RuinsToken {
+            token_id: RuinsTokenId::from(ALTAR_RED),
+            is_revealed: true,
+        });
+        let altar_act = encode_single_action(
+            &state,
+            0,
+            &LegalAction::AltarTribute {
+                mana_sources: vec![
+                    ManaSourceInfo { source_type: ManaSourceType::Token, color: ManaColor::Red, die_id: None },
+                    ManaSourceInfo { source_type: ManaSourceType::Crystal, color: ManaColor::Red, die_id: None },
+                    ManaSourceInfo { source_type: ManaSourceType::Die, color: ManaColor::Gold, die_id: None },
+                ],
+            },
+        );
+        assert_eq!(altar_act.scalars[SLOT_NUM_MANA], scale(3.0, 5.0));
+        assert_eq!(altar_act.scalars[SLOT_MANA_COLOR_RED], 1.0);
+        assert_eq!(altar_act.scalars[SLOT_MANA_COLOR_GOLD], 1.0);
+        assert_eq!(altar_act.scalars[SLOT_AMOUNT], scale(7.0, 10.0));
+
+        // 11. UseBannerCourage & PayThugsDamageInfluence & PayHeroesAssaultInfluence
+        let courage = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::UseBannerCourage { unit_instance_id: UnitInstanceId::from(U0) },
+                LegalAction::UseBannerCourage { unit_instance_id: UnitInstanceId::from(U1) },
+            ],
+        );
+        assert_all_distinct("UseBannerCourage", &courage);
+        let thugs = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::PayThugsDamageInfluence { unit_instance_id: UnitInstanceId::from(U0) },
+                LegalAction::PayThugsDamageInfluence { unit_instance_id: UnitInstanceId::from(U1) },
+            ],
+        );
+        assert_all_distinct("PayThugsDamageInfluence", &thugs);
+        assert_eq!(thugs[0].scalars[SLOT_COST], scale(THUGS_DAMAGE_INFLUENCE_COST as f32, 10.0));
+        let heroes_pay = encode_single_action(&state, 0, &LegalAction::PayHeroesAssaultInfluence);
+        assert_eq!(heroes_pay.scalars[SLOT_COST], scale(HEROES_ASSAULT_INFLUENCE_COST as f32, 10.0));
+
+        // 12. UseBannerFear PvE multi-attack (attack_index 0 vs 1) AND PvP fallback
+        let mut pve_fear = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut pve_fear);
+        pve_fear.round_phase = RoundPhase::PlayerTurns;
+        pve_fear.players[0].units.push(make_u(U0, UNIT_PEASANTS, 1));
+        execute_enter_combat_entries(
+            &mut pve_fear,
+            0,
+            &[CombatEnemyEntry::faction_leader(Faction::Elementalist, 9, None, true)],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        pve_fear.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        let ldr_iid = pve_fear.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        let fear_pve = encode_actions(
+            &pve_fear,
+            0,
+            &[
+                LegalAction::UseBannerFear {
+                    unit_instance_id: UnitInstanceId::from(U0),
+                    enemy_instance_id: ldr_iid.clone(),
+                    attack_index: 0,
+                },
+                LegalAction::UseBannerFear {
+                    unit_instance_id: UnitInstanceId::from(U0),
+                    enemy_instance_id: ldr_iid,
+                    attack_index: 1,
+                },
+            ],
+        );
+        assert_all_distinct("UseBannerFear PvE multi-attack", &fear_pve);
+        assert_eq!(fear_pve[0].scalars[SLOT_ELEMENT_ICE], 1.0);
+        assert_eq!(fear_pve[1].scalars[SLOT_ELEMENT_FIRE], 1.0);
+
+        // PvP UseBannerFear distinguishes opponent unit 0 vs 1
+        let mut pvp_fear = mk_engine::setup::create_multiplayer_game(
+            1,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::full_conquest_2p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+        );
+        place_initial_tiles(&mut pvp_fear);
+        pvp_fear.players[0].units.push(make_u(U0, UNIT_PEASANTS, 1));
+        pvp_fear.players[1].units.extend([
+            make_u(OPP_U0, UNIT_PEASANTS, 1),
+            make_u(OPP_U1, UNIT_PEASANTS, 1),
+        ]);
+        pvp_fear.pvp_combat = Some(Box::new(PvpCombatState {
+            aggressor_id: pvp_fear.players[1].id.clone(),
+            aggressor_idx: 1,
+            defender_id: pvp_fear.players[0].id.clone(),
+            defender_idx: 0,
+            combat_hex_coord: HexCoord::new(0, 0),
+            aggressor_origin: Some(HexCoord::new(1, 0)),
+            is_at_fortified_site: false,
+            phase: PvpCombatPhase::Melee,
+            sub_phase: PvpSubPhase::Block,
+            current_attacker_id: Some(pvp_fear.players[1].id.clone()),
+            defender_attendance: Some(PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: vec![],
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: vec![],
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+        }));
+        let fear_pvp = encode_actions(
+            &pvp_fear,
+            0,
+            &[
+                LegalAction::UseBannerFear {
+                    unit_instance_id: UnitInstanceId::from(U0),
+                    enemy_instance_id: CombatInstanceId::from(OPP_U0),
+                    attack_index: 0,
+                },
+                LegalAction::UseBannerFear {
+                    unit_instance_id: UnitInstanceId::from(U0),
+                    enemy_instance_id: CombatInstanceId::from(OPP_U1),
+                    attack_index: 0,
+                },
+            ],
+        );
+        assert_all_distinct("UseBannerFear PvP opponent units", &fear_pvp);
+
+        // 13. ResolveUnitMaintenance: (Red, Blue) vs (Blue, Red) vs disband
+        let maint = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveUnitMaintenance {
+                    unit_instance_id: UnitInstanceId::from(U0),
+                    keep_unit: false,
+                    crystal_color: None,
+                    new_mana_token_color: None,
+                },
+                LegalAction::ResolveUnitMaintenance {
+                    unit_instance_id: UnitInstanceId::from(U0),
+                    keep_unit: true,
+                    crystal_color: Some(BasicManaColor::Red),
+                    new_mana_token_color: Some(BasicManaColor::Blue),
+                },
+                LegalAction::ResolveUnitMaintenance {
+                    unit_instance_id: UnitInstanceId::from(U0),
+                    keep_unit: true,
+                    crystal_color: Some(BasicManaColor::Blue),
+                    new_mana_token_color: Some(BasicManaColor::Red),
+                },
+            ],
+        );
+        assert_all_distinct("ResolveUnitMaintenance", &maint);
+
+        // 14. DisbandUnitForReward (2x2 matrix)
+        let disband = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::DisbandUnitForReward {
+                    unit_instance_id: UnitInstanceId::from(U0),
+                    reward_unit_id: UnitId::from(UNIT_PEASANTS),
+                },
+                LegalAction::DisbandUnitForReward {
+                    unit_instance_id: UnitInstanceId::from(U0),
+                    reward_unit_id: UnitId::from(UNIT_FORESTERS),
+                },
+                LegalAction::DisbandUnitForReward {
+                    unit_instance_id: UnitInstanceId::from(U1),
+                    reward_unit_id: UnitId::from(UNIT_PEASANTS),
+                },
+                LegalAction::DisbandUnitForReward {
+                    unit_instance_id: UnitInstanceId::from(U1),
+                    reward_unit_id: UnitId::from(UNIT_FORESTERS),
+                },
+            ],
+        );
+        assert_all_distinct("DisbandUnitForReward 2x2", &disband);
+
+        // 15. UseFactionToken & DiscardFactionTokenForBonus (all 12 tokens distinct)
+        let use_tokens: Vec<_> = ALL_FACTION_TOKENS
+            .iter()
+            .map(|def| LegalAction::UseFactionToken { token_id: FactionTokenId::from(def.id) })
+            .collect();
+        assert_all_distinct("UseFactionToken all 12", &encode_actions(&state, 0, &use_tokens));
+
+        let discard_tokens: Vec<_> = ALL_FACTION_TOKENS
+            .iter()
+            .map(|def| LegalAction::DiscardFactionTokenForBonus {
+                token_id: FactionTokenId::from(def.id),
+                bonus: FactionTokenDiscardBonus::Fame,
+            })
+            .collect();
+        assert_all_distinct("DiscardFactionTokenForBonus all 12", &encode_actions(&state, 0, &discard_tokens));
+
+        // 16. PickAuctionHero (all 7 distinct) & BidHeroAuction
+        let heroes = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::PickAuctionHero { hero: Hero::Arythea },
+                LegalAction::PickAuctionHero { hero: Hero::Tovak },
+                LegalAction::PickAuctionHero { hero: Hero::Goldyx },
+                LegalAction::PickAuctionHero { hero: Hero::Norowas },
+                LegalAction::PickAuctionHero { hero: Hero::Wolfhawk },
+                LegalAction::PickAuctionHero { hero: Hero::Krang },
+                LegalAction::PickAuctionHero { hero: Hero::Braevalar },
+            ],
+        );
+        assert_all_distinct("PickAuctionHero all 7", &heroes);
+
+        let bids = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::BidHeroAuction { fame: 1 },
+                LegalAction::BidHeroAuction { fame: 3 },
+            ],
+        );
+        assert_all_distinct("BidHeroAuction", &bids);
+
+        // 17. Cooperative proposal & response (City + Volkare)
+        let resp_city = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::RespondToCooperativeProposal { accept: true },
+                LegalAction::RespondToCooperativeProposal { accept: false },
+            ],
+        );
+        assert_all_distinct("RespondToCooperativeProposal", &resp_city);
+
+        let resp_volk = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::RespondToVolkareCoop { accept: true },
+                LegalAction::RespondToVolkareCoop { accept: false },
+            ],
+        );
+        assert_all_distinct("RespondToVolkareCoop", &resp_volk);
+
+        let city_hex = HexCoord::new(2, -1);
+        state.map.hexes.entry(city_hex.key()).or_insert_with(|| HexState {
+            coord: city_hex,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            enemies: Default::default(),
+            rampaging_enemies: Default::default(),
+            shield_tokens: Vec::new(),
+            ruins_token: None,
+        });
+        let prop_city = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ProposeCooperativeAssault {
+                    hex_coord: city_hex,
+                    invited_player_idxs: vec![1],
+                    distribution: vec![(0, 2), (1, 1)],
+                },
+                LegalAction::ProposeCooperativeAssault {
+                    hex_coord: city_hex,
+                    invited_player_idxs: vec![1],
+                    distribution: vec![(0, 1), (1, 2)],
+                },
+                LegalAction::ProposeCooperativeAssault {
+                    hex_coord: city_hex,
+                    invited_player_idxs: vec![1, 2],
+                    distribution: vec![(0, 1), (1, 1), (2, 1)],
+                },
+            ],
+        );
+        assert_all_distinct("ProposeCooperativeAssault", &prop_city);
+
+        mk_engine::volkare::spawn_volkare(&mut state, Some(HexCoord::new(1, -1)), VolkareMovementMode::Moving);
+        let prop_volk = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ProposeVolkareCoop {
+                    invited_player_idxs: vec![1],
+                    distribution: vec![
+                        VolkareCoopDistributionEntry { player_idx: 0, elite_count: 1, common_count: 1 },
+                        VolkareCoopDistributionEntry { player_idx: 1, elite_count: 0, common_count: 2 },
+                    ],
+                },
+                LegalAction::ProposeVolkareCoop {
+                    invited_player_idxs: vec![1],
+                    distribution: vec![
+                        VolkareCoopDistributionEntry { player_idx: 0, elite_count: 0, common_count: 2 },
+                        VolkareCoopDistributionEntry { player_idx: 1, elite_count: 1, common_count: 1 },
+                    ],
+                },
+            ],
+        );
+        assert_all_distinct("ProposeVolkareCoop", &prop_volk);
+    }
+
+    #[test]
+    fn multi_seed_rollout_has_zero_bug_action_encoding_collisions() {
+        use std::collections::BTreeMap;
+        use mk_engine::action_pipeline::apply_legal_action;
+
+        for seed in 1u32..=20 {
+            let mut state = create_solo_game(seed, Hero::Arythea);
+            place_initial_tiles(&mut state);
+            let mut undo = UndoStack::new();
+
+            for step in 0..100 {
+                if state.game_ended {
+                    break;
+                }
+                let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+                if legal.actions.is_empty() {
+                    break;
+                }
+                let encoded = encode_actions(&state, 0, &legal.actions);
+                let mut groups: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+                for (i, af) in encoded.iter().enumerate() {
+                    groups.entry(action_sig(af)).or_default().push(i);
+                }
+                for indices in groups.values() {
+                    if indices.len() > 1 {
+                        // Match `audit_encodings.py` benign check: identical known card_id
+                        // (e.g. two copies of March in hand).
+                        let first_card = encoded[indices[0]].card_id;
+                        let benign = first_card > 0
+                            && indices.iter().all(|&i| encoded[i].card_id == first_card);
+                        assert!(
+                            benign,
+                            "Collision bug on seed={seed} step={step}: {:?}",
+                            indices.iter().map(|&i| &legal.actions[i]).collect::<Vec<_>>()
+                        );
+                    }
+                }
+                let action = legal.actions[0].clone();
+                if apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).is_err() {
+                    break;
+                }
+            }
+        }
     }
 }
