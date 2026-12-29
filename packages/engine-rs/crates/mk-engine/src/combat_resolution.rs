@@ -620,7 +620,7 @@ pub fn resolve_block_with_city(
     evaluate_block(block_elements, damage, element, is_swift)
 }
 
-pub(crate) fn evaluate_block(
+pub fn evaluate_block(
     block_elements: &ElementalValues,
     damage: u32,
     element: Element,
@@ -911,6 +911,16 @@ pub(crate) struct AttackEvaluation {
     pub spent_attack: ElementalValues,
 }
 
+/// Read-only attack evaluation query delegating to [`evaluate_attack`] for feature encoders.
+pub fn evaluate_attack_result(
+    state: &GameState,
+    player: &PlayerState,
+    target_ids: &[CombatInstanceId],
+    attack_type: CombatType,
+) -> Option<AttackResult> {
+    evaluate_attack(state, player, target_ids, attack_type).map(|eval| eval.result)
+}
+
 /// Evaluate the same declared attack for the legal set, execution and projections.
 pub(crate) fn evaluate_attack(
     state: &GameState,
@@ -1084,7 +1094,7 @@ pub(crate) fn evaluate_attack(
     })
 }
 
-pub(crate) fn effective_enemy_armor(
+pub fn effective_enemy_armor(
     combat: &CombatState,
     enemy: &CombatEnemy,
     def: &EnemyDefinition,
@@ -1718,7 +1728,7 @@ pub fn subtract_elements(a: &ElementalValues, b: &ElementalValues) -> ElementalV
 }
 
 /// The attack a player still has: everything generated, less what earlier attacks spent.
-pub(crate) fn unspent_attack(accumulator: &CombatAccumulator) -> AccumulatedAttack {
+pub fn unspent_attack(accumulator: &CombatAccumulator) -> AccumulatedAttack {
     let CombatAccumulator {
         attack,
         assigned_attack: spent,
@@ -2330,7 +2340,7 @@ pub(crate) fn damage_assignment_options(
     }
 }
 
-pub(crate) struct EffectiveEnemyAttack {
+pub struct EffectiveEnemyAttack {
     pub damage: u32,
     pub reduced_to_zero: bool,
     pub absorbed_damage: u32,
@@ -2380,7 +2390,7 @@ impl EffectiveEnemyAttack {
                     .is_some_and(|redirected| redirected == unit_id.as_str()))
     }
 
-    pub(crate) fn damage_to_target(&self) -> u32 {
+    pub fn damage_to_target(&self) -> u32 {
         if self.is_brutal {
             self.damage * 2
         } else {
@@ -2388,7 +2398,7 @@ impl EffectiveEnemyAttack {
         }
     }
 
-    pub(crate) fn remaining_damage(&self) -> u32 {
+    pub fn remaining_damage(&self) -> u32 {
         self.damage_to_target().saturating_sub(self.absorbed_damage)
     }
 
@@ -2410,7 +2420,7 @@ fn recorded_absorbed_damage(
         .unwrap_or(0)
 }
 
-pub(crate) fn effective_enemy_attack(
+pub fn effective_enemy_attack(
     combat: &CombatState,
     enemy: &CombatEnemy,
     def: &EnemyDefinition,
@@ -2575,7 +2585,7 @@ pub(crate) fn has_cumbersome_enemy_in_combat(
     })
 }
 
-pub(crate) fn can_attack_player(
+pub fn can_attack_player(
     combat: &CombatState,
     enemy: &CombatEnemy,
     player_id: &PlayerId,
@@ -2651,7 +2661,7 @@ pub(crate) fn unassigned_attacks<'a>(
 }
 
 /// Check whether an enemy still has `resist` after active resistance-removal modifiers for `player_id`.
-pub(crate) fn enemy_has_resistance(
+pub fn enemy_has_resistance(
     modifiers: &[ActiveModifier],
     enemy: &CombatEnemy,
     resist: ResistanceElement,
