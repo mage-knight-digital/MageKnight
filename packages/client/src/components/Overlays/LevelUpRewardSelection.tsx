@@ -7,6 +7,7 @@
  */
 
 import { ROUND_PHASE_TACTICS_SELECTION, formatEntityName } from "@mage-knight/shared";
+import { UI_ART } from "../../assets/ui";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractLevelUpAAOptions, extractLevelUpSkillOptions } from "../../rust/legalActionUtils";
@@ -27,6 +28,7 @@ export function LevelUpRewardSelection() {
   if (actionOptions.length > 0) {
     return (
       <PiecePicker
+        emblemSrc={UI_ART.victoryCrestEmblem}
         question={`Level ${levelUp.level}, step 2 of 2: choose an Advanced Action`}
         note="It goes on top of your Deed deck."
         groups={[{
@@ -82,6 +84,7 @@ export function LevelUpRewardSelection() {
 
   return (
     <PiecePicker
+      emblemSrc={UI_ART.victoryCrestEmblem}
       question={
         isHigherLevelDraft
           ? `Level ${levelUp.level}: choose a Skill`

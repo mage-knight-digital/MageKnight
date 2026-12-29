@@ -3,23 +3,24 @@
    PursuitMoveChoice, RampagingChallenge, PvpInitiation, etc.). */
 .map-prompt {
   position: fixed;
-  top: 0;
+  top: 0.35em;
   left: 50%;
   z-index: 160;
   display: grid;
   justify-items: center;
-  gap: 0.18em;
-  max-width: min(92vw, 44em);
-  padding: 0.72em 1.85em 0.85em;
+  gap: 0.16em;
+  min-width: min(28em, 88vw);
+  max-width: min(44em, 92vw);
+  padding: 1.35em 2.8em 1.05em;
   font-family: var(--font-ui);
   font-size: var(--table-unit);
   text-align: center;
-  color: var(--text-primary);
-  background: var(--plate-surface);
-  border: 1px solid var(--brass-rim);
-  border-top: 0;
-  border-radius: 0 0 var(--radius-md) var(--radius-md);
-  box-shadow: var(--elev-plate), var(--elev-3);
+  color: #f6f1db;
+  background: var(--ui-overlay-banner) center / 100% 100% no-repeat;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(0 6px 18px rgb(6 9 16 / 0.72));
   transform: translateX(-50%);
 }
 
@@ -30,15 +31,16 @@
 .map-prompt__title {
   margin: 0;
   font-family: var(--font-title);
-  font-size: max(18px, 1.5em);
+  font-size: max(18px, 1.45em);
   font-weight: 400;
   line-height: 1.15;
-  color: var(--text-primary);
+  color: #f6f1db;
+  text-shadow: 0 1px 4px rgb(6 9 16 / 0.78);
 }
 
 .map-prompt__note {
   margin: 0;
-  font-size: max(12px, 0.96em);
+  font-size: max(12px, 0.94em);
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.35;
   color: var(--text-secondary);

@@ -47,6 +47,8 @@ export interface PickerButton {
 interface PiecePickerProps {
   readonly question: string;
   readonly note?: string;
+  /** Optional heraldic crest emblem displayed above the header banner (e.g. Level-Up rewards). */
+  readonly emblemSrc?: string;
   readonly groups: readonly PieceGroup[];
   /** Settles the question. Gold, as the thing to press next. */
   readonly confirm?: PickerButton;
@@ -75,7 +77,7 @@ function Group({ group, height }: { readonly group: PieceGroup; readonly height:
   );
 }
 
-export function PiecePicker({ question, note, groups, confirm, decline, extraAction, undo, testId, phase }: PiecePickerProps) {
+export function PiecePicker({ question, note, emblemSrc, groups, confirm, decline, extraAction, undo, testId, phase }: PiecePickerProps) {
   const viewport = useViewport();
   const height = getPieceHeight(
     viewport,
@@ -87,6 +89,15 @@ export function PiecePicker({ question, note, groups, confirm, decline, extraAct
   return (
     <TableQuestion testId={testId} phase={phase} isSpread>
       <div className="piece-picker" role="dialog" aria-modal="true" aria-label={question}>
+        {emblemSrc && (
+          <img
+            className="piece-picker__emblem"
+            src={emblemSrc}
+            alt=""
+            aria-hidden="true"
+            data-testid="piece-picker-emblem"
+          />
+        )}
         <header className="piece-picker__header">
           <h2 className="piece-picker__question">{question}</h2>
           {note && <p className="piece-picker__note">{note}</p>}

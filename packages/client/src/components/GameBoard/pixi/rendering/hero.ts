@@ -12,12 +12,33 @@
 import { Container, Sprite, Graphics, Assets, Text, TextStyle } from "pixi.js";
 import type { HexCoord } from "@mage-knight/shared";
 import { getHeroTokenUrl } from "../../../../assets/assetPaths";
+import { UI_ART } from "../../../../assets/ui";
 import type { WorldLayers } from "../types";
 import { HEX_SIZE, HERO_TOKEN_RADIUS } from "../types";
 import { PIXI_FONT_UI } from "../../../../utils/pixiFonts";
 
 /** Minimum readable font size for non-local player name labels on the Pixi map. */
 export const NON_LOCAL_HERO_LABEL_FONT_SIZE = 12;
+
+/** Pixel-measured geometry of `hero-map-ring.webp` (256x256, hollow hole d=178px, main ring d=238px, compass lugs d=252px). */
+export const HERO_RING_INNER_HOLE_RATIO = 178 / 256;
+export const HERO_RING_LUG_OUTER_RATIO = 252 / 256;
+
+const NON_LOCAL_RING_TINT = 0xcfd9eb;
+const NON_LOCAL_RING_ALPHA = 0.8;
+
+/** Compute hero token art & sculpted ring dimensions keeping compass lugs neatly inside the hex tile. */
+export function computeHeroMapRingGeometry(maskRadius: number): {
+  readonly artRadius: number;
+  readonly ringDiameter: number;
+  readonly outerRadius: number;
+} {
+  // Slight inset keeps the 4 cardinal compass lugs inside the hex apothem while seating the portrait flush in the hollow lip.
+  const artRadius = maskRadius * 0.86;
+  const ringDiameter = (artRadius * 2) / HERO_RING_INNER_HOLE_RATIO;
+  const outerRadius = (ringDiameter * HERO_RING_LUG_OUTER_RATIO) / 2;
+  return { artRadius, ringDiameter, outerRadius };
+}
 
 /** Offset radius when multiple heroes share a hex */
 const SAME_HEX_OFFSET = HEX_SIZE * 0.35;
@@ -81,7 +102,10 @@ export async function renderHeroIntoContainer(
 
   try {
     const tokenUrl = getHeroTokenUrl(heroId);
-    const texture = await Assets.load(tokenUrl);
+    const [texture, ringTexture] = await Promise.all([
+      Assets.load(tokenUrl),
+      Assets.load(UI_ART.heroMapRing).catch(() => null),
+    ]);
     if (heroRenderTokens.get(container) !== renderToken || container.destroyed) {
       return;
     }
@@ -96,43 +120,58 @@ export async function renderHeroIntoContainer(
     // Non-local heroes are slightly smaller
     const sizeMultiplier = isLocal ? 1.4 : 1.15;
     const targetSize = HEX_SIZE * sizeMultiplier;
-    const scale = targetSize / Math.max(sprite.width, sprite.height);
+    const maskRadius = (targetSize / 2) * 0.95;
+    const { artRadius, ringDiameter, outerRadius } = computeHeroMapRingGeometry(maskRadius);
+
+    // Scale portrait so it tucks 1.5px cleanly under the sculpted inner shadow lip
+    const portraitDiameter = (artRadius + 1.5) * 2;
+    const scale = portraitDiameter / Math.max(sprite.width, sprite.height);
     sprite.scale.set(scale);
 
-    // Create circular mask to clip the octagonal asset to a circle
-    const maskRadius = (targetSize / 2) * 0.95;
+    // Soft dark contact shadow grounding the hero miniature on the hex tile
+    const contactShadow = new Graphics();
+    contactShadow.label = "hero-contact-shadow";
+    contactShadow
+      .circle(offset.x, offset.y + 4, outerRadius * 0.96)
+      .fill({ color: 0x060910, alpha: 0.44 });
+    contactShadow
+      .circle(offset.x, offset.y + 6, outerRadius * 1.04)
+      .fill({ color: 0x060910, alpha: 0.2 });
+
+    // Create circular mask to clip the octagonal asset inside the sculpted bezel hole
     const mask = new Graphics();
-    mask.circle(offset.x, offset.y, maskRadius).fill({ color: 0xffffff });
+    mask.circle(offset.x, offset.y, artRadius + 1.5).fill({ color: 0xffffff });
     sprite.mask = mask;
     sprite.position.set(offset.x, offset.y);
 
-    // Add border ring around the hero
-    const borderColor = isLocal ? 0xffd700 : 0xffffff;
-    const borderWidth = isLocal ? 3 : 2;
-    const borderAlpha = isLocal ? 1.0 : 0.6;
-    const border = new Graphics();
-    border.circle(offset.x, offset.y, maskRadius).stroke({
-      color: borderColor,
-      width: borderWidth,
-      alpha: borderAlpha,
-    });
-
+    container.addChild(contactShadow);
     container.addChild(mask);
     container.addChild(sprite);
-    container.addChild(border);
 
-    // Local player: add glow effect
-    if (isLocal) {
-      const glow = new Graphics();
-      glow.circle(offset.x, offset.y, maskRadius + 4).stroke({
-        color: 0xffd700,
-        width: 2,
-        alpha: 0.4,
+    if (ringTexture) {
+      const ringSprite = new Sprite(ringTexture);
+      ringSprite.label = "hero-map-ring";
+      ringSprite.anchor.set(0.5);
+      ringSprite.width = ringDiameter;
+      ringSprite.height = ringDiameter;
+      ringSprite.position.set(offset.x, offset.y);
+      if (!isLocal) {
+        ringSprite.tint = NON_LOCAL_RING_TINT;
+        ringSprite.alpha = NON_LOCAL_RING_ALPHA;
+      }
+      container.addChild(ringSprite);
+    } else {
+      // Graceful fallback bezel ring if texture failed to decode
+      const fallbackRing = new Graphics();
+      fallbackRing.circle(offset.x, offset.y, artRadius + 2).stroke({
+        color: isLocal ? 0xc7a356 : NON_LOCAL_RING_TINT,
+        width: isLocal ? 4 : 3,
+        alpha: isLocal ? 0.95 : NON_LOCAL_RING_ALPHA,
       });
-      container.addChild(glow);
+      container.addChild(fallbackRing);
     }
 
-    // Non-local players: add name label
+    // Non-local players: add name label safely clear of the south compass lug
     if (!isLocal && heroName) {
       const style = new TextStyle({
         fontFamily: PIXI_FONT_UI,
@@ -143,7 +182,7 @@ export async function renderHeroIntoContainer(
       });
       const label = new Text({ text: heroName, style });
       label.anchor.set(0.5, 0);
-      label.position.set(offset.x, offset.y + maskRadius + 4);
+      label.position.set(offset.x, offset.y + outerRadius + 4);
       container.addChild(label);
     }
 
@@ -152,7 +191,7 @@ export async function renderHeroIntoContainer(
       container.eventMode = "static";
       container.cursor = "pointer";
       const hitArea = new Graphics();
-      hitArea.circle(offset.x, offset.y, maskRadius).fill({ color: 0xffffff, alpha: 0.001 });
+      hitArea.circle(offset.x, offset.y, outerRadius).fill({ color: 0xffffff, alpha: 0.001 });
       hitArea.eventMode = "static";
       hitArea.cursor = "pointer";
       hitArea.on("rightclick", (e) => {

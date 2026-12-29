@@ -56,23 +56,36 @@
 .setup-button:disabled { cursor: not-allowed; }
 .setup-button:focus-visible { outline: 2px solid var(--day-accent); outline-offset: 2px; }
 .setup-button--primary {
-  padding: 0.6rem 1.7rem 0.68rem;
+  padding: 0.72rem 1.95rem 0.78rem;
   font-family: var(--day-font-title);
   font-size: 1.6rem;
   line-height: 1.1;
-  color: var(--day-accent-ink);
-  background: linear-gradient(175deg, #f8d45a 0%, var(--day-accent) 55%, #c9981f 100%);
-  border: 1px solid #8c6a12;
-  box-shadow: inset 0 1px 0 rgb(255 248 214 / 0.55), 0 4px 14px rgb(6 9 16 / 0.52);
+  color: #191f2b;
+  background: transparent;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 1px;
+  border-radius: 0;
+  border-image-source: var(--ui-cta-brass);
+  border-image-slice: 30 30 30 30 fill;
+  border-image-width: 14px 18px;
+  border-image-repeat: stretch;
+  box-shadow: none;
+  filter: drop-shadow(0 4px 12px rgb(6 9 16 / 0.58));
 }
-.setup-button--primary:hover:not(:disabled) { filter: brightness(1.08); }
+.setup-button--primary:hover:not(:disabled) {
+  filter: brightness(1.08) drop-shadow(0 6px 16px rgb(6 9 16 / 0.68));
+}
 .setup-button--primary:active:not(:disabled) { transform: translateY(1px); }
 .setup-button--primary:focus-visible { outline-color: var(--day-text); }
 .setup-button--primary:disabled {
   color: var(--day-text-soft);
   background: var(--day-ground-lit);
   border-color: var(--day-iron);
+  border-image: none;
+  border-radius: 3px;
   box-shadow: none;
+  filter: none;
 }
 .setup-button--ghost {
   padding: 0.4rem 0.88rem;

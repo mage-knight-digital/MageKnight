@@ -16,14 +16,10 @@
 
 .pvp-initiation-banner {
   position: relative;
+  top: auto;
   left: auto;
   transform: none;
   max-width: min(92vw, 44em);
-  background: var(--plate-surface);
-  border: 1px solid var(--brass-rim);
-  border-top: 2px solid var(--accent);
-  border-radius: 0 0 var(--radius-md) var(--radius-md);
-  box-shadow: var(--elev-plate), var(--elev-3);
   pointer-events: auto;
 }
 

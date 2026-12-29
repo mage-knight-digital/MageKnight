@@ -78,22 +78,28 @@
   flex-direction: column;
   align-items: center;
   gap: 0.45rem;
-  padding: 0.55rem;
+  padding: 0.82rem;
   font-family: var(--font-ui);
   color: var(--text-primary);
-  background: var(--plate-surface-raised);
-  border: 1px solid var(--brass-rim);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--bevel-highlight), var(--elev-2);
+  background: transparent;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 2px;
+  border-radius: 0;
+  border-image-source: var(--ui-offer-socket);
+  border-image-slice: 44 44 44 44 fill;
+  border-image-width: 16px;
+  border-image-repeat: stretch;
+  box-shadow: none;
+  filter: drop-shadow(0 5px 14px rgb(6 9 16 / 0.62));
   cursor: pointer;
-  transition: transform var(--dur-fast) ease, border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+  transition: transform var(--dur-fast) ease, filter var(--dur-fast) ease;
 }
 
 .draft-at-start__card-btn:hover,
 .draft-at-start__card-btn:focus-visible {
   transform: translateY(-3px);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), var(--elev-3);
+  filter: brightness(1.1) drop-shadow(0 0 8px rgb(239 195 55 / 0.38)) drop-shadow(0 8px 18px rgb(6 9 16 / 0.72));
   outline: none;
 }
 

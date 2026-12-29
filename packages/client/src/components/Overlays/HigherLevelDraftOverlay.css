@@ -97,12 +97,19 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.42rem;
-  padding: 0.5rem;
-  background: var(--plate-surface-raised);
-  border: 1px solid var(--brass-subtle);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--bevel-highlight), var(--elev-1);
+  gap: 0.44rem;
+  padding: 0.82rem;
+  background: transparent;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 2px;
+  border-radius: 0;
+  border-image-source: var(--ui-offer-socket);
+  border-image-slice: 44 44 44 44 fill;
+  border-image-width: 16px;
+  border-image-repeat: stretch;
+  box-shadow: none;
+  filter: drop-shadow(0 4px 12px rgb(6 9 16 / 0.62));
 }
 
 .higher-level-draft__face {
