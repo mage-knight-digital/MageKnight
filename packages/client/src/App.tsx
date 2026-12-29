@@ -162,10 +162,7 @@ export function App() {
   }, []);
 
   const handleExitReplay = useCallback(() => {
-    const params = new URLSearchParams(window.location.search);
-    params.delete(MODE_PARAM);
-    const search = params.toString();
-    window.history.pushState(null, "", buildRootPath(search ? `?${search}` : ""));
+    window.history.pushState(null, "", buildRootPath(window.location.search));
     setReplayArtifact(null);
     setReplayPlayerId(null);
     setReplayArtifactName(null);

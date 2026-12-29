@@ -94,9 +94,11 @@ export function createIntroSettler(params: {
   introPlayedRef: MutableRefObject<boolean>;
   introInProgressRef: MutableRefObject<boolean>;
   hasDeferredHeroUpdateDuringIntroRef: MutableRefObject<boolean>;
+  hasDeferredBoardShapeUpdateDuringIntroRef?: MutableRefObject<boolean>;
   startIntro: (tileCount: number, enemyCount: number) => void;
   emitAnimationEvent: (event: AnimationEvent) => void;
   onFlushDeferredHeroUpdate: () => void;
+  onFlushDeferredBoardShapeUpdate?: () => void;
 }): {
   isSettled: () => boolean;
   isFallbackEmitted: () => boolean;
@@ -121,6 +123,10 @@ export function createIntroSettler(params: {
     if (params.hasDeferredHeroUpdateDuringIntroRef.current) {
       params.hasDeferredHeroUpdateDuringIntroRef.current = false;
       params.onFlushDeferredHeroUpdate();
+    }
+    if (params.hasDeferredBoardShapeUpdateDuringIntroRef?.current) {
+      params.hasDeferredBoardShapeUpdateDuringIntroRef.current = false;
+      params.onFlushDeferredBoardShapeUpdate?.();
     }
   };
 

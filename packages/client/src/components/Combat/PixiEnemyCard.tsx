@@ -58,6 +58,7 @@ export interface EnemyCardTheme {
   readonly moveQuietEdge: number;
   readonly fortifiedBg: number;
   readonly fortifiedEdge: number;
+  readonly fortifiedText: number;
 }
 
 const ENEMY_CARD_THEME_DAY: EnemyCardTheme = {
@@ -71,6 +72,7 @@ const ENEMY_CARD_THEME_DAY: EnemyCardTheme = {
   moveQuietEdge: 0x7a88a0,
   fortifiedBg: 0x2d2821,
   fortifiedEdge: 0x9a8150,
+  fortifiedText: 0xf6e6be,
 };
 
 const ENEMY_CARD_THEME_NIGHT: EnemyCardTheme = {
@@ -84,6 +86,7 @@ const ENEMY_CARD_THEME_NIGHT: EnemyCardTheme = {
   moveQuietEdge: 0x7b8db3,
   fortifiedBg: 0x1b1f2e,
   fortifiedEdge: 0x96a4c2,
+  fortifiedText: 0xeef1f8,
 };
 
 /** Synchronize Pixi combat enemy plate and trim colors with Day (antique brass) vs Night (tarnished silver). */
@@ -92,18 +95,11 @@ export function getEnemyCardTheme(isNight: boolean): EnemyCardTheme {
 }
 
 const COLORS = {
-  PLATE: ENEMY_CARD_THEME_DAY.plate,
-  PLATE_EDGE: ENEMY_CARD_THEME_DAY.plateEdge,
-  PLATE_EDGE_MUTED: ENEMY_CARD_THEME_DAY.plateEdgeMuted,
   TEXT: ENEMY_CARD_THEME_DAY.text,
-  TEXT_QUIET: ENEMY_CARD_THEME_DAY.textQuiet,
   ARMOR_REDUCED: 0x7dd87d,
   ARMOR_INCREASED: 0xd4a574,
   MOVE: 0xefc337,
   MOVE_HOVER: 0xffd95c,
-  MOVE_QUIET: ENEMY_CARD_THEME_DAY.moveQuiet,
-  MOVE_QUIET_HOVER: ENEMY_CARD_THEME_DAY.moveQuietHover,
-  MOVE_QUIET_EDGE: ENEMY_CARD_THEME_DAY.moveQuietEdge,
   MOVE_TEXT: 0x191f2b,
   MOVE_FOCUS: 0xfffdf0,
   PREVIEW_PASS_BG: 0x163829,
@@ -115,8 +111,6 @@ const COLORS = {
   PREVIEW_MUTED_BG: 0x222b3d,
   PREVIEW_MUTED_EDGE: 0x8697b5,
   PREVIEW_MUTED_TEXT: 0xe8eef8,
-  TAG_FORTIFIED_BG: ENEMY_CARD_THEME_DAY.fortifiedBg,
-  TAG_FORTIFIED_EDGE: ENEMY_CARD_THEME_DAY.fortifiedEdge,
   TAG_SIEGE_BG: 0x5a2228,
   TAG_SIEGE_EDGE: 0xd98070,
   TAG_LETHAL_BG: 0x4b1d24,
@@ -377,7 +371,7 @@ export function getEnemyTraitTags(
       icon: "fortified",
       fill: theme.fortifiedBg,
       stroke: theme.fortifiedEdge,
-      textColor: isNight ? 0xeef1f8 : 0xf6e6be,
+      textColor: theme.fortifiedText,
     });
   } else if (enemy.abilities.includes(ABILITY_UNFORTIFIED)) {
     pushUnique({

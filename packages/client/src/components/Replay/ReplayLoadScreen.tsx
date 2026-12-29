@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, type ChangeEvent } from "react";
+import { useState, useCallback, useEffect, useRef, type ChangeEvent } from "react";
 import { UI_ART } from "../../assets/ui";
 import {
   validateReplayArtifact,
@@ -16,15 +16,7 @@ interface ArtifactListEntry {
 
 export interface ReplayLoadScreenProps {
   readonly onLoad: (artifact: ArtifactData, playerId: string, artifactName: string) => void;
-  readonly onBackToMenu?: () => void;
-}
-
-/** Build a Main Menu URL that clears `mode=replay` while preserving other params (e.g. `serverUrl`). */
-export function buildMainMenuHref(search: string): string {
-  const params = new URLSearchParams(search);
-  params.delete("mode");
-  const nextSearch = params.toString();
-  return nextSearch ? `/?${nextSearch}` : "/";
+  readonly onBackToMenu: () => void;
 }
 
 function formatSize(bytes: number): string {
@@ -55,6 +47,7 @@ export function ReplayLoadScreen({ onLoad, onBackToMenu }: ReplayLoadScreenProps
   const [listLoading, setListLoading] = useState(true);
   const [selectedArtifactIndex, setSelectedArtifactIndex] = useState(0);
   const [fetchingArtifact, setFetchingArtifact] = useState(false);
+  const loadRequestIdRef = useRef(0);
 
   // Fetch artifact index on mount
   useEffect(() => {
@@ -90,6 +83,7 @@ export function ReplayLoadScreen({ onLoad, onBackToMenu }: ReplayLoadScreenProps
   const handleLoadFromServer = useCallback(() => {
     const entry = artifactList[selectedArtifactIndex];
     if (!entry) return;
+    const requestId = ++loadRequestIdRef.current;
     setFetchingArtifact(true);
     setError(null);
     const params = new URLSearchParams({ dir: String(entry.dir), path: entry.path });
@@ -99,12 +93,17 @@ export function ReplayLoadScreen({ onLoad, onBackToMenu }: ReplayLoadScreenProps
         return res.json();
       })
       .then((data) => {
+        if (loadRequestIdRef.current !== requestId) return;
         loadArtifactData(data, entry.path.split("/").pop() ?? entry.path);
       })
       .catch(() => {
+        if (loadRequestIdRef.current !== requestId) return;
         setError("Failed to load artifact from server.");
       })
-      .finally(() => setFetchingArtifact(false));
+      .finally(() => {
+        if (loadRequestIdRef.current !== requestId) return;
+        setFetchingArtifact(false);
+      });
   }, [artifactList, selectedArtifactIndex, loadArtifactData]);
 
   // Load from file picker
@@ -112,10 +111,13 @@ export function ReplayLoadScreen({ onLoad, onBackToMenu }: ReplayLoadScreenProps
     (e: ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      const requestId = ++loadRequestIdRef.current;
+      setFetchingArtifact(false);
       setError(null);
 
       const reader = new FileReader();
       reader.onload = () => {
+        if (loadRequestIdRef.current !== requestId) return;
         try {
           const data = JSON.parse(reader.result as string);
           loadArtifactData(data, file.name);
@@ -136,16 +138,14 @@ export function ReplayLoadScreen({ onLoad, onBackToMenu }: ReplayLoadScreenProps
   }, [artifact, selectedPlayer, fileName, onLoad]);
 
   const handleResetArtifact = useCallback(() => {
+    loadRequestIdRef.current += 1;
+    setFetchingArtifact(false);
     setArtifact(null);
     setPlayerIds([]);
     setSelectedPlayer("");
     setFileName(null);
     setError(null);
   }, []);
-
-  const mainMenuHref = buildMainMenuHref(
-    typeof window !== "undefined" ? window.location.search : ""
-  );
 
   return (
     <div className="replay-load-screen">
@@ -161,22 +161,13 @@ export function ReplayLoadScreen({ onLoad, onBackToMenu }: ReplayLoadScreenProps
               />
               <span>Mage Knight Archive</span>
             </span>
-            {onBackToMenu ? (
-              <button
-                type="button"
-                className="replay-load-screen__back-button"
-                onClick={onBackToMenu}
-              >
-                Main Menu
-              </button>
-            ) : (
-              <a
-                className="replay-load-screen__back-button"
-                href={mainMenuHref}
-              >
-                Main Menu
-              </a>
-            )}
+            <button
+              type="button"
+              className="replay-load-screen__back-button"
+              onClick={onBackToMenu}
+            >
+              Main Menu
+            </button>
           </div>
 
           <div className="replay-load-screen__masthead">
