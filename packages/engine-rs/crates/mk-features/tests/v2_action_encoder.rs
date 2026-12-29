@@ -1974,9 +1974,9 @@ fn run_fuzz_playout(mut state: GameState, mut policy_rng: RngState, max_steps: u
             .expect("non-empty legal actions");
         let chosen = legal.actions[choice_idx].clone();
         let epoch = state.action_epoch;
-        if apply_legal_action(&mut state, &mut undo, actor_idx, &chosen, epoch).is_err() {
-            break;
-        }
+        apply_legal_action(&mut state, &mut undo, actor_idx, &chosen, epoch).unwrap_or_else(
+            |err| panic!("{label} step={step_num} actor={actor_idx} action={chosen:?} failed: {err:?}"),
+        );
     }
 }
 
