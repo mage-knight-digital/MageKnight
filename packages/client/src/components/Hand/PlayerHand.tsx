@@ -9,6 +9,7 @@ import { computeHandCompaction, shouldShowExpandHandHint } from "./handFan";
 import type { CardId, ManaColor, PlayableCard, SidewaysAs } from "@mage-knight/shared";
 import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
+import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useViewport } from "../../hooks/useViewport";
@@ -428,6 +429,14 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
     setShowDraftedAas((prev) => !prev);
   }, []);
 
+  const handleCloseDraftedAas = useCallback(() => {
+    setShowDraftedAas(false);
+  }, []);
+
+  const hasOpenDraftedAas = showDraftedAas && (player?.draftedAaCards?.length ?? 0) > 0;
+  useRegisterOverlay(hasOpenDraftedAas);
+  useEscapeKey(hasOpenDraftedAas, handleCloseDraftedAas);
+
   const effectiveCommandTokens = player ? getEffectiveCommandSlots(player) : 0;
   const playerUnitCount = player?.units.length ?? 0;
   const playerCommandTokens = player?.commandTokens ?? 0;
@@ -610,6 +619,8 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
           activations={unitActions}
           openUnitId={openUnitId}
           onOpenChange={handleOpenUnit}
+          inCombat={state.combat != null}
+          isParleying={isParleying}
         />
       )}
 

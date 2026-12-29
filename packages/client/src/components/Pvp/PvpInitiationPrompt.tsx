@@ -11,8 +11,10 @@ import { hexKey } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { extractInitiatePvpActions, extractMoveTargets } from "../../rust/legalActionUtils";
 import { SITE_TYPE_KEEP, SITE_TYPE_MAGE_TOWER } from "../../rust/types";
+import { getTopHudGapBannerStyle } from "../../utils/topGapLayout";
 import { formatPlayerHeroName } from "./pvpDisplayUtils";
 import "../Overlays/HexCostReductionOverlay.css";
 import "./PvpCombat.css";
@@ -31,7 +33,10 @@ export function PvpInitiationPrompt() {
     [legalActions],
   );
 
-  if (!state || state.pvpCombat || !isMyTurn || initiateOptions.length === 0) {
+  const isVisible = Boolean(state && !state.pvpCombat && isMyTurn && initiateOptions.length > 0);
+  const hud = useTopHudGap(isVisible);
+
+  if (!state || !isVisible) {
     return null;
   }
 
@@ -43,7 +48,12 @@ export function PvpInitiationPrompt() {
 
   return (
     <div className="pvp-shell" data-testid="pvp-initiation-prompt">
-      <div className="map-prompt pvp-initiation-banner" role="region" aria-label="Player vs Player initiation">
+      <div
+        className="map-prompt pvp-initiation-banner"
+        style={getTopHudGapBannerStyle(hud)}
+        role="region"
+        aria-label="Player vs Player initiation"
+      >
         <h2 className="map-prompt__title">Rival on your space</h2>
         <p className="map-prompt__note">
           {isFortifiedSite

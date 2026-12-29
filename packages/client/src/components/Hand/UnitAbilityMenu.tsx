@@ -32,11 +32,13 @@ import {
   type UnitAbility,
   type UnitAbilityType,
 } from "@mage-knight/shared";
+import { useOptionalRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import type { UnitActivation } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
 import { playSound } from "../../utils/audioManager";
 import { ELEMENT_DISPLAY_NAMES } from "../../utils/elementDisplay";
+import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import { observeElementsResize } from "../../utils/observeResize";
 import { ChoicePlates } from "../ChoicePlates";
 
@@ -227,6 +229,13 @@ function describeUnitStats(level: number, armor: number, resistances?: readonly 
   return `${base}, resists ${resistList}`;
 }
 
+function clearInlineMenuPosition(el: HTMLElement): void {
+  el.style.left = "";
+  el.style.top = "";
+  el.style.bottom = "";
+  el.style.transform = "";
+}
+
 export function UnitAbilityMenu({
   unitInstanceId,
   unitId,
@@ -237,6 +246,7 @@ export function UnitAbilityMenu({
 }: UnitAbilityMenuProps) {
   const { sendAction } = useGame();
   const menuRef = useRef<HTMLDivElement>(null);
+  useOptionalRegisterOverlay(true);
 
   const unitDef = getUnit(unitId);
   const abilityItems = useMemo(
@@ -245,10 +255,16 @@ export function UnitAbilityMenu({
   );
 
   // Position the portaled menu above the clicked unit button while clamping strictly clear
-  // of HeroMat (left) and TurnPlate (right) at z-index 260.
+  // of HeroMat (left) and TurnPlate (right) at z-index 260. Always clear inline offsets when
+  // switching back to viewport placement or unmounting so resize never clips off-screen.
   useLayoutEffect(() => {
     const el = menuRef.current;
-    if (!el || placement === "viewport" || typeof document === "undefined") return;
+    if (!el) return;
+    if (placement === "viewport" || typeof document === "undefined") {
+      clearInlineMenuPosition(el);
+      el.dataset["placement"] = "viewport";
+      return;
+    }
 
     const updatePosition = () => {
       const anchor = Array.from(
@@ -291,6 +307,7 @@ export function UnitAbilityMenu({
       if (resizeRafId !== null) window.cancelAnimationFrame(resizeRafId);
       window.removeEventListener("resize", handleWindowResize);
       stopObserving();
+      clearInlineMenuPosition(el);
     };
   }, [placement, unitInstanceId, abilityItems.length]);
 
@@ -313,15 +330,17 @@ export function UnitAbilityMenu({
     return () => document.removeEventListener("mousedown", handleClickOutside, true);
   }, [onClose, unitInstanceId]);
 
-  // Handle Escape key to close
+  // Handle Escape key to close (capture phase prevents lower overlays from also reacting)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (isUnhandledEscapeKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [onClose]);
 
   const handleSelect = useCallback(

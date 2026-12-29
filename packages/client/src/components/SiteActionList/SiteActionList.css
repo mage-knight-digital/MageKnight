@@ -9,9 +9,12 @@
 .site-action-list {
   position: fixed;
   z-index: 1001;
+  box-sizing: border-box;
   display: grid;
   gap: 0.28em;
-  max-width: 22em;
+  max-width: min(22em, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   margin: 0;
   padding: 0.52em;
   font-family: var(--font-ui);

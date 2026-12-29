@@ -3,7 +3,9 @@
  */
 
 import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { useOptionalRegisterOverlay } from "../../contexts/OverlayContext";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
+import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import { observeElementsResize } from "../../utils/observeResize";
 import { TERRAIN_COST_TABLE } from "../GameBoard/moveRiskPreview";
 import "./HotkeyHelp.css";
@@ -63,11 +65,12 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
   const heldKeyboard = useHeldKeyboard();
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [canScrollDown, setCanScrollDown] = useState(false);
+  useOptionalRegisterOverlay(true);
 
   // Close on Escape and block table shortcuts (Ctrl+Z, W, 1-4, L, etc.) behind the modal.
   useEffect(() => {
     const handleModalKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (isUnhandledEscapeKey(e)) {
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -80,18 +83,19 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
     };
 
     const handleWindowKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (isUnhandledEscapeKey(e)) {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
 
     const modal = heldKeyboard.ref.current;
     modal?.addEventListener("keydown", handleModalKeyDown);
-    window.addEventListener("keydown", handleWindowKeyDown);
+    window.addEventListener("keydown", handleWindowKeyDown, true);
     return () => {
       modal?.removeEventListener("keydown", handleModalKeyDown);
-      window.removeEventListener("keydown", handleWindowKeyDown);
+      window.removeEventListener("keydown", handleWindowKeyDown, true);
     };
   }, [onClose, heldKeyboard.ref]);
 

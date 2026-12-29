@@ -12,6 +12,7 @@ import type { ClientCombatEnemy, ClientCombatState, ClientFactionLeaderState } f
 import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { useViewport } from "../../hooks/useViewport";
 import { CARD_FAN_BASE_SCALE } from "../../utils/cardFanLayout";
 import { observeElementsResize } from "../../utils/observeResize";
@@ -447,6 +448,14 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
     return summary.totalDamage > 0 ? summary : null;
   }, [phase, combat]);
 
+  const topHud = useTopHudGap(Boolean(interactiveCombat));
+  const interactiveTopY = (measuredPhaseBottom ?? estimatePhaseTrackBottom(viewport)) + 8;
+  const interactiveBannerStyle = {
+    top: `${interactiveTopY}px`,
+    left: `${topHud.gap.center}px`,
+    maxWidth: `${topHud.gap.width}px`,
+  };
+
   return (
     <div data-testid="combat-overlay" data-enemy-controls-bottom={enemyControlsBottomY}>
       <PixiScreenEffects activeEffect={effect} effectKey={count} />
@@ -463,6 +472,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
       {interactiveCombat && interactiveColorOptions.length > 0 && (
         <div
           className="interactive-combat-banner"
+          style={interactiveBannerStyle}
           role="region"
           aria-label="Interactive Combat Die Selection"
           data-testid="interactive-combat-picker"
@@ -493,6 +503,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
       {interactiveCombat && interactiveColorOptions.length === 0 && (
         <div
           className="interactive-combat-badge"
+          style={interactiveBannerStyle}
           role="status"
           data-testid="interactive-combat-status"
         >

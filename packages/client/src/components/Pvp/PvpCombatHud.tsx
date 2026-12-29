@@ -7,7 +7,9 @@
 import { useMemo } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { extractBannerFearActions } from "../../rust/legalActionUtils";
+import { getTopHudGapBannerStyle } from "../../utils/topGapLayout";
 import {
   PVP_ATTENDANCE_FULL,
   PVP_PHASE_DEFENDER_ATTENDANCE,
@@ -37,7 +39,9 @@ export function PvpCombatHud() {
   );
 
   const pvp = state?.pvpCombat;
-  if (!state || !pvp || pvp.phase === PVP_PHASE_DEFENDER_ATTENDANCE) {
+  const isVisible = Boolean(state && pvp && pvp.phase !== PVP_PHASE_DEFENDER_ATTENDANCE);
+  const hud = useTopHudGap(isVisible);
+  if (!state || !pvp || !isVisible) {
     return null;
   }
 
@@ -90,6 +94,7 @@ export function PvpCombatHud() {
     <div className="pvp-shell pvp-shell--hud">
       <section
         className="pvp-hud"
+        style={getTopHudGapBannerStyle(hud)}
         aria-label="PvP combat status"
         data-testid="pvp-phase-banner"
       >

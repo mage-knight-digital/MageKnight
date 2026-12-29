@@ -6,14 +6,15 @@
   top: 0.35em;
   left: 50%;
   z-index: 160;
+  box-sizing: border-box;
   display: grid;
   justify-items: center;
   gap: 0.16em;
-  min-width: min(28em, 88vw);
+  min-width: min(22em, 88vw);
   max-width: min(44em, 92vw);
-  padding: 1.35em 2.8em 1.05em;
+  padding: 1.35em 2.4em 1.05em;
   font-family: var(--font-ui);
-  font-size: var(--table-unit);
+  font-size: max(12px, var(--table-unit));
   text-align: center;
   color: #f6f1db;
   background: var(--ui-overlay-banner) center / 100% 100% no-repeat;

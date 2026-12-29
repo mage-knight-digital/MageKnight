@@ -13,6 +13,8 @@ import { useOverlayFlags } from "../../contexts/OverlayContext";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
+import { getTopHudGapBannerStyle } from "../../utils/topGapLayout";
 import {
   extractAddRampagingHexTargets,
   extractConfirmRampagingChallenge,
@@ -109,6 +111,7 @@ export const RampagingChallengeOverlay = memo(function RampagingChallengeOverlay
     () => buildRampagingChallengeModel(state, player, legalActions),
     [state, player, legalActions],
   );
+  const hud = useTopHudGap(model.isActive);
 
   const handleUndo = useCallback(() => {
     if (model.undoAction) sendAction(model.undoAction, epoch);
@@ -130,7 +133,11 @@ export const RampagingChallengeOverlay = memo(function RampagingChallengeOverlay
       className="rampaging-challenge-shell"
       data-testid="rampaging-challenge-overlay"
     >
-      <div className="map-prompt rampaging-challenge-banner" role="status">
+      <div
+        className="map-prompt rampaging-challenge-banner"
+        style={getTopHudGapBannerStyle(hud)}
+        role="status"
+      >
         <h2 className="map-prompt__title">{model.title}</h2>
         <p className="map-prompt__note">
           Click highlighted rampaging hexes on the map or choose below to add them to combat.

@@ -1516,17 +1516,32 @@ button.setup-choice:hover:not(.is-selected) {
 
 .setup-march {
   grid-template-columns: clamp(24rem, 44vw, 46rem) minmax(0, 1fr);
-  /* Explicit max-content tracks guarantee row 2 never shrinks under row 3 actions when expanded. */
-  grid-template-rows: max-content max-content minmax(max-content, 1fr);
-  grid-template-areas: "brief map" "heroes map" "actions map";
+  /* Pin actions row cleanly above the bottom fold while brief + party scroll independently. */
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "body map" "actions map";
+  overflow: hidden;
+}
+.setup-march__body {
+  grid-area: body;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(0.45rem, 1.2vh, 0.85rem);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 0.65rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--day-brass-rim) transparent;
+}
+.setup-march__body[data-can-scroll-down="true"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2rem), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2rem), transparent 100%);
 }
 .setup-march .setup-adventure__map-frame {
-  position: sticky;
-  top: 0;
-  max-height: calc(100vh - 4rem);
+  height: 100%;
+  max-height: 100%;
 }
-.setup-march__brief { grid-area: brief; display: grid; gap: clamp(0.45rem, 1.2vh, 0.85rem); padding: clamp(0.5rem, 1.8vh, 1.45rem) 0 clamp(0.4rem, 1.1vh, 0.8rem) var(--day-gutter); }
+.setup-march__brief { display: grid; gap: clamp(0.45rem, 1.2vh, 0.85rem); padding: clamp(0.5rem, 1.8vh, 1.45rem) 0 clamp(0.25rem, 0.8vh, 0.6rem) var(--day-gutter); }
 .setup-march .setup-feature__title {
   font-size: clamp(1.85rem, min(3.1vw, 4.9vh), 3.1rem);
 }
@@ -1664,7 +1679,6 @@ button.setup-choice:hover:not(.is-selected) {
   color: var(--day-text);
 }
 .setup-march__party {
-  grid-area: heroes;
   min-height: max-content;
   display: flex;
   flex-direction: column;
@@ -1720,14 +1734,24 @@ button.setup-choice:hover:not(.is-selected) {
 /* Rests seamlessly on the war-table without an abrupt mid-screen dark box seam. */
 .setup-march__actions {
   grid-area: actions;
-  align-self: start;
+  align-self: end;
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 1rem;
-  padding: clamp(0.5rem, 1.4vh, 1rem) 0 clamp(0.55rem, 1.8vh, 1.25rem) var(--day-gutter);
+  gap: 0.55rem 1rem;
+  padding: clamp(0.55rem, 1.3vh, 0.9rem) 0 clamp(0.55rem, 1.6vh, 1.1rem) var(--day-gutter);
   background: none;
   border-top: 0;
+}
+.setup-march__scroll-cue {
+  flex: 1 0 100%;
+  font-family: var(--day-font-text);
+  font-size: max(12px, 0.82rem);
+  font-style: italic;
+  line-height: 1.2;
+  color: var(--day-brass);
+  pointer-events: none;
 }
 .setup-march__actions::before {
   content: "";

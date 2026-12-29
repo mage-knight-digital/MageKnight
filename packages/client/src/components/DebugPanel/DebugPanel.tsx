@@ -9,10 +9,12 @@
  * - Playtest (dev + local session only): TrainingScenario fixture launcher (custom seed, exploration/combat drills)
  */
 
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { useOptionalRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { SESSION_MODE_LOCAL } from "../../rust";
+import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import { AudioTab } from "./AudioTab";
 import { ClientStateTab } from "./ClientStateTab";
 import { DisplayTab } from "./DisplayTab";
@@ -50,6 +52,20 @@ export function DebugPanel({ devEnabled = Boolean(import.meta.env.DEV), toggleHo
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>(DEBUG_TAB.CLIENT_STATE);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  useOptionalRegisterOverlay(Boolean(state) && isOpen);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEscape = (event: globalThis.KeyboardEvent) => {
+      if (isUnhandledEscapeKey(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        setIsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleEscape, true);
+    return () => window.removeEventListener("keydown", handleEscape, true);
+  }, [isOpen]);
 
   if (!state) return null;
 

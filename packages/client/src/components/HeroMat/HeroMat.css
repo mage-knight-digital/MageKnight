@@ -45,18 +45,21 @@
   bottom: 100%;
   display: flex;
   flex-wrap: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 25.5em);
   gap: 2px;
 }
 
 .hero-mat__tab {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  gap: 0.36em;
+  gap: 0.34em;
   min-height: 32px;
-  padding: 0.35em 0.85em 0.4em;
+  padding: 0.32em 0.68em 0.36em;
   font-family: var(--font-ui);
-  font-size: max(12px, 1em);
+  font-size: max(12px, 0.96em);
   font-weight: 500;
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.2;
@@ -72,7 +75,7 @@
 }
 
 .hero-mat__tab--attention {
-  padding-inline: 0.68em;
+  padding-inline: 0.56em;
 }
 .hero-mat__tab--attention:not([aria-pressed="true"]) {
   color: var(--text-primary);
@@ -222,8 +225,8 @@
 .hero-mat__closer--card {
   left: 0;
   right: auto;
-  width: max-content;
-  max-width: min(29em, calc(100vw - 1.5rem));
+  width: 100%;
+  max-width: min(25em, calc(100vw - 1.5rem));
   padding: 0;
   overflow: hidden;
 }
@@ -238,9 +241,8 @@
   flex-direction: column;
   justify-content: center;
   gap: 0.28em;
-  flex: 1 1 14em;
-  width: 14.5em;
-  min-width: 12em;
+  flex: 1 1 0;
+  min-width: 0;
   box-sizing: border-box;
   padding: 0.65em 0.8em 0.75em;
   background: var(--parchment-surface);

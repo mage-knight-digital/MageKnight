@@ -46,6 +46,10 @@ const CARD_GAP_SHARE = 0.09;
 const ROW_MARGIN_SHARE = 0.2;
 /** Vertical padding around played cards inside the leather tray mat. */
 export const PLAYED_CARD_TRAY_PAD_Y = 10;
+/** Minimum rendered height of the leather play-area tray mat (matches PixiPlayArea TRAY_MAT_MIN_H). */
+export const PLAYED_CARD_TRAY_MIN_HEIGHT = 88;
+/** Visual margin accounting for effect-badge/border envelope on compact screens. */
+export const PLAYED_CARD_EFFECT_BADGE_ALLOWANCE = 10;
 
 export interface PlayedCard {
   /** Tells copies of the same card apart, and survives other cards joining the row. */
@@ -312,7 +316,10 @@ export function getPlayedCardTrayTopY(
     ? Math.max(handHeight, getTableUnit(viewport) * 14)
     : handHeight;
   const centerY = Math.max(margin + baseHeight / 2, viewport.height - bottomClearance - margin - baseHeight / 2);
-  return Math.max(0, Math.round(centerY - baseHeight / 2 - PLAYED_CARD_TRAY_PAD_Y));
+  const trayHalfHeight =
+    Math.max(PLAYED_CARD_TRAY_MIN_HEIGHT / 2, baseHeight / 2 + PLAYED_CARD_TRAY_PAD_Y) +
+    PLAYED_CARD_EFFECT_BADGE_ALLOWANCE;
+  return Math.max(0, Math.round(centerY - trayHalfHeight));
 }
 
 /** One row between the corner plates: just above the hand, or at the table's edge when the hand is away. */

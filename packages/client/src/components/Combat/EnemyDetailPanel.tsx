@@ -12,9 +12,11 @@ import type { EnemyAbilityType, EnemyDefinition, Element } from "@mage-knight/sh
 import { ABILITY_DESCRIPTIONS, RESISTANCE_DESCRIPTIONS, ENEMIES } from "@mage-knight/shared";
 import type { ResistanceType } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../../rust";
+import { useOptionalRegisterOverlay } from "../../contexts/OverlayContext";
 import { GameIcon, type GameIconType } from "../Icons";
 import { TABLE_GLYPH_FORTIFIED, TABLE_GLYPH_UNFORTIFIED } from "../TableGlyph";
 import { getElementInfo, getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
+import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import { observeElementsResize } from "../../utils/observeResize";
 import { assetUrl, getEnemyImageUrl } from "../../assets/assetPaths";
 import "./EnemyDetailPanel.css";
@@ -73,6 +75,7 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
   const isArmorModified = effectiveArmor !== enemy.armor;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollDown, setCanScrollDown] = useState(false);
+  useOptionalRegisterOverlay(true);
 
   // Track overflow dynamically so long enemy rule sheets display a bottom scroll-fade & cue.
   useEffect(() => {
@@ -93,15 +96,17 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
     };
   }, [enemy.enemyId, enemy.abilities.length, activeResistances.length, strippedResistances.length]);
 
-  // Handle ESC key to close
+  // Handle ESC key to close (capture phase prevents underlying combat/table listeners from also reacting)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (isUnhandledEscapeKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [onClose]);
 
   return createPortal(

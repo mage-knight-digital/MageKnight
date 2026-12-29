@@ -21,6 +21,17 @@ export interface TopHudMetrics {
   readonly bottomPlatesTop: number;
 }
 
+/** Inline positioning anchoring a fixed top-center banner strictly inside RoundBoard <-> ManaSource. */
+export function getTopHudGapBannerStyle(hud: TopHudMetrics): {
+  readonly left: string;
+  readonly maxWidth: string;
+} {
+  return {
+    left: `${hud.gap.center}px`,
+    maxWidth: `${hud.gap.width}px`,
+  };
+}
+
 export function computeTopGapBounds(
   viewportWidth: number,
   leftBarRight: number,

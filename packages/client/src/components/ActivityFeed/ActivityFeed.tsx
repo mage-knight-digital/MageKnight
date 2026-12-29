@@ -11,11 +11,15 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { useCombatEnemyControlsBottom } from "../../utils/combatLayoutSync";
+import { isEditableHotkeyTarget, isUnhandledEscapeKey } from "../../utils/hotkeys";
+import { observeElementsResize } from "../../utils/observeResize";
 import "./ActivityFeed.css";
 
 const MAX_MESSAGES = 50;
 const COMBAT_CHRONICLE_MIN_HEIGHT = 68;
-const COMBAT_CHRONICLE_CLEARANCE = 12;
+const CHRONICLE_MIN_HEIGHT = 88;
+const CHRONICLE_TOP_CLEARANCE = 12;
+const CHRONICLE_VIEWPORT_TOP_MIN = 8;
 
 const CHRONICLE_PANEL_ID = "activity-feed-chronicle" as const;
 const CHRONICLE_TOGGLE_LABEL = "Chronicle" as const;
@@ -32,8 +36,30 @@ export function computeCombatChronicleMaxHeight(
   }
   return Math.max(
     COMBAT_CHRONICLE_MIN_HEIGHT,
-    Math.floor(toggleTopY - enemyControlsBottomY - COMBAT_CHRONICLE_CLEARANCE),
+    Math.floor(toggleTopY - enemyControlsBottomY - CHRONICLE_TOP_CLEARANCE),
   );
+}
+
+/**
+ * Compute dynamic max-height for the expanded Chronicle across both Exploration and Combat
+ * so `.activity-feed__messages` never overlaps `ManaSourceOverlay`, combat enemy plates,
+ * or clips past the top viewport edge.
+ */
+export function computeChronicleMaxHeight(params: {
+  readonly toggleTopY: number;
+  readonly sourceBottomY?: number | null;
+  readonly combatEnemyBottomY?: number | null;
+}): number | undefined {
+  const { toggleTopY, sourceBottomY, combatEnemyBottomY } = params;
+  if (toggleTopY <= 0) return undefined;
+  const sourceFloor = sourceBottomY && sourceBottomY > 0 ? sourceBottomY + CHRONICLE_TOP_CLEARANCE : CHRONICLE_VIEWPORT_TOP_MIN;
+  const combatFloor =
+    combatEnemyBottomY && combatEnemyBottomY > 0
+      ? combatEnemyBottomY + CHRONICLE_TOP_CLEARANCE
+      : CHRONICLE_VIEWPORT_TOP_MIN;
+  const ceilingY = Math.max(CHRONICLE_VIEWPORT_TOP_MIN, sourceFloor, combatFloor);
+  const minHeight = combatEnemyBottomY && combatEnemyBottomY > 0 ? COMBAT_CHRONICLE_MIN_HEIGHT : CHRONICLE_MIN_HEIGHT;
+  return Math.max(minHeight, Math.floor(toggleTopY - ceilingY));
 }
 
 function getPendingManaPaymentLabel(
@@ -64,7 +90,7 @@ export const ActivityFeed = memo(function ActivityFeed() {
   const overlay = useOptionalOverlay();
   const viewport = useViewport();
   const [collapsed, setCollapsed] = useState(true);
-  const [combatMaxHeight, setCombatMaxHeight] = useState<number | undefined>(undefined);
+  const [dynamicMaxHeight, setDynamicMaxHeight] = useState<number | undefined>(undefined);
   const asideRef = useRef<HTMLElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inCombat = state?.combat != null;
@@ -105,33 +131,57 @@ export const ActivityFeed = memo(function ActivityFeed() {
     });
   }, [messages, pendingManaLabel, collapsed]);
 
-  // Measure enemy controls bottom in combat so expanding the Chronicle never covers enemy buttons.
+  // Measure top-HUD & enemy controls bottom whenever expanded so Chronicle never overlaps
+  // ManaSourceOverlay in Exploration/Parley or enemy buttons in Combat.
   useLayoutEffect(() => {
-    if (collapsed || !inCombat) return;
+    if (collapsed) return;
     const aside = asideRef.current;
     if (!aside) return;
-    const toggleTop = aside.getBoundingClientRect().top;
-    const next = computeCombatChronicleMaxHeight(toggleTop, combatEnemyBottomY);
-    setCombatMaxHeight((prev) => (prev === next ? prev : next));
+
+    const updateMaxHeight = () => {
+      const toggleTop = aside.getBoundingClientRect().top;
+      const sourceRect = document.querySelector(".mana-source-overlay")?.getBoundingClientRect();
+      const sourceBottom = sourceRect && sourceRect.height > 0 ? Math.ceil(sourceRect.bottom) : 0;
+      const next = computeChronicleMaxHeight({
+        toggleTopY: toggleTop,
+        sourceBottomY: sourceBottom,
+        combatEnemyBottomY: inCombat ? combatEnemyBottomY : null,
+      });
+      setDynamicMaxHeight((prev) => (prev === next ? prev : next));
+    };
+
+    updateMaxHeight();
+    const stopObserving = observeElementsResize(
+      [
+        aside,
+        document.querySelector(".turn-plate"),
+        document.querySelector(".mana-source-overlay"),
+      ],
+      updateMaxHeight,
+    );
+    return stopObserving;
   }, [collapsed, inCombat, combatEnemyBottomY, viewport.width, viewport.height]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const hasDetailDialog =
         typeof document !== "undefined" &&
-        document.querySelector(".enemy-detail-backdrop, .hotkey-help__overlay") !== null;
-      if (e.key === "Escape" && !collapsed && !e.defaultPrevented && !hasModalAboveTable && !hasDetailDialog) {
+        document.querySelector(
+          ".enemy-detail-backdrop, .hotkey-help__overlay, .debug-panel, .unit-ability-menu, .draft-at-start-popover",
+        ) !== null;
+      const isModalOpen = hasModalAboveTable || hasDetailDialog;
+      if (isUnhandledEscapeKey(e) && !collapsed && !isModalOpen) {
         e.preventDefault();
         setCollapsed(true);
         return;
       }
       if (
-        e.key === "l" &&
+        (e.key === "l" || e.key === "L") &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
-        !(e.target instanceof HTMLInputElement) &&
-        !(e.target instanceof HTMLTextAreaElement)
+        !isModalOpen &&
+        !isEditableHotkeyTarget(e.target)
       ) {
         setCollapsed((c) => !c);
       }
@@ -162,9 +212,9 @@ export const ActivityFeed = memo(function ActivityFeed() {
   ]
     .filter(Boolean)
     .join(" ");
-  const activeCombatMaxHeight = !collapsed && inCombat ? combatMaxHeight : undefined;
+  const activeMaxHeight = !collapsed ? dynamicMaxHeight : undefined;
   const messagesStyle: CSSProperties | undefined =
-    activeCombatMaxHeight !== undefined ? { maxHeight: `${activeCombatMaxHeight}px` } : undefined;
+    activeMaxHeight !== undefined ? { maxHeight: `${activeMaxHeight}px` } : undefined;
 
   return (
     <aside ref={asideRef} className={asideClassName} aria-label="Game chronicle">

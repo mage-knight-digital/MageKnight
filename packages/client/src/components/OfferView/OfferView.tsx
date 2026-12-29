@@ -19,7 +19,7 @@ import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { useViewport } from "../../hooks/useViewport";
-import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
+import { isEditableHotkeyTarget, isUnhandledEscapeKey, matchesHotkey } from "../../utils/hotkeys";
 import { observeElementsResize } from "../../utils/observeResize";
 import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
 import type { ClientGameState } from "../../rust/types";
@@ -129,6 +129,7 @@ function OfferTable({
   const viewport = useViewport();
   const hud = useTopHudGap(!isRewardMode);
   const headerRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Partial<Record<OfferPane, HTMLButtonElement | null>>>({});
   const [headerMetrics, setHeaderMetrics] = useState({
     height: OFFER_HEADER_FALLBACK_HEIGHT,
     bottom: OFFER_TOP_SAFE_MIN + OFFER_HEADER_FALLBACK_HEIGHT,
@@ -189,12 +190,22 @@ function OfferTable({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isEditableHotkeyTarget(event.target)) return;
       if (activeRecruitSlotChoice) {
-        if (matchesHotkey(event, ["escape"], ["Escape"])) setRecruitSlotSelection(null);
+        if (isUnhandledEscapeKey(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          setRecruitSlotSelection(null);
+        }
         return;
       }
       const offer = OFFERS.find(({ hotkey, code }) => matchesHotkey(event, [hotkey], [code]));
-      if (offer) setPane(offer.pane);
-      else if (!isRewardMode && matchesHotkey(event, ["escape"], ["Escape"])) onClose();
+      if (offer) {
+        setPane(offer.pane);
+        tabRefs.current[offer.pane]?.focus();
+      } else if (!isRewardMode && isUnhandledEscapeKey(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -382,8 +393,12 @@ function OfferTable({
             {OFFERS.map((offer) => (
               <button
                 key={offer.pane}
+                ref={(el) => {
+                  tabRefs.current[offer.pane] = el;
+                }}
                 type="button"
                 className="offer-view__tab"
+                data-offer-pane={offer.pane}
                 aria-pressed={offer.pane === pane}
                 onClick={() => setPane(offer.pane)}
                 onMouseEnter={() => warmOfferPaneSheets(offer.pane, state?.offers)}

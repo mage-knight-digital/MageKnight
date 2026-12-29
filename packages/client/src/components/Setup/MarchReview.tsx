@@ -5,7 +5,7 @@
  * on the right, and one button to begin.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   CustomMapConfig,
   DayNightSequenceConfig,
@@ -55,6 +55,7 @@ import {
   hasCustomMapOverride,
 } from "@mage-knight/shared";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
+import { observeElementsResize } from "../../utils/observeResize";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import { HERO_STARTING_DECK_SIZE, MANA_LABEL, metaFor } from "./heroMeta";
 import { ScenarioMapPreview } from "./ScenarioMapPreview";
@@ -178,6 +179,8 @@ export function MarchReview({
 }: MarchReviewProps) {
   const [showAllRuleNotes, setShowAllRuleNotes] = useState(false);
   const [inspectedRuleId, setInspectedRuleId] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollDown, setCanScrollDown] = useState(false);
 
   const party = seats.filter((seat): seat is HeroId => seat !== null);
   const nonStandardDayNight = getNonStandardDayNightSequence(dayNightSequence);
@@ -384,8 +387,30 @@ export function MarchReview({
     [activeRules, inspectedRuleId]
   );
 
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const syncScroll = () => {
+      const hasMore = el.scrollHeight - el.clientHeight - el.scrollTop > 8;
+      setCanScrollDown((prev) => (prev === hasMore ? prev : hasMore));
+    };
+    syncScroll();
+    el.addEventListener("scroll", syncScroll, { passive: true });
+    const stopObserving = observeElementsResize([el], syncScroll);
+    return () => {
+      el.removeEventListener("scroll", syncScroll);
+      stopObserving();
+    };
+  }, [activeRules.length, showAllRuleNotes, party.length, auctionHeroes]);
+
   return (
     <div className="setup-beat setup-beat--enter setup-march">
+      <div
+        className="setup-march__body"
+        ref={bodyRef}
+        data-can-scroll-down={canScrollDown ? "true" : undefined}
+        data-testid="march-scroll-body"
+      >
       <section className="setup-march__brief">
         <h1 className="setup-feature__title">{scenario.title}</h1>
         <dl className="setup-feature__facts">
@@ -563,8 +588,14 @@ export function MarchReview({
           </section>
         </div>
       )}
+      </div>
 
       <div className="setup-march__actions">
+        {canScrollDown && (
+          <span className="setup-march__scroll-cue" aria-hidden="true" data-testid="march-scroll-cue">
+            Scroll details above
+          </span>
+        )}
         <button
           type="button"
           className="setup-button setup-button--primary"

@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { extractManaSearchOptions } from "../../rust/legalActionUtils";
 import {
   PENDING_KIND_MANA_SEARCH,
@@ -117,6 +118,8 @@ export interface ManaSearchViewProps {
 }
 
 export function ManaSearchView({ model, epoch, onDispatch }: ManaSearchViewProps) {
+  const hud = useTopHudGap(model.mode === "initiate");
+
   if (model.mode === "hidden") {
     return null;
   }
@@ -127,6 +130,7 @@ export function ManaSearchView({ model, epoch, onDispatch }: ManaSearchViewProps
       <button
         type="button"
         className="mana-search"
+        style={hud.sourceBottom > 0 ? { top: `${hud.sourceBottom + 6}px` } : undefined}
         data-testid="mana-search-initiate-btn"
         onClick={() => onDispatch(initiateAction, epoch)}
       >

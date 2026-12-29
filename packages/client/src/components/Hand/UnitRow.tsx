@@ -22,6 +22,8 @@ import { useViewport } from "../../hooks/useViewport";
 import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import type { UnitActivation } from "../../rust/legalActionUtils";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
+import { useCombatEnemyControlsBottom } from "../../utils/combatLayoutSync";
+import { useSiteParleyBottom } from "../../utils/parleyLayoutSync";
 import { getTableMiddle } from "../../utils/tableLayout";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { getPieceSpriteData, getPieceStyle, PIECE_UNIT } from "../PiecePicker/pieceFace";
@@ -38,9 +40,32 @@ const VIEWPORT_MARGIN = 12;
 const MENU_MIN_ABOVE_HEIGHT = 320;
 const UNIT_GAP = 10;
 const ROW_EDGE_MARGIN = 10;
+const UNIT_RAISE_SCALE_MAX = 1.75;
+const UNIT_RAISE_CEILING_GAP = 6;
 /** Minimum readable unit card width in ready mode before gracefully overlapping cards. */
 export const MIN_READY_UNIT_WIDTH = 88;
 const MIN_EMPTY_SLOT_WIDTH = 110;
+
+/**
+ * Clamp unit hover/focus upward scale so the raised unit card never overlaps
+ * combat enemy plates, SiteParleyTray, or the top viewport edge.
+ */
+export function computeUnitRaiseScale(params: {
+  readonly viewportHeight: number;
+  readonly cardHeight: number;
+  readonly isFocus: boolean;
+  readonly ceilingY: number | null;
+}): number {
+  const { viewportHeight, cardHeight, isFocus, ceilingY } = params;
+  if (isFocus || cardHeight <= 0) return 1;
+  const minTopY =
+    ceilingY !== null && ceilingY > 0
+      ? Math.max(VIEWPORT_MARGIN, ceilingY + UNIT_RAISE_CEILING_GAP)
+      : VIEWPORT_MARGIN;
+  const maxAllowedHeight = Math.max(cardHeight, viewportHeight - ROW_PADDING_BOTTOM - minTopY);
+  const clamped = Math.max(1, Math.min(UNIT_RAISE_SCALE_MAX, maxAllowedHeight / cardHeight));
+  return Math.round(clamped * 1000) / 1000;
+}
 
 export interface UnitAbilityMenuLayout {
   readonly placement: "above" | "viewport";
@@ -153,6 +178,10 @@ interface UnitRowProps {
   readonly activations: ReadonlyMap<string, readonly UnitActivation[]>;
   readonly openUnitId: string | null;
   readonly onOpenChange: (unitInstanceId: string | null) => void;
+  /** True while combat overlay is active so hover scaling clears enemy action plates. */
+  readonly inCombat?: boolean;
+  /** True while Site Parley tray is active so hover scaling clears the tray. */
+  readonly isParleying?: boolean;
 }
 
 const RESISTANCE_BADGE_LABELS: Readonly<Record<ResistanceType, string>> = {
@@ -183,9 +212,11 @@ export function describeNextPlace(
 
 interface UnitCardButtonProps {
   readonly unit: ClientPlayerUnit;
+  readonly displayName: string;
+  readonly unitArmor?: number;
   readonly width: number;
   readonly height: number;
-  readonly isFocus: boolean;
+  readonly raiseScale: number;
   readonly canAct: boolean;
   readonly isOpen: boolean;
   readonly isBondsUnit: boolean;
@@ -200,9 +231,11 @@ interface UnitCardButtonProps {
 
 const UnitCardButton = memo(function UnitCardButton({
   unit,
+  displayName,
+  unitArmor,
   width,
   height,
-  isFocus,
+  raiseScale,
   canAct,
   isOpen,
   isBondsUnit,
@@ -224,10 +257,12 @@ const UnitCardButton = memo(function UnitCardButton({
       false,
       true,
     );
+  const fallbackStyle = getPieceStyle(PIECE_UNIT, unit.unitId, height);
+  const hasSpriteArt = Boolean(spriteData) && (useWarmedCanvas || isAwaitingSheet || Boolean(fallbackStyle.backgroundImage));
   const artStyle: CSSProperties =
-    useWarmedCanvas || isAwaitingSheet
+    useWarmedCanvas || isAwaitingSheet || !hasSpriteArt
       ? { width: `${displayWidth || width}px`, height: `${height}px` }
-      : getPieceStyle(PIECE_UNIT, unit.unitId, height);
+      : fallbackStyle;
   const conditionClassName = unit.wounded
     ? "unit-row__condition unit-row__condition--wounded"
     : "unit-row__condition unit-row__condition--spent";
@@ -236,11 +271,12 @@ const UnitCardButton = memo(function UnitCardButton({
   return (
     <button
       type="button"
-      className={className}
-      style={{ ...artStyle, "--raise-by": isFocus ? 1 : 1.75 } as CSSProperties}
+      className={hasSpriteArt ? className : `${className} unit-row__unit--fallback`}
+      style={{ ...artStyle, "--raise-by": raiseScale } as CSSProperties}
       aria-label={ariaLabel}
       aria-expanded={canAct ? isOpen : undefined}
       data-unit-instance-id={unit.instanceId}
+      data-raise-scale={raiseScale.toFixed(3)}
       data-sprite-src={spriteSrc}
       onPointerEnter={() => onRaise(unit.instanceId)}
       onPointerLeave={() => onRaise(null)}
@@ -249,6 +285,14 @@ const UnitCardButton = memo(function UnitCardButton({
       onClick={onToggleOpen}
     >
       {useWarmedCanvas && <canvas ref={canvasRef} className="unit-row__canvas" />}
+      {!hasSpriteArt && (
+        <span className="unit-row__fallback" data-testid={`unit-fallback-${unit.instanceId}`}>
+          <span className="unit-row__fallback-name">{displayName}</span>
+          <span className="unit-row__fallback-meta">
+            {unitArmor !== undefined ? `Lv ${unit.level} · Armor ${unitArmor}` : `Level ${unit.level}`}
+          </span>
+        </span>
+      )}
       {condition && (
         <span className={conditionClassName} data-testid={`unit-condition-${unit.instanceId}`}>
           {condition}
@@ -304,9 +348,13 @@ export const UnitRow = memo(function UnitRow({
   activations,
   openUnitId,
   onOpenChange,
+  inCombat = false,
+  isParleying = false,
 }: UnitRowProps) {
   const viewport = useViewport();
   const [raisedId, setRaisedId] = useState<string | null>(null);
+  const combatEnemyBottomY = useCombatEnemyControlsBottom(inCombat && viewMode !== "board");
+  const parleyTrayBottomY = useSiteParleyBottom(isParleying && !inCombat && viewMode !== "board");
   if (viewMode === "board") return null;
 
   const bannersByUnit = new Map<string, BannerAttachment[]>();
@@ -323,6 +371,13 @@ export const UnitRow = memo(function UnitRow({
   const size = { height, width };
   const isOverlapping = stepGap < 0;
   const menuLayout = getUnitAbilityMenuLayout(viewport, isFocus, height);
+  const activeCeilingY = inCombat ? combatEnemyBottomY : isParleying ? parleyTrayBottomY : null;
+  const raiseScale = computeUnitRaiseScale({
+    viewportHeight: viewport.height,
+    cardHeight: height,
+    isFocus,
+    ceilingY: activeCeilingY,
+  });
 
   return (
     <ul
@@ -391,9 +446,11 @@ export const UnitRow = memo(function UnitRow({
             )}
             <UnitCardButton
               unit={unit}
+              displayName={name}
+              unitArmor={unitDef?.armor}
               width={width}
               height={height}
-              isFocus={isFocus}
+              raiseScale={raiseScale}
               canAct={canAct}
               isOpen={isOpen}
               isBondsUnit={isBondsUnit}
