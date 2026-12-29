@@ -83,10 +83,10 @@ const POWERED_NOT_PLAYABLE_NOW = "Can't power now";
 const SIDEWAYS_CARD_SHARE = 0.3;
 
 const SIDEWAYS_LABELS: Record<SidewaysAs, { readonly label: string; readonly glyph: TableGlyphName }> = {
-  move: { label: "Move", glyph: TABLE_GLYPH_MOVE },
-  influence: { label: "Influence", glyph: TABLE_GLYPH_INFLUENCE },
-  attack: { label: "Attack", glyph: TABLE_GLYPH_ATTACK },
-  block: { label: "Block", glyph: TABLE_GLYPH_BLOCK },
+  move: { label: "+1 Move", glyph: TABLE_GLYPH_MOVE },
+  influence: { label: "+1 Influence", glyph: TABLE_GLYPH_INFLUENCE },
+  attack: { label: "+1 Attack", glyph: TABLE_GLYPH_ATTACK },
+  block: { label: "+1 Block", glyph: TABLE_GLYPH_BLOCK },
 };
 
 function hasUsableMana(state: ClientGameState | null, player: ClientPlayer | null): boolean {
@@ -502,14 +502,16 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
           <>
             <button
               type="button"
-              className="card-stage__panel"
+              className="card-stage__panel card-stage__panel--basic"
               style={panelStyle(panels.basic)}
               disabled={!options.basic.isLegal}
               onClick={() => handlePlay(options.basic)}
               aria-label="Play the basic effect"
             >
               {!options.basic.isLegal && (
-                <span className="card-stage__reason">{getBasicDisabledReason(state, player)}</span>
+                <span className="card-stage__reason" data-testid="card-stage-basic-reason">
+                  {getBasicDisabledReason(state, player)}
+                </span>
               )}
             </button>
 
@@ -518,14 +520,14 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
                 <button
                   key={option.id}
                   type="button"
-                  className="card-stage__panel"
+                  className="card-stage__panel card-stage__panel--powered"
                   style={panelStyle(panels.powered)}
                   disabled={!option.isLegal}
                   onClick={() => handlePlay(option)}
                   aria-label={option.isLegal ? `Play the powered effect ${describePayment(option.manaColor)}` : "Powered effect"}
                 >
                   {!option.isLegal && (
-                    <span className="card-stage__reason">
+                    <span className="card-stage__reason" data-testid="card-stage-powered-reason">
                       {getPoweredDisabledReason(state, player, options.basic.isLegal, cardId)}
                     </span>
                   )}

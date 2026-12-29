@@ -99,7 +99,7 @@ describe("Wave 1: Game Identity, Atmosphere, Setup & HUD Craft", () => {
       const chosenHtml = renderToStaticMarkup(
         <HeroIntro heroId={HERO_TOVAK} isSeated showSelectionState />,
       );
-      expect(chosenHtml).toContain("Chosen hero");
+      expect(chosenHtml).toContain("Selected: Tovak");
       expect(chosenHtml).toContain("Cold Toughness");
 
       const unselectedMuster = renderToStaticMarkup(
@@ -114,7 +114,8 @@ describe("Wave 1: Game Identity, Atmosphere, Setup & HUD Craft", () => {
           onNext={noop}
         />,
       );
-      expect(unselectedMuster).toContain("Previewing. Click portrait to choose.");
+      expect(unselectedMuster).toContain("Previewing");
+      expect(unselectedMuster).toContain("Choose Arythea");
       expect(unselectedMuster).not.toContain('class="setup-hex is-shown');
 
       const seatedMuster = renderToStaticMarkup(
@@ -129,7 +130,7 @@ describe("Wave 1: Game Identity, Atmosphere, Setup & HUD Craft", () => {
           onNext={noop}
         />,
       );
-      expect(seatedMuster).toContain("Chosen hero");
+      expect(seatedMuster).toContain("Selected: Arythea");
       expect(seatedMuster).toContain("is-seated");
     });
 

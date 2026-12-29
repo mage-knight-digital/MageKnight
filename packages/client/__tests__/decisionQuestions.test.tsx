@@ -352,7 +352,7 @@ describe("the offers", () => {
       const opener = dom.query('[data-testid="opener"]');
       act(() => opener?.focus());
       dom.render(table(true));
-      expect(document.activeElement?.textContent).toBe("Units");
+      expect(document.activeElement?.textContent).toContain("Units");
       dom.render(table(false));
       expect(document.activeElement).toBe(opener);
     } finally {

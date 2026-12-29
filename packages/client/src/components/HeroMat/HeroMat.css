@@ -44,6 +44,7 @@
   left: 0;
   bottom: 100%;
   display: flex;
+  flex-wrap: nowrap;
   gap: 2px;
 }
 
@@ -51,13 +52,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.36em;
   min-height: 32px;
-  padding: 0.35em 0.9em 0.4em;
+  padding: 0.35em 0.85em 0.4em;
   font-family: var(--font-ui);
   font-size: max(12px, 1em);
   font-weight: 500;
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.2;
+  white-space: nowrap;
   color: var(--text-secondary);
   background: var(--plate-surface-raised);
   border: 1px solid var(--brass-subtle);
@@ -66,6 +69,30 @@
   box-shadow: var(--bevel-highlight);
   cursor: pointer;
   transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast);
+}
+
+.hero-mat__tab--attention {
+  padding-inline: 0.68em;
+}
+.hero-mat__tab--attention:not([aria-pressed="true"]) {
+  color: var(--text-primary);
+  border-color: var(--brass-trim);
+}
+
+.hero-mat__tab-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08em 0.44em 0.1em;
+  font-size: max(12px, 0.78em);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border: 1px solid #8c6a12;
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgb(6 9 16 / 0.45);
 }
 
 .hero-mat__tab:hover {

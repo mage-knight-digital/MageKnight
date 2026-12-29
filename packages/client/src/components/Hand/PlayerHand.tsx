@@ -7,6 +7,7 @@ import { describeNextPlace, UnitRow } from "./UnitRow";
 import { TacticRow } from "./TacticRow";
 import { computeHandCompaction, shouldShowExpandHandHint } from "./handFan";
 import type { CardId, ManaColor, PlayableCard, SidewaysAs } from "@mage-knight/shared";
+import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -23,12 +24,16 @@ import {
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import {
   groupCardActions,
+  extractDamageToUnitOptions,
   extractTacticOptions,
   extractUnitActions,
 } from "../../rust/legalActionUtils";
-import { getEffectiveCommandSlots } from "../../rust/types";
+import {
+  getEffectiveCommandSlots,
+  type ClientPlayer,
+  type LegalAction,
+} from "../../rust/types";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
-import { formatEntityName } from "@mage-knight/shared";
 import { getCardSpriteStyle, getUnitSpriteData } from "../../utils/cardAtlas";
 import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
 import { OFFER_PANE_UNITS, warmOfferPaneSheets } from "../OfferView";
@@ -51,6 +56,41 @@ type HandView = "board" | "ready" | "focus";
 
 // Carousel axis: tactics -> cards -> units
 type CarouselPane = "tactics" | "cards" | "units";
+
+export interface ActionableUnitsSummary {
+  /** Number of distinct owned units with a legal ability activation or legal damage absorption right now. */
+  readonly total: number;
+  readonly abilityCount: number;
+  readonly damageAbsorbCount: number;
+}
+
+/**
+ * Count owned units that can legally act right now (activating a unit ability
+ * or absorbing incoming combat damage during Assign Damage).
+ */
+export function countActionableReadyUnits(
+  player: Pick<ClientPlayer, "units"> | null | undefined,
+  legalActions: LegalAction[],
+): ActionableUnitsSummary {
+  if (!player || player.units.length === 0 || legalActions.length === 0) {
+    return { total: 0, abilityCount: 0, damageAbsorbCount: 0 };
+  }
+  const ownedIds = new Set(player.units.map((unit) => unit.instanceId));
+  const abilityIds = new Set<string>();
+  for (const unitInstanceId of extractUnitActions(legalActions).keys()) {
+    if (ownedIds.has(unitInstanceId)) abilityIds.add(unitInstanceId);
+  }
+  const damageIds = new Set<string>();
+  for (const option of extractDamageToUnitOptions(legalActions)) {
+    if (ownedIds.has(option.unitInstanceId)) damageIds.add(option.unitInstanceId);
+  }
+  const combined = new Set([...abilityIds, ...damageIds]);
+  return {
+    total: combined.size,
+    abilityCount: abilityIds.size,
+    damageAbsorbCount: damageIds.size,
+  };
+}
 
 // Export hand view type for other components
 export type { HandView };
@@ -393,15 +433,25 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
   const playerCommandTokens = player?.commandTokens ?? 0;
   const playerHandLimit = player?.handLimit ?? 0;
   const draftedAaCount = player?.draftedAaCards?.length ?? 0;
+  const actionableUnits = useMemo(
+    () => (isMyTurn ? countActionableReadyUnits(player, legalActions) : { total: 0, abilityCount: 0, damageAbsorbCount: 0 }),
+    [isMyTurn, player, legalActions],
+  );
   const heroMatTabs = useMemo(() => {
     const nextUnitPlace = describeNextPlace(
       playerUnitCount,
       playerCommandTokens,
       effectiveCommandTokens,
     );
+    const actionableNote =
+      actionableUnits.total > 0
+        ? actionableUnits.damageAbsorbCount > 0 && actionableUnits.abilityCount === 0
+          ? ` ${actionableUnits.total} ${actionableUnits.total === 1 ? "unit can" : "units can"} absorb damage.`
+          : ` ${actionableUnits.total} ${actionableUnits.total === 1 ? "unit is" : "units are"} ready to act.`
+        : "";
     const unitsTabTitle = nextUnitPlace
-      ? `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E). ${nextUnitPlace}.`
-      : `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E)`;
+      ? `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E). ${nextUnitPlace}.${actionableNote}`
+      : `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E).${actionableNote}`;
     return (
       <>
         {needsTacticSelection && (
@@ -426,12 +476,26 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
         </button>
         <button
           type="button"
-          className="hero-mat__tab"
+          className={
+            actionableUnits.total > 0
+              ? "hero-mat__tab hero-mat__tab--attention"
+              : "hero-mat__tab"
+          }
+          data-testid="hero-mat-units-tab"
           aria-pressed={!isOfferViewVisible && carouselPane === "units" && handView !== "board"}
           title={unitsTabTitle}
           onClick={() => showPane("units")}
         >
-          {`Units ${playerUnitCount} of ${effectiveCommandTokens}`}
+          <span>{`Units ${playerUnitCount} of ${effectiveCommandTokens}`}</span>
+          {actionableUnits.total > 0 && (
+            <span
+              className="hero-mat__tab-badge"
+              data-testid="units-tab-ready-badge"
+              aria-label={`${actionableUnits.total} ${actionableUnits.total === 1 ? "unit" : "units"} ready`}
+            >
+              {`${actionableUnits.total} ready`}
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -469,6 +533,7 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
     playerUnitCount,
     playerCommandTokens,
     effectiveCommandTokens,
+    actionableUnits,
     handleToggleOffers,
     handleWarmUnitOffers,
     draftedAaCount,

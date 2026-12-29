@@ -1420,7 +1420,7 @@ describe("remaining legal-action workflows (#1230)", () => {
         );
       });
       const unitsTab = Array.from(dom.queryAll(".offer-view__tab")).find(
-        (b) => b.textContent?.trim() === "Units",
+        (b) => b.textContent?.includes("Units"),
       );
       expect(unitsTab?.getAttribute("aria-pressed")).toBe("true");
       expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]')).not.toBeNull();

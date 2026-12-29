@@ -25,7 +25,11 @@
   display: block;
   overflow: hidden;
   border-radius: 4.5% / 3.2%;
-  box-shadow: 0 0 0 4px #f6f4d6, var(--elev-3);
+  box-shadow:
+    0 0 0 2px var(--brass-trim),
+    0 0 0 4px rgb(242 232 204 / 0.34),
+    0 0 0 5px var(--table-ink),
+    var(--elev-3);
   animation: card-stage-appear 0.15s ease-out;
 }
 
@@ -76,13 +80,14 @@
   cursor: not-allowed;
 }
 
-/* Straddles the lower panel border outside printed rules text so "Move 2" / "Move 4" and the mana crystal icon stay unobstructed. */
+/* Anchored to the lower-right edge clear of the central printed mana crystal icon separating Basic and Powered halves. */
 .card-stage__reason {
   position: absolute;
   bottom: -10px;
-  left: 50%;
+  right: 8px;
+  left: auto;
   z-index: 3;
-  max-width: calc(100% - 8px);
+  max-width: calc(100% - 16px);
   padding: 0.14rem 0.55rem 0.16rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -96,12 +101,25 @@
   border: 1px solid var(--brass-rim);
   border-radius: 999px;
   box-shadow: var(--elev-2);
-  transform: translateX(-50%);
+}
+/* Basic panel reason sits slightly inset above the dividing seam so the central mana crystal icon below stays 100% unobstructed. */
+.card-stage__panel--basic .card-stage__reason {
+  bottom: 4px;
+  right: 8px;
+}
+.card-stage__panel--powered .card-stage__reason {
+  bottom: -10px;
+  right: 8px;
 }
 @media (max-height: 680px) {
   .card-stage__reason {
-    bottom: -9px;
     padding: 0.1rem 0.46rem 0.12rem;
+  }
+  .card-stage__panel--basic .card-stage__reason {
+    bottom: 3px;
+  }
+  .card-stage__panel--powered .card-stage__reason {
+    bottom: -9px;
   }
 }
 

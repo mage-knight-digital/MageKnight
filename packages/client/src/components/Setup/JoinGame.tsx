@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import {
+  EXPANSION_LOST_LEGION,
   RAMPAGE_VARIANT_DISPLAY_NAMES,
   RAMPAGE_VARIANT_NONE,
   VARIANT_LABEL_ACTION_UPGRADES,
@@ -75,13 +76,15 @@ export function JoinGame({
   const selectedHeroRef = useRef<HeroId | null>(selectedHero);
   const mountedRef = useRef(true);
 
-  const availableHeroes = useMemo(
-    () =>
-      getAvailableHeroes(
-        getScenarioExpansions(lobby?.scenarioId, lobby?.enabledExpansions)
-      ),
+  const effectiveLobbyExpansions = useMemo(
+    () => getScenarioExpansions(lobby?.scenarioId, lobby?.enabledExpansions),
     [lobby?.scenarioId, lobby?.enabledExpansions]
   );
+  const availableHeroes = useMemo(
+    () => getAvailableHeroes(effectiveLobbyExpansions),
+    [effectiveLobbyExpansions]
+  );
+  const isLostLegionEnabled = effectiveLobbyExpansions.includes(EXPANSION_LOST_LEGION);
   const mySeatIndex = lobby?.slots.findIndex((slot) => slot.playerId === null) ?? -1;
   /** The room as it will look once this player has joined with the hero they picked. */
   const slots = useMemo(
@@ -474,7 +477,18 @@ export function JoinGame({
           </section>
         ) : (
           <>
-            <HeroIntro heroId={shownHeroId} />
+            <HeroIntro
+              heroId={shownHeroId}
+              isSeated={selectedHero === shownHeroId}
+              isTaken={seats.some((hero, index) => hero === shownHeroId && index !== mySeatIndex)}
+              showSelectionState
+              onChooseHero={(heroId) => {
+                setError(null);
+                setSelectedHero(heroId);
+              }}
+              disabled={isJoining}
+              isLostLegionEnabled={isLostLegionEnabled}
+            />
 
             <HeroChoices
               heroes={availableHeroes}

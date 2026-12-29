@@ -22,27 +22,83 @@ interface HeroIntroProps {
   readonly heroId: HeroId;
   /** True when this hero is currently seated for the active player. */
   readonly isSeated?: boolean;
+  /** True when another player has already claimed this hero. */
+  readonly isTaken?: boolean;
   /** True when the player is previewing an unseated hero before committing. */
   readonly showSelectionState?: boolean;
+  /** Optional handler to confirm choosing the previewed hero directly from the dossier. */
+  readonly onChooseHero?: (heroId: HeroId) => void;
+  /** Disables the inline choose button while submitting. */
+  readonly disabled?: boolean;
+  /** Whether The Lost Legion expansion is active (dims Lost Legion signature card chips when false). */
+  readonly isLostLegionEnabled?: boolean;
 }
 
 /** Who the hero is, with mechanical profile and selection status. */
 export function HeroIntro({
   heroId,
   isSeated = false,
+  isTaken = false,
   showSelectionState = false,
+  onChooseHero,
+  disabled = false,
+  isLostLegionEnabled = true,
 }: HeroIntroProps) {
   const hero = metaFor(heroId);
   return (
     <section className="setup-feature setup-feature--hero" aria-label={`${hero.name} profile`}>
       <div className="setup-hero__head">
         {showSelectionState && (
-          <p
-            className={`setup-hero__state ${isSeated ? "is-chosen" : "is-preview"}`}
-            data-testid="hero-selection-state"
-          >
-            {isSeated ? "Chosen hero" : "Previewing. Click portrait to choose."}
-          </p>
+          <div className="setup-hero__status-row">
+            {isSeated ? (
+              <p
+                className="setup-hero__state is-chosen"
+                data-testid="hero-selection-state"
+                role="status"
+              >
+                <svg className="setup-hero__check-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d="M3.2 8.4 6.5 11.7 13 4.8"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                {`Selected: ${hero.name}`}
+              </p>
+            ) : isTaken ? (
+              <p
+                className="setup-hero__state is-taken"
+                data-testid="hero-selection-state"
+              >
+                Taken by another player
+              </p>
+            ) : (
+              <>
+                <p
+                  className="setup-hero__state is-preview"
+                  data-testid="hero-selection-state"
+                >
+                  {onChooseHero
+                    ? "Previewing — click portrait or button to choose"
+                    : "Previewing. Click portrait to choose."}
+                </p>
+                {onChooseHero && (
+                  <button
+                    type="button"
+                    className="setup-button setup-button--primary setup-hero__choose-btn"
+                    data-testid="hero-choose-inline-btn"
+                    disabled={disabled}
+                    onClick={() => onChooseHero(heroId)}
+                  >
+                    {`Choose ${hero.name}`}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         )}
         <h1 className="setup-feature__title">{hero.name}</h1>
         <p className="setup-party__title">{hero.title}</p>
@@ -70,14 +126,32 @@ export function HeroIntro({
         <div className="setup-hero-profile__cards">
           <span className="setup-hero-profile__label">Signature cards</span>
           <ul className="setup-hero-profile__card-list">
-            {hero.signatureCards.map((card) => (
-              <li key={card.name} className="setup-hero-profile__card">
-                <span>{card.name}</span>
-                {card.expansionNote && (
-                  <span className="setup-hero-profile__card-note">{card.expansionNote}</span>
-                )}
-              </li>
-            ))}
+            {hero.signatureCards.map((card) => {
+              const isExpansionInactive = Boolean(card.expansionNote) && !isLostLegionEnabled;
+              return (
+                <li
+                  key={card.name}
+                  className={
+                    isExpansionInactive
+                      ? "setup-hero-profile__card setup-hero-profile__card--inactive"
+                      : "setup-hero-profile__card"
+                  }
+                  data-testid={isExpansionInactive ? "signature-card-inactive" : undefined}
+                  title={
+                    isExpansionInactive
+                      ? `${card.name} is inactive — enable The Lost Legion expansion in Adventure setup to include this card.`
+                      : undefined
+                  }
+                >
+                  <span>{card.name}</span>
+                  {card.expansionNote && (
+                    <span className="setup-hero-profile__card-note">
+                      {isExpansionInactive ? `${card.expansionNote} off` : card.expansionNote}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
 
@@ -231,7 +305,11 @@ export function HeroChoices({
             }}
             onBlur={() => onFocusHero?.(null)}
           >
-            <HeroHexFace heroId={heroId} note={isSeated ? seatNote(seat) : null} />
+            <HeroHexFace
+              heroId={heroId}
+              note={isSeated ? seatNote(seat) : null}
+              isSelected={isSeated && !isTaken}
+            />
           </button>
         );
       }}

@@ -21,6 +21,7 @@ interface MusterStepProps {
   readonly teams?: readonly TeamId[];
   readonly teamsBalanced?: boolean;
   readonly randomizeTeams?: boolean;
+  readonly isLostLegionEnabled?: boolean;
   readonly isSubmitting?: boolean;
   readonly errorMessage?: string | null;
   readonly onSelectSeat: (index: number) => void;
@@ -41,6 +42,7 @@ export function MusterStep({
   teams,
   teamsBalanced = true,
   randomizeTeams = false,
+  isLostLegionEnabled = true,
   isSubmitting = false,
   errorMessage = null,
   onSelectSeat,
@@ -62,7 +64,9 @@ export function MusterStep({
   const hasLocalTeams = Boolean(teams && teams.length === seats.length && !isOnlineCreator);
   const canProceed = allSelected && (!hasLocalTeams || teamsBalanced);
   const pointAway = () => setPointedHeroId(null);
-  const isShownHeroSeated = seats[activeSeatIndex] === shownHeroId;
+  const shownHeroSeat = seats.indexOf(shownHeroId);
+  const isShownHeroSeated = shownHeroSeat === activeSeatIndex;
+  const isShownHeroTaken = shownHeroSeat >= 0 && shownHeroSeat !== activeSeatIndex;
 
   return (
     <div
@@ -109,7 +113,11 @@ export function MusterStep({
       <HeroIntro
         heroId={shownHeroId}
         isSeated={isShownHeroSeated}
+        isTaken={isShownHeroTaken}
         showSelectionState
+        onChooseHero={onAssignHero}
+        disabled={isSubmitting}
+        isLostLegionEnabled={isLostLegionEnabled}
       />
 
       <HeroChoices

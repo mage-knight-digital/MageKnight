@@ -43,6 +43,15 @@
   max-width: 100%;
   pointer-events: none;
 }
+.offer-view__header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 0.9rem;
+  width: 100%;
+  pointer-events: auto;
+}
 .offer-view__header .offer-view__tabs { pointer-events: auto; }
 
 .offer-view__reward-banner {
@@ -115,6 +124,27 @@
   cursor: pointer;
   transition: color var(--dur-fast), border-color var(--dur-fast);
 }
+.offer-view__tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  padding: 0.08rem 0.4rem 0.1rem;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.78rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.15;
+  color: var(--text-secondary);
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-subtle);
+  border-radius: 999px;
+}
+.offer-view__tab[aria-pressed="true"] .offer-view__tab-count {
+  color: var(--text-primary);
+  background: var(--parchment-surface);
+  border-color: var(--brass-trim);
+}
 .offer-view__tab-badge {
   padding: 0.12rem 0.48rem 0.16rem;
   font-family: var(--font-ui);
@@ -130,6 +160,46 @@
 .offer-view__tab:hover:not([aria-pressed="true"]) { color: var(--text-secondary); border-bottom-color: var(--border-default); }
 .offer-view__tab[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: var(--brass-trim); }
 .offer-view__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+.offer-view__close {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-height: 32px;
+  padding: 0.24rem 0.68rem 0.28rem;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.86rem);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--text-primary);
+  background: var(--plate-surface-raised);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight), var(--elev-1);
+  cursor: pointer;
+  transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast);
+}
+.offer-view__close:hover {
+  color: var(--accent);
+  background: var(--table-lit);
+  border-color: var(--accent);
+}
+.offer-view__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.offer-view__close-key {
+  padding: 0.05rem 0.36rem;
+  font-family: var(--font-mono);
+  font-size: max(12px, 0.76rem);
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--text-secondary);
+  background: var(--table-deep);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-xs);
+}
 
 .offer-view__note {
   margin: 0.35rem 0.75rem 0.65rem;
@@ -176,6 +246,10 @@
 
 /* Recessed oiled-leather and mitered-brass card sockets (offer-card-socket.webp, 44px corner clasp safe 9-slice). */
 .offer-view__slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.36rem;
   padding: 0.82rem;
   border-style: solid;
   border-color: transparent;
@@ -188,6 +262,29 @@
   background: transparent;
   box-shadow: none;
   filter: drop-shadow(0 5px 14px rgb(6 9 16 / 0.64));
+}
+.offer-view__sites {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25rem 0.32rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: auto;
+}
+.offer-view__site-badge {
+  padding: 0.1rem 0.48rem 0.12rem;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.78rem);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--text-primary);
+  background: var(--plate-surface);
+  border: 1px solid var(--brass-rim);
+  border-radius: var(--radius-xs);
+  box-shadow: var(--bevel-highlight);
 }
 .offer-view__slot--acquirable {
   filter: brightness(1.08) drop-shadow(0 0 8px rgb(239 195 55 / 0.34)) drop-shadow(0 6px 16px rgb(6 9 16 / 0.72));

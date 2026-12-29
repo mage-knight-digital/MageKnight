@@ -289,6 +289,9 @@ function OfferTable({
   const hasCardCaptions = cards.some(
     (card) => Boolean(card.acquireLabel || card.indecisiveColor || card.detail || card.isAction),
   );
+  const hasRecruitSiteBadges = cards.some(
+    (card) => Boolean(card.recruitSites && card.recruitSites.length > 0),
+  );
 
   const height = getPieceHeight(
     viewport,
@@ -304,11 +307,16 @@ function OfferTable({
       ? undefined
       : {
           maxSpreadHeight: availableSpreadHeight,
-          captionHeight: hasCardCaptions ? 40 : 16,
+          captionHeight: (hasCardCaptions ? 40 : 16) + (hasRecruitSiteBadges ? 28 : 0),
         },
   );
 
   const monasteryAaCount = state?.offers.monasteryAdvancedActions.length ?? 0;
+  const tabCounts: Record<OfferPane, number> = {
+    [OFFER_PANE_UNITS]: state?.offers.units.length ?? 0,
+    [OFFER_PANE_SPELLS]: state?.offers.spells.length ?? 0,
+    [OFFER_PANE_ADVANCED_ACTIONS]: state?.offers.advancedActions.length ?? 0,
+  };
   const current = OFFERS.find((offer) => offer.pane === pane);
   const noteText =
     cards.length === 0
@@ -369,25 +377,46 @@ function OfferTable({
         </header>
       )}
       <div className="offer-view__header" ref={headerRef} style={headerStyle}>
-        <div className="offer-view__tabs" role="group" aria-label="Offer">
-          {OFFERS.map((offer) => (
-            <button
-              key={offer.pane}
-              type="button"
-              className="offer-view__tab"
-              aria-pressed={offer.pane === pane}
-              onClick={() => setPane(offer.pane)}
-              onMouseEnter={() => warmOfferPaneSheets(offer.pane, state?.offers)}
-              onFocus={() => warmOfferPaneSheets(offer.pane, state?.offers)}
-            >
-              {offer.name}
-              {offer.pane === OFFER_PANE_UNITS && monasteryAaCount > 0 && (
-                <span className="offer-view__tab-badge" data-testid="offer-monastery-cue">
-                  {`+${monasteryAaCount} Monastery`}
+        <div className="offer-view__header-row">
+          <div className="offer-view__tabs" role="group" aria-label="Offer">
+            {OFFERS.map((offer) => (
+              <button
+                key={offer.pane}
+                type="button"
+                className="offer-view__tab"
+                aria-pressed={offer.pane === pane}
+                onClick={() => setPane(offer.pane)}
+                onMouseEnter={() => warmOfferPaneSheets(offer.pane, state?.offers)}
+                onFocus={() => warmOfferPaneSheets(offer.pane, state?.offers)}
+              >
+                <span>{offer.name}</span>
+                <span
+                  className="offer-view__tab-count"
+                  data-testid={`offer-tab-count-${offer.pane}`}
+                >
+                  {tabCounts[offer.pane]}
                 </span>
-              )}
+                {offer.pane === OFFER_PANE_UNITS && monasteryAaCount > 0 && (
+                  <span className="offer-view__tab-badge" data-testid="offer-monastery-cue">
+                    {`+${monasteryAaCount} Monastery`}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          {!isRewardMode && (
+            <button
+              type="button"
+              className="offer-view__close"
+              data-testid="offer-view-close"
+              aria-label="Close offers"
+              title="Close offers (Esc)"
+              onClick={onClose}
+            >
+              <span>Close</span>
+              <kbd className="offer-view__close-key">Esc</kbd>
             </button>
-          ))}
+          )}
         </div>
         {noteText && <p className="offer-view__note">{noteText}</p>}
       </div>
@@ -487,6 +516,19 @@ function OfferTable({
               }
               onPick={card.canAcquire ? () => takeCard(card) : undefined}
             />
+            {card.recruitSites && card.recruitSites.length > 0 && (
+              <ul
+                className="offer-view__sites"
+                data-testid="offer-unit-sites"
+                aria-label="Recruit at"
+              >
+                {card.recruitSites.map((site) => (
+                  <li key={site} className="offer-view__site-badge">
+                    {site}
+                  </li>
+                ))}
+              </ul>
+            )}
           </li>
         ))}
       </ul>

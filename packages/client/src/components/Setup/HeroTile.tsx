@@ -45,7 +45,15 @@ export function HeroTile({ heroes, className = "", label, renderHero }: HeroTile
 }
 
 /** The portrait and nameplate inside one hex. */
-export function HeroHexFace({ heroId, note }: { heroId: HeroId; note?: string | null }) {
+export function HeroHexFace({
+  heroId,
+  note,
+  isSelected = false,
+}: {
+  heroId: HeroId;
+  note?: string | null;
+  isSelected?: boolean;
+}) {
   return (
     <span className="setup-hex__face">
       <img
@@ -60,6 +68,24 @@ export function HeroHexFace({ heroId, note }: { heroId: HeroId; note?: string | 
         alt=""
         aria-hidden="true"
       />
+      {isSelected && (
+        <span
+          className="setup-hex__check"
+          data-testid={`hero-hex-selected-${heroId}`}
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 16 16">
+            <path
+              d="M3.2 8.4 6.5 11.7 13 4.8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </span>
+      )}
       <span className="setup-hex__plate">
         <span className="setup-hex__name">{HERO_NAMES[heroId]}</span>
         {note && <span className="setup-hex__note">{note}</span>}
