@@ -1,0 +1,332 @@
+name: Build mk_python Wheel
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/engine-rs/**"
+      - ".github/workflows/mk-python-wheel.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/engine-rs/**"
+      - ".github/workflows/mk-python-wheel.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Linux x86_64 abi3 wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Cache Cargo (packages/engine-rs, manylinux_2_28)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/engine-rs
+          # Isolate manylinux_2_28 (glibc 2.28) artifacts from ubuntu-latest host CI caches.
+          prefix-key: v0-rust-manylinux-2-28
+
+      - name: Build cp311-abi3 manylinux_2_28 x86_64 wheel
+        uses: PyO3/maturin-action@v1
+        env:
+          # Point Cargo at the workspace target dir so maturin-action chowns it back
+          # to the runner user before Swatinem/rust-cache saves the post-job cache.
+          CARGO_TARGET_DIR: ${{ github.workspace }}/packages/engine-rs/target
+        with:
+          command: build
+          working-directory: packages/engine-rs
+          target: x86_64
+          manylinux: 2_28
+          args: --release --out dist
+
+      - name: Verify single cp311-abi3 manylinux_2_28 x86_64 wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=(packages/engine-rs/dist/*.whl)
+          if [[ ${#wheels[@]} -ne 1 ]]; then
+            echo "ERROR: expected exactly 1 wheel in packages/engine-rs/dist, found ${#wheels[@]}: ${wheels[*]}" >&2
+            exit 1
+          fi
+          wheel_name="$(basename "${wheels[0]}")"
+          echo "Built wheel: ${wheel_name}"
+          if [[ ! "${wheel_name}" =~ ^mk_python-[0-9A-Za-z._]+-cp311-abi3-manylinux_2_28_x86_64\.whl$ ]]; then
+            echo "ERROR: unexpected wheel filename: ${wheel_name}" >&2
+            exit 1
+          fi
+
+      - name: Upload mk_python wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mk-python-wheel-linux-x86_64
+          path: packages/engine-rs/dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+
+  smoke-test:
+    name: Smoke test wheel (Python ${{ matrix.python-version }})
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Download mk_python wheel artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: mk-python-wheel-linux-x86_64
+          path: dist
+
+      - name: Clean-venv --no-deps install and PyVecEnv smoke test
+        shell: bash
+        env:
+          SMOKE_VENV: ${{ runner.temp }}/mk-python-smoke-venv
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          if [[ ${#wheels[@]} -ne 1 ]]; then
+            echo "ERROR: expected exactly 1 wheel in dist/, found ${#wheels[@]}: ${wheels[*]}" >&2
+            exit 1
+          fi
+          python -m venv "$SMOKE_VENV"
+          # shellcheck source=/dev/null
+          source "$SMOKE_VENV/bin/activate"
+          python -m pip install --upgrade pip
+          python -m pip install numpy "${wheels[0]}"
+          python -m pip install --no-deps ./packages/python-sdk
+
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          import sys
+
+          import numpy as np
+          import mk_python
+          from mk_python import PyVecEnv
+          import mage_knight_sdk
+          from mage_knight_sdk.cli.train_rl import _build_parser
+
+          print(f"Python: {sys.version}")
+          print(f"mk_python.__file__: {mk_python.__file__}")
+          print(f"mk_python.__version__: {mk_python.__version__}")
+          print(f"mage_knight_sdk.__file__: {mage_knight_sdk.__file__}")
+
+          # Verify wheel encoding/vocab version parity with mage-knight-sdk without importing torch.
+          pg_source = Path("packages/python-sdk/src/mage_knight_sdk/sim/rl/policy_gradient.py").read_text(encoding="utf-8")
+          tree = ast.parse(pg_source)
+          constants = {}
+          for node in tree.body:
+              if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                  if node.targets[0].id in ("CHECKPOINT_ENCODING_VERSION", "CHECKPOINT_VOCABULARY_VERSION"):
+                      constants[node.targets[0].id] = ast.literal_eval(node.value)
+              elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+                  if node.target.id in ("CHECKPOINT_ENCODING_VERSION", "CHECKPOINT_VOCABULARY_VERSION"):
+                      constants[node.target.id] = ast.literal_eval(node.value)
+          assert mk_python.FEATURE_ENCODING_VERSION == constants["CHECKPOINT_ENCODING_VERSION"], (
+              f"Encoding version mismatch: wheel={mk_python.FEATURE_ENCODING_VERSION} vs sdk={constants['CHECKPOINT_ENCODING_VERSION']}"
+          )
+          assert mk_python.FEATURE_VOCABULARY_VERSION == constants["CHECKPOINT_VOCABULARY_VERSION"], (
+              f"Vocabulary version mismatch: wheel={mk_python.FEATURE_VOCABULARY_VERSION} vs sdk={constants['CHECKPOINT_VOCABULARY_VERSION']}"
+          )
+
+          # Verify SDK CLI parser loads cleanly under --no-deps install.
+          parser = _build_parser()
+          parsed = parser.parse_args(["--ppo", "--scenario-id", "solo_conquest", "--bf16"])
+          assert parsed.scenario_id == "solo_conquest"
+          assert parsed.bf16 is True
+
+          # Exercise PyVecEnv on solo_conquest with random hero rotation.
+          env = PyVecEnv(num_envs=4, base_seed=42, scenario_id="solo_conquest", hero="random")
+          assert env.num_envs() == 4
+          heroes = env.heroes()
+          assert len(heroes) == 4 and len(set(heroes)) == 4, f"Expected 4 distinct rotated heroes, got {heroes}"
+
+          batch = env.encode_batch()
+          assert batch["state_scalars"].shape[0] == 4
+          assert batch["state_scalars"].flags.writeable and batch["state_scalars"].flags.c_contiguous
+          assert batch["action_counts"].shape == (4,)
+          assert np.all(batch["action_counts"] > 0), f"Expected legal actions, got {batch['action_counts']}"
+
+          step = env.step_batch(np.zeros(4, dtype=np.int32))
+          assert step["fames"].shape == (4,)
+          assert step["dones"].shape == (4,)
+          assert step["fame_deltas"].shape == (4,)
+
+          # Verify stepping again and re-encoding stays healthy.
+          batch2 = env.encode_batch()
+          assert batch2["state_scalars"].shape[0] == 4
+          assert np.all(batch2["action_counts"] > 0)
+          print(f"Smoke test passed on Python {sys.version_info.major}.{sys.version_info.minor}: heroes={heroes}")
+          PY
+
+  publish:
+    name: Publish rolling pre-release (mk-python-latest)
+    needs: [build, smoke-test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: mk-python-wheel-publish
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Download mk_python wheel artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: mk-python-wheel-linux-x86_64
+          path: dist
+
+      - name: Create or update rolling mk-python-latest pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: mk-python-latest
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          if [[ ${#wheels[@]} -ne 1 ]]; then
+            echo "ERROR: expected exactly 1 wheel in dist/, found ${#wheels[@]}: ${wheels[*]}" >&2
+            exit 1
+          fi
+          wheel_path="${wheels[0]}"
+          wheel_name="$(basename "${wheel_path}")"
+          wheel_sha256="$(sha256sum "${wheel_path}" | awk '{print $1}')"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          wheel_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${wheel_name}"
+
+          notes="$(cat <<EOF
+          Rolling prebuilt Linux \`x86_64\` (\`cp311-abi3\`, \`manylinux_2_28\`) wheel for \`mk_python\`, built from \`main\`.
+
+          - **Commit:** \`${GITHUB_SHA}\`
+          - **Wheel:** \`${wheel_name}\`
+          - **SHA-256:** \`${wheel_sha256}\`
+          - **Workflow run:** ${run_url}
+
+          ### Install on Google Colab / Linux x86_64 (Python >= 3.11)
+          \`\`\`bash
+          pip install --no-cache-dir --force-reinstall --no-deps "${wheel_url}"
+          \`\`\`
+          EOF
+          )"
+
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            # Prevent an out-of-order slower main build from moving mk-python-latest backward.
+            # Fail loudly if the tag lookup or ancestry check fails rather than risking regression.
+            ref_json="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}")"
+            published_sha="$(jq -r '.object.sha' <<< "${ref_json}")"
+            published_type="$(jq -r '.object.type' <<< "${ref_json}")"
+            if [[ "${published_type}" == "tag" ]]; then
+              published_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${published_sha}" --jq '.object.sha')"
+            fi
+            if [[ -z "${published_sha}" || "${published_sha}" == "null" ]]; then
+              echo "ERROR: failed to resolve published commit SHA for ${RELEASE_TAG}" >&2
+              exit 1
+            fi
+            if [[ "${published_sha}" != "${GITHUB_SHA}" ]]; then
+              compare_status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${published_sha}" --jq '.status')"
+              if [[ -z "${compare_status}" || "${compare_status}" == "null" ]]; then
+                echo "ERROR: failed to compare ${GITHUB_SHA} against published ${published_sha}" >&2
+                exit 1
+              fi
+              if [[ "${compare_status}" == "ahead" ]]; then
+                echo "Skipping publish: ${RELEASE_TAG} is already at newer descendant commit ${published_sha} (ahead of ${GITHUB_SHA})."
+                exit 0
+              fi
+            fi
+
+            # Back up the existing same-named wheel asset before advancing the tag or running
+            # `gh release upload --clobber` (which deletes the existing asset prior to upload),
+            # and restore both tag and asset if replacement fails.
+            backup_dir="$(mktemp -d)"
+            backup_wheel="${backup_dir}/${wheel_name}"
+            has_backup_wheel=0
+            tag_updated=0
+            rollback_armed=0
+            existing_assets="$(gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+            if grep -Fxq "${wheel_name}" <<< "${existing_assets}"; then
+              gh release download "${RELEASE_TAG}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --pattern "${wheel_name}" \
+                --dir "${backup_dir}"
+              has_backup_wheel=1
+            fi
+
+            cleanup_and_rollback() {
+              local exit_status=$?
+              if [[ "${rollback_armed}" -eq 1 ]]; then
+                echo "ERROR: release replacement failed; restoring previous ${RELEASE_TAG} tag and wheel asset..." >&2
+                if [[ "${tag_updated}" -eq 1 ]]; then
+                  gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" \
+                    -f sha="${published_sha}" \
+                    -F force=true >/dev/null || true
+                fi
+                if [[ "${has_backup_wheel}" -eq 1 && -f "${backup_wheel}" ]]; then
+                  gh release upload "${RELEASE_TAG}" "${backup_wheel}" \
+                    --repo "${GITHUB_REPOSITORY}" \
+                    --clobber || true
+                fi
+              fi
+              rm -rf "${backup_dir}"
+              exit "${exit_status}"
+            }
+            trap cleanup_and_rollback EXIT
+
+            rollback_armed=1
+            # Move the rolling tag to the newly tested main commit before replacing the asset.
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" \
+              -f sha="${GITHUB_SHA}" \
+              -F force=true >/dev/null
+            tag_updated=1
+            gh release upload "${RELEASE_TAG}" "${wheel_path}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+            rollback_armed=0
+
+            # Prune stale wheel assets if the package version ever changes.
+            while IFS= read -r asset_name; do
+              if [[ -n "${asset_name}" && "${asset_name}" != "${wheel_name}" && "${asset_name}" == *.whl ]]; then
+                gh release delete-asset "${RELEASE_TAG}" "${asset_name}" --repo "${GITHUB_REPOSITORY}" --yes
+              fi
+            done <<< "${existing_assets}"
+            gh release edit "${RELEASE_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --prerelease \
+              --title "mk_python Linux x86_64 abi3 wheel (latest)" \
+              --notes "${notes}"
+          else
+            gh release create "${RELEASE_TAG}" "${wheel_path}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --prerelease \
+              --title "mk_python Linux x86_64 abi3 wheel (latest)" \
+              --notes "${notes}"
+          fi
