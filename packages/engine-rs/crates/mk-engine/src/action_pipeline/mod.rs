@@ -48,7 +48,9 @@ pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
 pub(crate) use tactics::{
     assign_dummy_tactic, build_turn_start_tactic_pending, eligible_removable_tactics,
 };
-pub(crate) use turn_flow::end_turn_result_to_apply;
+pub(crate) use turn_flow::{
+    declare_rest_violation, end_turn_result_to_apply, validate_declare_rest,
+};
 
 // =============================================================================
 // Error & result types
@@ -213,7 +215,12 @@ fn dispatch_action(
             | LegalAction::PursueStragglers { .. }
             | LegalAction::DeclareRest
     ) {
-        if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+        if matches!(action, LegalAction::DeclareRest) {
+            // WHY: Validate DeclareRest preconditions before Pursuit mutates move_points,
+            // pursuing_enemies, or UndoStack. Unlike site actions, resting on a shared hex
+            // is allowed when no eligible PvP target requires combat (e.g. co-op ally hex).
+            validate_declare_rest(state, player_idx)?;
+        } else if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
             return Err(ApplyError::InternalError(format!(
                 "{action:?}: cannot perform while sharing a non-exempt hex"
             )));
@@ -850,6 +857,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::SpendHealingOnUnit { .. }
         | LegalAction::RecruitUnit { .. }
         | LegalAction::ActivateUnit { .. }
+        | LegalAction::AssignBanner { .. }
         | LegalAction::DeclareRest
         | LegalAction::CompleteRest { .. }
         | LegalAction::UseSkill { .. }
@@ -884,7 +892,6 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::PlunderSite
         | LegalAction::DeclinePlunder
         | LegalAction::SkipFreeExplore
-        | LegalAction::AssignBanner { .. }
         | LegalAction::UseBannerCourage { .. }
         | LegalAction::ReturnInteractiveSkill { .. }
         | LegalAction::RespondToCooperativeProposal { .. }

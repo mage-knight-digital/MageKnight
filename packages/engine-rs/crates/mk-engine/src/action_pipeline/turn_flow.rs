@@ -615,15 +615,63 @@ pub(super) fn apply_end_turn(state: &mut GameState, player_idx: usize) -> Result
     end_turn_result_to_apply(end_turn::end_turn(state, player_idx), state)
 }
 
+/// Check core `DeclareRest` preconditions without allocating.
+///
+/// WHY: Shared across `legal_actions::turn_options`, pre-Pursuit dispatch validation, and
+/// `apply_declare_rest` so enumeration and execution cannot drift. Bare `IS_INTERACTING`
+/// (without `HAS_TAKEN_ACTION_THIS_TURN`) is intentionally checked only during enumeration
+/// so `apply_declare_rest` can clear any lingering interaction flag.
+pub(crate) fn declare_rest_violation(
+    state: &GameState,
+    player_idx: usize,
+) -> Option<&'static str> {
+    let Some(player) = state.players.get(player_idx) else {
+        return Some("DeclareRest: invalid player index");
+    };
+    if player.flags.contains(PlayerFlags::IS_RESTING) {
+        return Some("DeclareRest: player is already resting");
+    }
+    if state.combat.is_some() || state.pvp_combat.is_some() {
+        return Some("DeclareRest: cannot rest during combat");
+    }
+    if player.pending.has_active() {
+        return Some("DeclareRest: cannot rest while pending choice is active");
+    }
+    if player.hand.is_empty() {
+        return Some("DeclareRest: cannot rest with an empty hand");
+    }
+    if player.flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN) {
+        return Some("DeclareRest: cannot rest after moving this turn");
+    }
+    if player
+        .flags
+        .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+    {
+        return Some("DeclareRest: cannot rest after taking an action this turn");
+    }
+    if !crate::pvp::eligible_pvp_targets(state, player_idx).is_empty() {
+        return Some(
+            "DeclareRest: cannot rest while sharing a non-exempt hex with an eligible PvP target",
+        );
+    }
+    None
+}
+
+pub(crate) fn validate_declare_rest(
+    state: &GameState,
+    player_idx: usize,
+) -> Result<(), ApplyError> {
+    match declare_rest_violation(state, player_idx) {
+        None => Ok(()),
+        Some(msg) => Err(ApplyError::InternalError(msg.into())),
+    }
+}
+
 pub(super) fn apply_declare_rest(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
-        return Err(ApplyError::InternalError(
-            "DeclareRest: cannot rest while sharing a non-exempt hex".into(),
-        ));
-    }
+    validate_declare_rest(state, player_idx)?;
     let player = &mut state.players[player_idx];
     player.flags.remove(PlayerFlags::IS_INTERACTING);
     player.flags.insert(PlayerFlags::IS_RESTING);

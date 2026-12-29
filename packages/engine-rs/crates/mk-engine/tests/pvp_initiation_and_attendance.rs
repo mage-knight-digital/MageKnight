@@ -2,7 +2,7 @@
 //! Defender Attendance (`#453`).
 
 use arrayvec::ArrayVec;
-use mk_data::cards::{CARD_MARCH, CARD_RAGE, CARD_WOUND};
+use mk_data::cards::{CARD_BANNER_OF_GLORY, CARD_MARCH, CARD_RAGE, CARD_WOUND};
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::scenarios::{
@@ -13,7 +13,10 @@ use mk_data::scenarios::{
 use mk_data::skills::{
     SKILL_ARYTHEA_MOTIVATION, SKILL_TOVAK_RESISTANCE_BREAK, SKILL_TOVAK_SHIELD_MASTERY,
 };
-use mk_data::tactics::{TACTIC_MANA_SEARCH, TACTIC_MANA_STEAL, TACTIC_SPARING_POWER};
+use mk_data::tactics::{
+    TACTIC_MANA_SEARCH, TACTIC_MANA_STEAL, TACTIC_SPARING_POWER, TACTIC_THE_RIGHT_MOMENT,
+};
+use mk_data::units::UNIT_FORESTERS;
 use mk_engine::action_pipeline::{apply_checked_action, apply_legal_action, ApplyError};
 use mk_engine::client_state::to_client_state;
 use mk_engine::end_turn::{end_turn, forfeit_turn, EndTurnError, EndTurnResult};
@@ -27,11 +30,14 @@ use mk_engine::setup::{create_multiplayer_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{
     EnemyColor, Hero, ManaColor, PvpBlockReason, PvpCombatPhase, PvpDefenderAttendance,
-    PvpSubPhase, RampagingEnemyType, RoundPhase, SiteType, Terrain, TileId,
+    PvpSubPhase, RampagingEnemyType, RoundPhase, SiteType, Terrain, TileId, UnitState,
 };
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, EnemyId, EnemyTokenId, PlayerId, SkillId, SourceDieId, TacticId};
+use mk_types::ids::{
+    CardId, EnemyId, EnemyTokenId, PlayerId, SkillId, SourceDieId, TacticId, UnitId,
+    UnitInstanceId,
+};
 use mk_types::legal_action::{LegalAction, TacticDecisionData};
 use mk_types::modifier::{
     ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
@@ -39,8 +45,8 @@ use mk_types::modifier::{
 use mk_types::pending::{ActivePending, PendingTacticDecision};
 use mk_types::state::{
     HexEnemy, HexState, InteractiveSkillPlacement, InteractiveSkillPayload, ManaToken,
-    ManaTokenSource, MasterOfChaosState, PlayerFlags, PursuingEnemy, ReturnedSourceOpening, Site,
-    SourceDie,
+    ManaTokenSource, MasterOfChaosState, PlayerFlags, PlayerUnit, PursuingEnemy,
+    ReturnedSourceOpening, Site, SourceDie,
 };
 
 fn setup_pvp_2p(seed: u32) -> mk_types::state::GameState {
@@ -438,7 +444,7 @@ fn disallowed_pvp_on_non_exempt_hex_still_blocks_site_actions_but_allows_end_tur
     state.players[0].position = Some(hex);
     state.players[0]
         .flags
-        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN | PlayerFlags::HAS_MOVED_THIS_TURN);
     state.players[1].position = Some(hex);
     state.players[1]
         .flags
@@ -446,10 +452,14 @@ fn disallowed_pvp_on_non_exempt_hex_still_blocks_site_actions_but_allows_end_tur
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    // Disallowed PvP (defender token flipped) blocks InitiatePvp; shared non-exempt hex
+    // still blocks site interactions (BeginInteraction); arriving via movement
+    // (HAS_MOVED_THIS_TURN) blocks DeclareRest; EndTurn remains legal.
     assert!(!legal
         .actions
         .iter()
-        .any(|a| matches!(a, LegalAction::InitiatePvp { .. } | LegalAction::BeginInteraction | LegalAction::DeclareRest)));
+        .any(|a| matches!(a, LegalAction::InitiatePvp { .. } | LegalAction::BeginInteraction)));
+    assert!(!legal.actions.contains(&LegalAction::DeclareRest));
     assert!(legal.actions.contains(&LegalAction::EndTurn));
 }
 
@@ -1545,4 +1555,240 @@ fn forfeit_turn_clears_pvp_combat_when_no_eligible_target_blocks() {
     state.players[1].position = Some(HexCoord::new(0, 0));
     forfeit_turn(&mut state, 0).unwrap();
     assert!(state.pvp_combat.is_none());
+}
+
+#[test]
+fn all_wounds_with_eligible_pvp_target_enumerates_and_executes_initiate_pvp() {
+    let mut state = setup_pvp_2p(24);
+    let hex = HexCoord::new(1, 0);
+    let retreat_hex = HexCoord::new(0, 0);
+    ensure_hex(&mut state, retreat_hex, None);
+    ensure_hex(&mut state, hex, None);
+    state.players[0].position = Some(hex);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[1].position = Some(hex);
+    state.players[1].hand = vec![CardId::from(CARD_WOUND)];
+    state.players[1].deck = vec![CardId::from(CARD_RAGE)];
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let pvp_action = LegalAction::InitiatePvp {
+        target_player_id: state.players[1].id.clone(),
+    };
+    assert!(
+        legal.actions.contains(&pvp_action),
+        "all_wounds_blocks_turn must still enumerate InitiatePvp when sharing a non-exempt hex with an eligible rival, got {:?}",
+        legal.actions
+    );
+    assert!(
+        !legal.actions.contains(&LegalAction::DeclareRest),
+        "DeclareRest must not be offered while an eligible PvP target shares the hex"
+    );
+
+    // Direct DeclareRest must be rejected with a message referencing DeclareRest and non-exempt hex.
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch)
+        .unwrap_err();
+    assert!(
+        matches!(err, ApplyError::InternalError(ref msg) if msg.contains("DeclareRest") && msg.contains("non-exempt hex")),
+        "unexpected DeclareRest error: {err:?}"
+    );
+
+    // Execute InitiatePvp -> Partial attendance -> pass through RangedSiege & Melee -> EndTurn.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &pvp_action, epoch).unwrap();
+    assert_eq!(
+        state.pvp_combat.as_ref().unwrap().phase,
+        PvpCombatPhase::DefenderAttendance
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ChoosePvpAttendance {
+            attendance: PvpDefenderAttendance::Partial,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Pass RangedSiege and Melee until PvP finishes in a draw.
+    for _ in 0..8 {
+        if state.pvp_combat.is_none() {
+            break;
+        }
+        let active_id = active_player_id(&state).expect("active player during PvP");
+        let active_idx = state
+            .players
+            .iter()
+            .position(|p| p.id == *active_id)
+            .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            active_idx,
+            &LegalAction::EndCombatPhase,
+            epoch,
+        )
+        .unwrap();
+    }
+    assert!(
+        state.pvp_combat.is_none(),
+        "PvP combat should conclude cleanly after both players pass"
+    );
+
+    // Post-combat EndTurn is now enumerated and succeeds cleanly.
+    let post_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        post_legal.actions.contains(&LegalAction::EndTurn),
+        "EndTurn must be offered after PvP combat concludes, got {:?}",
+        post_legal.actions
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+}
+
+#[test]
+fn repro1_move_assign_banner_activate_right_moment_still_offers_and_completes_pvp() {
+    let mut state = setup_pvp_2p(25);
+    let origin = HexCoord::new(0, 0);
+    let h1 = HexCoord::new(1, 0);
+    ensure_hex(&mut state, origin, None);
+    ensure_hex(&mut state, h1, None);
+
+    const TEST_FORESTERS_IID: &str = "foresters_0";
+
+    // player_0 ends turn on Plains H1; player_1 starts on origin with Foresters,
+    // [CARD_BANNER_OF_GLORY, CARD_WOUND], non-empty deck, and The Right Moment.
+    state.players[0].position = Some(h1);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+
+    let foresters_iid = UnitInstanceId::from(TEST_FORESTERS_IID);
+    state.players[1].position = Some(origin);
+    state.players[1].hand = vec![
+        CardId::from(CARD_BANNER_OF_GLORY),
+        CardId::from(CARD_WOUND),
+    ];
+    state.players[1].deck = vec![CardId::from(CARD_RAGE)];
+    state.players[1].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+    state.players[1].units.push(PlayerUnit {
+        instance_id: foresters_iid.clone(),
+        unit_id: UnitId::from(UNIT_FORESTERS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.current_player_index = state
+        .turn_order
+        .iter()
+        .position(|id| id == &state.players[1].id)
+        .unwrap() as u32;
+
+    let mut undo = UndoStack::new();
+
+    // ActivateUnit(foresters, Move 2) -> Move(H1) -> AssignBanner -> ActivateTactic(the_right_moment).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: foresters_iid.clone(),
+            ability_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::Move {
+            target: h1,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: foresters_iid,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::ActivateTactic, epoch).unwrap();
+    assert!(!undo.can_undo(), "ActivateTactic checkpoints undo");
+
+    let pvp_action = LegalAction::InitiatePvp {
+        target_player_id: state.players[0].id.clone(),
+    };
+    let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        legal.actions.contains(&pvp_action),
+        "InitiatePvp must be enumerated after Move + AssignBanner + ActivateTactic, got {:?}",
+        legal.actions
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &pvp_action, epoch).unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChoosePvpAttendance {
+            attendance: PvpDefenderAttendance::Partial,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    for _ in 0..8 {
+        if state.pvp_combat.is_none() {
+            break;
+        }
+        let active_id = active_player_id(&state).expect("active player during PvP");
+        let active_idx = state
+            .players
+            .iter()
+            .position(|p| p.id == *active_id)
+            .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            active_idx,
+            &LegalAction::EndCombatPhase,
+            epoch,
+        )
+        .unwrap();
+    }
+    assert!(state.pvp_combat.is_none());
+
+    let post_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(post_legal.actions.contains(&LegalAction::EndTurn));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
 }

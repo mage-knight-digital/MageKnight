@@ -14,7 +14,6 @@ pub(super) fn enumerate_turn_options(
 ) {
     let player = &state.players[player_idx];
     let is_resting = player.flags.contains(PlayerFlags::IS_RESTING);
-    let sharing_non_exempt = crate::pvp::is_sharing_non_exempt_hex(state, player_idx);
     let must_initiate_pvp = !crate::pvp::eligible_pvp_targets(state, player_idx).is_empty();
 
     // RotateMasterOfChaosFree — turn-start free clockwise advance when MoC was not used previous turn.
@@ -99,15 +98,10 @@ pub(super) fn enumerate_turn_options(
     }
 
     // Category 10: DeclareRest.
-    if !is_resting
-        && !sharing_non_exempt
-        && state.combat.is_none()
-        && !player.hand.is_empty()
-        && !player.flags.contains(PlayerFlags::IS_INTERACTING)
-        && !player
-            .flags
-            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-        && !player.flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN)
+    // Resting is a turn mode (Rulebook §5 & §7), not a site action: sharing a hex only
+    // blocks rest when an eligible PvP target requires combat.
+    if !player.flags.contains(PlayerFlags::IS_INTERACTING)
+        && crate::action_pipeline::declare_rest_violation(state, player_idx).is_none()
     {
         actions.push(LegalAction::DeclareRest);
     }

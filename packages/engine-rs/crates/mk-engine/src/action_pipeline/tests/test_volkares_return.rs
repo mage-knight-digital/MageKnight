@@ -1143,3 +1143,430 @@ fn volkares_return_blitz_4round_completion_victory_and_timeout() {
     assert_eq!(score.objective_completed, Some(false));
     assert!(!score.is_tied);
 }
+
+fn insert_terrain_hex(
+    state: &mut GameState,
+    coord: HexCoord,
+    terrain: Terrain,
+    site: Option<Site>,
+) {
+    state.map.hexes.insert(
+        coord.key(),
+        HexState {
+            coord,
+            terrain,
+            tile_id: TileId::StartingB,
+            site,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+}
+
+#[test]
+fn volkare_withdrawal_prefers_safe_came_from_and_unoccupied_non_ocean_over_ally() {
+    // Case A: all candidates_excl are Lakes or ally-occupied while came_from is safe
+    // -> must withdraw to safe came_from instead of stacking onto ally.
+    let mut state = setup_coop_return(
+        150,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let target = origin.neighbor(VOLKARE_RETURN_DIRECTIONS.green); // SE: came_from is NW
+    let ally_hex = target.neighbor(HexDirection::NE); // First in HexDirection::ALL
+    insert_plain_hex(&mut state, origin, None);
+    insert_plain_hex(&mut state, target, None);
+    insert_plain_hex(&mut state, ally_hex, None);
+    for dir in [HexDirection::E, HexDirection::SE, HexDirection::SW, HexDirection::W] {
+        insert_terrain_hex(&mut state, target.neighbor(dir), Terrain::Lake, None);
+    }
+    state.players[0].position = Some(target);
+    state.players[1].position = Some(ally_hex);
+    state.volkare.as_mut().unwrap().position = Some(origin);
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+
+    assert_eq!(
+        execute_volkare_turn(&mut state),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state, make_volkare_attack_outcome(0, 1));
+    assert_eq!(
+        state.players[0].position,
+        Some(origin),
+        "must withdraw to safe came_from instead of stacking onto ally"
+    );
+
+    // Case B: came_from is Lake; candidates_excl has [ally-occupied Plains (NE), Ocean (E),
+    // unoccupied unconquered Keep (SE)] -> picks unoccupied non-Ocean hex over ally & Ocean.
+    let mut state_b = setup_coop_return(
+        151,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    state_b.map.hexes.clear();
+    let keep_hex = target.neighbor(HexDirection::SE);
+    let ocean_hex = target.neighbor(HexDirection::E);
+    insert_terrain_hex(&mut state_b, origin, Terrain::Lake, None);
+    insert_plain_hex(&mut state_b, target, None);
+    insert_plain_hex(&mut state_b, ally_hex, None);
+    insert_terrain_hex(&mut state_b, ocean_hex, Terrain::Ocean, None);
+    insert_plain_hex(
+        &mut state_b,
+        keep_hex,
+        Some(Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    for dir in [HexDirection::SW, HexDirection::W] {
+        insert_terrain_hex(&mut state_b, target.neighbor(dir), Terrain::Lake, None);
+    }
+    state_b.players[0].position = Some(target);
+    state_b.players[1].position = Some(ally_hex);
+    state_b.volkare.as_mut().unwrap().position = Some(origin);
+    state_b.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+
+    assert_eq!(
+        execute_volkare_turn(&mut state_b),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state_b, make_volkare_attack_outcome(0, 1));
+    assert_eq!(
+        state_b.players[0].position,
+        Some(keep_hex),
+        "must pick unoccupied passable non-Ocean hex over ally-occupied hex and Ocean"
+    );
+
+    // Case C (Tier 4): came_from is Lake; candidates_excl has [Ocean (NE), ally-occupied Plains (E)]
+    // -> picks ally-occupied Plains rather than Ocean.
+    let mut state_c = setup_coop_return(
+        152,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    state_c.map.hexes.clear();
+    let ocean_ne = target.neighbor(HexDirection::NE);
+    let ally_e = target.neighbor(HexDirection::E);
+    insert_terrain_hex(&mut state_c, origin, Terrain::Lake, None);
+    insert_plain_hex(&mut state_c, target, None);
+    insert_terrain_hex(&mut state_c, ocean_ne, Terrain::Ocean, None);
+    insert_plain_hex(&mut state_c, ally_e, None);
+    for dir in [HexDirection::SE, HexDirection::SW, HexDirection::W] {
+        insert_terrain_hex(&mut state_c, target.neighbor(dir), Terrain::Lake, None);
+    }
+    state_c.players[0].position = Some(target);
+    state_c.players[1].position = Some(ally_e);
+    state_c.volkare.as_mut().unwrap().position = Some(origin);
+    state_c.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+
+    assert_eq!(
+        execute_volkare_turn(&mut state_c),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state_c, make_volkare_attack_outcome(0, 1));
+    assert_eq!(
+        state_c.players[0].position,
+        Some(ally_e),
+        "Tier 4 must pick ally-occupied passable hex over Ocean"
+    );
+
+    // Case D (Tier 4): candidates_excl has ally-occupied Plains (NE) + Ocean/Lakes, while
+    // came_from is an unoccupied passable unconquered Keep -> picks unoccupied came_from
+    // rather than stacking onto ally or dropping onto Ocean.
+    let mut state_d = setup_coop_return(
+        153,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    state_d.map.hexes.clear();
+    let ally_ne = target.neighbor(HexDirection::NE);
+    insert_plain_hex(
+        &mut state_d,
+        origin,
+        Some(Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+    );
+    insert_plain_hex(&mut state_d, target, None);
+    insert_plain_hex(&mut state_d, ally_ne, None);
+    insert_terrain_hex(&mut state_d, target.neighbor(HexDirection::E), Terrain::Ocean, None);
+    for dir in [HexDirection::SE, HexDirection::SW, HexDirection::W] {
+        insert_terrain_hex(&mut state_d, target.neighbor(dir), Terrain::Lake, None);
+    }
+    state_d.players[0].position = Some(target);
+    state_d.players[1].position = Some(ally_ne);
+    state_d.volkare.as_mut().unwrap().position = Some(origin);
+    state_d.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+
+    assert_eq!(
+        execute_volkare_turn(&mut state_d),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state_d, make_volkare_attack_outcome(0, 1));
+    assert_eq!(
+        state_d.players[0].position,
+        Some(origin),
+        "must pick unoccupied passable came_from over ally-occupied candidates_excl and Ocean"
+    );
+
+    // Case E (Tier 6 passable all_candidates): all candidates_excl are Ocean/Lake and
+    // came_from is ally-occupied Plains -> picks passable came_from rather than dropping
+    // the hero onto impassable Ocean/Lake terrain.
+    let mut state_e = setup_coop_return(
+        154,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    state_e.map.hexes.clear();
+    insert_plain_hex(&mut state_e, origin, None);
+    insert_plain_hex(&mut state_e, target, None);
+    insert_terrain_hex(&mut state_e, target.neighbor(HexDirection::NE), Terrain::Ocean, None);
+    for dir in [HexDirection::E, HexDirection::SE, HexDirection::SW, HexDirection::W] {
+        insert_terrain_hex(&mut state_e, target.neighbor(dir), Terrain::Lake, None);
+    }
+    state_e.players[0].position = Some(target);
+    state_e.players[1].position = Some(origin);
+    state_e.volkare.as_mut().unwrap().position = Some(origin);
+    state_e.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+
+    assert_eq!(
+        execute_volkare_turn(&mut state_e),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state_e, make_volkare_attack_outcome(0, 1));
+    assert_eq!(
+        state_e.players[0].position,
+        Some(origin),
+        "must fall back to ally-occupied passable came_from instead of impassable Ocean/Lake"
+    );
+}
+
+#[test]
+fn repro2_boxed_in_coop_volkare_push_onto_ally_hex_recovers_via_declare_rest_and_forced_withdrawal()
+{
+    let mut state = setup_coop_return(
+        160,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    for p in &mut state.players {
+        p.pending = Default::default();
+    }
+
+    // Box in Volkare's destination so all non-ally neighbors (including came_from) are Lakes.
+    state.map.hexes.clear();
+    let origin = HexCoord::new(0, 0);
+    let target = origin.neighbor(VOLKARE_RETURN_DIRECTIONS.green);
+    let ally_hex = target.neighbor(HexDirection::NE);
+    let safe_escape = ally_hex.neighbor(HexDirection::E);
+    insert_terrain_hex(&mut state, origin, Terrain::Lake, None);
+    insert_plain_hex(&mut state, target, None);
+    insert_plain_hex(&mut state, ally_hex, None);
+    insert_plain_hex(&mut state, safe_escape, None);
+    for dir in [HexDirection::E, HexDirection::SE, HexDirection::SW, HexDirection::W] {
+        insert_terrain_hex(&mut state, target.neighbor(dir), Terrain::Lake, None);
+    }
+
+    state.players[0].position = Some(target);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+    state.players[1].position = Some(ally_hex);
+    state.volkare.as_mut().unwrap().position = Some(origin);
+    state.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+    state.current_player_index = state
+        .turn_order
+        .iter()
+        .position(|id| id.as_str() == VOLKARE_ACTOR_ID)
+        .unwrap() as u32;
+
+    // Volkare advances onto Hero 0; Hero 0 flees -> withdraw_heroes_on_volkare_hex pushes
+    // Hero 0 onto ally_hex (Tier 4 unavoidable fallback) with an all-Wounds hand.
+    assert_eq!(
+        execute_volkare_turn(&mut state),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveVolkareAttack {
+            decision: mk_types::legal_action::VolkareAttackDecision::Flee,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.pending_volkare_attack.is_none());
+    assert_eq!(state.players[0].position, Some(ally_hex));
+    assert_eq!(state.players[1].position, Some(ally_hex));
+    assert!(
+        !state.players[0].hand.is_empty()
+            && state.players[0]
+                .hand
+                .iter()
+                .all(|c| c.as_str() == CARD_WOUND),
+        "Hero 0 hand must be all Wounds after fleeing"
+    );
+
+    // Hero 0 begins turn with all-Wounds hand + non-empty deck on ally's non-exempt hex.
+    state.current_player_index = state
+        .turn_order
+        .iter()
+        .position(|id| id == &state.players[0].id)
+        .unwrap() as u32;
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&LegalAction::DeclareRest),
+        "DeclareRest must be offered on ally hex when no eligible PvP target exists, got {:?}",
+        legal.actions
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch).unwrap();
+
+    let rest_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let complete = LegalAction::CompleteRest {
+        discard_hand_index: Some(0),
+    };
+    assert!(rest_legal.actions.contains(&complete));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &complete, epoch).unwrap();
+
+    let wounds_before_end_turn = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    let post_rest_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(post_rest_legal.actions.contains(&LegalAction::EndTurn));
+    let prev_turn_idx = state.current_player_index;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert_eq!(
+        state.players[0].position,
+        Some(safe_escape),
+        "EndTurn Forced Withdrawal must BFS-withdraw hero off ally's hex to safe_escape"
+    );
+    let wounds_after_end_turn = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(
+        wounds_after_end_turn,
+        wounds_before_end_turn + 1,
+        "Forced Withdrawal must add 1 Wound to hand for withdrawing 1 step"
+    );
+    assert_ne!(
+        state.current_player_index, prev_turn_idx,
+        "turn must advance cleanly after Forced Withdrawal"
+    );
+    assert!(!state.game_ended);
+}
+
+#[test]
+fn coop_standard_rest_on_shared_ally_hex_runs_forced_withdrawal_on_end_turn() {
+    let mut state = setup_coop_return(
+        161,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    for p in &mut state.players {
+        p.pending = Default::default();
+    }
+
+    state.map.hexes.clear();
+    let ally_hex = HexCoord::new(1, 0);
+    let safe_escape = ally_hex.neighbor(HexDirection::E);
+    insert_plain_hex(&mut state, ally_hex, None);
+    insert_plain_hex(&mut state, safe_escape, None);
+
+    // Hero 0 shares ally_hex with Hero 1 (pvp_enabled == false) and holds [CARD_MARCH, CARD_WOUND].
+    state.players[0].position = Some(ally_hex);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
+    state.players[0].deck = vec![CardId::from(CARD_RAGE)];
+    state.players[1].position = Some(ally_hex);
+    state.current_player_index = state
+        .turn_order
+        .iter()
+        .position(|id| id == &state.players[0].id)
+        .unwrap() as u32;
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&LegalAction::DeclareRest),
+        "Standard Rest must be offered on ally hex when no eligible PvP target exists, got {:?}",
+        legal.actions
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch).unwrap();
+
+    // Discard CARD_MARCH (index 0), then discard the wound during RestWoundDiscard subset selection.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::CompleteRest {
+            discard_hand_index: Some(0),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Selecting the sole wound auto-confirms RestWoundDiscard and finishes rest.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].hand.is_empty());
+
+    let post_rest_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(post_rest_legal.actions.contains(&LegalAction::EndTurn));
+    let prev_turn_idx = state.current_player_index;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert_eq!(
+        state.players[0].position,
+        Some(safe_escape),
+        "Forced Withdrawal must move hero off ally hex after Standard Rest + EndTurn"
+    );
+    assert!(
+        state.players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == CARD_WOUND),
+        "Forced Withdrawal must add 1 Wound to hand for withdrawing 1 step"
+    );
+    assert_ne!(state.current_player_index, prev_turn_idx);
+}

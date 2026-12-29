@@ -404,12 +404,7 @@ pub fn enumerate_legal_actions_with_undo(
     //   - Multiplayer, no announcement yet: must announce end of round
     //   - Multiplayer, announced by someone else: must forfeit turn
     if utils::must_forfeit_or_announce(state, player) {
-        let mut pvp_target_ids: Vec<mk_types::ids::PlayerId> =
-            crate::pvp::eligible_pvp_targets(state, player_idx)
-                .into_iter()
-                .map(|idx| state.players[idx].id.clone())
-                .collect();
-        pvp_target_ids.sort();
+        let pvp_target_ids = sorted_eligible_pvp_target_ids(state, player_idx);
         let has_pvp_targets = !pvp_target_ids.is_empty();
         let moved_this_turn = player.flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN);
 
@@ -448,11 +443,13 @@ pub fn enumerate_legal_actions_with_undo(
     }
 
     // Hand is all wounds and minimum turn requirement not yet met: the player
-    // cannot play any card, so restrict to DeclareRest (slow/normal recovery)
+    // cannot play any card, so restrict to DeclareRest (slow/normal recovery),
+    // mandatory InitiatePvp (when sharing a non-exempt hex with an eligible rival),
     // and card-drawing skills that could provide a playable card.
     if utils::all_wounds_blocks_turn(state, player) {
         skills::enumerate_card_drawing_skills(state, player_idx, &mut actions);
         faction_tokens::enumerate_faction_token_actions(state, player_idx, &mut actions);
+        enumerate_pvp_initiations(state, player_idx, &mut actions);
         enumerate_turn_options(state, player_idx, undo, &mut actions);
         return LegalActionSet {
             epoch,
@@ -502,15 +499,7 @@ pub fn enumerate_legal_actions_with_undo(
     enumerate_site_actions(state, player_idx, &mut actions);
     enumerate_incantation_action(state, player_idx, &mut actions);
     enumerate_unit_actions(state, player_idx, &mut actions);
-    let mut pvp_target_ids: Vec<mk_types::ids::PlayerId> =
-        crate::pvp::eligible_pvp_targets(state, player_idx)
-            .into_iter()
-            .map(|idx| state.players[idx].id.clone())
-            .collect();
-    pvp_target_ids.sort();
-    for target_player_id in pvp_target_ids {
-        actions.push(LegalAction::InitiatePvp { target_player_id });
-    }
+    enumerate_pvp_initiations(state, player_idx, &mut actions);
     cooperative::enumerate_cooperative_actions(state, player_idx, &mut actions);
     enumerate_turn_options(state, player_idx, undo, &mut actions);
     if player.has_immediate_spend_mana() {
@@ -521,6 +510,30 @@ pub fn enumerate_legal_actions_with_undo(
         epoch,
         player_idx,
         actions,
+    }
+}
+
+/// Return sorted player IDs of rivals on `player_idx`'s hex eligible for PvP initiation.
+fn sorted_eligible_pvp_target_ids(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<mk_types::ids::PlayerId> {
+    let mut pvp_target_ids: Vec<mk_types::ids::PlayerId> =
+        crate::pvp::eligible_pvp_targets(state, player_idx)
+            .into_iter()
+            .map(|idx| state.players[idx].id.clone())
+            .collect();
+    pvp_target_ids.sort();
+    pvp_target_ids
+}
+
+fn enumerate_pvp_initiations(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    for target_player_id in sorted_eligible_pvp_target_ids(state, player_idx) {
+        actions.push(LegalAction::InitiatePvp { target_player_id });
     }
 }
 

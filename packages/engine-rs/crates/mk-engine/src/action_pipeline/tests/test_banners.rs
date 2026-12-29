@@ -2,7 +2,7 @@ use super::*;
 use mk_data::cards::{
     CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY,
     CARD_BANNER_OF_PROTECTION, CARD_CALL_TO_ARMS, CARD_INTO_THE_HEAT, CARD_MARCH,
-    CARD_SWORD_OF_JUSTICE,
+    CARD_SWORD_OF_JUSTICE, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_MEDUSA, ENEMY_MINOTAUR, ENEMY_MUMMY, ENEMY_ORC_SUMMONERS,
@@ -3845,5 +3845,214 @@ fn assign_banner_capacity_guard_matches_enumeration_and_allows_replacement() {
         CARD_BANNER_OF_FORTITUDE
     );
     assert_eq!(state.players[0].discard.len(), MAX_BANNERS);
+}
+
+#[test]
+fn assign_banner_after_move_leaving_only_wounds_allows_end_turn() {
+    use mk_types::hex::HexCoord;
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY, CARD_WOUND]);
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[0]
+        .units
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_FORESTERS, 1, false));
+    let origin = HexCoord::new(0, 0);
+    let empty_hex = HexCoord::new(1, 0);
+    state.players[0].position = Some(origin);
+    state.map.hexes.insert(
+        empty_hex.key(),
+        HexState {
+            coord: empty_hex,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            enemies: arrayvec::ArrayVec::new(),
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            shield_tokens: Vec::new(),
+            ruins_token: None,
+        },
+    );
+
+    let mut undo = UndoStack::new();
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+
+    // Activate Foresters Move 2 -> Move to empty Plains hex -> AssignBanner leaving [CARD_WOUND].
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: unit_0.clone(),
+            ability_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move {
+            target: empty_hex,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: unit_0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Irreversible checkpoint removes Undo; EndTurn must still be enumerated and succeed.
+    undo.set_checkpoint();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&LegalAction::EndTurn),
+        "EndTurn must be offered after moving and assigning a Banner leaving only Wounds, got {:?}",
+        legal.actions
+    );
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN));
+    assert_eq!(state.players[0].cards_played_this_turn, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+}
+
+#[test]
+fn assign_banner_after_site_interaction_leaving_only_wounds_allows_end_turn() {
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY, CARD_WOUND]);
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[0]
+        .units
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_FORESTERS, 1, false));
+    crate::action_pipeline::tests::test_sites::place_player_on_site(&mut state, SiteType::Village);
+
+    let mut undo = UndoStack::new();
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: unit_0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    undo.set_checkpoint();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&LegalAction::EndTurn),
+        "EndTurn must be offered after BeginInteraction + AssignBanner leaving only Wounds, got {:?}",
+        legal.actions
+    );
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN));
+    assert_eq!(state.players[0].cards_played_this_turn, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+}
+
+#[test]
+fn assign_banner_at_turn_start_offers_end_turn_and_declare_rest_and_undo_restores_flags() {
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY, CARD_WOUND]);
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[0]
+        .units
+        .push(make_unit(UNIT_INSTANCE_0, UNIT_FORESTERS, 1, false));
+    state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
+        position: ManaColor::Blue,
+        free_rotate_available: true,
+    });
+
+    let mut undo = UndoStack::new();
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: unit_0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN));
+    assert_eq!(state.players[0].cards_played_this_turn, 1);
+    assert!(!state.players[0]
+        .flags
+        .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
+    assert!(
+        !state.players[0]
+            .master_of_chaos_state
+            .as_ref()
+            .unwrap()
+            .free_rotate_available,
+        "AssignBanner leaves turn start and clears Master of Chaos free rotate"
+    );
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&LegalAction::EndTurn),
+        "EndTurn must be offered after turn-start AssignBanner"
+    );
+    assert!(
+        legal.actions.contains(&LegalAction::DeclareRest),
+        "DeclareRest must remain offered before move/action after turn-start AssignBanner"
+    );
+
+    // Undo restores card-play tracking and turn-start state cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(!state.players[0]
+        .flags
+        .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN));
+    assert_eq!(state.players[0].cards_played_this_turn, 0);
+    assert!(
+        state.players[0]
+            .master_of_chaos_state
+            .as_ref()
+            .unwrap()
+            .free_rotate_available,
+        "Undo must restore Master of Chaos free rotate availability"
+    );
 }
 
