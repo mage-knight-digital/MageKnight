@@ -1285,7 +1285,7 @@ fn meditation_hand_limit_bonus_carries_over_on_last_turn_into_next_round() {
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 
     let start_round = state.round;
-    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::ForfeitTurn));
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
     assert_eq!(state.round, start_round + 1);
     assert_eq!(state.players[0].hand.len(), base_hand_limit + 2);
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
@@ -1430,7 +1430,7 @@ fn meditation_bonus_preserved_when_deck_empty_with_card_in_hand_including_long_n
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::CompleteRest { .. })
     });
-    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::ForfeitTurn));
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
     assert_eq!(state.round, start_round + 1);
     assert_eq!(
         state.players[0].hand.len(),

@@ -638,10 +638,9 @@ fn ghostly_cross_round_attack_triggers_before_round2_turn1() {
         .clone()
         .unwrap();
 
-    // P0 finishes Round 1 -> announces End of Round, then forfeits turn to reveal initial_brown.
+    // P0 finishes Round 1 -> AnnounceEndOfRound immediately forfeits turn and reveals initial_brown.
     let mut undo = UndoStack::new();
     apply_action(&mut state, &mut undo, 0, LegalAction::AnnounceEndOfRound);
-    apply_action(&mut state, &mut undo, 0, LegalAction::ForfeitTurn);
     assert_eq!(
         state
             .ghostly_attacks

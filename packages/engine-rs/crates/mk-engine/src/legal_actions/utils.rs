@@ -15,13 +15,20 @@ pub(super) fn hand_is_all_wounds(player: &PlayerState) -> bool {
         && player.hand.iter().all(|c| c.as_str() == CARD_WOUND)
 }
 
-/// Check if the player must forfeit or announce end of round (empty hand and deck,
-/// outside combat, resting, Volkare attack decision, and cooperative Step 8).
+/// Check if the player must forfeit or announce end of round (empty hand and deck
+/// before meeting the minimum turn requirement, outside combat, resting, Volkare
+/// attack decision, and cooperative Step 8).
 pub(crate) fn must_forfeit_or_announce(state: &GameState, player: &PlayerState) -> bool {
     player.hand.is_empty()
         && player.deck.is_empty()
         && !player.has_immediate_spend_mana()
-        && !player.flags.contains(PlayerFlags::IS_RESTING)
+        && !player.flags.intersects(
+            PlayerFlags::IS_RESTING
+                | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
+                | PlayerFlags::HAS_RESTED_THIS_TURN
+                | PlayerFlags::HAS_COMBATTED_THIS_TURN
+                | PlayerFlags::DISCARDED_CARD_THIS_TURN,
+        )
         && state.combat.is_none()
         && state.pvp_combat.is_none()
         && state.pending_volkare_attack.is_none()

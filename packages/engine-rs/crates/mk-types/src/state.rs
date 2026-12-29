@@ -94,6 +94,8 @@ bitflags! {
         const ELIMINATED                        = 1 << 26;
         /// Set when Sparing Power is used (stash or take) during the current turn or pre-attendance window.
         const SPARING_POWER_USED_THIS_TURN      = 1 << 27;
+        /// Set once the player executes a turn-committing action after start-of-turn (§1e) effects.
+        const HAS_LEFT_TURN_START               = 1 << 28;
     }
 }
 

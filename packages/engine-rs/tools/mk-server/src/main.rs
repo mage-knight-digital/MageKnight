@@ -3235,23 +3235,12 @@ mod tests {
             .expect("first player with empty hand+deck must AnnounceEndOfRound")
             .clone();
 
-        // After P0 announces, P0 still has empty hand+deck and must ForfeitTurn to pass to P1
-        let p0_after_announce = apply_wire_action_json(&mut mp, &announce, p0_epoch).unwrap();
-        let p0_forfeit_epoch = p0_after_announce["epoch"].as_u64().unwrap();
-        assert_eq!(p0_after_announce["state"]["currentPlayerId"], "player_0");
-        assert_eq!(p0_after_announce["state"]["endOfRoundAnnouncedBy"], "player_0");
-        let p0_forfeit = p0_after_announce["legal_actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| *a == &serde_json::json!("ForfeitTurn"))
-            .expect("announcer with empty hand+deck must ForfeitTurn to end their turn")
-            .clone();
-
-        // After P0 forfeits, P1 has empty hand+deck and end_of_round_announced_by == Some(player_0)
-        let p1_snap = apply_wire_action_json(&mut mp, &p0_forfeit, p0_forfeit_epoch).unwrap();
+        // After P0 announces, AnnounceEndOfRound immediately forfeits P0's turn and passes to P1,
+        // who has empty hand+deck and end_of_round_announced_by == Some(player_0).
+        let p1_snap = apply_wire_action_json(&mut mp, &announce, p0_epoch).unwrap();
         let p1_epoch = p1_snap["epoch"].as_u64().unwrap();
         assert_eq!(p1_snap["state"]["currentPlayerId"], "player_1");
+        assert_eq!(p1_snap["state"]["endOfRoundAnnouncedBy"], "player_0");
         let p1_legal = p1_snap["legal_actions"].as_array().unwrap();
         assert!(!p1_legal.iter().any(|a| *a == serde_json::json!("EndTurn")));
         let p1_forfeit = p1_legal
@@ -4238,7 +4227,7 @@ mod tests {
         assert_eq!(p0_ms3["epoch"].as_u64().unwrap(), ms_epoch2 + 1);
         assert!(p0_ms3["state"]["players"][0]["pending"].is_null());
 
-        // 3f. Multiplayer AnnounceEndOfRound -> P0 ForfeitTurn -> P1 ForfeitTurn -> Round 2
+        // 3f. Multiplayer AnnounceEndOfRound (1-step forfeit -> P1) -> P1 ForfeitTurn -> Round 2
         registry
             .lock()
             .await
@@ -4249,10 +4238,20 @@ mod tests {
                 state.end_of_round_announced_by = None;
                 state.players[0].hand.clear();
                 state.players[0].deck.clear();
+                state.players[0].play_area.clear();
+                state.players[0].cards_played_this_turn = 0;
+                state.players[0].used_die_ids.clear();
+                state.players[0].mana_used_this_turn.clear();
+                state.players[0].tactic_state.mana_search_used_this_turn = false;
+                state.players[0].tactic_state.extra_turn_pending = false;
+                state.players[0].skill_cooldowns.used_this_turn.clear();
+                state.players[0].used_faction_tokens_this_turn.clear();
                 state.players[0].flags.remove(
                     mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
                         | mk_types::state::PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
-                        | mk_types::state::PlayerFlags::HAS_MOVED_THIS_TURN,
+                        | mk_types::state::PlayerFlags::HAS_MOVED_THIS_TURN
+                        | mk_types::state::PlayerFlags::HAS_LEFT_TURN_START
+                        | mk_types::state::PlayerFlags::USED_MANA_FROM_SOURCE,
                 );
                 state.players[1].hand.clear();
                 state.players[1].deck.clear();
@@ -4270,30 +4269,12 @@ mod tests {
             }),
         )
         .await;
-        let p0_ff1 = ws_recv_state_update(&mut p0_ws).await;
-        let _ = ws_recv_state_update(&mut p1_ws).await;
-        let ff_epoch1 = p0_ff1["epoch"].as_u64().unwrap();
-        assert_eq!(ff_epoch1, ff_epoch0 + 1);
-        assert!(p0_ff1["legal_actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|a| *a == serde_json::json!("ForfeitTurn")));
-
-        ws_send_json(
-            &mut p0_ws,
-            serde_json::json!({
-                "type": "action",
-                "action": "ForfeitTurn",
-                "epoch": ff_epoch1
-            }),
-        )
-        .await;
         let _ = ws_recv_state_update(&mut p0_ws).await;
         let p1_ff = ws_recv_state_update(&mut p1_ws).await;
-        let ff_epoch2 = p1_ff["epoch"].as_u64().unwrap();
-        assert_eq!(ff_epoch2, ff_epoch1 + 1);
+        let ff_epoch1 = p1_ff["epoch"].as_u64().unwrap();
+        assert_eq!(ff_epoch1, ff_epoch0 + 1);
         assert_eq!(p1_ff["state"]["currentPlayerId"], "player_1");
+        assert_eq!(p1_ff["state"]["endOfRoundAnnouncedBy"], "player_0");
         assert!(p1_ff["legal_actions"]
             .as_array()
             .unwrap()
@@ -4305,7 +4286,7 @@ mod tests {
             serde_json::json!({
                 "type": "action",
                 "action": "ForfeitTurn",
-                "epoch": ff_epoch2
+                "epoch": ff_epoch1
             }),
         )
         .await;

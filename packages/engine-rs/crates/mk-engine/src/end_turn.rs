@@ -1051,6 +1051,7 @@ fn reset_player_turn_inner(
         .flags
         .remove(PlayerFlags::DISCARDED_CARD_THIS_TURN);
     player.flags.remove(PlayerFlags::SPARING_POWER_USED_THIS_TURN);
+    player.flags.remove(PlayerFlags::HAS_LEFT_TURN_START);
     player.last_move_from = None;
 
     // Clear combat accumulator
@@ -2649,6 +2650,7 @@ fn reset_player_round(
     player.flags.remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     player.flags.remove(PlayerFlags::IS_TIME_BENT_TURN);
     player.flags.remove(PlayerFlags::SPARING_POWER_USED_THIS_TURN);
+    player.flags.remove(PlayerFlags::HAS_LEFT_TURN_START);
     player.last_move_from = None;
     player.turn_move_history.clear();
     player.tactic_state = TacticState::default();

@@ -44,6 +44,7 @@ use mk_types::state::*;
 use crate::undo::UndoStack;
 
 pub(crate) use self::immediate_mana::is_action_allowed_during_immediate_spend;
+pub(crate) use self::turn_options::validate_announce_end_of_round;
 
 use self::cards::{enumerate_combat_cards, enumerate_normal_cards};
 use self::combat::{
@@ -406,20 +407,17 @@ pub fn enumerate_legal_actions_with_undo(
     if utils::must_forfeit_or_announce(state, player) {
         let pvp_target_ids = sorted_eligible_pvp_target_ids(state, player_idx);
         let has_pvp_targets = !pvp_target_ids.is_empty();
-        let moved_this_turn = player.flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN);
 
         if crate::end_turn::active_player_count(state) == 1 {
             // Solo or lone survivor: forfeit turn (triggers round end via check_round_end)
             actions.push(LegalAction::ForfeitTurn);
-        } else if state.end_of_round_announced_by.is_none() {
-            // Multiplayer: must announce end of round unless moving onto an eligible rival hex
-            // requires initiating PvP first.
-            if !(has_pvp_targets && moved_this_turn) {
-                actions.push(LegalAction::AnnounceEndOfRound);
-            }
+        } else if turn_options::validate_announce_end_of_round(state, player_idx).is_ok() {
+            // Multiplayer at start of turn, no announcement yet: must announce end of round
+            actions.push(LegalAction::AnnounceEndOfRound);
         } else if !has_pvp_targets {
-            // Multiplayer: end already announced (by self or another player), must forfeit
-            // unless sharing a non-exempt hex with an eligible PvP target.
+            // Multiplayer: end already announced (by self or another player), or turn start
+            // already left without meeting minimum turn requirement: must forfeit unless
+            // sharing a non-exempt hex with an eligible PvP target.
             actions.push(LegalAction::ForfeitTurn);
         }
         for target_player_id in pvp_target_ids {

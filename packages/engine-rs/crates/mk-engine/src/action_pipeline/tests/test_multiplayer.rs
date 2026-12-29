@@ -128,12 +128,17 @@ fn multiplayer_announce_end_of_round() {
     let first_player_id = state.turn_order[0].clone();
     let first_player_idx = state.players.iter().position(|p| p.id == first_player_id).unwrap();
 
-    // Empty deck (rulebook: can only announce if deed deck is empty)
+    // Empty deck (rulebook: can only announce at turn start if deed deck is empty)
     state.players[first_player_idx].deck.clear();
-    // Set flags so EndTurn would be available
-    state.players[first_player_idx].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let other_player_id = state
+        .players
+        .iter()
+        .find(|p| p.id != first_player_id)
+        .unwrap()
+        .id
+        .clone();
 
-    // Announce end of round
+    // Announce end of round — immediately forfeits turn and advances to other player
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, first_player_idx,
@@ -141,8 +146,13 @@ fn multiplayer_announce_end_of_round() {
         epoch,
     ).unwrap();
 
-    assert!(state.end_of_round_announced_by.is_some());
-    assert_eq!(state.players_with_final_turn.len(), 1); // Other player gets final turn
+    assert_eq!(state.end_of_round_announced_by, Some(first_player_id));
+    assert_eq!(state.players_with_final_turn, vec![other_player_id.clone()]);
+    assert_eq!(
+        crate::legal_actions::active_player_id(&state),
+        Some(&other_player_id),
+        "AnnounceEndOfRound must immediately advance to the next player"
+    );
 }
 
 #[test]
@@ -2131,10 +2141,7 @@ fn full_cooperation_dummy_empty_deck_does_not_overwrite_human_eor_announcement()
     ];
     state.current_player_index = 0;
     state.players[0].deck.clear();
-    state.players[0]
-        .flags
-        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
-    // Empty Dummy deck and advance precomputed_turns so Dummy's next turn announces End of Round.
+    // Empty Dummy deck and advance precomputed_turns so Dummy's next turn would announce End of Round.
     let dummy = state.dummy_player.as_mut().unwrap();
     dummy.deck.clear();
     dummy.current_turn_index = dummy.precomputed_turns.len();
@@ -2142,15 +2149,8 @@ fn full_cooperation_dummy_empty_deck_does_not_overwrite_human_eor_announcement()
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::AnnounceEndOfRound, epoch).unwrap();
-    assert_eq!(
-        state.end_of_round_announced_by.as_ref().map(|id| id.as_str()),
-        Some("player_0")
-    );
-    assert_eq!(state.players_with_final_turn, vec![PlayerId::from("player_1")]);
-
-    let epoch = state.action_epoch;
-    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
-    // Dummy ran and had an empty deck, but must NOT overwrite announcer or final turns.
+    // AnnounceEndOfRound immediately forfeits P0's turn, runs Dummy (empty deck), and advances to P1.
+    // Dummy must NOT overwrite announcer or final turns.
     assert_eq!(
         state.end_of_round_announced_by.as_ref().map(|id| id.as_str()),
         Some("player_0")
