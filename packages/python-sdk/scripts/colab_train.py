@@ -1,0 +1,713 @@
+#!/usr/bin/env python3
+"""Google Colab / cloud GPU launcher for Mage Knight RL training.
+
+Installs the prebuilt Linux x86_64 abi3 `mk_python` wheel from the rolling
+`mk-python-latest` GitHub pre-release, installs `mage-knight-sdk` with
+`--no-deps` to preserve Colab's preinstalled CUDA PyTorch/NumPy/TensorBoard
+stack, runs version-drift preflight checks, auto-configures `--bf16` based on
+GPU capability (auto-enabled on L4/A100/H100, cleanly disabled on T4/CPU),
+discovers the latest valid `policy_ep_*.pt` checkpoint for preemption recovery,
+optionally syncs with GCS, and invokes `mage-knight-train-rl` directly.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import importlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tomllib
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+DEFAULT_REPO = "mage-knight-digital/MageKnight"
+DEFAULT_RELEASE_TAG = "mk-python-latest"
+DEFAULT_WHEEL_VERSION = "0.1.0"
+WHEEL_PLATFORM_TAG = "cp311-abi3-manylinux_2_28_x86_64"
+
+DEFAULT_DRIVE_MOUNT = Path("/content/drive/MyDrive")
+DEFAULT_DRIVE_RUNS_SUBPATH = Path("mage-knight-rl") / "runs"
+
+DEFAULT_SCENARIO_ID = "first_reconnaissance"
+DEFAULT_CURRICULUM = "default"
+DEFAULT_HERO = "random"
+DEFAULT_NUM_ENVS = 64
+DEFAULT_ROLLOUT_STEPS = 128
+DEFAULT_CHECKPOINT_EVERY = 250
+
+_CHECKPOINT_EPISODE_RE = re.compile(r"^policy_ep_(\d+)\.pt$")
+_GCS_TMP_EXCLUDE_REGEX = r".*\.tmp$"
+
+
+def default_sdk_dir() -> Path:
+    """Return the local `packages/python-sdk` directory containing this script."""
+    return Path(__file__).resolve().parent.parent
+
+
+def resolve_wheel_version(repo_root: Path | None = None) -> str:
+    """Read `mk_python` version from `packages/engine-rs/pyproject.toml` if present."""
+    root = repo_root if repo_root is not None else default_sdk_dir().parent.parent
+    pyproject_path = root / "packages" / "engine-rs" / "pyproject.toml"
+    if pyproject_path.is_file():
+        try:
+            data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+            version = data.get("project", {}).get("version")
+            if isinstance(version, str) and version.strip():
+                return version.strip()
+        except (OSError, tomllib.TOMLDecodeError):
+            pass
+    return DEFAULT_WHEEL_VERSION
+
+
+def build_wheel_url(
+    *,
+    repo: str = DEFAULT_REPO,
+    tag: str = DEFAULT_RELEASE_TAG,
+    version: str | None = None,
+) -> str:
+    """Build the deterministic rolling GitHub release URL for the Linux x86_64 abi3 wheel."""
+    wheel_version = version if version is not None else resolve_wheel_version()
+    filename = f"mk_python-{wheel_version}-{WHEEL_PLATFORM_TAG}.whl"
+    return f"https://github.com/{repo}/releases/download/{tag}/{filename}"
+
+
+def install_dependencies(
+    wheel_url: str,
+    sdk_dir: Path,
+    *,
+    python_executable: str = sys.executable,
+    runner: Callable[..., Any] = subprocess.run,
+) -> None:
+    """Install the prebuilt `mk_python` wheel and `mage-knight-sdk` without touching Colab deps."""
+    # WHY: `--no-cache-dir --force-reinstall --no-deps` guarantees a rolling `mk-python-latest`
+    # wheel with an unchanged version string always replaces a stale cached install without
+    # modifying Colab's pre-tuned CUDA PyTorch, NumPy, or TensorBoard packages.
+    wheel_cmd = [
+        python_executable,
+        "-m",
+        "pip",
+        "install",
+        "--no-cache-dir",
+        "--force-reinstall",
+        "--no-deps",
+        wheel_url,
+    ]
+    sdk_cmd = [
+        python_executable,
+        "-m",
+        "pip",
+        "install",
+        "--no-deps",
+        str(sdk_dir),
+    ]
+    print(f"Installing mk_python wheel: {wheel_url}", flush=True)
+    runner(wheel_cmd, check=True)
+    print(f"Installing mage-knight-sdk (--no-deps): {sdk_dir}", flush=True)
+    runner(sdk_cmd, check=True)
+
+
+def run_preflight_version_check() -> None:
+    """Verify `mk_python` is importable and matches SDK encoding/vocabulary versions."""
+    try:
+        importlib.import_module("mk_python")
+    except ImportError as exc:
+        raise RuntimeError(
+            "mk_python native extension is not installed. Re-run without --skip-install "
+            f"to install from {build_wheel_url()}, or build from source with:\n"
+            "  cd packages/engine-rs && maturin develop --release"
+        ) from exc
+
+    from mage_knight_sdk.sim.rl.policy_gradient import verify_mk_python_versions
+
+    try:
+        verify_mk_python_versions()
+    except ValueError as exc:
+        raise RuntimeError(
+            f"mk_python wheel / SDK version drift detected: {exc}\n"
+            "Hint: re-run without --skip-install to pull the latest mk-python-latest wheel, "
+            "or rebuild from source if you are on an unreleased engine branch:\n"
+            "  cd packages/engine-rs && maturin develop --release"
+        ) from exc
+
+
+def _describe_cuda_device(torch_module: Any, device_index: int) -> str:
+    name = "CUDA GPU"
+    capability = ""
+    get_name = getattr(torch_module.cuda, "get_device_name", None)
+    if callable(get_name):
+        try:
+            name = str(get_name(device_index))
+        except Exception:
+            pass
+    get_cap = getattr(torch_module.cuda, "get_device_capability", None)
+    if callable(get_cap):
+        try:
+            major, minor = get_cap(device_index)
+            capability = f", sm_{major}{minor}"
+        except Exception:
+            pass
+    return f"{name}{capability}"
+
+
+def _cuda_device_index(device: str) -> int:
+    if ":" in device:
+        _, _, raw_index = device.partition(":")
+        if raw_index.isdigit():
+            return int(raw_index)
+    return 0
+
+
+def _is_cuda_bf16_supported(torch_module: Any, device: str) -> bool:
+    device_ctx: Any = contextlib.nullcontext()
+    if device.startswith("cuda:") and hasattr(torch_module.cuda, "device"):
+        cuda_dev = (
+            torch_module.device(device)
+            if hasattr(torch_module, "device")
+            else _cuda_device_index(device)
+        )
+        device_ctx = torch_module.cuda.device(cuda_dev)
+    with device_ctx:
+        return bool(torch_module.cuda.is_bf16_supported())
+
+
+def detect_bf16_setting(
+    requested_bf16: bool | None,
+    *,
+    device: str = "auto",
+    torch_module: Any | None = None,
+) -> tuple[bool, str]:
+    """Resolve effective bf16 mode and a human-readable status notice.
+
+    Auto-enables `--bf16` on bf16-capable CUDA GPUs (L4/A100/H100), cleanly
+    disables it (forwarding `--no-bf16`) on non-bf16 CUDA GPUs such as Colab T4
+    (`sm_75`) or CPU, and respects explicit `--bf16` / `--no-bf16` overrides.
+    """
+    if torch_module is None:
+        import torch as torch_module
+
+    normalized_device = device.strip().lower()
+    cuda_available = bool(torch_module.cuda.is_available())
+    is_cuda_target = normalized_device.startswith("cuda") or (
+        normalized_device == "auto" and cuda_available
+    )
+
+    if requested_bf16 is False:
+        return False, "bf16 explicitly disabled via --no-bf16."
+
+    if not is_cuda_target:
+        if requested_bf16 is True:
+            return (
+                True,
+                f"bf16 explicitly requested via --bf16 (device={device!r}, non-CUDA).",
+            )
+        return (
+            False,
+            f"No CUDA GPU active (device={device!r}) — disabling bf16 (forwarding --no-bf16).",
+        )
+
+    if not cuda_available:
+        if requested_bf16 is True:
+            return (
+                True,
+                f"WARNING: --bf16 explicitly forced with device={device!r}, but CUDA is unavailable.",
+            )
+        return (
+            False,
+            f"CUDA requested (device={device!r}) but unavailable — disabling bf16 (forwarding --no-bf16).",
+        )
+
+    gpu_desc = _describe_cuda_device(torch_module, _cuda_device_index(normalized_device))
+    bf16_supported = _is_cuda_bf16_supported(torch_module, normalized_device)
+
+    if requested_bf16 is True:
+        if bf16_supported:
+            return True, f"CUDA GPU ({gpu_desc}): bfloat16 supported — bf16 enabled (--bf16)."
+        return (
+            True,
+            f"WARNING: CUDA GPU ({gpu_desc}) does not support native bfloat16, "
+            "but --bf16 was explicitly forced; forwarding --bf16 to mage-knight-train-rl.",
+        )
+
+    if bf16_supported:
+        return (
+            True,
+            f"CUDA GPU ({gpu_desc}): bfloat16 supported — auto-enabling --bf16.",
+        )
+    return (
+        False,
+        f"CUDA GPU ({gpu_desc}): bfloat16 not supported (e.g. T4/sm_75) — "
+        "disabling bf16 (forwarding --no-bf16). Pass --bf16 to force.",
+    )
+
+
+def find_latest_checkpoint(run_dir: Path) -> Path | None:
+    """Return the latest valid `policy_ep_*.pt` under `run_dir/checkpoints` (or `run_dir`).
+
+    Sorts numerically by episode number and strictly ignores orphan `.tmp` /
+    `.pt.tmp` temp files left behind by interrupted atomic saves.
+    """
+    candidates_dirs = [run_dir / "checkpoints", run_dir]
+    for search_dir in candidates_dirs:
+        if not search_dir.is_dir():
+            continue
+        best: tuple[int, str, Path] | None = None
+        for entry in search_dir.iterdir():
+            if not entry.is_file():
+                continue
+            match = _CHECKPOINT_EPISODE_RE.fullmatch(entry.name)
+            if match is None:
+                continue
+            episode = int(match.group(1))
+            key = (episode, entry.name, entry)
+            if best is None or (episode, entry.name) > (best[0], best[1]):
+                best = key
+        if best is not None:
+            return best[2]
+    return None
+
+
+def resolve_checkpoint_dir(
+    checkpoint_dir: str | None,
+    run_name: str,
+    *,
+    allow_unmounted_drive: bool = False,
+    drive_mount: Path = DEFAULT_DRIVE_MOUNT,
+) -> Path:
+    """Resolve the persistent run directory and guard against unmounted Google Drive paths."""
+    if checkpoint_dir is not None:
+        target = Path(checkpoint_dir)
+    else:
+        cleaned_name = run_name.strip()
+        if not cleaned_name or "/" in cleaned_name or "\\" in cleaned_name or cleaned_name in {".", ".."}:
+            raise ValueError(f"Invalid --run-name {run_name!r}: must be a single directory name")
+        target = drive_mount / DEFAULT_DRIVE_RUNS_SUBPATH / cleaned_name
+
+    # Guard against accidentally writing to ephemeral local `/content/drive/...` when Drive is unmounted.
+    drive_root = drive_mount.parent
+    is_under_drive = target == drive_root or drive_root in target.parents
+    if is_under_drive and not allow_unmounted_drive and not drive_mount.exists():
+        raise RuntimeError(
+            f"Google Drive does not appear to be mounted at {drive_mount}.\n"
+            "Mount Drive first in a Colab cell:\n"
+            "  from google.colab import drive\n"
+            "  drive.mount('/content/drive')\n"
+            "Or pass --checkpoint-dir <local_path> (or --allow-unmounted-drive)."
+        )
+    return target
+
+
+def validate_gcs_uri(gcs_bucket: str) -> str:
+    """Validate and normalize a `gs://bucket[/prefix]` URI."""
+    uri = gcs_bucket.strip().rstrip("/")
+    if not uri.startswith("gs://") or len(uri) <= len("gs://"):
+        raise ValueError(
+            f"Invalid --gcs-bucket {gcs_bucket!r}: expected a gs://bucket[/prefix] URI"
+        )
+    return uri
+
+
+def resolve_gcs_tool(which: Callable[[str], str | None] = shutil.which) -> str:
+    """Return `'gcloud'` or `'gsutil'` for GCS sync, raising if neither is installed."""
+    if which("gcloud"):
+        return "gcloud"
+    if which("gsutil"):
+        return "gsutil"
+    raise RuntimeError(
+        "--gcs-bucket requires either `gcloud` (`gcloud storage rsync`) or `gsutil` on PATH."
+    )
+
+
+def sync_from_gcs(
+    gcs_bucket: str,
+    local_dir: Path,
+    *,
+    tool: str | None = None,
+    runner: Callable[..., Any] = subprocess.run,
+) -> bool:
+    """Pull existing checkpoints/logs from GCS into `local_dir` before auto-resume discovery.
+
+    Returns True if objects were synced, or False if the remote prefix does not exist yet.
+    """
+    uri = validate_gcs_uri(gcs_bucket)
+    gcs_tool = tool if tool is not None else resolve_gcs_tool()
+    local_dir.mkdir(parents=True, exist_ok=True)
+
+    ls_cmd = (
+        ["gcloud", "storage", "ls", uri]
+        if gcs_tool == "gcloud"
+        else ["gsutil", "ls", uri]
+    )
+    probe = runner(ls_cmd, check=False, capture_output=True, text=True)
+    if probe.returncode != 0:
+        stderr_lower = (probe.stderr or "").lower()
+        if "matched no objects" in stderr_lower or "not found" in stderr_lower:
+            print(f"GCS prefix {uri} has no existing objects yet — starting fresh.")
+            return False
+        raise RuntimeError(
+            f"Failed to probe GCS prefix {uri} via {gcs_tool} (exit {probe.returncode}): "
+            f"{(probe.stderr or '').strip()}"
+        )
+
+    rsync_cmd = (
+        ["gcloud", "storage", "rsync", "--recursive", f"--exclude={_GCS_TMP_EXCLUDE_REGEX}", uri, str(local_dir)]
+        if gcs_tool == "gcloud"
+        else ["gsutil", "-m", "rsync", "-r", "-x", _GCS_TMP_EXCLUDE_REGEX, uri, str(local_dir)]
+    )
+    print(f"Syncing existing artifacts from {uri} -> {local_dir}", flush=True)
+    runner(rsync_cmd, check=True)
+    return True
+
+
+def sync_to_gcs(
+    local_dir: Path,
+    gcs_bucket: str,
+    *,
+    tool: str | None = None,
+    runner: Callable[..., Any] = subprocess.run,
+) -> None:
+    """Push checkpoints/logs from `local_dir` to GCS, excluding orphan `.tmp` files."""
+    uri = validate_gcs_uri(gcs_bucket)
+    gcs_tool = tool if tool is not None else resolve_gcs_tool()
+    if not local_dir.exists():
+        return
+    rsync_cmd = (
+        ["gcloud", "storage", "rsync", "--recursive", f"--exclude={_GCS_TMP_EXCLUDE_REGEX}", str(local_dir), uri]
+        if gcs_tool == "gcloud"
+        else ["gsutil", "-m", "rsync", "-r", "-x", _GCS_TMP_EXCLUDE_REGEX, str(local_dir), uri]
+    )
+    print(f"Syncing artifacts from {local_dir} -> {uri}", flush=True)
+    runner(rsync_cmd, check=True)
+
+
+def _has_cli_flag(args: Sequence[str], flag: str) -> bool:
+    prefix = f"{flag}="
+    return any(item == flag or item.startswith(prefix) for item in args)
+
+
+def resolve_train_rl_command(
+    *,
+    python_executable: str = sys.executable,
+    which: Callable[[str], str | None] = shutil.which,
+) -> list[str]:
+    """Resolve the `mage-knight-train-rl` CLI entrypoint."""
+    sibling = Path(python_executable).parent / "mage-knight-train-rl"
+    if sibling.is_file():
+        return [str(sibling)]
+    found = which("mage-knight-train-rl")
+    if found:
+        return [found]
+    return [python_executable, "-m", "mage_knight_sdk.cli.train_rl"]
+
+
+def build_train_rl_args(
+    *,
+    checkpoint_dir: Path,
+    use_bf16: bool,
+    scenario_id: str = DEFAULT_SCENARIO_ID,
+    hero: str = DEFAULT_HERO,
+    curriculum: str | None = DEFAULT_CURRICULUM,
+    curriculum_plan: str | None = None,
+    num_envs: int = DEFAULT_NUM_ENVS,
+    rollout_steps: int = DEFAULT_ROLLOUT_STEPS,
+    checkpoint_every: int = DEFAULT_CHECKPOINT_EVERY,
+    device: str = "auto",
+    use_ppo: bool = True,
+    resume_path: Path | None = None,
+    extra_args: Sequence[str] = (),
+) -> list[str]:
+    """Build the CLI argument list forwarded directly to `mage-knight-train-rl`."""
+    forwarded_extra = list(extra_args)
+    if forwarded_extra and forwarded_extra[0] == "--":
+        forwarded_extra = forwarded_extra[1:]
+
+    args: list[str] = []
+    if use_ppo and not _has_cli_flag(forwarded_extra, "--ppo"):
+        args.append("--ppo")
+
+    extra_has_curriculum = _has_cli_flag(forwarded_extra, "--curriculum") or _has_cli_flag(
+        forwarded_extra, "--curriculum-plan",
+    )
+    use_curriculum = False
+    if curriculum_plan is not None:
+        if not extra_has_curriculum:
+            args.extend(["--curriculum-plan", curriculum_plan])
+        use_curriculum = True
+    elif curriculum is not None and curriculum.strip().lower() not in {"", "none"}:
+        if not extra_has_curriculum:
+            args.extend(["--curriculum", curriculum])
+        use_curriculum = True
+    elif extra_has_curriculum:
+        use_curriculum = True
+
+    if not _has_cli_flag(forwarded_extra, "--scenario-id"):
+        args.extend(["--scenario-id", scenario_id])
+    if not _has_cli_flag(forwarded_extra, "--hero"):
+        args.extend(["--hero", hero])
+
+    # train_rl.py requires --curriculum / --curriculum-plan whenever --num-envs or
+    # --rollout-steps are passed.
+    if use_curriculum:
+        if not _has_cli_flag(forwarded_extra, "--num-envs"):
+            args.extend(["--num-envs", str(num_envs)])
+        if not _has_cli_flag(forwarded_extra, "--rollout-steps"):
+            args.extend(["--rollout-steps", str(rollout_steps)])
+
+    if not _has_cli_flag(forwarded_extra, "--checkpoint-dir"):
+        args.extend(["--checkpoint-dir", str(checkpoint_dir)])
+    if not _has_cli_flag(forwarded_extra, "--checkpoint-every"):
+        args.extend(["--checkpoint-every", str(checkpoint_every)])
+    if not _has_cli_flag(forwarded_extra, "--device"):
+        args.extend(["--device", device])
+
+    if not (
+        _has_cli_flag(forwarded_extra, "--bf16")
+        or _has_cli_flag(forwarded_extra, "--no-bf16")
+    ):
+        args.append("--bf16" if use_bf16 else "--no-bf16")
+
+    if resume_path is not None and not _has_cli_flag(forwarded_extra, "--resume"):
+        args.extend(["--resume", str(resume_path)])
+
+    args.extend(forwarded_extra)
+    return args
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Install prebuilt mk_python wheel + mage-knight-sdk (--no-deps) and launch "
+            "mage-knight-train-rl with Colab GPU bf16 gating and Drive/GCS auto-resume."
+        ),
+    )
+    parser.add_argument(
+        "--wheel-url",
+        default=None,
+        help="URL or local path to the prebuilt mk_python wheel (default: rolling mk-python-latest release)",
+    )
+    parser.add_argument(
+        "--sdk-dir",
+        default=None,
+        help="Path to packages/python-sdk for --no-deps install (default: auto-detected from script location)",
+    )
+    parser.add_argument(
+        "--skip-install",
+        action="store_true",
+        help="Skip pip installing mk_python and mage-knight-sdk",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Run preflight, GPU/bf16 detection, and auto-resume discovery without executing training",
+    )
+
+    parser.add_argument(
+        "--run-name",
+        default="default",
+        help="Run folder name under /content/drive/MyDrive/mage-knight-rl/runs/ (ignored when --checkpoint-dir is set)",
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        default=None,
+        help="Persistent run directory for checkpoints, NDJSON logs, and TensorBoard events",
+    )
+    parser.add_argument(
+        "--allow-unmounted-drive",
+        action="store_true",
+        help="Allow writing under /content/drive even when /content/drive/MyDrive is not mounted",
+    )
+    parser.add_argument(
+        "--gcs-bucket",
+        default=None,
+        help="Optional GCS URI (gs://bucket/prefix) to pull before resume and push on exit",
+    )
+    parser.add_argument(
+        "--resume",
+        default=None,
+        help="Explicit checkpoint path to resume from (overrides auto-resume discovery)",
+    )
+    parser.add_argument(
+        "--no-auto-resume",
+        action="store_true",
+        help="Disable automatic discovery of the latest policy_ep_*.pt checkpoint",
+    )
+
+    parser.add_argument(
+        "--device",
+        default="auto",
+        help="Torch device forwarded to mage-knight-train-rl (default: auto)",
+    )
+    parser.add_argument(
+        "--bf16",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Override bfloat16 mixed precision: omit to auto-enable on L4/A100/H100 "
+            "and auto-disable on T4/CPU; pass --bf16 to force or --no-bf16 to disable"
+        ),
+    )
+
+    curriculum_group = parser.add_mutually_exclusive_group()
+    curriculum_group.add_argument(
+        "--curriculum",
+        default=None,
+        help=f"Built-in curriculum name (default: {DEFAULT_CURRICULUM}; pass 'none' to disable)",
+    )
+    curriculum_group.add_argument(
+        "--curriculum-plan",
+        default=None,
+        help="Path to an adaptive curriculum JSON plan",
+    )
+
+    parser.add_argument(
+        "--scenario-id",
+        default=DEFAULT_SCENARIO_ID,
+        help=f"Solo scenario ID forwarded to mage-knight-train-rl (default: {DEFAULT_SCENARIO_ID})",
+    )
+    parser.add_argument(
+        "--hero",
+        default=DEFAULT_HERO,
+        help=f"Hero name or 'random' (default: {DEFAULT_HERO})",
+    )
+    parser.add_argument(
+        "--num-envs",
+        type=int,
+        default=DEFAULT_NUM_ENVS,
+        help=f"Parallel PyVecEnv environments (default: {DEFAULT_NUM_ENVS})",
+    )
+    parser.add_argument(
+        "--rollout-steps",
+        type=int,
+        default=DEFAULT_ROLLOUT_STEPS,
+        help=f"Fixed rollout horizon T per PPO update (default: {DEFAULT_ROLLOUT_STEPS})",
+    )
+    parser.add_argument(
+        "--checkpoint-every",
+        type=int,
+        default=DEFAULT_CHECKPOINT_EVERY,
+        help=f"Save checkpoint every N episodes (default: {DEFAULT_CHECKPOINT_EVERY})",
+    )
+    parser.add_argument(
+        "--ppo",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Forward --ppo to mage-knight-train-rl (default: enabled)",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    args, extra_args = parser.parse_known_args(argv)
+    if extra_args and extra_args[0] == "--":
+        extra_args = extra_args[1:]
+
+    if args.num_envs < 1:
+        print("error: --num-envs must be >= 1", file=sys.stderr)
+        return 2
+    if args.rollout_steps < 1:
+        print("error: --rollout-steps must be >= 1", file=sys.stderr)
+        return 2
+    if args.checkpoint_every < 0:
+        print("error: --checkpoint-every must be >= 0", file=sys.stderr)
+        return 2
+
+    sdk_dir = Path(args.sdk_dir) if args.sdk_dir is not None else default_sdk_dir()
+    wheel_url = args.wheel_url if args.wheel_url is not None else build_wheel_url()
+
+    try:
+        checkpoint_dir = resolve_checkpoint_dir(
+            args.checkpoint_dir,
+            args.run_name,
+            allow_unmounted_drive=args.allow_unmounted_drive,
+        )
+        if args.gcs_bucket is not None:
+            validate_gcs_uri(args.gcs_bucket)
+            resolve_gcs_tool()
+    except (ValueError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if not args.skip_install and not args.dry_run:
+        try:
+            install_dependencies(wheel_url, sdk_dir)
+        except subprocess.CalledProcessError as exc:
+            print(f"error: dependency installation failed (exit {exc.returncode})", file=sys.stderr)
+            return exc.returncode or 1
+
+    try:
+        run_preflight_version_check()
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.gcs_bucket is not None and not args.dry_run:
+        try:
+            sync_from_gcs(args.gcs_bucket, checkpoint_dir)
+        except (RuntimeError, subprocess.CalledProcessError) as exc:
+            print(f"error: GCS pull failed: {exc}", file=sys.stderr)
+            return 1
+
+    use_bf16, bf16_notice = detect_bf16_setting(args.bf16, device=args.device)
+    print(bf16_notice)
+
+    resume_path: Path | None = None
+    if args.resume is not None:
+        resume_path = Path(args.resume)
+        print(f"Using explicit --resume checkpoint: {resume_path}")
+    elif not args.no_auto_resume and not _has_cli_flag(extra_args, "--resume"):
+        resume_path = find_latest_checkpoint(checkpoint_dir)
+        if resume_path is not None:
+            print(f"Auto-resuming from latest checkpoint: {resume_path}")
+        else:
+            print(f"No existing policy_ep_*.pt checkpoints found in {checkpoint_dir}; starting fresh.")
+
+    effective_curriculum = args.curriculum
+    if effective_curriculum is None and args.curriculum_plan is None:
+        effective_curriculum = DEFAULT_CURRICULUM
+
+    train_cmd = resolve_train_rl_command() + build_train_rl_args(
+        checkpoint_dir=checkpoint_dir,
+        use_bf16=use_bf16,
+        scenario_id=args.scenario_id,
+        hero=args.hero,
+        curriculum=effective_curriculum,
+        curriculum_plan=args.curriculum_plan,
+        num_envs=args.num_envs,
+        rollout_steps=args.rollout_steps,
+        checkpoint_every=args.checkpoint_every,
+        device=args.device,
+        use_ppo=args.ppo,
+        resume_path=resume_path,
+        extra_args=extra_args,
+    )
+    print(f"Command: {shlex.join(train_cmd)}", flush=True)
+
+    if args.dry_run:
+        return 0
+
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    exit_code = 0
+    try:
+        completed = subprocess.run(train_cmd, check=False)
+        exit_code = int(completed.returncode)
+    except KeyboardInterrupt:
+        print("Training interrupted by user.", file=sys.stderr)
+        exit_code = 130
+    finally:
+        if args.gcs_bucket is not None:
+            try:
+                sync_to_gcs(checkpoint_dir, args.gcs_bucket)
+            except (RuntimeError, subprocess.CalledProcessError) as exc:
+                print(f"error: GCS push failed: {exc}", file=sys.stderr)
+                if exit_code == 0:
+                    exit_code = 1
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
