@@ -28,6 +28,8 @@ import type { Particle } from "../particles/types";
  */
 export interface ExploreTarget {
   coord: HexCoord;
+  /** Effective move cost to explore this tile slot (default 2, 0 for Free Explore). */
+  cost?: number;
 }
 
 /**
@@ -407,26 +409,59 @@ export function renderGhostHexes(
 
     container.addChild(graphics);
 
-    // Add "?" text at center
+    // Add "?" emblem + high-contrast ink-cased Explore cost medallion at center
     const style = new TextStyle({
-      fontSize: 32,
+      fontSize: 30,
       fontWeight: "bold",
       fill: GHOST_TEXT_COLOR,
       dropShadow: {
         color: 0x000000,
         blur: 4,
         distance: 2,
-        alpha: 0.5,
+        alpha: 0.65,
       },
     });
     const questionMark = new Text({ text: "?", style });
     questionMark.anchor.set(0.5, 0.5);
-    questionMark.position.set(x, y);
+    questionMark.position.set(x, y - 12);
     // Make the ? clickable too - clicks should trigger explore
     questionMark.eventMode = "static";
     questionMark.cursor = "pointer";
     questionMark.on("pointerdown", () => onExploreClick(target));
     container.addChild(questionMark);
+
+    const exploreCost = target.cost ?? 2;
+    const costLabelText = exploreCost === 0 ? "Free Explore" : `Explore ${exploreCost} Move`;
+    const pillWidth = exploreCost === 0 ? 104 : 114;
+    const pillHeight = 24;
+    const pillCenterY = y + 18;
+
+    const costPill = new Container();
+    costPill.label = `ghost-cost-${targetKey}`;
+    costPill.position.set(x, pillCenterY);
+    costPill.eventMode = "static";
+    costPill.cursor = "pointer";
+    costPill.on("pointerdown", () => onExploreClick(target));
+
+    const pillBg = new Graphics();
+    pillBg
+      .roundRect(-pillWidth / 2, -pillHeight / 2, pillWidth, pillHeight, 12)
+      .fill({ color: 0x161922, alpha: 0.92 })
+      .stroke({ color: GHOST_FILL_COLOR, width: 1.5, alpha: 0.95 });
+    costPill.addChild(pillBg);
+
+    const costText = new Text({
+      text: costLabelText,
+      style: new TextStyle({
+        fontSize: 13,
+        fontWeight: "700",
+        fill: 0xf5ecd8,
+      }),
+    });
+    costText.anchor.set(0.5, 0.5);
+    costPill.addChild(costText);
+
+    container.addChild(costPill);
 
     layers.ghostHexes.addChild(container);
   }

@@ -1,5 +1,6 @@
 import { memo, useEffect, useState, useRef, useMemo, type ReactNode, type Ref } from "react";
 import {
+  CARD_WOUND,
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
@@ -82,19 +83,23 @@ export function resolveTurnSealState(
   isMyTurn: boolean,
   hasTactic: boolean,
   hasUnspentParley = false,
+  isFinalTurn = false,
 ): TurnSealState {
   const isForfeit = turnOptions.canForfeitTurn && turnOptions.forfeitTurnAction != null;
   const action = isForfeit ? turnOptions.forfeitTurnAction : turnOptions.endTurnAction;
   const disabled = !isMyTurn || !hasTactic || action == null;
   const isDemoted = !isForfeit && !disabled && hasUnspentParley;
+  const label = isForfeit ? "Forfeit" : isFinalTurn ? "End Final Turn" : "End Turn";
   return {
     action,
-    label: isForfeit ? "Forfeit" : "End Turn",
+    label,
     title: isForfeit
       ? "Forfeit your turn"
       : isDemoted
         ? "You can still spend Influence here. End your turn"
-        : "End your turn",
+        : isFinalTurn
+          ? "End your final turn of this round"
+          : "End your turn",
     disabled,
     ...(isDemoted ? { isDemoted: true } : {}),
   };
@@ -351,11 +356,12 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
       ? resolvePvpCombatSealState(state.pvpCombat, legalActions, isMyTurn)
       : null;
   const activeSeal = combatSeal ?? pvpSeal;
+  const isFinalTurn = state?.endOfRoundAnnouncedBy != null;
   const unspentParleyPurchases =
     !activeSeal && hasUnspentParleyPurchases(player, siteActions);
   const sealState =
     activeSeal ??
-    resolveTurnSealState(turnOptions, isMyTurn, hasTactic, unspentParleyPurchases);
+    resolveTurnSealState(turnOptions, isMyTurn, hasTactic, unspentParleyPurchases, isFinalTurn);
 
   // Ctrl+Z / Cmd+Z keyboard shortcut for undo
   useEffect(() => {
@@ -431,6 +437,9 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
     sealState.disabled &&
     !player.playedCardFromHandThisTurn;
 
+  const isSlowRecovery =
+    player.hand.length > 0 && player.hand.every((cardId) => cardId === CARD_WOUND);
+
   return (
     <section className="turn-plate" aria-label="Your turn">
       {chronicle}
@@ -468,15 +477,20 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
       <div className="turn-plate__moves" ref={assaultLauncherRef} />
 
       {showSeal && canAnnounceEndOfRound && (
-        <button
-          className="turn-plate__announce"
-          onClick={handleAnnounceEndOfRound}
-          type="button"
-          data-testid="announce-end-of-round-btn"
-          title="Every other player gets one more turn"
-        >
-          Announce the end of the round
-        </button>
+        <div className="turn-plate__move">
+          <button
+            className="turn-plate__announce"
+            onClick={handleAnnounceEndOfRound}
+            type="button"
+            data-testid="announce-end-of-round-btn"
+            title="Every other player gets one more turn"
+          >
+            Announce the end of the round
+          </button>
+          <p className="turn-plate__move-detail" data-testid="announce-end-of-round-detail">
+            Your deck is empty. Other players get one final turn before the round ends.
+          </p>
+        </div>
       )}
 
       {showParleyEndTurnHint && (
@@ -526,10 +540,15 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
                 className="turn-plate__btn"
                 onClick={handleDeclareRest}
                 type="button"
-                title="Rest: discard one card and any wounds instead of acting"
+                data-testid="declare-rest-btn"
+                title={
+                  isSlowRecovery
+                    ? "Slow Recovery: discard one Wound instead of acting"
+                    : "Standard Rest: discard one non-Wound card and any Wounds instead of acting"
+                }
               >
                 <TableGlyph name={TABLE_GLYPH_REST} />
-                Rest
+                {isSlowRecovery ? "Slow Recovery" : "Rest"}
               </button>
             )}
             <button

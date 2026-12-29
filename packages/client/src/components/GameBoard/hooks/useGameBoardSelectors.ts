@@ -9,7 +9,8 @@ import { useMemo } from "react";
 import { hexKey, type HexCoord, type MoveTarget, type ReachableHex } from "@mage-knight/shared";
 import type { ExploreTarget } from "../pixi/rendering";
 import { findPath } from "../pixi/pathfinding";
-import type { ClientGameState, LegalAction } from "../../../rust/types";
+import { classifyMoveRisk } from "../moveRiskPreview";
+import { PENDING_KIND_FREE_EXPLORE, type ClientGameState, type LegalAction } from "../../../rust/types";
 import {
   extractMoveTargets,
   extractExploreTargets,
@@ -20,6 +21,9 @@ import {
   extractUndergroundTravelTargets,
   extractForcePvpRetreatActions,
 } from "../../../rust/legalActionUtils";
+
+const DEFAULT_EXPLORE_COST = 2;
+const SKILL_BRAEVALAR_FERAL_ALLIES = "braevalar_feral_allies" as const;
 
 interface UseGameBoardSelectorsParams {
   state: ClientGameState | null;
@@ -96,7 +100,7 @@ export function computeHexPathPreview(
 }
 
 export function useGameBoardSelectors({
-  state: _state,
+  state,
   hoveredHex,
   playerPosition,
   legalActions = [],
@@ -142,13 +146,20 @@ export function useGameBoardSelectors({
     [legalActions]
   );
 
-  // Memoized valid move targets
+  const activePlayer =
+    state?.players.find((player) => player.id === state.currentPlayerId) ?? null;
+
+  // Memoized valid move targets (annotated with terminal combat risk so Pixi highlights risky hexes)
   const validMoveTargets = useMemo<readonly MoveTarget[]>(() => {
-    return moveOptions.map(opt => ({
+    return moveOptions.map((opt) => ({
       hex: opt.hex,
       cost: opt.cost,
+      isTerminal:
+        state && playerPosition
+          ? classifyMoveRisk(state, playerPosition, opt.hex, activePlayer?.id ?? null).isTerminal
+          : false,
     }));
-  }, [moveOptions]);
+  }, [moveOptions, state, playerPosition, activePlayer?.id]);
 
   // TODO: Phase 2 — Rust doesn't provide multi-hop reachability yet
   const reachableHexes = useMemo<readonly ReachableHex[]>(() => {
@@ -188,11 +199,25 @@ export function useGameBoardSelectors({
     }));
   }, [pvpRetreatOptions]);
 
+  const exploreCost = useMemo(() => {
+    if (activePlayer?.pending?.kind === PENDING_KIND_FREE_EXPLORE) {
+      return 0;
+    }
+    if (activePlayer?.skills.includes(SKILL_BRAEVALAR_FERAL_ALLIES)) {
+      return 1;
+    }
+    if (activePlayer && activePlayer.movePoints < DEFAULT_EXPLORE_COST) {
+      return Math.max(0, activePlayer.movePoints);
+    }
+    return DEFAULT_EXPLORE_COST;
+  }, [activePlayer]);
+
   const exploreTargets = useMemo<ExploreTarget[]>(() => {
-    return exploreOptions.map(opt => ({
+    return exploreOptions.map((opt) => ({
       coord: opt.targetCenter,
+      cost: exploreCost,
     }));
-  }, [exploreOptions]);
+  }, [exploreOptions, exploreCost]);
 
   // Maps for action dispatch
   const rustMoveActions = useMemo(() => {

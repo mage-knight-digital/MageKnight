@@ -1,4 +1,9 @@
-import { ACTION_SUBSET_CONFIRM, ACTION_UNDO, type LegalAction } from "../types";
+import {
+  ACTION_INITIATE_MANA_SEARCH,
+  ACTION_SUBSET_CONFIRM,
+  ACTION_UNDO,
+  type LegalAction,
+} from "../types";
 
 export interface ChoiceOption {
   choiceIndex: number;
@@ -115,7 +120,7 @@ export function extractManaSearchOptions(actions: LegalAction[]): ManaSearchOpti
     selectOptions: [],
   };
   for (const action of actions) {
-    if (action === "InitiateManaSearch") {
+    if (action === ACTION_INITIATE_MANA_SEARCH) {
       result.initiateAction = action;
     } else if (action === ACTION_SUBSET_CONFIRM) {
       result.confirmAction = action;

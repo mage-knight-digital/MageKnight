@@ -216,4 +216,20 @@ describe("GameOverOverlay team scoring", () => {
     expect(html).toContain("Team B Wins!");
     expect(html).toContain("Arythea conceded");
   });
+
+  test("renders heraldic hero portrait, total score medallion, expedition summary strip, and plain-English achievement subtitles", () => {
+    mockState = makeTeamState(makeFinalScore());
+    const html = renderGameOver();
+
+    expect(html).toContain('data-testid="game-over-hero-portrait"');
+    expect(html).toContain('data-testid="game-over-total-medallion"');
+    expect(html).toContain('data-testid="game-over-expedition-summary"');
+    expect(html).toContain("Conquered Sites");
+    expect(html).toContain("Spells and Advanced Actions");
+    expect(html).toContain("Crystals and Artifacts");
+    expect(html).toContain("Recruited Units");
+    expect(html).toContain("Conquered Shields");
+    expect(html).toContain("Adventure Sites");
+    expect(html).toContain("Wounds in Deck");
+  });
 });

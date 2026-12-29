@@ -131,7 +131,9 @@ describe("HexTooltip wall-crossing indicator", () => {
         isSeparatedByWall: false,
       })
     );
-    expect(htmlWithoutWall).toBe("");
+    expect(htmlWithoutWall).not.toContain('data-testid="hex-tooltip-wall-badge"');
+    expect(htmlWithoutWall).toContain('data-testid="hex-tooltip-terrain"');
+    expect(htmlWithoutWall).toContain("Plains");
   });
 });
 

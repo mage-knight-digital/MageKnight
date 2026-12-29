@@ -1068,6 +1068,44 @@ describe("SiteParleyBar, SiteParleyTray, SitePanel, UnifiedCardMenu & TurnAction
       dom.render(renderTurn(parleyAffordable.state, recruitActions, false));
       expect(dom.container.textContent).toContain("Recruit a Unit");
 
+      // Wave 2 P2 polish: when nothing is Influence-gated (e.g. command slots full after recruiting),
+      // avoid misleading "Play cards for Influence" guidance.
+      const parleyAfterRecruit = makeParleyState(
+        makeSite(SITE_VILLAGE),
+        {
+          isInteracting: true,
+          influencePoints: 1,
+          commandTokens: 1,
+          playedCardFromHandThisTurn: true,
+          units: [
+            {
+              instanceId: "unit_0",
+              unitId: UNIT_PEASANTS,
+              level: 1,
+              state: UNIT_STATE_READY,
+              wounded: false,
+              woundCount: 0,
+            },
+          ],
+        },
+        {
+          offers: {
+            units: [UNIT_PEASANTS],
+            spells: [],
+            advancedActions: [],
+            monasteryAdvancedActions: [],
+          },
+        },
+      );
+      const afterRecruitModel = buildSiteParleyModel(
+        parleyAfterRecruit.state,
+        parleyAfterRecruit.player,
+        ["EndTurn"],
+      );
+      expect(afterRecruitModel?.instruction).toBe(
+        "Nothing more available here. End your turn when ready.",
+      );
+
       // Also verify Mana Blue constant is exercised cleanly for spell color checks
       expect(MANA_BLUE).toBe("blue");
     } finally {

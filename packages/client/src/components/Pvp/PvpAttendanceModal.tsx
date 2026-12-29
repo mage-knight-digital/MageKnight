@@ -139,7 +139,7 @@ export function PvpAttendanceModal({
                   data-testid="pvp-attendance-sparing-take"
                   onClick={() => sendAction(sparingTakeAction, epoch)}
                 >
-                  {storedCount > 0 ? "Take them into your hand" : "Put the tactic away"}
+                  {storedCount > 0 ? "Take them into your hand" : "Give up Sparing Power"}
                 </button>
               )}
             </>

@@ -12,6 +12,8 @@ import type { HexCoord } from "@mage-knight/shared";
 export interface UseHexHoverOptions {
   /** Delay in ms before tooltip appears (default 300) */
   delay?: number;
+  /** Optional per-hex delay override (e.g. faster 220ms hover for risky legal move targets). */
+  getDelay?: (coord: HexCoord) => number;
   /** Callback when hover state changes */
   onHoverChange?: (coord: HexCoord | null) => void;
   /** If true, tooltip stays at initial position instead of following cursor (default true) */
@@ -40,7 +42,7 @@ export interface HexHoverState {
 }
 
 export function useHexHover(options: UseHexHoverOptions = {}): HexHoverState {
-  const { delay = 300, onHoverChange, static: isStatic = true } = options;
+  const { delay = 300, getDelay, onHoverChange, static: isStatic = true } = options;
 
   const [hoveredHex, setHoveredHex] = useState<HexCoord | null>(null);
   const [tooltipPosition, setTooltipPosition] = useState<{ x: number; y: number } | null>(null);
@@ -56,9 +58,13 @@ export function useHexHover(options: UseHexHoverOptions = {}): HexHoverState {
   const hasCommittedStateRef = useRef(false);
   const isOverTooltipRef = useRef<boolean>(false);
   const onHoverChangeRef = useRef(onHoverChange);
+  const getDelayRef = useRef(getDelay);
   useEffect(() => {
     onHoverChangeRef.current = onHoverChange;
   }, [onHoverChange]);
+  useEffect(() => {
+    getDelayRef.current = getDelay;
+  }, [getDelay]);
 
   // Clear any pending timer
   const clearDelayTimer = useCallback(() => {
@@ -121,7 +127,8 @@ export function useHexHover(options: UseHexHoverOptions = {}): HexHoverState {
       // Defer committing React tooltip state until the hover delay actually elapses so
       // rapid pointer sweeps across the hex grid trigger zero React re-renders.
       clearDelayTimer();
-      if (delay > 0) {
+      const effectiveDelay = getDelayRef.current ? getDelayRef.current(coord) : delay;
+      if (effectiveDelay > 0) {
         delayTimerRef.current = window.setTimeout(() => {
           delayTimerRef.current = null;
           if (!currentHexRef.current) return;
@@ -131,7 +138,7 @@ export function useHexHover(options: UseHexHoverOptions = {}): HexHoverState {
           setTooltipPosition(pendingPositionRef.current);
           setScreenHexRadius(pendingRadiusRef.current);
           setIsTooltipVisible(true);
-        }, delay);
+        }, effectiveDelay);
       } else {
         isTooltipVisibleRef.current = true;
         hasCommittedStateRef.current = true;

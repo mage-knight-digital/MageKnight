@@ -27,7 +27,7 @@ export function LevelUpRewardSelection() {
   if (actionOptions.length > 0) {
     return (
       <PiecePicker
-        question="Choose an Advanced Action"
+        question={`Level ${levelUp.level}, step 2 of 2: choose an Advanced Action`}
         note="It goes on top of your Deed deck."
         groups={[{
           id: PIECE_CARD,
@@ -80,5 +80,19 @@ export function LevelUpRewardSelection() {
     });
   }
 
-  return <PiecePicker question={`Level ${levelUp.level}: choose a Skill`} groups={groups} />;
+  return (
+    <PiecePicker
+      question={
+        isHigherLevelDraft
+          ? `Level ${levelUp.level}: choose a Skill`
+          : `Level ${levelUp.level}, step 1 of 2: choose a Skill`
+      }
+      note={
+        isHigherLevelDraft
+          ? undefined
+          : "Next you will choose an Advanced Action from the offer (unless picking from the common pool, which grants the lowest one automatically)."
+      }
+      groups={groups}
+    />
+  );
 }

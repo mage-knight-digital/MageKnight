@@ -1165,13 +1165,22 @@ export function buildSiteParleyModel(
   const affordableOffers = categories.reduce((sum, cat) => sum + cat.affordableCount, 0);
   const affordableServices = services.filter((s) => s.isAvailable).length;
   const affordableCount = affordableOffers + affordableServices;
+  const hasInfluenceGatedOption =
+    services.some((s) => !s.isAvailable && s.statusText.startsWith("Need ")) ||
+    categories.some((cat) =>
+      cat.cards.some((card) => !card.canAcquire && card.caption.startsWith("Need ")),
+    );
 
   const instruction =
     affordableCount > 0
       ? "Select an available service or offer below, or play more cards for Influence."
-      : player.playedCardFromHandThisTurn
-        ? "Play more cards for Influence to afford a service below, or end your turn."
-        : "Play cards from your hand for Influence, turn a card sideways for 1 Influence, or Undo to leave.";
+      : !hasInfluenceGatedOption
+        ? player.playedCardFromHandThisTurn
+          ? "Nothing more available here. End your turn when ready."
+          : "Nothing available here right now. Play a card to finish, or Undo to leave."
+        : player.playedCardFromHandThisTurn
+          ? "Play more cards for Influence to afford a service below, or end your turn."
+          : "Play cards from your hand for Influence, turn a card sideways for 1 Influence, or Undo to leave.";
 
   const emptyOfferNote =
     totalOfferCount === 0 && supportsUnits

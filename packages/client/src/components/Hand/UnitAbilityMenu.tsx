@@ -9,6 +9,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSPrope
 import { createPortal } from "react-dom";
 import {
   getUnit,
+  RESIST_FIRE,
+  RESIST_ICE,
+  RESIST_PHYSICAL,
   UNIT_ABILITY_ATTACK,
   UNIT_ABILITY_BLOCK,
   UNIT_ABILITY_BRUTAL,
@@ -25,6 +28,7 @@ import {
   ELEMENT_COLD_FIRE,
   type Element,
   type ManaColor,
+  type ResistanceType,
   type UnitAbility,
   type UnitAbilityType,
 } from "@mage-knight/shared";
@@ -210,6 +214,19 @@ export function computeUnitAbilityMenuPosition(params: {
   };
 }
 
+const RESISTANCE_MENU_NAMES: Readonly<Record<ResistanceType, string>> = {
+  [RESIST_PHYSICAL]: "Physical",
+  [RESIST_FIRE]: "Fire",
+  [RESIST_ICE]: "Ice",
+};
+
+function describeUnitStats(level: number, armor: number, resistances?: readonly ResistanceType[]): string {
+  const base = `Level ${level}, Armor ${armor}`;
+  if (!resistances || resistances.length === 0) return base;
+  const resistList = resistances.map((r) => RESISTANCE_MENU_NAMES[r]).join(", ");
+  return `${base}, resists ${resistList}`;
+}
+
 export function UnitAbilityMenu({
   unitInstanceId,
   unitId,
@@ -339,6 +356,7 @@ export function UnitAbilityMenu({
     >
       <ChoicePlates
         question={unitDef.name}
+        note={describeUnitStats(unitDef.level, unitDef.armor, unitDef.resistances)}
         plates={abilityItems.map((ability) => ({
           id: String(ability.index),
           text: describeAbility(ability),

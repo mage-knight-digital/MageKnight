@@ -2,7 +2,7 @@
  * Shared circular board token primitives used by enemy and Ancient Ruins renderers.
  */
 
-import { Assets, Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Assets, Container, Graphics, Sprite, Text, TextStyle, Texture } from "pixi.js";
 import type { PixelPosition, WorldLayers } from "../types";
 import type { AnimationManager } from "../animations";
 import {
@@ -19,6 +19,7 @@ const TOKEN_DROP_HEIGHT = 120;
 export const TOKEN_BOUNCE_DURATION = 100;
 export const ENEMY_LABEL_PREFIX = "enemy-";
 export const RUINS_LABEL_PREFIX = "ruins-";
+const UNREVEALED_GLYPH_LABEL = "token-unrevealed-glyph";
 
 interface TokenAnimData {
   readonly container: Container;
@@ -36,6 +37,8 @@ export interface CircularTokenSpec {
   readonly position: PixelPosition;
   readonly tokenSize: number;
   readonly shouldAnimate: boolean;
+  /** Optional centered glyph overlaid on unrevealed token backs (e.g. `?`), removed on flip midpoint. */
+  readonly unrevealedGlyph?: string;
 }
 
 interface StagedCircularToken {
@@ -84,7 +87,8 @@ function createCircularTokenContainer(
   texture: Texture,
   label: string,
   position: PixelPosition,
-  tokenSize: number
+  tokenSize: number,
+  unrevealedGlyph?: string,
 ): Container {
   const sprite = new Sprite(texture);
   sprite.anchor.set(0.5, 0.5);
@@ -108,6 +112,22 @@ function createCircularTokenContainer(
   border.circle(0, 0, tokenSize / 2);
   border.stroke({ color: 0x000000, width: 1, alpha: 0.5 });
   container.addChild(border);
+
+  if (unrevealedGlyph) {
+    const glyph = new Text({
+      text: unrevealedGlyph,
+      style: new TextStyle({
+        fontSize: Math.max(24, Math.round(tokenSize * 0.4)),
+        fontWeight: "bold",
+        fill: 0xf5ecd8,
+        stroke: { color: 0x0d111a, width: 4 },
+      }),
+    });
+    glyph.label = UNREVEALED_GLYPH_LABEL;
+    glyph.anchor.set(0.5, 0.5);
+    glyph.position.set(0, 0);
+    container.addChild(glyph);
+  }
 
   return container;
 }
@@ -393,7 +413,8 @@ export async function renderCircularTokenBatch({
       entry.texture,
       entry.spec.label,
       entry.spec.position,
-      entry.spec.tokenSize
+      entry.spec.tokenSize,
+      entry.spec.unrevealedGlyph,
     );
 
     if (entry.shouldAnimate) {
@@ -532,6 +553,13 @@ export async function animateTokenFlips({
             sprite.texture = revealedTexture;
             sprite.width = target.tokenSize;
             sprite.height = target.tokenSize;
+            const unrevealedOverlay = container.children.find(
+              (child) => child.label === UNREVEALED_GLYPH_LABEL,
+            );
+            if (unrevealedOverlay) {
+              container.removeChild(unrevealedOverlay);
+              unrevealedOverlay.destroy();
+            }
             didSwapTexture = true;
           },
           onComplete: () => {

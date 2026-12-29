@@ -43,8 +43,11 @@ export function SparingPowerDecision() {
           },
           {
             id: DECISION_TAKE,
-            text: storedCount > 0 ? "Take them into your hand" : "Put the tactic away",
-            detail: "Sparing Power is then used up for this round.",
+            text: storedCount > 0 ? "Take them into your hand" : "Give up Sparing Power",
+            detail:
+              storedCount > 0
+                ? "Sparing Power is then used up for this round."
+                : "Take 0 cards and spend Sparing Power for the rest of this Night.",
             isDisabled: !takeAction,
           },
         ]}

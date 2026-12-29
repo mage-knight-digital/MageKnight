@@ -15,10 +15,10 @@
   flex-direction: column;
   box-sizing: border-box;
   width: min(94vw, 56rem);
-  max-height: 88vh;
-  padding: 1.4rem 1.8rem 0;
+  max-height: 92vh;
+  padding: 1.05rem 1.65rem 0;
   overflow: hidden;
-  background: var(--plate-surface-raised);
+  background: var(--table-ground);
   border: 1px solid var(--brass-rim);
   border-radius: var(--radius-md);
   box-shadow: var(--elev-3);
@@ -44,8 +44,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 1.15rem;
-  padding-bottom: 0.85rem;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.55rem;
   border-bottom: 0;
 }
 .hotkey-help__header::after {
@@ -62,16 +62,16 @@
 .hotkey-help__title {
   margin: 0;
   font-family: var(--font-title);
-  font-size: 2rem;
+  font-size: 1.7rem;
   font-weight: 400;
   line-height: 1.1;
 }
 .hotkey-help__close {
   min-width: 32px;
   min-height: 32px;
-  width: 2.5rem;
-  height: 2.5rem;
-  font-size: 1.5rem;
+  width: 2.3rem;
+  height: 2.3rem;
+  font-size: 1.45rem;
   line-height: 1;
   color: var(--text-primary);
   background: var(--table-lit);
@@ -88,8 +88,8 @@
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
-  gap: 1.6rem 2.5rem;
-  padding-bottom: 1.8rem;
+  gap: 1.05rem 2.2rem;
+  padding-bottom: 1.15rem;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--brass-trim) transparent;
@@ -100,24 +100,24 @@
   mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.6rem), rgb(0 0 0 / 0.14) 100%);
 }
 .hotkey-help__section-title {
-  margin: 0 0 0.6rem;
+  margin: 0 0 0.4rem;
   font-family: var(--font-title);
-  font-size: 1.35rem;
+  font-size: 1.22rem;
   font-weight: 400;
 }
 
 .hotkey-help__grid {
   display: grid;
   grid-template-columns: minmax(2.2rem, max-content) 1fr;
-  gap: 0.5rem 0.85rem;
+  gap: 0.34rem 0.78rem;
   align-items: center;
   margin: 0;
 }
 .hotkey-help__key {
   justify-self: end;
   min-width: 2rem;
-  padding: 0.14rem 0.52rem 0.22rem;
-  font-size: max(12px, 0.96rem);
+  padding: 0.1rem 0.46rem 0.16rem;
+  font-size: max(12px, 0.9rem);
   font-weight: 600;
   font-variant-numeric: tabular-nums lining-nums;
   text-align: center;
@@ -127,15 +127,122 @@
   border-radius: var(--radius-sm);
   box-shadow: var(--bevel-highlight), var(--elev-1);
 }
-.hotkey-help__desc { margin: 0; font-size: max(12px, 1.05rem); line-height: 1.3; color: var(--text-secondary); }
+.hotkey-help__desc { margin: 0; font-size: max(12px, 0.96rem); line-height: 1.24; color: var(--text-secondary); }
 .hotkey-help__note {
-  margin: 0.7rem 0 0;
-  padding-top: 0.5rem;
+  margin: 0.45rem 0 0;
+  padding-top: 0.35rem;
   border-top: 1px solid var(--brass-subtle);
-  font-size: max(12px, 0.9rem);
+  font-size: max(12px, 0.88rem);
   font-style: italic;
-  line-height: 1.35;
+  line-height: 1.3;
   color: var(--text-muted);
+}
+
+.hotkey-help__section--terrain {
+  grid-column: 1 / -1;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--brass-subtle);
+}
+
+.hotkey-help__terrain-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.3rem 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hotkey-help__terrain-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.24rem 0.55rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--brass-subtle);
+  background: var(--table-deep);
+  font-size: max(12px, 0.88rem);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.22;
+}
+
+.hotkey-help__terrain-item--shift {
+  border-color: var(--brass-rim);
+}
+
+.hotkey-help__terrain-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.hotkey-help__terrain-cost {
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.hotkey-help__terrain-item--shift .hotkey-help__terrain-cost {
+  color: var(--accent);
+}
+
+.hotkey-help__terrain-impassable {
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+@media (max-height: 760px) {
+  .hotkey-help__modal {
+    max-height: 94vh;
+    padding: 0.78rem 1.4rem 0;
+  }
+  .hotkey-help__header {
+    margin-bottom: 0.5rem;
+    padding-bottom: 0.38rem;
+  }
+  .hotkey-help__title {
+    font-size: 1.48rem;
+  }
+  .hotkey-help__close {
+    width: 2rem;
+    height: 2rem;
+    font-size: 1.25rem;
+  }
+  .hotkey-help__content {
+    gap: 0.6rem 1.65rem;
+    padding-bottom: 0.85rem;
+  }
+  .hotkey-help__section-title {
+    margin-bottom: 0.26rem;
+    font-size: 1.12rem;
+  }
+  .hotkey-help__grid {
+    gap: 0.22rem 0.68rem;
+  }
+  .hotkey-help__key {
+    padding: 0.08rem 0.42rem 0.12rem;
+    font-size: 12px;
+  }
+  .hotkey-help__desc {
+    font-size: 13px;
+    line-height: 1.2;
+  }
+  .hotkey-help__note {
+    margin-top: 0.35rem;
+    padding-top: 0.26rem;
+    font-size: 12px;
+    line-height: 1.22;
+  }
+  .hotkey-help__section--terrain {
+    padding-top: 0.42rem;
+  }
+  .hotkey-help__terrain-grid {
+    gap: 0.22rem 0.5rem;
+  }
+  .hotkey-help__terrain-item {
+    padding: 0.18rem 0.48rem;
+    font-size: 12px;
+  }
 }
 
 @media (max-height: 680px) {

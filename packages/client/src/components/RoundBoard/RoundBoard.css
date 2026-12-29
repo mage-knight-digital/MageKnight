@@ -148,6 +148,96 @@
   background: var(--plate-surface);
 }
 
+.round-board__final-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+  padding: 0.34em 0.65em 0.4em;
+  font-size: max(12px, 0.82em);
+  line-height: 1.25;
+  color: var(--alert-text);
+  background: color-mix(in srgb, var(--alert-bg) 82%, var(--plate-surface));
+  border-top: 1px solid color-mix(in srgb, var(--alert-text) 35%, transparent);
+  border-left: 3px solid var(--alert-text);
+}
+
+.round-board__final-turn-title {
+  font-weight: 700;
+  color: var(--alert-text);
+}
+
+.round-board__final-turn-cause {
+  font-size: max(12px, 0.94em);
+  color: var(--text-primary);
+}
+
+.round-board__dummy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14em;
+  padding: 0.32em 0.65em 0.38em;
+  font-size: max(12px, 0.82em);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.25;
+  background: var(--plate-surface);
+  border-top: 1px solid var(--brass-subtle);
+}
+
+.round-board__dummy[data-low-deck="true"] {
+  border-left: 3px solid var(--resist-fire);
+  background: color-mix(in srgb, var(--resist-fire) 12%, var(--plate-surface));
+}
+
+.round-board__dummy-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.12em 0.45em;
+}
+
+.round-board__dummy-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.round-board__dummy-deck {
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.round-board__dummy[data-low-deck="true"] .round-board__dummy-deck {
+  color: var(--resist-fire);
+}
+
+.round-board__dummy-tactic {
+  font-size: max(12px, 0.92em);
+  color: var(--text-secondary);
+}
+
+.round-board__standing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32em;
+  padding: 0.28em 0.65em 0.34em;
+  font-size: max(12px, 0.82em);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.2;
+  background: var(--plate-surface);
+  border-top: 1px solid var(--brass-subtle);
+}
+
+.round-board__standing-pill {
+  padding: 0.1em 0.45em;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--table-lit);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-xs);
+}
+
 .round-board__seals {
   display: flex;
   align-items: center;

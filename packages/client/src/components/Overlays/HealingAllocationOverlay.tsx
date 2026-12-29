@@ -46,9 +46,15 @@ export function HealingAllocationOverlay({ isOpen, onClose }: HealingAllocationO
   return <HealingAllocationDialog onClose={onClose} />;
 }
 
+interface HealRowChip {
+  readonly label: string;
+  readonly tone?: "default" | "alert" | "muted";
+}
+
 interface HealRowProps {
   readonly name: string;
-  readonly detail: string;
+  readonly detail?: string;
+  readonly chips?: readonly HealRowChip[];
   readonly count: number;
   readonly countTestId: string;
   readonly canAdd: boolean;
@@ -56,12 +62,39 @@ interface HealRowProps {
   readonly onAdjust: (delta: number) => void;
 }
 
-function HealRow({ name, detail, count, countTestId, canAdd, canRemove, onAdjust }: HealRowProps) {
+function HealRow({
+  name,
+  detail,
+  chips,
+  count,
+  countTestId,
+  canAdd,
+  canRemove,
+  onAdjust,
+}: HealRowProps) {
   return (
     <li className={`healing__row ${count > 0 ? "healing__row--picked" : ""}`}>
       <span className="healing__name">
-        {name}
-        <small>{detail}</small>
+        <span className="healing__name-title">{name}</span>
+        {chips && chips.length > 0 && (
+          <span className="healing__chips">
+            {chips.map((chip, index) => (
+              <span
+                key={`${chip.label}-${index}`}
+                className={
+                  chip.tone === "alert"
+                    ? "healing__chip healing__chip--alert"
+                    : chip.tone === "muted"
+                      ? "healing__chip healing__chip--muted"
+                      : "healing__chip"
+                }
+              >
+                {chip.label}
+              </span>
+            ))}
+          </span>
+        )}
+        {detail && <small>{detail}</small>}
       </span>
       <button type="button" className="healing__step" onClick={() => onAdjust(-1)} disabled={!canRemove} aria-label={`Heal one less: ${name}`}>
         −
@@ -293,6 +326,28 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
       ? `${points * budget.healCost} Influence for each Wound`
       : `${points} healing for each Wound`;
   const hasAnyTargets = budget.heroWoundsInHand > 0 || budget.woundedUnits.length > 0;
+  const hasPoisonedUnit = budget.woundedUnits.some((unit) => unit.isPoisoned);
+  const totalUnitHeals = Object.values(draft.unitHeals).reduce((sum, count) => sum + count, 0);
+  const allocationParts: string[] = [];
+  if (draft.heroWounds > 0) {
+    allocationParts.push(
+      draft.heroWounds === 1 ? "1 Hero Wound" : `${draft.heroWounds} Hero Wounds`,
+    );
+  }
+  if (totalUnitHeals > 0) {
+    allocationParts.push(
+      totalUnitHeals === 1 ? "1 Unit Wound" : `${totalUnitHeals} Unit Wounds`,
+    );
+  }
+  const allocationCostSummary = isAtSite
+    ? `${evaluation.influenceCost} Influence`
+    : `${evaluation.allocatedPoints} healing`;
+  const allocationSummary =
+    allocationParts.length > 0
+      ? `Selected: ${allocationParts.join(" and ")} (${allocationCostSummary})`
+      : hasAnyTargets
+        ? "Use + to choose wounds to heal."
+        : null;
 
   return (
     <TableQuestion>
@@ -305,6 +360,12 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
           {isAtSite && budget.poolHealingPoints > 0 && ` ${budget.poolHealingPoints} healing from your cards covers unit wounds first.`}
           {isAtSite && budget.reputationBonusPending !== 0 && " Your Reputation is already counted."}
         </p>
+
+        {hasPoisonedUnit && (
+          <p className="healing__poison-note" data-testid="healing-poison-note">
+            Poisoned units take 2 Wounds. Healing 1 removes half the poison damage; healing 2 clears it.
+          </p>
+        )}
 
         {!hasAnyTargets && <p className="healing__budget">Nobody is wounded.</p>}
         {actionError && (
@@ -332,6 +393,17 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
                 ? "Ready"
                 : "Spent"
               : null;
+            const chips: HealRowChip[] = [];
+            if (readiness) {
+              chips.push({
+                label: readiness,
+                tone: readiness === "Spent" ? "muted" : "default",
+              });
+            }
+            if (unit.isPoisoned) {
+              chips.push({ label: "Poisoned: 2 Wounds", tone: "alert" });
+            }
+            chips.push({ label: price(unit.level), tone: "muted" });
             const canAdd =
               !isSubmitting &&
               evaluateHealingAllocation(budget, {
@@ -342,11 +414,7 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
               <HealRow
                 key={unit.instanceId}
                 name={unit.name}
-                detail={[
-                  readiness,
-                  unit.isPoisoned ? "Poisoned (2 Wounds)" : null,
-                  price(unit.level),
-                ].filter(Boolean).join(" · ")}
+                chips={chips}
                 count={allocated}
                 countTestId={`unit-heal-count-${unit.instanceId}`}
                 canAdd={canAdd}
@@ -356,6 +424,12 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
             );
           })}
         </ul>
+
+        {allocationSummary && (
+          <p className="healing__summary" data-testid="healing-allocation-summary" aria-live="polite">
+            {allocationSummary}
+          </p>
+        )}
 
         <div className="healing__buttons">
           <button type="button" className="healing__button" onClick={onClose} disabled={isSubmitting}>

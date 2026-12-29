@@ -5,6 +5,7 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { observeElementsResize } from "../../utils/observeResize";
+import { TERRAIN_COST_TABLE } from "../GameBoard/moveRiskPreview";
 import "./HotkeyHelp.css";
 
 interface KeyGroup {
@@ -121,7 +122,7 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="hotkey-help__header">
-          <h2 id={titleId} className="hotkey-help__title">Keys</h2>
+          <h2 id={titleId} className="hotkey-help__title">Keys &amp; Terrain</h2>
           <button type="button" className="hotkey-help__close" onClick={onClose} aria-label="Close">
             &times;
           </button>
@@ -150,6 +151,38 @@ function HotkeyHelpDialog({ onClose }: { readonly onClose: () => void }) {
               )}
             </section>
           ))}
+          <section
+            className="hotkey-help__section hotkey-help__section--terrain"
+            data-testid="hotkey-terrain-costs"
+          >
+            <h3 className="hotkey-help__section-title">Terrain Move Costs</h3>
+            <ul className="hotkey-help__terrain-grid">
+              {TERRAIN_COST_TABLE.map((entry) => (
+                <li
+                  key={entry.terrain}
+                  className={
+                    entry.differsByTimeOfDay
+                      ? "hotkey-help__terrain-item hotkey-help__terrain-item--shift"
+                      : "hotkey-help__terrain-item"
+                  }
+                >
+                  <span className="hotkey-help__terrain-label">{entry.label}</span>
+                  {entry.isImpassable ? (
+                    <span className="hotkey-help__terrain-impassable">Impassable</span>
+                  ) : entry.differsByTimeOfDay ? (
+                    <span className="hotkey-help__terrain-cost">
+                      Day {entry.dayCost} / Night {entry.nightCost}
+                    </span>
+                  ) : (
+                    <span className="hotkey-help__terrain-cost">{entry.dayCost} Move</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="hotkey-help__note">
+              Explore a new map tile: 2 Move (free when an effect grants Free Explore).
+            </p>
+          </section>
         </div>
       </div>
     </div>
