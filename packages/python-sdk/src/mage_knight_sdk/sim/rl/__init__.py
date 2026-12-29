@@ -1,5 +1,6 @@
 """Reinforcement-learning utilities for Mage Knight simulation training."""
 
+from .entity_transformer import DistributionalValueHead
 from .features import ActionFeatures, EncodedStep, StateFeatures
 from .mcts import BatchedMCTS, MCTSConfig, MCTSNode, MCTSSearchReport, MCTSTree
 from .native_rl_runner import (
@@ -10,6 +11,7 @@ from .native_rl_runner import (
     run_native_rl_game_ppo,
 )
 from .policy_gradient import (
+    CHECKPOINT_ARCH_VERSION,
     OptimizationStats,
     PolicyGradientConfig,
     ReinforcePolicy,
@@ -43,6 +45,8 @@ __all__ = [
     "ACTION_TYPE_VOCAB",
     "BatchedMCTS",
     "CARD_VOCAB",
+    "CHECKPOINT_ARCH_VERSION",
+    "DistributionalValueHead",
     "ENEMY_VOCAB",
     "EncodedStep",
     "EpisodeRewardAccumulator",

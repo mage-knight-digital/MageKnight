@@ -20,7 +20,9 @@ from mage_knight_sdk.sim.rl.features import (
     EncodedStep,
     StateFeatures,
 )
+from mage_knight_sdk.sim.rl.entity_transformer import DistributionalValueHead
 from mage_knight_sdk.sim.rl.policy_gradient import (
+    CHECKPOINT_ARCH_VERSION,
     CHECKPOINT_ENCODING_VERSION,
     CHECKPOINT_VOCABULARY_VERSION,
     CrossAttentionScorer,
@@ -28,7 +30,6 @@ from mage_knight_sdk.sim.rl.policy_gradient import (
     PolicyGradientConfig,
     ReinforcePolicy,
     Transition,
-    ValueNormalizer,
     _EmbeddingActionScoringNetwork,
 )
 from mage_knight_sdk.sim.rl.vocabularies import SOURCE_VOCAB
@@ -644,9 +645,9 @@ class OptimizeEpisodeTest(unittest.TestCase):
             policy.record_step_reward(0.5)
         policy.add_terminal_reward(1.0)
 
-        vh_weight_before = policy._network.value_head.weight.data.clone()
+        vh_weight_before = policy._network.value_head.proj.weight.data.clone()
         policy.optimize_episode()
-        vh_weight_after = policy._network.value_head.weight.data
+        vh_weight_after = policy._network.value_head.proj.weight.data
 
         self.assertFalse(torch.allclose(vh_weight_before, vh_weight_after))
 
@@ -676,7 +677,10 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             payload = torch.load(path, map_location="cpu", weights_only=True)
             self.assertEqual(payload["vocabulary_version"], CHECKPOINT_VOCABULARY_VERSION)
             self.assertEqual(payload["encoding_version"], CHECKPOINT_ENCODING_VERSION)
+            self.assertEqual(payload["arch_version"], CHECKPOINT_ARCH_VERSION)
             self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 30)
+            self.assertEqual(CHECKPOINT_ARCH_VERSION, 2)
+            self.assertNotIn("value_normalizer", payload)
 
             ReinforcePolicy.validate_checkpoint(path)
             loaded, meta = ReinforcePolicy.load_checkpoint(path, device_override="cpu")
@@ -746,6 +750,30 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                     ReinforcePolicy.validate_checkpoint(stale_path)
                 with self.assertRaisesRegex(ValueError, "encoding_version"):
                     ReinforcePolicy.load_checkpoint(stale_path, device_override="cpu")
+
+            # Legacy scalar-critic / stale arch_version fails with an arch_version message.
+            for stale_arch in (None, 0, 1):
+                stale_path = Path(tmpdir) / f"arch_{stale_arch}.pt"
+                stale_payload = dict(payload)
+                if stale_arch is None:
+                    stale_payload.pop("arch_version", None)
+                else:
+                    stale_payload["arch_version"] = stale_arch
+                torch.save(stale_payload, stale_path)
+                with self.assertRaisesRegex(ValueError, "arch_version"):
+                    ReinforcePolicy.validate_checkpoint(stale_path)
+                with self.assertRaisesRegex(ValueError, "arch_version"):
+                    ReinforcePolicy.load_checkpoint(stale_path, device_override="cpu")
+
+            # Mismatched value_head bin shape fails with a clear shape error.
+            bad_vh_path = Path(tmpdir) / "bad_vh.pt"
+            bad_vh_model = dict(payload["model_state_dict"])
+            bad_vh_model["value_head.proj.weight"] = torch.zeros((11, 64))
+            torch.save({**payload, "model_state_dict": bad_vh_model}, bad_vh_path)
+            with self.assertRaisesRegex(ValueError, "value_head.proj.weight"):
+                ReinforcePolicy.validate_checkpoint(bad_vh_path)
+            with self.assertRaisesRegex(ValueError, "value_head.proj.weight"):
+                ReinforcePolicy.load_checkpoint(bad_vh_path, device_override="cpu")
 
             # A current checkpoint with mismatched embedding rows or width fails with a clear shape error.
             bad_rows_path = Path(tmpdir) / "bad_rows.pt"
@@ -1325,77 +1353,158 @@ def _make_all_empty_state_features() -> StateFeatures:
     )
 
 
-class ValueNormalizerContractTest(unittest.TestCase):
-    def test_cold_start_empty_update_and_negative_zero_var(self) -> None:
-        norm = ValueNormalizer()
-        v = torch.tensor([1.5, -2.0], requires_grad=True)
+class DistributionalCriticContractTest(unittest.TestCase):
+    def test_symlog_two_hot_bins_exact_recovery_and_bimodal_expectation(self) -> None:
+        import math
 
-        # Cold-start: denormalize and normalize are identity; empty update is a no-op.
-        self.assertTrue(torch.equal(norm.denormalize(v), v))
-        self.assertTrue(torch.allclose(norm.normalize(v), v))
-        norm.update(torch.empty(0, dtype=torch.float32))
-        self.assertEqual(norm.state_dict(), {"mean": 0.0, "var": 1.0, "count": 0.0})
+        head = DistributionalValueHead(in_dim=32, num_bins=65, symlog_max=6.5)
 
-        # Negative-zero variance after updates must not raise TypeError.
-        norm.update(torch.tensor([20.0, 20.0, 20.0]))
-        norm._var = -1e-18
-        denorm = norm.denormalize(v)
-        self.assertTrue(torch.isfinite(denorm).all())
-        self.assertTrue(denorm.requires_grad)
-        denorm.sum().backward()
-        self.assertIsNotNone(v.grad)
-        assert v.grad is not None
-        self.assertTrue(torch.isfinite(v.grad).all())
+        # Center bin is exact 0.0, bins are bit-exact symmetric, and endpoints span symexp(+-6.5) ~ +-664.14.
+        self.assertEqual(float(head.bin_symlog[32].item()), 0.0)
+        self.assertEqual(float(head.bin_centers[32].item()), 0.0)
+        self.assertTrue(torch.equal(head.bin_centers, -head.bin_centers.flip(0)))
+        self.assertAlmostEqual(float(head.bin_centers[-1].item()), math.expm1(6.5), places=3)
+        self.assertAlmostEqual(float(head.bin_centers[0].item()), -math.expm1(6.5), places=3)
 
-        norm_out = norm.normalize(torch.tensor([20.0, 20.0]))
-        self.assertTrue(torch.isfinite(norm_out).all())
+        # Zero-init weights -> uniform softmax -> expected_value == 0.0, CE loss == ln(65) > 2.0.
+        h = torch.randn(4, 32)
+        logits = head(h)
+        self.assertTrue(torch.allclose(logits, torch.zeros_like(logits)))
+        torch.testing.assert_close(head.expected_value(logits), torch.zeros(4), atol=1e-5, rtol=1e-5)
+        init_loss = head.loss(logits, torch.tensor([0.0, 2.5, -25.0, 280.0]))
+        self.assertAlmostEqual(float(init_loss.item()), math.log(65), places=4)
+        self.assertGreater(float(init_loss.item()), 4.0)
 
-    def test_all_policy_value_boundaries_denormalize_and_survive_checkpoint_round_trip(self) -> None:
+        # Exact linear-space mean recovery for negative, zero, small, large, and boundary targets.
+        targets = torch.tensor([-25.0, 0.0, 2.5, 280.0, float(head.bin_centers[0].item()), float(head.bin_centers[-1].item())])
+        probs = head.target_probs(targets)
+        self.assertEqual(probs.shape, (6, 65))
+        torch.testing.assert_close(probs.sum(dim=-1), torch.ones(6), atol=1e-6, rtol=1e-6)
+        recovered = (probs * head.bin_centers).sum(dim=-1)
+        torch.testing.assert_close(recovered, targets, atol=1e-4, rtol=1e-5)
+
+        # Out-of-range targets clamp cleanly to [bin_centers[0], bin_centers[-1]].
+        extreme = torch.tensor([-5000.0, 5000.0])
+        extreme_recovered = (head.target_probs(extreme) * head.bin_centers).sum(dim=-1)
+        torch.testing.assert_close(
+            extreme_recovered,
+            torch.tensor([float(head.bin_centers[0].item()), float(head.bin_centers[-1].item())]),
+            atol=1e-3,
+            rtol=1e-5,
+        )
+
+        # Bimodal distribution: 50% at 0.0 + 50% at 200.0 -> expected_value == 100.0 (zero Jensen bias).
+        bimodal_probs = 0.5 * head.target_probs(torch.tensor([0.0])) + 0.5 * head.target_probs(torch.tensor([200.0]))
+        bimodal_logits = torch.log(bimodal_probs.clamp(min=1e-20))
+        self.assertAlmostEqual(float(head.expected_value(bimodal_logits).item()), 100.0, places=3)
+
+        # Invalid bin configs fail fast.
+        for bad_bins in (1, 2, 4, 64):
+            with self.assertRaises(ValueError):
+                DistributionalValueHead(in_dim=16, num_bins=bad_bins)
+            with self.assertRaises(ValueError):
+                PolicyGradientConfig(num_value_bins=bad_bins)
+        with self.assertRaises(ValueError):
+            DistributionalValueHead(in_dim=16, symlog_max=0.0)
+        with self.assertRaises(ValueError):
+            PolicyGradientConfig(value_symlog_max=-1.0)
+
+    def test_zero_init_distributional_critic_updates_on_step_one_and_ignores_max_critic_loss(self) -> None:
+        import warnings
+        from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
+
+        step = _make_step()
+        for max_critic_loss in (0.0, 2.0):
+            with self.subTest(max_critic_loss=max_critic_loss):
+                torch.manual_seed(7)
+                policy = ReinforcePolicy(PolicyGradientConfig(
+                    embedding_dim=8, hidden_size=64, device="cpu", d_model=32, learning_rate=3e-3,
+                ))
+                transitions = []
+                for _ in range(4):
+                    policy.choose_action_from_encoded(step)
+                    info = policy.last_step_info
+                    assert info is not None
+                    transitions.append(Transition(
+                        encoded_step=info.encoded_step,
+                        action_index=info.action_index,
+                        log_prob=info.log_prob,
+                        value=info.value,
+                        reward=50.0,
+                    ))
+                policy._reset_episode_buffers()
+                rollout = RolloutBatch.from_transitions(
+                    transitions, [0.0] * 4, [50.0, 50.0, 50.0, 50.0],
+                )
+
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    stats1 = policy.optimize_ppo_batch(
+                        rollout, ppo_epochs=1, mini_batch_size=4, max_critic_loss=max_critic_loss,
+                    )
+                if max_critic_loss > 0:
+                    self.assertTrue(
+                        any(issubclass(w.category, DeprecationWarning) for w in caught),
+                    )
+                vh_weight = policy._network.value_head.proj.weight
+                vh_bias = policy._network.value_head.proj.bias
+                self.assertIsNotNone(vh_weight.grad)
+                self.assertIsNotNone(vh_bias.grad)
+                assert vh_weight.grad is not None and vh_bias.grad is not None
+                self.assertGreater(float(vh_weight.grad.abs().sum().item()), 0.0)
+                self.assertGreater(float(vh_bias.grad.abs().sum().item()), 0.0)
+
+                stats2 = policy.optimize_ppo_batch(
+                    rollout, ppo_epochs=1, mini_batch_size=4, max_critic_loss=max_critic_loss,
+                )
+                self.assertLess(stats2.critic_loss, stats1.critic_loss)
+
+    def test_multi_scale_convergence_and_policy_value_boundaries_without_normalizer(self) -> None:
         from mk_python import PyVecEnv
 
-        torch.manual_seed(7)
-        policy = ReinforcePolicy(PolicyGradientConfig(
-            embedding_dim=8, hidden_size=64, device="cpu", d_model=32, learning_rate=1e-3,
-        ))
         step = _make_step()
         batch = PyVecEnv(num_envs=2, base_seed=42).encode_batch()
 
-        # Train PPO on returns centered around +20.0 so ValueNormalizer shifts far from 0.
-        transitions = []
-        for _ in range(8):
-            policy.choose_action_from_encoded(step)
-            info = policy.last_step_info
-            assert info is not None
-            transitions.append(Transition(
-                encoded_step=info.encoded_step,
-                action_index=info.action_index,
-                log_prob=info.log_prob,
-                value=info.value,
-                reward=20.0,
-            ))
-        policy._reset_episode_buffers()
-        policy.optimize_ppo(
-            transitions,
-            advantages=[0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4],
-            returns=[18.0, 19.0, 20.0, 21.0, 22.0, 19.5, 20.5, 20.0],
-            ppo_epochs=2,
-            mini_batch_size=8,
-        )
-        self.assertGreater(policy._value_normalizer.state_dict()["mean"], 15.0)
+        for target_val, tol in ((5.0, 0.5), (250.0, 10.0)):
+            with self.subTest(target=target_val):
+                torch.manual_seed(11)
+                policy = ReinforcePolicy(PolicyGradientConfig(
+                    embedding_dim=8, hidden_size=64, device="cpu", d_model=32, learning_rate=5e-3,
+                ))
+                transitions = []
+                for _ in range(8):
+                    policy.choose_action_from_encoded(step)
+                    info = policy.last_step_info
+                    assert info is not None
+                    transitions.append(Transition(
+                        encoded_step=info.encoded_step,
+                        action_index=info.action_index,
+                        log_prob=info.log_prob,
+                        value=info.value,
+                        reward=target_val,
+                    ))
+                policy._reset_episode_buffers()
 
-        # Compute raw normalized values directly from the network for comparison.
+                for _ in range(25):
+                    policy.optimize_ppo(
+                        transitions,
+                        advantages=[0.0] * 8,
+                        returns=[target_val] * 8,
+                        ppo_epochs=2,
+                        mini_batch_size=8,
+                    )
+
+                pred = policy.evaluate_encoded_value(step)
+                self.assertAlmostEqual(pred, target_val, delta=tol)
+
+        # Verify all inference boundaries match direct network expected_value and survive checkpointing.
         policy._network.eval()
         with torch.inference_mode():
-            _, raw_step_v = policy._network(step, torch.device("cpu"))
-            _, raw_batch_v = policy._network.forward_batch(batch, torch.device("cpu"))
-            expected_step_v = float(policy._value_normalizer.denormalize(raw_step_v).item())
-            expected_batch_v = policy._value_normalizer.denormalize(raw_batch_v).numpy()
+            _, expected_step_v_t = policy._network(step, torch.device("cpu"))
+            _, expected_batch_v_t = policy._network.forward_batch(batch, torch.device("cpu"))
+            expected_step_v = float(expected_step_v_t.item())
+            expected_batch_v = expected_batch_v_t.numpy()
 
-        # Raw head sits near 0; denormalized value sits near +20.
-        self.assertLess(abs(float(raw_step_v.item())), 5.0)
-        self.assertGreater(expected_step_v, 10.0)
-
-        # 1. choose_action_from_encoded -> last_step_info.value and _episode_values
         policy._reset_episode_buffers()
         policy.choose_action_from_encoded(step)
         assert policy.last_step_info is not None
@@ -1403,39 +1512,16 @@ class ValueNormalizerContractTest(unittest.TestCase):
         self.assertAlmostEqual(float(policy._episode_values[-1].item()), expected_step_v, delta=1e-5)
         policy._reset_episode_buffers()
 
-        # 2. evaluate_encoded_value
         self.assertAlmostEqual(policy.evaluate_encoded_value(step), expected_step_v, delta=1e-5)
-
-        # 3. choose_actions_batch
         _, _, chosen_batch_v = policy.choose_actions_batch(batch)
-        torch.testing.assert_close(
-            torch.from_numpy(chosen_batch_v),
-            torch.from_numpy(expected_batch_v),
-            atol=1e-5,
-            rtol=1e-5,
-        )
-
-        # 4. evaluate_values_batch
+        torch.testing.assert_close(torch.from_numpy(chosen_batch_v), torch.from_numpy(expected_batch_v), atol=1e-5, rtol=1e-5)
         eval_batch_v = policy.evaluate_values_batch(batch)
-        torch.testing.assert_close(
-            torch.from_numpy(eval_batch_v),
-            torch.from_numpy(expected_batch_v),
-            atol=1e-5,
-            rtol=1e-5,
-        )
-
-        # 5. evaluate_search_batch
+        torch.testing.assert_close(torch.from_numpy(eval_batch_v), torch.from_numpy(expected_batch_v), atol=1e-5, rtol=1e-5)
         _, search_batch_v = policy.evaluate_search_batch(batch)
-        torch.testing.assert_close(
-            torch.from_numpy(search_batch_v),
-            torch.from_numpy(expected_batch_v),
-            atol=1e-5,
-            rtol=1e-5,
-        )
+        torch.testing.assert_close(torch.from_numpy(search_batch_v), torch.from_numpy(expected_batch_v), atol=1e-5, rtol=1e-5)
 
-        # Checkpoint save/load round-trip preserves denormalized outputs immediately.
         with tempfile.TemporaryDirectory() as tmpdir:
-            ckpt = Path(tmpdir) / "norm_policy.pt"
+            ckpt = Path(tmpdir) / "dist_policy.pt"
             policy.save_checkpoint(ckpt, metadata={"episode": 1})
             reloaded, _ = ReinforcePolicy.load_checkpoint(ckpt, device_override="cpu")
             self.assertAlmostEqual(reloaded.evaluate_encoded_value(step), expected_step_v, delta=1e-5)
@@ -1769,21 +1855,26 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
         env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
         batch = env.encode_batch()
 
-        # 1. Real bfloat16 autocast on CPU must still return float32 logits & values from forward_batch.
+        # 1. Real bfloat16 autocast on CPU must still return float32 outputs from forward_batch and forward_batch_raw.
         with torch.amp.autocast("cpu", dtype=torch.bfloat16, enabled=True):
             amp_logits, amp_values = policy._network.forward_batch(batch, torch.device("cpu"))
+            amp_raw_logits, amp_value_logits = policy._network.forward_batch_raw(batch, torch.device("cpu"))
         self.assertEqual(amp_logits.dtype, torch.float32)
         self.assertEqual(amp_values.dtype, torch.float32)
+        self.assertEqual(amp_raw_logits.dtype, torch.float32)
+        self.assertEqual(amp_value_logits.dtype, torch.float32)
         self.assertTrue(torch.isfinite(amp_values).all())
+        self.assertTrue(torch.isfinite(amp_value_logits).all())
 
         # 2. All four batched policy boundaries enter CUDA bf16 autocast when _use_bf16 is enabled
         #    and upcast returned bfloat16 tensors to float32 before log_softmax/multinomial/loss.
         orig_forward_batch = policy._network.forward_batch
+        orig_forward_batch_raw = policy._network.forward_batch_raw
         observed_log_softmax_dtypes: list[torch.dtype] = []
-        observed_mse_dtypes: list[tuple[torch.dtype, torch.dtype]] = []
+        observed_critic_loss_dtypes: list[tuple[torch.dtype, torch.dtype]] = []
         observed_autocast_calls: list[tuple[str, torch.dtype, bool]] = []
         orig_log_softmax = torch.log_softmax
-        orig_mse_loss = torch.nn.functional.mse_loss
+        orig_critic_loss = policy._network.value_head.loss
 
         @contextlib.contextmanager
         def spy_autocast(device_type: str, dtype: torch.dtype, enabled: bool = True):
@@ -1794,13 +1885,17 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
             logits, values = orig_forward_batch(batch_dict, device)
             return logits.to(torch.bfloat16), values.to(torch.bfloat16)
 
+        def bf16_forward_batch_raw(batch_dict: dict, device: torch.device):
+            logits, value_logits = orig_forward_batch_raw(batch_dict, device)
+            return logits.to(torch.bfloat16), value_logits.to(torch.bfloat16)
+
         def spy_log_softmax(input_t: torch.Tensor, *args, **kwargs):
             observed_log_softmax_dtypes.append(input_t.dtype)
             return orig_log_softmax(input_t, *args, **kwargs)
 
-        def spy_mse_loss(input_t: torch.Tensor, target_t: torch.Tensor, *args, **kwargs):
-            observed_mse_dtypes.append((input_t.dtype, target_t.dtype))
-            return orig_mse_loss(input_t, target_t, *args, **kwargs)
+        def spy_critic_loss(value_logits_t: torch.Tensor, target_t: torch.Tensor, *args, **kwargs):
+            observed_critic_loss_dtypes.append((value_logits_t.dtype, target_t.dtype))
+            return orig_critic_loss(value_logits_t, target_t, *args, **kwargs)
 
         step = _make_step()
         transitions = [
@@ -1814,8 +1909,9 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
             with (
                 patch("torch.amp.autocast", side_effect=spy_autocast),
                 patch.object(policy._network, "forward_batch", side_effect=bf16_forward_batch),
+                patch.object(policy._network, "forward_batch_raw", side_effect=bf16_forward_batch_raw),
                 patch("torch.log_softmax", side_effect=spy_log_softmax),
-                patch("torch.nn.functional.mse_loss", side_effect=spy_mse_loss),
+                patch.object(policy._network.value_head, "loss", side_effect=spy_critic_loss),
             ):
                 actions, log_probs, values = policy.choose_actions_batch(batch)
                 self.assertEqual(actions.shape, (2,))
@@ -1840,8 +1936,8 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
         )
         self.assertGreaterEqual(len(observed_log_softmax_dtypes), 2)
         self.assertTrue(all(dt == torch.float32 for dt in observed_log_softmax_dtypes))
-        self.assertGreaterEqual(len(observed_mse_dtypes), 1)
-        self.assertTrue(all(a == torch.float32 and b == torch.float32 for a, b in observed_mse_dtypes))
+        self.assertGreaterEqual(len(observed_critic_loss_dtypes), 1)
+        self.assertTrue(all(a == torch.float32 and b == torch.float32 for a, b in observed_critic_loss_dtypes))
 
 
 if __name__ == "__main__":

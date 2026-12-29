@@ -52,7 +52,6 @@ DEFAULT_FLAGS=(
     --target-kl 0.02
     --lr-decay
     --entropy-floor 0.6
-    --max-critic-loss 2.0
     --no-combat-oracle
     --no-commerce-oracle
 )

@@ -101,16 +101,21 @@ training/
 - **Resume** derives the run directory from the checkpoint path automatically.
 - Rewards are configurable: fame deltas (dense), step penalty, and terminal bonuses/penalties. See `sim/rl/rewards.py`.
 
-#### PPO reward-normalization units
+#### PPO distributional critic & reward-normalization units
 
-The PPO paths scale per-step rewards by running RMS (`sqrt(var + mean^2)`)
-without mean subtraction before GAE, then normalize the resulting value targets
-separately for critic training (and denormalize `value_head` outputs back to
-return scale at inference/GAE boundaries). `reward_breakdown/terminal_fame_raw`
-records the additive terminal-fame reward in environment units, while
-`reward_breakdown/terminal_fame_normalized` records its exact additive
-contribution after the same running-RMS scaling (`raw / rms`, with no mean
-subtraction).
+By default (`--reward-norm none`), PPO disables `RunningMeanStd` reward scaling
+and trains a symlog two-hot distributional critic (`DistributionalValueHead` with
+65 symmetric bins over `[-664, +664]` in linear game-score space) via
+cross-entropy loss directly against unscaled returns. `value_head.expected_value`
+returns exact linear-space expectations `sum_k softmax(logits)_k * c_k` at
+inference, GAE, and MCTS boundaries with zero clipping on `350+` Solo Conquest
+scores and sub-point resolution on low-score drills. Opt-in uncentered RMS
+reward scaling (`sqrt(var + mean^2)`, without mean subtraction) remains
+available via `--reward-norm rms`.
+`reward_breakdown/terminal_fame_raw` records the additive terminal-fame reward
+in environment units, while `reward_breakdown/terminal_fame_normalized` records
+its post-scaling contribution (`raw` when `--reward-norm none`, or `raw / rms`
+when `--reward-norm rms`).
 Time-limit bootstrap values are evaluated from the actual post-step state before
 the Rust vector environment resets; natural game endings bootstrap with zero.
 Run the bounded end-to-end check (including one PPO update, NDJSON/TensorBoard

@@ -1765,6 +1765,73 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         self.assertEqual(parsed.curriculum, "default")
         self.assertEqual(parsed.hero, "arythea")
         self.assertIsNone(parsed.episodes)
+        self.assertNotIn("--max-critic-loss", default_argv)
+        self.assertEqual(parsed.max_critic_loss, 0.0)
+        self.assertEqual(parsed.reward_norm, "none")
+        self.assertEqual(parsed.num_value_bins, 65)
+        self.assertEqual(parsed.gamma_intra, 1.0)
+
+    def test_cli_reward_norm_default_none_vs_opt_in_rms_and_value_bins(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            none_dir = root / "norm_none"
+            rc_none = main([
+                "--ppo",
+                "--episodes", "2",
+                "--batch-episodes", "2",
+                "--ppo-epochs", "1",
+                "--max-steps", "4",
+                "--terminal-max-steps-penalty", "-3.0",
+                "--hidden-size", "32",
+                "--embedding-dim", "8",
+                "--d-model", "32",
+                "--num-value-bins", "33",
+                "--value-symlog-max", "5.0",
+                "--device", "cpu",
+                "--checkpoint-dir", str(none_dir),
+            ])
+            self.assertEqual(rc_none, 0)
+            none_cfg = json.loads((none_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(none_cfg["cli"]["reward_norm"], "none")
+            self.assertEqual(none_cfg["policy_config"]["num_value_bins"], 33)
+            self.assertAlmostEqual(none_cfg["policy_config"]["value_symlog_max"], 5.0)
+            _, none_meta = ReinforcePolicy.load_checkpoint(
+                none_dir / "checkpoints" / "policy_final.pt",
+                device_override="cpu",
+            )
+            self.assertNotIn("reward_normalizer", none_meta)
+
+            rms_dir = root / "norm_rms"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc_rms = main([
+                    "--ppo",
+                    "--episodes", "2",
+                    "--batch-episodes", "2",
+                    "--ppo-epochs", "1",
+                    "--max-steps", "4",
+                    "--reward-norm", "rms",
+                    "--max-critic-loss", "2.0",
+                    "--hidden-size", "32",
+                    "--embedding-dim", "8",
+                    "--d-model", "32",
+                    "--device", "cpu",
+                    "--checkpoint-dir", str(rms_dir),
+                ])
+            self.assertEqual(rc_rms, 0)
+            self.assertIn("--max-critic-loss is deprecated", stderr.getvalue())
+            rms_cfg = json.loads((rms_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(rms_cfg["cli"]["reward_norm"], "rms")
+            _, rms_meta = ReinforcePolicy.load_checkpoint(
+                rms_dir / "checkpoints" / "policy_final.pt",
+                device_override="cpu",
+            )
+            self.assertIn("reward_normalizer", rms_meta)
+            self.assertGreater(rms_meta["reward_normalizer"]["count"], 0)
 
     def test_scripts_train_preflight_rejects_invalid_hero_before_creating_run_dir(self) -> None:
         import os

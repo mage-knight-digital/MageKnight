@@ -8,10 +8,12 @@ from pathlib import Path
 import random
 import tempfile
 from typing import TYPE_CHECKING, Any
+import warnings
 
 import numpy as np
 import torch
 from torch import nn
+from .entity_transformer import DistributionalValueHead
 from .features import (
     ACTION_SCALAR_DIM,
     COMBAT_ENEMY_SCALAR_DIM,
@@ -73,8 +75,10 @@ if TYPE_CHECKING:
 # - vocabulary v30 (#492): added Action Upgrades deck-building variant action, mode, and sources.
 # - encoding v5 (#1671): combat_resolution parity in state/action encoders, rampager deduplication,
 #   Fame / 100.0 scaling, and distinct encodings for supported payloads (identical unit copies remain indistinguishable).
+# - arch_version 2 (#1704): replaced scalar MSE critic + ValueNormalizer with DistributionalValueHead.
 CHECKPOINT_VOCABULARY_VERSION = 30
 CHECKPOINT_ENCODING_VERSION = 5
+CHECKPOINT_ARCH_VERSION = 2
 _LOGIT_CLAMP = 50.0
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
@@ -141,6 +145,15 @@ def _load_and_validate_checkpoint_payload(
             "(incompatible feature encoding semantics across checkpoint versions)"
         )
 
+    arch_version = payload.get("arch_version")
+    if arch_version != CHECKPOINT_ARCH_VERSION:
+        raise ValueError(
+            f"Incompatible checkpoint {checkpoint_path}: "
+            f"arch_version={arch_version!r}, expected {CHECKPOINT_ARCH_VERSION} "
+            "(legacy scalar-critic checkpoints cannot be resumed or evaluated — "
+            "start a new training run)"
+        )
+
     config_dict = payload.get("config")
     if not isinstance(config_dict, dict):
         raise ValueError(f"Invalid checkpoint {checkpoint_path}: missing or invalid 'config'")
@@ -162,6 +175,15 @@ def _load_and_validate_checkpoint_payload(
                 f"(v{CHECKPOINT_VOCABULARY_VERSION})"
             )
 
+    vh_tensor = model.get("value_head.proj.weight")
+    expected_vh_shape = (config.num_value_bins, config.hidden_size)
+    if not isinstance(vh_tensor, torch.Tensor) or tuple(vh_tensor.shape) != expected_vh_shape:
+        actual = tuple(vh_tensor.shape) if isinstance(vh_tensor, torch.Tensor) else type(vh_tensor).__name__
+        raise ValueError(
+            f"Incompatible checkpoint {checkpoint_path}: value_head.proj.weight has shape {actual}, "
+            f"expected {expected_vh_shape}"
+        )
+
     return payload, config
 
 
@@ -179,12 +201,20 @@ class PolicyGradientConfig:
     num_hidden_layers: int = 1
     d_model: int = 64
     use_bf16: bool = False
+    num_value_bins: int = 65
+    value_symlog_max: float = 6.5
 
     def __post_init__(self) -> None:
         if not (0.0 < self.gamma <= 1.0):
             raise ValueError(f"gamma must be in (0, 1], got {self.gamma}")
         if not (0.0 < self.gamma_intra <= 1.0):
             raise ValueError(f"gamma_intra must be in (0, 1], got {self.gamma_intra}")
+        if self.num_value_bins < 3 or self.num_value_bins % 2 == 0:
+            raise ValueError(
+                f"num_value_bins must be an odd integer >= 3, got {self.num_value_bins}"
+            )
+        if self.value_symlog_max <= 0.0:
+            raise ValueError(f"value_symlog_max must be > 0, got {self.value_symlog_max}")
 
 
 @dataclass(frozen=True)
@@ -198,51 +228,6 @@ class OptimizationStats:
     epochs_used: int = 0
     approx_kl: float = 0.0
     effective_entropy_coef: float = 0.0
-
-
-class ValueNormalizer:
-    """Running mean/std normalizer for value targets (Welford's algorithm)."""
-
-    def __init__(self) -> None:
-        self._mean = 0.0
-        self._var = 1.0
-        self._count = 0
-
-    def update(self, values: torch.Tensor) -> None:
-        batch_count = values.numel()
-        if batch_count == 0:
-            return
-        batch_mean = float(values.mean().item())
-        batch_var = float(values.var(unbiased=False).item())
-
-        delta = batch_mean - self._mean
-        total = self._count + batch_count
-        new_mean = self._mean + delta * batch_count / max(total, 1)
-        m_a = self._var * self._count
-        m_b = batch_var * batch_count
-        m2 = m_a + m_b + delta ** 2 * self._count * batch_count / max(total, 1)
-        self._mean = new_mean
-        self._var = m2 / max(total, 1)
-        self._count = total
-
-    def _std(self) -> float:
-        return max(max(self._var, 0.0) ** 0.5, 1e-6)
-
-    def normalize(self, values: torch.Tensor) -> torch.Tensor:
-        return (values - self._mean) / self._std()
-
-    def denormalize(self, values: torch.Tensor) -> torch.Tensor:
-        if self._count == 0:
-            return values
-        return values * self._std() + self._mean
-
-    def state_dict(self) -> dict[str, float]:
-        return {"mean": self._mean, "var": self._var, "count": float(self._count)}
-
-    def load_state_dict(self, d: dict[str, float]) -> None:
-        self._mean = float(d["mean"])
-        self._var = float(d["var"])
-        self._count = int(d["count"])
 
 
 @dataclass(frozen=True)
@@ -516,6 +501,7 @@ class _EmbeddingActionScoringNetwork(nn.Module):
     def __init__(
         self, hidden_size: int, emb_dim: int,
         num_hidden_layers: int = 1, d_model: int = 64,
+        num_value_bins: int = 65, value_symlog_max: float = 6.5,
     ) -> None:
         super().__init__()
         self.emb_dim = emb_dim
@@ -559,8 +545,10 @@ class _EmbeddingActionScoringNetwork(nn.Module):
         # Cross-attention scorer (replaces MLP scoring_head)
         self.cross_attn_scorer = CrossAttentionScorer(hidden_size, d_model)
 
-        # Value head: state_repr → scalar V(s)
-        self.value_head = nn.Linear(hidden_size, 1)
+        # Distributional value head: state_repr → categorical logits over symlog bins
+        self.value_head = DistributionalValueHead(
+            hidden_size, num_bins=num_value_bins, symlog_max=value_symlog_max,
+        )
 
     def _encode_state_input(
         self, sf: StateFeatures, device: torch.device,
@@ -784,12 +772,12 @@ class _EmbeddingActionScoringNetwork(nn.Module):
 
         return self.action_encoder(action_input)  # (N, hidden)
 
-    def forward(
+    def forward_raw(
         self, step: EncodedStep, device: torch.device,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Score all candidates and estimate state value.
+        """Score all candidates and compute raw distributional value logits.
 
-        Returns (logits: (N,), value: scalar).
+        Returns (logits: (N,), value_logits: (num_value_bins,)).
         """
         state_repr, entity_seq, entity_mask = self.encode_state(step, device)
         action_reprs = self.encode_actions(step, device)  # (N, hidden)
@@ -802,13 +790,24 @@ class _EmbeddingActionScoringNetwork(nn.Module):
             entity_mask,                    # (1, E)
         ).squeeze(0)  # (N,)
 
-        value = self.value_head(state_repr).squeeze(-1)  # scalar
+        value_logits = self.value_head(state_repr).float()  # (num_value_bins,)
+        return logits.float(), value_logits
+
+    def forward(
+        self, step: EncodedStep, device: torch.device,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Score all candidates and estimate expected scalar state value.
+
+        Returns (logits: (N,), value: scalar).
+        """
+        logits, value_logits = self.forward_raw(step, device)
+        value = self.value_head.expected_value(value_logits)
         return logits, value
 
-    def forward_batch(
+    def forward_batch_raw(
         self, batch_dict: dict[str, Any], device: torch.device,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Batched forward pass over a VecEnv or RolloutBatch mini-batch dict.
+        """Batched forward pass returning raw value logits for distributional CE loss.
 
         Args:
             batch_dict: dict of numpy arrays (from PyVecEnv.encode_batch()) or
@@ -816,8 +815,8 @@ class _EmbeddingActionScoringNetwork(nn.Module):
             device: torch device
 
         Returns:
-            (logits, values) in float32 where logits is (N, max_M) with -inf
-            masking at invalid action positions and values is (N,).
+            (logits, value_logits) in float32 where logits is (N, max_M) with -inf
+            masking at invalid action positions and value_logits is (N, num_value_bins).
         """
         ac_t = _to_long_tensor(batch_dict["action_counts"], device)
         n = int(ac_t.shape[0])
@@ -940,7 +939,7 @@ class _EmbeddingActionScoringNetwork(nn.Module):
             [scalars_t, mode_vec, terrain_vec, site_vec, *pool_summaries], dim=-1,
         )
         state_reprs = self.state_encoder(state_input)
-        values = self.value_head(state_reprs).squeeze(-1)
+        value_logits = self.value_head(state_reprs)
 
         entity_seq = torch.cat(entity_parts, dim=1)     # (N, E, d_model)
         entity_mask_all = torch.cat(mask_parts, dim=1)   # (N, E)
@@ -991,9 +990,21 @@ class _EmbeddingActionScoringNetwork(nn.Module):
 
         # Unconditionally upcast outputs to float32 before masking/softmax/loss math
         logits = logits.float().masked_fill(~action_mask, float("-inf"))
-        values = values.float()
+        value_logits = value_logits.float()
 
-        return logits, values
+        return logits, value_logits
+
+    def forward_batch(
+        self, batch_dict: dict[str, Any], device: torch.device,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Batched forward pass returning expected scalar values for inference.
+
+        Returns:
+            (logits, values) in float32 where logits is (N, max_M) with -inf
+            masking at invalid action positions and values is (N,).
+        """
+        logits, value_logits = self.forward_batch_raw(batch_dict, device)
+        return logits, self.value_head.expected_value(value_logits)
 
 
 class ReinforcePolicy:
@@ -1014,6 +1025,8 @@ class ReinforcePolicy:
         self._network = _EmbeddingActionScoringNetwork(
             self.config.hidden_size, self.config.embedding_dim,
             self.config.num_hidden_layers, self.config.d_model,
+            num_value_bins=self.config.num_value_bins,
+            value_symlog_max=self.config.value_symlog_max,
         ).to(self._device)
         self._optimizer = torch.optim.Adam(self._network.parameters(), lr=self.config.learning_rate)
 
@@ -1021,9 +1034,9 @@ class ReinforcePolicy:
         self._episode_entropies: list[torch.Tensor] = []
         self._episode_rewards: list[float] = []
         self._episode_values: list[torch.Tensor] = []
+        self._episode_value_logits: list[torch.Tensor] = []
         self._next_reward_index = 0
         self.last_step_info: StepInfo | None = None
-        self._value_normalizer = ValueNormalizer()
 
     @contextlib.contextmanager
     def _bf16_autocast(self) -> Iterator[None]:
@@ -1046,10 +1059,8 @@ class ReinforcePolicy:
             return 0
 
         self._network.train()
-        logits, raw_value = self._network(encoded_step, self._device)
-        # WHY: ValueNormalizer trains value_head in normalized space; denormalize
-        # at ReinforcePolicy boundaries so GAE, MCTS, and metrics share return scale.
-        value = self._value_normalizer.denormalize(raw_value)
+        logits, value_logits = self._network.forward_raw(encoded_step, self._device)
+        value = self._network.value_head.expected_value(value_logits)
 
         # Clamp finite logits to prevent NaN from exploding gradients
         logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP)
@@ -1061,6 +1072,7 @@ class ReinforcePolicy:
         self._episode_entropies.append(-(probs * log_probs).sum())
         self._episode_rewards.append(0.0)
         self._episode_values.append(value)
+        self._episode_value_logits.append(value_logits)
 
         self.last_step_info = StepInfo(
             encoded_step=encoded_step,
@@ -1086,10 +1098,9 @@ class ReinforcePolicy:
         """
         self._network.train()
         with self._bf16_autocast():
-            logits, raw_values = self._network.forward_batch(batch_dict, self._device)
+            logits, values = self._network.forward_batch(batch_dict, self._device)
         logits = logits.float()
-        raw_values = raw_values.float()
-        values = self._value_normalizer.denormalize(raw_values)
+        values = values.float()
         # logits: (N, max_M) with -inf at invalid positions
         # Clamp finite logits to prevent NaN from exploding gradients
         finite_mask = logits != float("-inf")
@@ -1156,10 +1167,9 @@ class ReinforcePolicy:
         try:
             with torch.inference_mode():
                 with self._bf16_autocast():
-                    logits, raw_values = self._network.forward_batch(batch_dict, self._device)
+                    logits, values = self._network.forward_batch(batch_dict, self._device)
                 logits = logits.float()
-                raw_values = raw_values.float()
-                values = self._value_normalizer.denormalize(raw_values)
+                values = values.float()
                 logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP)
                 priors = torch.zeros_like(logits)
                 for row, raw_count in enumerate(action_counts):
@@ -1183,8 +1193,8 @@ class ReinforcePolicy:
         try:
             with torch.inference_mode():
                 with self._bf16_autocast():
-                    _, raw_values = self._network.forward_batch(batch_dict, self._device)
-                values = self._value_normalizer.denormalize(raw_values.float())
+                    _, values = self._network.forward_batch(batch_dict, self._device)
+                values = values.float()
         finally:
             self._network.train(was_training)
         return values.cpu().numpy().astype(np.float32)
@@ -1195,8 +1205,7 @@ class ReinforcePolicy:
         self._network.eval()
         try:
             with torch.inference_mode():
-                _, raw_value = self._network(encoded_step, self._device)
-                value = self._value_normalizer.denormalize(raw_value)
+                _, value = self._network(encoded_step, self._device)
         finally:
             self._network.train(was_training)
         return float(value.detach().cpu().item())
@@ -1234,8 +1243,13 @@ class ReinforcePolicy:
         has_values = len(self._episode_values) == len(self._episode_log_probs)
         if has_values:
             values = torch.stack(self._episode_values)
-            # Critic loss: MSE between value predictions and actual returns
-            critic_loss = nn.functional.mse_loss(values, returns_tensor.detach())
+            if len(self._episode_value_logits) == len(self._episode_log_probs):
+                value_logits = torch.stack(self._episode_value_logits)
+                critic_loss = self._network.value_head.loss(
+                    value_logits, returns_tensor.detach(), reduction="mean",
+                )
+            else:
+                critic_loss = nn.functional.mse_loss(values, returns_tensor.detach())
             critic_loss_val = float(critic_loss.detach().cpu().item())
             # Advantages: how much better the actual return was vs predicted
             advantages = (returns_tensor - values.detach())
@@ -1296,6 +1310,14 @@ class ReinforcePolicy:
         rollout inference and optimization share a single batched encoder path
         with guaranteed numerical parity and zero duplicated collation logic.
         """
+        if max_critic_loss > 0:
+            warnings.warn(
+                "max_critic_loss is deprecated and ignored for distributional critic "
+                "cross-entropy loss (softmax CE gradients are already bounded in [-1, 1])",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+
         adv_src = rollout_batch.advantages if advantages is None else advantages
         ret_src = rollout_batch.returns if returns is None else returns
         if adv_src is None or ret_src is None:
@@ -1328,10 +1350,6 @@ class ReinforcePolicy:
 
         adv_t = adv_all[valid_indices].to(device=self._device, dtype=torch.float32)
         ret_t = ret_all[valid_indices].to(device=self._device, dtype=torch.float32)
-
-        # Value target normalization: update running stats, normalize targets
-        self._value_normalizer.update(ret_t)
-        norm_ret_t = self._value_normalizer.normalize(ret_t)
 
         old_lp = (
             torch.as_tensor(rollout_batch.log_probs.reshape(-1), dtype=torch.float32)[valid_indices]
@@ -1374,9 +1392,9 @@ class ReinforcePolicy:
 
                 minibatch = rollout_batch.slice_minibatch(rollout_idx, self._device)
                 with self._bf16_autocast():
-                    logits, values = net.forward_batch(minibatch, self._device)
+                    logits, value_logits = net.forward_batch_raw(minibatch, self._device)
                 logits = logits.float()
-                values = values.float()
+                value_logits = value_logits.float()
 
                 # Clamp finite logits to match rollout sampling, preserving -inf at padded slots
                 max_m = logits.shape[1]
@@ -1405,11 +1423,9 @@ class ReinforcePolicy:
                 per_sample_entropy = -(safe_p * safe_lp).sum(dim=-1)
                 b_entropy = per_sample_entropy.sum()
 
-                b_critic = nn.functional.mse_loss(
-                    values, norm_ret_t[mb_pos_dev], reduction="sum",
+                b_critic = net.value_head.loss(
+                    value_logits, ret_t[mb_pos_dev], reduction="sum",
                 )
-                if max_critic_loss > 0:
-                    b_critic = torch.clamp(b_critic / bs, max=max_critic_loss) * bs
 
                 ent_coef = self.config.entropy_coefficient
                 if entropy_floor > 0:
@@ -1514,10 +1530,10 @@ class ReinforcePolicy:
         payload: dict[str, Any] = {
             "vocabulary_version": CHECKPOINT_VOCABULARY_VERSION,
             "encoding_version": CHECKPOINT_ENCODING_VERSION,
+            "arch_version": CHECKPOINT_ARCH_VERSION,
             "config": asdict(self.config),
             "model_state_dict": self._network.state_dict(),
             "optimizer_state_dict": self._optimizer.state_dict(),
-            "value_normalizer": self._value_normalizer.state_dict(),
         }
         if metadata is not None:
             payload["metadata"] = metadata
@@ -1561,8 +1577,6 @@ class ReinforcePolicy:
         policy._network.load_state_dict(payload["model_state_dict"])
         if "optimizer_state_dict" in payload:
             policy._optimizer.load_state_dict(payload["optimizer_state_dict"])
-        if "value_normalizer" in payload:
-            policy._value_normalizer.load_state_dict(payload["value_normalizer"])
         metadata = payload.get("metadata")
         if not isinstance(metadata, dict):
             metadata = {}
@@ -1576,6 +1590,7 @@ class ReinforcePolicy:
         self._episode_entropies.clear()
         self._episode_rewards.clear()
         self._episode_values.clear()
+        self._episode_value_logits.clear()
         self._next_reward_index = 0
 
 
