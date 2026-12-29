@@ -281,33 +281,53 @@ class TestPyVecEnv(unittest.TestCase):
         def assert_gil_released_during(label: str, fn) -> None:
             stop = threading.Event()
             started = threading.Event()
-            timestamps: list[float] = []
+            lock = threading.Lock()
+            active = False
+            t0 = 0.0
+            t1 = 0.0
+            inside_count = 0
+            last_inside: float | None = None
+            max_gap = 0.0
 
             def sampler() -> None:
+                nonlocal inside_count, last_inside, max_gap
                 started.set()
                 while not stop.is_set():
-                    timestamps.append(time.perf_counter())
+                    with lock:
+                        if active:
+                            now = time.perf_counter()
+                            if now > t0:
+                                prev = t0 if last_inside is None else last_inside
+                                gap = now - prev
+                                if gap > max_gap:
+                                    max_gap = gap
+                                last_inside = now
+                                inside_count += 1
+                    time.sleep(0.0001)
 
             worker = threading.Thread(target=sampler)
             worker.start()
             self.assertTrue(started.wait(timeout=5.0))
-            try:
+            with lock:
                 t0 = time.perf_counter()
+                active = True
+            try:
                 fn()
-                t1 = time.perf_counter()
             finally:
+                with lock:
+                    t1 = time.perf_counter()
+                    active = False
                 stop.set()
                 worker.join(timeout=5.0)
 
             elapsed = t1 - t0
-            inside = [ts for ts in timestamps if t0 < ts < t1]
             self.assertGreaterEqual(
-                len(inside),
+                inside_count,
                 2,
-                f"{label}: worker recorded only {len(inside)} timestamps inside {elapsed*1000:.2f}ms call",
+                f"{label}: worker recorded only {inside_count} timestamps inside {elapsed*1000:.2f}ms call",
             )
-            boundaries = [t0, *inside, t1]
-            max_gap = max(b - a for a, b in zip(boundaries, boundaries[1:]))
+            assert last_inside is not None
+            max_gap = max(max_gap, t1 - last_inside)
             # If Rust held the GIL for the native call, the worker would freeze for the
             # entire native duration (max_gap >= ~0.95 * elapsed).
             self.assertLess(
