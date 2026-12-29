@@ -352,10 +352,10 @@ pub(super) fn apply_choose_level_up_skill(
                     card_id: aa.clone(),
                 });
                 state.players[player_idx].deck.insert(0, aa);
-                if !state.decks.advanced_action_deck.is_empty() {
-                    let new_card = state.decks.advanced_action_deck.remove(0);
-                    state.offers.advanced_actions.insert(0, new_card);
-                }
+                mk_data::offers::replenish_offer_top(
+                    &mut state.offers.advanced_actions,
+                    &mut state.decks.advanced_action_deck,
+                );
             }
         }
 
@@ -427,18 +427,12 @@ pub(super) fn apply_choose_level_up_advanced_action(
     }
 
     // Take the AA from the offer
-    if let Some(offer_idx) = state
-        .offers
-        .advanced_actions
-        .iter()
-        .position(|a| a == advanced_action_id)
-    {
-        let aa = state.offers.advanced_actions.remove(offer_idx);
+    if let Some((aa, _)) = mk_data::offers::take_from_offer(
+        &mut state.offers.advanced_actions,
+        &mut state.decks.advanced_action_deck,
+        advanced_action_id.as_str(),
+    ) {
         state.players[player_idx].deck.insert(0, aa);
-        if !state.decks.advanced_action_deck.is_empty() {
-            let new_card = state.decks.advanced_action_deck.remove(0);
-            state.offers.advanced_actions.insert(0, new_card);
-        }
     }
 
     finish_level_up(state, player_idx, Vec::new())
