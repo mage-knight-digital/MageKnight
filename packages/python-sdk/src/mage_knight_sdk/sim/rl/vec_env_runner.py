@@ -863,6 +863,8 @@ def collect_fixed_horizon_rollout(
     reward_config: RewardConfig,
     rollout_steps: int,
     tracker: EpisodeTracker | None = None,
+    *,
+    gamma_intra: float | None = None,
 ) -> CollectionResult:
     """Collect a fixed-horizon (T x N) CSR rollout across vectorized environments.
 
@@ -872,6 +874,8 @@ def collect_fixed_horizon_rollout(
     """
     if rollout_steps < 1:
         raise ValueError(f"rollout_steps must be >= 1, got {rollout_steps}")
+    if gamma_intra is not None and not (0.0 < gamma_intra <= 1.0):
+        raise ValueError(f"gamma_intra must be in (0, 1], got {gamma_intra}")
 
     num_envs = int(vec_env.num_envs())
     if tracker is None:
@@ -964,8 +968,10 @@ def collect_fixed_horizon_rollout(
             acc = tracker.reward_accumulators[i]
             step_gamma = (
                 policy.config.gamma
-                if is_turn_boundary is None or bool(is_turn_boundary[i])
-                else policy.config.gamma_intra
+                if gamma_intra is None
+                or is_turn_boundary is None
+                or bool(is_turn_boundary[i])
+                else gamma_intra
             )
             reward = acc.record_step(
                 reward_config,

@@ -209,9 +209,14 @@ class PolicyGradientConfig:
             raise ValueError(f"gamma must be in (0, 1], got {self.gamma}")
         if not (0.0 < self.gamma_intra <= 1.0):
             raise ValueError(f"gamma_intra must be in (0, 1], got {self.gamma_intra}")
-        if self.num_value_bins < 3 or self.num_value_bins % 2 == 0:
+        if (
+            isinstance(self.num_value_bins, bool)
+            or not isinstance(self.num_value_bins, int)
+            or self.num_value_bins < 3
+            or self.num_value_bins % 2 == 0
+        ):
             raise ValueError(
-                f"num_value_bins must be an odd integer >= 3, got {self.num_value_bins}"
+                f"num_value_bins must be an odd integer >= 3, got {self.num_value_bins!r}"
             )
         if self.value_symlog_max <= 0.0:
             raise ValueError(f"value_symlog_max must be > 0, got {self.value_symlog_max}")
@@ -1242,14 +1247,17 @@ class ReinforcePolicy:
         critic_loss_val = 0.0
         has_values = len(self._episode_values) == len(self._episode_log_probs)
         if has_values:
-            values = torch.stack(self._episode_values)
-            if len(self._episode_value_logits) == len(self._episode_log_probs):
-                value_logits = torch.stack(self._episode_value_logits)
-                critic_loss = self._network.value_head.loss(
-                    value_logits, returns_tensor.detach(), reduction="mean",
+            if len(self._episode_value_logits) != len(self._episode_log_probs):
+                raise RuntimeError(
+                    "value logits buffer length "
+                    f"({len(self._episode_value_logits)}) must match episode steps "
+                    f"({len(self._episode_log_probs)})"
                 )
-            else:
-                critic_loss = nn.functional.mse_loss(values, returns_tensor.detach())
+            values = torch.stack(self._episode_values)
+            value_logits = torch.stack(self._episode_value_logits)
+            critic_loss = self._network.value_head.loss(
+                value_logits, returns_tensor.detach(), reduction="mean",
+            )
             critic_loss_val = float(critic_loss.detach().cpu().item())
             # Advantages: how much better the actual return was vs predicted
             advantages = (returns_tensor - values.detach())

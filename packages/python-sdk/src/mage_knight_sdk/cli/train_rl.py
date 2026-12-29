@@ -458,6 +458,12 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        if explicit_reward_norm == "rms" and not args.ppo:
+            print(
+                "--reward-norm rms requires --ppo (sequential REINFORCE does not normalize rewards)",
+                file=sys.stderr,
+            )
+            return 2
         try:
             validate_reward_config_for_native(reward_config)
         except ValueError as error:
@@ -1072,6 +1078,7 @@ def _train_curriculum(
                 phase.reward_config,
                 rollout_steps=rollout_steps,
                 tracker=tracker,
+                gamma_intra=policy.config.gamma_intra,
             )
 
             for failed_meta in result.failed_episode_metas:

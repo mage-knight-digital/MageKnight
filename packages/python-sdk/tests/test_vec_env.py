@@ -1719,11 +1719,22 @@ class TurnBoundaryGaeTest(unittest.TestCase):
             policy,
             rcfg,
             rollout_steps=3,
+            gamma_intra=policy.config.gamma_intra,
         )
         # Step 0: env 0 is intra-turn (gamma=1.0), env 1 is turn-boundary (gamma=0.5).
         # phi_new = -10.0 * (2/10)^2 = -0.4; shaping = step_gamma * (-0.4) - 0.0
         self.assertAlmostEqual(float(res.batch.rewards[0, 0]), -0.4, places=5)
         self.assertAlmostEqual(float(res.batch.rewards[0, 1]), -0.2, places=5)
+
+        # Default gamma_intra=None uses scalar policy.config.gamma on both envs (matching compute_gae_matrix default).
+        res_scalar = collect_fixed_horizon_rollout(
+            RecordingWoundEnv(PyVecEnv(num_envs=2, base_seed=42, max_steps=10)),
+            policy,
+            rcfg,
+            rollout_steps=3,
+        )
+        self.assertAlmostEqual(float(res_scalar.batch.rewards[0, 0]), -0.2, places=5)
+        self.assertAlmostEqual(float(res_scalar.batch.rewards[0, 1]), -0.2, places=5)
 
     def test_missing_is_turn_boundary_defaults_to_turn_gamma_for_shaping_and_gae(self) -> None:
         from mk_python import PyVecEnv
@@ -1765,6 +1776,7 @@ class TurnBoundaryGaeTest(unittest.TestCase):
             policy,
             RewardConfig(fame_delta_scale=0.0, wound_shaping_k=10.0),
             rollout_steps=3,
+            gamma_intra=gamma_intra,
         )
         self.assertTrue(bool(np.all(res.batch.is_turn_boundary)))
         # phi_new = -0.4 -> step 0 shaping uses gamma_turn=0.5: 0.5 * (-0.4) - 0 = -0.2

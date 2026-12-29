@@ -1399,11 +1399,11 @@ class DistributionalCriticContractTest(unittest.TestCase):
         self.assertAlmostEqual(float(head.expected_value(bimodal_logits).item()), 100.0, places=3)
 
         # Invalid bin configs fail fast.
-        for bad_bins in (1, 2, 4, 64):
+        for bad_bins in (1, 2, 4, 64, 65.5, True, False):
             with self.assertRaises(ValueError):
-                DistributionalValueHead(in_dim=16, num_bins=bad_bins)
+                DistributionalValueHead(in_dim=16, num_bins=bad_bins)  # type: ignore[arg-type]
             with self.assertRaises(ValueError):
-                PolicyGradientConfig(num_value_bins=bad_bins)
+                PolicyGradientConfig(num_value_bins=bad_bins)  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
             DistributionalValueHead(in_dim=16, symlog_max=0.0)
         with self.assertRaises(ValueError):

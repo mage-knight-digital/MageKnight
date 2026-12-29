@@ -1969,6 +1969,24 @@ class CurriculumHeroValidationTest(unittest.TestCase):
             )
             self.assertNotIn("reward_normalizer", disabled_meta)
 
+    def test_cli_rejects_reward_norm_rms_without_ppo(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "should_not_exist_reinforce_rms"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc = main([
+                    "--episodes", "1",
+                    "--reward-norm", "rms",
+                    "--checkpoint-dir", str(run_dir),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("--reward-norm rms requires --ppo", stderr.getvalue())
+            self.assertFalse(run_dir.exists())
+
     def test_scripts_train_preflight_rejects_invalid_hero_before_creating_run_dir(self) -> None:
         import os
         import subprocess

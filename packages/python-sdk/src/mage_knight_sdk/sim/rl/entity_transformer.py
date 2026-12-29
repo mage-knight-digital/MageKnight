@@ -7,11 +7,6 @@ from torch import nn
 import torch.nn.functional as F
 
 
-def symlog(x: torch.Tensor) -> torch.Tensor:
-    """Symmetric log transform: sign(x) * log1p(|x|)."""
-    return torch.sign(x) * torch.log1p(x.abs())
-
-
 def symexp(x: torch.Tensor) -> torch.Tensor:
     """Inverse of symlog: sign(x) * (exp(|x|) - 1)."""
     return torch.sign(x) * torch.expm1(x.abs())
@@ -35,8 +30,13 @@ class DistributionalValueHead(nn.Module):
         symlog_max: float = 6.5,
     ) -> None:
         super().__init__()
-        if num_bins < 3 or num_bins % 2 == 0:
-            raise ValueError(f"num_bins must be an odd integer >= 3, got {num_bins}")
+        if (
+            isinstance(num_bins, bool)
+            or not isinstance(num_bins, int)
+            or num_bins < 3
+            or num_bins % 2 == 0
+        ):
+            raise ValueError(f"num_bins must be an odd integer >= 3, got {num_bins!r}")
         if symlog_max <= 0.0:
             raise ValueError(f"symlog_max must be > 0, got {symlog_max}")
 
