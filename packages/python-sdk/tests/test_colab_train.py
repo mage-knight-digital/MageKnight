@@ -10,6 +10,7 @@ import os
 import signal
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -34,28 +35,50 @@ colab_train = _load_colab_train_module()
 def _fake_torch(
     *,
     cuda_available: bool,
-    native_bf16: bool,
+    native_bf16: bool = False,
     emulated_bf16: bool | None = None,
     gpu_name: str = "Tesla T4",
     capability: tuple[int, int] = (7, 5),
+    devices: dict[int, tuple[str, tuple[int, int], bool, bool]] | None = None,
     selected_devices: list[object] | None = None,
 ) -> SimpleNamespace:
+    """Create a fake `torch` module supporting per-device CUDA context switching."""
+    emul = native_bf16 if emulated_bf16 is None else emulated_bf16
+    per_device = devices or {0: (gpu_name, capability, native_bf16, emul)}
+    active_idx = 0
+
+    def _parse_idx(dev: object) -> int:
+        if isinstance(dev, int):
+            return dev
+        text = str(dev)
+        if ":" in text:
+            _, _, tail = text.partition(":")
+            digits = "".join(ch for ch in tail if ch.isdigit())
+            if digits:
+                return int(digits)
+        return 0
+
     @contextlib.contextmanager
     def device_ctx(dev: object):
+        nonlocal active_idx
+        prev = active_idx
+        active_idx = _parse_idx(dev)
         if selected_devices is not None:
             selected_devices.append(dev)
-        yield
-
-    emul = native_bf16 if emulated_bf16 is None else emulated_bf16
+        try:
+            yield
+        finally:
+            active_idx = prev
 
     def is_bf16_supported(*, including_emulation: bool = True) -> bool:
-        return emul if including_emulation else native_bf16
+        _, _, dev_native, dev_emul = per_device[active_idx]
+        return dev_emul if including_emulation else dev_native
 
     cuda = SimpleNamespace(
         is_available=lambda: cuda_available,
         is_bf16_supported=is_bf16_supported,
-        get_device_name=lambda _idx=0: gpu_name,
-        get_device_capability=lambda _idx=0: capability,
+        get_device_name=lambda idx=0: per_device[idx][0],
+        get_device_capability=lambda idx=0: per_device[idx][1],
         device=device_ctx,
     )
     return SimpleNamespace(cuda=cuda, device=lambda spec: f"torch.device({spec})")
@@ -172,20 +195,30 @@ class TestBf16GpuGating(unittest.TestCase):
         )
         self.assertFalse(explicit_cpu_bf16)
 
-    def test_explicit_cuda_index_scopes_capability_check(self) -> None:
+    def test_explicit_cuda_index_queries_capability_inside_selected_device_context(self) -> None:
+        # Device 0 (T4) lacks native bf16 while Device 1 (L4) supports native bf16.
+        # Querying outside cuda:1's context returns False and fails this test.
         selected: list[object] = []
-        torch_mock = _fake_torch(
+        heterogeneous_torch = _fake_torch(
             cuda_available=True,
-            native_bf16=True,
-            gpu_name="NVIDIA L4",
-            capability=(8, 9),
+            devices={
+                0: ("Tesla T4", (7, 5), False, True),
+                1: ("NVIDIA L4", (8, 9), True, True),
+            },
             selected_devices=selected,
         )
-        use_bf16, _ = colab_train.detect_bf16_setting(
-            None, device="cuda:1", torch_module=torch_mock,
+        bf16_dev0, notice_dev0 = colab_train.detect_bf16_setting(
+            None, device="cuda:0", torch_module=heterogeneous_torch,
         )
-        self.assertTrue(use_bf16)
-        self.assertEqual(selected, ["torch.device(cuda:1)"])
+        self.assertFalse(bf16_dev0)
+        self.assertIn("Tesla T4", notice_dev0)
+
+        bf16_dev1, notice_dev1 = colab_train.detect_bf16_setting(
+            None, device="cuda:1", torch_module=heterogeneous_torch,
+        )
+        self.assertTrue(bf16_dev1)
+        self.assertIn("NVIDIA L4", notice_dev1)
+        self.assertEqual(selected, ["torch.device(cuda:0)", "torch.device(cuda:1)"])
 
 
 class TestCliArgForwardingAndMain(unittest.TestCase):
@@ -193,7 +226,7 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
 
     def test_forwarded_args_parse_cleanly_in_train_rl_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            run_dir = Path(tmpdir) / "run_solo"
+            run_dir = (Path(tmpdir) / "run_solo").resolve()
             ckpt = run_dir / "checkpoints" / "policy_ep_000050.pt"
             forwarded = colab_train.build_train_rl_args(
                 checkpoint_dir=run_dir,
@@ -232,14 +265,18 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
         self.assertNotIn("--rollout-steps", forwarded)
         self.assertIn("--no-bf16", forwarded)
 
-    def test_main_auto_resumes_and_invokes_train_rl_with_bf16_and_gcs_sync(self) -> None:
+    def test_main_discovers_checkpoint_pulled_from_gcs_and_invokes_train_rl(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
+            # Local directory starts completely empty: auto-resume MUST run AFTER GCS pull.
             run_dir = (Path(tmpdir) / "drive_run").resolve()
-            ckpt_dir = run_dir / "checkpoints"
-            ckpt_dir.mkdir(parents=True)
-            (ckpt_dir / "policy_ep_000010.pt").write_bytes(b"ep10")
-            (ckpt_dir / "policy_ep_000040.pt").write_bytes(b"ep40")
-            (ckpt_dir / ".policy_ep_000099.pt.xyz.tmp").write_bytes(b"orphan")
+
+            def fake_pull(_uri: str, dest: Path) -> bool:
+                ckpt_dir = dest / "checkpoints"
+                ckpt_dir.mkdir(parents=True, exist_ok=True)
+                (ckpt_dir / "policy_ep_000010.pt").write_bytes(b"ep10")
+                (ckpt_dir / "policy_ep_000040.pt").write_bytes(b"ep40")
+                (ckpt_dir / ".policy_ep_000099.pt.xyz.tmp").write_bytes(b"orphan")
+                return True
 
             l4_torch = _fake_torch(
                 cuda_available=True,
@@ -258,7 +295,7 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
                 patch.object(colab_train, "install_dependencies") as mock_install,
                 patch.object(colab_train, "run_preflight_version_check") as mock_preflight,
                 patch.object(colab_train, "resolve_gcs_tool", return_value="gcloud"),
-                patch.object(colab_train, "sync_from_gcs", return_value=True) as mock_pull,
+                patch.object(colab_train, "sync_from_gcs", side_effect=fake_pull) as mock_pull,
                 patch.object(colab_train, "sync_to_gcs") as mock_push,
                 patch.object(colab_train, "resolve_train_rl_command", return_value=["mage-knight-train-rl"]),
                 patch.object(
@@ -291,12 +328,13 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
             self.assertEqual(parsed.scenario_id, "solo_conquest")
             self.assertEqual(parsed.num_envs, 32)
             self.assertEqual(parsed.rollout_steps, 64)
-            self.assertEqual(parsed.resume, str(ckpt_dir / "policy_ep_000040.pt"))
+            self.assertEqual(parsed.resume, str(run_dir / "checkpoints" / "policy_ep_000040.pt"))
             self.assertEqual(parsed.episodes, 200)
 
-    def test_explicit_resume_derives_run_dir_and_takes_precedence_over_default_drive(self) -> None:
+    def test_explicit_tilde_resume_expands_derives_run_dir_and_overrides_default_drive(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            run_dir = (Path(tmpdir) / "runA").resolve()
+            fake_home = Path(tmpdir).resolve()
+            run_dir = fake_home / "runA"
             ckpt_dir = run_dir / "checkpoints"
             ckpt_dir.mkdir(parents=True)
             (ckpt_dir / "policy_ep_000100.pt").write_bytes(b"ep100")
@@ -309,12 +347,9 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
             )
             recorded_cmds: list[list[str]] = []
 
-            def fake_run_process(cmd: list[str]) -> int:
-                recorded_cmds.append(list(cmd))
-                return 0
-
             orig_detect = colab_train.detect_bf16_setting
             with (
+                patch.dict(os.environ, {"HOME": str(fake_home)}),
                 patch.object(colab_train, "run_preflight_version_check"),
                 patch.object(colab_train, "resolve_train_rl_command", return_value=["mage-knight-train-rl"]),
                 patch.object(
@@ -322,12 +357,11 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
                     "detect_bf16_setting",
                     side_effect=lambda req, device="auto": orig_detect(req, device=device, torch_module=t4_torch),
                 ),
-                patch.object(colab_train, "_run_training_process", side_effect=fake_run_process),
+                patch.object(colab_train, "_run_training_process", side_effect=lambda cmd: recorded_cmds.append(cmd) or 0),
             ):
-                # No --checkpoint-dir provided and Drive is unmounted: must derive runA from --resume.
                 rc = colab_train.main([
                     "--skip-install",
-                    "--resume", str(explicit_ckpt),
+                    "--resume", "~/runA/checkpoints/policy_ep_000010.pt",
                 ])
 
             self.assertEqual(rc, 0)
@@ -336,10 +370,11 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
             self.assertEqual(parsed.resume, str(explicit_ckpt))
             self.assertFalse(parsed.bf16)
 
-    def test_forwarded_checkpoint_dir_after_double_dash_governs_discovery_and_gcs(self) -> None:
+    def test_forwarded_abbreviated_and_tilde_options_after_double_dash_align_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            dir_a = (Path(tmpdir) / "dirA").resolve()
-            dir_b = (Path(tmpdir) / "dirB").resolve()
+            fake_home = Path(tmpdir).resolve()
+            dir_a = fake_home / "dirA"
+            dir_b = fake_home / "dirB"
             (dir_a / "checkpoints").mkdir(parents=True)
             (dir_b / "checkpoints").mkdir(parents=True)
             (dir_a / "checkpoints" / "policy_ep_000010.pt").write_bytes(b"a10")
@@ -352,6 +387,7 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
             orig_detect = colab_train.detect_bf16_setting
 
             with (
+                patch.dict(os.environ, {"HOME": str(fake_home)}),
                 patch.object(colab_train, "run_preflight_version_check"),
                 patch.object(colab_train, "resolve_gcs_tool", return_value="gcloud"),
                 patch.object(colab_train, "sync_from_gcs", return_value=True) as mock_pull,
@@ -364,12 +400,13 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
                 ),
                 patch.object(colab_train, "_run_training_process", side_effect=lambda cmd: recorded_cmds.append(cmd) or 0),
             ):
+                # Uses argparse abbreviation (`--checkpoint-d`) AND `~` expansion after `--`.
                 rc = colab_train.main([
                     "--skip-install",
                     "--checkpoint-dir", str(dir_a),
                     "--gcs-bucket", "gs://mk-bucket/runB",
                     "--",
-                    "--checkpoint-dir", str(dir_b),
+                    "--checkpoint-d", "~/dirB",
                     "--no-bf16",
                 ])
 
@@ -500,19 +537,38 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             checkpoint_dir=Path("/tmp/mk-plan"),
             use_bf16=True,
             curriculum="default",
-            extra_args=["--curriculum-plan", "/tmp/extra_plan.json"],
+            extra_args=["--curriculum-p", "/tmp/extra_plan.json"],
         )
         parsed_extra = build_train_rl_parser().parse_args(forwarded_extra)
         self.assertIsNone(parsed_extra.curriculum)
         self.assertEqual(parsed_extra.curriculum_plan, "/tmp/extra_plan.json")
 
-    def test_install_dependencies_uses_rolling_wheel_force_reinstall_and_invalidates_caches(self) -> None:
+    def test_wheel_version_reads_pyproject_and_install_invalidates_caches(self) -> None:
+        # Independently read packages/engine-rs/pyproject.toml rather than calling the SUT.
+        repo_root = Path(__file__).resolve().parent.parent.parent.parent
+        pyproject_data = tomllib.loads(
+            (repo_root / "packages" / "engine-rs" / "pyproject.toml").read_text(encoding="utf-8"),
+        )
+        expected_version = pyproject_data["project"]["version"]
+        self.assertEqual(colab_train.resolve_wheel_version(), expected_version)
+
+        # Verify custom version parsing and missing-file fallback.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_repo = Path(tmpdir)
+            self.assertEqual(
+                colab_train.resolve_wheel_version(repo_root=fake_repo),
+                colab_train.DEFAULT_WHEEL_VERSION,
+            )
+            fake_pyproject = fake_repo / "packages" / "engine-rs" / "pyproject.toml"
+            fake_pyproject.parent.mkdir(parents=True)
+            fake_pyproject.write_text('[project]\nname = "mk_python"\nversion = "9.8.7"\n', encoding="utf-8")
+            self.assertEqual(colab_train.resolve_wheel_version(repo_root=fake_repo), "9.8.7")
+
         runner = MagicMock()
         wheel_url = colab_train.build_wheel_url()
-        self.assertTrue(
-            wheel_url.endswith(
-                f"/releases/download/mk-python-latest/mk_python-{colab_train.resolve_wheel_version()}-cp311-abi3-manylinux_2_28_x86_64.whl"
-            )
+        self.assertEqual(
+            wheel_url,
+            f"https://github.com/mage-knight-digital/MageKnight/releases/download/mk-python-latest/mk_python-{expected_version}-cp311-abi3-manylinux_2_28_x86_64.whl",
         )
         sdk_dir = Path("/content/MageKnight/packages/python-sdk")
         with patch.object(colab_train.importlib, "invalidate_caches") as mock_invalidate:
@@ -645,7 +701,7 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
                 [["gsutil", "-m", "rsync", "-r", "-x", r".*\.tmp$", str(local_dir), "gs://my-bucket/prefix"]],
             )
 
-    def test_gcs_sync_pushes_on_sigterm_and_keyboard_interrupt_and_fails_on_auth_error(self) -> None:
+    def test_gcs_sync_reaps_child_on_sigterm_and_keyboard_interrupt_and_fails_on_auth_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             local_dir = (Path(tmpdir) / "run").resolve()
 
@@ -659,8 +715,11 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
                     "gs://private-bucket/run", local_dir, tool="gcloud", runner=fake_runner_auth_error,
                 )
 
-            # Verify SIGTERM forwarded by _run_training_process terminates child and still runs GCS push.
-            class _FakeProc:
+            l4_torch = _fake_torch(cuda_available=True, native_bf16=True, gpu_name="NVIDIA L4", capability=(8, 9))
+            orig_detect = colab_train.detect_bf16_setting
+
+            # 1. Verify SIGTERM terminates child and runs final GCS push.
+            class _SigtermProc:
                 def __init__(self, *_args: Any, **_kwargs: Any) -> None:
                     self.terminated = False
 
@@ -674,15 +733,7 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
                     os.kill(os.getpid(), signal.SIGTERM)
                     return -signal.SIGTERM
 
-            l4_torch = _fake_torch(cuda_available=True, native_bf16=True, gpu_name="NVIDIA L4", capability=(8, 9))
-            orig_detect = colab_train.detect_bf16_setting
-            fake_proc_holder: list[_FakeProc] = []
-
-            def make_fake_popen(*args: Any, **kwargs: Any) -> _FakeProc:
-                proc = _FakeProc(*args, **kwargs)
-                fake_proc_holder.append(proc)
-                return proc
-
+            sigterm_procs: list[_SigtermProc] = []
             with (
                 patch.object(colab_train, "run_preflight_version_check"),
                 patch.object(colab_train, "resolve_gcs_tool", return_value="gcloud"),
@@ -694,7 +745,7 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
                     "detect_bf16_setting",
                     side_effect=lambda req, device="auto": orig_detect(req, device=device, torch_module=l4_torch),
                 ),
-                patch.object(colab_train.subprocess, "Popen", side_effect=make_fake_popen),
+                patch.object(colab_train.subprocess, "Popen", side_effect=lambda *a, **kw: sigterm_procs.append(_SigtermProc(*a, **kw)) or sigterm_procs[-1]),
             ):
                 rc = colab_train.main([
                     "--skip-install",
@@ -702,21 +753,50 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
                     "--gcs-bucket", "gs://my-bucket/run",
                 ])
             self.assertEqual(rc, 143)
-            self.assertTrue(fake_proc_holder[0].terminated)
+            self.assertTrue(sigterm_procs[0].terminated)
             mock_push.assert_called_once_with(local_dir, "gs://my-bucket/run")
+
+            # 2. Verify KeyboardInterrupt inside real _run_training_process terminates, kills on
+            #    timeout, reaps the child BEFORE sync_to_gcs runs, and returns 130.
+            events: list[str] = []
+
+            class _StubbornInterruptProc:
+                def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+                    self.wait_calls = 0
+                    self.reaped = False
+
+                def poll(self) -> int | None:
+                    return 0 if self.reaped else None
+
+                def terminate(self) -> None:
+                    events.append("terminate")
+
+                def kill(self) -> None:
+                    events.append("kill")
+
+                def wait(self, timeout: float | None = None) -> int:
+                    self.wait_calls += 1
+                    if self.wait_calls == 1:
+                        raise KeyboardInterrupt
+                    if self.wait_calls == 2:
+                        events.append("wait_after_terminate_timeout")
+                        raise subprocess.TimeoutExpired(cmd="train", timeout=timeout or 10)
+                    events.append("reaped")
+                    self.reaped = True
+                    return -signal.SIGKILL
 
             with (
                 patch.object(colab_train, "run_preflight_version_check"),
                 patch.object(colab_train, "resolve_gcs_tool", return_value="gcloud"),
                 patch.object(colab_train, "sync_from_gcs", return_value=False),
-                patch.object(colab_train, "sync_to_gcs") as mock_push_kb,
+                patch.object(colab_train, "sync_to_gcs", side_effect=lambda *_a, **_kw: events.append("gcs_push")),
                 patch.object(colab_train, "resolve_train_rl_command", return_value=["mage-knight-train-rl"]),
                 patch.object(
                     colab_train,
                     "detect_bf16_setting",
                     side_effect=lambda req, device="auto": orig_detect(req, device=device, torch_module=l4_torch),
                 ),
-                patch.object(colab_train, "_run_training_process", side_effect=KeyboardInterrupt),
+                patch.object(colab_train.subprocess, "Popen", side_effect=_StubbornInterruptProc),
             ):
                 rc_kb = colab_train.main([
                     "--skip-install",
@@ -724,7 +804,10 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
                     "--gcs-bucket", "gs://my-bucket/run",
                 ])
             self.assertEqual(rc_kb, 130)
-            mock_push_kb.assert_called_once_with(local_dir, "gs://my-bucket/run")
+            self.assertEqual(
+                events,
+                ["terminate", "wait_after_terminate_timeout", "kill", "reaped", "gcs_push"],
+            )
 
 
 class TestColabNotebookStructure(unittest.TestCase):
@@ -760,6 +843,54 @@ class TestColabNotebookStructure(unittest.TestCase):
         # Thin launcher invariant: notebook must not duplicate PPO training loops.
         self.assertNotIn("optimize_ppo", combined)
         self.assertNotIn("ReinforcePolicy", combined)
+
+    def test_notebook_shutdown_drains_large_child_output_without_deadlock(self) -> None:
+        """Execute the real notebook run-training cell and prove SIGTERM drains >1 MiB without deadlock."""
+        nb_path = Path(__file__).resolve().parent.parent / "notebooks" / "colab_train.ipynb"
+        payload = json.loads(nb_path.read_text(encoding="utf-8"))
+        run_cells = [cell for cell in payload["cells"] if cell.get("id") == "run-training"]
+        self.assertEqual(len(run_cells), 1)
+        run_cell_source = "".join(run_cells[0]["source"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_repo = Path(tmpdir)
+            fake_script = fake_repo / "packages" / "python-sdk" / "scripts" / "colab_train.py"
+            fake_script.parent.mkdir(parents=True)
+            fake_script.write_text(
+                "import signal, sys, time\n"
+                "def on_term(_s, _f):\n"
+                "    for _ in range(1024):\n"
+                "        sys.stdout.write('x' * 1024 + '\\n')\n"
+                "    sys.stdout.flush()\n"
+                "    sys.exit(0)\n"
+                "signal.signal(signal.SIGTERM, on_term)\n"
+                "print('READY', flush=True)\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+
+            drained_bytes = 0
+            interrupted = False
+
+            def cell_print(*args: Any, **_kwargs: Any) -> None:
+                nonlocal drained_bytes, interrupted
+                text = " ".join(str(a) for a in args)
+                if not interrupted and text.strip() == "READY":
+                    interrupted = True
+                    raise KeyboardInterrupt
+                if interrupted:
+                    drained_bytes += len(text)
+
+            exec_globals: dict[str, Any] = {
+                "__builtins__": __builtins__,
+                "REPO_DIR": str(fake_repo),
+                "print": cell_print,
+            }
+            with self.assertRaises(KeyboardInterrupt):
+                exec(compile(run_cell_source, str(nb_path), "exec"), exec_globals)
+
+        self.assertTrue(interrupted)
+        self.assertGreaterEqual(drained_bytes, 1024 * 1024)
 
 
 if __name__ == "__main__":

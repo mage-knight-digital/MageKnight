@@ -263,15 +263,55 @@ jobs:
               fi
             fi
 
+            # Back up the existing same-named wheel asset before advancing the tag or running
+            # `gh release upload --clobber` (which deletes the existing asset prior to upload),
+            # and restore both tag and asset if replacement fails.
+            backup_dir="$(mktemp -d)"
+            backup_wheel="${backup_dir}/${wheel_name}"
+            has_backup_wheel=0
+            tag_updated=0
+            rollback_armed=0
+            existing_assets="$(gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+            if grep -Fxq "${wheel_name}" <<< "${existing_assets}"; then
+              gh release download "${RELEASE_TAG}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --pattern "${wheel_name}" \
+                --dir "${backup_dir}"
+              has_backup_wheel=1
+            fi
+
+            cleanup_and_rollback() {
+              local exit_status=$?
+              if [[ "${rollback_armed}" -eq 1 ]]; then
+                echo "ERROR: release replacement failed; restoring previous ${RELEASE_TAG} tag and wheel asset..." >&2
+                if [[ "${tag_updated}" -eq 1 ]]; then
+                  gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" \
+                    -f sha="${published_sha}" \
+                    -F force=true >/dev/null || true
+                fi
+                if [[ "${has_backup_wheel}" -eq 1 && -f "${backup_wheel}" ]]; then
+                  gh release upload "${RELEASE_TAG}" "${backup_wheel}" \
+                    --repo "${GITHUB_REPOSITORY}" \
+                    --clobber || true
+                fi
+              fi
+              rm -rf "${backup_dir}"
+              exit "${exit_status}"
+            }
+            trap cleanup_and_rollback EXIT
+
+            rollback_armed=1
             # Move the rolling tag to the newly tested main commit before replacing the asset.
             gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" \
               -f sha="${GITHUB_SHA}" \
               -F force=true >/dev/null
+            tag_updated=1
             gh release upload "${RELEASE_TAG}" "${wheel_path}" \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber
+            rollback_armed=0
+
             # Prune stale wheel assets if the package version ever changes.
-            existing_assets="$(gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
             while IFS= read -r asset_name; do
               if [[ -n "${asset_name}" && "${asset_name}" != "${wheel_name}" && "${asset_name}" == *.whl ]]; then
                 gh release delete-asset "${RELEASE_TAG}" "${asset_name}" --repo "${GITHUB_REPOSITORY}" --yes

@@ -302,12 +302,65 @@ def find_latest_checkpoint(run_dir: Path) -> Path | None:
     return None
 
 
-def _derive_run_dir_from_resume(resume_path: str | Path) -> Path:
-    """Match train_rl's run-directory rule: walk up one level if inside `checkpoints/`."""
-    parent = Path(resume_path).expanduser().resolve().parent
-    if parent.name == "checkpoints":
-        return parent.parent
-    return parent
+def _load_train_rl_module(sdk_dir: Path | None = None) -> Any:
+    """Import `mage_knight_sdk.cli.train_rl`, falling back to local `<sdk_dir>/src` before install."""
+    try:
+        return importlib.import_module("mage_knight_sdk.cli.train_rl")
+    except ModuleNotFoundError as exc:
+        if exc.name != "mage_knight_sdk" and not (exc.name or "").startswith("mage_knight_sdk."):
+            raise
+        src_dir = (sdk_dir if sdk_dir is not None else default_sdk_dir()) / "src"
+        if not src_dir.is_dir():
+            raise
+        src_str = str(src_dir)
+        inserted = src_str not in sys.path
+        if inserted:
+            sys.path.insert(0, src_str)
+        try:
+            return importlib.import_module("mage_knight_sdk.cli.train_rl")
+        finally:
+            if inserted and src_str in sys.path:
+                sys.path.remove(src_str)
+
+
+def parse_forwarded_train_rl_overrides(
+    extra_args: Sequence[str],
+    *,
+    sdk_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Parse forwarded `extra_args` with `train_rl._build_parser()` (single source of truth).
+
+    Using `argparse.SUPPRESS` on the trainer's own parser ensures abbreviations
+    (e.g. `--checkpoint-d`), mutually exclusive groups, and option types match
+    `mage-knight-train-rl` identically, returning only options explicitly present
+    in `extra_args`.
+    """
+    forwarded = list(extra_args)
+    if forwarded and forwarded[0] == "--":
+        forwarded = forwarded[1:]
+    if not forwarded:
+        return {}
+
+    train_rl_mod = _load_train_rl_module(sdk_dir)
+    trainer_parser = train_rl_mod._build_parser()
+    # Set every option's default to SUPPRESS so the parsed Namespace records ONLY flags
+    # actually supplied in `forwarded`.
+    for action in trainer_parser._actions:
+        if action.dest != "help":
+            action.default = argparse.SUPPRESS
+
+    try:
+        parsed = trainer_parser.parse_args(forwarded)
+    except SystemExit as exc:
+        raise ValueError(
+            f"Invalid forwarded mage-knight-train-rl arguments: {shlex.join(forwarded)}"
+        ) from exc
+    return vars(parsed)
+
+
+def normalize_path(raw_path: str | Path) -> Path:
+    """Expand `~` and resolve symlinks/`..` consistently even for non-existent paths."""
+    return Path(raw_path).expanduser().resolve()
 
 
 def resolve_checkpoint_dir(
@@ -317,26 +370,28 @@ def resolve_checkpoint_dir(
     resume_path: str | Path | None = None,
     allow_unmounted_drive: bool = False,
     drive_mount: Path = DEFAULT_DRIVE_MOUNT,
+    sdk_dir: Path | None = None,
 ) -> Path:
     """Resolve the persistent run directory and guard against unmounted Google Drive paths.
 
-    Resolution priority matches `train_rl.py`:
+    Resolution priority matches `train_rl._resolve_run_dir`:
     explicit `--checkpoint-dir` > `--resume` (walking up from `checkpoints/`) > default Drive run.
     """
     if checkpoint_dir is not None:
-        target = Path(checkpoint_dir)
+        normalized_target = normalize_path(checkpoint_dir)
     elif resume_path is not None:
-        target = _derive_run_dir_from_resume(resume_path)
+        normalized_resume = normalize_path(resume_path)
+        train_rl_mod = _load_train_rl_module(sdk_dir)
+        normalized_target = normalize_path(
+            train_rl_mod._resolve_run_dir(None, str(normalized_resume)),
+        )
     else:
         cleaned_name = run_name.strip()
         if not cleaned_name or "/" in cleaned_name or "\\" in cleaned_name or cleaned_name in {".", ".."}:
             raise ValueError(f"Invalid --run-name {run_name!r}: must be a single directory name")
-        target = drive_mount / DEFAULT_DRIVE_RUNS_SUBPATH / cleaned_name
+        normalized_target = normalize_path(drive_mount / DEFAULT_DRIVE_RUNS_SUBPATH / cleaned_name)
 
-    # Resolve both paths (including symlinks and `..` segments on non-existent leaves)
-    # so relative paths from `/content` or symlinked roots are checked accurately against Drive.
-    normalized_target = target.expanduser().resolve()
-    normalized_drive_mount = drive_mount.expanduser().resolve()
+    normalized_drive_mount = normalize_path(drive_mount)
     normalized_drive_root = normalized_drive_mount.parent
     is_under_drive = (
         normalized_target == normalized_drive_root
@@ -453,39 +508,6 @@ def sync_to_gcs(
     runner(rsync_cmd, check=True)
 
 
-def _has_cli_flag(args: Sequence[str], flag: str) -> bool:
-    prefix = f"{flag}="
-    return any(item == flag or item.startswith(prefix) for item in args)
-
-
-def _extract_last_option_value(args: Sequence[str], flag: str) -> str | None:
-    """Return the last value supplied for `--flag VALUE` or `--flag=VALUE` in `args`."""
-    prefix = f"{flag}="
-    found: str | None = None
-    idx = 0
-    while idx < len(args):
-        token = args[idx]
-        if token == flag and idx + 1 < len(args):
-            found = args[idx + 1]
-            idx += 2
-            continue
-        if token.startswith(prefix):
-            found = token[len(prefix):]
-        idx += 1
-    return found
-
-
-def _extract_last_bool_flag(args: Sequence[str], pos_flag: str, neg_flag: str) -> bool | None:
-    """Return the last boolean override (`True` / `False`) for a `--flag` / `--no-flag` pair."""
-    found: bool | None = None
-    for token in args:
-        if token == pos_flag:
-            found = True
-        elif token == neg_flag:
-            found = False
-    return found
-
-
 def resolve_train_rl_command(
     *,
     python_executable: str = sys.executable,
@@ -516,19 +538,32 @@ def build_train_rl_args(
     use_ppo: bool = True,
     resume_path: Path | None = None,
     extra_args: Sequence[str] = (),
+    extra_overrides: dict[str, Any] | None = None,
+    sdk_dir: Path | None = None,
 ) -> list[str]:
-    """Build the CLI argument list forwarded directly to `mage-knight-train-rl`."""
+    """Build the CLI argument list forwarded directly to `mage-knight-train-rl`.
+
+    Launcher-resolved `--checkpoint-dir`, `--resume`, and `--bf16`/`--no-bf16`
+    are appended last so normalized paths (with `~` expanded) and effective GPU
+    gating always match what `colab_train.py` used for Drive checks, checkpoint
+    discovery, and GCS sync — even when `extra_args` supplied raw or abbreviated
+    options.
+    """
     forwarded_extra = list(extra_args)
     if forwarded_extra and forwarded_extra[0] == "--":
         forwarded_extra = forwarded_extra[1:]
 
+    overrides = (
+        extra_overrides
+        if extra_overrides is not None
+        else parse_forwarded_train_rl_overrides(forwarded_extra, sdk_dir=sdk_dir)
+    )
+
     args: list[str] = []
-    if use_ppo and not _has_cli_flag(forwarded_extra, "--ppo"):
+    if use_ppo and "ppo" not in overrides:
         args.append("--ppo")
 
-    extra_has_curriculum = _has_cli_flag(forwarded_extra, "--curriculum") or _has_cli_flag(
-        forwarded_extra, "--curriculum-plan",
-    )
+    extra_has_curriculum = "curriculum" in overrides or "curriculum_plan" in overrides
     use_curriculum = False
     if curriculum_plan is not None:
         if not extra_has_curriculum:
@@ -541,36 +576,33 @@ def build_train_rl_args(
     elif extra_has_curriculum:
         use_curriculum = True
 
-    if not _has_cli_flag(forwarded_extra, "--scenario-id"):
+    if "scenario_id" not in overrides:
         args.extend(["--scenario-id", scenario_id])
-    if not _has_cli_flag(forwarded_extra, "--hero"):
+    if "hero" not in overrides:
         args.extend(["--hero", hero])
 
     # train_rl.py requires --curriculum / --curriculum-plan whenever --num-envs or
     # --rollout-steps are passed.
     if use_curriculum:
-        if not _has_cli_flag(forwarded_extra, "--num-envs"):
+        if "num_envs" not in overrides:
             args.extend(["--num-envs", str(num_envs)])
-        if not _has_cli_flag(forwarded_extra, "--rollout-steps"):
+        if "rollout_steps" not in overrides:
             args.extend(["--rollout-steps", str(rollout_steps)])
 
-    if not _has_cli_flag(forwarded_extra, "--checkpoint-dir"):
-        args.extend(["--checkpoint-dir", str(checkpoint_dir)])
-    if not _has_cli_flag(forwarded_extra, "--checkpoint-every"):
+    if "checkpoint_every" not in overrides:
         args.extend(["--checkpoint-every", str(checkpoint_every)])
-    if not _has_cli_flag(forwarded_extra, "--device"):
+    if "device" not in overrides:
         args.extend(["--device", device])
 
-    if not (
-        _has_cli_flag(forwarded_extra, "--bf16")
-        or _has_cli_flag(forwarded_extra, "--no-bf16")
-    ):
-        args.append("--bf16" if use_bf16 else "--no-bf16")
-
-    if resume_path is not None and not _has_cli_flag(forwarded_extra, "--resume"):
-        args.extend(["--resume", str(resume_path)])
-
     args.extend(forwarded_extra)
+
+    # Append canonical launcher-resolved options last (argparse last-wins) so raw or
+    # abbreviated flags in `forwarded_extra` (e.g. `--checkpoint-d ~/run`) cannot diverge
+    # from the normalized directory/checkpoint used for discovery and GCS sync.
+    args.extend(["--checkpoint-dir", str(normalize_path(checkpoint_dir))])
+    args.append("--bf16" if use_bf16 else "--no-bf16")
+    if resume_path is not None:
+        args.extend(["--resume", str(normalize_path(resume_path))])
     return args
 
 
@@ -743,20 +775,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("error: --checkpoint-every must be >= 0", file=sys.stderr)
         return 2
 
-    # Honor launcher-owned options even when passed after `--` (e.g. via notebook EXTRA_ARGS)
-    # so Drive guards, auto-resume discovery, GCS sync, and train_rl all target the same path.
-    effective_checkpoint_dir_arg = (
-        _extract_last_option_value(extra_args, "--checkpoint-dir") or args.checkpoint_dir
-    )
-    effective_explicit_resume = (
-        _extract_last_option_value(extra_args, "--resume") or args.resume
-    )
-    effective_device = _extract_last_option_value(extra_args, "--device") or args.device
-    extra_bf16 = _extract_last_bool_flag(extra_args, "--bf16", "--no-bf16")
-    effective_bf16_request = extra_bf16 if extra_bf16 is not None else args.bf16
-
     sdk_dir = Path(args.sdk_dir) if args.sdk_dir is not None else default_sdk_dir()
     wheel_url = args.wheel_url if args.wheel_url is not None else build_wheel_url()
+
+    # Parse forwarded extra args with train_rl's own parser (single source of truth)
+    # so abbreviations and overrides match mage-knight-train-rl identically.
+    try:
+        extra_overrides = parse_forwarded_train_rl_overrides(extra_args, sdk_dir=sdk_dir)
+    except (ValueError, ImportError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    effective_checkpoint_dir_arg = extra_overrides.get("checkpoint_dir", args.checkpoint_dir)
+    effective_explicit_resume = extra_overrides.get("resume", args.resume)
+    effective_device = str(extra_overrides.get("device", args.device))
+    effective_bf16_request = extra_overrides.get("bf16", args.bf16)
 
     try:
         checkpoint_dir = resolve_checkpoint_dir(
@@ -764,6 +797,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.run_name,
             resume_path=effective_explicit_resume,
             allow_unmounted_drive=args.allow_unmounted_drive,
+            sdk_dir=sdk_dir,
         )
         if args.gcs_bucket is not None:
             validate_gcs_uri(args.gcs_bucket)
@@ -803,7 +837,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     resume_path: Path | None = None
     if effective_explicit_resume is not None:
-        resume_path = Path(effective_explicit_resume)
+        resume_path = normalize_path(effective_explicit_resume)
         print(f"Using explicit --resume checkpoint: {resume_path}", flush=True)
     elif not args.no_auto_resume:
         resume_path = find_latest_checkpoint(checkpoint_dir)
@@ -833,6 +867,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         use_ppo=args.ppo,
         resume_path=resume_path,
         extra_args=extra_args,
+        extra_overrides=extra_overrides,
+        sdk_dir=sdk_dir,
     )
     print(f"Command: {shlex.join(train_cmd)}", flush=True)
 
