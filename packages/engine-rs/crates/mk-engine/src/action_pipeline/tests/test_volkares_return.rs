@@ -1322,6 +1322,37 @@ fn volkare_withdrawal_prefers_safe_came_from_and_unoccupied_non_ocean_over_ally(
         Some(origin),
         "Tier 5 must pick unoccupied passable came_from over Ocean/Lake"
     );
+
+    // Case E (Tier 6 passable all_candidates): all candidates_excl are Ocean/Lake and
+    // came_from is ally-occupied Plains -> picks passable came_from rather than dropping
+    // the hero onto impassable Ocean/Lake terrain.
+    let mut state_e = setup_coop_return(
+        154,
+        &[Hero::Arythea, Hero::Tovak],
+        VolkareDifficultyConfig::default(),
+    );
+    state_e.map.hexes.clear();
+    insert_plain_hex(&mut state_e, origin, None);
+    insert_plain_hex(&mut state_e, target, None);
+    insert_terrain_hex(&mut state_e, target.neighbor(HexDirection::NE), Terrain::Ocean, None);
+    for dir in [HexDirection::E, HexDirection::SE, HexDirection::SW, HexDirection::W] {
+        insert_terrain_hex(&mut state_e, target.neighbor(dir), Terrain::Lake, None);
+    }
+    state_e.players[0].position = Some(target);
+    state_e.players[1].position = Some(origin);
+    state_e.volkare.as_mut().unwrap().position = Some(origin);
+    state_e.volkare.as_mut().unwrap().deed_deck = vec![CardId::from(CARD_MARCH)];
+
+    assert_eq!(
+        execute_volkare_turn(&mut state_e),
+        VolkareTurnOutcome::PausedForInteraction
+    );
+    let _ = on_volkare_attack_finished(&mut state_e, make_volkare_attack_outcome(0, 1));
+    assert_eq!(
+        state_e.players[0].position,
+        Some(origin),
+        "must fall back to ally-occupied passable came_from instead of impassable Ocean/Lake"
+    );
 }
 
 #[test]

@@ -452,10 +452,14 @@ fn disallowed_pvp_on_non_exempt_hex_still_blocks_site_actions_but_allows_end_tur
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    // Disallowed PvP (defender token flipped) blocks InitiatePvp; shared non-exempt hex
+    // still blocks site interactions (BeginInteraction); arriving via movement
+    // (HAS_MOVED_THIS_TURN) blocks DeclareRest; EndTurn remains legal.
     assert!(!legal
         .actions
         .iter()
-        .any(|a| matches!(a, LegalAction::InitiatePvp { .. } | LegalAction::BeginInteraction | LegalAction::DeclareRest)));
+        .any(|a| matches!(a, LegalAction::InitiatePvp { .. } | LegalAction::BeginInteraction)));
+    assert!(!legal.actions.contains(&LegalAction::DeclareRest));
     assert!(legal.actions.contains(&LegalAction::EndTurn));
 }
 

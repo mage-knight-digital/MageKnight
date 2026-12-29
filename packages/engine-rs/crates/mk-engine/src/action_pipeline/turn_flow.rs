@@ -634,6 +634,9 @@ pub(crate) fn declare_rest_violation(
     if state.combat.is_some() || state.pvp_combat.is_some() {
         return Some("DeclareRest: cannot rest during combat");
     }
+    if player.pending.has_active() {
+        return Some("DeclareRest: cannot rest while pending choice is active");
+    }
     if player.hand.is_empty() {
         return Some("DeclareRest: cannot rest with an empty hand");
     }

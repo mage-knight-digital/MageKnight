@@ -973,6 +973,7 @@ fn withdraw_heroes_on_volkare_hex(
                     .into_iter()
                     .find(|&n| is_passable(n) && is_unoccupied_or_multi_hero(n))
             })
+            .or_else(|| all_candidates.into_iter().find(|&n| is_passable(n)))
             .or_else(|| {
                 all_candidates
                     .into_iter()

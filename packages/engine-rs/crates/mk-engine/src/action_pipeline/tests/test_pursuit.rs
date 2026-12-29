@@ -1672,4 +1672,23 @@ fn declare_rest_execution_enforces_resting_combat_empty_hand_and_action_guards()
         ));
         assert_eq!(state.action_epoch, epoch);
     }
+    // 5. Active pending choice
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0].pending.active = Some(ActivePending::PlunderDecision);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::action_result::ApplyError::InternalError(ref msg)
+                if msg.contains("DeclareRest") && msg.contains("pending")
+        ));
+        assert_eq!(state.action_epoch, epoch);
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::PlunderDecision)
+        ));
+    }
 }
