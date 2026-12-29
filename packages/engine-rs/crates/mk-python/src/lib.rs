@@ -25,7 +25,8 @@ use mk_engine::scoring::calculate_final_scores;
 use mk_engine::setup::{create_solo_game_with_scenario, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::validate_solo_scenario_config;
-use mk_env::{HeroSelection, SearchCombatMode, SearchHandle, TrainingScenario, VecEnv};
+use mk_env::batch_output_v2::BatchOutputV2;
+use mk_env::{EncoderVersion, HeroSelection, SearchCombatMode, SearchHandle, TrainingScenario, VecEnv};
 use mk_features::EncodedStep;
 use mk_types::enums::Hero;
 use mk_types::events::GameEvent;
@@ -249,6 +250,116 @@ impl PyEncodedStep {
                     self.inner.actions.len()
                 ))
             })
+    }
+}
+
+// =============================================================================
+// PyEncodedStepV2 — v2 RL feature encoding exposed to Python
+// =============================================================================
+
+/// Encoded v2 RL features for one decision step.
+///
+/// Mirrors `BatchOutputV2` field names and dtypes, returning writable C-contiguous
+/// NumPy arrays (without the batch axis) for array fields.
+#[pyclass]
+struct PyEncodedStepV2 {
+    batch: BatchOutputV2,
+    numpy: NumpyFfi,
+}
+
+#[pymethods]
+impl PyEncodedStepV2 {
+    fn state_scalars(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_f32_to_numpy(py, &self.numpy, &self.batch.state_scalars, &[mk_features::STATE_SCALAR_DIM_V2])
+    }
+
+    fn state_ids(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(py, &self.numpy, &self.batch.state_ids, &[5])
+    }
+
+    fn entity_types(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(py, &self.numpy, &self.batch.entity_types, &[self.batch.max_entities])
+    }
+
+    fn entity_ids(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(py, &self.numpy, &self.batch.entity_ids, &[self.batch.max_entities, 3])
+    }
+
+    fn entity_scalars(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_f32_to_numpy(
+            py,
+            &self.numpy,
+            &self.batch.entity_scalars,
+            &[self.batch.max_entities, mk_features::ENTITY_SCALAR_DIM_V2],
+        )
+    }
+
+    fn entity_count(&self) -> usize {
+        self.batch.max_entities
+    }
+
+    fn pool_offsets(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(py, &self.numpy, &self.batch.pool_offsets, &[mk_features::NUM_POOLS_V2 + 1])
+    }
+
+    fn action_ids(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(py, &self.numpy, &self.batch.action_ids, &[self.batch.max_actions, 6])
+    }
+
+    fn action_scalars(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_f32_to_numpy(
+            py,
+            &self.numpy,
+            &self.batch.action_scalars,
+            &[self.batch.max_actions, mk_features::ACTION_SCALAR_DIM],
+        )
+    }
+
+    fn action_target_entity_idx(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(py, &self.numpy, &self.batch.action_target_entity_idx, &[self.batch.max_actions])
+    }
+
+    fn action_secondary_entity_idx(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(py, &self.numpy, &self.batch.action_secondary_entity_idx, &[self.batch.max_actions])
+    }
+
+    fn action_count(&self) -> usize {
+        self.batch.max_actions
+    }
+
+    fn action_target_offsets(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(py, &self.numpy, &self.batch.action_target_offsets, &[self.batch.max_actions + 1])
+    }
+
+    fn action_target_ids(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(
+            py,
+            &self.numpy,
+            &self.batch.action_target_ids,
+            &[self.batch.action_target_ids.len()],
+        )
+    }
+
+    fn action_target_entity_offsets(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(
+            py,
+            &self.numpy,
+            &self.batch.action_target_entity_offsets,
+            &[self.batch.max_actions + 1],
+        )
+    }
+
+    fn action_target_entity_indices(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        vec_i32_to_numpy(
+            py,
+            &self.numpy,
+            &self.batch.action_target_entity_indices,
+            &[self.batch.action_target_entity_indices.len()],
+        )
+    }
+
+    fn fame(&self) -> i32 {
+        self.batch.fames[0]
     }
 }
 
@@ -808,6 +919,19 @@ impl GameEngine {
         PyEncodedStep { inner: encoded }
     }
 
+    /// Encode the current state + legal actions into v2 RL features.
+    fn encode_step_v2(&self, py: Python<'_>) -> PyResult<PyEncodedStepV2> {
+        let numpy = NumpyFfi::import(py)?;
+        let encoded = mk_features::encode_step_v2(
+            &self.state,
+            self.player_idx,
+            &self.action_set.actions,
+        );
+        let fame = self.state.players[self.player_idx].fame;
+        let batch = BatchOutputV2::pack(&[encoded], &[fame]);
+        Ok(PyEncodedStepV2 { batch, numpy })
+    }
+
     /// String representation for debugging.
     fn __repr__(&self) -> String {
         format!(
@@ -1064,6 +1188,117 @@ fn batch_output_to_python(
     Ok(dict.into_any().unbind())
 }
 
+/// Convert a `BatchOutputV2` (live env, search batch, or bootstrap batch) to a Python dict
+/// of writable, C-contiguous NumPy arrays.
+fn batch_output_v2_to_python(
+    py: Python<'_>,
+    numpy: &NumpyFfi,
+    batch: &BatchOutputV2,
+) -> PyResult<Py<PyAny>> {
+    let dict = pyo3::types::PyDict::new(py);
+    let n = batch.num_envs;
+
+    dict.set_item(
+        "state_scalars",
+        vec_f32_to_numpy(py, numpy, &batch.state_scalars, &[n, mk_features::STATE_SCALAR_DIM_V2])?,
+    )?;
+    dict.set_item("state_ids", vec_i32_to_numpy(py, numpy, &batch.state_ids, &[n, 5])?)?;
+    dict.set_item(
+        "entity_types",
+        vec_i32_to_numpy(py, numpy, &batch.entity_types, &[n, batch.max_entities])?,
+    )?;
+    dict.set_item(
+        "entity_ids",
+        vec_i32_to_numpy(py, numpy, &batch.entity_ids, &[n, batch.max_entities, 3])?,
+    )?;
+    dict.set_item(
+        "entity_scalars",
+        vec_f32_to_numpy(
+            py,
+            numpy,
+            &batch.entity_scalars,
+            &[n, batch.max_entities, mk_features::ENTITY_SCALAR_DIM_V2],
+        )?,
+    )?;
+    dict.set_item("entity_counts", vec_i32_to_numpy(py, numpy, &batch.entity_counts, &[n])?)?;
+    dict.set_item(
+        "pool_offsets",
+        vec_i32_to_numpy(py, numpy, &batch.pool_offsets, &[n, mk_features::NUM_POOLS_V2 + 1])?,
+    )?;
+    dict.set_item(
+        "action_ids",
+        vec_i32_to_numpy(py, numpy, &batch.action_ids, &[n * batch.max_actions, 6])?,
+    )?;
+    dict.set_item(
+        "action_scalars",
+        vec_f32_to_numpy(
+            py,
+            numpy,
+            &batch.action_scalars,
+            &[n * batch.max_actions, mk_features::ACTION_SCALAR_DIM],
+        )?,
+    )?;
+    dict.set_item(
+        "action_target_entity_idx",
+        vec_i32_to_numpy(
+            py,
+            numpy,
+            &batch.action_target_entity_idx,
+            &[n * batch.max_actions],
+        )?,
+    )?;
+    dict.set_item(
+        "action_secondary_entity_idx",
+        vec_i32_to_numpy(
+            py,
+            numpy,
+            &batch.action_secondary_entity_idx,
+            &[n * batch.max_actions],
+        )?,
+    )?;
+    dict.set_item("action_counts", vec_i32_to_numpy(py, numpy, &batch.action_counts, &[n])?)?;
+    dict.set_item(
+        "action_target_offsets",
+        vec_i32_to_numpy(
+            py,
+            numpy,
+            &batch.action_target_offsets,
+            &[n * (batch.max_actions + 1)],
+        )?,
+    )?;
+    dict.set_item(
+        "action_target_ids",
+        vec_i32_to_numpy(
+            py,
+            numpy,
+            &batch.action_target_ids,
+            &[batch.action_target_ids.len()],
+        )?,
+    )?;
+    dict.set_item(
+        "action_target_entity_offsets",
+        vec_i32_to_numpy(
+            py,
+            numpy,
+            &batch.action_target_entity_offsets,
+            &[n * (batch.max_actions + 1)],
+        )?,
+    )?;
+    dict.set_item(
+        "action_target_entity_indices",
+        vec_i32_to_numpy(
+            py,
+            numpy,
+            &batch.action_target_entity_indices,
+            &[batch.action_target_entity_indices.len()],
+        )?,
+    )?;
+    dict.set_item("fames", vec_i32_to_numpy(py, numpy, &batch.fames, &[n])?)?;
+    dict.set_item("max_entities", batch.max_entities)?;
+    dict.set_item("max_actions", batch.max_actions)?;
+    Ok(dict.into_any().unbind())
+}
+
 #[pymethods]
 impl PyVecEnv {
     /// Create a vectorized environment.
@@ -1081,6 +1316,7 @@ impl PyVecEnv {
     ///     early_term_fame_step: Terminate early if fame == 0 after this many steps (0 = disabled).
     ///     scenario_id: Solo scenario ID (default "first_reconnaissance").
     ///     enabled_expansions: Optional list of expansion names to merge on top of scenario defaults.
+    ///     encoder_version: Feature encoder version (1 or 2, default 1).
     #[new]
     #[pyo3(signature = (
         num_envs=16,
@@ -1093,6 +1329,7 @@ impl PyVecEnv {
         early_term_fame_step=0,
         scenario_id=SCENARIO_FIRST_RECONNAISSANCE,
         enabled_expansions=None,
+        encoder_version=1,
     ))]
     // PyO3 requires individual parameters for Python constructor kwargs
     #[allow(clippy::too_many_arguments)]
@@ -1108,10 +1345,20 @@ impl PyVecEnv {
         early_term_fame_step: u64,
         scenario_id: &str,
         enabled_expansions: Option<Vec<String>>,
+        encoder_version: i64,
     ) -> PyResult<Self> {
         let hero_selection = parse_hero_selection(hero)?;
         let training_scenario = parse_scenario(scenario)?;
         let expansions = parse_expansions(enabled_expansions)?;
+        let encoder_version = match encoder_version {
+            1 => EncoderVersion::V1,
+            2 => EncoderVersion::V2,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "Invalid encoder_version {other}; expected 1 or 2"
+                )));
+            }
+        };
         let config = mk_env::VecEnvConfig {
             num_envs,
             base_seed,
@@ -1123,6 +1370,7 @@ impl PyVecEnv {
             combat_oracle,
             commerce_oracle,
             early_term_fame_step,
+            encoder_version,
         };
         let numpy = NumpyFfi::import(py)?;
         let inner = py
@@ -1133,6 +1381,13 @@ impl PyVecEnv {
 
     fn num_envs(&self) -> usize {
         self.inner.num_envs()
+    }
+
+    fn encoder_version(&self) -> u8 {
+        match self.inner.encoder_version() {
+            EncoderVersion::V1 => 1,
+            EncoderVersion::V2 => 2,
+        }
     }
 
     fn seeds(&self) -> Vec<u32> {
@@ -1187,10 +1442,20 @@ impl PyVecEnv {
         let handles: Vec<SearchHandle> = handles.into_iter()
             .map(SearchHandle::from_u64)
             .collect();
-        let batch = py
-            .detach(|| self.inner.encode_search_batch(&handles))
-            .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        batch_output_to_python(py, &self.numpy, &batch)
+        match self.inner.encoder_version() {
+            EncoderVersion::V1 => {
+                let batch = py
+                    .detach(|| self.inner.encode_search_batch(&handles))
+                    .map_err(|error| PyValueError::new_err(error.to_string()))?;
+                batch_output_to_python(py, &self.numpy, &batch)
+            }
+            EncoderVersion::V2 => {
+                let batch = py
+                    .detach(|| self.inner.encode_search_batch_v2(&handles))
+                    .map_err(|error| PyValueError::new_err(error.to_string()))?;
+                batch_output_v2_to_python(py, &self.numpy, &batch)
+            }
+        }
     }
 
     /// Explicitly release hypothetical states. Cleanup is idempotent.
@@ -1207,8 +1472,16 @@ impl PyVecEnv {
 
     /// Encode all envs into a dict of numpy arrays.
     fn encode_batch(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let batch = py.detach(|| self.inner.encode_batch());
-        batch_output_to_python(py, &self.numpy, &batch)
+        match self.inner.encoder_version() {
+            EncoderVersion::V1 => {
+                let batch = py.detach(|| self.inner.encode_batch());
+                batch_output_to_python(py, &self.numpy, &batch)
+            }
+            EncoderVersion::V2 => {
+                let batch = py.detach(|| self.inner.encode_batch_v2());
+                batch_output_v2_to_python(py, &self.numpy, &batch)
+            }
+        }
     }
 
     /// Step all envs with the given action indices.
@@ -1248,6 +1521,8 @@ impl PyVecEnv {
         )?;
         if let Some(batch) = &result.bootstrap_batch {
             dict.set_item("bootstrap_batch", batch_output_to_python(py, numpy, batch)?)?;
+        } else if let Some(batch) = &result.bootstrap_batch_v2 {
+            dict.set_item("bootstrap_batch", batch_output_v2_to_python(py, numpy, batch)?)?;
         } else {
             dict.set_item("bootstrap_batch", py.None())?;
         }
@@ -1370,10 +1645,31 @@ fn get_feature_dimensions() -> BTreeMap<String, usize> {
     .collect()
 }
 
+/// Return v2 feature schema dimensions and version metadata.
+#[pyfunction]
+fn get_feature_dimensions_v2() -> BTreeMap<String, usize> {
+    [
+        ("action_id_count", 6),
+        ("action_scalar_dim", mk_features::ACTION_SCALAR_DIM),
+        ("encoding_version", mk_features::FEATURE_ENCODING_VERSION_V2 as usize),
+        ("entity_id_count", 3),
+        ("entity_scalar_dim", mk_features::ENTITY_SCALAR_DIM_V2),
+        ("num_entity_types", mk_features::NUM_ENTITY_TYPES_V2),
+        ("num_pools", mk_features::NUM_POOLS_V2),
+        ("state_id_count", 5),
+        ("state_scalar_dim", mk_features::STATE_SCALAR_DIM_V2),
+        ("vocabulary_version", mk_features::FEATURE_VOCABULARY_VERSION as usize),
+    ]
+    .into_iter()
+    .map(|(name, dimension)| (name.to_string(), dimension))
+    .collect()
+}
+
 #[pymodule]
 fn mk_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", "0.1.0")?;
     m.add("FEATURE_ENCODING_VERSION", mk_features::FEATURE_ENCODING_VERSION)?;
+    m.add("FEATURE_ENCODING_VERSION_V2", mk_features::FEATURE_ENCODING_VERSION_V2)?;
     m.add("FEATURE_VOCABULARY_VERSION", mk_features::FEATURE_VOCABULARY_VERSION)?;
     m.add("SEARCH_COMBAT_MODE_FULL_ORACLE", mk_env::SEARCH_COMBAT_MODE_FULL_ORACLE)?;
     m.add("SEARCH_COMBAT_MODE_CHEAP", mk_env::SEARCH_COMBAT_MODE_CHEAP)?;
@@ -1392,9 +1688,11 @@ fn mk_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_class::<GameEngine>()?;
     m.add_class::<PyEncodedStep>()?;
+    m.add_class::<PyEncodedStepV2>()?;
     m.add_class::<PyVecEnv>()?;
     m.add_function(wrap_pyfunction!(get_vocab_sizes, m)?)?;
     m.add_function(wrap_pyfunction!(get_vocabularies, m)?)?;
     m.add_function(wrap_pyfunction!(get_feature_dimensions, m)?)?;
+    m.add_function(wrap_pyfunction!(get_feature_dimensions_v2, m)?)?;
     Ok(())
 }
