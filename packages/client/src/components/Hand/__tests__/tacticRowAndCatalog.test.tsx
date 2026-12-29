@@ -186,28 +186,31 @@ describe("Wave 3 Rank #2: tacticCatalog, TacticRow inspection, FreeMoves tactics
     );
 
     try {
-      expect(dom.query(`[data-testid="tactic-meta-${TACTIC_MANA_STEAL}"]`)?.textContent).toContain("#3");
-      expect(dom.query(`[data-testid="tactic-meta-${TACTIC_MANA_STEAL}"]`)?.textContent).toContain("Hold die");
-      expect(dom.query('[data-testid="tactic-detail-plate"]') === null).toBe(true);
+      expect(dom.query(`[data-testid="row-tactic-meta-${TACTIC_MANA_STEAL}"]`)?.textContent).toContain("#3");
+      expect(dom.query(`[data-testid="row-tactic-meta-${TACTIC_MANA_STEAL}"]`)?.textContent).toContain("Hold die");
+      expect(dom.query('[data-testid="row-tactic-detail-plate"]') === null).toBe(true);
+      expect(dom.container.querySelectorAll('[data-testid^="tactic-"]').length).toBe(actions.length);
 
       const manaStealBtn = dom.query(`[data-testid="tactic-${TACTIC_MANA_STEAL}"]`) as HTMLButtonElement;
       act(() => {
         manaStealBtn.focus();
       });
 
-      const detail = dom.query('[data-testid="tactic-detail-plate"]');
+      const detail = dom.query('[data-testid="row-tactic-detail-plate"]');
       expect(detail !== null).toBe(true);
       expect(detail?.textContent).toContain("Mana Steal");
       expect(detail?.textContent).toContain("Plays #3 in turn order");
-      expect(dom.query('[data-testid="tactic-detail-dummy-order"]')?.textContent).toBe(
+      expect(dom.query('[data-testid="row-tactic-detail-dummy-order"]')?.textContent).toBe(
         "Plays before Dummy Norowas (#5)",
       );
+      // Keep [data-testid^="tactic-"] strictly reserved for selectable tactic cards (E2E invariant).
+      expect(dom.container.querySelectorAll('[data-testid^="tactic-"]').length).toBe(actions.length);
 
       const rightMomentBtn = dom.query(`[data-testid="tactic-${TACTIC_THE_RIGHT_MOMENT}"]`) as HTMLButtonElement;
       act(() => {
         rightMomentBtn.focus();
       });
-      expect(dom.query('[data-testid="tactic-detail-dummy-order"]')?.textContent).toBe(
+      expect(dom.query('[data-testid="row-tactic-detail-dummy-order"]')?.textContent).toBe(
         "Plays after Dummy Norowas (#5)",
       );
     } finally {

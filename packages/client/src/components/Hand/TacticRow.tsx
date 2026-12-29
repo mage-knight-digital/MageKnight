@@ -124,7 +124,7 @@ function TacticCardButton({
         {useWarmedCanvas && <canvas ref={canvasRef} className="tactic-row__canvas" />}
       </button>
       {meta && (
-        <div className="tactic-row__meta" data-testid={`tactic-meta-${tacticId}`} aria-hidden="true">
+        <div className="tactic-row__meta" data-testid={`row-tactic-meta-${tacticId}`} aria-hidden="true">
           <span className="tactic-row__order">#{meta.order}</span>
           <span className="tactic-row__timing">{meta.shortTiming}</span>
         </div>
@@ -225,7 +225,7 @@ export const TacticRow = memo(function TacticRow({ viewMode, isActive }: TacticR
         <aside
           id={detailPlateId}
           className="tactic-row__detail"
-          data-testid="tactic-detail-plate"
+          data-testid="row-tactic-detail-plate"
           aria-live="polite"
         >
           <div className="tactic-row__detail-header">
@@ -239,7 +239,7 @@ export const TacticRow = memo(function TacticRow({ viewMode, isActive }: TacticR
           </div>
           <p className="tactic-row__detail-summary">{inspectedMeta.summary}</p>
           {dummyComparison && (
-            <p className="tactic-row__detail-dummy" data-testid="tactic-detail-dummy-order">
+            <p className="tactic-row__detail-dummy" data-testid="row-tactic-detail-dummy-order">
               {dummyComparison}
             </p>
           )}
