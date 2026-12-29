@@ -2078,7 +2078,7 @@ pub(crate) fn unit_is_healthy_for_damage(unit: &PlayerUnit) -> bool {
 /// In a Maze or Labyrinth (`CombatContext::MazeOrLabyrinth` or when
 /// `allowed_unit_instance_id` is set), only the single chosen unit may be used
 /// (and if no unit was chosen, no unit — including Bonds of Loyalty — may be used).
-pub(crate) fn is_unit_allowed_in_combat(
+pub fn is_unit_allowed_in_combat(
     combat: &CombatState,
     player: &PlayerState,
     unit_instance_id: &str,
