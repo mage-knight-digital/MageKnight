@@ -1702,6 +1702,19 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "bfloat16"):
                 ReinforcePolicy(PolicyGradientConfig(device="cuda", use_bf16=True))
 
+            # Explicit multi-GPU index (cuda:1) must scope capability check to cuda:1.
+            selected_devices: list[torch.device] = []
+
+            @contextlib.contextmanager
+            def recording_cuda_device(dev: torch.device):
+                selected_devices.append(dev)
+                yield
+
+            with patch("torch.cuda.device", side_effect=recording_cuda_device):
+                with self.assertRaisesRegex(RuntimeError, "bfloat16"):
+                    ReinforcePolicy(PolicyGradientConfig(device="cuda:1", use_bf16=True))
+            self.assertEqual(selected_devices, [torch.device("cuda:1")])
+
             with tempfile.TemporaryDirectory() as tmpdir:
                 run_dir = Path(tmpdir) / "should_not_exist_bf16"
                 stderr = io.StringIO()
@@ -1746,6 +1759,7 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
     def test_bf16_outputs_are_unconditionally_upcast_to_float32_before_sampling_and_loss(
         self,
     ) -> None:
+        import contextlib
         from mk_python import PyVecEnv
         from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
 
@@ -1762,13 +1776,19 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
         self.assertEqual(amp_values.dtype, torch.float32)
         self.assertTrue(torch.isfinite(amp_values).all())
 
-        # 2. Even if forward_batch returned raw bfloat16 tensors, ReinforcePolicy upcasts
-        #    before log_softmax, multinomial, ratios, PPO clip, entropy, and MSE critic loss.
+        # 2. All four batched policy boundaries enter CUDA bf16 autocast when _use_bf16 is enabled
+        #    and upcast returned bfloat16 tensors to float32 before log_softmax/multinomial/loss.
         orig_forward_batch = policy._network.forward_batch
         observed_log_softmax_dtypes: list[torch.dtype] = []
         observed_mse_dtypes: list[tuple[torch.dtype, torch.dtype]] = []
+        observed_autocast_calls: list[tuple[str, torch.dtype, bool]] = []
         orig_log_softmax = torch.log_softmax
         orig_mse_loss = torch.nn.functional.mse_loss
+
+        @contextlib.contextmanager
+        def spy_autocast(device_type: str, dtype: torch.dtype, enabled: bool = True):
+            observed_autocast_calls.append((device_type, dtype, enabled))
+            yield
 
         def bf16_forward_batch(batch_dict: dict, device: torch.device):
             logits, values = orig_forward_batch(batch_dict, device)
@@ -1789,26 +1809,35 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
         ]
         rollout = RolloutBatch.from_transitions(transitions, [0.5, -0.5], [1.0, 0.5])
 
-        with (
-            patch.object(policy._network, "forward_batch", side_effect=bf16_forward_batch),
-            patch("torch.log_softmax", side_effect=spy_log_softmax),
-            patch("torch.nn.functional.mse_loss", side_effect=spy_mse_loss),
-        ):
-            actions, log_probs, values = policy.choose_actions_batch(batch)
-            self.assertEqual(actions.shape, (2,))
-            self.assertEqual(log_probs.dtype, torch.empty(0, dtype=torch.float32).numpy().dtype)
-            self.assertEqual(values.dtype, torch.empty(0, dtype=torch.float32).numpy().dtype)
+        policy._use_bf16 = True
+        try:
+            with (
+                patch("torch.amp.autocast", side_effect=spy_autocast),
+                patch.object(policy._network, "forward_batch", side_effect=bf16_forward_batch),
+                patch("torch.log_softmax", side_effect=spy_log_softmax),
+                patch("torch.nn.functional.mse_loss", side_effect=spy_mse_loss),
+            ):
+                actions, log_probs, values = policy.choose_actions_batch(batch)
+                self.assertEqual(actions.shape, (2,))
+                self.assertEqual(log_probs.dtype, torch.empty(0, dtype=torch.float32).numpy().dtype)
+                self.assertEqual(values.dtype, torch.empty(0, dtype=torch.float32).numpy().dtype)
 
-            priors, search_vals = policy.evaluate_search_batch(batch)
-            self.assertEqual(priors.shape[0], 2)
-            self.assertEqual(search_vals.shape, (2,))
+                priors, search_vals = policy.evaluate_search_batch(batch)
+                self.assertEqual(priors.shape[0], 2)
+                self.assertEqual(search_vals.shape, (2,))
 
-            eval_vals = policy.evaluate_values_batch(batch)
-            self.assertEqual(eval_vals.shape, (2,))
+                eval_vals = policy.evaluate_values_batch(batch)
+                self.assertEqual(eval_vals.shape, (2,))
 
-            stats = policy.optimize_ppo_batch(rollout, ppo_epochs=1, mini_batch_size=2)
-            self.assertEqual(stats.action_count, 2)
+                stats = policy.optimize_ppo_batch(rollout, ppo_epochs=1, mini_batch_size=2)
+                self.assertEqual(stats.action_count, 2)
+        finally:
+            policy._use_bf16 = False
 
+        self.assertEqual(
+            observed_autocast_calls,
+            [("cuda", torch.bfloat16, True)] * 4,
+        )
         self.assertGreaterEqual(len(observed_log_softmax_dtypes), 2)
         self.assertTrue(all(dt == torch.float32 for dt in observed_log_softmax_dtypes))
         self.assertGreaterEqual(len(observed_mse_dtypes), 1)

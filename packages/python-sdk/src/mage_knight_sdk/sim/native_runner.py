@@ -26,6 +26,8 @@ from .reporting import (
     write_run_summary,
 )
 
+DEFAULT_SCENARIO_ID = "first_reconnaissance"
+
 
 @dataclass(frozen=True)
 class NativeRunResult:

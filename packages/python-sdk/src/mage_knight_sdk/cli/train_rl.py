@@ -15,6 +15,9 @@ import sys
 from typing import Any
 
 from mage_knight_sdk.sim.hero_selection import ALL_HEROES, resolve_hero
+from mage_knight_sdk.sim.native_runner import DEFAULT_SCENARIO_ID
+
+DEFAULT_ROLLOUT_STEPS = 128
 
 
 class RunningMeanStd:
@@ -196,7 +199,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fixed-seed", action="store_true", help="Use the same seed every episode (for memorization tests)")
     parser.add_argument("--max-steps", type=int, default=None, help="Max steps per episode (default: 10000; overrides phase max_steps under --curriculum when set)")
     parser.add_argument("--hero", default="random", help="Hero to play, or 'random' for seeded rotation (default: random)")
-    parser.add_argument("--scenario-id", default="first_reconnaissance", help="Solo scenario ID for Rust engine (default: first_reconnaissance)")
+    parser.add_argument("--scenario-id", default=DEFAULT_SCENARIO_ID, help=f"Solo scenario ID for Rust engine (default: {DEFAULT_SCENARIO_ID})")
     parser.add_argument("--expansions", nargs="*", default=None, help="Optional expansion names to enable on top of scenario defaults (e.g. lost_legion krang)")
 
     parser.add_argument("--learning-rate", type=float, default=3e-4, help="Adam learning rate")
@@ -235,7 +238,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ppo", action="store_true", help="Use PPO instead of REINFORCE")
     parser.add_argument("--batch-episodes", type=int, default=64, help="Episodes per PPO update batch (default: 64; also fallback for --num-envs)")
     parser.add_argument("--num-envs", type=int, default=None, help="Number of parallel environments for vectorized --curriculum training (default: falls back to --batch-episodes)")
-    parser.add_argument("--rollout-steps", type=int, default=None, help="Fixed rollout horizon T per PPO update for vectorized --curriculum training (default: 128)")
+    parser.add_argument("--rollout-steps", type=int, default=None, help=f"Fixed rollout horizon T per PPO update for vectorized --curriculum training (default: {DEFAULT_ROLLOUT_STEPS})")
     parser.add_argument("--ppo-epochs", type=int, default=4, help="PPO optimization epochs per batch (default: 4)")
     parser.add_argument("--clip-epsilon", type=float, default=0.2, help="PPO clip ratio (default: 0.2)")
     parser.add_argument("--gae-lambda", type=float, default=0.95, help="GAE lambda (default: 0.95)")
@@ -397,7 +400,7 @@ def main(argv: list[str] | None = None) -> int:
     explicit_rollout_steps = args.rollout_steps
     args.episodes = explicit_episodes if explicit_episodes is not None else 100
     args.max_steps = explicit_max_steps if explicit_max_steps is not None else 10000
-    args.rollout_steps = explicit_rollout_steps if explicit_rollout_steps is not None else 128
+    args.rollout_steps = explicit_rollout_steps if explicit_rollout_steps is not None else DEFAULT_ROLLOUT_STEPS
 
     if args.episodes < 1:
         print("--episodes must be >= 1", file=sys.stderr)
@@ -625,7 +628,7 @@ def _train_native_sequential(
     """Native Rust engine training loop — no WebSocket server needed."""
     from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game
 
-    scenario_id = str(getattr(args, "scenario_id", "first_reconnaissance"))
+    scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
     enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
 
     for episode in range(args.episodes):
@@ -722,7 +725,7 @@ def _train_ppo_native(
     reward_normalizer = RunningMeanStd()
     if resume_reward_normalizer_state is not None:
         reward_normalizer.load_state_dict(resume_reward_normalizer_state)
-    scenario_id = str(getattr(args, "scenario_id", "first_reconnaissance"))
+    scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
     enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
 
     while episode_num < args.episodes:
@@ -950,10 +953,10 @@ def _train_curriculum(
     if resume_reward_normalizer_state is not None:
         reward_normalizer.load_state_dict(resume_reward_normalizer_state)
     hero = _resolve_curriculum_hero(schedule, args.hero)
-    rollout_steps = int(getattr(args, "rollout_steps", 128))
+    rollout_steps = int(getattr(args, "rollout_steps", DEFAULT_ROLLOUT_STEPS))
     num_envs_arg = getattr(args, "num_envs", None)
     num_envs = int(num_envs_arg) if num_envs_arg is not None else int(args.batch_episodes)
-    scenario_id = str(getattr(args, "scenario_id", "first_reconnaissance"))
+    scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
     enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
 
     for phase_idx, phase in enumerate(schedule.phases):

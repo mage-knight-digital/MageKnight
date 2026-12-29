@@ -25,7 +25,12 @@ from .features import (
     STATE_SCALAR_DIM,
     UNIT_SCALAR_DIM,
 )
-from .policy_gradient import ReinforcePolicy, Transition
+from .policy_gradient import (
+    ReinforcePolicy,
+    Transition,
+    compute_gae_arrays,
+    expand_csr_gather_indices,
+)
 from .rewards import (
     EpisodeRewardAccumulator,
     RewardBreakdown,
@@ -383,15 +388,8 @@ class RolloutBatch:
                 end_2d = cum_flat.view(bs, max_m)
                 mb_target_offsets_2d = torch.cat([start_2d, end_2d[:, -1:]], dim=1)
 
-                slot_idx = torch.repeat_interleave(
-                    torch.arange(bs * max_m, dtype=torch.long),
-                    t_counts_flat,
-                )
-                local_pos = torch.arange(total_mb_targets, dtype=torch.long) - start_flat[slot_idx]
-                src_starts = t_starts.reshape(-1)[slot_idx]
-                mb_target_ids_cpu = self._action_target_ids_t[src_starts + local_pos].to(
-                    dtype=torch.long,
-                )
+                _, gather_idx = expand_csr_gather_indices(t_starts.reshape(-1), t_counts_flat)
+                mb_target_ids_cpu = self._action_target_ids_t[gather_idx].to(dtype=torch.long)
                 mb_target_offsets = mb_target_offsets_2d.reshape(-1).to(
                     device=device, non_blocking=True,
                 )
@@ -686,11 +684,12 @@ class _RolloutBuilder:
             self._target_count_chunks.append(compact_t_counts)
             total_t = int(compact_t_counts.sum())
             if total_t > 0:
-                slot_idx = np.repeat(np.arange(k_act, dtype=np.int64), compact_t_counts)
-                slot_base = np.cumsum(compact_t_counts, dtype=np.int64) - compact_t_counts
-                local_pos = np.arange(total_t, dtype=np.int64) - slot_base[slot_idx]
+                _, gather_idx = expand_csr_gather_indices(
+                    torch.as_tensor(t_starts, dtype=torch.long),
+                    torch.as_tensor(compact_t_counts, dtype=torch.long),
+                )
                 self._target_id_chunks.append(
-                    target_ids_step[t_starts[slot_idx] + local_pos].astype(np.int32, copy=False),
+                    target_ids_step[gather_idx.numpy()].astype(np.int32, copy=False),
                 )
 
     def build(self, final_values: np.ndarray) -> RolloutBatch:
@@ -1098,51 +1097,17 @@ def compute_gae_matrix(
     *,
     rewards: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Vectorized GAE over a (T, N) RolloutBatch with exact horizon & truncation semantics.
-
-    At step ``t`` for env ``i``:
-    - Natural end (``done & ~truncated & ~panicked``): ``next_value = 0.0``, ``next_nonterminal = 0.0``.
-    - Artificial truncation (``done & truncated & ~panicked``):
-      ``next_value = bootstrap_values[t, i]`` (pre-reset state, even at ``t == T - 1``),
-      ``next_nonterminal = 0.0``.
-    - Panicked (``panicked``): ``next_value = 0.0``, ``next_nonterminal = 0.0``,
-      and crashed episode segment is zeroed out via ``valid_mask``.
-    - Ongoing (``~done``): ``next_value = values[t + 1, i]`` if ``t < T - 1`` else
-      ``final_values[i]``, ``next_nonterminal = 1.0``.
-    """
-    rew = np.asarray(batch.rewards if rewards is None else rewards, dtype=np.float64)
-    vals = batch.values.astype(np.float64, copy=False)
-    dones = batch.dones
-    truncated = batch.truncated
-    panicked = batch.panicked
-    bootstraps = batch.bootstrap_values.astype(np.float64, copy=False)
-    final_vals = batch.final_values.astype(np.float64, copy=False)
-
-    t_steps, n_envs = rew.shape
-    advantages = np.zeros((t_steps, n_envs), dtype=np.float64)
-    gae = np.zeros(n_envs, dtype=np.float64)
-
-    for t in range(t_steps - 1, -1, -1):
-        done_t = dones[t]
-        trunc_t = truncated[t]
-        panic_t = panicked[t]
-        done_or_panic = done_t | panic_t
-
-        ongoing_next = final_vals if t == t_steps - 1 else vals[t + 1]
-        is_trunc_bootstrap = done_t & trunc_t & ~panic_t
-        next_value = np.where(
-            ~done_or_panic,
-            ongoing_next,
-            np.where(is_trunc_bootstrap, bootstraps[t], 0.0),
-        )
-        next_nonterminal = (~done_or_panic).astype(np.float64)
-
-        delta = rew[t] + gamma * next_value - vals[t]
-        gae = delta + gamma * gae_lambda * next_nonterminal * gae
-        advantages[t] = gae
-
-    returns = advantages + vals
-    valid_mask = batch.valid_mask
-    advantages = np.where(valid_mask, advantages, 0.0)
-    returns = np.where(valid_mask, returns, 0.0)
+    """Vectorized GAE over a (T, N) RolloutBatch with exact horizon & truncation semantics."""
+    advantages, returns = compute_gae_arrays(
+        rewards=batch.rewards if rewards is None else rewards,
+        values=batch.values,
+        dones=batch.dones,
+        truncated=batch.truncated,
+        panicked=batch.panicked,
+        bootstrap_values=batch.bootstrap_values,
+        final_values=batch.final_values,
+        valid_mask=batch.valid_mask,
+        gamma=gamma,
+        gae_lambda=gae_lambda,
+    )
     return advantages.astype(np.float32), returns.astype(np.float32)

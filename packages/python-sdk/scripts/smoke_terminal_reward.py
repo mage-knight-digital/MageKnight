@@ -200,7 +200,8 @@ def main() -> int:
             raise AssertionError("GAE did not use the post-step bootstrap value")
 
     # Also prove terminal fame is withheld when a truncated game has positive fame.
-    positive_fame_cases: list[CompletedEpisodeMeta] = []
+    positive_fame_cases: list[tuple[int, CompletedEpisodeMeta]] = []
+    positive_fame_batch_rewards: np.ndarray | None = None
     for attempt in range(1, 11):
         torch.manual_seed(attempt)
         positive_fame_policy = ReinforcePolicy(PolicyGradientConfig(
@@ -223,22 +224,27 @@ def main() -> int:
             max_steps=30,
             early_term_fame_step=0,
         )
+        # Map completed episodes back to their env column via initial seeds.
+        base_seed_attempt = 40_000 + (attempt - 1) * 8
         positive_fame_cases = [
-            meta
+            (meta.seed - base_seed_attempt, meta)
             for meta in positive_fame_truncations.episode_metas
-            if meta.total_fame_delta > 0
+            if meta.total_fame_delta > 0 and 0 <= (meta.seed - base_seed_attempt) < 8
         ]
         if positive_fame_cases:
+            positive_fame_batch_rewards = positive_fame_truncations.batch.rewards
             break
-    if not positive_fame_cases:
+    if not positive_fame_cases or positive_fame_batch_rewards is None:
         raise AssertionError("positive-fame truncation fixture did not produce fame")
-    for meta in positive_fame_cases:
+    for env_i, meta in positive_fame_cases:
         if meta.termination_cause != "hard_limit":
             raise AssertionError("positive-fame fixture did not hit its hard limit")
         if not math.isclose(meta.reward_breakdown.terminal_fame, 0.0):
             raise AssertionError("truncation incorrectly received terminal fame")
         if not math.isclose(meta.total_reward, 0.0):
             raise AssertionError("truncation incorrectly received a natural terminal bonus")
+        if not np.allclose(positive_fame_batch_rewards[:, env_i], 0.0):
+            raise AssertionError("truncation batch rewards were contaminated by natural bonuses")
 
     early = _collect(
         policy,
@@ -262,6 +268,8 @@ def main() -> int:
         raise AssertionError("early cutoff was not classified distinctly")
     if any(not math.isclose(meta.total_reward, 0.0) for meta in early.episode_metas):
         raise AssertionError("early cutoff incorrectly received a hard-limit penalty")
+    if not np.allclose(early.batch.rewards, 0.0):
+        raise AssertionError("early cutoff batch rewards were contaminated by a hard-limit penalty")
 
     # Exercise the actual NDJSON/TensorBoard writers and compare their fame units.
     first_meta = treatment.episode_metas[0]

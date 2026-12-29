@@ -1419,33 +1419,50 @@ class CurriculumHeroValidationTest(unittest.TestCase):
                 self.assertEqual(captured_schedules[0].hero, "random")
 
     def test_cli_vectorized_flags_scenario_expansions_rollout_steps_and_num_envs(self) -> None:
+        from unittest.mock import patch
+        import mk_python
         from mage_knight_sdk.cli.train_rl import main
+
+        real_vec_env = mk_python.PyVecEnv
+        recorded_vec_kwargs: list[dict[str, Any]] = []
+
+        def recording_vec_env(*args: Any, **kwargs: Any) -> Any:
+            recorded_vec_kwargs.append(dict(kwargs))
+            return real_vec_env(*args, **kwargs)
 
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "solo_conquest_run"
-            rc = main([
-                "--ppo",
-                "--curriculum", "default",
-                "--scenario-id", "solo_conquest",
-                "--expansions", "krang",
-                "--hero", "random",
-                "--num-envs", "4",
-                "--rollout-steps", "4",
-                "--episodes", "4",
-                "--max-steps", "4",
-                "--ppo-epochs", "1",
-                "--mini-batch-size", "8",
-                "--early-term-fame-step", "0",
-                "--no-combat-oracle",
-                "--no-commerce-oracle",
-                "--device", "cpu",
-                "--hidden-size", "32",
-                "--embedding-dim", "8",
-                "--d-model", "32",
-                "--checkpoint-dir", str(run_dir),
-                "--no-final-checkpoint",
-            ])
+            with patch.object(mk_python, "PyVecEnv", side_effect=recording_vec_env):
+                rc = main([
+                    "--ppo",
+                    "--curriculum", "default",
+                    "--scenario-id", "solo_conquest",
+                    "--expansions", "krang",
+                    "--hero", "random",
+                    "--num-envs", "4",
+                    "--rollout-steps", "4",
+                    "--episodes", "4",
+                    "--max-steps", "4",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--early-term-fame-step", "0",
+                    "--no-combat-oracle",
+                    "--no-commerce-oracle",
+                    "--device", "cpu",
+                    "--hidden-size", "32",
+                    "--embedding-dim", "8",
+                    "--d-model", "32",
+                    "--checkpoint-dir", str(run_dir),
+                    "--no-final-checkpoint",
+                ])
             self.assertEqual(rc, 0)
+            self.assertEqual(len(recorded_vec_kwargs), 1)
+            self.assertEqual(recorded_vec_kwargs[0]["scenario_id"], "solo_conquest")
+            self.assertEqual(recorded_vec_kwargs[0]["enabled_expansions"], ["krang"])
+            self.assertEqual(recorded_vec_kwargs[0]["hero"], "random")
+            self.assertEqual(recorded_vec_kwargs[0]["num_envs"], 4)
+            self.assertEqual(recorded_vec_kwargs[0]["max_steps"], 4)
+
             manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["cli"]["scenario_id"], "solo_conquest")
             self.assertEqual(manifest["cli"]["expansions"], ["krang"])
@@ -1463,6 +1480,8 @@ class CurriculumHeroValidationTest(unittest.TestCase):
     def test_cli_non_curriculum_forwards_scenario_expansions_and_rejects_vec_only_flags(self) -> None:
         import contextlib
         import io
+        from unittest.mock import patch
+        import mk_python
         from mage_knight_sdk.cli.train_rl import main
 
         # 1. --num-envs and --rollout-steps fail fast on non-curriculum paths before mkdir.
@@ -1481,29 +1500,46 @@ class CurriculumHeroValidationTest(unittest.TestCase):
                 self.assertIn("require vectorized --curriculum", stderr.getvalue())
                 self.assertFalse(run_dir.exists())
 
-        # 2. --scenario-id and --expansions work on native sequential PPO (not silently ignored).
-        with tempfile.TemporaryDirectory() as tmp:
-            run_dir = Path(tmp) / "native_solo_conquest"
-            rc = main([
-                "--ppo",
-                "--scenario-id", "solo_conquest",
-                "--expansions", "krang",
-                "--episodes", "1",
-                "--batch-episodes", "1",
-                "--ppo-epochs", "1",
-                "--max-steps", "3",
-                "--hero", "krang",
-                "--device", "cpu",
-                "--hidden-size", "32",
-                "--embedding-dim", "8",
-                "--d-model", "32",
-                "--checkpoint-dir", str(run_dir),
-                "--no-final-checkpoint",
-            ])
-            self.assertEqual(rc, 0)
-            lines = (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
-            self.assertEqual(len(lines), 1)
-            self.assertEqual(json.loads(lines[0])["outcome"], "max_steps")
+        # 2. --scenario-id and --expansions reach GameEngine on both native PPO and REINFORCE.
+        real_engine = mk_python.GameEngine
+        for mode_label, extra_flags in (
+            ("native_ppo", ["--ppo", "--batch-episodes", "1", "--ppo-epochs", "1"]),
+            ("native_reinforce", []),
+        ):
+            recorded_engine_kwargs: list[dict[str, Any]] = []
+
+            def recording_engine(*args: Any, **kwargs: Any) -> Any:
+                recorded_engine_kwargs.append(dict(kwargs))
+                return real_engine(*args, **kwargs)
+
+            with self.subTest(mode=mode_label), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / mode_label
+                with patch(
+                    "mage_knight_sdk.sim.rl.native_rl_runner._get_engine_class",
+                    return_value=recording_engine,
+                ):
+                    rc = main([
+                        *extra_flags,
+                        "--scenario-id", "solo_conquest",
+                        "--expansions", "krang",
+                        "--episodes", "1",
+                        "--max-steps", "3",
+                        "--hero", "krang",
+                        "--device", "cpu",
+                        "--hidden-size", "32",
+                        "--embedding-dim", "8",
+                        "--d-model", "32",
+                        "--checkpoint-dir", str(run_dir),
+                        "--no-final-checkpoint",
+                    ])
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(recorded_engine_kwargs), 1)
+                self.assertEqual(recorded_engine_kwargs[0]["scenario_id"], "solo_conquest")
+                self.assertEqual(recorded_engine_kwargs[0]["enabled_expansions"], ["krang"])
+                self.assertEqual(recorded_engine_kwargs[0]["hero"], "krang")
+                lines = (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(lines), 1)
+                self.assertEqual(json.loads(lines[0])["outcome"], "max_steps")
 
     def test_builtin_curriculum_explicit_hero_updates_banner_and_manifest(self) -> None:
         import contextlib

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+import contextlib
 from dataclasses import asdict, dataclass
 import os
 from pathlib import Path
@@ -258,20 +260,93 @@ class Transition:
     bootstrap_value: float | None = None
 
 
-def _to_float_tensor(value: Any, device: torch.device) -> torch.Tensor:
-    """Zero-copy wrap arrays/tensors and move to device as float32 only when needed."""
+def _to_tensor(value: Any, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    """Zero-copy wrap arrays/tensors and move/cast only when needed."""
     tensor = torch.as_tensor(value)
-    if tensor.dtype != torch.float32 or tensor.device != device:
-        tensor = tensor.to(device=device, dtype=torch.float32)
+    if tensor.dtype != dtype or tensor.device != device:
+        tensor = tensor.to(device=device, dtype=dtype)
     return tensor
+
+
+def _to_float_tensor(value: Any, device: torch.device) -> torch.Tensor:
+    return _to_tensor(value, device, torch.float32)
 
 
 def _to_long_tensor(value: Any, device: torch.device) -> torch.Tensor:
-    """Zero-copy wrap arrays/tensors and move to device as int64 only when needed."""
-    tensor = torch.as_tensor(value)
-    if tensor.dtype != torch.long or tensor.device != device:
-        tensor = tensor.to(device=device, dtype=torch.long)
-    return tensor
+    return _to_tensor(value, device, torch.long)
+
+
+def _cuda_device_context(device: torch.device) -> contextlib.AbstractContextManager[Any]:
+    if device.type == "cuda" and device.index is not None:
+        return torch.cuda.device(device)
+    return contextlib.nullcontext()
+
+
+def expand_csr_gather_indices(
+    starts: torch.Tensor,
+    counts: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Expand per-slot CSR ``(starts, counts)`` into flat ``(slot_idx, gather_idx)`` pairs."""
+    device = counts.device
+    slot_idx = torch.repeat_interleave(
+        torch.arange(counts.shape[0], device=device, dtype=torch.long),
+        counts,
+    )
+    if slot_idx.numel() == 0:
+        return slot_idx, slot_idx
+    slot_base = counts.cumsum(0) - counts
+    local_pos = (
+        torch.arange(slot_idx.shape[0], device=device, dtype=torch.long)
+        - slot_base[slot_idx]
+    )
+    return slot_idx, starts[slot_idx] + local_pos
+
+
+def compute_gae_arrays(
+    rewards: np.ndarray,
+    values: np.ndarray,
+    dones: np.ndarray,
+    truncated: np.ndarray,
+    panicked: np.ndarray,
+    bootstrap_values: np.ndarray,
+    final_values: np.ndarray,
+    valid_mask: np.ndarray,
+    gamma: float,
+    gae_lambda: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Single vectorized GAE core shared by ``compute_gae`` and ``compute_gae_matrix``."""
+    rew = np.asarray(rewards, dtype=np.float64)
+    vals = np.asarray(values, dtype=np.float64)
+    bootstraps = np.asarray(bootstrap_values, dtype=np.float64)
+    final_vals = np.asarray(final_values, dtype=np.float64)
+
+    t_steps, n_envs = rew.shape
+    advantages = np.zeros((t_steps, n_envs), dtype=np.float64)
+    gae = np.zeros(n_envs, dtype=np.float64)
+
+    for t in range(t_steps - 1, -1, -1):
+        done_t = dones[t]
+        trunc_t = truncated[t]
+        panic_t = panicked[t]
+        done_or_panic = done_t | panic_t
+
+        ongoing_next = final_vals if t == t_steps - 1 else vals[t + 1]
+        is_trunc_bootstrap = done_t & trunc_t & ~panic_t
+        next_value = np.where(
+            ~done_or_panic,
+            ongoing_next,
+            np.where(is_trunc_bootstrap, bootstraps[t], 0.0),
+        )
+        next_nonterminal = (~done_or_panic).astype(np.float64)
+
+        delta = rew[t] + gamma * next_value - vals[t]
+        gae = delta + gamma * gae_lambda * next_nonterminal * gae
+        advantages[t] = gae
+
+    returns = advantages + vals
+    advantages = np.where(valid_mask, advantages, 0.0)
+    returns = np.where(valid_mask, returns, 0.0)
+    return advantages, returns
 
 
 def _build_encoder(input_dim: int, hidden_size: int, num_layers: int) -> nn.Sequential:
@@ -864,17 +939,9 @@ class _EmbeddingActionScoringNetwork(nn.Module):
             starts = offsets_2d[:, :-1].reshape(-1)
             ends = offsets_2d[:, 1:].reshape(-1)
             counts = (ends - starts).clamp(min=0) * action_mask.reshape(-1).to(torch.long)
-            slot_idx = torch.repeat_interleave(
-                torch.arange(n * max_m, device=device, dtype=torch.long),
-                counts,
-            )
+            slot_idx, gather_idx = expand_csr_gather_indices(starts, counts)
             if slot_idx.numel() > 0:
-                slot_base = counts.cumsum(0) - counts
-                local_pos = (
-                    torch.arange(slot_idx.shape[0], device=device, dtype=torch.long)
-                    - slot_base[slot_idx]
-                )
-                gathered_embs = self.enemy_emb(target_ids_t[starts[slot_idx] + local_pos])
+                gathered_embs = self.enemy_emb(target_ids_t[gather_idx])
                 flat_targets = torch.zeros(
                     n * max_m, emb, device=device, dtype=gathered_embs.dtype,
                 )
@@ -914,11 +981,12 @@ class ReinforcePolicy:
         self.config = config or PolicyGradientConfig()
         self._device = _resolve_device(self.config.device)
         if self.config.use_bf16 and self._device.type == "cuda":
-            if not torch.cuda.is_bf16_supported():
-                raise RuntimeError(
-                    "bf16 mixed precision (--bf16) requested, but this CUDA device "
-                    "does not support bfloat16"
-                )
+            with _cuda_device_context(self._device):
+                if not torch.cuda.is_bf16_supported():
+                    raise RuntimeError(
+                        "bf16 mixed precision (--bf16) requested, but this CUDA device "
+                        "does not support bfloat16"
+                    )
         self._use_bf16 = bool(self.config.use_bf16 and self._device.type == "cuda")
 
         self._network = _EmbeddingActionScoringNetwork(
@@ -934,6 +1002,12 @@ class ReinforcePolicy:
         self._next_reward_index = 0
         self.last_step_info: StepInfo | None = None
         self._value_normalizer = ValueNormalizer()
+
+    @contextlib.contextmanager
+    def _bf16_autocast(self) -> Iterator[None]:
+        with _cuda_device_context(self._device):
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=self._use_bf16):
+                yield
 
     def choose_action_from_encoded(
         self,
@@ -989,7 +1063,7 @@ class ReinforcePolicy:
             actions: int32, log_probs: float32, values: float32.
         """
         self._network.train()
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=self._use_bf16):
+        with self._bf16_autocast():
             logits, raw_values = self._network.forward_batch(batch_dict, self._device)
         logits = logits.float()
         raw_values = raw_values.float()
@@ -1059,7 +1133,7 @@ class ReinforcePolicy:
         self._network.eval()
         try:
             with torch.inference_mode():
-                with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=self._use_bf16):
+                with self._bf16_autocast():
                     logits, raw_values = self._network.forward_batch(batch_dict, self._device)
                 logits = logits.float()
                 raw_values = raw_values.float()
@@ -1086,7 +1160,7 @@ class ReinforcePolicy:
         self._network.eval()
         try:
             with torch.inference_mode():
-                with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=self._use_bf16):
+                with self._bf16_autocast():
                     _, raw_values = self._network.forward_batch(batch_dict, self._device)
                 values = self._value_normalizer.denormalize(raw_values.float())
         finally:
@@ -1277,7 +1351,7 @@ class ReinforcePolicy:
                 self._optimizer.zero_grad(set_to_none=True)
 
                 minibatch = rollout_batch.slice_minibatch(rollout_idx, self._device)
-                with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=self._use_bf16):
+                with self._bf16_autocast():
                     logits, values = net.forward_batch(minibatch, self._device)
                 logits = logits.float()
                 values = values.float()
@@ -1500,56 +1574,53 @@ def compute_gae(
 ) -> tuple[list[Transition], list[float], list[float]]:
     """Compute GAE advantages and target returns for collected episodes.
 
-    Args:
-        episodes: list of episode transition lists.
-        gamma: discount factor.
-        gae_lambda: GAE lambda parameter.
-        terminated: per-episode flag, True if episode ended naturally,
-                    False if truncated (hit max_steps). If None, all episodes
-                    are assumed to be terminated (backwards compatible).
-
-    Returns (flat_transitions, advantages, returns) — all aligned lists.
+    Delegates to the shared ``compute_gae_arrays`` kernel so episodic and
+    fixed-horizon matrix GAE use one single-source-of-truth recurrence.
     """
     all_transitions: list[Transition] = []
-    all_advantages: list[float] = []
-    all_returns: list[float] = []
+    dones_list: list[bool] = []
+    trunc_list: list[bool] = []
+    bootstraps_list: list[float] = []
 
     for ep_idx, episode in enumerate(episodes):
         if not episode:
             continue
-        values = [t.value for t in episode]
-        rewards = [t.reward for t in episode]
-        n = len(episode)
-
-        # For truncated episodes, bootstrap from critic's last value estimate
-        # instead of assuming 0.0 (which systematically undervalues long episodes)
         ep_terminated = True if terminated is None else terminated[ep_idx]
+        bootstrap_value = 0.0
+        if not ep_terminated:
+            if episode[-1].bootstrap_value is None:
+                raise ValueError(
+                    "truncated episode is missing its post-step bootstrap value"
+                )
+            bootstrap_value = float(episode[-1].bootstrap_value)
 
-        advantages = [0.0] * n
-        gae = 0.0
-        for t in reversed(range(n)):
-            if t == n - 1:
-                if ep_terminated:
-                    next_value = 0.0
-                else:
-                    bootstrap_value = episode[-1].bootstrap_value
-                    if bootstrap_value is None:
-                        raise ValueError(
-                            "truncated episode is missing its post-step bootstrap value"
-                        )
-                    next_value = bootstrap_value
-            else:
-                next_value = values[t + 1]
-            delta = rewards[t] + gamma * next_value - values[t]
-            gae = delta + gamma * gae_lambda * gae
-            advantages[t] = gae
-
-        returns = [adv + val for adv, val in zip(advantages, values)]
+        n = len(episode)
         all_transitions.extend(episode)
-        all_advantages.extend(advantages)
-        all_returns.extend(returns)
+        dones_list.extend([False] * (n - 1) + [True])
+        trunc_list.extend([False] * (n - 1) + [not ep_terminated])
+        bootstraps_list.extend([0.0] * (n - 1) + [bootstrap_value])
 
-    return all_transitions, all_advantages, all_returns
+    if not all_transitions:
+        return [], [], []
+
+    t_len = len(all_transitions)
+    adv_arr, ret_arr = compute_gae_arrays(
+        rewards=np.asarray([tr.reward for tr in all_transitions], dtype=np.float64).reshape(t_len, 1),
+        values=np.asarray([tr.value for tr in all_transitions], dtype=np.float64).reshape(t_len, 1),
+        dones=np.asarray(dones_list, dtype=np.bool_).reshape(t_len, 1),
+        truncated=np.asarray(trunc_list, dtype=np.bool_).reshape(t_len, 1),
+        panicked=np.zeros((t_len, 1), dtype=np.bool_),
+        bootstrap_values=np.asarray(bootstraps_list, dtype=np.float64).reshape(t_len, 1),
+        final_values=np.zeros((1,), dtype=np.float64),
+        valid_mask=np.ones((t_len, 1), dtype=np.bool_),
+        gamma=gamma,
+        gae_lambda=gae_lambda,
+    )
+    return (
+        all_transitions,
+        adv_arr.reshape(-1).tolist(),
+        ret_arr.reshape(-1).tolist(),
+    )
 
 
 def _resolve_device(requested: str) -> torch.device:
