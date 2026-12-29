@@ -16,7 +16,7 @@ import numpy as np
 import torch
 
 from ... import termination_codes
-from .entity_transformer import _read_step_field
+from .entity_transformer import _read_step_field, expand_csr_gather_indices
 from .features import (
     ACTION_ID_COUNT,
     ACTION_SCALAR_DIM,
@@ -29,7 +29,6 @@ from .policy_gradient import (
     ReinforcePolicy,
     Transition,
     compute_gae_arrays,
-    expand_csr_gather_indices,
 )
 from .rewards import (
     EpisodeRewardAccumulator,

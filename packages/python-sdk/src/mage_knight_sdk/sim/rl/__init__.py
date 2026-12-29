@@ -1,6 +1,12 @@
 """Reinforcement-learning utilities for Mage Knight simulation training."""
 
-from .entity_transformer import DistributionalValueHead, encoded_step_to_batch_dict
+from .entity_transformer import (
+    DistributionalValueHead,
+    EntityTransformerNetwork,
+    PointerActionHead,
+    PreLNTransformerBlock,
+    encoded_step_to_batch_dict,
+)
 from .features import ActionFeatures, EncodedStep, EncodedStepV2, StateFeatures
 from .mcts import BatchedMCTS, MCTSConfig, MCTSNode, MCTSSearchReport, MCTSTree
 from .native_rl_runner import (
@@ -11,6 +17,8 @@ from .native_rl_runner import (
 )
 from .policy_gradient import (
     CHECKPOINT_ARCH_VERSION,
+    CHECKPOINT_ENCODING_VERSION,
+    CHECKPOINT_VOCABULARY_VERSION,
     OptimizationStats,
     PolicyGradientConfig,
     ReinforcePolicy,
@@ -45,10 +53,13 @@ __all__ = [
     "BatchedMCTS",
     "CARD_VOCAB",
     "CHECKPOINT_ARCH_VERSION",
+    "CHECKPOINT_ENCODING_VERSION",
+    "CHECKPOINT_VOCABULARY_VERSION",
     "DistributionalValueHead",
     "ENEMY_VOCAB",
     "EncodedStep",
     "EncodedStepV2",
+    "EntityTransformerNetwork",
     "EpisodeRewardAccumulator",
     "EpisodeTrainingStats",
     "MODE_VOCAB",
@@ -58,7 +69,9 @@ __all__ = [
     "MCTSTree",
     "NativeRunResult",
     "OptimizationStats",
+    "PointerActionHead",
     "PolicyGradientConfig",
+    "PreLNTransformerBlock",
     "ReinforcePolicy",
     "RewardBreakdown",
     "RewardConfig",
