@@ -523,6 +523,13 @@ fn extract_combat(
         });
         let can_attack = can_attack_player(combat, enemy, &player.id, &state.active_modifiers);
 
+        let element_one_hot = |element: Element| match element {
+            Element::Physical => [1.0, 0.0, 0.0, 0.0],
+            Element::Fire => [0.0, 1.0, 0.0, 0.0],
+            Element::Ice => [0.0, 0.0, 1.0, 0.0],
+            Element::ColdFire => [0.0, 0.0, 0.0, 1.0],
+        };
+
         let (
             attack_damage,
             elem_oh,
@@ -535,63 +542,98 @@ fn extract_combat(
         ) = match def {
             Some(d) => {
                 let num_attacks = attack_count(d);
-                if num_attacks == 0 {
-                    // Summon-only levels have an empty attack list and no element to encode.
-                    (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                } else {
-                    let idx = (0..num_attacks)
-                        .find(|&i| !enemy.attack_is_prevented(i))
-                        .unwrap_or(0);
-                    let atk = effective_enemy_attack(
-                        combat,
-                        enemy,
-                        d,
-                        idx,
-                        &state.active_modifiers,
-                        &player.id,
-                    );
-                    let elem_oh = match atk.element {
-                        Element::Physical => [1.0, 0.0, 0.0, 0.0],
-                        Element::Fire => [0.0, 1.0, 0.0, 0.0],
-                        Element::Ice => [0.0, 0.0, 1.0, 0.0],
-                        Element::ColdFire => [0.0, 0.0, 0.0, 1.0],
-                    };
-                    let eff_block_elems = effective_block_elements_for_enemy(
-                        &acc.block_elements,
-                        d,
-                        &state.active_modifiers,
-                        &player.id,
-                    );
-                    let block_res =
-                        evaluate_block(&eff_block_elems, atk.damage, atk.element, atk.is_swift);
-                    let eff_b = block_res.effective_block as f32;
-                    let req_b = block_res.required as f32;
-                    // Match `mk_engine::legal_actions::combat::enumerate_block_declarations`:
-                    // requires `can_attack_player` and non-zero effective block elements.
-                    let can_b = f32::from(
-                        can_attack
-                            && eff_block_elems.total() > 0
-                            && !enemy.attack_is_prevented(idx)
-                            && (atk.damage > 0 || atk.reduced_to_zero)
-                            && block_res.success,
-                    );
-                    let prog_b = if block_res.required > 0 {
-                        (eff_b / req_b).min(1.0)
-                    } else if can_attack && atk.reduced_to_zero {
-                        1.0
-                    } else {
-                        0.0
-                    };
-                    (
-                        atk.damage as f32,
-                        elem_oh,
-                        f32::from(atk.is_swift),
-                        f32::from(atk.is_brutal),
-                        eff_b,
-                        can_b,
-                        req_b,
-                        prog_b,
-                    )
+                match combat.phase {
+                    CombatPhase::RangedSiege | CombatPhase::Block => {
+                        if let Some(idx) =
+                            (0..num_attacks).find(|&i| !enemy.attack_is_prevented(i))
+                        {
+                            let atk = effective_enemy_attack(
+                                combat,
+                                enemy,
+                                d,
+                                idx,
+                                &state.active_modifiers,
+                                &player.id,
+                            );
+                            let elem_oh = element_one_hot(atk.element);
+                            let eff_block_elems = effective_block_elements_for_enemy(
+                                &acc.block_elements,
+                                d,
+                                &state.active_modifiers,
+                                &player.id,
+                            );
+                            let block_res = evaluate_block(
+                                &eff_block_elems,
+                                atk.damage,
+                                atk.element,
+                                atk.is_swift,
+                            );
+                            let eff_b = block_res.effective_block as f32;
+                            let req_b = block_res.required as f32;
+                            // Match `mk_engine::legal_actions::combat::enumerate_block_declarations`:
+                            // requires `can_attack_player` and non-zero effective block elements.
+                            let can_b = f32::from(
+                                can_attack
+                                    && eff_block_elems.total() > 0
+                                    && (atk.damage > 0 || atk.reduced_to_zero)
+                                    && block_res.success,
+                            );
+                            let prog_b = if block_res.required > 0 {
+                                (eff_b / req_b).min(1.0)
+                            } else if can_attack && atk.reduced_to_zero {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                            (
+                                atk.damage as f32,
+                                elem_oh,
+                                f32::from(atk.is_swift),
+                                f32::from(atk.is_brutal),
+                                eff_b,
+                                can_b,
+                                req_b,
+                                prog_b,
+                            )
+                        } else {
+                            // Summon-only enemy or every attack already blocked/cancelled.
+                            (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+                        }
+                    }
+                    CombatPhase::AssignDamage => {
+                        if can_attack {
+                            if let Some(atk) = (0..num_attacks)
+                                .filter(|&i| enemy.attack_awaits_assignment(i))
+                                .map(|i| {
+                                    effective_enemy_attack(
+                                        combat,
+                                        enemy,
+                                        d,
+                                        i,
+                                        &state.active_modifiers,
+                                        &player.id,
+                                    )
+                                })
+                                .find(|atk| atk.remaining_damage() > 0)
+                            {
+                                (
+                                    atk.remaining_damage() as f32,
+                                    element_one_hot(atk.element),
+                                    f32::from(atk.is_swift),
+                                    f32::from(atk.is_brutal),
+                                    0.0,
+                                    0.0,
+                                    0.0,
+                                    0.0,
+                                )
+                            } else {
+                                (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+                            }
+                        } else {
+                            (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+                        }
+                    }
+                    CombatPhase::Attack => (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
                 }
             }
             None => (0.0, [0.0; 4], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
@@ -602,18 +644,38 @@ fn extract_combat(
             total_armor += armor;
             if let Some(d) = def {
                 if can_attack {
-                    for i in 0..attack_count(d) {
-                        if !enemy.attack_is_prevented(i) {
-                            total_attack += effective_enemy_attack(
-                                combat,
-                                enemy,
-                                d,
-                                i,
-                                &state.active_modifiers,
-                                &player.id,
-                            )
-                            .damage;
+                    match combat.phase {
+                        CombatPhase::RangedSiege | CombatPhase::Block => {
+                            for i in 0..attack_count(d) {
+                                if !enemy.attack_is_prevented(i) {
+                                    total_attack += effective_enemy_attack(
+                                        combat,
+                                        enemy,
+                                        d,
+                                        i,
+                                        &state.active_modifiers,
+                                        &player.id,
+                                    )
+                                    .damage;
+                                }
+                            }
                         }
+                        CombatPhase::AssignDamage => {
+                            for i in 0..attack_count(d) {
+                                if enemy.attack_awaits_assignment(i) {
+                                    total_attack += effective_enemy_attack(
+                                        combat,
+                                        enemy,
+                                        d,
+                                        i,
+                                        &state.active_modifiers,
+                                        &player.id,
+                                    )
+                                    .remaining_damage();
+                                }
+                            }
+                        }
+                        CombatPhase::Attack => {}
                     }
                 }
             }
@@ -1591,6 +1653,126 @@ mod tests {
         // Attack 0 is now prevented -> representative attack advances to attack 1 (Fire 2); total_attack = 4.
         assert_eq!(after.combat_enemy_scalars[0][2..6], [0.0, 1.0, 0.0, 0.0], "representative attack advances to attack 1 (Fire)");
         assert_eq!(after.scalars[42], scale(4.0, 20.0), "total_attack sums remaining unprevented attacks = 4");
+    }
+
+    #[test]
+    fn state_encoder_zeros_prevented_attacks_and_tracks_pending_assign_damage() {
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
+        use mk_types::enums::{CombatPhase, Faction, RoundPhase};
+        use mk_types::ids::EnemyTokenId;
+
+        // 1. When all attacks on an enemy are blocked/cancelled, attack & block readout fields must be 0.
+        let mut blk_state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut blk_state);
+        blk_state.round_phase = RoundPhase::PlayerTurns;
+        let leader_entry = CombatEnemyEntry::faction_leader(Faction::Elementalist, 1, None, true);
+        execute_enter_combat_entries(
+            &mut blk_state,
+            0,
+            &[leader_entry],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        {
+            let combat = blk_state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Block;
+            combat.enemies[0].attacks_blocked = vec![true, false, true];
+            combat.enemies[0].attacks_cancelled = vec![false, true, false];
+            combat.enemies[0].is_blocked = true;
+        }
+        blk_state.players[0].combat_accumulator.block_elements.cold_fire = 6;
+
+        let f_all_prevented = encode_state(&blk_state, 0);
+        let e_prev = &f_all_prevented.combat_enemy_scalars[0];
+        assert_eq!(e_prev[1], 0.0, "fully prevented enemy must report 0 attack_damage");
+        assert_eq!(e_prev[2..6], [0.0; 4], "fully prevented enemy must report zero element one-hot");
+        assert_eq!(e_prev[11], 0.0, "fully prevented enemy must report 0 is_swift");
+        assert_eq!(e_prev[12], 0.0, "fully prevented enemy must report 0 is_brutal");
+        assert_eq!(e_prev[16], 0.0, "fully prevented enemy must report 0 eff_block");
+        assert_eq!(e_prev[17], 0.0, "fully prevented enemy must report 0 can_block");
+        assert_eq!(e_prev[18], 0.0, "fully prevented enemy must report 0 req_block");
+        assert_eq!(e_prev[19], 0.0, "fully prevented enemy must report 0 block_progress");
+        assert_eq!(f_all_prevented.scalars[42], 0.0, "fully prevented enemy contributes 0 total_attack");
+
+        // 2. AssignDamage tracks remaining_damage() (including Brutal 2x and partial absorption) and
+        // excludes attacks whose damage has already been assigned.
+        let mut dmg_state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut dmg_state);
+        dmg_state.round_phase = RoundPhase::PlayerTurns;
+        let minotaur_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1));
+        execute_enter_combat_entries(
+            &mut dmg_state,
+            0,
+            &[
+                CombatEnemyEntry::encounter_only(minotaur_tok, false),
+                CombatEnemyEntry::faction_leader(Faction::Elementalist, 1, None, true),
+            ],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        let minotaur_iid = dmg_state.combat.as_ref().unwrap().enemies[0]
+            .instance_id
+            .clone();
+        {
+            let combat = dmg_state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::AssignDamage;
+            // Minotaur: base attack 5, Brutal => 10 damage_to_target; 4 absorbed => 6 remaining.
+            combat
+                .attack_damage_absorbed
+                .entry(minotaur_iid.as_str().to_string())
+                .or_default()
+                .insert(0, 4);
+            // Elementalist Leader [Ice 2, Fire 2, ColdFire 2]: attack 0 blocked, attack 1 already assigned,
+            // attack 2 (ColdFire 2) still awaits assignment.
+            combat.enemies[1].attacks_blocked = vec![true, false, false];
+            combat.enemies[1].attacks_damage_assigned = vec![false, true, false];
+        }
+
+        let f_assign = encode_state(&dmg_state, 0);
+        // Minotaur pending damage = 6, Elementalist pending damage = 2 => total_attack = 8.
+        assert_eq!(
+            f_assign.combat_enemy_scalars[0][1],
+            scale(6.0, 10.0),
+            "AssignDamage encodes Brutal remaining_damage (10 - 4 = 6)"
+        );
+        assert_eq!(
+            f_assign.combat_enemy_scalars[1][1],
+            scale(2.0, 10.0),
+            "AssignDamage advances to attack 2 (2)"
+        );
+        assert_eq!(
+            f_assign.combat_enemy_scalars[1][2..6],
+            [0.0, 0.0, 0.0, 1.0],
+            "AssignDamage advances representative element to attack 2 (ColdFire)"
+        );
+        assert_eq!(
+            f_assign.scalars[42],
+            scale(8.0, 20.0),
+            "AssignDamage total_attack sums remaining_damage of attacks awaiting assignment (6 + 2 = 8)"
+        );
+
+        // Once Minotaur's attack is assigned, only Elementalist's attack 2 (2) remains.
+        dmg_state.combat.as_mut().unwrap().enemies[0].attacks_damage_assigned[0] = true;
+        let f_after_minotaur = encode_state(&dmg_state, 0);
+        assert_eq!(f_after_minotaur.combat_enemy_scalars[0][1], 0.0);
+        assert_eq!(f_after_minotaur.combat_enemy_scalars[0][2..6], [0.0; 4]);
+        assert_eq!(
+            f_after_minotaur.scalars[42],
+            scale(2.0, 20.0),
+            "completed Minotaur attack excluded from AssignDamage total_attack"
+        );
+
+        // 3. In Attack phase, enemy attacks are over so total_attack and attack/block readout are 0.
+        dmg_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        let f_attack_phase = encode_state(&dmg_state, 0);
+        assert_eq!(f_attack_phase.scalars[42], 0.0, "Attack phase has 0 pending enemy total_attack");
+        assert_eq!(f_attack_phase.combat_enemy_scalars[1][1], 0.0);
+        assert_eq!(f_attack_phase.combat_enemy_scalars[1][2..6], [0.0; 4]);
     }
 
     #[test]
