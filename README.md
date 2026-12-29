@@ -143,12 +143,10 @@ MageKnight/
 ├── packages/
 │   ├── engine-rs/              # Canonical Rust game engine & RL core
 │   │   ├── crates/
-│   │   │   ├── rl-core/            # Generic vectorized RL framework for turn-based games
 │   │   │   ├── mk-types/           # Branded IDs, enums, GameState, PlayerAction, Mulberry32 RNG
 │   │   │   ├── mk-data/            # Static cards, skills, units, enemies, tiles, sites, tactics
 │   │   │   ├── mk-engine/          # Action pipeline, VecDeque effect queue, combat, undo, oracle
 │   │   │   ├── mk-features/        # RL state (85 scalars + pools) & action feature encoders
-│   │   │   ├── mk-adapter/         # Mage Knight adapter implementing rl-core traits
 │   │   │   ├── mk-env/             # Rayon-parallelized VecEnv / SingleEnv with combat oracle
 │   │   │   └── mk-python/          # PyO3 native extension module for Python
 │   │   └── tools/
@@ -173,8 +171,6 @@ flowchart LR
     Engine --> Features["mk-features"]
     Features --> Env["mk-env (Rayon)"]
     Env --> Py["mk-python (PyO3)"]
-    RLCore["rl-core"] --> Adapter["mk-adapter (separate tested runtime)"]
-    Features --> Adapter
     Engine --> Server["mk-server (WS)"]
   end
 

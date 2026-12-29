@@ -1,6 +1,6 @@
 # RFC: one vector environment and a separately evaluated Rust trainer
 
-Status: proposed for maintainer review. Related: #1221, #1222, #1247, #1253.
+Status: Decision 1 completed (#1669 retired `rl-core` and `mk-adapter`; `mk-env::VecEnv` is the sole canonical runtime). Decision 2 (Rust trainer) remains deferred. Related: #1221, #1222, #1247, #1253, #1665, #1669.
 
 ## Decisions proposed
 
@@ -127,9 +127,9 @@ production network or its training workload.
 
 1. Review this RFC with the maintainer; file only approved implementation
    phases. Keep #1247 and #1222 independent of this work.
-2. Add production runtime contract and differential tests; safely extract any
-   useful generic code. Retire duplicates only after the removal gates pass.
-   No trainer migration is needed for this phase.
+2. **Completed (#1669):** `rl-core` and `mk-adapter` have been retired from the
+   workspace (`mk-env::VecEnv` is retained as the sole canonical runtime). No
+   trainer migration is needed for this phase.
 3. Extend the experiment to actual encoded batches, the full network and
    representative action/pool shapes; compare fixed weights, forward outputs,
    losses, gradients, optimizer updates and multi-step trajectories. Benchmark

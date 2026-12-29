@@ -4,11 +4,10 @@ Scoped invariants for the primary Mage Knight Rust engine workspace (`packages/e
 
 ## Workspace Layout & Dependency Flow
 
-8 crates + 3 binaries (`tools/mk-cli`, `tools/mk-server`, `tools/mk-combat-search`):
+6 crates + 3 binaries (`tools/mk-cli`, `tools/mk-server`, `tools/mk-combat-search`):
 
 ```text
 mk-types → mk-data → mk-engine → mk-features → mk-env → mk-python
-                                        └─→ mk-adapter ←─ rl-core
 ```
 
 - **Build/test quirk:** `mk-python` is a PyO3 `cdylib` and won't build a standalone test binary without `.venv`/maturin — pass `--workspace --exclude mk-python` (or run root `bun run test:fast` / `bun run test`).
