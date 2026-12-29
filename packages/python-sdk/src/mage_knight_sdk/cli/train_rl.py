@@ -324,6 +324,32 @@ def _resolve_curriculum_hero(schedule: Any, hero_arg: str) -> str:
     return normalized_arg
 
 
+def _load_curriculum_schedule(args: argparse.Namespace) -> tuple[Any, str]:
+    """Load and hero-validate a curriculum schedule from parsed CLI arguments."""
+    from mage_knight_sdk.sim.rl.curriculum import (
+        CURRICULA,
+        load_adaptive_curriculum_plan,
+    )
+
+    if args.curriculum_plan:
+        try:
+            schedule = load_adaptive_curriculum_plan(args.curriculum_plan)
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+            raise ValueError(f"Invalid curriculum plan: {error}") from error
+        curriculum_label = f"adaptive:{Path(args.curriculum_plan).resolve()}"
+    else:
+        schedule_factory = CURRICULA.get(args.curriculum)
+        if schedule_factory is None:
+            raise ValueError(
+                f"Unknown curriculum: {args.curriculum!r}. Available: {', '.join(CURRICULA)}"
+            )
+        schedule = schedule_factory()
+        curriculum_label = args.curriculum
+
+    curriculum_hero = _resolve_curriculum_hero(schedule, args.hero)
+    return replace(schedule, hero=curriculum_hero), curriculum_label
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -356,42 +382,22 @@ def main(argv: list[str] | None = None) -> int:
     resolved_schedule: Any | None = None
     curriculum_label: str | None = None
     if is_curriculum:
-        from mage_knight_sdk.sim.rl.curriculum import (
-            CURRICULA,
-            load_adaptive_curriculum_plan,
-        )
+        try:
+            schedule, curriculum_label = _load_curriculum_schedule(args)
+        except (FileNotFoundError, ValueError) as error:
+            print(str(error), file=sys.stderr)
+            return 2
+
         if args.curriculum_plan:
-            try:
-                schedule = load_adaptive_curriculum_plan(args.curriculum_plan)
-            except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-                print(f"Invalid curriculum plan: {error}", file=sys.stderr)
-                return 2
             requirements = schedule.source.get("requirements", {})
             if "combat_oracle" in requirements:
                 args.combat_oracle = bool(requirements["combat_oracle"])
             if "commerce_oracle" in requirements:
                 args.commerce_oracle = bool(requirements["commerce_oracle"])
-            curriculum_label = f"adaptive:{Path(args.curriculum_plan).resolve()}"
-        else:
-            schedule_factory = CURRICULA.get(args.curriculum)
-            if schedule_factory is None:
-                print(f"Unknown curriculum: {args.curriculum!r}. Available: {', '.join(CURRICULA)}", file=sys.stderr)
-                return 2
-            schedule = schedule_factory()
-            curriculum_label = args.curriculum
 
-        try:
-            curriculum_hero = _resolve_curriculum_hero(schedule, args.hero)
-        except ValueError as error:
-            print(str(error), file=sys.stderr)
-            return 2
-
-        resolved_schedule = replace(
-            _apply_curriculum_reward_overrides(
-                schedule,
-                explicit_reward_overrides,
-            ),
-            hero=curriculum_hero,
+        resolved_schedule = _apply_curriculum_reward_overrides(
+            schedule,
+            explicit_reward_overrides,
         )
 
     resume_episode_offset = 0

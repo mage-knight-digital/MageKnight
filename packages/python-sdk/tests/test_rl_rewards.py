@@ -1521,3 +1521,36 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         parsed = _build_parser().parse_args(default_argv)
         self.assertEqual(parsed.curriculum, "default")
         self.assertEqual(parsed.hero, "arythea")
+
+    def test_scripts_train_preflight_rejects_random_hero_before_creating_run_dir(self) -> None:
+        import os
+        import subprocess
+        import sys
+
+        train_script = Path(__file__).resolve().parents[1] / "scripts" / "train"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            training_root = root / "training"
+            stub_bin = root / "stub_bin"
+            stub_bin.mkdir()
+            pgrep_stub = stub_bin / "pgrep"
+            pgrep_stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            pgrep_stub.chmod(0o755)
+
+            env = os.environ.copy()
+            env["MK_TRAINING_DIR"] = str(training_root)
+            env["VIRTUAL_ENV"] = sys.prefix
+            env["PATH"] = f"{stub_bin}:{Path(sys.executable).parent}:{env.get('PATH', '')}"
+
+            proc = subprocess.run(
+                ["bash", str(train_script), "start", "bad-hero-run", "--", "--hero", "random"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 2, msg=proc.stdout + proc.stderr)
+            self.assertIn("--hero", proc.stderr)
+            self.assertFalse((training_root / "runs" / "bad-hero-run").exists())
+            self.assertFalse((training_root / ".train.pid").exists())
+            self.assertFalse((training_root / ".active_run").exists())

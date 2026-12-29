@@ -264,13 +264,13 @@ def _safe_key_padding_mask(valid_mask: torch.Tensor) -> tuple[torch.Tensor, torc
 
     Unmasks slot 0 only on all-empty rows so attention softmax never sees all -inf
     (which yields NaN gradients during backward) without leaking slot 0 on rows
-    that have valid entries in later positions.
+    that have valid entries in later positions. Done vectorially to avoid CUDA
+    host-device synchronization per pool.
     """
     any_valid = valid_mask.any(dim=1)
     safe_pad_mask = ~valid_mask
-    if not any_valid.all():
-        safe_pad_mask = safe_pad_mask.clone()
-        safe_pad_mask[~any_valid, 0] = False
+    if safe_pad_mask.shape[1] > 0:
+        safe_pad_mask[:, 0] &= any_valid
     return safe_pad_mask, any_valid
 
 

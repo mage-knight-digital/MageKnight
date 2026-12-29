@@ -213,11 +213,13 @@ cmd_start() {
 
     if ! "$python_bin" -c '
 import sys
-from mage_knight_sdk.cli.train_rl import _build_parser
+from mage_knight_sdk.cli.train_rl import _build_parser, _load_curriculum_schedule
 from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy, verify_mk_python_versions
 
 args = _build_parser().parse_args(sys.argv[1:])
 try:
+    if args.curriculum or args.curriculum_plan:
+        _load_curriculum_schedule(args)
     if args.resume:
         ReinforcePolicy.validate_checkpoint(args.resume)
     else:
