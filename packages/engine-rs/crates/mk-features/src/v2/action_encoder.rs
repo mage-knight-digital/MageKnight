@@ -433,6 +433,7 @@ pub fn resolve_action_entity_pointers(
                         SiteReward::Artifact { .. }
                         | SiteReward::CrystalRoll { .. }
                         | SiteReward::CrystalChoice { .. }
+                        | SiteReward::AllBasicCrystals
                         | SiteReward::Fame { .. }
                         | SiteReward::Compound { .. }
                         | SiteReward::DungeonRoll,

@@ -2970,59 +2970,247 @@ fn setup_ruins_combat_with_token(
 
 #[test]
 fn ruins_victory_spell_reward_queues_deferred() {
-    // enemy_brown_violet_spell_crystals → Spell + Crystals4
-    // Test that the Spell portion creates a deferred reward (choice)
+    const RUINS_TOKEN_ENEMY_BROWN_VIOLET_SPELL_CRYSTALS: &str =
+        "enemy_brown_violet_spell_crystals";
+
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
-    // Ensure spell offer exists
     state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
     setup_ruins_combat_with_token(
-        &mut state, &mut undo,
-        "enemy_brown_violet_spell_crystals",
-        vec![("brown", &format_enemy_token_id(ENEMY_DIGGERS, 1)), ("violet", &format_enemy_token_id(ENEMY_MONKS, 1))],
+        &mut state,
+        &mut undo,
+        RUINS_TOKEN_ENEMY_BROWN_VIOLET_SPELL_CRYSTALS,
+        vec![
+            ("brown", &format_enemy_token_id(ENEMY_DIGGERS, 1)),
+            ("violet", &format_enemy_token_id(ENEMY_MONKS, 1)),
+        ],
     );
+    let rng_before_victory = state.rng;
     win_ruins_combat(&mut state, &mut undo);
 
-    // Spell reward is deferred (requires player choice), so check pending
-    // The Compound reward processes Spell (deferred) + CrystalRoll (auto-granted)
-    // Spell should have been promoted to active pending since no other pending exists
     assert!(
         matches!(
             state.players[0].pending.active,
-            Some(ActivePending::SiteRewardChoice { .. })
+            Some(ActivePending::SiteRewardChoice {
+                reward: SiteReward::Spell { count: 1 },
+                ..
+            })
         ),
         "Spell reward should be promoted to active pending for player choice"
+    );
+    assert!(
+        state.players[0].pending.deferred.is_empty(),
+        "AllBasicCrystals resolves immediately without staying deferred"
+    );
+    assert_eq!(
+        state.players[0].crystals,
+        Crystals {
+            red: 1,
+            blue: 1,
+            green: 1,
+            white: 1,
+        },
+        "Compound Spell + Crystals4 ruins reward must grant 1 crystal of each basic color"
+    );
+    assert_eq!(state.players[0].fame, 0, "Crystals4 must not grant Fame");
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Crystals4 must not create mana tokens"
+    );
+    assert_eq!(
+        state.rng, rng_before_victory,
+        "Compound Spell + Crystals4 must not consume RNG"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectReward {
+            card_id: CardId::from(CARD_FIREBALL),
+            reward_index: 0,
+            unit_id: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_FIREBALL);
+    assert_eq!(
+        state.players[0].crystals,
+        Crystals {
+            red: 1,
+            blue: 1,
+            green: 1,
+            white: 1,
+        }
     );
 }
 
 #[test]
 fn ruins_victory_crystal_reward_grants_crystals() {
-    // enemy_green_green_crystals → Crystals4 (4 random crystals, auto-granted)
+    const RUINS_TOKEN_ENEMY_GREEN_GREEN_CRYSTALS: &str = "enemy_green_green_crystals";
+
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
 
-    let crystals_before = state.players[0].crystals.red
-        + state.players[0].crystals.blue
-        + state.players[0].crystals.green
-        + state.players[0].crystals.white;
-
     setup_ruins_combat_with_token(
-        &mut state, &mut undo,
-        "enemy_green_green_crystals",
-        vec![("green", &format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1)), ("green", &format_enemy_token_id(ENEMY_ORC_SUMMONERS, 2))],
+        &mut state,
+        &mut undo,
+        RUINS_TOKEN_ENEMY_GREEN_GREEN_CRYSTALS,
+        vec![
+            ("green", &format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1)),
+            ("green", &format_enemy_token_id(ENEMY_ORC_SUMMONERS, 2)),
+        ],
     );
+    let rng_before_victory = state.rng;
     win_ruins_combat(&mut state, &mut undo);
 
-    let crystals_after = state.players[0].crystals.red
-        + state.players[0].crystals.blue
-        + state.players[0].crystals.green
-        + state.players[0].crystals.white;
+    assert_eq!(
+        state.players[0].crystals,
+        Crystals {
+            red: 1,
+            blue: 1,
+            green: 1,
+            white: 1,
+        },
+        "Crystals4 ruins reward must grant 1 crystal of each basic color"
+    );
+    assert_eq!(state.players[0].fame, 0, "Crystals4 must not grant Fame");
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Crystals4 must not create mana tokens"
+    );
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "Crystals4 must not create a crystal color choice pending"
+    );
+    assert_eq!(
+        state.rng, rng_before_victory,
+        "Crystals4 must not consume RNG"
+    );
+}
 
-    // CrystalRoll grants up to 4 crystals (some rolls may grant fame instead of crystal)
-    // At minimum, total should increase (RNG with seed gives deterministic results)
-    let gained = crystals_after as i32 - crystals_before as i32
-        + state.players[0].fame as i32; // some rolls grant fame instead
-    assert!(gained > 0, "Should have gained crystals and/or fame from CrystalRoll reward");
+#[test]
+fn ruins_victory_crystals4_caps_at_three_without_overflow_or_fame() {
+    const RUINS_TOKEN_ENEMY_GREEN_GREEN_CRYSTALS: &str = "enemy_green_green_crystals";
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let mut undo = UndoStack::new();
+    state.players[0].crystals = Crystals {
+        red: 3,
+        blue: 2,
+        green: 0,
+        white: 3,
+    };
+
+    setup_ruins_combat_with_token(
+        &mut state,
+        &mut undo,
+        RUINS_TOKEN_ENEMY_GREEN_GREEN_CRYSTALS,
+        vec![
+            ("green", &format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1)),
+            ("green", &format_enemy_token_id(ENEMY_ORC_SUMMONERS, 2)),
+        ],
+    );
+    let rng_before_victory = state.rng;
+    win_ruins_combat(&mut state, &mut undo);
+
+    assert_eq!(
+        state.players[0].crystals,
+        Crystals {
+            red: 3,
+            blue: 3,
+            green: 1,
+            white: 3,
+        },
+        "Already-capped colors must stay at 3 while uncapped colors gain 1"
+    );
+    assert_eq!(state.players[0].fame, 0, "Capped fixed crystals must not grant Fame");
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Capped fixed crystals must not overflow into mana tokens"
+    );
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.rng, rng_before_victory);
+
+    // All four colors already at cap 3: still no Fame fallback and no mana-token overflow.
+    state.players[0].crystals = Crystals {
+        red: 3,
+        blue: 3,
+        green: 3,
+        white: 3,
+    };
+    let rng_before_all_capped = state.rng;
+    queue_site_reward(&mut state, 0, SiteReward::AllBasicCrystals);
+
+    assert_eq!(
+        state.players[0].crystals,
+        Crystals {
+            red: 3,
+            blue: 3,
+            green: 3,
+            white: 3,
+        }
+    );
+    assert_eq!(
+        state.players[0].fame, 0,
+        "All-capped fixed crystals must not fall back to Fame"
+    );
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "All-capped fixed crystals must not overflow into mana tokens"
+    );
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.rng, rng_before_all_capped);
+}
+
+#[test]
+fn deferred_all_basic_crystals_promotes_and_grants_without_rng() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let mut undo = UndoStack::new();
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
+        reward: SiteReward::Spell { count: 1 },
+        reward_index: 0,
+    });
+    state.players[0]
+        .pending
+        .deferred
+        .push(mk_types::pending::DeferredPending::Rewards(
+            [SiteReward::AllBasicCrystals].into(),
+        ));
+    let rng_before = state.rng;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectReward {
+            card_id: CardId::from(CARD_FIREBALL),
+            reward_index: 0,
+            unit_id: None,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].pending.deferred.is_empty());
+    assert_eq!(
+        state.players[0].crystals,
+        Crystals {
+            red: 1,
+            blue: 1,
+            green: 1,
+            white: 1,
+        }
+    );
+    assert_eq!(state.players[0].fame, 0);
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.rng, rng_before);
 }
 
 #[test]

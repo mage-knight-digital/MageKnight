@@ -583,8 +583,8 @@ fn enumerate_site_reward_choice(
             actions.push(LegalAction::ForfeitUnitReward);
         }
         _ => {
-            // CrystalRoll, Artifact, Fame, DungeonRoll, Compound should be auto-resolved,
-            // not presented as choices. This arm should never be reached.
+            // CrystalRoll, CrystalChoice, AllBasicCrystals, Artifact, Fame, DungeonRoll,
+            // and Compound are resolved or promoted without SiteRewardChoice.
             panic!(
                 "enumerate_site_reward_choice: unexpected reward type at index {}: {:?}",
                 reward_index, reward

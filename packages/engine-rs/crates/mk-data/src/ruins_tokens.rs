@@ -46,7 +46,7 @@ pub enum RuinsRewardType {
     Spell,
     AdvancedAction,
     Unit,
-    /// 4 random crystals (one of each basic color).
+    /// Fixed set of 4 crystals (one of each basic color: Red, Blue, Green, White).
     Crystals4,
 }
 
@@ -199,7 +199,7 @@ pub fn ruins_reward_to_site_reward(reward: RuinsRewardType) -> SiteReward {
         RuinsRewardType::Spell => SiteReward::Spell { count: 1 },
         RuinsRewardType::AdvancedAction => SiteReward::AdvancedAction { count: 1 },
         RuinsRewardType::Unit => SiteReward::Unit,
-        RuinsRewardType::Crystals4 => SiteReward::CrystalRoll { count: 4 },
+        RuinsRewardType::Crystals4 => SiteReward::AllBasicCrystals,
     }
 }
 
@@ -333,10 +333,20 @@ mod tests {
 
     #[test]
     fn enemy_token_reward_single() {
-        match get_ruins_token("enemy_green_brown_artifact").unwrap() {
+        const RUINS_TOKEN_ENEMY_GREEN_BROWN_ARTIFACT: &str = "enemy_green_brown_artifact";
+        const RUINS_TOKEN_ENEMY_GREEN_GREEN_CRYSTALS: &str = "enemy_green_green_crystals";
+
+        match get_ruins_token(RUINS_TOKEN_ENEMY_GREEN_BROWN_ARTIFACT).unwrap() {
             RuinsTokenDef::Enemy(e) => {
                 let reward = get_enemy_token_reward(e);
                 assert_eq!(reward, SiteReward::Artifact { count: 1 });
+            }
+            _ => panic!("Expected enemy token"),
+        }
+        match get_ruins_token(RUINS_TOKEN_ENEMY_GREEN_GREEN_CRYSTALS).unwrap() {
+            RuinsTokenDef::Enemy(e) => {
+                let reward = get_enemy_token_reward(e);
+                assert_eq!(reward, SiteReward::AllBasicCrystals);
             }
             _ => panic!("Expected enemy token"),
         }
@@ -344,14 +354,17 @@ mod tests {
 
     #[test]
     fn enemy_token_reward_compound() {
-        match get_ruins_token("enemy_brown_violet_spell_crystals").unwrap() {
+        const RUINS_TOKEN_ENEMY_BROWN_VIOLET_SPELL_CRYSTALS: &str =
+            "enemy_brown_violet_spell_crystals";
+
+        match get_ruins_token(RUINS_TOKEN_ENEMY_BROWN_VIOLET_SPELL_CRYSTALS).unwrap() {
             RuinsTokenDef::Enemy(e) => {
                 let reward = get_enemy_token_reward(e);
                 match reward {
                     SiteReward::Compound { rewards } => {
                         assert_eq!(rewards.len(), 2);
                         assert_eq!(rewards[0], SiteReward::Spell { count: 1 });
-                        assert_eq!(rewards[1], SiteReward::CrystalRoll { count: 4 });
+                        assert_eq!(rewards[1], SiteReward::AllBasicCrystals);
                     }
                     _ => panic!("Expected compound reward"),
                 }

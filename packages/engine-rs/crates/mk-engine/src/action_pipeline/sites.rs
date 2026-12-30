@@ -1872,6 +1872,9 @@ pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
         SiteReward::Fame { amount } => {
             crate::fame::award_fame(state, player_idx, amount);
         }
+        SiteReward::AllBasicCrystals => {
+            grant_all_basic_crystals(state, player_idx);
+        }
         SiteReward::CrystalRoll { .. }
         | SiteReward::CrystalChoice { .. }
         | SiteReward::DungeonRoll
@@ -1925,6 +1928,9 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
         }
         SiteReward::Fame { amount } => {
             crate::fame::award_fame(state, player_idx, amount);
+        }
+        SiteReward::AllBasicCrystals => {
+            grant_all_basic_crystals(state, player_idx);
         }
         SiteReward::CrystalRoll { count } => {
             // Roll 0-5 mapping to R/B/G/W/Gold/Black.
@@ -2036,6 +2042,20 @@ pub(super) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
     }
 }
 
+
+/// Grant 1 crystal of each basic color (Red, Blue, Green, White), capped at
+/// `MAX_CRYSTALS_PER_COLOR` per color with no mana-token overflow or Fame fallback
+/// (rulebook End of Turn step 5a).
+fn grant_all_basic_crystals(state: &mut GameState, player_idx: usize) {
+    let player = &mut state.players[player_idx];
+    for color in mk_types::enums::ALL_BASIC_MANA_COLORS {
+        if crate::mana::crystal_count(&player.crystals, color)
+            < crate::mana::MAX_CRYSTALS_PER_COLOR
+        {
+            crate::mana::gain_crystal(player, color);
+        }
+    }
+}
 
 /// Roll crystal dice one at a time. Basic color → auto-grant crystal.
 /// Gold → create CrystalRollColorChoice pending (player picks).
