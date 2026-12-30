@@ -133,7 +133,12 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   const [preAttendanceTacticSessionKey, setPreAttendanceTacticSessionKey] = useState<string | null>(null);
   const [spectatorViewMode, setSpectatorViewMode] = useState<SpectatorViewMode>(SPECTATOR_VIEW_WATCHING);
   const [prevSpectateSessionKey, setPrevSpectateSessionKey] = useState<string | null>(null);
-  const [lastSeenOpponentPlayCount, setLastSeenOpponentPlayCount] = useState(0);
+  const [opponentPlayTrack, setOpponentPlayTrack] = useState({
+    key: "",
+    count: 0,
+    version: 0,
+    seenVersion: 0,
+  });
 
   const spectatorContext = useMemo(
     () => resolveSpectatorContext(state, myPlayer, isMyTurn, legalActions),
@@ -142,26 +147,48 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   const spectateSessionKey = spectatorContext.canSpectateOpponent
     ? `${spectatorContext.activePlayer?.id ?? ""}:${state?.round ?? 0}`
     : null;
-  const opponentPlayCount = spectatorContext.activePlayer?.playArea.length ?? 0;
+  const opponentPlayArea = spectatorContext.activePlayer?.playArea;
+  const opponentPlayCount = opponentPlayArea?.length ?? 0;
+  const opponentPlayKey = opponentPlayArea ? opponentPlayArea.join(",") : "";
 
   // Reset to "Watching <Hero>" automatically whenever a new opponent's turn begins,
-  // and clear the activity dot whenever the player switches back to Watching.
+  // and detect new plays even if the opponent undoes a card and plays another.
   if (spectateSessionKey !== prevSpectateSessionKey) {
     setPrevSpectateSessionKey(spectateSessionKey);
     setSpectatorViewMode(SPECTATOR_VIEW_WATCHING);
-    setLastSeenOpponentPlayCount(opponentPlayCount);
-  } else if (spectatorViewMode === SPECTATOR_VIEW_WATCHING && lastSeenOpponentPlayCount !== opponentPlayCount) {
-    setLastSeenOpponentPlayCount(opponentPlayCount);
+    setOpponentPlayTrack({
+      key: opponentPlayKey,
+      count: opponentPlayCount,
+      version: 0,
+      seenVersion: 0,
+    });
+  } else if (opponentPlayKey !== opponentPlayTrack.key) {
+    const isNewPlay = opponentPlayCount >= opponentPlayTrack.count && opponentPlayCount > 0;
+    const nextVersion = isNewPlay ? opponentPlayTrack.version + 1 : opponentPlayTrack.version;
+    setOpponentPlayTrack({
+      key: opponentPlayKey,
+      count: opponentPlayCount,
+      version: nextVersion,
+      seenVersion:
+        spectatorViewMode === SPECTATOR_VIEW_WATCHING
+          ? nextVersion
+          : opponentPlayTrack.seenVersion,
+    });
+  } else if (
+    spectatorViewMode === SPECTATOR_VIEW_WATCHING &&
+    opponentPlayTrack.seenVersion !== opponentPlayTrack.version
+  ) {
+    setOpponentPlayTrack((prev) => ({ ...prev, seenVersion: prev.version }));
   }
 
   const handleSpectatorViewModeChange = useCallback(
     (nextMode: SpectatorViewMode) => {
       setSpectatorViewMode(nextMode);
       if (nextMode === SPECTATOR_VIEW_WATCHING) {
-        setLastSeenOpponentPlayCount(opponentPlayCount);
+        setOpponentPlayTrack((prev) => ({ ...prev, seenVersion: prev.version }));
       }
     },
-    [opponentPlayCount],
+    [],
   );
 
   const spectatedPlayer =
@@ -171,7 +198,7 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   const hasNewOpponentPlay =
     spectatorContext.canSpectateOpponent &&
     spectatorViewMode === SPECTATOR_VIEW_MY_HAND &&
-    opponentPlayCount > lastSeenOpponentPlayCount;
+    opponentPlayTrack.version > opponentPlayTrack.seenVersion;
 
   const chronicleNode = useMemo(() => <ActivityFeed />, []);
   const actionOverlayFlags = useMemo(() => {
@@ -416,7 +443,10 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
       {activeCombat && (
         <ChunkErrorBoundary surfaceLabel="combat stage" onReturnToMenu={onReturnToMenu}>
           <Suspense fallback={null}>
-            <LazyCombatStage combat={activeCombat} />
+            <LazyCombatStage
+              combat={activeCombat}
+              isOfferViewVisible={effectiveOfferViewVisible}
+            />
           </Suspense>
         </ChunkErrorBoundary>
       )}

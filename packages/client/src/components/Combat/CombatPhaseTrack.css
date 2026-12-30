@@ -181,6 +181,11 @@
   color: #f08a7e;
 }
 
+.phase-track--behind-offers {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .phase-track--compact {
   padding: 0.34em 0.65em 0.42em;
 }

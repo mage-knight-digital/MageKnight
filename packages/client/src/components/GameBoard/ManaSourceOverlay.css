@@ -44,7 +44,7 @@
   padding-right: 0.56em;
   border-right: 1px solid var(--brass-subtle);
   font-family: var(--font-title);
-  font-size: 1.15em;
+  font-size: max(12px, 1.15em);
   letter-spacing: 0.04em;
   line-height: 1;
   color: var(--text-secondary);
@@ -195,7 +195,7 @@
 
   .mana-source-overlay[data-dense="true"] .mana-source-overlay__label {
     padding-right: 0.38em;
-    font-size: 1em;
+    font-size: max(12px, 1em);
   }
 
   .mana-source-overlay[data-dense="true"] .mana-source-overlay__dice {

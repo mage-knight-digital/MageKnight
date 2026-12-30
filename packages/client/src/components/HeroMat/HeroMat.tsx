@@ -230,14 +230,24 @@ export const HeroMat = memo(function HeroMat({
   );
 
   // Track spent crystal slots via render-time comparison for a subtle tactile socket pulse.
+  // Reset baseline whenever the displayed player changes (e.g. Watching <-> My Hand switch)
+  // so comparing two different players' crystal inventories never triggers a false spend pulse.
+  const currentPlayerId = player?.id;
   const currentCrystals = player?.crystals;
-  const [prevCrystals, setPrevCrystals] = useState(currentCrystals);
+  const [prevCrystalSnapshot, setPrevCrystalSnapshot] = useState({
+    playerId: currentPlayerId,
+    crystals: currentCrystals,
+  });
   const [spentSlots, setSpentSlots] = useState<ReadonlySet<string>>(() => new Set());
-  if (currentCrystals !== prevCrystals) {
+  if (
+    currentPlayerId !== prevCrystalSnapshot.playerId ||
+    currentCrystals !== prevCrystalSnapshot.crystals
+  ) {
+    const isSamePlayer = currentPlayerId === prevCrystalSnapshot.playerId;
     const newlySpent = new Set<string>();
-    if (prevCrystals && currentCrystals) {
+    if (isSamePlayer && prevCrystalSnapshot.crystals && currentCrystals) {
       for (const color of CRYSTAL_COLORS) {
-        const before = prevCrystals[color];
+        const before = prevCrystalSnapshot.crystals[color];
         const after = currentCrystals[color];
         if (after < before) {
           for (let slot = after + 1; slot <= before; slot++) {
@@ -246,8 +256,12 @@ export const HeroMat = memo(function HeroMat({
         }
       }
     }
-    setPrevCrystals(currentCrystals);
-    if (newlySpent.size > 0) setSpentSlots(newlySpent);
+    setPrevCrystalSnapshot({ playerId: currentPlayerId, crystals: currentCrystals });
+    if (!isSamePlayer) {
+      if (spentSlots.size > 0) setSpentSlots(new Set());
+    } else if (newlySpent.size > 0) {
+      setSpentSlots(newlySpent);
+    }
   }
 
   useEffect(() => {

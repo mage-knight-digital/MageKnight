@@ -46,7 +46,12 @@ import { enemyCardBadgeLayout, enemyCardRootLayout } from "../../utils/pixiLayou
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import { Easing } from "../GameBoard/pixi/animations";
-import type { EnemyMovePreviewTone, EnemyStatusReadout } from "./combatMathPreview";
+import {
+  STATUS_LABEL_NEEDS_SIEGE,
+  STATUS_LABEL_NO_RANGED_SIEGE,
+  type EnemyMovePreviewTone,
+  type EnemyStatusReadout,
+} from "./combatMathPreview";
 import type { EnemyMove } from "./enemyMoves";
 
 export interface EnemyCardTheme {
@@ -426,10 +431,20 @@ const SECONDARY_TACTICAL_ABILITIES: ReadonlyArray<readonly [EnemyAbilityType, En
  * Assassination, and Arcane Immune are never hidden).
  */
 export function getEnemyTraitTags(
-  data: Pick<EnemyCardData, "enemy" | "phase" | "isAtFortifiedSite" | "isWallFortified" | "isEligibleTarget">,
+  data: Pick<
+    EnemyCardData,
+    "enemy" | "phase" | "isAtFortifiedSite" | "isWallFortified" | "isEligibleTarget" | "statusReadout"
+  >,
   isNight = false,
 ): EnemyTraitTag[] {
-  const { enemy, phase, isAtFortifiedSite = false, isWallFortified = false, isEligibleTarget } = data;
+  const {
+    enemy,
+    phase,
+    isAtFortifiedSite = false,
+    isWallFortified = false,
+    isEligibleTarget,
+    statusReadout,
+  } = data;
   if (enemy.isDefeated) return [];
   const theme = getEnemyCardTheme(isNight);
   const tags: EnemyTraitTag[] = [];
@@ -462,9 +477,16 @@ export function getEnemyTraitTags(
     });
   }
   // In Ranged & Siege, flag living fortified enemies that Rust marks ineligible (Siege required, or blocked if double-fortified).
-  if (phase === COMBAT_PHASE_RANGED_SIEGE && isFortified && isEligibleTarget === false) {
+  // Omit the duplicate War-Chit whenever the bottom status readout plate already owns that exact message.
+  const siegeTagLabel = isDoubleFortified ? STATUS_LABEL_NO_RANGED_SIEGE : STATUS_LABEL_NEEDS_SIEGE;
+  if (
+    phase === COMBAT_PHASE_RANGED_SIEGE &&
+    isFortified &&
+    isEligibleTarget === false &&
+    statusReadout?.label !== siegeTagLabel
+  ) {
     pushUnique({
-      label: isDoubleFortified ? "No Ranged/Siege" : "Needs Siege",
+      label: siegeTagLabel,
       icon: "siege",
       fill: COLORS.TAG_SIEGE_BG,
       stroke: COLORS.TAG_SIEGE_EDGE,

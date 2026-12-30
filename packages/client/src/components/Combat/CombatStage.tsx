@@ -9,13 +9,14 @@ import { PixiCombatOverlay } from "./PixiCombatOverlay";
 
 export interface CombatStageProps {
   readonly combat: ClientCombatState;
+  readonly isOfferViewVisible?: boolean;
 }
 
-export function CombatStage({ combat }: CombatStageProps) {
+export function CombatStage({ combat, isOfferViewVisible = false }: CombatStageProps) {
   return (
     <>
       <PixiCombatOverlay />
-      <CombatOverlay combat={combat} />
+      <CombatOverlay combat={combat} isOfferViewVisible={isOfferViewVisible} />
     </>
   );
 }

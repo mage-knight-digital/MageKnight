@@ -5,6 +5,7 @@
 
 import {
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
@@ -24,6 +25,7 @@ import {
   loadAtlas,
   subscribeAtlasLoaded,
 } from "../../utils/cardAtlas";
+import { observeElementsResize } from "../../utils/observeResize";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import {
@@ -37,6 +39,8 @@ import type { SeatRow } from "./seats";
 const LORE_LENGTH = 185;
 const SIGNATURE_THUMB_RENDER_HEIGHT = 112;
 const SIGNATURE_ZOOM_HEIGHT = 340;
+export const HERO_SCROLL_CUE_SHOW_THRESHOLD_PX = 16;
+export const HERO_SCROLL_CUE_HIDE_THRESHOLD_PX = 4;
 
 /** A click focuses a button too, but then the pointer already says what to show. */
 function isKeyboardFocus(event: FocusEvent<HTMLElement>): boolean {
@@ -240,6 +244,9 @@ export function HeroIntro({
   isLostLegionEnabled = true,
 }: HeroIntroProps) {
   const hero = metaFor(heroId);
+  const featureRef = useRef<HTMLElement>(null);
+  const featureBodyRef = useRef<HTMLDivElement>(null);
+  const [canScrollDown, setCanScrollDown] = useState(false);
   const atlasReady = useSyncExternalStore(
     subscribeAtlasLoaded,
     isAtlasLoaded,
@@ -256,14 +263,54 @@ export function HeroIntro({
     });
   }, []);
 
+  useEffect(() => {
+    const el = featureRef.current;
+    if (el) {
+      el.scrollTop = 0;
+    }
+  }, [heroId]);
+
+  useEffect(() => {
+    const el = featureRef.current;
+    if (!el) return;
+    const bodyEl = featureBodyRef.current;
+    const update = () => {
+      const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
+      setCanScrollDown((prev) =>
+        prev
+          ? remaining > HERO_SCROLL_CUE_HIDE_THRESHOLD_PX
+          : remaining > HERO_SCROLL_CUE_SHOW_THRESHOLD_PX,
+      );
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update, { passive: true });
+    const targets: Element[] = bodyEl ? [el, bodyEl] : [el];
+    const stopObserving = observeElementsResize(targets, update);
+    return () => {
+      el.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      stopObserving();
+    };
+  }, [heroId, isLostLegionEnabled, showSelectionState, isSeated, isTaken]);
+
   const zoomedCard =
     zoomState?.heroId === heroId
       ? hero.signatureCards.find((card) => card.cardId === zoomState.cardId) ?? null
       : null;
 
   return (
-    <section className="setup-feature setup-feature--hero" aria-label={`${hero.name} profile`}>
-      <div className="setup-hero__head">
+    <div
+      className="setup-feature-wrap setup-feature-wrap--hero"
+      data-can-scroll-down={canScrollDown ? "true" : undefined}
+    >
+      <section
+        ref={featureRef}
+        className="setup-feature setup-feature--hero"
+        aria-label={`${hero.name} profile`}
+      >
+        <div className="setup-feature__body" ref={featureBodyRef}>
+          <div className="setup-hero__head">
         {showSelectionState && (
           <div className="setup-hero__status-row">
             {isSeated ? (
@@ -419,6 +466,17 @@ export function HeroIntro({
       </div>
 
       <p className="setup-feature__premise">{openingSentences(hero.flavor, LORE_LENGTH)}</p>
+        </div>
+      </section>
+
+      <div
+        className="setup-feature__scroll-cue"
+        data-testid="hero-profile-scroll-cue"
+        data-visible={canScrollDown ? "true" : "false"}
+        aria-hidden="true"
+      >
+        <span>Scroll for more</span>
+      </div>
 
       {zoomedCard && (
         <SignatureCardZoomModal
@@ -428,7 +486,7 @@ export function HeroIntro({
           onClose={() => setZoomState(null)}
         />
       )}
-    </section>
+    </div>
   );
 }
 
