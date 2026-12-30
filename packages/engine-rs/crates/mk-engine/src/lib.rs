@@ -42,6 +42,7 @@ pub mod scoring;
 mod select_enemy;
 mod skills;
 pub mod setup;
+pub mod state_key;
 pub mod teams;
 pub mod undo;
 mod unit_abilities;
