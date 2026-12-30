@@ -740,6 +740,8 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
             ("wasted_move_penalty", -0.02),
             ("backtrack_penalty", -0.3),
             ("achievement_reward_scale", 0.5),
+            ("game_score_delta_scale", 1.0),
+            ("objective_score_delta_scale", 0.5),
         ):
             bad_config = RewardConfig(**{field_name: value})
             with self.assertRaises(ValueError, msg=f"Expected ValueError for {field_name}"):
@@ -1737,8 +1739,27 @@ class CurriculumHeroValidationTest(unittest.TestCase):
             self.assertIn("conflicts", stderr.getvalue())
             self.assertFalse(bad_dir.exists())
 
+            # Adaptive plan with hero="random" is accepted for 7-hero training.
+            random_plan = self._write_adaptive_plan(Path(tmp) / "random_plan.json", hero="random")
+            random_dir = Path(tmp) / "plan_random_ok"
+            stdout_rand = io.StringIO()
+            with (
+                patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0),
+                contextlib.redirect_stdout(stdout_rand),
+            ):
+                rc_rand = main([
+                    "--curriculum-plan",
+                    str(random_plan),
+                    "--checkpoint-dir",
+                    str(random_dir),
+                ])
+            self.assertEqual(rc_rand, 0)
+            rand_manifest = json.loads((random_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(rand_manifest["curriculum"]["hero"], "random")
+            self.assertIn("hero=random (seeded rotation)", stdout_rand.getvalue())
+
             # Invalid hero inside plan JSON or typo on built-in curriculum fails early before mkdir.
-            for bad_hero in ("", "  ", "random", "unknown_hero"):
+            for bad_hero in ("", "  ", "unknown_hero"):
                 with self.subTest(bad_plan_hero=bad_hero):
                     bad_plan = self._write_adaptive_plan(Path(tmp) / "bad_plan.json", hero=bad_hero)
                     invalid_dir = Path(tmp) / f"invalid_plan_{bad_hero.strip() or 'empty'}"
@@ -2052,3 +2073,649 @@ class CurriculumHeroValidationTest(unittest.TestCase):
             self.assertFalse((training_root / "runs" / "bad-hero-run").exists())
             self.assertFalse((training_root / ".train.pid").exists())
             self.assertFalse((training_root / ".active_run").exists())
+
+
+class OfficialScoreRewardsAndCurriculaTest(unittest.TestCase):
+    def test_accumulator_tracks_game_score_and_objective_score_deltas(self) -> None:
+        from mage_knight_sdk.sim.rl.rewards import EpisodeRewardAccumulator, StepRewardSignals
+
+        config = RewardConfig(
+            fame_delta_scale=0.0,
+            achievement_reward_scale=0.0,
+            wound_penalty=0.0,
+            game_score_delta_scale=1.0,
+            objective_score_delta_scale=0.5,
+        )
+        acc = EpisodeRewardAccumulator()
+        r1 = acc.record_step(
+            config,
+            gamma=0.99,
+            signals=StepRewardSignals(
+                fame_delta=5,
+                wound_delta=1,
+                achievement_delta=3,
+                game_score_delta=13,
+                objective_score_delta=10,
+            ),
+        )
+        r2 = acc.record_step(
+            config,
+            gamma=0.99,
+            signals=StepRewardSignals(
+                game_score_delta=30,
+                objective_score_delta=25,
+            ),
+        )
+        self.assertAlmostEqual(r1, 13.0 + 5.0)
+        self.assertAlmostEqual(r2, 30.0 + 12.5)
+        bd = acc.breakdown()
+        self.assertAlmostEqual(bd.fame, 0.0)
+        self.assertAlmostEqual(bd.achievement, 0.0)
+        self.assertAlmostEqual(bd.wound_penalty, 0.0)
+        self.assertAlmostEqual(bd.game_score_delta, 43.0)
+        self.assertAlmostEqual(bd.objective_score_delta, 17.5)
+        self.assertEqual(acc.total_game_score_delta, 43)
+        self.assertEqual(acc.total_objective_score_delta, 35)
+
+        acc.reset()
+        self.assertEqual(acc.breakdown(), RewardBreakdown())
+        self.assertEqual(acc.total_game_score_delta, 0)
+        self.assertEqual(acc.total_objective_score_delta, 0)
+
+    def test_vectorized_solo_conquest_reward_telescoping_and_objective_deltas(self) -> None:
+        """Edge Case 4: sum(game_score_deltas) == official game_scores and objective_score_deltas +10/+25."""
+        import numpy as np
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.vec_env_runner import (
+            EpisodeTracker,
+            collect_fixed_horizon_rollout,
+        )
+
+        # 1. Real PyVecEnv solo_conquest rollout telescoping parity with zero double-counting.
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2, device="cpu",
+        ))
+        reward_config = RewardConfig(
+            fame_delta_scale=0.0,
+            achievement_reward_scale=0.0,
+            wound_penalty=0.0,
+            terminal_max_steps_penalty=0.0,
+            game_score_delta_scale=1.0,
+        )
+        env = PyVecEnv(
+            num_envs=4,
+            base_seed=11,
+            hero="random",
+            max_steps=40,
+            scenario=None,
+            combat_oracle=False,
+            commerce_oracle=False,
+            early_term_fame_step=0,
+            scenario_id="solo_conquest",
+            encoder_version=2,
+        )
+        tracker = EpisodeTracker()
+        completed = []
+        for _ in range(3):
+            res = collect_fixed_horizon_rollout(
+                env, policy, reward_config, rollout_steps=20, tracker=tracker,
+            )
+            completed.extend(res.episode_metas)
+        self.assertGreaterEqual(len(completed), 4)
+        for meta in completed:
+            self.assertAlmostEqual(
+                meta.reward_breakdown.game_score_delta,
+                float(meta.game_score),
+                places=5,
+                msg=f"seed={meta.seed} hero={meta.hero}",
+            )
+            self.assertAlmostEqual(meta.total_reward, float(meta.game_score), places=5)
+            self.assertEqual(meta.reward_breakdown.fame, 0.0)
+            self.assertEqual(meta.reward_breakdown.achievement, 0.0)
+            self.assertEqual(meta.reward_breakdown.wound_penalty, 0.0)
+
+        # 2. Synthetic city conquest step sequence verifying +10 / +25 objective_score_deltas wiring.
+        from mage_knight_sdk.sim.rl.features import (
+            ACTION_ID_COUNT,
+            ACTION_SCALAR_DIM,
+            ENTITY_ID_COUNT_V2,
+            ENTITY_SCALAR_DIM_V2,
+            STATE_ID_COUNT_V2,
+            STATE_SCALAR_DIM_V2,
+        )
+        from mage_knight_sdk.termination_codes import TERMINATION_CAUSE_NATURAL_END
+
+        class _CityConquestStubEnv:
+            def __init__(self) -> None:
+                self._step = 0
+
+            def num_envs(self) -> int:
+                return 1
+
+            def seeds(self) -> list[int]:
+                return [42]
+
+            def heroes(self) -> list[str]:
+                return ["arythea"]
+
+            def encode_batch(self) -> dict[str, Any]:
+                return {
+                    "state_scalars": np.zeros((1, STATE_SCALAR_DIM_V2), dtype=np.float32),
+                    "state_ids": np.zeros((1, STATE_ID_COUNT_V2), dtype=np.int32),
+                    "entity_types": np.zeros((1, 1), dtype=np.int32),
+                    "entity_ids": np.zeros((1, 1, ENTITY_ID_COUNT_V2), dtype=np.int32),
+                    "entity_scalars": np.zeros((1, 1, ENTITY_SCALAR_DIM_V2), dtype=np.float32),
+                    "entity_counts": np.ones((1,), dtype=np.int32),
+                    "max_entities": 1,
+                    "action_ids": np.zeros((1, ACTION_ID_COUNT), dtype=np.int32),
+                    "action_scalars": np.zeros((1, ACTION_SCALAR_DIM), dtype=np.float32),
+                    "action_target_entity_idx": np.full((1,), -1, dtype=np.int32),
+                    "action_secondary_entity_idx": np.full((1,), -1, dtype=np.int32),
+                    "action_counts": np.ones((1,), dtype=np.int32),
+                    "action_target_ids": np.empty((0,), dtype=np.int32),
+                    "action_target_offsets": np.zeros((2,), dtype=np.int32),
+                    "action_target_entity_indices": np.empty((0,), dtype=np.int32),
+                    "action_target_entity_offsets": np.zeros((2,), dtype=np.int32),
+                    "max_actions": 1,
+                }
+
+            def step_batch(self, _actions: np.ndarray) -> dict[str, Any]:
+                self._step += 1
+                if self._step == 1:
+                    gs_d, obj_d, done, cause, score, cities = 14, 10, False, 0, 14, 1
+                else:
+                    gs_d, obj_d, done, cause, score, cities = 35, 25, True, TERMINATION_CAUSE_NATURAL_END, 49, 2
+                return {
+                    "dones": np.array([done], dtype=np.bool_),
+                    "panicked": np.array([False], dtype=np.bool_),
+                    "truncated": np.array([False], dtype=np.bool_),
+                    "bootstrap_batch": None,
+                    "bootstrap_indices": np.array([], dtype=np.int64),
+                    "fame_deltas": np.array([4], dtype=np.int32),
+                    "fames": np.array([8], dtype=np.int32),
+                    "termination_causes": np.array([cause], dtype=np.int32),
+                    "scenario_end_triggered": np.array([done], dtype=np.bool_),
+                    "new_hexes": np.array([0], dtype=np.int32),
+                    "wound_deltas": np.array([0], dtype=np.int32),
+                    "non_wound_hand_sizes": np.array([5], dtype=np.int32),
+                    "new_tiles": np.array([0], dtype=np.int32),
+                    "wasted_move_points": np.array([0], dtype=np.int32),
+                    "backtrack_moves": np.array([0], dtype=np.int32),
+                    "wound_counts": np.array([0], dtype=np.int32),
+                    "total_card_counts": np.array([16], dtype=np.int32),
+                    "in_combat": np.array([False], dtype=np.bool_),
+                    "rested_turns": np.array([0], dtype=np.int32),
+                    "achievement_deltas": np.array([0], dtype=np.int32),
+                    "game_scores": np.array([score], dtype=np.int32),
+                    "achievement_categories": np.zeros((1, 6), dtype=np.int32),
+                    "applied_actions": np.array([0], dtype=np.int32),
+                    "is_turn_boundary": np.array([True], dtype=np.bool_),
+                    "cities_conquered": np.array([cities], dtype=np.int32),
+                    "game_score_deltas": np.array([gs_d], dtype=np.int32),
+                    "objective_score_deltas": np.array([obj_d], dtype=np.int32),
+                }
+
+        boosted_cfg = RewardConfig(
+            fame_delta_scale=0.0,
+            achievement_reward_scale=0.0,
+            wound_penalty=0.0,
+            game_score_delta_scale=1.0,
+            objective_score_delta_scale=1.0,
+        )
+        res = collect_fixed_horizon_rollout(
+            _CityConquestStubEnv(), policy, boosted_cfg, rollout_steps=2,
+        )
+        self.assertEqual(len(res.episode_metas), 1)
+        meta = res.episode_metas[0]
+        self.assertAlmostEqual(meta.reward_breakdown.game_score_delta, 49.0)
+        self.assertAlmostEqual(meta.reward_breakdown.objective_score_delta, 35.0)
+        self.assertAlmostEqual(meta.total_reward, 84.0)
+        self.assertEqual(meta.reward_breakdown.fame, 0.0)
+        self.assertEqual(meta.cities_conquered, 2)
+
+    def test_combat_drill_player_level_city_color_and_adaptive_plan_scenario_fields(self) -> None:
+        from mage_knight_sdk.sim.rl.curriculum import load_adaptive_curriculum_plan
+
+        drill = TrainingScenario.combat_drill(
+            enemy_tokens=["guardsmen_1"],
+            is_fortified=True,
+            player_level=5,
+            city_color="white",
+        )
+        rust_json = drill.to_rust_json()
+        assert rust_json is not None
+        parsed = json.loads(rust_json)
+        self.assertEqual(parsed["type"], "CombatDrill")
+        self.assertEqual(parsed["player_level"], 5)
+        self.assertEqual(parsed["city_color"], "white")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "adaptive_solo.json"
+            plan_path.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "plan_type": "adaptive_curriculum",
+                    "source_suite_id": "mk-solo-conquest-v1",
+                    "source_suite_hash": "hash123",
+                    "target_success_band": [0.4, 0.7],
+                    "requirements": {"combat_oracle": False, "commerce_oracle": False},
+                    "phases": [
+                        {
+                            "name": "adaptive_001_city",
+                            "hero": "random",
+                            "episodes": 10,
+                            "max_steps": 350,
+                            "scenario_id": "solo_conquest",
+                            "enabled_expansions": ["krang", "lost_legion"],
+                            "scenario": parsed,
+                            "reward_config": {"game_score_delta_scale": 1.0, "fame_delta_scale": 0.0},
+                        }
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            schedule = load_adaptive_curriculum_plan(plan_path)
+            self.assertEqual(schedule.hero, "random")
+            self.assertEqual(len(schedule.phases), 1)
+            self.assertEqual(schedule.phases[0].scenario_id, "solo_conquest")
+            self.assertEqual(schedule.phases[0].enabled_expansions, ("krang", "lost_legion"))
+
+    def test_all_seven_heroes_across_new_curricula_emit_zero_warnings_or_early_zero_fame(self) -> None:
+        """Edge Case 3: every phase of pure_neural_skill, solo_conquest, solo_conquest_mixed works for all 7 heroes."""
+        import subprocess
+        import sys
+        from mage_knight_sdk.sim.rl.curriculum import CURRICULA
+
+        for name in ("solo_conquest", "solo_conquest_mixed"):
+            schedule = CURRICULA[name]()
+            for phase in schedule.phases:
+                self.assertEqual(phase.scenario_id, "solo_conquest", f"{name}/{phase.name}")
+                self.assertEqual(phase.early_term_fame_step, 0, f"{name}/{phase.name}")
+                self.assertEqual(phase.reward_config.game_score_delta_scale, 1.0)
+                self.assertEqual(phase.reward_config.fame_delta_scale, 0.0)
+                self.assertEqual(phase.reward_config.achievement_reward_scale, 0.0)
+                self.assertEqual(phase.reward_config.wound_penalty, 0.0)
+
+        for phase in CURRICULA["pure_neural_skill"]().phases:
+            self.assertEqual(phase.early_term_fame_step, 0, phase.name)
+
+        # Run in a child process to capture Rust stderr (eprintln!) cleanly across all 7 heroes.
+        probe_code = """
+import numpy as np
+from mk_python import PyVecEnv
+from mage_knight_sdk.sim.hero_selection import ALL_HEROES
+from mage_knight_sdk.sim.rl.curriculum import CURRICULA
+from mage_knight_sdk.termination_codes import TERMINATION_CAUSE_EARLY_ZERO_FAME
+
+expected = set(ALL_HEROES)
+for cname in ("pure_neural_skill", "solo_conquest", "solo_conquest_mixed"):
+    schedule = CURRICULA[cname]()
+    for phase in schedule.phases:
+        env = PyVecEnv(
+            num_envs=7,
+            base_seed=1,
+            hero="random",
+            max_steps=8,
+            scenario=phase.scenario.to_rust_json(),
+            combat_oracle=False,
+            commerce_oracle=False,
+            early_term_fame_step=phase.resolve_early_term_fame_step(60),
+            scenario_id=phase.scenario_id or "first_reconnaissance",
+            enabled_expansions=list(phase.enabled_expansions) if phase.enabled_expansions else None,
+            encoder_version=2,
+        )
+        heroes = set(env.heroes())
+        assert heroes == expected, f"{cname}/{phase.name}: got {heroes}"
+        for _ in range(4):
+            batch = env.encode_batch()
+            assert (batch["action_counts"] > 0).all()
+            res = env.step_batch(np.zeros(7, dtype=np.int32))
+            assert not (res["termination_causes"] == TERMINATION_CAUSE_EARLY_ZERO_FAME).any(), (
+                f"early_zero_fame in {cname}/{phase.name}"
+            )
+print("ALL_7_HEROES_OK")
+"""
+        proc = subprocess.run(
+            [sys.executable, "-c", probe_code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        self.assertIn("ALL_7_HEROES_OK", proc.stdout)
+        self.assertNotIn("hand_override", proc.stderr)
+        self.assertNotIn("not found in deck", proc.stderr)
+
+
+class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
+    def test_seed_namespace_guard_rejects_negative_and_eval_overlap(self) -> None:
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+
+        for bad_seed in ("-1", str(2**31), str(0x9000_0000)):
+            with self.subTest(bad_seed=bad_seed), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "bad_seed"
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    rc = main([
+                        "--curriculum", "solo_conquest",
+                        "--seed", bad_seed,
+                        "--checkpoint-dir", str(run_dir),
+                    ])
+                self.assertEqual(rc, 2)
+                self.assertIn("--seed must be in", stderr.getvalue())
+                self.assertFalse(run_dir.exists())
+
+        for good_seed in ("0", str(2**31 - 1)):
+            with self.subTest(good_seed=good_seed), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "good_seed"
+                with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0):
+                    rc = main([
+                        "--curriculum", "solo_conquest",
+                        "--seed", good_seed,
+                        "--checkpoint-dir", str(run_dir),
+                    ])
+                self.assertEqual(rc, 0)
+
+    def test_checkpoint_persists_and_reloads_reward_config_metadata(self) -> None:
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2, device="cpu",
+        ))
+        rcfg = RewardConfig(
+            fame_delta_scale=0.0,
+            game_score_delta_scale=1.0,
+            objective_score_delta_scale=0.25,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "with_rcfg.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 7}, reward_config=rcfg)
+            _, meta = ReinforcePolicy.load_checkpoint(ckpt, device_override="cpu")
+            self.assertEqual(meta["episode"], 7)
+            self.assertEqual(meta["reward_config"]["game_score_delta_scale"], 1.0)
+            self.assertEqual(meta["reward_config"]["objective_score_delta_scale"], 0.25)
+            self.assertEqual(meta["reward_config"]["fame_delta_scale"], 0.0)
+
+            legacy_ckpt = Path(tmp) / "without_rcfg.pt"
+            policy.save_checkpoint(legacy_ckpt, metadata={"episode": 3})
+            _, legacy_meta = ReinforcePolicy.load_checkpoint(legacy_ckpt, device_override="cpu")
+            self.assertNotIn("reward_config", legacy_meta)
+
+    def test_phase_aware_resume_mid_phase_1_skips_phase_0_and_keeps_lr_monotonic(self) -> None:
+        """Edge Case 1: preemption mid-Phase 1 skips Phase 0, finishes Phase 1, enters Phase 2 with monotonic LR."""
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+        from mage_knight_sdk.sim.rl import curriculum as curriculum_mod
+
+        def three_phase_schedule() -> CurriculumSchedule:
+            rcfg = RewardConfig(game_score_delta_scale=1.0, fame_delta_scale=0.0)
+            return CurriculumSchedule(phases=[
+                CurriculumPhase(
+                    name="phase_zero",
+                    scenario=TrainingScenario.combat_drill(enemy_tokens=["diggers_1"]),
+                    reward_config=rcfg,
+                    episodes=4,
+                    max_steps=2,
+                    early_term_fame_step=0,
+                    scenario_id="solo_conquest",
+                ),
+                CurriculumPhase(
+                    name="phase_one",
+                    scenario=TrainingScenario.combat_drill(enemy_tokens=["prowlers_1"]),
+                    reward_config=rcfg,
+                    episodes=8,
+                    max_steps=2,
+                    early_term_fame_step=0,
+                    scenario_id="solo_conquest",
+                ),
+                CurriculumPhase(
+                    name="phase_two",
+                    scenario=TrainingScenario.combat_drill(enemy_tokens=["diggers_1"]),
+                    reward_config=rcfg,
+                    episodes=4,
+                    max_steps=2,
+                    early_term_fame_step=0,
+                    scenario_id="solo_conquest",
+                ),
+            ])
+
+        recorded_lrs_run1: list[float] = []
+        recorded_lrs_run2: list[float] = []
+        orig_update_lr = ReinforcePolicy.update_learning_rate
+
+        def track_lr(target_list: list[float]):
+            def _wrapped(self: ReinforcePolicy, progress_remaining: float, *a: Any, **kw: Any) -> Any:
+                res = orig_update_lr(self, progress_remaining, *a, **kw)
+                target_list.append(float(self._optimizer.param_groups[0]["lr"]))
+                return res
+            return _wrapped
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "three_phase_run"
+            common = [
+                "--ppo",
+                "--curriculum", "test_three_phase",
+                "--hero", "random",
+                "--num-envs", "2",
+                "--rollout-steps", "4",
+                "--checkpoint-every", "4",
+                "--ppo-epochs", "1",
+                "--mini-batch-size", "8",
+                "--learning-rate", "1e-3",
+                "--lr-decay",
+                "--no-combat-oracle",
+                "--no-commerce-oracle",
+                "--device", "cpu",
+                "--embedding-dim", "8",
+                "--d-model", "32",
+                "--n-heads", "2",
+                "--n-layers", "1",
+                "--ffn-mult", "2",
+                "--checkpoint-dir", str(run_dir),
+            ]
+            # Run 1: stop cleanly after saving policy_ep_000008.pt (mid Phase 1: 4/8 done).
+            orig_save = ReinforcePolicy.save_checkpoint
+
+            class _Preempted(Exception):
+                pass
+
+            def save_then_preempt(self: ReinforcePolicy, path: str | Path, *a: Any, **kw: Any) -> None:
+                orig_save(self, path, *a, **kw)
+                if Path(path).name == "policy_ep_000008.pt":
+                    raise _Preempted()
+
+            with (
+                patch.dict(curriculum_mod.CURRICULA, {"test_three_phase": three_phase_schedule}),
+                patch.object(ReinforcePolicy, "update_learning_rate", track_lr(recorded_lrs_run1)),
+                patch.object(ReinforcePolicy, "save_checkpoint", save_then_preempt),
+            ):
+                with self.assertRaises(_Preempted):
+                    main(common)
+
+            mid_ckpt = run_dir / "checkpoints" / "policy_ep_000008.pt"
+            self.assertTrue(mid_ckpt.is_file())
+            _, mid_meta = ReinforcePolicy.load_checkpoint(mid_ckpt, device_override="cpu")
+            self.assertEqual(mid_meta["phase"], "phase_one")
+            self.assertEqual(mid_meta["phase_index"], 1)
+            self.assertEqual(mid_meta["phase_episodes_done"], 4)
+            self.assertEqual(mid_meta["lr_total_episodes"], 16)
+            self.assertEqual(mid_meta["reward_config"]["game_score_delta_scale"], 1.0)
+
+            # Run 2: resume from mid_ckpt; must skip Phase 0, run remaining 4 of Phase 1, then Phase 2.
+            lines_before = len((run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines())
+            with (
+                patch.dict(curriculum_mod.CURRICULA, {"test_three_phase": three_phase_schedule}),
+                patch.object(ReinforcePolicy, "update_learning_rate", track_lr(recorded_lrs_run2)),
+            ):
+                rc2 = main([*common, "--resume", str(mid_ckpt)])
+            self.assertEqual(rc2, 0)
+
+            all_records = [
+                json.loads(line)
+                for line in (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+            ]
+            resumed_records = all_records[lines_before:]
+            resumed_phases = [r["phase"] for r in resumed_records]
+            self.assertNotIn("phase_zero", resumed_phases)
+            self.assertEqual(resumed_phases.count("phase_one"), 4)
+            self.assertEqual(resumed_phases.count("phase_two"), 4)
+            self.assertEqual([r["phase"] for r in all_records].count("phase_zero"), 4)
+            self.assertEqual([r["phase"] for r in all_records].count("phase_one"), 8)
+            self.assertEqual([r["phase"] for r in all_records].count("phase_two"), 4)
+
+            combined_lrs = recorded_lrs_run1 + recorded_lrs_run2
+            self.assertGreaterEqual(len(recorded_lrs_run2), 2)
+            for earlier, later in zip(combined_lrs, combined_lrs[1:]):
+                self.assertLessEqual(
+                    later, earlier + 1e-12,
+                    msg=f"LR jumped upward on resume: {combined_lrs}",
+                )
+            self.assertLess(recorded_lrs_run2[0], recorded_lrs_run1[-1])
+
+    def test_init_weights_from_zero_lr_checkpoint_writes_manifest_and_updates_params(self) -> None:
+        """Edge Case 2: Stage 1 ending at lr==0.0 -> Stage 2 --init-weights gets lr=1e-4 and updates weights."""
+        import contextlib
+        import io
+        import torch
+        from mage_knight_sdk.cli.train_rl import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage1_dir = root / "stage1"
+            stage2_dir = root / "stage2"
+
+            # Stage 1: train with --lr-decay and finish at lr == 0.0 (via update_learning_rate(0.0)).
+            rc1 = main([
+                "--ppo",
+                "--curriculum", "solo_conquest",
+                "--hero", "random",
+                "--episodes", "4",
+                "--num-envs", "2",
+                "--rollout-steps", "4",
+                "--max-steps", "2",
+                "--ppo-epochs", "1",
+                "--mini-batch-size", "8",
+                "--learning-rate", "1e-3",
+                "--lr-decay",
+                "--no-combat-oracle",
+                "--no-commerce-oracle",
+                "--device", "cpu",
+                "--embedding-dim", "8",
+                "--d-model", "32",
+                "--n-heads", "2",
+                "--n-layers", "1",
+                "--ffn-mult", "2",
+                "--checkpoint-dir", str(stage1_dir),
+            ])
+            self.assertEqual(rc1, 0)
+            stage1_ckpt = stage1_dir / "checkpoints" / "policy_final.pt"
+            s1_policy, _ = ReinforcePolicy.load_checkpoint(stage1_ckpt, device_override="cpu")
+            # Force optimizer lr=0.0 exactly as after full linear decay to 0.
+            s1_policy.update_learning_rate(0.0)
+            self.assertEqual(s1_policy._optimizer.param_groups[0]["lr"], 0.0)
+            zero_lr_ckpt = stage1_dir / "checkpoints" / "policy_zero_lr.pt"
+            s1_policy.save_checkpoint(zero_lr_ckpt, metadata={"episode": 100, "phase": "solo_conquest"})
+            params_before = {
+                name: p.detach().cpu().clone()
+                for name, p in s1_policy._network.named_parameters()
+            }
+
+            # Mutual exclusion: --resume and --init-weights together rejected by parser (exit 2).
+            with self.assertRaises(SystemExit) as cm:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    main(["--resume", str(zero_lr_ckpt), "--init-weights", str(zero_lr_ckpt)])
+            self.assertEqual(cm.exception.code, 2)
+
+            # Stage 2: --init-weights into new --checkpoint-dir with --learning-rate 1e-4.
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                rc2 = main([
+                    "--ppo",
+                    "--curriculum", "solo_conquest",
+                    "--hero", "random",
+                    "--episodes", "4",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--max-steps", "2",
+                    "--ppo-epochs", "2",
+                    "--mini-batch-size", "4",
+                    "--learning-rate", "1e-4",
+                    "--no-combat-oracle",
+                    "--no-commerce-oracle",
+                    "--device", "cpu",
+                    "--init-weights", str(zero_lr_ckpt),
+                    "--checkpoint-dir", str(stage2_dir),
+                ])
+            self.assertEqual(rc2, 0)
+            self.assertIn("combat_oracle=False commerce_oracle=False", stdout.getvalue())
+
+            # Fresh run_config.json written with init_weights source metadata.
+            manifest = json.loads((stage2_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["init_weights"]["path"], str(zero_lr_ckpt.resolve()))
+            self.assertEqual(manifest["init_weights"]["source_episode"], 100)
+            self.assertAlmostEqual(manifest["policy_config"]["learning_rate"], 1e-4)
+
+            # Episode counter reset to 1..4 (not 101..104).
+            s2_records = [
+                json.loads(line)
+                for line in (stage2_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(s2_records[0]["episode"], 1)
+
+            # Optimizer lr initialized to 1e-4 and parameters strictly updated.
+            s2_policy, _ = ReinforcePolicy.load_checkpoint(
+                stage2_dir / "checkpoints" / "policy_final.pt",
+                device_override="cpu",
+            )
+            self.assertAlmostEqual(s2_policy._optimizer.param_groups[0]["lr"], 1e-4)
+            any_changed = any(
+                not torch.equal(params_before[name], param.detach().cpu())
+                for name, param in s2_policy._network.named_parameters()
+            )
+            self.assertTrue(any_changed, "Stage 2 weights did not update from lr==0.0 checkpoint")
+
+    def test_resume_explicit_hyperparam_overrides_and_missing_run_config_creation(self) -> None:
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import main
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8,
+            d_model=32,
+            n_heads=2,
+            n_layers=1,
+            ffn_mult=2,
+            learning_rate=3e-4,
+            entropy_coefficient=0.03,
+            critic_coefficient=0.5,
+            device="cpu",
+        ))
+        policy.update_learning_rate(0.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "old_run" / "checkpoints" / "policy_ep_000010.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 10})
+
+            new_dir = root / "resumed_new_dir"
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_cur:
+                rc = main([
+                    "--ppo",
+                    "--curriculum", "solo_conquest",
+                    "--resume", str(ckpt),
+                    "--learning-rate", "2e-4",
+                    "--entropy-coef", "0.01",
+                    "--critic-coef", "0.25",
+                    "--checkpoint-dir", str(new_dir),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc, 0)
+            resumed_policy = mock_cur.call_args.args[1]
+            self.assertAlmostEqual(resumed_policy.config.learning_rate, 2e-4)
+            self.assertAlmostEqual(resumed_policy._optimizer.param_groups[0]["lr"], 2e-4)
+            self.assertAlmostEqual(resumed_policy.config.entropy_coefficient, 0.01)
+            self.assertAlmostEqual(resumed_policy.config.critic_coefficient, 0.25)
+            self.assertTrue(mock_cur.call_args.kwargs["explicit_lr_override"])
+            # Missing run_config.json in new checkpoint_dir was written!
+            manifest = json.loads((new_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["resumed_from"], str(ckpt.resolve()))
+            self.assertAlmostEqual(manifest["policy_config"]["learning_rate"], 2e-4)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 import contextlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 import os
 from pathlib import Path
 import random
@@ -868,6 +868,7 @@ class ReinforcePolicy:
         path: str | Path,
         metadata: dict[str, Any] | None = None,
         reward_normalizer_state: dict[str, float | int] | None = None,
+        reward_config: Any | None = None,
     ) -> None:
         verify_mk_python_versions()
         target = Path(path)
@@ -880,8 +881,24 @@ class ReinforcePolicy:
             "model_state_dict": self._network.state_dict(),
             "optimizer_state_dict": self._optimizer.state_dict(),
         }
-        if metadata is not None:
-            payload["metadata"] = metadata
+        merged_metadata: dict[str, Any] | None = (
+            dict(metadata) if metadata is not None else None
+        )
+        if reward_config is not None:
+            if is_dataclass(reward_config) and not isinstance(reward_config, type):
+                reward_config_dict = asdict(reward_config)
+            elif isinstance(reward_config, dict):
+                reward_config_dict = dict(reward_config)
+            else:
+                raise TypeError(
+                    "reward_config must be a RewardConfig dataclass or dict, "
+                    f"got {type(reward_config).__name__}"
+                )
+            if merged_metadata is None:
+                merged_metadata = {}
+            merged_metadata["reward_config"] = reward_config_dict
+        if merged_metadata is not None:
+            payload["metadata"] = merged_metadata
         if reward_normalizer_state is not None:
             payload["reward_normalizer"] = reward_normalizer_state
         fd, tmp_name = tempfile.mkstemp(
@@ -909,25 +926,45 @@ class ReinforcePolicy:
         path: str | Path,
         device_override: str | None = None,
         use_bf16_override: bool | None = None,
+        *,
+        load_optimizer: bool = True,
+        learning_rate_override: float | None = None,
+        entropy_coefficient_override: float | None = None,
+        critic_coefficient_override: float | None = None,
+        gamma_override: float | None = None,
+        gamma_intra_override: float | None = None,
     ) -> tuple[ReinforcePolicy, dict[str, Any]]:
-        """Load policy and optimizer from checkpoint. Returns (policy, metadata dict)."""
+        """Load policy (and optionally optimizer) from checkpoint. Returns (policy, metadata dict)."""
         payload, config = _load_and_validate_checkpoint_payload(path)
-        device = device_override if device_override is not None else config.device
-        use_bf16 = use_bf16_override if use_bf16_override is not None else config.use_bf16
-        policy = cls(
-            config=PolicyGradientConfig(
-                **{**asdict(config), "device": device, "use_bf16": use_bf16},
-            )
-        )
+        config_kwargs = asdict(config)
+        if device_override is not None:
+            config_kwargs["device"] = device_override
+        if use_bf16_override is not None:
+            config_kwargs["use_bf16"] = use_bf16_override
+        if learning_rate_override is not None:
+            config_kwargs["learning_rate"] = learning_rate_override
+        if entropy_coefficient_override is not None:
+            config_kwargs["entropy_coefficient"] = entropy_coefficient_override
+        if critic_coefficient_override is not None:
+            config_kwargs["critic_coefficient"] = critic_coefficient_override
+        if gamma_override is not None:
+            config_kwargs["gamma"] = gamma_override
+        if gamma_intra_override is not None:
+            config_kwargs["gamma_intra"] = gamma_intra_override
+        policy = cls(config=PolicyGradientConfig(**config_kwargs))
         policy._network.load_state_dict(payload["model_state_dict"])
-        if "optimizer_state_dict" in payload:
+        if load_optimizer and "optimizer_state_dict" in payload:
             policy._optimizer.load_state_dict(payload["optimizer_state_dict"])
-        metadata = payload.get("metadata")
-        if not isinstance(metadata, dict):
-            metadata = {}
+            if learning_rate_override is not None:
+                for pg in policy._optimizer.param_groups:
+                    pg["lr"] = learning_rate_override
+        raw_metadata = payload.get("metadata")
+        metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
         reward_normalizer = payload.get("reward_normalizer")
         if isinstance(reward_normalizer, dict):
             metadata["reward_normalizer"] = reward_normalizer
+        if "reward_config" not in metadata and isinstance(payload.get("reward_config"), dict):
+            metadata["reward_config"] = dict(payload["reward_config"])
         return policy, metadata
 
     def _reset_episode_buffers(self) -> None:
