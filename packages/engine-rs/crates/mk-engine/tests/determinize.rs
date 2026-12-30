@@ -719,7 +719,9 @@ fn solo_non_triviality_all_hidden_zones_permute() {
 
         rng_seeds.insert(det.rng.seed);
         observer_decks.insert(det.players[0].deck.clone());
-        sparing_stashes.insert(det.players[0].tactic_state.sparing_power_stored.clone());
+        sparing_stashes.insert(sorted_multiset(
+            det.players[0].tactic_state.sparing_power_stored.iter().cloned(),
+        ));
         hero_skills.insert(det.players[0].remaining_hero_skills.clone());
         spell_decks.insert(det.decks.spell_deck.clone());
         aa_decks.insert(det.decks.advanced_action_deck.clone());

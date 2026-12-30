@@ -445,18 +445,38 @@ fn determinize_state_preserves_bit_exact_v2_state_and_step_encodings_solo_and_mu
         vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_WOUND)];
     let sp_legal = enumerate_legal_actions(&sp_state, 0);
     let orig_sp_step = encode_step_v2(&sp_state, 0, &sp_legal.actions);
-    let mut swapped_deck_seen = false;
+    let mut orig_stash_multiset = sp_state.players[0].tactic_state.sparing_power_stored.clone();
+    orig_stash_multiset.sort();
+    let orig_stash_wounds = orig_stash_multiset
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    let mut crossed_boundary_seen = false;
+    let mut wound_count_changed_seen = false;
     for seed in 1..=25u32 {
         let mut rng = RngState::new(seed * 547);
         let det = determinize_state(&sp_state, 0, &mut rng);
-        if det.players[0].deck != sp_state.players[0].deck
-            && det.players[0].tactic_state.sparing_power_stored
-                != sp_state.players[0].tactic_state.sparing_power_stored
-        {
-            swapped_deck_seen = true;
+        let mut det_stash_multiset = det.players[0].tactic_state.sparing_power_stored.clone();
+        det_stash_multiset.sort();
+        if det_stash_multiset != orig_stash_multiset {
+            crossed_boundary_seen = true;
+        }
+        let det_stash_wounds = det_stash_multiset
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count();
+        if det_stash_wounds != orig_stash_wounds {
+            wound_count_changed_seen = true;
         }
         let det_sp_step = encode_step_v2(&det, 0, &sp_legal.actions);
         assert_step_bit_exact_eq(&orig_sp_step, &det_sp_step, "sparing power stash invariance");
     }
-    assert!(swapped_deck_seen, "Sparing Power stash should swap cards with deck across seeds");
+    assert!(
+        crossed_boundary_seen,
+        "Sparing Power stash multiset should exchange cards with deck across seeds"
+    );
+    assert!(
+        wound_count_changed_seen,
+        "Sparing Power stash Wound count should vary across seeds to exercise wound_ratio invariance"
+    );
 }
