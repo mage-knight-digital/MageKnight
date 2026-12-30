@@ -1819,6 +1819,9 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         self.assertEqual(parsed.num_value_bins, 65)
         self.assertIsNone(parsed.gamma)
         self.assertIsNone(parsed.gamma_intra)
+        self.assertIsNone(parsed.learning_rate)
+        self.assertIsNone(parsed.entropy_coef)
+        self.assertIsNone(parsed.critic_coef)
 
     def test_cli_rejects_gamma_intra_in_non_curriculum_native_mode(self) -> None:
         import contextlib
@@ -2408,15 +2411,30 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
                 self.assertIn("--seed must be in", stderr.getvalue())
                 self.assertFalse(run_dir.exists())
 
-        for good_seed in ("0", str(2**31 - 1)):
-            with self.subTest(good_seed=good_seed), tempfile.TemporaryDirectory() as tmp:
+        # F8: non-fixed-seed run whose planned range spills into 2**31+ fails before mkdir.
+        for spill_argv in (
+            ["--curriculum", "solo_conquest", "--episodes", "4", "--num-envs", "2", "--seed", str(2**31 - 1)],
+            ["--ppo", "--episodes", "4", "--seed", str(2**31 - 1)],
+        ):
+            with self.subTest(spill_argv=spill_argv), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "spill_seed"
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    rc = main([*spill_argv, "--checkpoint-dir", str(run_dir)])
+                self.assertEqual(rc, 2)
+                self.assertIn("overlaps held-out evaluation suites", stderr.getvalue())
+                self.assertFalse(run_dir.exists())
+
+        # Valid boundary cases: seed 0, curriculum staying strictly below 2**31, and fixed-seed at 2**31 - 1.
+        for ok_argv, target_fn in (
+            (["--curriculum", "solo_conquest", "--episodes", "4", "--num-envs", "2", "--seed", "0"], "_train_curriculum"),
+            (["--curriculum", "solo_conquest", "--episodes", "4", "--num-envs", "2", "--seed", str(2**31 - 8)], "_train_curriculum"),
+            (["--ppo", "--episodes", "4", "--fixed-seed", "--seed", str(2**31 - 1)], "_train_ppo_native"),
+        ):
+            with self.subTest(ok_argv=ok_argv), tempfile.TemporaryDirectory() as tmp:
                 run_dir = Path(tmp) / "good_seed"
-                with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0):
-                    rc = main([
-                        "--curriculum", "solo_conquest",
-                        "--seed", good_seed,
-                        "--checkpoint-dir", str(run_dir),
-                    ])
+                with patch(f"mage_knight_sdk.cli.train_rl.{target_fn}", return_value=0):
+                    rc = main([*ok_argv, "--checkpoint-dir", str(run_dir)])
                 self.assertEqual(rc, 0)
 
     def test_checkpoint_persists_and_reloads_reward_config_metadata(self) -> None:
@@ -2720,6 +2738,70 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
             self.assertEqual(manifest["resumed_from"], str(ckpt.resolve()))
             self.assertAlmostEqual(manifest["policy_config"]["learning_rate"], 2e-4)
 
+            # F6: resuming an lr==0.0 checkpoint with the SAME --learning-rate and --lr-decay
+            # must NOT spike LR back up to 3e-4.
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_same:
+                rc_same = main([
+                    "--ppo",
+                    "--curriculum", "solo_conquest",
+                    "--resume", str(ckpt),
+                    "--learning-rate", "3e-4",
+                    "--lr-decay",
+                    "--checkpoint-dir", str(root / "same_lr_decay"),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_same, 0)
+            self.assertFalse(mock_same.call_args.kwargs["explicit_lr_override"])
+            self.assertEqual(mock_same.call_args.args[1]._optimizer.param_groups[0]["lr"], 0.0)
+
+    def test_curriculum_lr_resume_extending_budget_and_overshoot_safety(self) -> None:
+        """F5 & F6 regression: no lr_start double-counting on extension, no early exhaustion on overshoot."""
+        from mage_knight_sdk.cli.train_rl import (
+            _curriculum_effective_episodes,
+            _resolve_curriculum_resume_state,
+        )
+
+        # F5: Run 2 had LR override at ep 40 (schedule 100 -> lr_start=40, lr_total=100).
+        # Run 3 resumes at ep 70 and extends target to 120 -> lr_total must be 120 (not 160).
+        sched_100 = CurriculumSchedule(phases=[
+            CurriculumPhase(name="p0", scenario=TrainingScenario.full_game(), reward_config=RewardConfig(), episodes=100),
+        ])
+        _, _, lr_start_2, lr_total_2 = _resolve_curriculum_resume_state(
+            sched_100,
+            resume_episode_offset=40,
+            resume_meta={"phase_index": 0, "phase_episodes_done": 40, "lr_total_episodes": 100},
+            resume_path=None,
+            explicit_lr_override=True,
+        )
+        self.assertEqual((lr_start_2, lr_total_2), (40, 100))
+
+        sched_120 = CurriculumSchedule(phases=[
+            CurriculumPhase(name="p0", scenario=TrainingScenario.full_game(), reward_config=RewardConfig(), episodes=120),
+        ])
+        _, _, lr_start_3, lr_total_3 = _resolve_curriculum_resume_state(
+            sched_120,
+            resume_episode_offset=70,
+            resume_meta={
+                "phase_index": 0,
+                "phase_episodes_done": 70,
+                "lr_start_episode": lr_start_2,
+                "lr_total_episodes": lr_total_2,
+            },
+            resume_path=None,
+            explicit_lr_override=False,
+        )
+        self.assertEqual((lr_start_3, lr_total_3), (40, 120))
+
+        # F6: Phase 0 overshoots (10 done vs 4 budget), but Phase 1 starts at effective_ep == 4 (50% remaining).
+        two_phase = CurriculumSchedule(phases=[
+            CurriculumPhase(name="drill", scenario=TrainingScenario.full_game(), reward_config=RewardConfig(), episodes=4),
+            CurriculumPhase(name="full", scenario=TrainingScenario.full_game(), reward_config=RewardConfig(), episodes=4),
+        ])
+        self.assertEqual(_curriculum_effective_episodes(two_phase, 0, 10), 4)
+        self.assertEqual(_curriculum_effective_episodes(two_phase, 1, 0), 4)
+        self.assertEqual(_curriculum_effective_episodes(two_phase, 1, 2), 6)
+        self.assertEqual(_curriculum_effective_episodes(two_phase, 1, 6), 8)
+
 
 class DiagnosticsAndReplayScriptsTest(unittest.TestCase):
     def test_tensorboard_logs_ppo_diagnostics_and_score_deltas(self) -> None:
@@ -2769,6 +2851,7 @@ class DiagnosticsAndReplayScriptsTest(unittest.TestCase):
         from mage_knight_sdk.cli.train_rl import _fame_per_tile_explored, main
 
         self.assertEqual(_fame_per_tile_explored("first_reconnaissance"), 1)
+        self.assertEqual(_fame_per_tile_explored("lost_relic_solo"), 1)
         self.assertEqual(_fame_per_tile_explored("solo_conquest"), 0)
 
         stats = EpisodeTrainingStats(
@@ -2841,8 +2924,10 @@ class DiagnosticsAndReplayScriptsTest(unittest.TestCase):
             # 1. generate_replays.py with --scenario-id solo_conquest --expansions krang --greedy.
             out_a = root / "replays_a"
             out_b = root / "replays_b"
+            gen_outputs: list[str] = []
             for out_dir in (out_a, out_b):
-                with contextlib.redirect_stdout(io.StringIO()):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
                     rc = gen_mod.main([
                         str(ckpt),
                         "--scenario-id", "solo_conquest",
@@ -2854,6 +2939,10 @@ class DiagnosticsAndReplayScriptsTest(unittest.TestCase):
                         "--output-dir", str(out_dir),
                     ])
                 self.assertEqual(rc, 0)
+                gen_outputs.append(buf.getvalue())
+            # F3: non-first_reconnaissance lightweight replays must not print a broken mk-cli --replay hint.
+            self.assertNotIn("cargo run --release -p mk-cli", gen_outputs[0])
+            self.assertIn("--artifact", gen_outputs[0])
             file_a = next(out_a.glob("seed_1_krang_*score.json"))
             file_b = next(out_b.glob("seed_1_krang_*score.json"))
             data_a = json.loads(file_a.read_text(encoding="utf-8"))
@@ -2862,7 +2951,7 @@ class DiagnosticsAndReplayScriptsTest(unittest.TestCase):
             self.assertEqual(data_a["enabled_expansions"], ["krang"])
             self.assertEqual(data_a["actions"], data_b["actions"])
 
-            # 2. replay_policy.py with --hero, --scenario-id, --player-level, --city-color, --greedy.
+            # 2. replay_policy.py with --hero, --scenario-id, --player-level, --city-color, --max-steps, --greedy.
             stdout_drill = io.StringIO()
             with contextlib.redirect_stdout(stdout_drill):
                 rc_drill = replay_mod.main([
@@ -2874,14 +2963,16 @@ class DiagnosticsAndReplayScriptsTest(unittest.TestCase):
                     "--fortified",
                     "--player-level", "5",
                     "--city-color", "white",
+                    "--max-steps", "42",
                     "--greedy",
                 ])
             self.assertEqual(rc_drill, 0)
             self.assertIn("L5", stdout_drill.getvalue())
             self.assertIn("white city", stdout_drill.getvalue())
             self.assertIn("solo_conquest", stdout_drill.getvalue())
+            self.assertIn("Max steps: 42", stdout_drill.getvalue())
 
-            # 3. replay_policy.py with --curriculum solo_conquest_mixed --phase 2 --hero random --greedy.
+            # 3. replay_policy.py with --curriculum solo_conquest_mixed --phase 2 inherits phase max_steps=350 (F10).
             stdout_cur = io.StringIO()
             with contextlib.redirect_stdout(stdout_cur):
                 rc_cur = replay_mod.main([
@@ -2895,3 +2986,4 @@ class DiagnosticsAndReplayScriptsTest(unittest.TestCase):
             self.assertEqual(rc_cur, 0)
             self.assertIn("refresher_city_l5_white", stdout_cur.getvalue())
             self.assertIn("solo_conquest", stdout_cur.getvalue())
+            self.assertIn("Max steps: 350", stdout_cur.getvalue())

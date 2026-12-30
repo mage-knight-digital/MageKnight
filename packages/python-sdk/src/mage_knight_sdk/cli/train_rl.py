@@ -567,10 +567,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {error}", file=sys.stderr)
             return 2
         if explicit_learning_rate is not None:
-            saved_opt_lr = float(policy._optimizer.param_groups[0]["lr"])
             # WHY: Preemption auto-resume re-runs the same CLI with the original base
-            # --learning-rate and --lr-decay; preserve decayed LR & schedule unless the
-            # user actually changed LR, disabled decay, or is recovering from lr == 0.0.
+            # --learning-rate and --lr-decay; only reset optimizer LR & schedule when
+            # the user explicitly changed LR or disabled decay (cross-stage transfer
+            # from lr == 0.0 uses --init-weights or a new --learning-rate).
             is_lr_override = (
                 not math.isclose(
                     explicit_learning_rate,
@@ -579,7 +579,6 @@ def main(argv: list[str] | None = None) -> int:
                     abs_tol=0.0,
                 )
                 or not args.lr_decay
-                or saved_opt_lr <= 0.0
             )
             if is_lr_override:
                 policy.config = replace(policy.config, learning_rate=explicit_learning_rate)
@@ -652,6 +651,40 @@ def main(argv: list[str] | None = None) -> int:
             policy = ReinforcePolicy(policy_config)
         except (ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
+            return 2
+
+    if resolved_schedule is not None:
+        start_phase_idx, start_phase_ep_done, _, _ = _resolve_curriculum_resume_state(
+            resolved_schedule,
+            resume_episode_offset,
+            resume_meta if args.resume else None,
+            args.resume,
+            explicit_lr_override=is_lr_override,
+        )
+        remaining_episodes = sum(
+            max(0, p.episodes - (start_phase_ep_done if idx == start_phase_idx else 0))
+            for idx, p in enumerate(resolved_schedule.phases)
+            if idx >= start_phase_idx
+        )
+        effective_envs = args.num_envs if args.num_envs is not None else args.batch_episodes
+        max_planned_seed = (
+            args.seed + resume_episode_offset + max(remaining_episodes, 1) + effective_envs - 1
+        )
+        if max_planned_seed >= 2**31:
+            print(
+                f"Planned curriculum seed range [{args.seed + resume_episode_offset}, {max_planned_seed}] "
+                f"overlaps held-out evaluation suites (>= {2**31}); lower --seed",
+                file=sys.stderr,
+            )
+            return 2
+    elif not args.fixed_seed:
+        max_planned_seed = args.seed + resume_episode_offset + args.episodes - 1
+        if max_planned_seed >= 2**31:
+            print(
+                f"Planned seed range [{args.seed + resume_episode_offset}, {max_planned_seed}] "
+                f"overlaps held-out evaluation suites (>= {2**31}); lower --seed or pass --fixed-seed",
+                file=sys.stderr,
+            )
             return 2
 
     run_dir = _resolve_run_dir(args.checkpoint_dir, args.resume)
@@ -1120,6 +1153,19 @@ def _train_ppo_native(
 # ---------------------------------------------------------------------------
 
 
+def _curriculum_effective_episodes(
+    schedule: Any,
+    phase_idx: int,
+    phase_episodes_done: int,
+) -> int:
+    """Return capped curriculum progress across phases so drill overshoot cannot exhaust LR early."""
+    if phase_idx >= len(schedule.phases):
+        return sum(p.episodes for p in schedule.phases)
+    prior_budget = sum(p.episodes for p in schedule.phases[:phase_idx])
+    current_cap = min(max(0, phase_episodes_done), schedule.phases[phase_idx].episodes)
+    return prior_budget + current_cap
+
+
 def _resolve_curriculum_resume_state(
     schedule: Any,
     resume_episode_offset: int,
@@ -1147,26 +1193,21 @@ def _resolve_curriculum_resume_state(
         start_phase_idx = 0
         start_phase_ep_done = 0
 
-    remaining_episodes = 0
-    for idx, phase in enumerate(schedule.phases):
-        if idx < start_phase_idx:
-            continue
-        done_in_phase = start_phase_ep_done if idx == start_phase_idx else 0
-        remaining_episodes += max(0, phase.episodes - done_in_phase)
+    resume_effective_ep = _curriculum_effective_episodes(
+        schedule, start_phase_idx, start_phase_ep_done,
+    )
 
     if explicit_lr_override:
-        lr_start_episode = resume_episode_offset
-        lr_total_episodes = resume_episode_offset + max(remaining_episodes, 1)
+        lr_start_episode = resume_effective_ep
+        lr_total_episodes = max(schedule_total, lr_start_episode + 1)
     elif "lr_total_episodes" in resume_meta:
         lr_start_episode = int(resume_meta.get("lr_start_episode", 0))
         saved_lr_total = int(resume_meta["lr_total_episodes"])
-        if schedule_total > saved_lr_total:
-            lr_total_episodes = max(saved_lr_total, lr_start_episode + schedule_total)
-        else:
-            lr_total_episodes = max(saved_lr_total, lr_start_episode + 1)
+        # schedule_total is already measured from episode 0; never add lr_start_episode to it.
+        lr_total_episodes = max(saved_lr_total, schedule_total, lr_start_episode + 1)
     else:
         lr_start_episode = 0
-        lr_total_episodes = max(resume_episode_offset + remaining_episodes, 1)
+        lr_total_episodes = max(schedule_total, 1)
 
     return start_phase_idx, start_phase_ep_done, lr_start_episode, lr_total_episodes
 
@@ -1348,10 +1389,13 @@ def _train_curriculum(
                     gamma_intra=policy.config.gamma_intra,
                 )
 
-                # LR decay across the persisted curriculum horizon (monotonic across resumes)
+                # LR decay across capped curriculum progress (monotonic across resumes & overshoot-safe)
                 if getattr(args, "lr_decay", False):
+                    effective_ep = _curriculum_effective_episodes(
+                        schedule, phase_idx, phase_episodes_done,
+                    )
                     lr_span = max(lr_total_episodes - lr_start_episode, 1)
-                    progress_remaining = 1.0 - (global_ep - lr_start_episode) / lr_span
+                    progress_remaining = 1.0 - (effective_ep - lr_start_episode) / lr_span
                     policy.update_learning_rate(
                         progress_remaining,
                         min_lr_ratio=getattr(args, "min_lr_ratio", 0.0),
@@ -1683,9 +1727,15 @@ def _load_rl_components() -> dict[str, Any] | None:
     }
 
 
+_TILE_EXPLORE_FAME_SCENARIOS: frozenset[str] = frozenset({
+    DEFAULT_SCENARIO_ID,
+    "lost_relic_solo",
+})
+
+
 def _fame_per_tile_explored(scenario_id: str) -> int:
     """Return tile-exploration fame rate for a solo scenario (matches mk-data/scenarios.rs)."""
-    return 1 if scenario_id == DEFAULT_SCENARIO_ID else 0
+    return 1 if scenario_id in _TILE_EXPLORE_FAME_SCENARIOS else 0
 
 
 def _append_metrics_log(

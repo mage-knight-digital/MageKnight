@@ -464,8 +464,10 @@ def _build_scenario(args) -> dict:
     return scenario
 
 
-def _scenario_from_curriculum(curriculum_name: str, phase_idx: int) -> tuple[dict, str, str | None]:
-    """Extract (scenario dict, phase name, phase scenario_id) from a curriculum phase."""
+def _scenario_from_curriculum(
+    curriculum_name: str, phase_idx: int,
+) -> tuple[dict, str, str | None, int]:
+    """Extract (scenario dict, phase name, phase scenario_id, phase max_steps) from a curriculum phase."""
     from mage_knight_sdk.sim.rl.curriculum import CURRICULA
     if curriculum_name not in CURRICULA:
         print(f"Unknown curriculum: {curriculum_name}")
@@ -480,7 +482,7 @@ def _scenario_from_curriculum(curriculum_name: str, phase_idx: int) -> tuple[dic
     if scenario_json is None:
         print(f"Phase '{phase.name}' is full_game — not a combat drill")
         sys.exit(1)
-    return json.loads(scenario_json), phase.name, phase.scenario_id
+    return json.loads(scenario_json), phase.name, phase.scenario_id, phase.max_steps
 
 
 def _print_scenario_header(scenario: dict):
@@ -547,6 +549,7 @@ Examples:
     parser.add_argument("--units", default=None, help="Unit(s), comma-separated (e.g. peasants)")
     parser.add_argument("--crystals", default=None, help="Crystals (e.g. red=3 or red=3,blue=1)")
     parser.add_argument("--hand", default=None, help="Fixed hand override, comma-separated card IDs")
+    parser.add_argument("--max-steps", type=int, default=None, help="Max steps per episode (default: curriculum phase max_steps or 200)")
     parser.add_argument("--greedy", action="store_true", default=False, help="Use greedy (argmax) action selection instead of sampling")
     parser.add_argument("--curriculum", default=None, help="Use scenario from a curriculum (e.g. progressive, pure_neural_skill, solo_conquest_mixed)")
     parser.add_argument("--phase", type=int, default=None, help="Curriculum phase number (1-indexed)")
@@ -555,15 +558,19 @@ Examples:
     # Build scenario
     phase_name = None
     phase_scenario_id = None
+    phase_max_steps = None
     if args.curriculum:
         if args.phase is None:
             print("--curriculum requires --phase")
             sys.exit(1)
-        scenario, phase_name, phase_scenario_id = _scenario_from_curriculum(args.curriculum, args.phase)
+        scenario, phase_name, phase_scenario_id, phase_max_steps = _scenario_from_curriculum(
+            args.curriculum, args.phase,
+        )
     else:
         scenario = _build_scenario(args)
 
     scenario_id = args.scenario_id or phase_scenario_id or DEFAULT_SCENARIO_ID
+    max_steps = args.max_steps if args.max_steps is not None else (phase_max_steps or 200)
     scenario_json = json.dumps(scenario)
 
     # Parse seeds
@@ -580,7 +587,7 @@ Examples:
         print(f"  Curriculum phase: {_BOLD}{phase_name}{_RESET}")
     _print_scenario_header(scenario)
     mode_label = "greedy" if args.greedy else "stochastic"
-    print(f"  Hero: {args.hero} | Scenario: {scenario_id} | Mode: {mode_label}")
+    print(f"  Hero: {args.hero} | Scenario: {scenario_id} | Max steps: {max_steps} | Mode: {mode_label}")
     print(f"  Seeds: {len(seeds)} ({args.seeds})")
     print()
 
@@ -595,6 +602,7 @@ Examples:
             policy,
             seed,
             scenario_json,
+            max_steps=max_steps,
             hero=args.hero,
             scenario_id=scenario_id,
             greedy=args.greedy,

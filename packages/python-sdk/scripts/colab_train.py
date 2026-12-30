@@ -278,12 +278,30 @@ def detect_bf16_setting(
     )
 
 
+def _read_checkpoint_episode(path: Path) -> int | None:
+    """Read `metadata['episode']` from a PyTorch checkpoint, or None if unavailable."""
+    try:
+        import torch
+
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    meta = payload.get("metadata")
+    if isinstance(meta, dict) and isinstance(meta.get("episode"), int) and not isinstance(meta["episode"], bool):
+        return int(meta["episode"])
+    return None
+
+
 def find_latest_checkpoint(run_dir: Path) -> Path | None:
     """Return the latest valid checkpoint under `run_dir/checkpoints` (or `run_dir`).
 
-    Prefers the highest numeric `policy_ep_*.pt`, falling back to the newest
-    `policy_phase_*.pt` when no `policy_ep_*.pt` exists or when a phase-boundary
-    checkpoint is strictly newer (by mtime_ns) than the latest episode checkpoint.
+    Selects the highest numeric `policy_ep_*.pt` and the highest `phase_idx`
+    `policy_phase_*.pt` (never letting filesystem mtime order roll back an earlier
+    phase over a later one). When both exist, compares stored checkpoint episode
+    counts (`metadata['episode']`) so Drive/GCS copies with scrambled mtimes cannot
+    roll back progress, falling back to `mtime_ns >=` only for non-torch stub files.
     Strictly ignores orphan `.tmp` / `.pt.tmp` temp files left by interrupted saves.
     """
     candidates_dirs = [run_dir / "checkpoints", run_dir]
@@ -305,13 +323,16 @@ def find_latest_checkpoint(run_dir: Path) -> Path | None:
             if phase_match is not None:
                 phase_idx = int(phase_match.group(1))
                 mtime_ns = entry.stat().st_mtime_ns
-                key = (mtime_ns, phase_idx, entry.name, entry)
-                if best_phase is None or (mtime_ns, phase_idx, entry.name) > (
+                key = (phase_idx, mtime_ns, entry.name, entry)
+                if best_phase is None or (phase_idx, mtime_ns, entry.name) > (
                     best_phase[0], best_phase[1], best_phase[2],
                 ):
                     best_phase = key
         if best_ep is not None and best_phase is not None:
-            if best_phase[0] > best_ep[2].stat().st_mtime_ns:
+            phase_ep = _read_checkpoint_episode(best_phase[3])
+            if phase_ep is not None:
+                return best_phase[3] if phase_ep >= best_ep[0] else best_ep[2]
+            if best_phase[1] >= best_ep[2].stat().st_mtime_ns:
                 return best_phase[3]
             return best_ep[2]
         if best_ep is not None:
@@ -542,8 +563,19 @@ def resolve_train_rl_command(
     return [python_executable, "-m", "mage_knight_sdk.cli.train_rl"]
 
 
-def _strip_init_weights_args(forwarded: Sequence[str]) -> list[str]:
-    """Remove `--init-weights` (or its unambiguous prefix) from forwarded args on auto-resume."""
+def _strip_init_weights_args(
+    forwarded: Sequence[str],
+    *,
+    sdk_dir: Path | None = None,
+) -> list[str]:
+    """Remove `--init-weights` (or any unambiguous argparse prefix) on auto-resume."""
+    train_rl_mod = _load_train_rl_module(sdk_dir)
+    all_long_opts = [
+        opt
+        for action in train_rl_mod._build_parser()._actions
+        for opt in action.option_strings
+        if opt.startswith("--")
+    ]
     cleaned: list[str] = []
     skip_next = False
     for token in forwarded:
@@ -551,10 +583,12 @@ def _strip_init_weights_args(forwarded: Sequence[str]) -> list[str]:
             skip_next = False
             continue
         opt_name, has_eq, _ = token.partition("=")
-        if opt_name.startswith("--init-") and "--init-weights".startswith(opt_name):
-            if not has_eq:
-                skip_next = True
-            continue
+        if opt_name.startswith("--") and len(opt_name) >= 3:
+            matches = [opt for opt in all_long_opts if opt.startswith(opt_name)]
+            if matches == ["--init-weights"]:
+                if not has_eq:
+                    skip_next = True
+                continue
         cleaned.append(token)
     return cleaned
 
@@ -598,7 +632,7 @@ def build_train_rl_args(
     )
 
     if resume_path is not None and "init_weights" in overrides:
-        forwarded_extra = _strip_init_weights_args(forwarded_extra)
+        forwarded_extra = _strip_init_weights_args(forwarded_extra, sdk_dir=sdk_dir)
 
     args: list[str] = []
     if use_ppo and "ppo" not in overrides:

@@ -152,6 +152,41 @@ class TestCheckpointDiscovery(unittest.TestCase):
             os.utime(phase1, ns=(3_000_000_000, 3_000_000_000))
             self.assertEqual(colab_train.find_latest_checkpoint(run_dir), phase1)
 
+    def test_checkpoint_discovery_resists_scrambled_mtimes_and_1s_ties(self) -> None:
+        """F1 regression: real checkpoint metadata episode & phase_idx beat scrambled mtimes."""
+        import torch
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run_dir = Path(tmpdir) / "scrambled_run"
+            ckpt_dir = run_dir / "checkpoints"
+            ckpt_dir.mkdir(parents=True)
+
+            phase0 = ckpt_dir / "policy_phase_0_solo_conquest_1.pt"
+            phase1 = ckpt_dir / "policy_phase_1_refresher.pt"
+            ep40k = ckpt_dir / "policy_ep_040000.pt"
+            torch.save({"metadata": {"episode": 25000}}, phase0)
+            torch.save({"metadata": {"episode": 27500}}, phase1)
+            torch.save({"metadata": {"episode": 40000}}, ep40k)
+
+            # Scramble mtimes so older phase0 looks newest (e.g. Drive/GCS rsync copy order).
+            os.utime(ep40k, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(phase1, ns=(2_000_000_000, 2_000_000_000))
+            os.utime(phase0, ns=(9_000_000_000, 9_000_000_000))
+
+            # Must pick ep40k (episode 40000 > phase1 27500 > phase0 25000), never rolling back.
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), ep40k)
+
+            # Without ep40k, higher phase_idx (phase1) must beat newer-mtime phase0.
+            ep40k.unlink()
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), phase1)
+
+            # 1-second Drive FUSE tie: phase1 (ep 27500) beats ep25000 even at identical mtime.
+            ep25k = ckpt_dir / "policy_ep_025000.pt"
+            torch.save({"metadata": {"episode": 25000}}, ep25k)
+            os.utime(ep25k, ns=(5_000_000_000, 5_000_000_000))
+            os.utime(phase1, ns=(5_000_000_000, 5_000_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), phase1)
+
 
 class TestBf16GpuGating(unittest.TestCase):
     """GPU capability gating must enable native bf16 on L4/A100/H100 and protect T4/CPU."""
@@ -310,17 +345,29 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
         self.assertTrue(parsed_override.commerce_oracle)
         self.assertAlmostEqual(parsed_override.target_kl, 0.05)
 
-        # Auto-resume strips --init-weights from extra_args so Stage 2 reconnects cleanly.
-        resumed_stage2 = colab_train.build_train_rl_args(
-            checkpoint_dir=Path("/tmp/mk-stage2"),
-            use_bf16=True,
-            resume_path=Path("/tmp/mk-stage2/checkpoints/policy_ep_000100.pt"),
-            extra_args=["--init-weights", "/tmp/mk-stage1/checkpoints/policy_final.pt", "--learning-rate", "1e-4"],
-        )
-        parsed_stage2 = build_train_rl_parser().parse_args(resumed_stage2)
-        self.assertIsNone(parsed_stage2.init_weights)
-        self.assertEqual(parsed_stage2.resume, str(Path("/tmp/mk-stage2/checkpoints/policy_ep_000100.pt").resolve()))
-        self.assertAlmostEqual(parsed_stage2.learning_rate, 1e-4)
+        # Auto-resume strips --init-weights (and all unambiguous argparse prefixes) on Stage 2 reconnect.
+        for prefix_args in (
+            ["--init-weights", "/tmp/mk-stage1/checkpoints/policy_final.pt"],
+            ["--init", "/tmp/mk-stage1/checkpoints/policy_final.pt"],
+            ["--ini", "/tmp/mk-stage1/checkpoints/policy_final.pt"],
+            ["--in", "/tmp/mk-stage1/checkpoints/policy_final.pt"],
+            ["--i", "/tmp/mk-stage1/checkpoints/policy_final.pt"],
+            ["--init=/tmp/mk-stage1/checkpoints/policy_final.pt"],
+        ):
+            with self.subTest(prefix_args=prefix_args):
+                resumed_stage2 = colab_train.build_train_rl_args(
+                    checkpoint_dir=Path("/tmp/mk-stage2"),
+                    use_bf16=True,
+                    resume_path=Path("/tmp/mk-stage2/checkpoints/policy_ep_000100.pt"),
+                    extra_args=[*prefix_args, "--learning-rate", "1e-4"],
+                )
+                parsed_stage2 = build_train_rl_parser().parse_args(resumed_stage2)
+                self.assertIsNone(parsed_stage2.init_weights)
+                self.assertEqual(
+                    parsed_stage2.resume,
+                    str(Path("/tmp/mk-stage2/checkpoints/policy_ep_000100.pt").resolve()),
+                )
+                self.assertAlmostEqual(parsed_stage2.learning_rate, 1e-4)
 
     def test_curriculum_none_omits_vectorized_only_flags(self) -> None:
         forwarded = colab_train.build_train_rl_args(
