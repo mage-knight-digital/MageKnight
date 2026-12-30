@@ -58,7 +58,7 @@ jobs:
           cache-from: type=gha,scope=mk-client
           cache-to: type=gha,mode=max,scope=mk-client
           build-args: |
-            MK_ASSETS_BASE_URL=/assets
+            MK_ASSETS_BASE_URL=/assets/v3
             MK_RUST_SERVER_URL=wss://api.mageknightdigital.app/ws
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}

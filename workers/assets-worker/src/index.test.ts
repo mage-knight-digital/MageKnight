@@ -76,8 +76,12 @@ describe("mageknight-assets worker", () => {
     expect(await res.json()).toEqual({
       ok: true,
       service: "mageknight-assets",
-      prefix: "/mageknight/v2/assets/",
-      prefixes: ["/mageknight/v2/assets/", "/mageknight/v1/assets/"],
+      prefix: "/mageknight/v3/assets/",
+      prefixes: [
+        "/mageknight/v3/assets/",
+        "/mageknight/v2/assets/",
+        "/mageknight/v1/assets/",
+      ],
     });
   });
 
@@ -244,13 +248,24 @@ describe("mageknight-assets worker", () => {
     expect(
       resolveAssetKey("/mageknight/v3/assets/tiles/starting_a.png"),
     ).toEqual({
+      ok: true,
+      key: "mageknight/v3/assets/tiles/starting_a.png",
+    });
+    expect(resolveAssetKey("/mageknight/v3/assets/")).toEqual({
+      ok: false,
+      status: 404,
+      message: "Not Found",
+    });
+    expect(
+      resolveAssetKey("/mageknight/v4/assets/tiles/starting_a.png"),
+    ).toEqual({
       ok: false,
       status: 404,
       message: "Not Found",
     });
   });
 
-  it("serves objects under the v2 prefix as well as legacy v1", async () => {
+  it("serves objects under the v3 prefix as well as legacy v2 and v1", async () => {
     const seenKeys: string[] = [];
     const env = makeEnv({
       get: async (key) => {
@@ -258,6 +273,15 @@ describe("mageknight-assets worker", () => {
         return makeR2Object({ body: `bytes:${key}`, contentType: "image/png" });
       },
     });
+
+    const v3Res = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v3/assets/tiles/starting_a.png`),
+      env,
+    );
+    expect(v3Res.status).toBe(200);
+    expect(await v3Res.text()).toBe(
+      "bytes:mageknight/v3/assets/tiles/starting_a.png",
+    );
 
     const v2Res = await worker.fetch(
       new Request(`${BASE_URL}/mageknight/v2/assets/tiles/starting_a.png`),
@@ -277,6 +301,7 @@ describe("mageknight-assets worker", () => {
       "bytes:mageknight/v1/assets/tiles/starting_a.png",
     );
     expect(seenKeys).toEqual([
+      "mageknight/v3/assets/tiles/starting_a.png",
       "mageknight/v2/assets/tiles/starting_a.png",
       "mageknight/v1/assets/tiles/starting_a.png",
     ]);

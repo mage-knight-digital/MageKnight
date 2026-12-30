@@ -3,7 +3,7 @@ set -euo pipefail
 
 ASSETS_DIR="${ASSETS_DIR:-packages/client/public/assets}"
 R2_BUCKET="${R2_BUCKET:-mageknight-assets-prod}"
-R2_PREFIX="${R2_PREFIX:-mageknight/v2/assets}"
+R2_PREFIX="${R2_PREFIX:-mageknight/v3/assets}"
 INCLUDE_MUSIC="${INCLUDE_MUSIC:-0}"
 SUBPATH="${SUBPATH:-}"
 CONCURRENCY="${CONCURRENCY:-1}"

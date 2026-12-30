@@ -1,32 +1,40 @@
+(assets_v3_proxy) {
+    rewrite * /mageknight/v3/assets{path}
+    reverse_proxy https://assets.mageknightdigital.app {
+        header_up Host assets.mageknightdigital.app
+
+        @ok status 2xx
+        handle_response @ok {
+            copy_response_headers {
+                exclude Cache-Control
+            }
+            @atlas path /mageknight/v3/assets/atlas.json
+            header @atlas Cache-Control "no-cache"
+            @static not path /mageknight/v3/assets/atlas.json
+            header @static Cache-Control "public, max-age=604800"
+            copy_response
+        }
+
+        @err status 4xx 5xx
+        handle_response @err {
+            copy_response_headers {
+                exclude Cache-Control
+            }
+            header Cache-Control "no-store"
+            copy_response
+        }
+    }
+}
+
 {$APP_DOMAIN} {
     root * /srv
 
+    handle_path /assets/v3/* {
+        import assets_v3_proxy
+    }
+
     handle_path /assets/* {
-        rewrite * /mageknight/v2/assets{path}
-        reverse_proxy https://assets.mageknightdigital.app {
-            header_up Host assets.mageknightdigital.app
-
-            @ok status 2xx
-            handle_response @ok {
-                copy_response_headers {
-                    exclude Cache-Control
-                }
-                @atlas path /mageknight/v2/assets/atlas.json
-                header @atlas Cache-Control "no-cache"
-                @static not path /mageknight/v2/assets/atlas.json
-                header @static Cache-Control "public, max-age=604800"
-                copy_response
-            }
-
-            @err status 4xx 5xx
-            handle_response @err {
-                copy_response_headers {
-                    exclude Cache-Control
-                }
-                header Cache-Control "no-store"
-                copy_response
-            }
-        }
+        import assets_v3_proxy
     }
 
     handle {
