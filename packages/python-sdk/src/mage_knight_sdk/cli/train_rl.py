@@ -22,6 +22,7 @@ DEFAULT_ROLLOUT_STEPS = 128
 
 _TILE_FAME_SCENARIOS: frozenset[str] = frozenset({
     DEFAULT_SCENARIO_ID,  # first_reconnaissance awards +1 fame per tile explored
+    "lost_relic_solo",    # lost_relic_solo also awards +1 fame per tile explored
 })
 
 
@@ -273,7 +274,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--gae-lambda", type=float, default=0.95, help="GAE lambda (default: 0.95)")
     parser.add_argument("--max-grad-norm", type=float, default=0.5, help="Gradient clipping max norm (default: 0.5)")
     parser.add_argument("--mini-batch-size", type=int, default=256, help="PPO mini-batch size (default: 256)")
-    parser.add_argument("--target-kl", type=float, default=None, help="KL divergence target for PPO early stopping (default: None = disabled, recommended: 0.02)")
+    parser.add_argument("--target-kl", type=float, default=None, help="KL divergence target for PPO early stopping (default: None = disabled; <= 0 or --no-target-kl disables, recommended: 0.02)")
+    parser.add_argument("--no-target-kl", dest="target_kl", action="store_const", const=None, help="Disable KL divergence early stopping (overrides launcher defaults)")
     parser.add_argument("--lr-decay", action="store_true", help="Decay learning rate over training using --lr-schedule down to --min-lr-ratio * lr")
     parser.add_argument("--min-lr-ratio", type=float, default=0.0, help="Minimum LR floor as a fraction of base --learning-rate under --lr-decay (in [0, 1], default: 0.0)")
     parser.add_argument("--lr-schedule", choices=("linear", "cosine"), default="linear", help="Learning-rate decay curve under --lr-decay: 'linear' (default) or 'cosine'")
@@ -514,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
     if not (0.0 <= args.min_lr_ratio <= 1.0):
         print("--min-lr-ratio must be in [0, 1]", file=sys.stderr)
         return 2
+    if args.target_kl is not None and args.target_kl <= 0.0:
+        args.target_kl = None
 
     if args.max_critic_loss > 0:
         print(

@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
 from mk_python import PyVecEnv
-from mage_knight_sdk.sim.hero_selection import resolve_hero
 from mage_knight_sdk.sim.native_runner import DEFAULT_SCENARIO_ID
 from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
 from mage_knight_sdk.sim.rl.vocabularies import ACTION_TYPE_VOCAB, SOURCE_VOCAB, CARD_VOCAB
@@ -182,6 +181,7 @@ def replay_seed(
         scenario_id=scenario_id,
         encoder_version=2,
     )
+    resolved_hero = str(env.heroes()[0])
 
     steps = []
     total_fame = 0
@@ -287,7 +287,7 @@ def replay_seed(
 
     return {
         "seed": seed,
-        "hero": hero,
+        "hero": resolved_hero,
         "scenario_id": scenario_id,
         "greedy": greedy,
         "total_steps": len(steps),
@@ -579,12 +579,11 @@ Examples:
     total_cards_available = 0
 
     for seed in seeds:
-        hero = resolve_hero(args.hero, seed)
         result = replay_seed(
             policy,
             seed,
             scenario_json,
-            hero=hero,
+            hero=args.hero,
             scenario_id=scenario_id,
             greedy=args.greedy,
         )
@@ -599,7 +598,7 @@ Examples:
             wound_str = f"  {_RED}{result['total_wounds']}W{_RESET}" if result["total_wounds"] else ""
             used = len(result["cards_played"])
             total = len(result["hand"])
-            print(f"  {_BOLD}Seed {seed} ({hero}){_RESET}  {tag}  {result['total_steps']} steps  fame={result['total_fame']}{wound_str}  cards={used}/{total}")
+            print(f"  {_BOLD}Seed {seed} ({result['hero']}){_RESET}  {tag}  {result['total_steps']} steps  fame={result['total_fame']}{wound_str}  cards={used}/{total}")
             _print_episode_verbose(result)
         else:
             _print_episode_summary(result)

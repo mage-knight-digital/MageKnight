@@ -284,12 +284,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.artifact:
         print(f"Load in UI: drag & drop any artifact from {output_dir}/ into the replay viewer")
     elif first_out_path is not None:
-        print("Step through with:")
-        print("  cd packages/engine-rs")
-        print(
-            "  cargo run --release -p mk-cli -- "
-            f"--replay {shlex.quote(str(first_out_path.resolve()))} --step"
-        )
+        if args.scenario_id != DEFAULT_SCENARIO_ID or enabled_expansions:
+            print(
+                f"Note: mk-cli --replay currently initializes {DEFAULT_SCENARIO_ID} with "
+                "default expansions only. Re-run with --artifact to inspect "
+                f"{args.scenario_id} replays in the UI viewer."
+            )
+        else:
+            print("Step through with:")
+            print("  cd packages/engine-rs")
+            print(
+                "  cargo run --release -p mk-cli -- "
+                f"--replay {shlex.quote(str(first_out_path.resolve()))} --step"
+            )
     return 0
 
 

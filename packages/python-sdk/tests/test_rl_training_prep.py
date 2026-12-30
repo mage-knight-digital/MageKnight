@@ -1237,6 +1237,18 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
             mini_batch_size=8,
             entropy_floor=100.0,
         )
+        # target_kl <= 0 disables KL early stopping so all requested PPO epochs run.
+        stats_no_kl = policy.optimize_ppo_batch(
+            collection.batch,
+            advantages=advantages,
+            returns=returns,
+            clip_epsilon=0.2,
+            ppo_epochs=3,
+            mini_batch_size=8,
+            target_kl=0.0,
+        )
+        self.assertEqual(stats_no_kl.epochs_used, 3)
+
         self.assertGreater(stats.clip_fraction, 0.0)
         self.assertLessEqual(stats.clip_fraction, 1.0)
         self.assertAlmostEqual(stats.learning_rate, 1e-2, places=9)
@@ -1298,15 +1310,16 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
                 self.assertIn("--min-lr-ratio", err.getvalue())
                 self.assertFalse(bad_dir.exists())
 
-            # 3. End-to-end cosine LR decay + min_lr_ratio + NDJSON/TB diagnostic fields.
+            # 3. End-to-end cosine LR decay + min_lr_ratio + NDJSON/TB diagnostic fields
+            #    across multiple rollouts so global_ep advances (0 -> 2 -> 4 -> 6) and LR decays.
             run_dir = root / "cosine_run"
             rc_ok = train_rl_main([
                 "--ppo",
                 "--curriculum", "solo_conquest",
                 "--hero", "arythea",
                 "--num-envs", "2",
-                "--rollout-steps", "4",
-                "--episodes", "4",
+                "--rollout-steps", "2",
+                "--episodes", "8",
                 "--max-steps", "2",
                 "--ppo-epochs", "2",
                 "--mini-batch-size", "4",
@@ -1314,6 +1327,7 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
                 "--lr-decay",
                 "--lr-schedule", "cosine",
                 "--min-lr-ratio", "0.2",
+                "--target-kl", "0",
                 "--no-combat-oracle",
                 "--no-commerce-oracle",
                 "--checkpoint-dir", str(run_dir),
@@ -1325,12 +1339,18 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
                 json.loads(line)
                 for line in (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
             ]
-            self.assertGreaterEqual(len(records), 4)
+            self.assertEqual(len(records), 8)
             opt0 = records[0]["optimization"]
+            opt_last = records[-1]["optimization"]
             self.assertIn("clip_fraction", opt0)
             self.assertIn("learning_rate", opt0)
             self.assertAlmostEqual(opt0["learning_rate"], 1e-3, places=9)
-            self.assertGreaterEqual(opt0["epochs_used"], 1)
+            self.assertEqual(opt0["epochs_used"], 2)
+            # Last rollout started at global_ep=6 of 8 -> progress_remaining=0.25.
+            expected_last_lr = 1e-3 * (0.2 + 0.8 * 0.5 * (1.0 + math.cos(math.pi * 0.75)))
+            self.assertLess(opt_last["learning_rate"], 1e-3)
+            self.assertGreaterEqual(opt_last["learning_rate"], 0.2 * 1e-3)
+            self.assertAlmostEqual(opt_last["learning_rate"], expected_last_lr, places=9)
 
         # 4. TensorBoard logs approx_kl, epochs_used, clip_fraction, learning_rate.
         scalars: dict[str, float] = {}
@@ -1408,9 +1428,11 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
             ckpt = root / "v2_policy.pt"
             policy.save_checkpoint(ckpt, metadata={"episode": 1, "seed": 1})
 
-            # 1. generate_replays.py supports --scenario-id solo_conquest, --expansions, --greedy.
+            # 1. generate_replays.py supports --scenario-id solo_conquest, --expansions, --greedy,
+            #    and warns instead of recommending mk-cli --replay for non-default scenarios.
             out1 = root / "replays_1"
             out2 = root / "replays_2"
+            gen_outputs: list[str] = []
             for out_dir in (out1, out2):
                 stdout = io.StringIO()
                 with contextlib.redirect_stdout(stdout):
@@ -1425,6 +1447,25 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
                         "--output-dir", str(out_dir),
                     ])
                 self.assertEqual(rc, 0)
+                gen_outputs.append(stdout.getvalue())
+            self.assertIn("--artifact", gen_outputs[0])
+            self.assertNotIn("cargo run --release -p mk-cli", gen_outputs[0])
+
+            # Default first_reconnaissance without expansions keeps the mk-cli --replay hint.
+            out_default = root / "replays_default"
+            default_stdout = io.StringIO()
+            with contextlib.redirect_stdout(default_stdout):
+                rc_def = gen_mod.main([
+                    str(ckpt),
+                    "--hero", "arythea",
+                    "--seeds", "1",
+                    "--max-steps", "20",
+                    "--greedy",
+                    "--output-dir", str(out_default),
+                ])
+            self.assertEqual(rc_def, 0)
+            self.assertIn("cargo run --release -p mk-cli", default_stdout.getvalue())
+
             file1 = next(out1.glob("seed_1_krang_*score.json"))
             file2 = next(out2.glob("seed_1_krang_*score.json"))
             data1 = json.loads(file1.read_text(encoding="utf-8"))
@@ -1435,12 +1476,17 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
             self.assertEqual(data1["actions"], data2["actions"])
             self.assertGreater(len(data1["actions"]), 0)
 
-            # 2. replay_policy.py supports --hero, --scenario-id, --player-level, --city-color, --greedy.
+            # 2. replay_policy.py supports --hero, --scenario-id, --player-level, --city-color, --greedy,
+            #    and --hero random matches Rust PyVecEnv HeroSelection::RandomAll.
+            from mk_python import PyVecEnv
+
+            expected_seed1_hero = PyVecEnv(1, 1, "random", 10, None, encoder_version=2).heroes()[0]
             rep_stdout = io.StringIO()
             with contextlib.redirect_stdout(rep_stdout):
                 rc_rep = rep_mod.main([
                     str(ckpt),
-                    "--seeds", "1-2",
+                    "--seeds", "1",
+                    "--verbose",
                     "--hero", "random",
                     "--scenario-id", "solo_conquest",
                     "--enemy", "guardsmen_1",
@@ -1455,6 +1501,7 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
             self.assertIn("white", rep_out)
             self.assertIn("Scenario ID: solo_conquest", rep_out)
             self.assertIn("Mode: greedy", rep_out)
+            self.assertIn(f"Seed 1 ({expected_seed1_hero})", rep_out)
 
             # Deterministic greedy replay_seed produces identical actions across calls.
             drill_json = json.dumps({

@@ -589,6 +589,7 @@ class ReinforcePolicy:
                 mean_reward=0.0,
                 entropy=0.0,
                 action_count=0,
+                learning_rate=self.current_learning_rate(),
             )
 
         returns = _discounted_returns(self._episode_rewards, gamma=self.config.gamma)
@@ -823,7 +824,7 @@ class ReinforcePolicy:
             epochs_used = _epoch + 1
             if epoch_kl_count > 0:
                 epoch_kl = epoch_kl_sum / epoch_kl_count
-            if target_kl is not None and epoch_kl > target_kl:
+            if target_kl is not None and target_kl > 0.0 and epoch_kl > target_kl:
                 break
 
         d = max(num_batches, 1)
@@ -865,6 +866,7 @@ class ReinforcePolicy:
             return OptimizationStats(
                 loss=0.0, total_reward=0.0, mean_reward=0.0,
                 entropy=0.0, action_count=0,
+                learning_rate=self.current_learning_rate(),
             )
         from .vec_env_runner import RolloutBatch
 

@@ -278,13 +278,42 @@ def detect_bf16_setting(
     )
 
 
+def _read_checkpoint_episode(path: Path) -> int | None:
+    """Return `metadata["episode"]` from a `.pt` checkpoint, or None if unreadable."""
+    try:
+        import torch
+
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    meta = payload.get("metadata")
+    if not isinstance(meta, dict):
+        return None
+    episode = meta.get("episode")
+    if isinstance(episode, bool) or not isinstance(episode, int):
+        return None
+    return episode
+
+
+def _checkpoint_episode(path: Path) -> int | None:
+    """Extract episode number from filename (`policy_ep_*.pt`) or checkpoint metadata."""
+    ep_match = _CHECKPOINT_EPISODE_RE.fullmatch(path.name)
+    if ep_match is not None:
+        return int(ep_match.group(1))
+    return _read_checkpoint_episode(path)
+
+
 def find_latest_checkpoint(run_dir: Path) -> Path | None:
     """Return the latest valid checkpoint under `run_dir/checkpoints` (or `run_dir`).
 
     Prefers the highest-episode `policy_ep_*.pt`, falling back to the latest
-    `policy_phase_*.pt` when no episode checkpoint exists or a phase-boundary
-    checkpoint has a strictly newer mtime. Strictly ignores orphan `.tmp` /
-    `.pt.tmp` temp files left behind by interrupted atomic saves.
+    `policy_phase_*.pt` when no episode checkpoint exists or the phase-boundary
+    checkpoint is at least as advanced in episode count (falling back to
+    strictly newer mtime only when checkpoint metadata cannot be read).
+    Strictly ignores orphan `.tmp` / `.pt.tmp` temp files left behind by
+    interrupted atomic saves.
     """
     candidates_dirs = [run_dir / "checkpoints", run_dir]
     for search_dir in candidates_dirs:
@@ -312,6 +341,13 @@ def find_latest_checkpoint(run_dir: Path) -> Path | None:
                 ):
                     best_phase = key_phase
         if best_ep is not None and best_phase is not None:
+            # WHY: Comparing checkpoint episode metadata protects auto-resume against
+            # non-mtime-preserving copies (Drive "Make a copy", cp -r) where
+            # alphabetical ordering makes older `policy_phase_*` newer than `policy_ep_*`,
+            # as well as 1-second GCS mtime truncation ties.
+            phase_ep = _read_checkpoint_episode(best_phase[3])
+            if phase_ep is not None:
+                return best_phase[3] if phase_ep >= best_ep[0] else best_ep[2]
             if best_phase[1] > best_ep[2].stat().st_mtime_ns:
                 return best_phase[3]
             return best_ep[2]
@@ -320,6 +356,30 @@ def find_latest_checkpoint(run_dir: Path) -> Path | None:
         if best_phase is not None:
             return best_phase[3]
     return None
+
+
+def find_latest_eval_checkpoint(run_dir: Path) -> Path | None:
+    """Return the newest checkpoint for evaluation, including `policy_final.pt`.
+
+    Avoids selecting a stale `policy_final.pt` when a completed run was resumed
+    with an expanded episode budget and produced newer `policy_ep_*` or
+    `policy_phase_*` checkpoints.
+    """
+    latest = find_latest_checkpoint(run_dir)
+    final_ckpt: Path | None = None
+    for candidate in (run_dir / "checkpoints" / "policy_final.pt", run_dir / "policy_final.pt"):
+        if candidate.is_file():
+            final_ckpt = candidate
+            break
+    if final_ckpt is None:
+        return latest
+    if latest is None:
+        return final_ckpt
+    final_ep = _checkpoint_episode(final_ckpt)
+    latest_ep = _checkpoint_episode(latest)
+    if final_ep is not None and latest_ep is not None:
+        return final_ckpt if final_ep >= latest_ep else latest
+    return final_ckpt if final_ckpt.stat().st_mtime_ns >= latest.stat().st_mtime_ns else latest
 
 
 def _load_train_rl_module(sdk_dir: Path | None = None) -> Any:
