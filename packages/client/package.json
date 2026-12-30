@@ -10,9 +10,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource/im-fell-english-sc": "^5.3.1",
-    "@fontsource/jetbrains-mono": "^5.3.1",
-    "@fontsource/spectral": "^5.3.1",
+    "@fontsource/im-fell-english-sc": "^6.0.0",
+    "@fontsource/jetbrains-mono": "^6.0.0",
+    "@fontsource/spectral": "^6.0.0",
     "@mage-knight/shared": "workspace:*",
     "@pixi/layout": "^3.2.1",
     "pixi.js": "^8.24.0",
