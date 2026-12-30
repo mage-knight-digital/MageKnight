@@ -18,6 +18,8 @@ from pathlib import Path
 # Add src to path so we can import mage_knight_sdk
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from mage_knight_sdk.cli.train_rl import _resolve_expansions
+from mage_knight_sdk.sim.native_runner import DEFAULT_SCENARIO_ID
 from mage_knight_sdk.sim.reporting import (
     build_replay_artifact,
     build_state_update_frame,
@@ -54,12 +56,19 @@ def run_game_for_replay(
     commerce_oracle: bool = False,
     artifact: bool = False,
     greedy: bool = False,
+    scenario_id: str = DEFAULT_SCENARIO_ID,
+    enabled_expansions: list[str] | None = None,
 ) -> dict:
     """Run a single game with the policy and record action indices."""
     import torch
 
     GameEngine = _get_engine_class()
-    engine = GameEngine(seed=seed, hero=hero)
+    engine = GameEngine(
+        seed=seed,
+        hero=hero,
+        scenario_id=scenario_id,
+        enabled_expansions=enabled_expansions,
+    )
     engine.set_rl_mode(True)
 
     action_indices: list[int] = []
@@ -173,6 +182,7 @@ def run_game_for_replay(
     result = {
         "seed": seed,
         "hero": hero,
+        "scenario_id": scenario_id,
         "actions": action_indices,
         "steps": step,
         "fame": engine.fame(),
@@ -183,6 +193,8 @@ def run_game_for_replay(
         "combat_oracle": combat_oracle,
         "commerce_oracle": commerce_oracle,
     }
+    if enabled_expansions:
+        result["enabled_expansions"] = list(enabled_expansions)
 
     if artifact:
         return build_replay_artifact(
@@ -204,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seeds", default="1-10", help="Seed range (e.g. '1-10' or '1,5,42')")
     parser.add_argument("--output-dir", default=None, help="Output directory (default: eval_replays/<run_name>)")
     parser.add_argument("--hero", default="random", help="Hero name or 'random' for seeded rotation")
+    parser.add_argument("--scenario-id", default=DEFAULT_SCENARIO_ID, help=f"Solo scenario ID for Rust engine (default: {DEFAULT_SCENARIO_ID})")
+    parser.add_argument("--expansions", nargs="*", default=None, help="Optional expansion names to enable on top of scenario defaults (e.g. lost_legion krang)")
     parser.add_argument("--max-steps", type=int, default=10000, help="Max steps per game")
     parser.add_argument("--combat-oracle", action="store_true", default=False, help="Auto-resolve combat via search oracle")
     parser.add_argument("--commerce-oracle", action="store_true", default=False, help="Auto-resolve commerce via search oracle")
@@ -239,9 +253,11 @@ def main(argv: list[str] | None = None) -> int:
         f"embed={policy.config.embedding_dim}"
     )
 
+    enabled_expansions = _resolve_expansions(args.expansions)
+
     # Generate replays
     suffix = "artifacts" if args.artifact else "replays"
-    print(f"Generating {len(seeds)} {suffix} → {output_dir}/")
+    print(f"Generating {len(seeds)} {suffix} (scenario={args.scenario_id}) → {output_dir}/")
     first_out_path: Path | None = None
     for seed in seeds:
         hero = resolve_hero(args.hero, seed)
@@ -252,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
             commerce_oracle=args.commerce_oracle,
             artifact=args.artifact,
             greedy=args.greedy,
+            scenario_id=args.scenario_id,
+            enabled_expansions=enabled_expansions,
         )
 
         out_path = output_dir / f"seed_{seed}_{hero}_{replay['score']}score.json"
@@ -266,12 +284,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.artifact:
         print(f"Load in UI: drag & drop any artifact from {output_dir}/ into the replay viewer")
     elif first_out_path is not None:
-        print("Step through with:")
-        print("  cd packages/engine-rs")
-        print(
-            "  cargo run --release -p mk-cli -- "
-            f"--replay {shlex.quote(str(first_out_path.resolve()))} --step"
-        )
+        if args.scenario_id != DEFAULT_SCENARIO_ID or enabled_expansions:
+            print(
+                f"Note: mk-cli --replay currently initializes {DEFAULT_SCENARIO_ID} with "
+                "default expansions only. Re-run with --artifact to inspect "
+                f"{args.scenario_id} replays in the UI viewer."
+            )
+        else:
+            print("Step through with:")
+            print("  cd packages/engine-rs")
+            print(
+                "  cargo run --release -p mk-cli -- "
+                f"--replay {shlex.quote(str(first_out_path.resolve()))} --step"
+            )
     return 0
 
 

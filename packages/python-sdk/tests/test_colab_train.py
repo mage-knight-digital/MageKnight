@@ -522,9 +522,211 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             with contextlib.redirect_stdout(stdout):
                 rc2 = colab_train.main(resume_args)
             self.assertEqual(rc2, 0)
-            self.assertIn("Auto-resuming from latest checkpoint:", stdout.getvalue())
-            self.assertIn("policy_ep_000004.pt", stdout.getvalue())
+            out = stdout.getvalue()
+            self.assertIn("Auto-resuming from latest checkpoint:", out)
+            self.assertIn("policy_phase_0_full_game.pt", out)
+            self.assertIn("--no-combat-oracle --no-commerce-oracle --target-kl 0.02", out)
             self.assertTrue((run_dir / "checkpoints" / "policy_ep_000008.pt").is_file())
+
+    def test_two_phase_auto_resume_from_phase_checkpoint_skips_completed_phase(self) -> None:
+        """When Phase 0 finishes with policy_phase_0_*.pt newer in episode count than an
+        earlier mid-phase policy_ep_*.pt, colab_train auto-selects policy_phase_0_*.pt
+        and continues strictly into Phase 1 with zero repeated Phase 0 episodes.
+        """
+        import json
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            plan_path = root / "two_phase.json"
+            plan_payload = {
+                "schema_version": 1,
+                "plan_type": "adaptive_curriculum",
+                "source_suite_id": "phase-resume-test",
+                "source_suite_hash": "12345678",
+                "target_success_band": [0.4, 0.7],
+                "requirements": {"combat_oracle": False, "commerce_oracle": False},
+                "phases": [
+                    {
+                        "name": "p0_warmup",
+                        "hero": "arythea",
+                        "episodes": 4,
+                        "max_steps": 2,
+                        "early_term_fame_step": 0,
+                        "scenario_id": "solo_conquest",
+                        "scenario": None,
+                        "reward_config": {"game_score_delta_scale": 1.0, "fame_delta_scale": 0.0},
+                    },
+                    {
+                        "name": "p1_main",
+                        "hero": "arythea",
+                        "episodes": 4,
+                        "max_steps": 2,
+                        "early_term_fame_step": 0,
+                        "scenario_id": "solo_conquest",
+                        "scenario": None,
+                        "reward_config": {"game_score_delta_scale": 1.0, "fame_delta_scale": 0.0},
+                    },
+                ],
+            }
+            plan_path.write_text(json.dumps(plan_payload), encoding="utf-8")
+
+            # Run 1: produce mid-Phase-0 policy_ep_000002.pt + Phase-0 boundary policy_phase_0_p0_warmup.pt
+            # (episodes=4), then remove Phase 1 artifacts to simulate preemption right after Phase 0.
+            run_dir = root / "two_phase_run"
+            common_args = [
+                "--skip-install",
+                "--checkpoint-dir", str(run_dir),
+                "--curriculum-plan", str(plan_path),
+                "--num-envs", "2",
+                "--rollout-steps", "2",
+                "--checkpoint-every", "2",
+                "--",
+                "--max-steps", "2",
+                "--embedding-dim", "8",
+                "--d-model", "32",
+                "--n-heads", "2",
+                "--n-layers", "1",
+                "--ffn-mult", "2",
+            ]
+            self.assertEqual(colab_train.main(common_args), 0)
+            ckpt_dir = run_dir / "checkpoints"
+            ep2 = ckpt_dir / "policy_ep_000002.pt"
+            phase0 = ckpt_dir / "policy_phase_0_p0_warmup.pt"
+            self.assertTrue(ep2.is_file())
+            self.assertTrue(phase0.is_file())
+
+            # Simulate preemption right after Phase 0 completed (keep ep2 + phase0 only,
+            # and even give ep2 a strictly newer mtime to verify episode-metadata beats mtime).
+            for entry in ckpt_dir.iterdir():
+                if entry.name not in {ep2.name, phase0.name}:
+                    entry.unlink()
+            os.utime(phase0, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(ep2, ns=(2_000_000_000, 2_000_000_000))
+
+            # Trim log to the 4 Phase-0 episodes before resuming.
+            log_path = run_dir / "training_log.ndjson"
+            p0_lines = [
+                line for line in log_path.read_text(encoding="utf-8").splitlines()
+                if json.loads(line)["phase"] == "p0_warmup"
+            ]
+            self.assertEqual(len(p0_lines), 4)
+            log_path.write_text("\n".join(p0_lines) + "\n", encoding="utf-8")
+
+            # Run 2: auto-resumes from policy_phase_0_p0_warmup.pt and runs ONLY p1_main.
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                rc2 = colab_train.main(common_args)
+            self.assertEqual(rc2, 0)
+            out = stdout.getvalue()
+            self.assertIn("Auto-resuming from latest checkpoint:", out)
+            self.assertIn("policy_phase_0_p0_warmup.pt", out)
+
+            all_records = [
+                json.loads(line)
+                for line in log_path.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(
+                [r["phase"] for r in all_records],
+                ["p0_warmup"] * 4 + ["p1_main"] * 4,
+            )
+            self.assertEqual([r["episode"] for r in all_records], list(range(1, 9)))
+
+    def test_pure_neural_defaults_and_phase_checkpoint_fallback(self) -> None:
+        import torch
+
+        # 1. Default forwarding enables pure-neural mode + target-kl 0.02.
+        default_args = colab_train.build_train_rl_args(
+            checkpoint_dir=Path("/tmp/mk-pure"),
+            use_bf16=False,
+            scenario_id="solo_conquest",
+            curriculum="solo_conquest_mixed",
+        )
+        parsed_default = build_train_rl_parser().parse_args(default_args)
+        self.assertFalse(parsed_default.combat_oracle)
+        self.assertFalse(parsed_default.commerce_oracle)
+        self.assertAlmostEqual(parsed_default.target_kl, 0.02)
+
+        # 2. Explicit extra_args overrides (including disabling target_kl) are honored.
+        override_args = colab_train.build_train_rl_args(
+            checkpoint_dir=Path("/tmp/mk-override"),
+            use_bf16=False,
+            scenario_id="solo_conquest",
+            curriculum="solo_conquest_mixed",
+            extra_args=["--combat-oracle", "--commerce-oracle", "--target-kl", "0.05"],
+        )
+        parsed_override = build_train_rl_parser().parse_args(override_args)
+        self.assertTrue(parsed_override.combat_oracle)
+        self.assertTrue(parsed_override.commerce_oracle)
+        self.assertAlmostEqual(parsed_override.target_kl, 0.05)
+
+        no_kl_args = colab_train.build_train_rl_args(
+            checkpoint_dir=Path("/tmp/mk-nokl"),
+            use_bf16=False,
+            scenario_id="solo_conquest",
+            curriculum="solo_conquest_mixed",
+            extra_args=["--no-target-kl"],
+        )
+        parsed_no_kl = build_train_rl_parser().parse_args(no_kl_args)
+        self.assertIsNone(parsed_no_kl.target_kl)
+        self.assertNotIn("0.02", no_kl_args)
+
+        # 3. find_latest_checkpoint falls back to policy_phase_*.pt when absent or newer,
+        #    and protects against Drive/cp-r mtime inversion via checkpoint episode metadata.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run_dir = Path(tmpdir) / "phase_fallback"
+            ckpt_dir = run_dir / "checkpoints"
+            ckpt_dir.mkdir(parents=True)
+
+            # Orphan phase temp files are ignored.
+            (ckpt_dir / ".policy_phase_9_corrupt.pt.tmp").write_bytes(b"bad")
+            (ckpt_dir / "policy_phase_8_corrupt.pt.tmp").write_bytes(b"bad")
+            self.assertIsNone(colab_train.find_latest_checkpoint(run_dir))
+
+            p0 = ckpt_dir / "policy_phase_0_warmup.pt"
+            p1 = ckpt_dir / "policy_phase_1_city.pt"
+            p0.write_bytes(b"p0")
+            p1.write_bytes(b"p1")
+            os.utime(p0, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(p1, ns=(2_000_000_000, 2_000_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), p1)
+
+            # Unreadable synthetic bytes fall back to mtime_ns.
+            ep10 = ckpt_dir / "policy_ep_000010.pt"
+            ep10.write_bytes(b"ep10")
+            os.utime(ep10, ns=(1_500_000_000, 1_500_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), p1)
+
+            ep20 = ckpt_dir / "policy_ep_000020.pt"
+            ep20.write_bytes(b"ep20")
+            os.utime(ep20, ns=(3_000_000_000, 3_000_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), ep20)
+
+            # Real torch checkpoint payloads use metadata["episode"] to prevent rollback even
+            # when an older policy_phase_*.pt has a strictly newer mtime (e.g. cp -r / Drive copy).
+            meta_dir = Path(tmpdir) / "meta_order"
+            meta_ckpts = meta_dir / "checkpoints"
+            meta_ckpts.mkdir(parents=True)
+            ep40 = meta_ckpts / "policy_ep_000040.pt"
+            p0_old = meta_ckpts / "policy_phase_0_block1.pt"
+            torch.save({"metadata": {"episode": 40}}, ep40)
+            torch.save({"metadata": {"episode": 20}}, p0_old)
+            os.utime(ep40, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(p0_old, ns=(9_000_000_000, 9_000_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(meta_dir), ep40)
+
+            # Conversely, a phase checkpoint at ep 45 beats ep 40 even with older/equal mtime.
+            p1_new = meta_ckpts / "policy_phase_1_block2.pt"
+            torch.save({"metadata": {"episode": 45}}, p1_new)
+            os.utime(p1_new, ns=(500_000_000, 500_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(meta_dir), p1_new)
+
+            # 4. find_latest_eval_checkpoint ignores stale policy_final.pt when a resumed run
+            #    wrote a newer checkpoint, and selects fresh policy_final.pt when current.
+            final_ckpt = meta_ckpts / "policy_final.pt"
+            torch.save({"metadata": {"episode": 30}}, final_ckpt)
+            self.assertEqual(colab_train.find_latest_eval_checkpoint(meta_dir), p1_new)
+            torch.save({"metadata": {"episode": 45}}, final_ckpt)
+            self.assertEqual(colab_train.find_latest_eval_checkpoint(meta_dir), final_ckpt)
 
     def test_init_weights_stripped_on_auto_resume_and_rejected_with_explicit_resume(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -892,9 +1094,16 @@ class TestColabNotebookStructure(unittest.TestCase):
         self.assertIn("colab_train.py", combined)
         self.assertIn("tensorboard", combined)
         self.assertIn("PYTHONUNBUFFERED", combined)
+        self.assertIn("mage-knight-evaluate", combined)
+        self.assertIn("--device", combined)
+        self.assertIn("cuda", combined)
         # Thin launcher invariant: notebook must not duplicate PPO training loops.
         self.assertNotIn("optimize_ppo", combined)
         self.assertNotIn("ReinforcePolicy", combined)
+
+        eval_cells = [cell for cell in cells if cell.get("id") == "evaluate"]
+        self.assertEqual(len(eval_cells), 1)
+        compile("".join(eval_cells[0]["source"]), str(nb_path), "exec")
 
     def test_notebook_shutdown_drains_large_child_output_without_deadlock(self) -> None:
         """Execute the real notebook run-training cell and prove SIGTERM drains >1 MiB without deadlock."""

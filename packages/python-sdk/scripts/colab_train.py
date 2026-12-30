@@ -41,8 +41,10 @@ DEFAULT_HERO = "random"
 DEFAULT_NUM_ENVS = 64
 DEFAULT_ROLLOUT_STEPS = 128
 DEFAULT_CHECKPOINT_EVERY = 250
+DEFAULT_TARGET_KL = 0.02
 
 _CHECKPOINT_EPISODE_RE = re.compile(r"^policy_ep_(\d+)\.pt$")
+_CHECKPOINT_PHASE_RE = re.compile(r"^policy_phase_(\d+)_.+\.pt$")
 _GCS_TMP_EXCLUDE_REGEX = r".*\.tmp$"
 
 
@@ -276,30 +278,108 @@ def detect_bf16_setting(
     )
 
 
-def find_latest_checkpoint(run_dir: Path) -> Path | None:
-    """Return the latest valid `policy_ep_*.pt` under `run_dir/checkpoints` (or `run_dir`).
+def _read_checkpoint_episode(path: Path) -> int | None:
+    """Return `metadata["episode"]` from a `.pt` checkpoint, or None if unreadable."""
+    try:
+        import torch
 
-    Sorts numerically by episode number and strictly ignores orphan `.tmp` /
-    `.pt.tmp` temp files left behind by interrupted atomic saves.
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    meta = payload.get("metadata")
+    if not isinstance(meta, dict):
+        return None
+    episode = meta.get("episode")
+    if isinstance(episode, bool) or not isinstance(episode, int):
+        return None
+    return episode
+
+
+def _checkpoint_episode(path: Path) -> int | None:
+    """Extract episode number from filename (`policy_ep_*.pt`) or checkpoint metadata."""
+    ep_match = _CHECKPOINT_EPISODE_RE.fullmatch(path.name)
+    if ep_match is not None:
+        return int(ep_match.group(1))
+    return _read_checkpoint_episode(path)
+
+
+def find_latest_checkpoint(run_dir: Path) -> Path | None:
+    """Return the latest valid checkpoint under `run_dir/checkpoints` (or `run_dir`).
+
+    Prefers the highest-episode `policy_ep_*.pt`, falling back to the latest
+    `policy_phase_*.pt` when no episode checkpoint exists or the phase-boundary
+    checkpoint is at least as advanced in episode count (falling back to
+    strictly newer mtime only when checkpoint metadata cannot be read).
+    Strictly ignores orphan `.tmp` / `.pt.tmp` temp files left behind by
+    interrupted atomic saves.
     """
     candidates_dirs = [run_dir / "checkpoints", run_dir]
     for search_dir in candidates_dirs:
         if not search_dir.is_dir():
             continue
-        best: tuple[int, str, Path] | None = None
+        best_ep: tuple[int, str, Path] | None = None
+        best_phase: tuple[int, int, str, Path] | None = None
         for entry in search_dir.iterdir():
             if not entry.is_file():
                 continue
-            match = _CHECKPOINT_EPISODE_RE.fullmatch(entry.name)
-            if match is None:
+            ep_match = _CHECKPOINT_EPISODE_RE.fullmatch(entry.name)
+            if ep_match is not None:
+                episode = int(ep_match.group(1))
+                key = (episode, entry.name, entry)
+                if best_ep is None or (episode, entry.name) > (best_ep[0], best_ep[1]):
+                    best_ep = key
                 continue
-            episode = int(match.group(1))
-            key = (episode, entry.name, entry)
-            if best is None or (episode, entry.name) > (best[0], best[1]):
-                best = key
-        if best is not None:
-            return best[2]
+            phase_match = _CHECKPOINT_PHASE_RE.fullmatch(entry.name)
+            if phase_match is not None:
+                phase_idx = int(phase_match.group(1))
+                mtime_ns = entry.stat().st_mtime_ns
+                key_phase = (phase_idx, mtime_ns, entry.name, entry)
+                if best_phase is None or (phase_idx, mtime_ns, entry.name) > (
+                    best_phase[0], best_phase[1], best_phase[2],
+                ):
+                    best_phase = key_phase
+        if best_ep is not None and best_phase is not None:
+            # WHY: Comparing checkpoint episode metadata protects auto-resume against
+            # non-mtime-preserving copies (Drive "Make a copy", cp -r) where
+            # alphabetical ordering makes older `policy_phase_*` newer than `policy_ep_*`,
+            # as well as 1-second GCS mtime truncation ties.
+            phase_ep = _read_checkpoint_episode(best_phase[3])
+            if phase_ep is not None:
+                return best_phase[3] if phase_ep >= best_ep[0] else best_ep[2]
+            if best_phase[1] > best_ep[2].stat().st_mtime_ns:
+                return best_phase[3]
+            return best_ep[2]
+        if best_ep is not None:
+            return best_ep[2]
+        if best_phase is not None:
+            return best_phase[3]
     return None
+
+
+def find_latest_eval_checkpoint(run_dir: Path) -> Path | None:
+    """Return the newest checkpoint for evaluation, including `policy_final.pt`.
+
+    Avoids selecting a stale `policy_final.pt` when a completed run was resumed
+    with an expanded episode budget and produced newer `policy_ep_*` or
+    `policy_phase_*` checkpoints.
+    """
+    latest = find_latest_checkpoint(run_dir)
+    final_ckpt: Path | None = None
+    for candidate in (run_dir / "checkpoints" / "policy_final.pt", run_dir / "policy_final.pt"):
+        if candidate.is_file():
+            final_ckpt = candidate
+            break
+    if final_ckpt is None:
+        return latest
+    if latest is None:
+        return final_ckpt
+    final_ep = _checkpoint_episode(final_ckpt)
+    latest_ep = _checkpoint_episode(latest)
+    if final_ep is not None and latest_ep is not None:
+        return final_ckpt if final_ep >= latest_ep else latest
+    return final_ckpt if final_ckpt.stat().st_mtime_ns >= latest.stat().st_mtime_ns else latest
 
 
 def _load_train_rl_module(sdk_dir: Path | None = None) -> Any:
@@ -635,6 +715,15 @@ def build_train_rl_args(
     if "device" not in overrides:
         args.extend(["--device", device])
 
+    # Default Colab launches to pure-neural training with KL early stopping unless
+    # the caller explicitly overrides these flags in forwarded extra_args.
+    if "combat_oracle" not in overrides:
+        args.append("--no-combat-oracle")
+    if "commerce_oracle" not in overrides:
+        args.append("--no-commerce-oracle")
+    if "target_kl" not in overrides:
+        args.extend(["--target-kl", str(DEFAULT_TARGET_KL)])
+
     args.extend(forwarded_extra)
 
     # Append canonical launcher-resolved options last (argparse last-wins) so raw or
@@ -896,7 +985,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         else:
             print(
-                f"No existing policy_ep_*.pt checkpoints found in {checkpoint_dir}; starting fresh.",
+                f"No existing policy_ep_*.pt or policy_phase_*.pt checkpoints found in {checkpoint_dir}; starting fresh.",
                 flush=True,
             )
 

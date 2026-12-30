@@ -20,6 +20,16 @@ from mage_knight_sdk.sim.native_runner import DEFAULT_SCENARIO_ID
 
 DEFAULT_ROLLOUT_STEPS = 128
 
+_TILE_FAME_SCENARIOS: frozenset[str] = frozenset({
+    DEFAULT_SCENARIO_ID,  # first_reconnaissance awards +1 fame per tile explored
+    "lost_relic_solo",    # lost_relic_solo also awards +1 fame per tile explored
+})
+
+
+def _fame_per_tile_explored(scenario_id: str) -> int:
+    """Return exploration fame per revealed tile (1 for First Recon, 0 for Solo Conquest)."""
+    return 1 if scenario_id in _TILE_FAME_SCENARIOS else 0
+
 
 class RunningMeanStd:
     """Track running reward statistics and scale rewards by uncentered RMS.
@@ -76,6 +86,10 @@ _METRIC_DESCRIPTIONS: dict[str, str] = {
     "optimization/entropy": "Action distribution entropy. High = exploring, low = exploiting. Should gradually decline, not collapse to zero.",
     "optimization/critic_loss": "Cross-entropy loss between distributional critic logits and symlog two-hot return targets. Lower = better state value distribution fit.",
     "optimization/action_count": "Total actions across all games in the sync batch. More = longer games = more training signal.",
+    "optimization/approx_kl": "Approximate KL divergence between rollout and updated policy for the last PPO epoch.",
+    "optimization/epochs_used": "Number of PPO epochs completed before hitting --ppo-epochs or --target-kl early stop.",
+    "optimization/clip_fraction": "Fraction of PPO samples whose probability ratio fell outside [1 - clip, 1 + clip].",
+    "optimization/learning_rate": "Active optimizer learning rate during the PPO/REINFORCE update.",
     "episode/scenario_ended": "1.0 if the game ended naturally (scenario complete), 0.0 if hit max steps or error. Tracks completion rate.",
     "episode/cities_conquered": "Number of cities conquered during the episode.",
 }
@@ -135,6 +149,10 @@ class _TBWriter:
         self._writer.add_scalar("optimization/entropy", stats.optimization.entropy, episode)
         self._writer.add_scalar("optimization/critic_loss", stats.optimization.critic_loss, episode)
         self._writer.add_scalar("optimization/action_count", stats.optimization.action_count, episode)
+        self._writer.add_scalar("optimization/approx_kl", getattr(stats.optimization, "approx_kl", 0.0), episode)
+        self._writer.add_scalar("optimization/epochs_used", getattr(stats.optimization, "epochs_used", 0), episode)
+        self._writer.add_scalar("optimization/clip_fraction", getattr(stats.optimization, "clip_fraction", 0.0), episode)
+        self._writer.add_scalar("optimization/learning_rate", getattr(stats.optimization, "learning_rate", 0.0), episode)
         if hasattr(stats.optimization, "effective_entropy_coef") and stats.optimization.effective_entropy_coef > 0:
             self._writer.add_scalar("optimization/effective_entropy_coef", stats.optimization.effective_entropy_coef, episode)
         if reward_breakdown is not None:
@@ -256,8 +274,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--gae-lambda", type=float, default=0.95, help="GAE lambda (default: 0.95)")
     parser.add_argument("--max-grad-norm", type=float, default=0.5, help="Gradient clipping max norm (default: 0.5)")
     parser.add_argument("--mini-batch-size", type=int, default=256, help="PPO mini-batch size (default: 256)")
-    parser.add_argument("--target-kl", type=float, default=None, help="KL divergence target for PPO early stopping (default: None = disabled, recommended: 0.02)")
-    parser.add_argument("--lr-decay", action="store_true", help="Linearly decay learning rate to 0 over training")
+    parser.add_argument("--target-kl", type=float, default=None, help="KL divergence target for PPO early stopping (default: None = disabled; <= 0 or --no-target-kl disables, recommended: 0.02)")
+    parser.add_argument("--no-target-kl", dest="target_kl", action="store_const", const=None, help="Disable KL divergence early stopping (overrides launcher defaults)")
+    parser.add_argument("--lr-decay", action="store_true", help="Decay learning rate over training using --lr-schedule down to --min-lr-ratio * lr")
+    parser.add_argument("--min-lr-ratio", type=float, default=0.0, help="Minimum LR floor as a fraction of base --learning-rate under --lr-decay (in [0, 1], default: 0.0)")
+    parser.add_argument("--lr-schedule", choices=("linear", "cosine"), default="linear", help="Learning-rate decay curve under --lr-decay: 'linear' (default) or 'cosine'")
     parser.add_argument("--entropy-floor", type=float, default=0.0, help="Minimum entropy threshold; entropy_coef is boosted when entropy drops below this (default: 0 = disabled, recommended: 0.6)")
     parser.add_argument("--max-critic-loss", type=float, default=0.0, help="DEPRECATED (ignored): distributional cross-entropy critic gradients are naturally bounded")
 
@@ -492,6 +513,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.critic_coef < 0.0:
         print("--critic-coef must be >= 0", file=sys.stderr)
         return 2
+    if not (0.0 <= args.min_lr_ratio <= 1.0):
+        print("--min-lr-ratio must be in [0, 1]", file=sys.stderr)
+        return 2
+    if args.target_kl is not None and args.target_kl <= 0.0:
+        args.target_kl = None
 
     if args.max_critic_loss > 0:
         print(
@@ -908,6 +934,7 @@ def _train_native_sequential(
             fame=result.fame,
             tiles_explored=result.tiles_explored,
             reward_breakdown=result.reward_breakdown,
+            scenario_id=scenario_id,
         )
 
         print(
@@ -1069,10 +1096,14 @@ def _train_ppo_native(
                 terminated=batch_terminated,
             )
 
-            # Linear LR decay
+            # LR decay
             if getattr(args, "lr_decay", False):
                 progress_remaining = 1.0 - (resume_episode_offset + episode_num) / (resume_episode_offset + args.episodes)
-                policy.update_learning_rate(progress_remaining)
+                policy.update_learning_rate(
+                    progress_remaining,
+                    min_lr_ratio=float(getattr(args, "min_lr_ratio", 0.0)),
+                    schedule=str(getattr(args, "lr_schedule", "linear")),
+                )
 
             opt_stats = policy.optimize_ppo(
                 transitions_flat, advantages, returns,
@@ -1117,6 +1148,7 @@ def _train_ppo_native(
                 tiles_explored=tiles_explored,
                 reward_breakdown=reward_breakdown,
                 normalized_terminal_fame=normalized_terminal_fame,
+                scenario_id=scenario_id,
             )
 
             print(
@@ -1365,7 +1397,11 @@ def _train_curriculum(
                 # Monotonic LR decay anchored to lr_total_episodes across preemptions
                 if getattr(args, "lr_decay", False):
                     progress_remaining = 1.0 - global_ep / max(lr_total_episodes, 1)
-                    policy.update_learning_rate(progress_remaining)
+                    policy.update_learning_rate(
+                        progress_remaining,
+                        min_lr_ratio=float(getattr(args, "min_lr_ratio", 0.0)),
+                        schedule=str(getattr(args, "lr_schedule", "linear")),
+                    )
 
                 opt_stats = policy.optimize_ppo_batch(
                     rollout_batch,
@@ -1416,6 +1452,7 @@ def _train_curriculum(
                     normalized_terminal_fame=norm_term_fame,
                     hero=meta.hero or None,
                     cities_conquered=meta.cities_conquered,
+                    scenario_id=phase_scenario_id,
                 )
 
                 if tb is not None:
@@ -1444,7 +1481,7 @@ def _train_curriculum(
 
                 bd = meta.reward_breakdown
                 tiles = meta.tiles_explored
-                explore_fame = tiles * 1  # 1 fame per tile explored
+                explore_fame = tiles * _fame_per_tile_explored(phase_scenario_id)
                 combat_fame = max(0, meta.total_fame_delta - explore_fame)
                 print(
                     f"ep={global_ep:04d} [{phase.name}] steps={steps:<4} "
@@ -1706,9 +1743,10 @@ def _append_metrics_log(
     normalized_terminal_fame: float = 0.0,
     hero: str | None = None,
     cities_conquered: int | None = None,
+    scenario_id: str = DEFAULT_SCENARIO_ID,
 ) -> None:
     """Write metrics from EpisodeTrainingStats."""
-    explore_fame = tiles_explored * 1
+    explore_fame = tiles_explored * _fame_per_tile_explored(scenario_id)
     combat_fame = max(0, fame - explore_fame)
     record: dict[str, Any] = {
         "episode": episode + 1,
@@ -1737,6 +1775,8 @@ def _append_metrics_log(
             "epochs_used": getattr(stats.optimization, "epochs_used", 0),
             "approx_kl": getattr(stats.optimization, "approx_kl", 0.0),
             "effective_entropy_coef": getattr(stats.optimization, "effective_entropy_coef", 0.0),
+            "clip_fraction": getattr(stats.optimization, "clip_fraction", 0.0),
+            "learning_rate": getattr(stats.optimization, "learning_rate", 0.0),
         },
     }
     if hero is not None:
