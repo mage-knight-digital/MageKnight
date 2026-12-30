@@ -571,6 +571,27 @@ def main(argv: list[str] | None = None) -> int:
                 use_bf16_override=args.bf16,
             )
             resume_curriculum_state = _extract_resume_curriculum_state(resume_meta)
+            if resume_curriculum_state is not None and resolved_schedule is not None:
+                current_phase_names = [p.name for p in resolved_schedule.phases]
+                saved_phase_names = resume_meta.get("curriculum_phase_names")
+                if isinstance(saved_phase_names, list) and list(saved_phase_names) != current_phase_names:
+                    raise ValueError(
+                        f"Checkpoint curriculum phases {saved_phase_names!r} do not match "
+                        f"current curriculum phases {current_phase_names!r}; "
+                        "use --init-weights to transfer weights to a different curriculum"
+                    )
+                saved_phase = resume_meta.get("phase")
+                saved_idx = resume_curriculum_state["phase_index"]
+                if (
+                    isinstance(saved_phase, str)
+                    and saved_idx < len(current_phase_names)
+                    and current_phase_names[saved_idx] != saved_phase
+                ):
+                    raise ValueError(
+                        f"Checkpoint phase {saved_idx} ({saved_phase!r}) does not match "
+                        f"current curriculum phase {saved_idx} ({current_phase_names[saved_idx]!r}); "
+                        "use --init-weights to transfer weights to a different curriculum"
+                    )
         except (FileNotFoundError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
@@ -1208,6 +1229,7 @@ def _train_curriculum(
     enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
 
     schedule_total_episodes = sum(p.episodes for p in schedule.phases)
+    schedule_phase_names = [p.name for p in schedule.phases]
     if resume_curriculum_state is not None:
         resume_phase_index = resume_curriculum_state["phase_index"]
         resume_phase_episodes_done = resume_curriculum_state["phase_episodes_done"]
@@ -1455,6 +1477,7 @@ def _train_curriculum(
                         "phase_index": phase_idx,
                         "phase_episodes_done": phase_episodes_done,
                         "lr_total_episodes": lr_total_episodes,
+                        "curriculum_phase_names": schedule_phase_names,
                         "timestamp": datetime.now(UTC).isoformat(),
                     },
                     reward_normalizer_state=(
@@ -1473,6 +1496,7 @@ def _train_curriculum(
                 "phase_index": phase_idx,
                 "phase_episodes_done": phase_episodes_done,
                 "lr_total_episodes": lr_total_episodes,
+                "curriculum_phase_names": schedule_phase_names,
                 "timestamp": datetime.now(UTC).isoformat(),
             },
             reward_normalizer_state=(
@@ -1503,6 +1527,7 @@ def _train_curriculum(
                 "phase_index": last_phase_idx,
                 "phase_episodes_done": last_phase_episodes_done,
                 "lr_total_episodes": lr_total_episodes,
+                "curriculum_phase_names": schedule_phase_names,
                 "timestamp": datetime.now(UTC).isoformat(),
             },
             reward_normalizer_state=(

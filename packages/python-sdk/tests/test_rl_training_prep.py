@@ -625,6 +625,23 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
                 sentinel_manifest,
             )
 
+            # Resuming a checkpoint from one curriculum against a different curriculum fails fast
+            # with exit code 2 (before creating run_dir) and directs the user to --init-weights.
+            mismatch_dir = root / "mismatch_curriculum"
+            mismatch_err = io.StringIO()
+            with contextlib.redirect_stderr(mismatch_err):
+                rc_mismatch = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "solo_conquest",
+                    "--hero", "arythea",
+                    "--resume", str(preempt_ckpt),
+                    "--checkpoint-dir", str(mismatch_dir),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_mismatch, 2)
+            self.assertIn("--init-weights", mismatch_err.getvalue())
+            self.assertFalse(mismatch_dir.exists())
+
     def test_init_weights_from_zero_lr_checkpoint_produces_nonzero_step1_updates(self) -> None:
         """Stage 1 ending at lr==0.0 -> Stage 2 --init-weights into new dir starts fresh at
         lr=1e-4, writes run_config.json with init_weights metadata, and updates weights on step 1.
@@ -992,9 +1009,22 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
             scenario_id="solo_conquest",
             encoder_version=2,
         )
+        class _FixedActionPolicy(ReinforcePolicy):
+            def choose_actions_batch(
+                self, batch_dict: dict[str, Any],
+            ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                n = int(batch_dict["action_counts"].shape[0])
+                return (
+                    np.ones(n, dtype=np.int32),
+                    np.zeros(n, dtype=np.float32),
+                    np.zeros(n, dtype=np.float32),
+                )
+
         collection = collect_fixed_horizon_rollout(
             drill_env,
-            _small_policy(),
+            _FixedActionPolicy(PolicyGradientConfig(
+                embedding_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2, device="cpu",
+            )),
             _official_score_reward(),
             rollout_steps=1,
         )
