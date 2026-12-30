@@ -8,17 +8,28 @@ use mk_data::enemies::{
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::scenarios::{
-    get_scenario, SCENARIO_FIRST_RECONNAISSANCE_2P, SCENARIO_FULL_COOPERATION_4P,
+    get_scenario, SCENARIO_FIRST_RECONNAISSANCE, SCENARIO_FIRST_RECONNAISSANCE_2P,
+    SCENARIO_FULL_COOPERATION_4P, SCENARIO_SOLO_CONQUEST,
 };
+use mk_engine::action_pipeline::apply_legal_action;
 use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
-use mk_engine::setup::{create_multiplayer_game, create_solo_game, place_initial_tiles};
-use mk_features::v2::{encode_state_v2, StateFeaturesV2};
+use mk_engine::determinize::determinize_state;
+use mk_engine::legal_actions::{enumerate_legal_actions, interactive_player_id};
+use mk_engine::setup::{
+    create_multiplayer_game, create_solo_game, create_solo_game_with_scenario, place_initial_tiles,
+};
+use mk_engine::undo::UndoStack;
+use mk_features::v2::{encode_state_v2, encode_step_v2, EncodedStepV2, StateFeaturesV2};
 use mk_types::enums::{
-    BasicManaColor, CombatPhase, EnemyColor, Hero, RampagingEnemyType, RoundPhase, Terrain, TileId,
+    BasicManaColor, CombatPhase, EnemyColor, Hero, ManaColor, RampagingEnemyType, RoundPhase,
+    Terrain, TileId,
 };
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CombatInstanceId, EnemyId, EnemyTokenId};
-use mk_types::state::{HexEnemy, HexState, VolkareCampState};
+use mk_types::rng::RngState;
+use mk_types::state::{
+    HexEnemy, HexState, InteractiveCombatRevealStatus, InteractiveCombatState, VolkareCampState,
+};
 
 fn assert_bit_exact_eq(a: &StateFeaturesV2, b: &StateFeaturesV2, ctx: &str) {
     assert_eq!(a.ids, b.ids, "{ctx}: state ids mismatch");
@@ -213,4 +224,209 @@ fn hidden_city_defender_summoner_preserves_city_bonus_on_visible_summoned_enemy(
         &after,
         "hidden city-defender summoner enemy_id must not leak while preserving city bonus link",
     );
+}
+
+fn assert_step_bit_exact_eq(a: &EncodedStepV2, b: &EncodedStepV2, ctx: &str) {
+    assert_bit_exact_eq(&a.state, &b.state, ctx);
+    assert_eq!(a.actions.action_ids, b.actions.action_ids, "{ctx}: action_ids mismatch");
+    assert_eq!(
+        a.actions.action_target_offsets, b.actions.action_target_offsets,
+        "{ctx}: action_target_offsets mismatch"
+    );
+    assert_eq!(
+        a.actions.action_target_ids, b.actions.action_target_ids,
+        "{ctx}: action_target_ids mismatch"
+    );
+    assert_eq!(
+        a.actions.target_entity_idx, b.actions.target_entity_idx,
+        "{ctx}: target_entity_idx mismatch"
+    );
+    assert_eq!(
+        a.actions.secondary_entity_idx, b.actions.secondary_entity_idx,
+        "{ctx}: secondary_entity_idx mismatch"
+    );
+    assert_eq!(
+        a.actions.target_entity_offsets, b.actions.target_entity_offsets,
+        "{ctx}: target_entity_offsets mismatch"
+    );
+    assert_eq!(
+        a.actions.target_entity_indices, b.actions.target_entity_indices,
+        "{ctx}: target_entity_indices mismatch"
+    );
+    assert_eq!(
+        a.actions.action_scalars.len(),
+        b.actions.action_scalars.len(),
+        "{ctx}: action_scalars len mismatch"
+    );
+    for (ai, (sa, sb)) in a
+        .actions
+        .action_scalars
+        .iter()
+        .zip(&b.actions.action_scalars)
+        .enumerate()
+    {
+        for (si, (x, y)) in sa.iter().zip(sb.iter()).enumerate() {
+            assert_eq!(
+                x.to_bits(),
+                y.to_bits(),
+                "{ctx}: action[{ai}] scalar[{si}] mismatch: {x} vs {y}"
+            );
+        }
+    }
+}
+
+#[test]
+fn determinize_state_preserves_bit_exact_v2_state_and_step_encodings_solo_and_multiplayer() {
+    // 1. Solo live playouts (First Reconnaissance & Solo Conquest).
+    for &(scenario_id, seed) in &[
+        (SCENARIO_FIRST_RECONNAISSANCE, 17u32),
+        (SCENARIO_SOLO_CONQUEST, 29u32),
+    ] {
+        let mut state = create_solo_game_with_scenario(
+            seed,
+            Hero::Arythea,
+            get_scenario(scenario_id).unwrap(),
+            scenario_id,
+        );
+        place_initial_tiles(&mut state);
+        let mut playout_rng = RngState::new(seed * 131);
+        let mut undo = UndoStack::new();
+
+        for step in 0..40 {
+            if state.game_ended {
+                break;
+            }
+            let legal = enumerate_legal_actions(&state, 0);
+            let (orig_state_feat, _) = encode_state_v2(&state, 0);
+            let orig_step_feat = encode_step_v2(&state, 0, &legal.actions);
+
+            let mut det_rng = RngState::new(seed * 977 + step as u32 + 1);
+            let det = determinize_state(&state, 0, &mut det_rng);
+            let det_legal = enumerate_legal_actions(&det, 0);
+            assert_eq!(det_legal.actions, legal.actions);
+
+            let (det_state_feat, _) = encode_state_v2(&det, 0);
+            let det_step_feat = encode_step_v2(&det, 0, &det_legal.actions);
+            let ctx = format!("solo {scenario_id} seed={seed} step={step}");
+            assert_bit_exact_eq(&orig_state_feat, &det_state_feat, &ctx);
+            assert_step_bit_exact_eq(&orig_step_feat, &det_step_feat, &ctx);
+
+            if legal.actions.is_empty() {
+                break;
+            }
+            let chosen =
+                legal.actions[playout_rng.random_index(legal.actions.len()).unwrap()].clone();
+            apply_legal_action(&mut state, &mut undo, 0, &chosen, legal.epoch).unwrap();
+        }
+    }
+
+    // 2. Multiplayer live playouts (2p & 4p) across every observer index.
+    let mp_specs: [(&str, &[Hero], u32); 2] = [
+        (SCENARIO_FIRST_RECONNAISSANCE_2P, &[Hero::Arythea, Hero::Tovak], 41),
+        (
+            SCENARIO_FULL_COOPERATION_4P,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+            53,
+        ),
+    ];
+    for &(scenario_id, heroes, seed) in &mp_specs {
+        let mut state = create_multiplayer_game(
+            seed,
+            heroes,
+            get_scenario(scenario_id).unwrap(),
+            scenario_id,
+        );
+        place_initial_tiles(&mut state);
+        let mut playout_rng = RngState::new(seed * 251);
+        let mut undo = UndoStack::new();
+
+        for step in 0..30 {
+            if state.game_ended {
+                break;
+            }
+            for obs_idx in 0..state.players.len() {
+                let legal = enumerate_legal_actions(&state, obs_idx);
+                let (orig_state_feat, _) = encode_state_v2(&state, obs_idx);
+                let orig_step_feat = encode_step_v2(&state, obs_idx, &legal.actions);
+
+                let mut det_rng = RngState::new(seed * 613 + step as u32 * 17 + obs_idx as u32 + 1);
+                let det = determinize_state(&state, obs_idx, &mut det_rng);
+                let det_legal = enumerate_legal_actions(&det, obs_idx);
+                assert_eq!(det_legal.actions, legal.actions);
+
+                let (det_state_feat, _) = encode_state_v2(&det, obs_idx);
+                let det_step_feat = encode_step_v2(&det, obs_idx, &det_legal.actions);
+                let ctx = format!("mp {scenario_id} seed={seed} step={step} obs={obs_idx}");
+                assert_bit_exact_eq(&orig_state_feat, &det_state_feat, &ctx);
+                assert_step_bit_exact_eq(&orig_step_feat, &det_step_feat, &ctx);
+            }
+
+            let Some(actor_id) = interactive_player_id(&state).cloned() else {
+                break;
+            };
+            let Some(actor_idx) = state.players.iter().position(|p| p.id == actor_id) else {
+                break;
+            };
+            let actor_legal = enumerate_legal_actions(&state, actor_idx);
+            if actor_legal.actions.is_empty() {
+                break;
+            }
+            let chosen = actor_legal.actions
+                [playout_rng.random_index(actor_legal.actions.len()).unwrap()]
+            .clone();
+            apply_legal_action(&mut state, &mut undo, actor_idx, &chosen, actor_legal.epoch)
+                .unwrap();
+        }
+    }
+
+    // 3. Interactive Combat partial reveal (`RuledOutWhite` & `RuledOutRed`): non-overseer v2 encoding stays bit-exact.
+    let mut ic_state = create_multiplayer_game(
+        79,
+        &[Hero::Arythea, Hero::Tovak],
+        get_scenario(SCENARIO_FIRST_RECONNAISSANCE_2P).unwrap(),
+        SCENARIO_FIRST_RECONNAISSANCE_2P,
+    );
+    place_initial_tiles(&mut ic_state);
+    ic_state.round_phase = RoundPhase::PlayerTurns;
+    let prowlers_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    execute_enter_combat_entries(
+        &mut ic_state,
+        0,
+        &[CombatEnemyEntry::encounter_only(prowlers_tok, false)],
+        false,
+        None,
+        EnterCombatOptions::default(),
+    )
+    .unwrap();
+    let enemy_inst = ic_state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    let p1_id = ic_state.players[1].id.clone();
+    for (phase, reveal_status, color) in [
+        (
+            CombatPhase::RangedSiege,
+            InteractiveCombatRevealStatus::RuledOutWhite,
+            ManaColor::Red,
+        ),
+        (
+            CombatPhase::Block,
+            InteractiveCombatRevealStatus::RuledOutRed,
+            ManaColor::Blue,
+        ),
+    ] {
+        ic_state.combat.as_deref_mut().unwrap().phase = phase;
+        ic_state.combat.as_deref_mut().unwrap().interactive_combat = Some(InteractiveCombatState {
+            overseer_id: p1_id.clone(),
+            target_enemy_instance_id: enemy_inst.clone(),
+            selected_color: Some(color),
+            reveal_status,
+            bonus_fame_settled: false,
+        });
+        let legal = enumerate_legal_actions(&ic_state, 0);
+        let orig_step = encode_step_v2(&ic_state, 0, &legal.actions);
+        for seed in 1..=15u32 {
+            let mut rng = RngState::new(seed * 431);
+            let det = determinize_state(&ic_state, 0, &mut rng);
+            let det_step = encode_step_v2(&det, 0, &legal.actions);
+            assert_step_bit_exact_eq(&orig_step, &det_step, "interactive combat partial reveal");
+        }
+    }
 }

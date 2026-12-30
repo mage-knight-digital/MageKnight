@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mk_data::cards::{CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS};
+use mk_data::cards::{
+    CARD_CONCENTRATION, CARD_IMPROVISATION, CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS,
+    CARD_WOUND,
+};
 use mk_data::enemies::{
     get_enemy, ENEMY_CENTAUR_OUTRIDERS, ENEMY_DIGGERS, ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS,
 };
@@ -15,13 +18,18 @@ use mk_data::faction_tokens::{
 use mk_data::ruins_tokens::all_ruins_token_ids;
 use mk_data::scenarios::{
     get_scenario, SCENARIO_CONQUER_AND_HOLD_2P, SCENARIO_FIRST_RECONNAISSANCE,
+    SCENARIO_FIRST_RECONNAISSANCE_2P, SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_COOPERATION_3P,
+    SCENARIO_FULL_COOPERATION_4P, SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
     SCENARIO_LIFE_AND_DEATH_SOLO, SCENARIO_LOST_RELIC_COOP_4P, SCENARIO_MINE_LIBERATION_2P,
     SCENARIO_SOLO_CONQUEST, SCENARIO_VOLKARES_QUEST_1P, SCENARIO_VOLKARES_RETURN_1P,
+    SCENARIO_VOLKARES_RETURN_2P,
 };
+use mk_data::tactics::TACTIC_PREPARATION;
 use mk_data::tiles::is_city_tile;
 use mk_data::units::UNIT_SCOUTS;
 use mk_engine::action_pipeline::apply_legal_action;
 use mk_engine::client_state::to_client_state;
+use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
 use mk_engine::determinize::determinize_state;
 use mk_engine::dummy_player::execute_dummy_turn;
 use mk_engine::legal_actions::{enumerate_legal_actions, interactive_player_id};
@@ -29,20 +37,27 @@ use mk_engine::setup::{
     create_multiplayer_game, create_solo_game, create_solo_game_with_scenario, place_initial_tiles,
 };
 use mk_engine::undo::UndoStack;
+use mk_types::effect::CardEffect;
 use mk_types::enums::{
-    BasicManaColor, EnemyColor, Faction, Hero, RoundPhase, SiteType, Terrain, TileId, UnitState,
-    VolkareCampTileMode, ALL_ENEMY_COLORS,
+    BasicManaColor, CombatPhase, EnemyColor, Faction, Hero, ManaColor, RoundPhase, SiteType,
+    Terrain, TileId, UnitState, VolkareCampTileMode, ALL_ENEMY_COLORS,
 };
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, EnemyTokenId, ModifierId, PlayerId, UnitId, UnitInstanceId};
-use mk_types::legal_action::LegalAction;
+use mk_types::ids::{CardId, EnemyTokenId, ModifierId, PlayerId, TacticId, UnitId, UnitInstanceId};
+use mk_types::legal_action::{LegalAction, TacticDecisionData};
 use mk_types::modifier::{
     ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
 };
+use mk_types::pending::{
+    ActivePending, BookOfWisdomPhase, ChoiceResolution, EffectMode, PendingBookOfWisdom,
+    PendingChoice, PendingDecompose, PendingDiscardForBonus, PendingMaximalEffect,
+    PendingTacticDecision, SubsetSelectionKind, SubsetSelectionState,
+};
 use mk_types::rng::RngState;
 use mk_types::state::{
-    FactionEnemyPiles, GameState, GhostlyAttacksState, HexEnemy, HexState, PlayerUnit, RuinsToken,
-    Site,
+    FactionEnemyPiles, GameState, GhostlyAttackPhase, GhostlyAttacksState, HexEnemy, HexState,
+    InteractiveCombatRevealStatus, InteractiveCombatState, PendingGhostlyAttack, PlayerFlags,
+    PlayerUnit, RuinsToken, Site, VolkareFleeConsequence,
 };
 
 fn sorted_multiset<T: Ord + Clone>(items: impl IntoIterator<Item = T>) -> Vec<T> {
@@ -230,6 +245,75 @@ fn assert_component_conservation(orig: &GameState, det: &GameState, observer_idx
         "{ctx}: observer remaining_hero_skills multiset changed"
     );
 
+    // Opponent zones
+    for (j, (p_orig, p_det)) in orig.players.iter().zip(&det.players).enumerate() {
+        if j == observer_idx {
+            continue;
+        }
+        assert_eq!(p_det.discard, p_orig.discard, "{ctx}: opp[{j}] discard mutated");
+        assert_eq!(p_det.play_area, p_orig.play_area, "{ctx}: opp[{j}] play_area mutated");
+        assert_eq!(
+            p_det.removed_cards, p_orig.removed_cards,
+            "{ctx}: opp[{j}] removed_cards mutated"
+        );
+        assert_eq!(
+            p_det.time_bending_set_aside_cards, p_orig.time_bending_set_aside_cards,
+            "{ctx}: opp[{j}] time_bending_set_aside_cards mutated"
+        );
+        assert_eq!(p_det.hand.len(), p_orig.hand.len(), "{ctx}: opp[{j}] hand len changed");
+        assert_eq!(p_det.deck.len(), p_orig.deck.len(), "{ctx}: opp[{j}] deck len changed");
+        assert_eq!(
+            p_det.tactic_state.sparing_power_stored.len(),
+            p_orig.tactic_state.sparing_power_stored.len(),
+            "{ctx}: opp[{j}] sparing_power_stored len changed"
+        );
+        assert_eq!(
+            p_det.drafted_aa_cards.len(),
+            p_orig.drafted_aa_cards.len(),
+            "{ctx}: opp[{j}] drafted_aa_cards len changed"
+        );
+        assert_eq!(
+            sorted_multiset(
+                p_det
+                    .hand
+                    .iter()
+                    .chain(&p_det.deck)
+                    .chain(&p_det.tactic_state.sparing_power_stored)
+                    .cloned()
+            ),
+            sorted_multiset(
+                p_orig
+                    .hand
+                    .iter()
+                    .chain(&p_orig.deck)
+                    .chain(&p_orig.tactic_state.sparing_power_stored)
+                    .cloned()
+            ),
+            "{ctx}: opp[{j}] hand + deck + sparing_power multiset changed"
+        );
+        assert_eq!(
+            sorted_multiset(p_det.remaining_hero_skills.iter().cloned()),
+            sorted_multiset(p_orig.remaining_hero_skills.iter().cloned()),
+            "{ctx}: opp[{j}] remaining_hero_skills multiset changed"
+        );
+    }
+
+    // Initial AA draft observer preservation + exact lengths
+    if let (Some(d_orig), Some(d_det)) = (&orig.initial_aa_draft, &det.initial_aa_draft) {
+        assert_eq!(
+            d_det.hands.get(observer_idx),
+            d_orig.hands.get(observer_idx),
+            "{ctx}: observer initial_aa_draft hand mutated"
+        );
+        for (j, (h_orig, h_det)) in d_orig.hands.iter().zip(&d_det.hands).enumerate() {
+            assert_eq!(
+                h_det.len(),
+                h_orig.len(),
+                "{ctx}: initial_aa_draft.hands[{j}] len changed"
+            );
+        }
+    }
+
     // Shared decks & faction tokens
     assert_eq!(
         sorted_multiset(det.decks.spell_deck.iter().cloned()),
@@ -252,9 +336,37 @@ fn assert_component_conservation(orig: &GameState, det: &GameState, observer_idx
         "{ctx}: artifact_deck multiset changed"
     );
     assert_eq!(
-        sorted_multiset(det.decks.advanced_action_deck.iter().cloned()),
-        sorted_multiset(orig.decks.advanced_action_deck.iter().cloned()),
-        "{ctx}: advanced_action_deck multiset changed"
+        det.decks.advanced_action_deck.len(),
+        orig.decks.advanced_action_deck.len(),
+        "{ctx}: advanced_action_deck len changed"
+    );
+    let collect_aa_pool = |s: &GameState| {
+        let opp_drafted = s
+            .players
+            .iter()
+            .enumerate()
+            .filter(|&(j, _)| j != observer_idx)
+            .flat_map(|(_, p)| p.drafted_aa_cards.iter().cloned());
+        let opp_hands = s.initial_aa_draft.as_ref().into_iter().flat_map(|d| {
+            d.hands
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != observer_idx)
+                .flat_map(|(_, h)| h.iter().cloned())
+        });
+        sorted_multiset(
+            s.decks
+                .advanced_action_deck
+                .iter()
+                .cloned()
+                .chain(opp_drafted)
+                .chain(opp_hands),
+        )
+    };
+    assert_eq!(
+        collect_aa_pool(det),
+        collect_aa_pool(orig),
+        "{ctx}: advanced_action_deck + opponent drafted/initial_draft multiset changed"
     );
     assert_eq!(
         sorted_multiset(det.faction_tokens.elementalist_draw.iter().cloned()),
@@ -1145,4 +1257,739 @@ fn tile_deck_core_respects_scenario_layering_and_pinning() {
         ch_city_positions.len() > 1,
         "Conquer and Hold predefined core pool should shuffle flat across all positions"
     );
+}
+
+#[test]
+fn multiplayer_1000_states_2p_to_4p_invariance_conservation_and_rollout_playability() {
+    let scenario_specs: [(&str, &[Hero], bool, &[u32]); 6] = [
+        (
+            SCENARIO_FIRST_RECONNAISSANCE_2P,
+            &[Hero::Arythea, Hero::Tovak],
+            false,
+            &[101, 102],
+        ),
+        (
+            SCENARIO_FULL_CONQUEST_2P,
+            &[Hero::Goldyx, Hero::Norowas],
+            true,
+            &[201, 202],
+        ),
+        (
+            SCENARIO_FULL_COOPERATION_3P,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            false,
+            &[301],
+        ),
+        (
+            SCENARIO_FULL_COOPERATION_4P,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+            false,
+            &[401],
+        ),
+        (
+            SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
+            &[Hero::Arythea, Hero::Wolfhawk],
+            false,
+            &[501],
+        ),
+        (
+            SCENARIO_VOLKARES_RETURN_2P,
+            &[Hero::Tovak, Hero::Krang],
+            false,
+            &[601],
+        ),
+    ];
+
+    let mut total_observations_checked = 0usize;
+    let mut total_rollouts_run = 0usize;
+
+    for &(scenario_id, heroes, enable_draft_at_start, seeds) in &scenario_specs {
+        let mut config = get_scenario(scenario_id).expect("valid scenario");
+        if enable_draft_at_start {
+            config.draft_at_start = true;
+        }
+        for &game_seed in seeds {
+            let mut state = create_multiplayer_game(game_seed, heroes, config.clone(), scenario_id);
+            place_initial_tiles(&mut state);
+            let mut playout_rng = RngState::new(game_seed.wrapping_mul(65537) ^ 0xA5A5);
+            let mut undo = UndoStack::new();
+
+            for step in 0..80 {
+                if state.game_ended {
+                    break;
+                }
+                let player_count = state.players.len();
+                for observer_idx in 0..player_count {
+                    let obs_id = state.players[observer_idx].id.clone();
+                    let orig_client = to_client_state(&state, &obs_id);
+                    let orig_legal = enumerate_legal_actions(&state, observer_idx);
+
+                    let mut det_rng = RngState::new(
+                        game_seed
+                            .wrapping_mul(97)
+                            .wrapping_add((step as u32) * 13 + observer_idx as u32 + 1),
+                    );
+                    let det = determinize_state(&state, observer_idx, &mut det_rng);
+                    let ctx = format!("{scenario_id} seed={game_seed} step={step} obs={observer_idx}");
+
+                    assert_eq!(
+                        to_client_state(&det, &obs_id),
+                        orig_client,
+                        "{ctx}: client state diverged"
+                    );
+                    let det_legal = enumerate_legal_actions(&det, observer_idx);
+                    assert_eq!(
+                        det_legal.actions, orig_legal.actions,
+                        "{ctx}: legal actions diverged"
+                    );
+                    assert_component_conservation(&state, &det, observer_idx, &ctx);
+
+                    if observer_idx == 0 && step % 15 == 0 {
+                        step_random_rollout(det, game_seed ^ (step as u32 + 31), 15, &ctx);
+                        total_rollouts_run += 1;
+                    }
+                    total_observations_checked += 1;
+                }
+
+                let Some(actor_id) = interactive_player_id(&state).cloned() else {
+                    break;
+                };
+                let Some(actor_idx) = state.players.iter().position(|p| p.id == actor_id) else {
+                    break;
+                };
+                let actor_legal = enumerate_legal_actions(&state, actor_idx);
+                if actor_legal.actions.is_empty() {
+                    break;
+                }
+                let chosen = actor_legal.actions
+                    [playout_rng.random_index(actor_legal.actions.len()).unwrap()]
+                .clone();
+                apply_legal_action(&mut state, &mut undo, actor_idx, &chosen, actor_legal.epoch)
+                    .unwrap_or_else(|e| {
+                        panic!("{scenario_id} seed={game_seed} step={step} failed on {chosen:?}: {e:?}")
+                    });
+            }
+        }
+    }
+
+    assert!(
+        total_observations_checked >= 1000,
+        "expected >= 1000 multiplayer observations, checked {total_observations_checked}"
+    );
+    assert!(
+        total_rollouts_run >= 30,
+        "expected >= 30 multiplayer forward rollouts, ran {total_rollouts_run}"
+    );
+}
+
+#[test]
+fn multiplayer_non_triviality_opponent_hand_draft_and_interactive_combat() {
+    let mut config = get_scenario(SCENARIO_FIRST_RECONNAISSANCE_2P).unwrap();
+    config.draft_at_start = true;
+    let mut state = create_multiplayer_game(
+        303,
+        &[Hero::Arythea, Hero::Tovak],
+        config,
+        SCENARIO_FIRST_RECONNAISSANCE_2P,
+    );
+    let p0_orig_draft_hand = state.initial_aa_draft.as_ref().unwrap().hands[0].clone();
+    state.players[0].drafted_aa_cards = vec![CardId::from(CARD_CONCENTRATION)];
+    state.players[1].drafted_aa_cards = vec![CardId::from(CARD_IMPROVISATION)];
+    state.players[1].tactic_state.sparing_power_stored = vec![CardId::from(CARD_STAMINA)];
+
+    let mut opp_hands = BTreeSet::new();
+    let mut opp_decks = BTreeSet::new();
+    let mut opp_drafted = BTreeSet::new();
+    let mut opp_initial_hands = BTreeSet::new();
+    let mut opp_skills = BTreeSet::new();
+
+    for seed in 1..=30u32 {
+        let mut rng = RngState::new(seed * 751);
+        let det = determinize_state(&state, 0, &mut rng);
+
+        // Observer's drafted AAs and initial draft hand must remain untouched.
+        assert_eq!(det.players[0].drafted_aa_cards, state.players[0].drafted_aa_cards);
+        assert_eq!(det.initial_aa_draft.as_ref().unwrap().hands[0], p0_orig_draft_hand);
+
+        opp_hands.insert(det.players[1].hand.clone());
+        opp_decks.insert(det.players[1].deck.clone());
+        opp_drafted.insert(det.players[1].drafted_aa_cards.clone());
+        opp_initial_hands.insert(det.initial_aa_draft.as_ref().unwrap().hands[1].clone());
+        opp_skills.insert(det.players[1].remaining_hero_skills.clone());
+    }
+
+    assert!(opp_hands.len() > 1, "opponent hand must permute with deck");
+    assert!(opp_decks.len() > 1, "opponent deck must permute");
+    assert!(opp_drafted.len() > 1, "opponent drafted_aa_cards must pool with AA deck");
+    assert!(opp_initial_hands.len() > 1, "opponent initial_aa_draft hand must pool with AA deck");
+    assert!(opp_skills.len() > 1, "opponent remaining_hero_skills must permute");
+}
+
+#[test]
+fn opponent_deferred_and_stashed_preparation_resyncs_and_resolves_cleanly() {
+    let mut state = create_multiplayer_game(
+        404,
+        &[Hero::Arythea, Hero::Tovak],
+        get_scenario(SCENARIO_FIRST_RECONNAISSANCE_2P).unwrap(),
+        SCENARIO_FIRST_RECONNAISSANCE_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 0;
+
+    // P1 holds deferred Preparation in `pending.active` while it is P0's turn.
+    state.players[1].selected_tactic = Some(TacticId::from(TACTIC_PREPARATION));
+    state.players[1].pending.active = Some(ActivePending::TacticDecision(
+        PendingTacticDecision::Preparation {
+            deck_snapshot: state.players[1].deck.clone(),
+        },
+    ));
+    // Mark P0 as having played a card so P0 can immediately EndTurn into P1's turn.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+    let p0_id = state.players[0].id.clone();
+    let orig_p0_client = to_client_state(&state, &p0_id);
+
+    let mut observed_p1_decks = BTreeSet::new();
+    for seed in 1..=20u32 {
+        let mut rng = RngState::new(seed * 907);
+        let mut det = determinize_state(&state, 0, &mut rng);
+
+        assert_eq!(to_client_state(&det, &p0_id), orig_p0_client);
+        match &det.players[1].pending.active {
+            Some(ActivePending::TacticDecision(PendingTacticDecision::Preparation {
+                deck_snapshot,
+            })) => {
+                assert_eq!(
+                    deck_snapshot, &det.players[1].deck,
+                    "Preparation deck_snapshot must resync to determinized opponent deck"
+                );
+            }
+            other => panic!("Expected Preparation pending on P1, got {other:?}"),
+        }
+        observed_p1_decks.insert(det.players[1].deck.clone());
+
+        // Advance from P0's turn to P1's turn and resolve Preparation cleanly.
+        let mut undo = UndoStack::new();
+        let p0_legal = enumerate_legal_actions(&det, 0);
+        assert!(p0_legal.actions.contains(&LegalAction::EndTurn));
+        apply_legal_action(&mut det, &mut undo, 0, &LegalAction::EndTurn, p0_legal.epoch)
+            .expect("P0 EndTurn succeeds");
+
+        let p1_legal = enumerate_legal_actions(&det, 1);
+        let prep_action = p1_legal
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::ResolveTacticDecision {
+                        data: TacticDecisionData::Preparation { .. }
+                    }
+                )
+            })
+            .expect("P1 Preparation choice should be legal")
+            .clone();
+        let prev_hand_len = det.players[1].hand.len();
+        let prev_deck_len = det.players[1].deck.len();
+        apply_legal_action(&mut det, &mut undo, 1, &prep_action, p1_legal.epoch)
+            .expect("P1 Preparation resolution must succeed cleanly");
+        assert_eq!(det.players[1].hand.len(), prev_hand_len + 1);
+        assert_eq!(det.players[1].deck.len(), prev_deck_len - 1);
+        assert!(det.players[1].pending.active.is_none());
+    }
+    assert!(observed_p1_decks.len() > 1, "P1 deck should permute across seeds");
+
+    // Also verify `stashed_turn_start_pending` and `pending_ghostly_attack.stashed_turn_start_pending`.
+    let mut stashed_state = state.clone();
+    stashed_state.players[1].pending.active = None;
+    stashed_state.players[1].pending.stashed_turn_start_pending = Some(Box::new(
+        ActivePending::TacticDecision(PendingTacticDecision::Preparation {
+            deck_snapshot: stashed_state.players[1].deck.clone(),
+        }),
+    ));
+    let mut rng = RngState::new(1337);
+    let det_stashed = determinize_state(&stashed_state, 0, &mut rng);
+    match det_stashed.players[1].pending.stashed_turn_start_pending.as_deref() {
+        Some(ActivePending::TacticDecision(PendingTacticDecision::Preparation {
+            deck_snapshot,
+        })) => assert_eq!(deck_snapshot, &det_stashed.players[1].deck),
+        other => panic!("Expected stashed Preparation, got {other:?}"),
+    }
+
+    let mut ghostly_state = state.clone();
+    ghostly_state.players[1].pending.active = None;
+    ghostly_state.pending_ghostly_attack = Some(PendingGhostlyAttack {
+        target_player_idx: 1,
+        token_ids: Vec::new(),
+        phase: GhostlyAttackPhase::AwaitingResponse,
+        turn_slot_initialized: true,
+        stashed_turn_start_pending: Some(ActivePending::TacticDecision(
+            PendingTacticDecision::Preparation {
+                deck_snapshot: ghostly_state.players[1].deck.clone(),
+            },
+        )),
+    });
+    let mut rng2 = RngState::new(2027);
+    let det_ghostly = determinize_state(&ghostly_state, 0, &mut rng2);
+    match det_ghostly
+        .pending_ghostly_attack
+        .as_ref()
+        .and_then(|p| p.stashed_turn_start_pending.as_ref())
+    {
+        Some(ActivePending::TacticDecision(PendingTacticDecision::Preparation {
+            deck_snapshot,
+        })) => assert_eq!(deck_snapshot, &det_ghostly.players[1].deck),
+        other => panic!("Expected ghostly-stashed Preparation, got {other:?}"),
+    }
+}
+
+#[test]
+fn opponent_hand_constrained_pendings_keep_hand_fixed_while_shuffling_deck() {
+    let base = create_multiplayer_game(
+        505,
+        &[Hero::Arythea, Hero::Tovak],
+        get_scenario(SCENARIO_FIRST_RECONNAISSANCE_2P).unwrap(),
+        SCENARIO_FIRST_RECONNAISSANCE_2P,
+    );
+
+    let hand_constrained_pendings: Vec<(&str, ActivePending)> = vec![
+        (
+            "DiscardThenContinue",
+            ActivePending::Choice(PendingChoice {
+                card_id: Some(CardId::from(CARD_IMPROVISATION)),
+                skill_id: None,
+                unit_instance_id: None,
+                options: vec![CardEffect::Noop],
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::DiscardThenContinue {
+                    eligible_indices: vec![0],
+                },
+            }),
+        ),
+        (
+            "BoostTarget",
+            ActivePending::Choice(PendingChoice {
+                card_id: Some(CardId::from(CARD_CONCENTRATION)),
+                skill_id: None,
+                unit_instance_id: None,
+                options: vec![CardEffect::Noop],
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::BoostTarget {
+                    eligible_hand_indices: vec![0],
+                },
+            }),
+        ),
+        (
+            "RestWoundDiscard",
+            ActivePending::SubsetSelection(SubsetSelectionState {
+                kind: SubsetSelectionKind::RestWoundDiscard {
+                    wound_hand_indices: vec![0],
+                },
+                pool_size: 1,
+                max_selections: 1,
+                min_selections: 0,
+                selected: Vec::new(),
+            }),
+        ),
+        (
+            "RethinkWithSelection",
+            ActivePending::SubsetSelection(SubsetSelectionState {
+                kind: SubsetSelectionKind::Rethink,
+                pool_size: 5,
+                max_selections: 3,
+                min_selections: 0,
+                selected: vec![0],
+            }),
+        ),
+        (
+            "DiscardForBonus",
+            ActivePending::DiscardForBonus(PendingDiscardForBonus {
+                source_card_id: CardId::from(CARD_STAMINA),
+                choice_options: vec![CardEffect::Noop],
+                bonus_per_card: 1,
+                max_discards: 1,
+                discard_filter: mk_types::enums::DiscardForBonusFilter::AnyMaxOneWound,
+            }),
+        ),
+        (
+            "Decompose",
+            ActivePending::Decompose(PendingDecompose {
+                source_card_id: CardId::from(CARD_MARCH),
+                mode: EffectMode::Basic,
+            }),
+        ),
+        (
+            "MaximalEffect",
+            ActivePending::MaximalEffect(PendingMaximalEffect {
+                source_card_id: CardId::from(CARD_MARCH),
+                multiplier: 2,
+                effect_kind: EffectMode::Basic,
+            }),
+        ),
+        (
+            "BookOfWisdomSelectCard",
+            ActivePending::BookOfWisdom(PendingBookOfWisdom {
+                source_card_id: CardId::from(CARD_MARCH),
+                mode: EffectMode::Basic,
+                phase: BookOfWisdomPhase::SelectCard,
+                thrown_card_color: None,
+                available_offer_cards: Default::default(),
+            }),
+        ),
+        ("GladeWoundChoice", ActivePending::GladeWoundChoice),
+    ];
+
+    for (label, pending) in hand_constrained_pendings {
+        let mut state = base.clone();
+        state.players[1].hand = vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_STAMINA),
+        ];
+        state.players[1].pending.active = Some(pending);
+        let orig_hand = state.players[1].hand.clone();
+
+        let mut seen_decks = BTreeSet::new();
+        for seed in 1..=20u32 {
+            let mut rng = RngState::new(seed * 419);
+            let det = determinize_state(&state, 0, &mut rng);
+            assert_eq!(
+                det.players[1].hand, orig_hand,
+                "{label}: opponent hand must stay fixed under hand-constrained pending"
+            );
+            seen_decks.insert(det.players[1].deck.clone());
+        }
+        assert!(
+            seen_decks.len() > 1,
+            "{label}: opponent deck must still shuffle while hand is fixed"
+        );
+    }
+}
+
+#[test]
+fn interactive_combat_partial_reveals_and_overseer_invariance() {
+    let mut config = get_scenario(SCENARIO_FIRST_RECONNAISSANCE_2P).unwrap();
+    config.interactive_combat_enabled = true;
+    let mut state = create_multiplayer_game(
+        606,
+        &[Hero::Arythea, Hero::Tovak],
+        config,
+        SCENARIO_FIRST_RECONNAISSANCE_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+
+    let tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    execute_enter_combat_entries(
+        &mut state,
+        0,
+        &[CombatEnemyEntry::encounter_only(tok, false)],
+        false,
+        None,
+        EnterCombatOptions::default(),
+    )
+    .unwrap();
+    let enemy_inst = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+
+    // 1. RuledOutWhite: observer P0 (not overseer P1) resamples uniformly over [Red, Blue, Green, Gold, Black].
+    state.combat.as_deref_mut().unwrap().phase = CombatPhase::RangedSiege;
+    state.combat.as_deref_mut().unwrap().interactive_combat = Some(InteractiveCombatState {
+        overseer_id: p1_id.clone(),
+        target_enemy_instance_id: enemy_inst.clone(),
+        selected_color: Some(ManaColor::Green),
+        reveal_status: InteractiveCombatRevealStatus::RuledOutWhite,
+        bonus_fame_settled: false,
+    });
+    let orig_p0_client = to_client_state(&state, &p0_id);
+    let orig_p0_legal = enumerate_legal_actions(&state, 0);
+    let mut seen_rw = BTreeSet::new();
+    for seed in 1..=80u32 {
+        let mut rng = RngState::new(seed * 199);
+        let det = determinize_state(&state, 0, &mut rng);
+        let color = det
+            .combat
+            .as_ref()
+            .unwrap()
+            .interactive_combat
+            .as_ref()
+            .unwrap()
+            .selected_color
+            .unwrap();
+        assert_ne!(color, ManaColor::White, "RuledOutWhite must never resample White");
+        assert_eq!(to_client_state(&det, &p0_id), orig_p0_client);
+        assert_eq!(enumerate_legal_actions(&det, 0).actions, orig_p0_legal.actions);
+        seen_rw.insert(color);
+    }
+    assert_eq!(seen_rw.len(), 5, "RuledOutWhite must cover all 5 non-White colors");
+
+    // 2. Observer == overseer (P1): selected_color must NEVER change under RuledOutWhite.
+    for seed in 1..=25u32 {
+        let mut rng = RngState::new(seed * 211);
+        let det = determinize_state(&state, 1, &mut rng);
+        assert_eq!(
+            det.combat.as_ref().unwrap().interactive_combat.as_ref().unwrap().selected_color,
+            Some(ManaColor::Green),
+            "overseer must see their exact chosen die color unchanged"
+        );
+    }
+
+    // 3. RuledOutRed: observer P0 resamples uniformly over [Blue, Green, Gold, Black], never White or Red.
+    state.combat.as_deref_mut().unwrap().phase = CombatPhase::Block;
+    state.combat.as_deref_mut().unwrap().interactive_combat = Some(InteractiveCombatState {
+        overseer_id: p1_id.clone(),
+        target_enemy_instance_id: enemy_inst.clone(),
+        selected_color: Some(ManaColor::Blue),
+        reveal_status: InteractiveCombatRevealStatus::RuledOutRed,
+        bonus_fame_settled: false,
+    });
+    let orig_p0_block_client = to_client_state(&state, &p0_id);
+    let orig_p0_block_legal = enumerate_legal_actions(&state, 0);
+    let mut seen_rr = BTreeSet::new();
+    for seed in 1..=80u32 {
+        let mut rng = RngState::new(seed * 223);
+        let det = determinize_state(&state, 0, &mut rng);
+        let color = det
+            .combat
+            .as_ref()
+            .unwrap()
+            .interactive_combat
+            .as_ref()
+            .unwrap()
+            .selected_color
+            .unwrap();
+        assert!(!matches!(color, ManaColor::White | ManaColor::Red));
+        assert_eq!(to_client_state(&det, &p0_id), orig_p0_block_client);
+        assert_eq!(enumerate_legal_actions(&det, 0).actions, orig_p0_block_legal.actions);
+        seen_rr.insert(color);
+    }
+    assert_eq!(seen_rr.len(), 4, "RuledOutRed must cover all 4 non-White/non-Red colors");
+
+    // 4. Revealed: observer P0 must NEVER resample selected_color.
+    state.combat.as_deref_mut().unwrap().phase = CombatPhase::Attack;
+    state.combat.as_deref_mut().unwrap().interactive_combat = Some(InteractiveCombatState {
+        overseer_id: p1_id.clone(),
+        target_enemy_instance_id: enemy_inst.clone(),
+        selected_color: Some(ManaColor::Blue),
+        reveal_status: InteractiveCombatRevealStatus::Revealed,
+        bonus_fame_settled: false,
+    });
+    for seed in 1..=25u32 {
+        let mut rng = RngState::new(seed * 229);
+        let det = determinize_state(&state, 0, &mut rng);
+        assert_eq!(
+            det.combat.as_ref().unwrap().interactive_combat.as_ref().unwrap().selected_color,
+            Some(ManaColor::Blue),
+            "Revealed interactive combat die must never resample"
+        );
+    }
+
+    // 5. AwaitingSelection (selected_color == None): stays None.
+    state.combat.as_deref_mut().unwrap().interactive_combat = Some(InteractiveCombatState {
+        overseer_id: p1_id,
+        target_enemy_instance_id: enemy_inst,
+        selected_color: None,
+        reveal_status: InteractiveCombatRevealStatus::AwaitingSelection,
+        bonus_fame_settled: false,
+    });
+    let mut rng = RngState::new(777);
+    let det = determinize_state(&state, 0, &mut rng);
+    assert_eq!(
+        det.combat.as_ref().unwrap().interactive_combat.as_ref().unwrap().selected_color,
+        None
+    );
+}
+
+#[test]
+fn pending_volkare_attack_remaps_unrevealed_troop_ids_for_rollout() {
+    let mut state = create_solo_game_with_scenario(
+        707,
+        Hero::Arythea,
+        get_scenario(SCENARIO_VOLKARES_RETURN_1P).unwrap(),
+        SCENARIO_VOLKARES_RETURN_1P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let volkare_pos = state.volkare.as_ref().unwrap().position.unwrap();
+    state.players[0].position = Some(volkare_pos);
+
+    let opts = mk_engine::volkare::VolkareAttackOptions::standard(
+        &state,
+        0,
+        VolkareFleeConsequence::None,
+    )
+    .expect("standard Volkare attack options");
+    mk_engine::volkare::initiate_volkare_attack(&mut state, opts).expect("initiate Volkare attack");
+
+    let orig_troops = state.pending_volkare_attack.as_ref().unwrap().troop_token_ids.clone();
+    let mut remapped_seen = false;
+    for seed in 1..=20u32 {
+        let mut rng = RngState::new(seed * 331);
+        let mut det = determinize_state(&state, 0, &mut rng);
+        let det_troops = det.pending_volkare_attack.as_ref().unwrap().troop_token_ids.clone();
+        let army_ids: Vec<EnemyTokenId> = det
+            .volkare
+            .as_ref()
+            .unwrap()
+            .army
+            .as_ref()
+            .unwrap()
+            .tokens
+            .iter()
+            .map(|t| t.token_id.clone())
+            .collect();
+        assert_eq!(det_troops, army_ids, "pending_volkare_attack troop_token_ids must match resampled army");
+        if det_troops != orig_troops {
+            remapped_seen = true;
+        }
+
+        // Resolving into combat must succeed cleanly with zero troop-validation errors.
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions(&det, 0);
+        let fight = LegalAction::ResolveVolkareAttack {
+            decision: mk_types::legal_action::VolkareAttackDecision::FaceVolkareLimited,
+        };
+        assert!(legal.actions.contains(&fight));
+        apply_legal_action(&mut det, &mut undo, 0, &fight, legal.epoch)
+            .expect("entering Volkare combat after determinization must succeed");
+        assert!(det.combat.is_some());
+    }
+    assert!(remapped_seen, "unrevealed Volkare army troops should resample across seeds");
+}
+
+#[test]
+fn cooperative_assault_remaps_unrevealed_assigned_garrison_tokens_for_city_entry() {
+    let mut state = create_multiplayer_game(
+        808,
+        &[Hero::Arythea, Hero::Tovak],
+        get_scenario(SCENARIO_FULL_CONQUEST_2P).unwrap(),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 0;
+
+    let city_coord = HexCoord::new(2, 0);
+    let p0_origin = HexCoord::new(1, 0);
+    let p1_origin = HexCoord::new(2, -1);
+    state.players[0].position = Some(p0_origin);
+    state.players[1].position = Some(p1_origin);
+
+    let g1 = state.enemy_tokens.white_draw.remove(0);
+    let g2 = state.enemy_tokens.white_draw.remove(0);
+    let mut city_hex = HexState {
+        coord: city_coord,
+        terrain: Terrain::Plains,
+        tile_id: TileId::Core7WhiteCity,
+        site: Some(Site {
+            site_type: SiteType::City,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: Some(BasicManaColor::White),
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+        rampaging_enemies: Default::default(),
+        enemies: Default::default(),
+        ruins_token: None,
+        shield_tokens: Vec::new(),
+    };
+    city_hex.enemies.push(HexEnemy {
+        token_id: g1.clone(),
+        color: EnemyColor::White,
+        is_revealed: false,
+    });
+    city_hex.enemies.push(HexEnemy {
+        token_id: g2.clone(),
+        color: EnemyColor::White,
+        is_revealed: false,
+    });
+    state.map.hexes.insert(city_coord.key(), city_hex);
+    state.cities.insert(
+        city_coord.key(),
+        mk_types::state::CityState {
+            color: BasicManaColor::White,
+            garrison: Vec::new(),
+            level: 5,
+            secondary_color: None,
+            partner_coord: None,
+        },
+    );
+
+    mk_engine::cooperative_assault::apply_propose(&mut state, 0, city_coord, &[1], &[(0, 1), (1, 1)])
+        .expect("propose coop assault");
+    mk_engine::cooperative_assault::apply_respond(&mut state, 1, true).expect("accept coop assault");
+
+    let orig_assigned: Vec<EnemyTokenId> = state
+        .cooperative_assault
+        .as_ref()
+        .unwrap()
+        .participants
+        .iter()
+        .flat_map(|p| p.assigned_garrison_tokens.iter().cloned())
+        .collect();
+
+    let mut remapped_seen = false;
+    for seed in 1..=20u32 {
+        let mut rng = RngState::new(seed * 521);
+        let mut det = determinize_state(&state, 0, &mut rng);
+
+        let det_assigned: Vec<EnemyTokenId> = det
+            .cooperative_assault
+            .as_ref()
+            .unwrap()
+            .participants
+            .iter()
+            .flat_map(|p| p.assigned_garrison_tokens.iter().cloned())
+            .collect();
+        let hex_ids: BTreeSet<EnemyTokenId> = det.map.hexes[&city_coord.key()]
+            .enemies
+            .iter()
+            .map(|e| e.token_id.clone())
+            .collect();
+        assert_eq!(
+            det_assigned.iter().cloned().collect::<BTreeSet<_>>(),
+            hex_ids,
+            "cooperative_assault assigned_garrison_tokens must match resampled city hex tokens"
+        );
+        if det_assigned != orig_assigned {
+            remapped_seen = true;
+        }
+
+        // P0 entering the city must reveal their exact assigned garrison token and enter combat.
+        det.players[0].move_points = 4;
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions(&det, 0);
+        let enter_city = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::Move { target, .. } if *target == city_coord))
+            .expect("coop city entry move must be legal")
+            .clone();
+        apply_legal_action(&mut det, &mut undo, 0, &enter_city, legal.epoch)
+            .expect("coop city entry after determinization must succeed");
+        let p0_assigned = &det.cooperative_assault.as_ref().unwrap().participants[0].assigned_garrison_tokens[0];
+        let revealed_on_hex = det.map.hexes[&city_coord.key()]
+            .enemies
+            .iter()
+            .any(|e| &e.token_id == p0_assigned && e.is_revealed);
+        assert!(
+            revealed_on_hex,
+            "entering city must reveal P0's remapped assigned garrison token on the city hex"
+        );
+    }
+    assert!(remapped_seen, "unrevealed city garrison tokens should resample across seeds");
 }

@@ -10,11 +10,19 @@ use mk_data::enemies::get_enemy;
 use mk_data::enemy_piles::{enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
 use mk_data::pile_helpers::TokenPileStore;
 use mk_data::tiles::is_city_tile;
-use mk_types::enums::{EnemyColor, Faction, TileId, VolkareCampTileMode, ALL_ENEMY_COLORS};
+use mk_types::enums::{
+    EnemyColor, Faction, ManaColor, TileId, VolkareCampTileMode, ALL_ENEMY_COLORS,
+};
 use mk_types::ids::{CardId, EnemyTokenId, PlayerId, RuinsTokenId};
 use mk_types::modifier::ModifierEffect;
+use mk_types::pending::{
+    ActivePending, BookOfWisdomPhase, ChoiceResolution, PeacefulMomentOption,
+    PendingTacticDecision, SubsetSelectionKind, TomeOfAllSpellsPhase,
+};
 use mk_types::rng::RngState;
-use mk_types::state::{FactionEnemyPiles, GameState};
+use mk_types::state::{
+    FactionEnemyPiles, GameState, InteractiveCombatRevealStatus, PlayerState,
+};
 
 /// Resample all information hidden from `observer_idx` using `rng`.
 ///
@@ -41,8 +49,11 @@ pub fn determinize_state(
     // 2. Observer hidden zones: deck + face-down Sparing Power stash + unowned hero skills.
     determinize_observer(&mut det, observer_idx, rng);
 
-    // 4. Shared card & faction-token decks.
-    determinize_shared_decks(&mut det, rng);
+    // 3. Opponent hidden zones: hand + deck + sparing power (guarded by hand-constrained pendings).
+    determinize_opponents(&mut det, observer_idx, rng);
+
+    // 4. Shared card & faction-token decks + opponent draft_at_start AA pools.
+    determinize_shared_decks(&mut det, observer_idx, rng);
 
     // 5. Map tile deck (preserving scenario city/Volkare-camp layering).
     determinize_tile_deck(&mut det, rng);
@@ -58,6 +69,9 @@ pub fn determinize_state(
 
     // 9. General Volkare hidden deed deck & extra hero skills.
     determinize_volkare(&mut det, rng);
+
+    // 10. Interactive Combat hidden spare mana die (when observer is not the overseer).
+    determinize_interactive_combat(&mut det, &observer_id, rng);
 
     det
 }
@@ -90,9 +104,245 @@ fn shuffle_deck_and_sparing_power(
     *deck = pool;
 }
 
-fn determinize_shared_decks(det: &mut GameState, rng: &mut RngState) {
+fn determinize_opponents(det: &mut GameState, observer_idx: usize, rng: &mut RngState) {
+    let player_count = det.players.len();
+    for j in 0..player_count {
+        if j == observer_idx {
+            continue;
+        }
+
+        let ghostly_stashed_hand_constrained = det
+            .pending_ghostly_attack
+            .as_ref()
+            .filter(|pga| pga.target_player_idx == j)
+            .and_then(|pga| pga.stashed_turn_start_pending.as_ref())
+            .is_some_and(is_hand_constrained_pending);
+
+        let opponent = &mut det.players[j];
+        let keep_hand_fixed =
+            has_hand_constrained_pending(opponent) || ghostly_stashed_hand_constrained;
+
+        if keep_hand_fixed {
+            shuffle_deck_and_sparing_power(
+                &mut opponent.deck,
+                &mut opponent.tactic_state.sparing_power_stored,
+                rng,
+            );
+        } else {
+            shuffle_hand_deck_and_sparing_power(
+                &mut opponent.hand,
+                &mut opponent.deck,
+                &mut opponent.tactic_state.sparing_power_stored,
+                rng,
+            );
+        }
+
+        // Sync any deferred or stashed Preparation deck snapshot to the newly shuffled deck.
+        if let Some(ref mut active) = opponent.pending.active {
+            sync_preparation_snapshot(active, &opponent.deck);
+        }
+        if let Some(ref mut stashed) = opponent.pending.stashed_turn_start_pending {
+            sync_preparation_snapshot(stashed, &opponent.deck);
+        }
+        rng.shuffle(&mut opponent.remaining_hero_skills);
+
+        let updated_deck = opponent.deck.clone();
+        if let Some(ref mut pga) = det.pending_ghostly_attack {
+            if pga.target_player_idx == j {
+                if let Some(ref mut stashed) = pga.stashed_turn_start_pending {
+                    sync_preparation_snapshot(stashed, &updated_deck);
+                }
+            }
+        }
+    }
+}
+
+fn sync_preparation_snapshot(pending: &mut ActivePending, deck: &[CardId]) {
+    if let ActivePending::TacticDecision(PendingTacticDecision::Preparation { deck_snapshot }) =
+        pending
+    {
+        *deck_snapshot = deck.to_vec();
+    }
+}
+
+fn has_hand_constrained_pending(player: &PlayerState) -> bool {
+    player
+        .pending
+        .active
+        .as_ref()
+        .is_some_and(is_hand_constrained_pending)
+        || player
+            .pending
+            .stashed_turn_start_pending
+            .as_deref()
+            .is_some_and(is_hand_constrained_pending)
+}
+
+/// Exhaustive classifier for pendings that reference hand indices or require specific
+/// cards to remain in `player.hand` on the next step.
+///
+/// WHY: Exhaustive matches (no wildcards) ensure any newly added `ActivePending`,
+/// `ChoiceResolution`, or `SubsetSelectionKind` variant must be classified explicitly
+/// at compile time instead of silently corrupting opponent rollouts.
+fn is_hand_constrained_pending(pending: &ActivePending) -> bool {
+    match pending {
+        ActivePending::Choice(choice) => is_hand_constrained_choice(&choice.resolution),
+        ActivePending::DiscardForBonus(_)
+        | ActivePending::Decompose(_)
+        | ActivePending::MaximalEffect(_)
+        | ActivePending::GladeWoundChoice
+        | ActivePending::BannerProtectionChoice => true,
+        ActivePending::BookOfWisdom(bow) => bow.phase == BookOfWisdomPhase::SelectCard,
+        ActivePending::Training(t) => t.phase == BookOfWisdomPhase::SelectCard,
+        ActivePending::TomeOfAllSpells(tome) => tome.phase == TomeOfAllSpellsPhase::SelectCard,
+        ActivePending::SubsetSelection(ss) => match &ss.kind {
+            SubsetSelectionKind::RestWoundDiscard { .. } => true,
+            SubsetSelectionKind::Rethink | SubsetSelectionKind::MidnightMeditation => {
+                !ss.selected.is_empty()
+            }
+            SubsetSelectionKind::ManaSearch { .. }
+            | SubsetSelectionKind::AttackTargets { .. } => false,
+        },
+        ActivePending::TacticDecision(_)
+        | ActivePending::LevelUpReward(_)
+        | ActivePending::DeepMineChoice { .. }
+        | ActivePending::PityWoundChoice
+        | ActivePending::SourceOpeningDieChoice { .. }
+        | ActivePending::SourceOpeningReroll { .. }
+        | ActivePending::Meditation(_)
+        | ActivePending::VolkareAttack(_)
+        | ActivePending::GhostlyAttack(_)
+        | ActivePending::PlunderDecision
+        | ActivePending::UnitMaintenance(_)
+        | ActivePending::TerrainCostReduction(_)
+        | ActivePending::CardEndTurnEffect(_)
+        | ActivePending::UnitAbilityChoice { .. }
+        | ActivePending::SiteRewardChoice { .. }
+        | ActivePending::CircletOfProficiency(_)
+        | ActivePending::ArtifactSelection(_)
+        | ActivePending::SelectCombatEnemy { .. }
+        | ActivePending::CrystalRollColorChoice { .. }
+        | ActivePending::CrystalChoice { .. }
+        | ActivePending::ChallengeRampagingSelection(_)
+        | ActivePending::PursuitMoveChoice(_)
+        | ActivePending::ControlOverOffers { .. }
+        | ActivePending::SelectSecretSiteHex(_)
+        | ActivePending::HigherLevelDraft(_)
+        | ActivePending::ActionUpgrades(_)
+        | ActivePending::FreeExplore { .. }
+        | ActivePending::InitialAaDraft
+        | ActivePending::DraftedAaDeckInsert => false,
+    }
+}
+
+fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
+    match resolution {
+        ChoiceResolution::DiscardThenContinue { .. }
+        | ChoiceResolution::BoostTarget { .. }
+        | ChoiceResolution::InvocationDiscard { .. }
+        | ChoiceResolution::ShapeshiftCardSelect { .. }
+        | ChoiceResolution::ShapeshiftTypeSelect { .. }
+        | ChoiceResolution::RitualOfPainDiscard { .. }
+        | ChoiceResolution::DiscardForCrystalSelect { .. }
+        | ChoiceResolution::MagicTalentDiscardSelect { .. }
+        | ChoiceResolution::RegenerateMana { .. } => true,
+        ChoiceResolution::PeacefulMomentConversion { option_map, .. } => option_map
+            .iter()
+            .any(|opt| matches!(opt, PeacefulMomentOption::HealWound)),
+        ChoiceResolution::Standard
+        | ChoiceResolution::BorrowedSkill
+        | ChoiceResolution::CrystallizeConsume
+        | ChoiceResolution::ManaDrawDieSelect { .. }
+        | ChoiceResolution::ManaDrawTakeDie { .. }
+        | ChoiceResolution::ReadyUnitTarget { .. }
+        | ChoiceResolution::HealUnitTarget { .. }
+        | ChoiceResolution::PureMagicConsume { .. }
+        | ChoiceResolution::UniversalPowerMana { .. }
+        | ChoiceResolution::SecretWaysLake
+        | ChoiceResolution::FlightDestination { .. }
+        | ChoiceResolution::DuelingTarget { .. }
+        | ChoiceResolution::PolarizationConvert { .. }
+        | ChoiceResolution::CurseTarget { .. }
+        | ChoiceResolution::CurseMode { .. }
+        | ChoiceResolution::EnemyAttackIndex { .. }
+        | ChoiceResolution::ForkedLightningTarget { .. }
+        | ChoiceResolution::KnowYourPreyTarget { .. }
+        | ChoiceResolution::KnowYourPreyOption { .. }
+        | ChoiceResolution::PuppetMasterMode
+        | ChoiceResolution::PuppetMasterKeepSelect { .. }
+        | ChoiceResolution::PuppetMasterSelectToken { .. }
+        | ChoiceResolution::PuppetMasterUseMode { .. }
+        | ChoiceResolution::NaturesVengeanceTarget { .. }
+        | ChoiceResolution::WolfsHowlArmorTarget { .. }
+        | ChoiceResolution::WolfsHowlAttackTarget { .. }
+        | ChoiceResolution::ManaOverloadColorSelect
+        | ChoiceResolution::ManaOverloadBonusSelect { .. }
+        | ChoiceResolution::SourceOpeningDieSelect { .. }
+        | ChoiceResolution::MasterOfChaosGoldChoice
+        | ChoiceResolution::EnergyFlowTarget { .. }
+        | ChoiceResolution::ManaBoltTokenSelect { .. }
+        | ChoiceResolution::SacrificePairSelect { .. }
+        | ChoiceResolution::ManaClaimDieSelect { .. }
+        | ChoiceResolution::ManaClaimModeSelect { .. }
+        | ChoiceResolution::ManaSourceSelect { .. }
+        | ChoiceResolution::SongOfWindLake
+        | ChoiceResolution::SelectUnitModifier { .. }
+        | ChoiceResolution::PowerOfCrystalsGainColor { .. }
+        | ChoiceResolution::CrystalMasteryGainColor { .. }
+        | ChoiceResolution::ManaStormDieSelect { .. }
+        | ChoiceResolution::SpellForgeCrystal { .. }
+        | ChoiceResolution::BloodBasicManaSelect { .. }
+        | ChoiceResolution::BloodBasicAaSelect { .. }
+        | ChoiceResolution::BloodPoweredWoundSelect
+        | ChoiceResolution::BloodPoweredAaSelect
+        | ChoiceResolution::MagicTalentSpellSelect { .. }
+        | ChoiceResolution::MagicTalentGainSelect { .. }
+        | ChoiceResolution::ManaMeltdownColorSelect { .. }
+        | ChoiceResolution::MindReadColorSelect { .. }
+        | ChoiceResolution::CallToArmsUnitSelect { .. }
+        | ChoiceResolution::CallToArmsAbilitySelect { .. }
+        | ChoiceResolution::FreeRecruitTarget { .. }
+        | ChoiceResolution::WingsOfNightTarget { .. }
+        | ChoiceResolution::PossessEnemyTarget { .. }
+        | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
+        | ChoiceResolution::MysteriousBoxUse { .. }
+        | ChoiceResolution::OrbOfTwilightColor { .. }
+        | ChoiceResolution::MysticalMapSlot { .. }
+        | ChoiceResolution::TomeOfRelearningGiveSkill { .. }
+        | ChoiceResolution::TomeOfRelearningTakeSkill { .. }
+        | ChoiceResolution::MazeUnitSelect { .. }
+        | ChoiceResolution::PvpBlockEffectTarget { .. } => false,
+    }
+}
+
+fn shuffle_hand_deck_and_sparing_power(
+    hand: &mut Vec<CardId>,
+    deck: &mut Vec<CardId>,
+    sparing_power_stored: &mut Vec<CardId>,
+    rng: &mut RngState,
+) {
+    let hand_len = hand.len();
+    let deck_len = deck.len();
+    let sparing_len = sparing_power_stored.len();
+    let total = hand_len + deck_len + sparing_len;
+    if total <= 1 {
+        return;
+    }
+    let mut pool = Vec::with_capacity(total);
+    pool.append(hand);
+    pool.append(deck);
+    pool.append(sparing_power_stored);
+    rng.shuffle(&mut pool);
+
+    let mut rest = pool.split_off(hand_len);
+    *sparing_power_stored = rest.split_off(deck_len);
+    *deck = rest;
+    *hand = pool;
+}
+
+fn determinize_shared_decks(det: &mut GameState, observer_idx: usize, rng: &mut RngState) {
     rng.shuffle(&mut det.decks.spell_deck);
-    rng.shuffle(&mut det.decks.advanced_action_deck);
+    determinize_advanced_action_pool(det, observer_idx, rng);
     rng.shuffle(&mut det.decks.unit_deck);
     rng.shuffle(&mut det.decks.elite_unit_deck);
     if det.decks.artifact_deck_initialized {
@@ -100,6 +350,67 @@ fn determinize_shared_decks(det: &mut GameState, rng: &mut RngState) {
     }
     rng.shuffle(&mut det.faction_tokens.elementalist_draw);
     rng.shuffle(&mut det.faction_tokens.dark_crusaders_draw);
+}
+
+fn determinize_advanced_action_pool(
+    det: &mut GameState,
+    observer_idx: usize,
+    rng: &mut RngState,
+) {
+    let aa_deck_len = det.decks.advanced_action_deck.len();
+    let opp_drafted_lens: Vec<(usize, usize)> = det
+        .players
+        .iter()
+        .enumerate()
+        .filter(|&(j, p)| j != observer_idx && !p.drafted_aa_cards.is_empty())
+        .map(|(j, p)| (j, p.drafted_aa_cards.len()))
+        .collect();
+    let opp_initial_hand_lens: Vec<(usize, usize)> = det
+        .initial_aa_draft
+        .as_ref()
+        .map(|draft| {
+            draft
+                .hands
+                .iter()
+                .enumerate()
+                .filter(|&(j, h)| j != observer_idx && !h.is_empty())
+                .map(|(j, h)| (j, h.len()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if opp_drafted_lens.is_empty() && opp_initial_hand_lens.is_empty() {
+        rng.shuffle(&mut det.decks.advanced_action_deck);
+        return;
+    }
+
+    let extra: usize = opp_drafted_lens
+        .iter()
+        .chain(&opp_initial_hand_lens)
+        .map(|&(_, len)| len)
+        .sum();
+    let mut pool = Vec::with_capacity(aa_deck_len + extra);
+    pool.append(&mut det.decks.advanced_action_deck);
+    for &(j, _) in &opp_drafted_lens {
+        pool.append(&mut det.players[j].drafted_aa_cards);
+    }
+    if let Some(ref mut draft) = det.initial_aa_draft {
+        for &(j, _) in &opp_initial_hand_lens {
+            pool.append(&mut draft.hands[j]);
+        }
+    }
+
+    rng.shuffle(&mut pool);
+    let mut iter = pool.into_iter();
+    det.decks.advanced_action_deck = iter.by_ref().take(aa_deck_len).collect();
+    for (j, len) in opp_drafted_lens {
+        det.players[j].drafted_aa_cards = iter.by_ref().take(len).collect();
+    }
+    if let Some(ref mut draft) = det.initial_aa_draft {
+        for (j, len) in opp_initial_hand_lens {
+            draft.hands[j] = iter.by_ref().take(len).collect();
+        }
+    }
 }
 
 fn determinize_tile_deck(det: &mut GameState, rng: &mut RngState) {
@@ -463,4 +774,41 @@ fn determinize_volkare(det: &mut GameState, rng: &mut RngState) {
     };
     rng.shuffle(&mut volkare.deed_deck);
     rng.shuffle(&mut volkare.extra_hero_skills);
+}
+
+const RULED_OUT_WHITE_COLORS: [ManaColor; 5] = [
+    ManaColor::Red,
+    ManaColor::Blue,
+    ManaColor::Green,
+    ManaColor::Gold,
+    ManaColor::Black,
+];
+
+const RULED_OUT_RED_COLORS: [ManaColor; 4] = [
+    ManaColor::Blue,
+    ManaColor::Green,
+    ManaColor::Gold,
+    ManaColor::Black,
+];
+
+fn determinize_interactive_combat(det: &mut GameState, observer_id: &PlayerId, rng: &mut RngState) {
+    let Some(ic) = det
+        .combat
+        .as_deref_mut()
+        .and_then(|c| c.interactive_combat.as_mut())
+    else {
+        return;
+    };
+    if ic.overseer_id == *observer_id || ic.selected_color.is_none() {
+        return;
+    }
+    let candidates: &[ManaColor] = match ic.reveal_status {
+        InteractiveCombatRevealStatus::RuledOutWhite => &RULED_OUT_WHITE_COLORS,
+        InteractiveCombatRevealStatus::RuledOutRed => &RULED_OUT_RED_COLORS,
+        InteractiveCombatRevealStatus::AwaitingSelection
+        | InteractiveCombatRevealStatus::Revealed => return,
+    };
+    if let Some(idx) = rng.random_index(candidates.len()) {
+        ic.selected_color = Some(candidates[idx]);
+    }
 }
