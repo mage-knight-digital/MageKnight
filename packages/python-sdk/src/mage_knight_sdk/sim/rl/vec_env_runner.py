@@ -1111,6 +1111,8 @@ def collect_fixed_horizon_rollout(
         applied_actions = step_result["applied_actions"]
         is_turn_boundary = step_result.get("is_turn_boundary")
         cities_conquered = step_result.get("cities_conquered")
+        game_score_deltas = step_result.get("game_score_deltas")
+        objective_score_deltas = step_result.get("objective_score_deltas")
 
         has_done = bool(np.any(dones))
         new_seeds = vec_env.seeds() if has_done else None
@@ -1140,6 +1142,14 @@ def collect_fixed_horizon_rollout(
                     achievement_delta=int(achievement_deltas[i]),
                     new_tiles=int(new_tiles[i]),
                     scenario_end_triggered=bool(scenario_flags[i]),
+                    game_score_delta=(
+                        int(game_score_deltas[i]) if game_score_deltas is not None else 0
+                    ),
+                    objective_score_delta=(
+                        int(objective_score_deltas[i])
+                        if objective_score_deltas is not None
+                        else 0
+                    ),
                 ),
             )
 

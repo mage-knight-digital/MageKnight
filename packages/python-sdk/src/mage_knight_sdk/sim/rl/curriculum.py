@@ -65,6 +65,8 @@ class TrainingScenario:
         units: list[str] | None = None,
         skills: list[str] | None = None,
         crystals: dict | None = None,
+        player_level: int | None = None,
+        city_color: str | None = None,
     ) -> TrainingScenario:
         if enemy_tokens is None:
             enemy_tokens = ["diggers_1"]
@@ -75,6 +77,8 @@ class TrainingScenario:
             ("units", units),
             ("skills", skills),
             ("crystals", crystals),
+            ("player_level", player_level),
+            ("city_color", city_color),
         ]:
             if value is not None:
                 params[key] = value
@@ -147,6 +151,8 @@ class CurriculumPhase:
     episodes: int
     max_steps: int = 2000
     early_term_fame_step: int | None = None
+    scenario_id: str | None = None
+    enabled_expansions: tuple[str, ...] | None = None
 
     def resolve_early_term_fame_step(self, global_default: int) -> int:
         """Return the phase cutoff, falling back to the legacy CLI default."""
@@ -184,7 +190,27 @@ def load_adaptive_curriculum_plan(path: str | Path) -> CurriculumSchedule:
         max_steps = int(raw_phase["max_steps"])
         if episodes < 1 or max_steps < 1:
             raise ValueError("Adaptive phase episodes and max_steps must be positive")
-        heroes.add(str(raw_phase["hero"]))
+        heroes.add(str(raw_phase["hero"]).strip().lower())
+        raw_scenario_id = raw_phase.get("scenario_id")
+        if raw_scenario_id is not None:
+            scenario_id = str(raw_scenario_id).strip()
+            if not scenario_id:
+                raise ValueError("Adaptive phase scenario_id must not be empty")
+        else:
+            scenario_id = None
+        raw_expansions = raw_phase.get("enabled_expansions")
+        if raw_expansions is not None:
+            if not isinstance(raw_expansions, list) or not all(
+                isinstance(item, str) and item.strip() for item in raw_expansions
+            ):
+                raise ValueError(
+                    "Adaptive phase enabled_expansions must be a list of non-empty strings"
+                )
+            enabled_expansions: tuple[str, ...] | None = tuple(
+                item.strip() for item in raw_expansions
+            )
+        else:
+            enabled_expansions = None
         phases.append(CurriculumPhase(
             name=str(raw_phase["name"]),
             scenario=TrainingScenario.from_rust_dict(raw_phase.get("scenario")),
@@ -192,6 +218,8 @@ def load_adaptive_curriculum_plan(path: str | Path) -> CurriculumSchedule:
             episodes=episodes,
             max_steps=max_steps,
             early_term_fame_step=int(raw_phase.get("early_term_fame_step", 0)),
+            scenario_id=scenario_id,
+            enabled_expansions=enabled_expansions,
         ))
     if len(heroes) != 1:
         raise ValueError("One adaptive curriculum plan cannot mix heroes")
@@ -454,10 +482,318 @@ def exploration_curriculum() -> CurriculumSchedule:
     ])
 
 
+def _official_score_reward() -> RewardConfig:
+    """Official SoloLiveScore delta reward with zero double-counting of sub-terms."""
+    # WHY: SoloLiveScore.total_score already accounts for fame, wounds, achievements,
+    # and city conquest objectives, so all competing shaping terms must remain 0.0.
+    return RewardConfig(
+        fame_delta_scale=0.0,
+        game_score_delta_scale=1.0,
+        objective_score_delta_scale=0.0,
+        achievement_reward_scale=0.0,
+        wound_penalty=0.0,
+    )
+
+
+def _city_l5_white_drill() -> TrainingScenario:
+    return TrainingScenario.combat_drill(
+        enemy_tokens=["guardsmen_1", "thugs_1", "shocktroops_1"],
+        is_fortified=True,
+        player_level=5,
+        city_color="white",
+        units=["catapults", "utem_swordsmen", "red_cape_monks"],
+        extra_cards=[
+            "fireball", "fireball", "snowstorm", "snowstorm",
+            "sword_of_justice", "horn_of_wrath", "blood_rage", "blood_rage", "blood_rage",
+            "fire_bolt", "fire_bolt", "ice_bolt", "ice_bolt",
+            "crushing_bolt", "crushing_bolt", "swift_bolt", "swift_bolt",
+            "into_the_heat", "into_the_heat", "ambush", "ambush", "ritual_attack",
+        ],
+        crystals={"red": 3, "blue": 3, "green": 1, "white": 2},
+    )
+
+
+def _city_l5_blue_drill() -> TrainingScenario:
+    return TrainingScenario.combat_drill(
+        enemy_tokens=["monks_1", "ice_mages_1", "gunners_1"],
+        is_fortified=True,
+        player_level=5,
+        city_color="blue",
+        units=["red_cape_monks", "fire_mages", "catapults"],
+        extra_cards=[
+            "fireball", "fireball", "fireball", "snowstorm", "snowstorm",
+            "sword_of_justice", "horn_of_wrath", "flame_wall", "flame_wall",
+            "fire_bolt", "fire_bolt", "into_the_heat", "into_the_heat",
+            "crushing_bolt", "crushing_bolt", "blood_rage", "blood_rage",
+            "ambush", "ambush", "ritual_attack",
+        ],
+        crystals={"red": 3, "blue": 3, "green": 1, "white": 2},
+    )
+
+
+def _city_l8_white_drill() -> TrainingScenario:
+    neutral_hand = [
+        "fireball", "snowstorm", "horn_of_wrath",
+        "sword_of_justice", "blood_rage", "crushing_bolt",
+    ]
+    return TrainingScenario.combat_drill(
+        enemy_tokens=["crossbowmen_1", "thugs_1", "gunners_1", "fire_catapult_1"],
+        is_fortified=True,
+        player_level=8,
+        city_color="white",
+        units=["catapults", "amotep_gunners", "altem_guardians", "utem_swordsmen"],
+        extra_cards=list(neutral_hand),
+        hand_override=list(neutral_hand),
+        crystals={"red": 3, "blue": 3, "green": 2, "white": 2},
+    )
+
+
+def _city_l8_blue_drill() -> TrainingScenario:
+    neutral_hand = [
+        "snowstorm", "fireball", "horn_of_wrath",
+        "sword_of_justice", "blood_rage", "crushing_bolt",
+    ]
+    return TrainingScenario.combat_drill(
+        enemy_tokens=["monks_1", "fire_mages_1", "freezers_1", "altem_guardsmen_1"],
+        is_fortified=True,
+        player_level=8,
+        city_color="blue",
+        units=["altem_mages", "catapults", "altem_guardians", "fire_mages"],
+        extra_cards=list(neutral_hand),
+        hand_override=list(neutral_hand),
+        crystals={"red": 3, "blue": 3, "green": 2, "white": 2},
+    )
+
+
+def _multi_enemy_drill() -> TrainingScenario:
+    return TrainingScenario.combat_drill(
+        enemy_tokens=["prowlers_1", "prowlers_2"],
+        is_fortified=False,
+        units=["peasants"],
+        crystals={"red": 3, "blue": 0, "green": 0, "white": 0},
+    )
+
+
+def pure_neural_skill_curriculum() -> CurriculumSchedule:
+    """7-hero pure-neural skill progression from basic combat through L8 City Assault and First Recon."""
+    fame_only = RewardConfig(fame_delta_scale=5.0)
+    fame_efficient = RewardConfig(fame_delta_scale=5.0, cards_remaining_bonus=0.5)
+    fame_wound = RewardConfig(fame_delta_scale=5.0, wound_penalty=-1.0, cards_remaining_bonus=0.3)
+    fame_wound_heavy = RewardConfig(fame_delta_scale=5.0, wound_penalty=-2.0, cards_remaining_bonus=0.3)
+    red_crystals = {"red": 3, "blue": 0, "green": 0, "white": 0}
+
+    return CurriculumSchedule(
+        hero="random",
+        phases=[
+            CurriculumPhase(
+                name="combat_warmup",
+                scenario=TrainingScenario.combat_drill(enemy_tokens=["diggers_1"]),
+                reward_config=fame_only,
+                episodes=5000,
+                max_steps=160,
+                early_term_fame_step=0,
+            ),
+            CurriculumPhase(
+                name="combat_basic",
+                scenario=TrainingScenario.combat_drill(enemy_tokens=["prowlers_1"]),
+                reward_config=fame_efficient,
+                episodes=10000,
+                max_steps=200,
+                early_term_fame_step=0,
+            ),
+            CurriculumPhase(
+                name="combat_powered",
+                scenario=TrainingScenario.combat_drill(
+                    enemy_tokens=["wolf_riders_1"],
+                    crystals=red_crystals,
+                ),
+                reward_config=fame_wound,
+                episodes=15000,
+                max_steps=200,
+                early_term_fame_step=0,
+            ),
+            CurriculumPhase(
+                name="combat_fortified",
+                scenario=TrainingScenario.combat_drill(
+                    enemy_tokens=["guardsmen_1"],
+                    is_fortified=True,
+                    crystals=red_crystals,
+                ),
+                reward_config=fame_wound_heavy,
+                episodes=15000,
+                max_steps=240,
+                early_term_fame_step=0,
+            ),
+            CurriculumPhase(
+                name="combat_units_multi",
+                scenario=_multi_enemy_drill(),
+                reward_config=fame_wound_heavy,
+                episodes=15000,
+                max_steps=300,
+                early_term_fame_step=0,
+            ),
+            CurriculumPhase(
+                name="city_l5_white_assault",
+                scenario=_city_l5_white_drill(),
+                reward_config=fame_wound_heavy,
+                episodes=15000,
+                max_steps=350,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="city_l8_blue_assault",
+                scenario=_city_l8_blue_drill(),
+                reward_config=fame_wound_heavy,
+                episodes=15000,
+                max_steps=350,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="first_recon_full",
+                scenario=TrainingScenario.full_game(),
+                reward_config=_official_score_reward(),
+                episodes=60000,
+                max_steps=1000,
+                early_term_fame_step=0,
+                scenario_id="first_reconnaissance",
+            ),
+        ],
+    )
+
+
+def solo_conquest_curriculum() -> CurriculumSchedule:
+    """7-hero pure-neural 6-round Solo Conquest using official SoloLiveScore delta rewards."""
+    return CurriculumSchedule(
+        hero="random",
+        phases=[
+            CurriculumPhase(
+                name="solo_conquest_full",
+                scenario=TrainingScenario.full_game(),
+                reward_config=_official_score_reward(),
+                episodes=500000,
+                max_steps=2000,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+        ],
+    )
+
+
+def solo_conquest_mixed_curriculum() -> CurriculumSchedule:
+    """Solo Conquest interleaved with L5/L8 fortified City Assault and multi-enemy refreshers.
+
+    WHY: Alternating full 6-round Solo Conquest blocks with periodic fortified city
+    assault drills keeps late-game combat skills sharp before the policy reliably
+    reaches City 2, while using the unified official score reward scale throughout so
+    the distributional critic never suffers phase-transition target shifts.
+    """
+    official = _official_score_reward()
+    return CurriculumSchedule(
+        hero="random",
+        phases=[
+            CurriculumPhase(
+                name="solo_conquest_block_1",
+                scenario=TrainingScenario.full_game(),
+                reward_config=official,
+                episodes=20000,
+                max_steps=2000,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="refresh_city_l5_white",
+                scenario=_city_l5_white_drill(),
+                reward_config=official,
+                episodes=4000,
+                max_steps=350,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="solo_conquest_block_2",
+                scenario=TrainingScenario.full_game(),
+                reward_config=official,
+                episodes=25000,
+                max_steps=2000,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="refresh_city_l5_blue",
+                scenario=_city_l5_blue_drill(),
+                reward_config=official,
+                episodes=4000,
+                max_steps=350,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="solo_conquest_block_3",
+                scenario=TrainingScenario.full_game(),
+                reward_config=official,
+                episodes=30000,
+                max_steps=2000,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="refresh_city_l8_white",
+                scenario=_city_l8_white_drill(),
+                reward_config=official,
+                episodes=5000,
+                max_steps=350,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="refresh_multi_enemy",
+                scenario=_multi_enemy_drill(),
+                reward_config=official,
+                episodes=3000,
+                max_steps=300,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="solo_conquest_block_4",
+                scenario=TrainingScenario.full_game(),
+                reward_config=official,
+                episodes=40000,
+                max_steps=2000,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="refresh_city_l8_blue",
+                scenario=_city_l8_blue_drill(),
+                reward_config=official,
+                episodes=5000,
+                max_steps=350,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+            CurriculumPhase(
+                name="solo_conquest_final",
+                scenario=TrainingScenario.full_game(),
+                reward_config=official,
+                episodes=64000,
+                max_steps=2000,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+            ),
+        ],
+    )
+
+
 CURRICULA: dict[str, callable] = {
     "default": default_combat_curriculum,
     "guardsmen": guardsmen_combat_curriculum,
     "progressive": progressive_combat_curriculum,
     "full_game": combat_to_full_game_curriculum,
     "exploration": exploration_curriculum,
+    "pure_neural_skill": pure_neural_skill_curriculum,
+    "solo_conquest": solo_conquest_curriculum,
+    "solo_conquest_mixed": solo_conquest_mixed_curriculum,
 }

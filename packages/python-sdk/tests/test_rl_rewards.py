@@ -869,7 +869,9 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
             _resume_offset: int = 0,
             _resume_norm: dict[str, object] | None = None,
             resolved_schedule: CurriculumSchedule | None = None,
+            resume_curriculum_state: dict[str, int] | None = None,
         ) -> int:
+            del resume_curriculum_state
             captured.append(resolved_schedule)
             return 0
 
@@ -1489,7 +1491,9 @@ class CurriculumHeroValidationTest(unittest.TestCase):
                 _resume_offset: int = 0,
                 _resume_norm: dict[str, object] | None = None,
                 resolved_schedule: CurriculumSchedule | None = None,
+                resume_curriculum_state: dict[str, int] | None = None,
             ) -> int:
+                del resume_curriculum_state
                 captured_schedules.append(resolved_schedule)
                 return 0
 
@@ -1663,7 +1667,9 @@ class CurriculumHeroValidationTest(unittest.TestCase):
             _resume_offset: int = 0,
             _resume_norm: dict[str, object] | None = None,
             resolved_schedule: CurriculumSchedule | None = None,
+            resume_curriculum_state: dict[str, int] | None = None,
         ) -> int:
+            del resume_curriculum_state
             captured_schedules.append(resolved_schedule)
             return 0
 
@@ -1737,8 +1743,22 @@ class CurriculumHeroValidationTest(unittest.TestCase):
             self.assertIn("conflicts", stderr.getvalue())
             self.assertFalse(bad_dir.exists())
 
+            # Adaptive plan with hero="random" is allowed (7-hero rotation or CLI narrowing).
+            random_plan = self._write_adaptive_plan(Path(tmp) / "random_plan.json", hero="random")
+            random_dir = Path(tmp) / "plan_random_ok"
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0):
+                rc_random = main([
+                    "--curriculum-plan",
+                    str(random_plan),
+                    "--checkpoint-dir",
+                    str(random_dir),
+                ])
+            self.assertEqual(rc_random, 0)
+            random_manifest = json.loads((random_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(random_manifest["curriculum"]["hero"], "random")
+
             # Invalid hero inside plan JSON or typo on built-in curriculum fails early before mkdir.
-            for bad_hero in ("", "  ", "random", "unknown_hero"):
+            for bad_hero in ("", "  ", "unknown_hero"):
                 with self.subTest(bad_plan_hero=bad_hero):
                     bad_plan = self._write_adaptive_plan(Path(tmp) / "bad_plan.json", hero=bad_hero)
                     invalid_dir = Path(tmp) / f"invalid_plan_{bad_hero.strip() or 'empty'}"
@@ -1798,6 +1818,9 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         self.assertEqual(parsed.num_value_bins, 65)
         self.assertIsNone(parsed.gamma)
         self.assertIsNone(parsed.gamma_intra)
+        self.assertIsNone(parsed.learning_rate)
+        self.assertIsNone(parsed.entropy_coef)
+        self.assertIsNone(parsed.critic_coef)
 
     def test_cli_rejects_gamma_intra_in_non_curriculum_native_mode(self) -> None:
         import contextlib
