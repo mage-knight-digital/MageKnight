@@ -561,13 +561,15 @@ mod tests {
             SiteReward::Spell { count: 1 },
             SiteReward::Artifact { count: 2 },
             SiteReward::CrystalRoll { count: 3 },
+            SiteReward::CrystalChoice { count: 2 },
+            SiteReward::AllBasicCrystals,
             SiteReward::Fame { amount: 5 },
             SiteReward::Unit,
             SiteReward::DungeonRoll,
             SiteReward::Compound {
                 rewards: vec![
                     SiteReward::Spell { count: 1 },
-                    SiteReward::Artifact { count: 1 },
+                    SiteReward::AllBasicCrystals,
                 ],
             },
         ];

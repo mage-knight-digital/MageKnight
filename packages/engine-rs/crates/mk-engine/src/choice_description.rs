@@ -463,6 +463,7 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
             mk_types::pending::SiteReward::Artifact { .. }
             | mk_types::pending::SiteReward::CrystalRoll { .. }
             | mk_types::pending::SiteReward::CrystalChoice { .. }
+            | mk_types::pending::SiteReward::AllBasicCrystals
             | mk_types::pending::SiteReward::Fame { .. }
             | mk_types::pending::SiteReward::Compound { .. }
             | mk_types::pending::SiteReward::DungeonRoll => "Select reward",

@@ -962,6 +962,9 @@ pub enum SiteReward {
     CrystalRoll { count: u32 },
     /// Player manually chooses `count` basic-color crystals (overflow converts to mana token).
     CrystalChoice { count: u32 },
+    /// Fixed set of one crystal of each basic color (Red, Blue, Green, White),
+    /// capped at 3 per color with no mana-token overflow or Fame fallback.
+    AllBasicCrystals,
     AdvancedAction { count: u32 },
     Fame { amount: u32 },
     Unit,
