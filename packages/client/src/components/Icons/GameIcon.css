@@ -57,10 +57,9 @@
   color: #888;
 }
 
-/* Ensure crisp rendering at all sizes */
+/* Smooth bilinear downscaling for high-resolution painterly board-game PNG symbols */
 .game-icon {
-  image-rendering: -webkit-optimize-contrast;
-  image-rendering: crisp-edges;
+  image-rendering: auto;
 }
 
 .game-icon > .table-glyph {

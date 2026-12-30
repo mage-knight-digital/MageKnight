@@ -8,7 +8,17 @@
  */
 
 import { memo, useCallback, useEffect, useId, useRef, useState, type MutableRefObject } from "react";
-import { Assets, Container, Graphics, NineSliceSprite, Sprite, Text, Texture, type TextStyleOptions } from "pixi.js";
+import {
+  Assets,
+  Container,
+  Graphics,
+  NineSliceSprite,
+  Rectangle,
+  Sprite,
+  Text,
+  Texture,
+  type TextStyleOptions,
+} from "pixi.js";
 import "@pixi/layout";
 import {
   ABILITY_FORTIFIED,
@@ -449,44 +459,47 @@ export function getEnemyTraitTags(
     tags.push(tag);
   };
 
-  const hasFortifiedAbility = enemy.abilities.includes(ABILITY_FORTIFIED);
-  const hasUnfortifiedAbility = enemy.abilities.includes(ABILITY_UNFORTIFIED);
-  const hasSiteOrWallFort = isAtFortifiedSite || isWallFortified;
+  // Fortification modifiers only affect Ranged & Siege; omit them in Block, Assign Damage, and Attack.
+  if (phase === COMBAT_PHASE_RANGED_SIEGE) {
+    const hasFortifiedAbility = enemy.abilities.includes(ABILITY_FORTIFIED);
+    const hasUnfortifiedAbility = enemy.abilities.includes(ABILITY_UNFORTIFIED);
+    const hasSiteOrWallFort = isAtFortifiedSite || isWallFortified;
 
-  // 1. Double Fortified (site/wall + innate Fortified)
-  if (hasSiteOrWallFort && hasFortifiedAbility) {
-    pushUnique({
-      label: "Fortified ×2",
-      icon: "fortified",
-      fill: COLORS.MOD_DOUBLE_FORT_BG,
-      stroke: COLORS.MOD_DOUBLE_FORT_EDGE,
-      textColor: COLORS.MOD_DOUBLE_FORT_TEXT,
-    });
-  } else if (hasSiteOrWallFort && !hasFortifiedAbility && !hasUnfortifiedAbility) {
-    // 2. Non-printed Site / Wall Fortification
-    pushUnique({
-      label: isAtFortifiedSite ? "Site Fortified" : "Wall Fortified",
-      icon: "fortified",
-      fill: theme.fortifiedBg,
-      stroke: theme.fortifiedEdge,
-      textColor: theme.fortifiedText,
-    });
-  }
+    // 1. Double Fortified (site/wall + innate Fortified)
+    if (hasSiteOrWallFort && hasFortifiedAbility) {
+      pushUnique({
+        label: "Fortified ×2",
+        icon: "fortified",
+        fill: COLORS.MOD_DOUBLE_FORT_BG,
+        stroke: COLORS.MOD_DOUBLE_FORT_EDGE,
+        textColor: COLORS.MOD_DOUBLE_FORT_TEXT,
+      });
+    } else if (hasSiteOrWallFort && !hasFortifiedAbility && !hasUnfortifiedAbility) {
+      // 2. Non-printed Site / Wall Fortification
+      pushUnique({
+        label: isAtFortifiedSite ? "Site Fortified" : "Wall Fortified",
+        icon: "fortified",
+        fill: theme.fortifiedBg,
+        stroke: theme.fortifiedEdge,
+        textColor: theme.fortifiedText,
+      });
+    }
 
-  // 3. Fortification Stripped (e.g. Expose / dynamically unfortified)
-  const hadInnateFortified = Boolean(definition?.abilities.includes(ABILITY_FORTIFIED));
-  const hadInnateUnfortified = Boolean(definition?.abilities.includes(ABILITY_UNFORTIFIED));
-  const fortificationStripped =
-    (hadInnateFortified && !hasFortifiedAbility) ||
-    (Boolean(definition) && !hadInnateUnfortified && hasUnfortifiedAbility);
-  if (fortificationStripped) {
-    pushUnique({
-      label: "Unfortified",
-      icon: "unfortified",
-      fill: COLORS.MOD_DEBUFF_BG,
-      stroke: COLORS.MOD_DEBUFF_EDGE,
-      textColor: COLORS.MOD_DEBUFF_TEXT,
-    });
+    // 3. Fortification Stripped (e.g. Expose / dynamically unfortified)
+    const hadInnateFortified = Boolean(definition?.abilities.includes(ABILITY_FORTIFIED));
+    const hadInnateUnfortified = Boolean(definition?.abilities.includes(ABILITY_UNFORTIFIED));
+    const fortificationStripped =
+      (hadInnateFortified && !hasFortifiedAbility) ||
+      (Boolean(definition) && !hadInnateUnfortified && hasUnfortifiedAbility);
+    if (fortificationStripped) {
+      pushUnique({
+        label: "Unfortified",
+        icon: "unfortified",
+        fill: COLORS.MOD_DEBUFF_BG,
+        stroke: COLORS.MOD_DEBUFF_EDGE,
+        textColor: COLORS.MOD_DEBUFF_TEXT,
+      });
+    }
   }
 
   // 4. Modified Armor (reduced or increased by combat modifiers / Defend / City / Elusive / Vampiric)
@@ -930,6 +943,7 @@ function createNamePlate(
 
   section.eventMode = "static";
   section.cursor = "pointer";
+  section.hitArea = new Rectangle(0, 0, width, height);
   section.on("pointertap", onClick);
   section.on("pointerenter", () => onHoverChange(true));
   section.on("pointerleave", () => onHoverChange(false));
@@ -1383,6 +1397,7 @@ function createTargetedGroupPlate(
 
     plate.eventMode = "static";
     plate.cursor = "pointer";
+    plate.hitArea = new Rectangle(0, 0, width, height);
     plate.on("pointertap", (event) => {
       event.stopPropagation();
       onClick();
@@ -1496,6 +1511,8 @@ function createMoveButton(
   const button = new Container();
   button.label = `move-${move.id}`;
   button.layout = { width, height };
+  // Stable explicit hitArea prevents pointerdown/pointerup loss when pointerenter swaps restLayer/hoverLayer on fast clicks or single-frame touch taps.
+  button.hitArea = new Rectangle(0, 0, width, height);
 
   const isDamageMove = move.id === "damage";
   const preview = move.preview;

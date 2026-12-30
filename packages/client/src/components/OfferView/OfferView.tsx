@@ -12,7 +12,9 @@
  */
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { formatEntityName } from "@mage-knight/shared";
+import { assetUrl } from "../../assets/assetPaths";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
@@ -36,6 +38,7 @@ import {
   type PieceKind,
 } from "../PiecePicker";
 import { getPieceSpriteData } from "../PiecePicker/pieceFace";
+import { TableGlyph, TABLE_GLYPH_MANA } from "../TableGlyph";
 import {
   RecruitSlotDialog,
   type RecruitSlotSelection,
@@ -43,12 +46,14 @@ import {
 import {
   buildOfferPaneCards,
   buildUnitRewardViewModel,
+  computeRecruitCalloutPosition,
   getUnitDisplayName,
   OFFER_PANE_ADVANCED_ACTIONS,
   OFFER_PANE_SPELLS,
   OFFER_PANE_UNITS,
   type OfferCardData,
   type OfferPane,
+  type RecruitCalloutAnchor,
 } from "./offerViewModel";
 import "./OfferView.css";
 
@@ -126,13 +131,18 @@ interface DisbandSelection {
   readonly epoch: number;
 }
 
+interface InspectedRecruitSlot {
+  readonly key: string;
+  readonly anchor: RecruitCalloutAnchor;
+}
+
 const OFFERS: readonly OfferDescription[] = [
   {
     pane: OFFER_PANE_UNITS,
     name: "Units",
     hotkey: "q",
     code: "KeyQ",
-    note: "Each card shows what it costs and where you can recruit it.",
+    note: "Hover a unit to see where you can recruit it.",
   },
   {
     pane: OFFER_PANE_SPELLS,
@@ -167,6 +177,7 @@ function OfferTable({
   });
   const [pane, setPane] = useState<OfferPane>(isRewardMode ? OFFER_PANE_UNITS : initialTab);
   const [selection, setSelection] = useState<DisbandSelection | null>(null);
+  const [inspectedSlot, setInspectedSlot] = useState<InspectedRecruitSlot | null>(null);
   const [recruitSlotSelection, setRecruitSlotSelection] =
     useState<RecruitSlotSelection | null>(null);
   const [prevRewardEpoch, setPrevRewardEpoch] = useState<number | null>(
@@ -335,9 +346,6 @@ function OfferTable({
   const hasCardCaptions = cards.some(
     (card) => Boolean(card.acquireLabel || card.indecisiveColor || card.detail || card.isAction),
   );
-  const hasRecruitSiteBadges = cards.some(
-    (card) => Boolean(card.recruitSites && card.recruitSites.length > 0),
-  );
 
   const rowCardCount = Math.max(
     cards.length,
@@ -359,7 +367,7 @@ function OfferTable({
     {
       maxSpreadWidth,
       ...(availableSpreadHeight !== undefined ? { maxSpreadHeight: availableSpreadHeight } : {}),
-      captionHeight: (hasCardCaptions ? 40 : 16) + (hasRecruitSiteBadges ? 50 : 0),
+      captionHeight: hasCardCaptions ? 44 : 16,
     },
   );
   const cardWidth = Math.ceil(height * getPieceAspect(PIECE_CARD));
@@ -404,6 +412,51 @@ function OfferTable({
         alignSelf: "flex-start",
         marginBottom: `${headerTopGap}px`,
       };
+
+  let activeInspected: {
+    readonly key: string;
+    readonly card: OfferCardData;
+    readonly sites: NonNullable<OfferCardData["recruitSiteDetails"]>;
+    readonly placement: ReturnType<typeof computeRecruitCalloutPosition>;
+  } | null = null;
+  if (inspectedSlot && !activeRecruitSlotChoice && pane === OFFER_PANE_UNITS) {
+    for (let index = 0; index < cards.length; index += 1) {
+      const card = cards[index]!;
+      const key = `${card.id}-${index}`;
+      if (key === inspectedSlot.key && card.recruitSiteDetails && card.recruitSiteDetails.length > 0) {
+        activeInspected = {
+          key,
+          card,
+          sites: card.recruitSiteDetails,
+          placement: computeRecruitCalloutPosition(
+            inspectedSlot.anchor,
+            viewport,
+            card.recruitSiteDetails.length,
+          ),
+        };
+        break;
+      }
+    }
+  }
+
+  const inspectUnitSlot = (key: string, element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    setInspectedSlot({
+      key,
+      anchor: {
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      },
+    });
+  };
+
+  const clearInspectedSlot = (key: string) => {
+    setInspectedSlot((prev) => (prev?.key === key ? null : prev));
+  };
 
   return (
     <>
@@ -548,62 +601,77 @@ function OfferTable({
       )}
       {/* Keyed by pane so a fresh row is dealt when the offer changes. */}
       <ul className="offer-view__row piece-row" key={pane} style={rowStyle}>
-        {cards.map((card, index) => (
-          <li
-            key={`${card.id}-${index}`}
-            className={[
-              "offer-view__slot",
-              card.canAcquire && "offer-view__slot--acquirable",
-              card.isAction && "offer-view__slot--monastery",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            style={{ "--deal-order": index } as CSSProperties}
-          >
-            <Piece
-              kind={pane === OFFER_PANE_UNITS && !card.isAction ? PIECE_UNIT : PIECE_CARD}
-              artId={card.id}
-              name={formatEntityName(card.id)}
-              height={height}
-              preferCanvasBlit
-              caption={
-                card.indecisiveColor
-                  ? card.acquireLabel
-                    ? `${card.acquireLabel} · ${state?.volkareQuest ? "Fearful" : "Indecisive"} (${formatEntityName(card.indecisiveColor)})`
-                    : `${state?.volkareQuest ? "Fearful" : "Indecisive"} (${formatEntityName(card.indecisiveColor)})`
-                  : card.acquireLabel || undefined
+        {cards.map((card, index) => {
+          const slotKey = `${card.id}-${index}`;
+          const hasRecruitCallout =
+            pane === OFFER_PANE_UNITS &&
+            !card.isAction &&
+            Boolean(card.recruitSiteDetails && card.recruitSiteDetails.length > 0);
+          const isInspected = activeInspected?.key === slotKey;
+          return (
+            <li
+              key={slotKey}
+              className={[
+                "offer-view__slot",
+                card.canAcquire && "offer-view__slot--acquirable",
+                card.isAction && "offer-view__slot--monastery",
+                hasRecruitCallout && "offer-view__slot--inspectable",
+                isInspected && "offer-view__slot--inspected",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              style={{ "--deal-order": index } as CSSProperties}
+              tabIndex={hasRecruitCallout && !card.canAcquire ? 0 : undefined}
+              aria-describedby={isInspected ? "offer-unit-recruit-callout" : undefined}
+              onMouseEnter={
+                hasRecruitCallout ? (event) => inspectUnitSlot(slotKey, event.currentTarget) : undefined
               }
-              detail={
-                card.detail ??
-                (card.isAction
-                  ? card.canAcquire
-                    ? "Monastery offer"
-                    : "6 Influence · Monastery"
-                  : undefined)
+              onMouseLeave={hasRecruitCallout ? () => clearInspectedSlot(slotKey) : undefined}
+              onFocus={
+                hasRecruitCallout ? (event) => inspectUnitSlot(slotKey, event.currentTarget) : undefined
               }
-              hasGoldCaption={card.canAcquire}
-              isPicked={
-                isRewardMode && pane === OFFER_PANE_UNITS && !card.isAction && !card.canAcquire
-                  ? false
+              onBlur={
+                hasRecruitCallout
+                  ? (event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        clearInspectedSlot(slotKey);
+                      }
+                    }
                   : undefined
               }
-              onPick={card.canAcquire ? () => takeCard(card) : undefined}
-            />
-            {card.recruitSites && card.recruitSites.length > 0 && (
-              <ul
-                className="offer-view__sites"
-                data-testid="offer-unit-sites"
-                aria-label="Recruit at"
-              >
-                {card.recruitSites.map((site) => (
-                  <li key={site} className="offer-view__site-badge">
-                    {site}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </li>
-        ))}
+            >
+              <Piece
+                kind={pane === OFFER_PANE_UNITS && !card.isAction ? PIECE_UNIT : PIECE_CARD}
+                artId={card.id}
+                name={formatEntityName(card.id)}
+                height={height}
+                preferCanvasBlit
+                caption={
+                  card.indecisiveColor
+                    ? card.acquireLabel
+                      ? `${card.acquireLabel} · ${state?.volkareQuest ? "Fearful" : "Indecisive"} (${formatEntityName(card.indecisiveColor)})`
+                      : `${state?.volkareQuest ? "Fearful" : "Indecisive"} (${formatEntityName(card.indecisiveColor)})`
+                    : card.acquireLabel || undefined
+                }
+                detail={
+                  card.detail ??
+                  (card.isAction
+                    ? card.canAcquire
+                      ? "Monastery offer"
+                      : "6 Influence · Monastery"
+                    : undefined)
+                }
+                hasGoldCaption={card.canAcquire}
+                isPicked={
+                  isRewardMode && pane === OFFER_PANE_UNITS && !card.isAction && !card.canAcquire
+                    ? false
+                    : undefined
+                }
+                onPick={card.canAcquire ? () => takeCard(card) : undefined}
+              />
+            </li>
+          );
+        })}
       </ul>
       {showForfeit && (
         <div className="offer-view__footer">
@@ -618,6 +686,52 @@ function OfferTable({
         </div>
       )}
       </div>
+      {activeInspected &&
+        createPortal(
+          <div
+            id="offer-unit-recruit-callout"
+            role="tooltip"
+            data-testid="offer-unit-recruit-callout"
+            data-placement={activeInspected.placement.placement}
+            className={`offer-view__recruit-callout offer-view__recruit-callout--${activeInspected.placement.placement}`}
+            style={
+              {
+                left: `${activeInspected.placement.left}px`,
+                top: `${activeInspected.placement.top}px`,
+                maxWidth: `${activeInspected.placement.maxWidth}px`,
+                "--callout-caret-offset": `${activeInspected.placement.caretOffsetX}px`,
+              } as CSSProperties
+            }
+          >
+            <span className="offer-view__callout-caret" aria-hidden="true" />
+            <div className="offer-view__callout-header">
+              <span className="offer-view__callout-title">Recruit at</span>
+              {activeInspected.card.canAcquire && !isRewardMode && (
+                <span className="offer-view__callout-status">Available here</span>
+              )}
+            </div>
+            <ul className="offer-view__callout-sites" data-testid="offer-unit-sites">
+              {activeInspected.sites.map(({ site, label, artPath }) => (
+                <li key={site} className="offer-view__callout-site">
+                  {artPath ? (
+                    <img
+                      src={assetUrl(artPath)}
+                      alt=""
+                      aria-hidden="true"
+                      className="offer-view__callout-icon"
+                    />
+                  ) : (
+                    <span className="offer-view__callout-glade" aria-hidden="true">
+                      <TableGlyph name={TABLE_GLYPH_MANA} />
+                    </span>
+                  )}
+                  <span className="offer-view__callout-label">{label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>,
+          document.body,
+        )}
       {activeRecruitSlotChoice && (
         <RecruitSlotDialog
           selection={activeRecruitSlotChoice}

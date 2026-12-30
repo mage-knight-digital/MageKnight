@@ -339,12 +339,22 @@ describe("Pass 3 Wave 3: Combat Awareness, Card Staging, Offers, Muster & Chroni
         expect(dom.query('[data-testid="offer-tab-count-spells"]')?.textContent).toBe("2");
         expect(dom.query('[data-testid="offer-tab-count-advancedActions"]')?.textContent).toBe("1");
 
-        const siteGroups = dom.queryAll('[data-testid="offer-unit-sites"]');
-        expect(siteGroups).toHaveLength(3);
-        expect(siteGroups[0]?.textContent).toContain("Village");
-        expect(siteGroups[0]?.textContent).toContain("Keep");
-        expect(siteGroups[1]?.textContent).toContain("Mage Tower");
-        expect(siteGroups[1]?.textContent).toContain("Monastery");
+        // Unit sockets stay clean at rest; hovering a unit card opens its Recruit At callout with site names
+        expect(dom.happyWindow.document.body.querySelector('[data-testid="offer-unit-sites"]')).toBeNull();
+        const slots = dom.queryAll(".offer-view__slot");
+        expect(slots).toHaveLength(3);
+        act(() => {
+          slots[0]?.dispatchEvent(new dom.happyWindow.MouseEvent("mouseover", { bubbles: true }) as unknown as Event);
+        });
+        const firstSiteList = dom.happyWindow.document.body.querySelector('[data-testid="offer-unit-sites"]');
+        expect(firstSiteList?.textContent).toContain("Village");
+        expect(firstSiteList?.textContent).toContain("Keep");
+        act(() => {
+          slots[1]?.dispatchEvent(new dom.happyWindow.MouseEvent("mouseover", { bubbles: true }) as unknown as Event);
+        });
+        const secondSiteList = dom.happyWindow.document.body.querySelector('[data-testid="offer-unit-sites"]');
+        expect(secondSiteList?.textContent).toContain("Mage Tower");
+        expect(secondSiteList?.textContent).toContain("Monastery");
 
         const closeBtn = dom.query('[data-testid="offer-view-close"]') as HTMLButtonElement | null;
         expect(closeBtn).not.toBeNull();

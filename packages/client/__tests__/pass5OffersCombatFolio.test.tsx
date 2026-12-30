@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, type ReactNode } from "react";
 import { getYoga, LayoutSystem } from "@pixi/layout";
-import { Container, Graphics } from "pixi.js";
+import { Container, Graphics, Rectangle } from "pixi.js";
 import {
   ABILITY_AMBUSH,
   ABILITY_ARCANE_IMMUNITY,
@@ -52,6 +52,7 @@ import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { PixiAppProvider, usePixiApp } from "../src/contexts/PixiAppContext";
 import { OfferView } from "../src/components/OfferView/OfferView";
+import { computeRecruitCalloutPosition } from "../src/components/OfferView/offerViewModel";
 import { getPieceAspect, getPieceHeight, PIECE_CARD } from "../src/components/PiecePicker";
 import {
   computeThreeBandPlateHeight,
@@ -189,8 +190,8 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
       });
     }
   });
-  describe("Pillar 1: OfferView proportional fixed-width sockets & multi-tab/reward polish", () => {
-    it("publishes --offer-card-width on offer rows, locks fixed-width .offer-view__slot CSS, and wraps 5-site Scouts cleanly", () => {
+  describe("Pillar 1: OfferView clean jewel-box sockets & Hearthstone-style hover Recruit callout", () => {
+    it("publishes --offer-card-width, renders zero resting site pill boxes, and reveals painted site miniatures on hover/focus", () => {
       const state = createMinimalState({
         offers: {
           units: [UNIT_SCOUTS, UNIT_UTEM_GUARDSMEN, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS],
@@ -205,6 +206,7 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
         renderWithGame(state, [], <OfferView isVisible onClose={() => {}} />),
       );
       try {
+        const body = dom.happyWindow.document.body;
         const row = dom.query(".offer-view__row") as HTMLElement | null;
         expect(row).not.toBeNull();
         const cssVar = row?.style.getPropertyValue("--offer-card-width") ?? "";
@@ -212,15 +214,54 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
         const cardWidthPx = Number.parseInt(cssVar, 10);
         expect(cardWidthPx).toBeGreaterThan(60);
 
-        // Every card (5-site Scouts, 2-site Guardsmen, 3-site Familiars, 1-site Peasants, Monastery AA) uses .offer-view__slot
-        const slots = dom.queryAll(".offer-view__slot");
+        // Every card (Scouts, Guardsmen, Magic Familiars, Peasants, Monastery AA) uses uniform .offer-view__slot
+        const slots = dom.queryAll(".offer-view__slot") as HTMLElement[];
         expect(slots).toHaveLength(5);
         expect(slots[4]?.classList.contains("offer-view__slot--monastery")).toBe(true);
         expect(slots[4]?.textContent).toContain("6 Influence · Monastery");
 
-        // Scouts render 5 recruit site chips inside .offer-view__sites
-        const scoutsSites = slots[0]?.querySelectorAll(".offer-view__site-badge");
-        expect(scoutsSites?.length).toBe(5);
+        // Resting state renders ZERO site badge pills and ZERO unmounted site miniature <img> nodes
+        expect(body.querySelectorAll(".offer-view__site-badge")).toHaveLength(0);
+        expect(body.querySelector('[data-testid="offer-unit-recruit-callout"]')).toBeNull();
+
+        // Hovering Scouts reveals sleek portaled Recruit At callout with all 5 painted site miniatures + names
+        act(() => {
+          slots[0]?.dispatchEvent(new dom.happyWindow.MouseEvent("mouseover", { bubbles: true }) as unknown as Event);
+        });
+        const scoutsCallout = body.querySelector('[data-testid="offer-unit-recruit-callout"]');
+        expect(scoutsCallout).not.toBeNull();
+        expect(scoutsCallout?.textContent).toContain("Recruit at");
+        const scoutItems = scoutsCallout?.querySelectorAll(".offer-view__callout-site");
+        expect(scoutItems?.length).toBe(5);
+        const scoutIconSrcs = Array.from(
+          scoutsCallout?.querySelectorAll(".offer-view__callout-icon") ?? [],
+        ).map((img) => img.getAttribute("src") ?? "");
+        expect(scoutIconSrcs.some((s) => s.includes("sites/village.png"))).toBe(true);
+        expect(scoutIconSrcs.some((s) => s.includes("sites/keep.png"))).toBe(true);
+        expect(scoutIconSrcs.some((s) => s.includes("sites/mage_tower.png"))).toBe(true);
+        expect(scoutIconSrcs.some((s) => s.includes("sites/monastery.png"))).toBe(true);
+        expect(scoutIconSrcs.some((s) => s.includes("sites/city_blue.png"))).toBe(true);
+
+        // Moving pointer away dismisses the callout cleanly
+        act(() => {
+          slots[0]?.dispatchEvent(new dom.happyWindow.MouseEvent("mouseout", { bubbles: true }) as unknown as Event);
+        });
+        expect(body.querySelector('[data-testid="offer-unit-recruit-callout"]')).toBeNull();
+
+        // Keyboard focus on Magic Familiars reveals Monastery, Mage Tower, and Magical Glade (clean SVG glyph, never numbered magic_glade.png)
+        act(() => {
+          slots[2]?.dispatchEvent(new dom.happyWindow.FocusEvent("focusin", { bubbles: true }) as unknown as Event);
+        });
+        const familiarsCallout = body.querySelector('[data-testid="offer-unit-recruit-callout"]');
+        expect(familiarsCallout).not.toBeNull();
+        expect(familiarsCallout?.textContent).toContain("Magical Glade");
+        expect(familiarsCallout?.querySelector(".offer-view__callout-glade svg.table-glyph")).not.toBeNull();
+        expect(familiarsCallout?.innerHTML).not.toContain("magic_glade.png");
+
+        act(() => {
+          slots[2]?.dispatchEvent(new dom.happyWindow.FocusEvent("focusout", { bubbles: true }) as unknown as Event);
+        });
+        expect(body.querySelector('[data-testid="offer-unit-recruit-callout"]')).toBeNull();
       } finally {
         dom.unmount();
       }
@@ -230,10 +271,40 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
       expect(css).toMatch(
         /\.offer-view__slot\s*\{[^}]*box-sizing:\s*border-box;[^}]*flex:\s*0 0 auto;[^}]*width:\s*calc\(var\(--offer-card-width\)\s*\+\s*var\(--offer-slot-pad-x\)\s*\*\s*2\);/s,
       );
-      expect(css).toMatch(/\.offer-view__sites\s*\{[^}]*max-width:\s*var\(--offer-card-width\);/s);
-      expect(css).toMatch(/\.offer-view__site-badge\s*\{[^}]*font-size:\s*max\(12px,\s*0\.75rem\);[^}]*clip-path:\s*polygon\(/s);
+      expect(css).not.toContain(".offer-view__site-badge");
+      expect(css).toContain(".offer-view__recruit-callout");
       expect(css).toContain(".offer-view__slot--disband-selected");
       expect(css).not.toContain("backdrop-filter");
+    });
+
+    it("clamps hover Recruit At callout inside viewport edges and flips cleanly above on tight viewports", () => {
+      // Standard desktop room below -> anchors below with zero caret shift
+      const below = computeRecruitCalloutPosition(
+        { left: 600, right: 840, top: 200, bottom: 540, width: 240, height: 340 },
+        { width: 1440, height: 900 },
+        5,
+      );
+      expect(below.placement).toBe("below");
+      expect(below.left).toBe(720);
+      expect(below.caretOffsetX).toBe(0);
+
+      // Tight bottom edge (e.g. 1280x600) -> flips cleanly above without clipping off bottom
+      const above = computeRecruitCalloutPosition(
+        { left: 520, right: 760, top: 220, bottom: 540, width: 240, height: 320 },
+        { width: 1280, height: 600 },
+        5,
+      );
+      expect(above.placement).toBe("above");
+      expect(above.top).toBe(210);
+
+      // Leftmost card near x=20 clamps callout center inward and shifts caret left toward card center
+      const leftEdge = computeRecruitCalloutPosition(
+        { left: 20, right: 180, top: 180, bottom: 440, width: 160, height: 260 },
+        { width: 960, height: 640 },
+        5,
+      );
+      expect(leftEdge.left - leftEdge.maxWidth / 2).toBeGreaterThanOrEqual(12);
+      expect(leftEdge.caretOffsetX).toBeLessThan(0);
     });
 
     it("applies fixed-width .offer-view__slot sockets and crimson-brass --disband-selected state to Reward/Disband mode", () => {
@@ -306,7 +377,7 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
       }
     });
 
-    it("accounts for 2-row site badges (50px) and per-socket padding so 5-unit rows stay single-row across all 6 viewports", () => {
+    it("keeps 5-unit rows single-row across all 6 viewports without site-pill vertical bloat", () => {
       for (const vp of ALL_SIX_VIEWPORTS) {
         const count = 5;
         const maxSpreadWidth = Math.max(240, vp.width * 0.92 - count * 26);
@@ -314,7 +385,7 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
         const height = getPieceHeight(
           vp,
           [{ kind: PIECE_CARD, count, hasHeading: false }],
-          { maxSpreadWidth, maxSpreadHeight, captionHeight: 40 + 50 },
+          { maxSpreadWidth, maxSpreadHeight, captionHeight: 44 },
         );
         const cardWidth = Math.ceil(height * getPieceAspect(PIECE_CARD));
         const totalRowPx = count * (cardWidth + 26) + (count - 1) * 20;
@@ -371,16 +442,47 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
       });
       expect(getEnemyTraitTags({ enemy: innateUnfortified })).toEqual([]);
 
-      // Non-fortified enemy at fortified site -> "Site Fortified"; wall-only -> "Wall Fortified"
+      // Non-fortified enemy at fortified site -> "Site Fortified"; wall-only -> "Wall Fortified" strictly in Ranged & Siege
       const prowlers = createCombatEnemy({ instanceId: "enemy_1", enemyId: ENEMY_PROWLERS, abilities: [] });
       expect(
-        getEnemyTraitTags({ enemy: prowlers, isAtFortifiedSite: true }).map((t) => t.label),
+        getEnemyTraitTags({
+          enemy: prowlers,
+          phase: COMBAT_PHASE_RANGED_SIEGE,
+          isAtFortifiedSite: true,
+        }).map((t) => t.label),
       ).toEqual(["Site Fortified"]);
       expect(
-        getEnemyTraitTags({ enemy: prowlers, isWallFortified: true }).map((t) => t.label),
+        getEnemyTraitTags({
+          enemy: prowlers,
+          phase: COMBAT_PHASE_RANGED_SIEGE,
+          isWallFortified: true,
+        }).map((t) => t.label),
       ).toEqual(["Wall Fortified"]);
 
-      // Stripped innate Fortified (e.g. Expose on Diggers) + stripped 2 resistances + reduced attack -> exact priority order
+      // Phase-scoped fortification: omitted in Block, Assign Damage, and Attack phases
+      for (const nonRangedPhase of [
+        COMBAT_PHASE_BLOCK,
+        COMBAT_PHASE_ASSIGN_DAMAGE,
+        COMBAT_PHASE_ATTACK,
+      ] as const) {
+        expect(
+          getEnemyTraitTags({
+            enemy: prowlers,
+            phase: nonRangedPhase,
+            isAtFortifiedSite: true,
+            isWallFortified: true,
+          }),
+        ).toEqual([]);
+        expect(
+          getEnemyTraitTags({
+            enemy: createCombatEnemy({ instanceId: "enemy_f", abilities: [ABILITY_FORTIFIED] }),
+            phase: nonRangedPhase,
+            isAtFortifiedSite: true,
+          }),
+        ).toEqual([]);
+      }
+
+      // Stripped innate Fortified (e.g. Expose on Diggers) emits "Unfortified" in Ranged & Siege, omitted in Attack
       const exposedDiggers = createCombatEnemy({
         instanceId: "summoned_2_diggers",
         enemyId: ENEMY_DIGGERS,
@@ -397,11 +499,25 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
       expect(
         getEnemyTraitTags({
           enemy: exposedDiggers,
-          phase: COMBAT_PHASE_ATTACK,
+          phase: COMBAT_PHASE_RANGED_SIEGE,
           isTargeted: true,
         }).map((t) => t.label),
       ).toEqual([
         "Unfortified",
+        "Armor 3 → 1",
+        "Res Removed",
+        "Atk 3→1",
+        "Summoned",
+        "Targeted",
+      ]);
+
+      expect(
+        getEnemyTraitTags({
+          enemy: exposedDiggers,
+          phase: COMBAT_PHASE_ATTACK,
+          isTargeted: true,
+        }).map((t) => t.label),
+      ).toEqual([
         "Armor 3 → 1",
         "Res Removed",
         "Atk 3→1",
@@ -550,12 +666,101 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
         const band2Zero = c0.children[1] as Container;
         expect(band2Zero.children.find((c) => c.label === "band2-empty-divider")).toBeDefined();
 
-        // Enemy 1 (4 dynamic modifiers) caps Band 2 to 1 row + compact +N overflow pip
+        // Enemy 1 (3 dynamic modifiers in Block: Armor 7→5, No Phys Res, Summoned) caps Band 2 to 1 row + compact +N overflow pip
         const band2Overflow = c1.children[1] as Container;
         expect(band2Overflow.children.find((c) => c.label === "band2-overflow-pip")).toBeDefined();
 
         // Enemy 2 places Cumbersome in Band 4 (children[3]) below Band 3 without shifting Band 3!
         expect(c2.children[3]?.label).toBe("move-cumbersome");
+      } finally {
+        await harness.cleanup();
+        overlayLayer.destroy({ children: true });
+      }
+    });
+
+    it("assigns explicit Rectangle hitArea on interactive move buttons so fast clicks/touch taps survive hoverLayer mount", async () => {
+      const onMove = mock(() => {});
+      const blockMove = {
+        id: "block-0",
+        label: "Block",
+        preview: { label: "✓ Blocks (4/3)", shortBadge: "✓ Blocks", tone: "pass" as const },
+      };
+      const targetMove = {
+        id: "target",
+        label: "Attack this enemy",
+        isQuiet: true,
+        preview: { label: "Needs 5 atk", shortBadge: "0/5", tone: "muted" as const },
+      };
+      const damageMove = { id: "damage", label: "Take 4 damage" };
+
+      const cards: EnemyCardData[] = [
+        {
+          enemy: createCombatEnemy({ instanceId: "enemy_0" }),
+          position: { x: 180, y: 180 },
+          tokenRadius: 44,
+          width: 204,
+          isTargeted: false,
+          phase: COMBAT_PHASE_BLOCK,
+          moves: [blockMove],
+        },
+        {
+          enemy: createCombatEnemy({ instanceId: "enemy_1" }),
+          position: { x: 420, y: 180 },
+          tokenRadius: 44,
+          width: 204,
+          isTargeted: false,
+          phase: COMBAT_PHASE_ATTACK,
+          moves: [targetMove],
+        },
+        {
+          enemy: createCombatEnemy({ instanceId: "enemy_2" }),
+          position: { x: 660, y: 180 },
+          tokenRadius: 44,
+          width: 204,
+          isTargeted: false,
+          phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+          moves: [damageMove],
+        },
+      ];
+
+      const harness = createPixiDomHarness();
+      const { app, overlayLayer } = createMockPixiApp();
+      try {
+        await act(async () => {
+          harness.root.render(
+            <PixiAppProvider>
+              <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+                <PixiEnemyCard enemies={cards} isNight={false} onMove={onMove} />
+              </PixiTestBinder>
+            </PixiAppProvider>,
+          );
+        });
+        const root = overlayLayer.children[0] as Container;
+        const c0 = root.children.find((c) => c.label === "enemy-card-enemy_0") as Container;
+        const c1 = root.children.find((c) => c.label === "enemy-card-enemy_1") as Container;
+        const c2 = root.children.find((c) => c.label === "enemy-card-enemy_2") as Container;
+
+        for (const [card, expectedLabel] of [
+          [c0, "move-block-0"],
+          [c1, "move-target"],
+          [c2, "move-damage"],
+        ] as const) {
+          const btn = card.children[2] as Container;
+          expect(btn.label).toBe(expectedLabel);
+          expect(btn.hitArea).toBeInstanceOf(Rectangle);
+          const rect = btn.hitArea as Rectangle;
+          expect(rect.x).toBe(0);
+          expect(rect.y).toBe(0);
+          expect(rect.width).toBe(204);
+          expect(rect.height).toBe(ENEMY_PLATE_BAND3_HEIGHT);
+          expect(rect.contains(100, 17)).toBe(true);
+        }
+
+        // Simulate same-frame pointerenter (which lazy-mounts hoverLayer & hides restLayer) immediately followed by pointertap
+        const blockBtn = c0.children[2] as Container;
+        blockBtn.emit("pointerenter", {} as never);
+        blockBtn.emit("pointertap", { stopPropagation: () => {} } as never);
+        expect(onMove).toHaveBeenCalledTimes(1);
       } finally {
         await harness.cleanup();
         overlayLayer.destroy({ children: true });
@@ -866,8 +1071,8 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
     });
   });
 
-  describe("Pillar 3: EnemyDetailPanel sculpted stat medallions & dark-enamel element badges", () => {
-    it("removes flat inline background overrides on Fire/Ice badges and renders cohesive dark-enamel element medallions", () => {
+  describe("Pillar 3: EnemyDetailPanel canonical game symbols & dark-enamel element badges", () => {
+    it("renders canonical board-game PNG icons for Attack/Element/Armor/Fame/Fortified and cohesive dark-enamel element badges", () => {
       const fireMages = createCombatEnemy({
         enemyId: ENEMY_FIRE_MAGES,
         name: "Fire Mages",
@@ -894,12 +1099,23 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
         attackElement: ELEMENT_COLD_FIRE,
         armor: 5,
         effectiveArmor: 5,
+        abilities: [ABILITY_FORTIFIED],
+      });
+      const guardsmen = createCombatEnemy({
+        enemyId: ENEMY_GUARDSMEN,
+        name: "Guardsmen",
+        color: ENEMY_COLOR_VIOLET,
+        attack: 3,
+        attackElement: ELEMENT_PHYSICAL,
+        armor: 7,
+        effectiveArmor: 7,
+        abilities: [ABILITY_FORTIFIED],
       });
 
-      for (const [enemy, elementClass] of [
-        [fireMages, "enemy-detail-element-badge--fire"],
-        [iceMages, "enemy-detail-element-badge--ice"],
-        [priests, "enemy-detail-element-badge--cold_fire"],
+      for (const [enemy, elementClass, expectedAttackIcon] of [
+        [fireMages, "enemy-detail-element-badge--fire", "icons/fire_attack.png"],
+        [iceMages, "enemy-detail-element-badge--ice", "icons/ice_attack.png"],
+        [priests, "enemy-detail-element-badge--cold_fire", "icons/cold_fire_attack.png"],
       ] as const) {
         const dom = mountInDom(<EnemyDetailPanel enemy={enemy} onClose={() => {}} />);
         try {
@@ -910,31 +1126,47 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
           expect(badge?.style.background).toBe("");
           expect(badge?.style.backgroundColor).toBe("");
 
-          // Balanced 3-plinth stat tray renders Attack, Armor, Fame plinths with .enemy-detail-stat-icon.game-icon
-          const statIcons = body.querySelectorAll(".enemy-detail-stat-icon.game-icon");
-          expect(statIcons.length).toBe(3);
-          const elementIcon = body.querySelector(".enemy-detail-element-icon.game-icon");
-          expect(elementIcon).not.toBeNull();
+          // Balanced 3-plinth stat tray uses canonical PNG symbols for attack element, armor, and fame
+          const statIcons = Array.from(body.querySelectorAll(".enemy-detail-stat-icon.game-icon")) as unknown as HTMLElement[];
+          expect(statIcons).toHaveLength(3);
+          expect(statIcons[0]?.style.backgroundImage).toContain(expectedAttackIcon);
+          expect(statIcons[1]?.style.backgroundImage).toContain("icons/armor.png");
+          expect(statIcons[2]?.style.backgroundImage).toContain("icons/fame.png");
+
+          const elementIcon = body.querySelector(".enemy-detail-element-icon.game-icon") as unknown as HTMLElement | null;
+          expect(elementIcon?.style.backgroundImage).toContain(expectedAttackIcon);
         } finally {
           dom.unmount();
         }
       }
+
+      // Physical enemy renders canonical stone fist (icons/attack.png) and stone tower (icons/fortified.png)
+      const domPhys = mountInDom(<EnemyDetailPanel enemy={guardsmen} onClose={() => {}} />);
+      try {
+        const body = domPhys.happyWindow.document.body;
+        const statIcons = Array.from(body.querySelectorAll(".enemy-detail-stat-icon.game-icon")) as unknown as HTMLElement[];
+        expect(statIcons[0]?.style.backgroundImage).toContain("icons/attack.png");
+        const fortIcon = body.querySelector(".enemy-detail-ability-icon.game-icon--fortified") as unknown as HTMLElement | null;
+        expect(fortIcon?.style.backgroundImage).toContain("icons/fortified.png");
+      } finally {
+        domPhys.unmount();
+      }
     });
 
-    it("locks (0,2,0) medallion icon specificity over .game-icon--size-md, 3-plinth stat tray, and dark-enamel element CSS", () => {
+    it("locks uncropped full-bleed (0,2,0) canonical icon sizing over .game-icon--size-md, 3-plinth stat tray, and dark-enamel element CSS", () => {
       const css = readFileSync(resolve(CLIENT_SRC, "components/Combat/EnemyDetailPanel.css"), "utf8");
-      // (0,2,0) specificity beats .game-icon--size-md (0,1,0)
-      expect(css).toMatch(/\.enemy-detail-stat-icon\.game-icon\s*\{[^}]*width:\s*2\.5rem;[^}]*height:\s*2\.5rem;[^}]*min-width:\s*36px;/s);
+      // (0,2,0) specificity beats .game-icon--size-md (0,1,0) with uncropped full-bleed silhouette rendering
+      expect(css).toMatch(/\.enemy-detail-stat-icon\.game-icon\s*\{[^}]*width:\s*2\.65rem;[^}]*height:\s*2\.65rem;[^}]*min-width:\s*38px;[^}]*border-radius:\s*0;/s);
       expect(css).toMatch(
-        /\.enemy-detail-ability-icon\.game-icon,\s*\.enemy-detail-resistance-icon\.game-icon,\s*img\.enemy-detail-ability-icon\s*\{[^}]*width:\s*2rem;[^}]*height:\s*2rem;[^}]*min-width:\s*30px;/s,
+        /\.enemy-detail-ability-icon\.game-icon,\s*\.enemy-detail-resistance-icon\.game-icon,\s*img\.enemy-detail-ability-icon\s*\{[^}]*width:\s*2\.1rem;[^}]*height:\s*2\.1rem;[^}]*min-width:\s*32px;[^}]*border-radius:\s*0;/s,
       );
-      expect(css).toMatch(/\.enemy-detail-element-icon\.game-icon\s*\{[^}]*width:\s*1\.45rem;[^}]*height:\s*1\.45rem;/s);
+      expect(css).toMatch(/\.enemy-detail-element-icon\.game-icon\s*\{[^}]*width:\s*1\.6rem;[^}]*height:\s*1\.6rem;/s);
       // 3-plinth recessed grid tray + dark-enamel Fire/Ice/Cold Fire medallions
       expect(css).toMatch(/\.enemy-detail-stats\s*\{[^}]*display:\s*grid;/s);
       expect(css).toContain(".enemy-detail-element-badge--fire");
       expect(css).toContain(".enemy-detail-element-badge--ice");
       expect(css).toContain(".enemy-detail-element-badge--cold_fire");
-      expect(css).toMatch(/@media \(max-height: 760px\)\s*\{[\s\S]*\.enemy-detail-stat-icon\.game-icon\s*\{\s*width:\s*2\.25rem;\s*height:\s*2\.25rem;\s*\}/);
+      expect(css).toMatch(/@media \(max-height: 760px\)\s*\{[\s\S]*\.enemy-detail-stat-icon\.game-icon\s*\{\s*width:\s*2\.35rem;\s*height:\s*2\.35rem;/);
       expect(css).not.toContain("backdrop-filter");
       expect(css).toContain("tabular-nums lining-nums");
     });

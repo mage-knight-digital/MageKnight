@@ -164,32 +164,27 @@
   box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.45);
 }
 
+/* Canonical painted game symbols rendered clean and full-bleed inside each stat plinth. */
 .enemy-detail-stat-icon.game-icon {
-  width: 2.5rem;
-  height: 2.5rem;
-  min-width: 36px;
-  min-height: 36px;
-  padding: 0.22rem;
+  width: 2.65rem;
+  height: 2.65rem;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
   box-sizing: border-box;
-  border-radius: 50%;
-  background-color: #182030;
-  background-image: radial-gradient(circle at 38% 30%, #2a3346 0%, #151b27 72%, #0e121b 100%);
-  border: 1px solid var(--brass-rim);
-  box-shadow:
-    inset 0 1px 0 rgb(255 244 214 / 0.18),
-    inset 0 -2px 4px rgb(0 0 0 / 0.65),
-    0 2px 6px rgb(4 6 12 / 0.62);
+  border-radius: 0;
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
   object-fit: contain;
+  filter: drop-shadow(0 2px 5px rgb(4 6 12 / 0.8));
 }
-.enemy-detail-stat-icon.game-icon:not(.game-icon--emblem) {
-  background-origin: content-box;
-}
-.enemy-detail-stat-icon.game-icon--armor:not(.game-icon--emblem) {
-  filter: brightness(2.05) contrast(1.06) drop-shadow(0 0 2px rgb(246 241 219 / 0.45));
+.enemy-detail-stat-icon.game-icon--armor {
+  filter: brightness(1.22) contrast(1.06) drop-shadow(0 2px 5px rgb(4 6 12 / 0.88)) drop-shadow(0 0 2px rgb(246 241 219 / 0.28));
 }
 .enemy-detail-stat--multi-attack .enemy-detail-stat-icon.game-icon {
-  width: 2rem;
-  height: 2rem;
+  width: 2.15rem;
+  height: 2.15rem;
   min-width: 32px;
   min-height: 32px;
 }
@@ -245,23 +240,21 @@
 .enemy-detail-ability-icon.game-icon,
 .enemy-detail-resistance-icon.game-icon,
 img.enemy-detail-ability-icon {
-  width: 2rem;
-  height: 2rem;
-  min-width: 30px;
-  min-height: 30px;
-  padding: 0.22rem;
+  width: 2.1rem;
+  height: 2.1rem;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
   box-sizing: border-box;
   border-radius: 0;
-  clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 0 calc(100% - 4px), 0 4px);
-  background-color: var(--table-deep);
-  background-image: linear-gradient(180deg, rgb(28 34 48 / 0.94) 0%, var(--table-deep) 100%);
-  border: 1px solid var(--brass-rim);
-  box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.72);
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
   object-fit: contain;
+  filter: drop-shadow(0 2px 4px rgb(4 6 12 / 0.78));
 }
-.enemy-detail-ability-icon.game-icon:not(.game-icon--emblem),
-.enemy-detail-resistance-icon.game-icon:not(.game-icon--emblem) {
-  background-origin: content-box;
+.enemy-detail-ability-icon.game-icon--fortified {
+  filter: brightness(1.22) contrast(1.06) drop-shadow(0 2px 4px rgb(4 6 12 / 0.85)) drop-shadow(0 0 2px rgb(246 241 219 / 0.25));
 }
 
 .enemy-detail-ability-name,
@@ -299,10 +292,11 @@ img.enemy-detail-ability-icon {
 }
 
 .enemy-detail-element-icon.game-icon {
-  width: 1.45rem;
-  height: 1.45rem;
-  min-width: 22px;
-  min-height: 22px;
+  width: 1.6rem;
+  height: 1.6rem;
+  min-width: 24px;
+  min-height: 24px;
+  filter: drop-shadow(0 1px 3px rgb(4 6 12 / 0.72));
 }
 
 .enemy-detail-rule,
@@ -320,6 +314,6 @@ img.enemy-detail-ability-icon {
   .enemy-detail-name { font-size: 1.65rem; }
   .enemy-detail-stats { padding: 0.72rem 1rem; gap: 0.55rem; }
   .enemy-detail-stat { padding: 0.45rem 0.6rem; }
-  .enemy-detail-stat-icon.game-icon { width: 2.25rem; height: 2.25rem; }
+  .enemy-detail-stat-icon.game-icon { width: 2.35rem; height: 2.35rem; min-width: 36px; min-height: 36px; }
   .enemy-detail-section { padding: 0.7rem 1rem 0.85rem; }
 }

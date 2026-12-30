@@ -50,11 +50,114 @@ export const RECRUIT_SITE_LABELS: Record<RecruitSite, string> = {
   [RECRUIT_SITE_MAGICAL_GLADE]: "Glade",
 };
 
+export const RECRUIT_SITE_CALLOUT_LABELS: Record<RecruitSite, string> = {
+  [RECRUIT_SITE_VILLAGE]: "Village",
+  [RECRUIT_SITE_KEEP]: "Keep",
+  [RECRUIT_SITE_MAGE_TOWER]: "Mage Tower",
+  [RECRUIT_SITE_MONASTERY]: "Monastery",
+  [RECRUIT_SITE_CITY]: "City",
+  [RECRUIT_SITE_CAMP]: "Refugee Camp",
+  [RECRUIT_SITE_MAGICAL_GLADE]: "Magical Glade",
+};
+
+/** Relative asset paths for the game's painted site miniatures (null falls back to clean vector glyph). */
+export const RECRUIT_SITE_ART_PATHS: Record<RecruitSite, string | null> = {
+  [RECRUIT_SITE_VILLAGE]: "sites/village.png",
+  [RECRUIT_SITE_KEEP]: "sites/keep.png",
+  [RECRUIT_SITE_MAGE_TOWER]: "sites/mage_tower.png",
+  [RECRUIT_SITE_MONASTERY]: "sites/monastery.png",
+  [RECRUIT_SITE_CITY]: "sites/city_blue.png",
+  [RECRUIT_SITE_CAMP]: "sites/refugee_camp.png",
+  [RECRUIT_SITE_MAGICAL_GLADE]: null,
+};
+
+export interface OfferRecruitSite {
+  readonly site: RecruitSite;
+  readonly label: string;
+  readonly artPath: string | null;
+}
+
 /** Readable site names where a unit may be recruited (canonical unit metadata). */
 export function getUnitRecruitSiteLabels(unitId: string): readonly string[] {
   const unit = getUnit(unitId);
   if (!unit) return [];
   return unit.recruitSites.map((site) => RECRUIT_SITE_LABELS[site]);
+}
+
+/** Canonical recruit site entries with full labels and painted miniature art paths for the hover callout. */
+export function getUnitRecruitSites(unitId: string): readonly OfferRecruitSite[] {
+  const unit = getUnit(unitId);
+  if (!unit) return [];
+  return unit.recruitSites.map((site) => ({
+    site,
+    label: RECRUIT_SITE_CALLOUT_LABELS[site],
+    artPath: RECRUIT_SITE_ART_PATHS[site],
+  }));
+}
+
+export interface RecruitCalloutAnchor {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface RecruitCalloutPlacement {
+  readonly left: number;
+  readonly top: number;
+  readonly maxWidth: number;
+  readonly placement: "below" | "above";
+  readonly caretOffsetX: number;
+}
+
+const CALLOUT_EDGE_MARGIN = 12;
+const CALLOUT_ANCHOR_GAP = 10;
+
+/**
+ * Compute viewport-clamped fixed coordinates for the Unit hover Recruit At callout.
+ * Prefers anchoring directly below the hovered card socket and flips cleanly above when
+ * bottom space is tight so the callout never clips off-screen or covers the card face.
+ */
+export function computeRecruitCalloutPosition(
+  anchor: RecruitCalloutAnchor,
+  viewport: { readonly width: number; readonly height: number },
+  siteCount: number,
+): RecruitCalloutPlacement {
+  const preferredWidth = siteCount >= 4 ? 360 : siteCount === 3 ? 336 : siteCount === 2 ? 256 : 188;
+  const maxWidth = Math.max(168, Math.min(preferredWidth, viewport.width - CALLOUT_EDGE_MARGIN * 2));
+  const halfWidth = maxWidth / 2;
+  const anchorCenterX = anchor.left + anchor.width / 2;
+  const minCenterX = halfWidth + CALLOUT_EDGE_MARGIN;
+  const maxCenterX = Math.max(minCenterX, viewport.width - halfWidth - CALLOUT_EDGE_MARGIN);
+  const left = Math.max(minCenterX, Math.min(maxCenterX, anchorCenterX));
+  const maxCaretShift = Math.max(0, halfWidth - 22);
+  const caretOffsetX = Math.max(-maxCaretShift, Math.min(maxCaretShift, anchorCenterX - left));
+
+  const estimatedHeight = siteCount >= 4 ? 124 : 88;
+  const belowTop = anchor.bottom + CALLOUT_ANCHOR_GAP;
+  const fitsBelow = belowTop + estimatedHeight <= viewport.height - CALLOUT_EDGE_MARGIN;
+  const aboveTop = anchor.top - CALLOUT_ANCHOR_GAP;
+  const fitsAbove = aboveTop - estimatedHeight >= CALLOUT_EDGE_MARGIN;
+
+  if (fitsBelow || !fitsAbove) {
+    return {
+      left: Math.round(left),
+      top: Math.round(Math.min(belowTop, Math.max(CALLOUT_EDGE_MARGIN, viewport.height - estimatedHeight - CALLOUT_EDGE_MARGIN))),
+      maxWidth: Math.round(maxWidth),
+      placement: "below",
+      caretOffsetX: Math.round(caretOffsetX),
+    };
+  }
+
+  return {
+    left: Math.round(left),
+    top: Math.round(aboveTop),
+    maxWidth: Math.round(maxWidth),
+    placement: "above",
+    caretOffsetX: Math.round(caretOffsetX),
+  };
 }
 
 export interface OfferCardData {
@@ -64,8 +167,10 @@ export interface OfferCardData {
   readonly acquireLabel: string;
   /** Quiet secondary note (e.g. effective recruitment cost with Reputation modifier, or Monastery AA hint). */
   readonly detail?: string;
-  /** Readable recruitment site badges (e.g. Village, Keep, Monastery, Mage Tower, City) for Unit offer cards. */
+  /** Readable recruitment site labels for Unit offer cards. */
   readonly recruitSites?: readonly string[];
+  /** Canonical recruit site entries (site key, readable label, miniature art path) for the hover callout. */
+  readonly recruitSiteDetails?: readonly OfferRecruitSite[];
   readonly isElite?: boolean;
   readonly onAcquire?: () => void;
   /** Present when both Normal and Bonds of Loyalty recruitment slots are legal for this card. */
@@ -335,7 +440,9 @@ export function buildOfferPaneCards(
       const unit = getUnit(unitId);
       const isElite = unit?.type === UNIT_TYPE_ELITE;
       const recruitSites = getUnitRecruitSiteLabels(unitId);
-      const recruitSitesField = recruitSites.length > 0 ? { recruitSites } : {};
+      const recruitSiteDetails = getUnitRecruitSites(unitId);
+      const recruitSitesField =
+        recruitSites.length > 0 ? { recruitSites, recruitSiteDetails } : {};
       const rawMark = indecisiveMarks?.[offerIndex];
       const markField = rawMark ? { indecisiveColor: rawMark } : {};
 
