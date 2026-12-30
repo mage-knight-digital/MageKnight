@@ -1,7 +1,7 @@
 {
   "version": 1,
   "sourceBaseUrl": "https://assets.mageknightdigital.app/mageknight/v3/assets",
-  "manifestSha256": "aec37f67b672d5c281d41e4cac304a98bd1fb75b307dcf76ef9c5e454094afb5",
+  "manifestSha256": "b78ce16e360bc2a9f4861091f433685f9a41ad94604ace6af1b8f17e51ddca5f",
   "files": [
     {
       "path": "atlas.json",
@@ -194,9 +194,19 @@
       "bytes": 455207
     },
     {
+      "path": "mana_icons/glossy/green.png",
+      "sha256": "d87a361656de66c29bc20f11bda219309043c8a50812cf2af0a8bdb2e6d460a9",
+      "bytes": 470094
+    },
+    {
       "path": "mana_icons/glossy/red.png",
       "sha256": "a8341c6198ed2318d267d7aee035c035e0461b82250ef141dfd28b69f8d0e5b3",
       "bytes": 431132
+    },
+    {
+      "path": "mana_icons/glossy/white.png",
+      "sha256": "ed77913f5972f9692f8c05d47489acdc901ece150b57bd3cc324fdbe7b987b34",
+      "bytes": 461087
     },
     {
       "path": "tiles/core_1.png",

@@ -3,7 +3,7 @@
  * JoinGame, and LobbyScreen components.
  */
 
-import type { HeroId } from "@mage-knight/shared";
+import type { BasicManaColor, HeroId } from "@mage-knight/shared";
 import {
   HERO_ARYTHEA,
   HERO_BRAEVALAR,
@@ -21,6 +21,25 @@ import {
   SCENARIO_DISPLAY_NAMES,
   type ScenarioId,
 } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
+
+/** Canonical hero signature Basic Action card IDs (matches mk-data/src/cards.rs & heroes.rs). */
+export const CARD_ARYTHEA_BATTLE_VERSATILITY: CardId = "arythea_battle_versatility";
+export const CARD_ARYTHEA_MANA_PULL: CardId = "arythea_mana_pull";
+export const CARD_TOVAK_COLD_TOUGHNESS: CardId = "tovak_cold_toughness";
+export const CARD_TOVAK_INSTINCT: CardId = "tovak_instinct";
+export const CARD_GOLDYX_WILL_FOCUS: CardId = "goldyx_will_focus";
+export const CARD_GOLDYX_CRYSTAL_JOY: CardId = "goldyx_crystal_joy";
+export const CARD_NOROWAS_NOBLE_MANNERS: CardId = "norowas_noble_manners";
+export const CARD_NOROWAS_REJUVENATE: CardId = "norowas_rejuvenate";
+export const CARD_WOLFHAWK_SWIFT_REFLEXES: CardId = "wolfhawk_swift_reflexes";
+export const CARD_WOLFHAWK_TIRELESSNESS: CardId = "wolfhawk_tirelessness";
+export const CARD_AXE_THROW: CardId = "axe_throw";
+export const CARD_KRANG_SAVAGE_HARVESTING: CardId = "krang_savage_harvesting";
+export const CARD_KRANG_RUTHLESS_COERCION: CardId = "krang_ruthless_coercion";
+export const CARD_KRANG_BATTLE_RAGE: CardId = "krang_battle_rage";
+export const CARD_BRAEVALAR_ONE_WITH_THE_LAND: CardId = "braevalar_one_with_the_land";
+export const CARD_BRAEVALAR_DRUIDIC_PATHS: CardId = "braevalar_druidic_paths";
 
 export type ManaAffinity =
   | typeof MANA_RED
@@ -150,7 +169,12 @@ export const HERO_COLOR_PALETTE: Record<HeroId, HeroColorPalette> = {
 };
 
 export interface HeroSignatureCard {
+  readonly cardId: CardId;
   readonly name: string;
+  readonly manaColor: BasicManaColor;
+  readonly replacesLabel: string;
+  readonly basicSummary: string;
+  readonly poweredSummary: string;
   readonly expansionNote?: string;
 }
 
@@ -158,11 +182,11 @@ export interface HeroProfile {
   readonly baseArmor: number;
   readonly handLimit: number;
   readonly startingDeckSize: number;
-  readonly signatureCards: readonly [HeroSignatureCard, HeroSignatureCard];
+  readonly signatureCards: readonly HeroSignatureCard[];
   readonly playstyle: string;
 }
 
-/** Canonical Level 1 starting profile & signature cards (matches mk-data/src/heroes.rs). */
+/** Canonical Level 1 starting profile & signature cards (matches mk-data/src/heroes.rs & cards.rs). */
 export const HERO_BASE_ARMOR = 2 as const;
 export const HERO_BASE_HAND_LIMIT = 5 as const;
 export const HERO_STARTING_DECK_SIZE = 16 as const;
@@ -173,8 +197,23 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
     handLimit: HERO_BASE_HAND_LIMIT,
     startingDeckSize: HERO_STARTING_DECK_SIZE,
     signatureCards: [
-      { name: "Battle Versatility" },
-      { name: "Mana Pull", expansionNote: "Lost Legion" },
+      {
+        cardId: CARD_ARYTHEA_BATTLE_VERSATILITY,
+        name: "Battle Versatility",
+        manaColor: MANA_RED,
+        replacesLabel: "Replaces Rage",
+        basicSummary: "Attack 2, Block 2, or Ranged 1",
+        poweredSummary: "Attack 4, Block 4, Fire Atk/Blk 3, Ranged 3, or Siege 2",
+      },
+      {
+        cardId: CARD_ARYTHEA_MANA_PULL,
+        name: "Mana Pull",
+        manaColor: MANA_WHITE,
+        replacesLabel: "Replaces Mana Draw",
+        basicSummary: "+1 Source die; Black counts as any color",
+        poweredSummary: "Set 2 dice (incl. Black) to any color, gain 1 token each",
+        expansionNote: "Lost Legion",
+      },
     ],
     playstyle: "Versatile battle-mage who channels dark mana and wounds into raw power.",
   },
@@ -183,8 +222,23 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
     handLimit: HERO_BASE_HAND_LIMIT,
     startingDeckSize: HERO_STARTING_DECK_SIZE,
     signatureCards: [
-      { name: "Cold Toughness" },
-      { name: "Instinct", expansionNote: "Lost Legion" },
+      {
+        cardId: CARD_TOVAK_COLD_TOUGHNESS,
+        name: "Cold Toughness",
+        manaColor: MANA_BLUE,
+        replacesLabel: "Replaces Determination",
+        basicSummary: "Ice Attack 2 or Ice Block 3",
+        poweredSummary: "Ice Block 5 (+1 per enemy icon/ability)",
+      },
+      {
+        cardId: CARD_TOVAK_INSTINCT,
+        name: "Instinct",
+        manaColor: MANA_RED,
+        replacesLabel: "Replaces Improvisation",
+        basicSummary: "Move 2, Influence 2, Attack 2, or Block 2",
+        poweredSummary: "Move 4, Influence 4, Attack 4, or Block 4",
+        expansionNote: "Lost Legion",
+      },
     ],
     playstyle: "Stalwart defender with strong elemental blocks and dependable combat turns.",
   },
@@ -193,8 +247,23 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
     handLimit: HERO_BASE_HAND_LIMIT,
     startingDeckSize: HERO_STARTING_DECK_SIZE,
     signatureCards: [
-      { name: "Will Focus" },
-      { name: "Crystal Joy", expansionNote: "Lost Legion" },
+      {
+        cardId: CARD_GOLDYX_WILL_FOCUS,
+        name: "Will Focus",
+        manaColor: MANA_GREEN,
+        replacesLabel: "Replaces Concentration",
+        basicSummary: "Blue, White, or Red mana, or Green crystal",
+        poweredSummary: "Boost another Action card by +3",
+      },
+      {
+        cardId: CARD_GOLDYX_CRYSTAL_JOY,
+        name: "Crystal Joy",
+        manaColor: MANA_BLUE,
+        replacesLabel: "Replaces Crystallize",
+        basicSummary: "Convert mana to crystal; reclaim 1 discard",
+        poweredSummary: "Gain any basic crystal; reclaim 1 discard (incl. Wound)",
+        expansionNote: "Lost Legion",
+      },
     ],
     playstyle: "Crystal-forging draconum who amplifies cards and builds deep mana reserves.",
   },
@@ -203,8 +272,23 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
     handLimit: HERO_BASE_HAND_LIMIT,
     startingDeckSize: HERO_STARTING_DECK_SIZE,
     signatureCards: [
-      { name: "Noble Manners" },
-      { name: "Rejuvenate", expansionNote: "Lost Legion" },
+      {
+        cardId: CARD_NOROWAS_NOBLE_MANNERS,
+        name: "Noble Manners",
+        manaColor: MANA_WHITE,
+        replacesLabel: "Replaces Promise",
+        basicSummary: "Influence 2",
+        poweredSummary: "Influence 4 and +1 Reputation",
+      },
+      {
+        cardId: CARD_NOROWAS_REJUVENATE,
+        name: "Rejuvenate",
+        manaColor: MANA_GREEN,
+        replacesLabel: "Replaces Tranquility",
+        basicSummary: "Heal 1, Draw 1, Green mana, or Ready Lv I–II Unit",
+        poweredSummary: "Heal 2, Draw 2, Green crystal, or Ready Lv I–III Unit",
+        expansionNote: "Lost Legion",
+      },
     ],
     playstyle: "Elven commander who excels at Influence, healing, and rallying strong units.",
   },
@@ -213,8 +297,30 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
     handLimit: HERO_BASE_HAND_LIMIT,
     startingDeckSize: HERO_STARTING_DECK_SIZE,
     signatureCards: [
-      { name: "Swift Reflexes" },
-      { name: "Tirelessness" },
+      {
+        cardId: CARD_WOLFHAWK_SWIFT_REFLEXES,
+        name: "Swift Reflexes",
+        manaColor: MANA_WHITE,
+        replacesLabel: "Replaces Swiftness",
+        basicSummary: "Move 2",
+        poweredSummary: "Ranged Attack 3 or Block 3",
+      },
+      {
+        cardId: CARD_WOLFHAWK_TIRELESSNESS,
+        name: "Tirelessness",
+        manaColor: MANA_BLUE,
+        replacesLabel: "Replaces Stamina",
+        basicSummary: "Move 2",
+        poweredSummary: "Move 4 and Draw 1 card",
+      },
+      {
+        cardId: CARD_AXE_THROW,
+        name: "Axe Throw",
+        manaColor: MANA_WHITE,
+        replacesLabel: "Replaces Concentration",
+        basicSummary: "Move 2 or Ranged Attack 1",
+        poweredSummary: "Ranged Attack 3 (+1 Fame per enemy defeated)",
+      },
     ],
     playstyle: "Agile lone blade specializing in swift movement, ranged strikes, and solo tempo.",
   },
@@ -223,8 +329,30 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
     handLimit: HERO_BASE_HAND_LIMIT,
     startingDeckSize: HERO_STARTING_DECK_SIZE,
     signatureCards: [
-      { name: "Savage Harvesting" },
-      { name: "Ruthless Coercion" },
+      {
+        cardId: CARD_KRANG_SAVAGE_HARVESTING,
+        name: "Savage Harvesting",
+        manaColor: MANA_GREEN,
+        replacesLabel: "Replaces March",
+        basicSummary: "Move 2",
+        poweredSummary: "Move 4 and -1 Reputation",
+      },
+      {
+        cardId: CARD_KRANG_RUTHLESS_COERCION,
+        name: "Ruthless Coercion",
+        manaColor: MANA_RED,
+        replacesLabel: "Replaces Threaten",
+        basicSummary: "Influence 2",
+        poweredSummary: "Influence 7 and -2 Reputation",
+      },
+      {
+        cardId: CARD_KRANG_BATTLE_RAGE,
+        name: "Battle Rage",
+        manaColor: MANA_RED,
+        replacesLabel: "Replaces Rage",
+        basicSummary: "Attack 2 or Block 2",
+        poweredSummary: "Attack 5 and take 1 Wound",
+      },
     ],
     playstyle: "Fierce orc shaman trading reputation and rough terrain for explosive aggression.",
   },
@@ -233,8 +361,22 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
     handLimit: HERO_BASE_HAND_LIMIT,
     startingDeckSize: HERO_STARTING_DECK_SIZE,
     signatureCards: [
-      { name: "One with the Land" },
-      { name: "Druidic Paths" },
+      {
+        cardId: CARD_BRAEVALAR_ONE_WITH_THE_LAND,
+        name: "One with the Land",
+        manaColor: MANA_GREEN,
+        replacesLabel: "Replaces March",
+        basicSummary: "Move 2, Heal 1, or Block 2",
+        poweredSummary: "Move 4, Heal 2, or Terrain-scaled Block",
+      },
+      {
+        cardId: CARD_BRAEVALAR_DRUIDIC_PATHS,
+        name: "Druidic Paths",
+        manaColor: MANA_BLUE,
+        replacesLabel: "Replaces Stamina",
+        basicSummary: "Move 2 (-1 move cost on 1 hex, min 2)",
+        poweredSummary: "Move 4 (-1 move cost on 1 terrain type, min 2)",
+      },
     ],
     playstyle: "Storm druid who bends difficult terrain and nature magic to outmaneuver foes.",
   },
@@ -248,7 +390,7 @@ export interface HeroMeta {
   readonly baseArmor: number;
   readonly handLimit: number;
   readonly startingDeckSize: number;
-  readonly signatureCards: readonly [HeroSignatureCard, HeroSignatureCard];
+  readonly signatureCards: readonly HeroSignatureCard[];
   readonly playstyle: string;
 }
 

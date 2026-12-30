@@ -123,7 +123,12 @@ import {
   type GameConfig,
 } from "@mage-knight/shared";
 import {
+  OPEN4_LIFE_AND_DEATH_FORBIDDEN_CITY_COLUMNS,
+  buildCanonicalScenarioPreview,
   buildCustomMapPreview,
+  isCityTileId,
+  isCountrysideTileId,
+  isStartingTileId,
   validateCustomMapConfig,
 } from "../src/components/Setup/customMapPreview";
 import { LobbyScreen } from "../src/components/Setup/LobbyScreen";
@@ -1709,7 +1714,53 @@ describe("day / night sequence setup", () => {
     }
   });
 
-  it("matches Rust SCENARIO_MAPS slot coordinates and avoids hex overlaps across extreme custom maps", () => {
+  it("produces balanced explore-ordered canonical previews and avoids hex overlaps across extreme custom maps", () => {
+    const TOUCHING_DIST = 3;
+    const hexDist = (a: { q: number; r: number }, b: { q: number; r: number }) => {
+      const dq = a.q - b.q;
+      const dr = a.r - b.r;
+      return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr));
+    };
+    const assertValidExploreOrder = (
+      preview: readonly { tileId: string; center: { q: number; r: number } }[],
+      shape: typeof MAP_SHAPE_WEDGE | typeof MAP_SHAPE_OPEN3 | typeof MAP_SHAPE_OPEN4 | typeof MAP_SHAPE_OPEN5,
+    ) => {
+      expect(preview[0]?.center).toEqual({ q: 0, r: 0 });
+      expect(isStartingTileId(preview[0]!.tileId as never)).toBe(true);
+      const placed: { tileId: string; center: { q: number; r: number } }[] = [preview[0]!];
+      let sawCore = false;
+      for (let i = 1; i < preview.length; i += 1) {
+        const tile = preview[i]!;
+        const isCore = !isCountrysideTileId(tile.tileId as never);
+        if (isCore) {
+          sawCore = true;
+        } else {
+          // All countryside tiles precede core/city tiles in canonical explore order.
+          expect(sawCore).toBe(false);
+        }
+        const adj = placed.filter((other) => hexDist(other.center, tile.center) === TOUCHING_DIST);
+        expect(adj.length).toBeGreaterThanOrEqual(isCore ? 2 : 1);
+        if (!isCore && adj.length === 1 && placed.length > 1) {
+          const onlyAdj = adj[0]!;
+          const adjNeighbors = placed.filter(
+            (other) =>
+              (other.center.q !== onlyAdj.center.q || other.center.r !== onlyAdj.center.r) &&
+              hexDist(other.center, onlyAdj.center) === TOUCHING_DIST,
+          );
+          expect(adjNeighbors.length).toBeGreaterThanOrEqual(2);
+        }
+        if (isCore && shape === MAP_SHAPE_WEDGE) {
+          // Wedge coastlines lie along NE ray (q + 3*r = 0? No: NE=(1,-3), E=(3,-2))
+          // Solve a*(1,-3) + b*(3,-2) = (q,r) => a = (-2q - 3r)/7, b = (3q + r)/7
+          const neSteps = (-2 * tile.center.q - 3 * tile.center.r) / 7;
+          const eSteps = (3 * tile.center.q + tile.center.r) / 7;
+          expect(neSteps).toBeGreaterThan(0);
+          expect(eSteps).toBeGreaterThan(0);
+        }
+        placed.push(tile);
+      }
+    };
+
     const cases = [
       { id: SCENARIO_SOLO_CONQUEST, shape: MAP_SHAPE_WEDGE, c: 7, core: 2, city: 2 },
       { id: SCENARIO_FIRST_RECONNAISSANCE_2P, shape: MAP_SHAPE_OPEN3, c: 8, core: 2, city: 1 },
@@ -1719,9 +1770,38 @@ describe("day / night sequence setup", () => {
 
     for (const { id, shape, c, core, city } of cases) {
       const preview = buildCustomMapPreview(shape, c, core, city);
-      expect(preview.map((tile) => tile.center)).toEqual(
-        SCENARIO_MAPS[id].map((tile) => tile.center)
-      );
+      expect(preview).toHaveLength(SCENARIO_MAPS[id].length);
+      assertValidExploreOrder(preview, shape);
+      const covered = new Set<string>();
+      for (const tile of preview) {
+        for (const offset of TILE_HEX_OFFSETS) {
+          const key = `${tile.center.q + offset.q},${tile.center.r + offset.r}`;
+          expect(covered.has(key)).toBe(false);
+          covered.add(key);
+        }
+      }
+    }
+
+    // Solo Conquest Wedge fills both Row 3 coastlines (3,-9) and (9,-6) so Row 3 has all 4 tiles (zero pinch).
+    const soloPreview = buildCustomMapPreview(MAP_SHAPE_WEDGE, 7, 2, 2);
+    const soloCoords = new Set(soloPreview.map((t) => `${t.center.q},${t.center.r}`));
+    expect(soloCoords.has("3,-9")).toBe(true);
+    expect(soloCoords.has("9,-6")).toBe(true);
+    expect(soloCoords.has("5,-8")).toBe(true);
+    expect(soloCoords.has("7,-7")).toBe(true);
+
+    // 4-player Life and Death (Open 4) forbids cities in the southern column (col 2: i=-2, j=(row+2)/2 => 3*r + 2*q = 14)
+    for (const id of [SCENARIO_LIFE_AND_DEATH_COMPETITIVE_4P, SCENARIO_LIFE_AND_DEATH_COOP_4P] as const) {
+      const preview = buildCanonicalScenarioPreview(MAP_SHAPE_OPEN4, SCENARIO_MAPS[id], {
+        forbiddenCityColumns: OPEN4_LIFE_AND_DEATH_FORBIDDEN_CITY_COLUMNS,
+      });
+      assertValidExploreOrder(preview, MAP_SHAPE_OPEN4);
+      for (const tile of preview) {
+        if (!isCityTileId(tile.tileId)) continue;
+        // Open map coords: q = -col + 3*j, r = 3*col - 2*j => 2*q + 3*r = 7*col
+        const col = (2 * tile.center.q + 3 * tile.center.r) / 7;
+        expect(col).not.toBe(2);
+      }
     }
 
     const extremes = [
@@ -1736,6 +1816,7 @@ describe("day / night sequence setup", () => {
     for (const [shape, c, core, city] of extremes) {
       const preview = buildCustomMapPreview(shape, c, core, city);
       expect(preview).toHaveLength(1 + c + core + city);
+      assertValidExploreOrder(preview, shape);
       const covered = new Set<string>();
       for (const tile of preview) {
         for (const offset of TILE_HEX_OFFSETS) {

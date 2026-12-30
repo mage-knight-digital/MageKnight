@@ -42,6 +42,7 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
+  MAP_SHAPE_OPEN4,
   MAP_SHAPE_WEDGE,
   RAMPAGE_VARIANT_NONE,
   SCENARIO_BLITZ_CONQUEST_2P,
@@ -182,13 +183,18 @@ import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
 import { MEGAPOLIS_BLOCKED_BY_VOLKARE_CAMP_REASON } from "./variantCatalog";
 import {
+  OPEN4_LIFE_AND_DEATH_FORBIDDEN_CITY_COLUMNS,
+  TILE_STARTING_A,
+  buildCanonicalScenarioPreview,
   buildCustomMapPreview,
   defaultSettingsFromScenario,
   diffCustomMapConfig,
   normalizeMapShapeId,
   validateCustomMapConfig,
+  type MapPreviewConstraints,
   type ResolvedMapSettings,
 } from "./customMapPreview";
+import type { MapShape } from "../../rust/generated/MapShape";
 import {
   SCENARIO_MAPS,
   SCENARIO_MAP_DEFAULTS,
@@ -1509,18 +1515,53 @@ export function SetupScreen({
     supportsCompetitiveGlades && competitiveGlades,
     supportsEpicDruidNights && epicDruidNights
   );
-  const mapTiles = useMemo(
-    () =>
-      effectiveCustomMapOverride && effectiveCustomMapSettings && customMapError === null
-        ? buildCustomMapPreview(
-            effectiveCustomMapSettings.mapShape,
-            effectiveCustomMapSettings.countrysideTileCount,
-            effectiveCustomMapSettings.coreTileCount,
-            effectiveCustomMapSettings.cityTileCount
-          )
-        : defaultMapTiles,
-    [effectiveCustomMapOverride, effectiveCustomMapSettings, customMapError, defaultMapTiles]
-  );
+  const effectiveMapShape: MapShape | undefined =
+    effectiveCustomMapOverride && effectiveCustomMapSettings && customMapError === null
+      ? effectiveCustomMapSettings.mapShape
+      : scenarioMapDefaults
+        ? scenarioMapDefaults.mapShape
+        : defaultMapTiles?.[0]?.tileId === TILE_STARTING_A
+          ? MAP_SHAPE_WEDGE
+          : undefined;
+  const mapTiles = useMemo(() => {
+    const isLifeAndDeath = isLifeAndDeathScenario(selectedScenarioKey);
+    const constraintsForShape = (shapeId: MapShape): MapPreviewConstraints | undefined =>
+      isLifeAndDeath && shapeId === MAP_SHAPE_OPEN4
+        ? { forbiddenCityColumns: OPEN4_LIFE_AND_DEATH_FORBIDDEN_CITY_COLUMNS }
+        : undefined;
+
+    if (effectiveCustomMapOverride && effectiveCustomMapSettings && customMapError === null) {
+      return buildCustomMapPreview(
+        effectiveCustomMapSettings.mapShape,
+        effectiveCustomMapSettings.countrysideTileCount,
+        effectiveCustomMapSettings.coreTileCount,
+        effectiveCustomMapSettings.cityTileCount,
+        constraintsForShape(effectiveCustomMapSettings.mapShape)
+      );
+    }
+    if (!defaultMapTiles) return undefined;
+    if (scenarioMapDefaults) {
+      if (!scenarioMapDefaults.allowsCustomMap) {
+        return defaultMapTiles;
+      }
+      const shapeId = normalizeMapShapeId(scenarioMapDefaults.mapShape);
+      return shapeId
+        ? buildCanonicalScenarioPreview(shapeId, defaultMapTiles, constraintsForShape(shapeId))
+        : defaultMapTiles;
+    }
+    // Training drills (Wedge): apply canonical balanced Wedge ordering too.
+    if (defaultMapTiles[0]?.tileId === TILE_STARTING_A) {
+      return buildCanonicalScenarioPreview(MAP_SHAPE_WEDGE, defaultMapTiles);
+    }
+    return defaultMapTiles;
+  }, [
+    effectiveCustomMapOverride,
+    effectiveCustomMapSettings,
+    customMapError,
+    defaultMapTiles,
+    selectedScenarioKey,
+    scenarioMapDefaults,
+  ]);
 
   const resizeSeats = useCallback(
     (count: number, expansions = effectiveExpansions) => {
@@ -2086,6 +2127,7 @@ export function SetupScreen({
           playerCount={playerCount}
           allowMultiplePlayers={scenarioFilter !== SETUP_FILTER_SOLO}
           mapTiles={mapTiles}
+          mapShape={effectiveMapShape}
           isLaunchable={isLaunchable}
           nextLabel={
             effectiveAuctionHeroes
@@ -2234,6 +2276,7 @@ export function SetupScreen({
           onToggleRandomizeTeams={
             isCurrentTeamScenario && isOnlineCreate ? handleToggleRandomizeTeams : undefined
           }
+          onBack={() => setStep(SETUP_STEP_ADVENTURE)}
           onNext={enterMarchOrCreate}
         />
       )}
@@ -2244,6 +2287,7 @@ export function SetupScreen({
           seats={selectedHeroes}
           teams={isCurrentTeamScenario ? selectedTeams : undefined}
           mapTiles={mapTiles}
+          mapShape={effectiveMapShape}
           enabledExpansions={effectiveExpansions}
           dayNightSequence={effectiveDayNightSequence}
           balancedDevelopment={effectiveBalanced}

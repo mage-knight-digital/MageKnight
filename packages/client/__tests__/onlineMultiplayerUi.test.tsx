@@ -439,10 +439,15 @@ describe("online setup & lobby UI rendering", () => {
     it("gives up a hero someone else took while joining failed", async () => {
       const { dom, button, mySeat } = mountJoin(HERO_ARYTHEA);
       const origFetch = globalThis.fetch;
-      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
-        init?.method === "POST"
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/assets/")) {
+          return new Response(null, { status: 404 });
+        }
+        return init?.method === "POST"
           ? Response.json({ error: "Try again." }, { status: 503 })
-          : Response.json({ lobby: lobbyWith(HERO_GOLDYX) })) as typeof fetch;
+          : Response.json({ lobby: lobbyWith(HERO_GOLDYX) });
+      }) as typeof fetch;
       try {
         act(() => button("Goldyx").click());
         await act(async () => {
@@ -478,11 +483,16 @@ describe("online setup & lobby UI rendering", () => {
           timeLimits.push(limit);
           return limit.signal;
         };
-        globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
-          new Promise<Response>((resolve, reject) => {
+        globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (url.includes("/assets/")) {
+            return Promise.resolve(new Response(null, { status: 404 }));
+          }
+          return new Promise<Response>((resolve, reject) => {
             requests.push(resolve);
             init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-          })) as unknown as typeof fetch;
+          });
+        }) as unknown as typeof fetch;
         const joining = mountJoin(HERO_ARYTHEA);
         const settle = (change: () => void) =>
           act(async () => {

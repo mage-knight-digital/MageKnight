@@ -20,20 +20,20 @@
 
 .mana-piece__die-window {
   position: absolute;
-  inset: 12%;
+  inset: 8.5%;
   border-radius: 0.14em;
   background: var(--mana-face);
   box-shadow:
-    inset 0 2px 3px rgb(255 250 232 / 0.26),
-    inset 0 -2px 4px rgb(6 9 16 / 0.52);
+    inset 0 2px 3px rgb(255 250 232 / 0.3),
+    inset 0 -2px 4px rgb(6 9 16 / 0.54);
   pointer-events: none;
 }
 
 .mana-piece--die .mana-piece__symbol {
   position: relative;
   z-index: 1;
-  width: 58%;
-  height: 58%;
+  width: 68%;
+  height: 68%;
   object-fit: contain;
 }
 
@@ -62,10 +62,22 @@
   filter: drop-shadow(0 1px 3px rgb(4 6 12 / 0.72));
 }
 
-/* Each face is a shade its own symbol stands out on. */
-.mana-piece--red { --mana-face: #f5cfc3; }
-.mana-piece--blue { --mana-face: #c9e0f3; }
-.mana-piece--green { --mana-face: #cde7cb; }
-.mana-piece--white { --mana-face: #5b6c88; }
-.mana-piece--gold { --mana-face: #574108; }
-.mana-piece--black { --mana-face: #c3c8d4; }
+/* Top-lit tactile enamel faces tuned for high Day & Night symbol contrast. */
+.mana-piece--red {
+  --mana-face: radial-gradient(circle at 32% 28%, #fce0d6 0%, #e8b4a4 100%);
+}
+.mana-piece--blue {
+  --mana-face: radial-gradient(circle at 32% 28%, #dfeffc 0%, #b0d2ee 100%);
+}
+.mana-piece--green {
+  --mana-face: radial-gradient(circle at 32% 28%, #e0f3de 0%, #b4dab0 100%);
+}
+.mana-piece--white {
+  --mana-face: radial-gradient(circle at 32% 28%, #4e607c 0%, #35445c 100%);
+}
+.mana-piece--gold {
+  --mana-face: radial-gradient(circle at 32% 28%, #6b500b 0%, #463205 100%);
+}
+.mana-piece--black {
+  --mana-face: radial-gradient(circle at 32% 28%, #d4d9e4 0%, #a6b0c4 100%);
+}

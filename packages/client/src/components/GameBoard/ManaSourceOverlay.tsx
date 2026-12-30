@@ -165,6 +165,8 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
   // Calculate stagger index for each rolling die
   const rollingDieArray = Array.from(rollingDieIds);
 
+  const isDense = state.source.dice.length >= 5;
+
   // Build overlay class names based on intro animation state
   const overlayClassNames = [
     "mana-source-overlay",
@@ -175,7 +177,13 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
     .join(" ");
 
   return (
-    <div className={overlayClassNames} data-testid="mana-source-overlay" role="group" aria-label="The Source">
+    <div
+      className={overlayClassNames}
+      data-testid="mana-source-overlay"
+      data-dense={isDense ? "true" : undefined}
+      role="group"
+      aria-label="The Source"
+    >
       <span className="mana-source-overlay__label">Source</span>
       <div className="mana-source-overlay__dice">
         {state.source.dice.map((die) => {
@@ -210,6 +218,7 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
               className={classNames}
               data-testid="mana-die"
               data-dormant={isDormant ? "true" : undefined}
+              data-taken={isTaken ? "true" : undefined}
               style={isRolling ? { animationDelay: `${staggerDelay}ms` } : undefined}
               title={title}
             >
