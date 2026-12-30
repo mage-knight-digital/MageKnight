@@ -144,7 +144,7 @@ describe("Wave 3: Combat Readouts, Consequence Previews, Card Flow & Table Feel"
 
       const tags = getEnemyTraitTags({
         enemy: altemMages,
-        phase: COMBAT_PHASE_BLOCK,
+        phase: COMBAT_PHASE_RANGED_SIEGE,
         isAtFortifiedSite: true,
         isEligibleTarget: false,
       });
@@ -156,6 +156,15 @@ describe("Wave 3: Combat Readouts, Consequence Previews, Card Flow & Table Feel"
       expect(labels).not.toContain("Arcane Immune");
       expect(labels).not.toContain("Phys Res");
       expect(labels).not.toContain("Cold Fire");
+
+      // Phase-scoped fortification: omitted once combat advances past Ranged & Siege
+      expect(
+        getEnemyTraitTags({
+          enemy: altemMages,
+          phase: COMBAT_PHASE_BLOCK,
+          isAtFortifiedSite: true,
+        }),
+      ).toEqual([]);
 
       const rows = partitionTraitRows(tags, 216);
       expect(rows.length).toBe(1);
@@ -193,14 +202,27 @@ describe("Wave 3: Combat Readouts, Consequence Previews, Card Flow & Table Feel"
         abilities: [ABILITY_FORTIFIED],
         isBlocked: true,
       });
-      const labels = getEnemyTraitTags({
+      const rangedLabels = getEnemyTraitTags({
+        enemy: modified,
+        phase: COMBAT_PHASE_RANGED_SIEGE,
+        isAtFortifiedSite: true,
+        isTargeted: true,
+      }).map((tag) => tag.label);
+      expect(rangedLabels).toEqual([
+        "Fortified ×2",
+        "Armor 5 → 3",
+        "No Phys Res",
+        "Summoned",
+        "Targeted",
+      ]);
+
+      const attackLabels = getEnemyTraitTags({
         enemy: modified,
         phase: COMBAT_PHASE_ATTACK,
         isAtFortifiedSite: true,
         isTargeted: true,
       }).map((tag) => tag.label);
-      expect(labels).toEqual([
-        "Fortified ×2",
+      expect(attackLabels).toEqual([
         "Armor 5 → 3",
         "No Phys Res",
         "Summoned",

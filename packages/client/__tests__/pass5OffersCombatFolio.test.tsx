@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, type ReactNode } from "react";
 import { getYoga, LayoutSystem } from "@pixi/layout";
-import { Container, Graphics } from "pixi.js";
+import { Container, Graphics, Rectangle } from "pixi.js";
 import {
   ABILITY_AMBUSH,
   ABILITY_ARCANE_IMMUNITY,
@@ -371,16 +371,47 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
       });
       expect(getEnemyTraitTags({ enemy: innateUnfortified })).toEqual([]);
 
-      // Non-fortified enemy at fortified site -> "Site Fortified"; wall-only -> "Wall Fortified"
+      // Non-fortified enemy at fortified site -> "Site Fortified"; wall-only -> "Wall Fortified" strictly in Ranged & Siege
       const prowlers = createCombatEnemy({ instanceId: "enemy_1", enemyId: ENEMY_PROWLERS, abilities: [] });
       expect(
-        getEnemyTraitTags({ enemy: prowlers, isAtFortifiedSite: true }).map((t) => t.label),
+        getEnemyTraitTags({
+          enemy: prowlers,
+          phase: COMBAT_PHASE_RANGED_SIEGE,
+          isAtFortifiedSite: true,
+        }).map((t) => t.label),
       ).toEqual(["Site Fortified"]);
       expect(
-        getEnemyTraitTags({ enemy: prowlers, isWallFortified: true }).map((t) => t.label),
+        getEnemyTraitTags({
+          enemy: prowlers,
+          phase: COMBAT_PHASE_RANGED_SIEGE,
+          isWallFortified: true,
+        }).map((t) => t.label),
       ).toEqual(["Wall Fortified"]);
 
-      // Stripped innate Fortified (e.g. Expose on Diggers) + stripped 2 resistances + reduced attack -> exact priority order
+      // Phase-scoped fortification: omitted in Block, Assign Damage, and Attack phases
+      for (const nonRangedPhase of [
+        COMBAT_PHASE_BLOCK,
+        COMBAT_PHASE_ASSIGN_DAMAGE,
+        COMBAT_PHASE_ATTACK,
+      ] as const) {
+        expect(
+          getEnemyTraitTags({
+            enemy: prowlers,
+            phase: nonRangedPhase,
+            isAtFortifiedSite: true,
+            isWallFortified: true,
+          }),
+        ).toEqual([]);
+        expect(
+          getEnemyTraitTags({
+            enemy: createCombatEnemy({ instanceId: "enemy_f", abilities: [ABILITY_FORTIFIED] }),
+            phase: nonRangedPhase,
+            isAtFortifiedSite: true,
+          }),
+        ).toEqual([]);
+      }
+
+      // Stripped innate Fortified (e.g. Expose on Diggers) emits "Unfortified" in Ranged & Siege, omitted in Attack
       const exposedDiggers = createCombatEnemy({
         instanceId: "summoned_2_diggers",
         enemyId: ENEMY_DIGGERS,
@@ -397,11 +428,25 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
       expect(
         getEnemyTraitTags({
           enemy: exposedDiggers,
-          phase: COMBAT_PHASE_ATTACK,
+          phase: COMBAT_PHASE_RANGED_SIEGE,
           isTargeted: true,
         }).map((t) => t.label),
       ).toEqual([
         "Unfortified",
+        "Armor 3 → 1",
+        "Res Removed",
+        "Atk 3→1",
+        "Summoned",
+        "Targeted",
+      ]);
+
+      expect(
+        getEnemyTraitTags({
+          enemy: exposedDiggers,
+          phase: COMBAT_PHASE_ATTACK,
+          isTargeted: true,
+        }).map((t) => t.label),
+      ).toEqual([
         "Armor 3 → 1",
         "Res Removed",
         "Atk 3→1",
@@ -550,12 +595,101 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
         const band2Zero = c0.children[1] as Container;
         expect(band2Zero.children.find((c) => c.label === "band2-empty-divider")).toBeDefined();
 
-        // Enemy 1 (4 dynamic modifiers) caps Band 2 to 1 row + compact +N overflow pip
+        // Enemy 1 (3+ dynamic modifiers in Block: Armor 7→5, No Phys Res, Summoned) caps Band 2 to 1 row + compact +N overflow pip
         const band2Overflow = c1.children[1] as Container;
         expect(band2Overflow.children.find((c) => c.label === "band2-overflow-pip")).toBeDefined();
 
         // Enemy 2 places Cumbersome in Band 4 (children[3]) below Band 3 without shifting Band 3!
         expect(c2.children[3]?.label).toBe("move-cumbersome");
+      } finally {
+        await harness.cleanup();
+        overlayLayer.destroy({ children: true });
+      }
+    });
+
+    it("assigns explicit Rectangle hitArea on interactive move buttons so fast clicks/touch taps survive hoverLayer mount", async () => {
+      const onMove = mock(() => {});
+      const blockMove = {
+        id: "block-0",
+        label: "Block",
+        preview: { label: "✓ Blocks (4/3)", shortBadge: "✓ Blocks", tone: "pass" as const },
+      };
+      const targetMove = {
+        id: "target",
+        label: "Attack this enemy",
+        isQuiet: true,
+        preview: { label: "Needs 5 atk", shortBadge: "0/5", tone: "muted" as const },
+      };
+      const damageMove = { id: "damage", label: "Take 4 damage" };
+
+      const cards: EnemyCardData[] = [
+        {
+          enemy: createCombatEnemy({ instanceId: "enemy_0" }),
+          position: { x: 180, y: 180 },
+          tokenRadius: 44,
+          width: 204,
+          isTargeted: false,
+          phase: COMBAT_PHASE_BLOCK,
+          moves: [blockMove],
+        },
+        {
+          enemy: createCombatEnemy({ instanceId: "enemy_1" }),
+          position: { x: 420, y: 180 },
+          tokenRadius: 44,
+          width: 204,
+          isTargeted: false,
+          phase: COMBAT_PHASE_ATTACK,
+          moves: [targetMove],
+        },
+        {
+          enemy: createCombatEnemy({ instanceId: "enemy_2" }),
+          position: { x: 660, y: 180 },
+          tokenRadius: 44,
+          width: 204,
+          isTargeted: false,
+          phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+          moves: [damageMove],
+        },
+      ];
+
+      const harness = createPixiDomHarness();
+      const { app, overlayLayer } = createMockPixiApp();
+      try {
+        await act(async () => {
+          harness.root.render(
+            <PixiAppProvider>
+              <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+                <PixiEnemyCard enemies={cards} isNight={false} onMove={onMove} />
+              </PixiTestBinder>
+            </PixiAppProvider>,
+          );
+        });
+        const root = overlayLayer.children[0] as Container;
+        const c0 = root.children.find((c) => c.label === "enemy-card-enemy_0") as Container;
+        const c1 = root.children.find((c) => c.label === "enemy-card-enemy_1") as Container;
+        const c2 = root.children.find((c) => c.label === "enemy-card-enemy_2") as Container;
+
+        for (const [card, expectedLabel] of [
+          [c0, "move-block-0"],
+          [c1, "move-target"],
+          [c2, "move-damage"],
+        ] as const) {
+          const btn = card.children[2] as Container;
+          expect(btn.label).toBe(expectedLabel);
+          expect(btn.hitArea).toBeInstanceOf(Rectangle);
+          const rect = btn.hitArea as Rectangle;
+          expect(rect.x).toBe(0);
+          expect(rect.y).toBe(0);
+          expect(rect.width).toBe(204);
+          expect(rect.height).toBe(ENEMY_PLATE_BAND3_HEIGHT);
+          expect(rect.contains(100, 17)).toBe(true);
+        }
+
+        // Simulate same-frame pointerenter (which lazy-mounts hoverLayer & hides restLayer) immediately followed by pointertap
+        const blockBtn = c0.children[2] as Container;
+        blockBtn.emit("pointerenter", {} as never);
+        blockBtn.emit("pointertap", { stopPropagation: () => {} } as never);
+        expect(onMove).toHaveBeenCalledTimes(1);
       } finally {
         await harness.cleanup();
         overlayLayer.destroy({ children: true });

@@ -50,9 +50,14 @@ import replayChronicleHeader from "./replay-chronicle-header.webp";
 import manaSourceTrayFrame from "./mana-source-tray-frame.webp";
 import manaDieBezelSlim from "./mana-die-bezel-slim.webp";
 import combatTraitChitPlate from "./combat-trait-chit-plate.webp";
+import emblemArmor from "./emblem-armor.webp";
+import emblemAttackPhysical from "./emblem-attack-physical.webp";
 import emblemColdFire from "./emblem-cold-fire.webp";
 import emblemDefend from "./emblem-defend.webp";
+import emblemFame from "./emblem-fame.webp";
+import emblemFire from "./emblem-fire.webp";
 import emblemFortified from "./emblem-fortified.webp";
+import emblemIce from "./emblem-ice.webp";
 import mapCartographyCorner from "./map-cartography-corner.webp";
 
 export const UI_ART = {
@@ -93,9 +98,14 @@ export const UI_ART = {
   manaSourceTrayFrame,
   manaDieBezelSlim,
   combatTraitChitPlate,
+  emblemArmor,
+  emblemAttackPhysical,
   emblemColdFire,
   emblemDefend,
+  emblemFame,
+  emblemFire,
   emblemFortified,
+  emblemIce,
   mapCartographyCorner,
 } as const;
 

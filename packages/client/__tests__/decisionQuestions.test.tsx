@@ -562,7 +562,7 @@ describe("tactic selection and round-transition regressions", () => {
 });
 
 describe("GameIcon delegates shared symbols to TableGlyph and bespoke emblems", () => {
-  it("renders TableGlyph SVG for shared icons, bespoke emblem for fortified, and PNG assets for board tokens", () => {
+  it("renders TableGlyph SVG for shared glyphs, bespoke emblems for core stats/elements/fortified, and PNG assets for remaining board tokens", () => {
     const dom = mountInDom(
       <div>
         <GameIcon type="attack" size={20} />
@@ -572,24 +572,37 @@ describe("GameIcon delegates shared symbols to TableGlyph and bespoke emblems", 
         <GameIcon type="fortified" size={20} />
         <GameIcon type="unfortified" size={20} />
         <GameIcon type="armor" size={20} />
+        <GameIcon type="fame" size={20} />
+        <GameIcon type="fire" size={20} />
+        <GameIcon type="ice" size={20} />
+        <GameIcon type="poison" size={20} />
       </div>,
     );
     try {
-      for (const glyphType of ["attack", "block", "heal", "influence", "unfortified"]) {
+      for (const glyphType of ["block", "heal", "influence", "unfortified"]) {
         const iconEl = dom.query(`.game-icon--${glyphType}`);
         expect(iconEl !== null).toBe(true);
         expect(iconEl?.querySelector("svg.table-glyph") !== null).toBe(true);
         expect(iconEl?.style.backgroundImage ?? "").toBe("");
       }
-      const fortifiedEl = dom.query(".game-icon--fortified");
-      expect(fortifiedEl !== null).toBe(true);
-      expect(fortifiedEl?.querySelector("img.game-icon__emblem")?.getAttribute("src")).toBe(
-        UI_ART.emblemFortified,
-      );
-      const armorEl = dom.query(".game-icon--armor");
-      expect(armorEl !== null).toBe(true);
-      expect(armorEl?.querySelector("svg.table-glyph") === null).toBe(true);
-      expect(armorEl?.style.backgroundImage).toContain("armor.png");
+      for (const [emblemType, expectedSrc] of [
+        ["attack", UI_ART.emblemAttackPhysical],
+        ["armor", UI_ART.emblemArmor],
+        ["fame", UI_ART.emblemFame],
+        ["fire", UI_ART.emblemFire],
+        ["ice", UI_ART.emblemIce],
+        ["fortified", UI_ART.emblemFortified],
+      ] as const) {
+        const emblemEl = dom.query(`.game-icon--${emblemType}`);
+        expect(emblemEl !== null).toBe(true);
+        expect(emblemEl?.querySelector("img.game-icon__emblem")?.getAttribute("src")).toBe(
+          expectedSrc,
+        );
+      }
+      const poisonEl = dom.query(".game-icon--poison");
+      expect(poisonEl !== null).toBe(true);
+      expect(poisonEl?.querySelector("svg.table-glyph") === null).toBe(true);
+      expect(poisonEl?.style.backgroundImage).toContain("poison.png");
     } finally {
       dom.unmount();
     }

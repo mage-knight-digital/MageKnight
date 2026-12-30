@@ -184,9 +184,6 @@
 .enemy-detail-stat-icon.game-icon:not(.game-icon--emblem) {
   background-origin: content-box;
 }
-.enemy-detail-stat-icon.game-icon--armor:not(.game-icon--emblem) {
-  filter: brightness(2.05) contrast(1.06) drop-shadow(0 0 2px rgb(246 241 219 / 0.45));
-}
 .enemy-detail-stat--multi-attack .enemy-detail-stat-icon.game-icon {
   width: 2rem;
   height: 2rem;

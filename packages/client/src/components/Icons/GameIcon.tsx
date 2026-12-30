@@ -26,7 +26,6 @@ import { assetUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
 import {
   TableGlyph,
-  TABLE_GLYPH_ATTACK,
   TABLE_GLYPH_BLOCK,
   TABLE_GLYPH_HEAL,
   TABLE_GLYPH_INFLUENCE,
@@ -72,13 +71,17 @@ const icon = (file: string): string => assetUrl(`icons/${file}`);
 
 /** Bespoke painted hardware emblems bundled via static ES imports (zero CSS base64). */
 const EMBLEM_ICONS: Partial<Record<GameIconType, string>> = {
+  attack: UI_ART.emblemAttackPhysical,
+  armor: UI_ART.emblemArmor,
+  fame: UI_ART.emblemFame,
+  fire: UI_ART.emblemFire,
+  ice: UI_ART.emblemIce,
   cold_fire: UI_ART.emblemColdFire,
   defend: UI_ART.emblemDefend,
   fortified: UI_ART.emblemFortified,
 };
 
 const GLYPH_TYPES: Partial<Record<GameIconType, TableGlyphName>> = {
-  attack: TABLE_GLYPH_ATTACK,
   block: TABLE_GLYPH_BLOCK,
   heal: TABLE_GLYPH_HEAL,
   influence: TABLE_GLYPH_INFLUENCE,
@@ -89,7 +92,6 @@ const GLYPH_TYPES: Partial<Record<GameIconType, TableGlyphName>> = {
 
 const ICON_PATHS: Partial<Record<GameIconType, string>> = {
   combat: icon("combat.png"),
-  fame: icon("fame.png"),
   spell: icon("spell.png"),
   end_turn: icon("end_turn.png"),
   // Enemy abilities
@@ -99,11 +101,7 @@ const ICON_PATHS: Partial<Record<GameIconType, string>> = {
   paralyze: icon("paralyze.png"),
   summon: icon("summon.png"),
   cumbersome: icon("cumbersome.png"),
-  armor: icon("armor.png"),
   arcane_immune: icon("arcane_immune.png"),
-  // Attack elements
-  fire: icon("fire_attack.png"),
-  ice: icon("ice_attack.png"),
   // Resistances
   fire_resist: icon("fire_resist.png"),
   ice_resist: icon("ice_resist.png"),
