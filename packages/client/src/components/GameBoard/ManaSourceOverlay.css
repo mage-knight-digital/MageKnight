@@ -5,29 +5,20 @@
   z-index: 160;
   display: flex;
   align-items: center;
-  gap: 0.75em;
-  padding: 0.52em 0.72em 0.6em 0.9em;
+  gap: 0.62em;
+  padding: 0.42em 0.62em 0.48em 0.78em;
   font-size: var(--table-unit);
   color: var(--text-primary);
   background: var(--plate-surface);
-  border-bottom: 1px solid var(--brass-rim);
-  border-left: 1px solid var(--brass-rim);
-  border-bottom-left-radius: var(--radius-md);
-  box-shadow: var(--elev-plate);
+  border-bottom: 1.5px solid var(--brass-rim);
+  border-left: 1.5px solid var(--brass-rim);
+  border-bottom-left-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 244 214 / 0.1),
+    inset 1px 0 0 rgb(255 244 214 / 0.08),
+    inset 0 -2px 6px rgb(4 6 12 / 0.55),
+    0 6px 20px rgb(6 9 16 / 0.64);
   isolation: isolate;
-}
-
-.mana-source-overlay::after {
-  content: "";
-  position: absolute;
-  bottom: 2px;
-  left: 2px;
-  width: 1.5em;
-  height: 1.5em;
-  background: var(--ui-brass-corner) center / contain no-repeat;
-  transform: scaleY(-1);
-  opacity: 0.7;
-  pointer-events: none;
 }
 
 .mana-source-overlay--intro-hidden { visibility: hidden; }
@@ -38,71 +29,75 @@
 }
 
 .mana-source-overlay__label {
+  padding-right: 0.56em;
+  border-right: 1px solid var(--brass-subtle);
   font-family: var(--font-title);
-  font-size: 1.4em;
+  font-size: 1.15em;
+  letter-spacing: 0.04em;
   line-height: 1;
+  color: var(--text-secondary);
   text-shadow: 0 1px 3px rgb(0 0 0 / 0.7);
 }
 
 .mana-source-overlay__dice {
   position: relative;
-  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 0.48em;
-  padding: 0.48em 0.74em;
-}
-
-/* Decoupled stone altar layer so Night mode cools the altar rim without filtering the mana dice inside. */
-.mana-source-overlay__dice::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--ui-mana-altar) center / 100% 100% no-repeat;
-  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.58));
-  pointer-events: none;
-}
-
-:root[data-time-of-day="night"] .mana-source-overlay__dice::before {
-  filter: saturate(0.72) hue-rotate(155deg) brightness(0.92) drop-shadow(0 2px 6px rgb(0 0 0 / 0.72));
+  padding: 0.12em 0.14em;
+  border-radius: 4px;
+  background: rgb(8 11 18 / 0.42);
+  box-shadow:
+    inset 0 2px 6px rgb(0 0 0 / 0.72),
+    0 1px 0 rgb(255 244 214 / 0.08);
 }
 
 .mana-source-overlay__die {
   position: relative;
   display: block;
-  padding: 2px;
-  border-radius: 0.45em;
-  background: rgb(7 10 18 / 0.56);
-  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.78), 0 1px 0 rgb(255 244 214 / 0.1);
 }
 
-/* Carved 6-sided brass-bezeled die resting inside the stone altar trough. */
+/* Bold, immediately readable carved brass-bezeled die resting inside the unified Source tray. */
 .mana-source-overlay__die .mana-piece {
-  width: 2.85em;
-  height: 2.85em;
+  width: 3.65em;
+  height: 3.65em;
 }
 
-/* Black by day and gold by night: dimmed cube face with explicit sun-slash / crescent lock badge. */
+/* 5-6 dice dense state (multiplayer / Blitz): gently tighten so top HUD gap stays clear. */
+.mana-source-overlay[data-dense="true"] {
+  gap: 0.5em;
+  padding: 0.38em 0.54em 0.44em 0.68em;
+}
+
+.mana-source-overlay[data-dense="true"] .mana-source-overlay__dice {
+  gap: 0.42em;
+}
+
+.mana-source-overlay[data-dense="true"] .mana-source-overlay__die .mana-piece {
+  width: 3.35em;
+  height: 3.35em;
+}
+
+/* Black by day and gold by night: dimmed cube face with cleanly inset sun-slash / crescent lock seal. */
 .mana-source-overlay__die--depleted .mana-piece {
-  filter: saturate(0.32) brightness(0.56);
+  filter: saturate(0.28) brightness(0.54);
 }
 
 .mana-source-overlay__dormant-badge {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
+  right: 2px;
+  bottom: 2px;
   z-index: 4;
   display: grid;
   place-items: center;
-  width: 1.25em;
-  height: 1.25em;
-  min-width: 16px;
-  min-height: 16px;
+  width: 1.15em;
+  height: 1.15em;
+  min-width: 18px;
+  min-height: 18px;
   border-radius: 50%;
   background: var(--table-deep);
   border: 1px solid var(--brass-rim);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.82);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.85);
   pointer-events: none;
 }
 
@@ -121,13 +116,13 @@
   height: 72%;
 }
 
-/* Taken: only its recessed trough slot remains until it is rolled again. */
+/* Taken: deeply recessed empty stone dimple with ghosted mana silhouette. */
 .mana-source-overlay__die--gone .mana-piece__die-window {
-  background: rgb(10 14 24 / 0.56);
-  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.76);
+  background: rgb(8 11 18 / 0.65);
+  box-shadow: inset 0 3px 8px rgb(0 0 0 / 0.85);
 }
-.mana-source-overlay__die--gone .mana-piece__symbol { opacity: 0.2; }
-.mana-source-overlay__die--gone .mana-piece__bezel { opacity: 0.45; }
+.mana-source-overlay__die--gone .mana-piece__symbol { opacity: 0.18; }
+.mana-source-overlay__die--gone .mana-piece__bezel { opacity: 0.42; }
 
 /* Dice land one after the other when the game opens. */
 .mana-source-overlay--intro-reveal .mana-source-overlay__die { animation: die-land 0.4s var(--ease-out-expo) backwards; }
@@ -149,11 +144,26 @@
   from { transform: translateY(-1.2em) rotate(-540deg); }
 }
 
-/* P2-5: Crisp moonlight edge highlight on Black mana die in Night mode for instant silhouette contrast. */
+/* Night mode: pure moonlit silver-slate harmony (zero hue-rotate filter) with crisp Black die edge. */
+:root[data-time-of-day="night"] .mana-source-overlay {
+  box-shadow:
+    inset 0 1px 0 rgb(198 214 255 / 0.11),
+    inset 1px 0 0 rgb(198 214 255 / 0.08),
+    inset 0 -2px 6px rgb(2 4 10 / 0.68),
+    0 6px 22px rgb(4 6 14 / 0.76);
+}
+
+:root[data-time-of-day="night"] .mana-source-overlay__dice {
+  background: rgb(5 8 18 / 0.56);
+  box-shadow:
+    inset 0 2px 7px rgb(0 0 0 / 0.84),
+    0 1px 0 rgb(198 214 255 / 0.09);
+}
+
 :root[data-time-of-day="night"] .mana-source-overlay__die .mana-piece--black .mana-piece__die-window {
   box-shadow:
-    inset 0 0 0 1.5px rgb(196 208 238 / 0.55),
-    inset 0 2px 3px rgb(255 250 232 / 0.2),
+    inset 0 0 0 1.5px rgb(196 208 238 / 0.62),
+    inset 0 2px 3px rgb(255 250 232 / 0.24),
     inset 0 -2px 4px rgb(6 9 16 / 0.65);
 }
 
@@ -161,6 +171,28 @@
   0% { transform: translateY(0) scale(1); opacity: 1; }
   40% { transform: translateY(-0.55em) scale(1.16); opacity: 0.92; }
   100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+/* Guardrail for 960x640 / 1024x768 dense 5-6 dice trays so top HUD gap stays >= 440px for CombatPhaseTrack. */
+@media (max-width: 1100px) {
+  .mana-source-overlay[data-dense="true"] {
+    gap: 0.36em;
+    padding: 0.32em 0.42em 0.38em 0.52em;
+  }
+
+  .mana-source-overlay[data-dense="true"] .mana-source-overlay__label {
+    padding-right: 0.38em;
+    font-size: 1em;
+  }
+
+  .mana-source-overlay[data-dense="true"] .mana-source-overlay__dice {
+    gap: 0.28em;
+  }
+
+  .mana-source-overlay[data-dense="true"] .mana-source-overlay__die .mana-piece {
+    width: 2.85em;
+    height: 2.85em;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

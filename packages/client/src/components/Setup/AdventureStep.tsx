@@ -91,6 +91,7 @@ import {
   isVolkareScenario,
 } from "@mage-knight/shared";
 import { MAX_CUSTOM_DAY_NIGHT_PATTERN_LEN } from "../../rust";
+import type { MapShape } from "../../rust/generated/MapShape";
 import type { ScenarioMapDefaults, ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { observeElementsResize } from "../../utils/observeResize";
 import {
@@ -130,6 +131,9 @@ import {
   VARIANT_KEY_JUST_FAME,
   VARIANT_KEY_MAGICAL_SEALS,
   VARIANT_KEY_MEGAPOLIS,
+  VARIANT_KEY_NO_INTERACTIVE_SKILLS,
+  VARIANT_KEY_NO_INTERACTIVE_SPELLS,
+  VARIANT_KEY_NO_PVP_COMBAT,
   VARIANT_KEY_PURSUIT,
   VARIANT_KEY_RAMPAGE,
   VARIANT_KEY_RANDOM_CITIES,
@@ -146,6 +150,8 @@ import {
 import { VariantDetailCard } from "./VariantDetailCard";
 
 const DEFAULT_PREVIEW_ROUNDS = 6;
+export const HOVER_ENTER_DELAY_MS = 140;
+export const SCROLL_SUPPRESS_MS = 180;
 const HOVER_LEAVE_GRACE_MS = 80;
 const SCROLL_CUE_SHOW_THRESHOLD_PX = 36;
 const SCROLL_CUE_HIDE_THRESHOLD_PX = 8;
@@ -234,13 +240,14 @@ function VariantRow({
           <span className="setup-variant-row__impact">{entry.impactTag}</span>
           <button
             type="button"
-            className={`setup-variant-row__rules-btn ${isPinned ? "is-pinned" : ""}`}
+            className={`setup-variant-row__rules-btn setup-variant-row__rules-btn--icon ${isPinned ? "is-pinned" : ""}`}
             aria-label={`Read rules for ${entry.title}`}
             aria-pressed={isPinned}
+            title={`Read rules for ${entry.title}`}
             data-testid={`variant-rules-btn-${variantKey}`}
             onClick={() => onTogglePin(variantKey)}
           >
-            Rules
+            ?
           </button>
         </div>
       </div>
@@ -271,6 +278,7 @@ interface AdventureStepProps {
   readonly playerCount: number;
   readonly allowMultiplePlayers?: boolean;
   readonly mapTiles?: readonly ScenarioMapTile[];
+  readonly mapShape?: MapShape;
   readonly isLaunchable: boolean;
   readonly nextLabel?: string;
   readonly enabledExpansions?: readonly ExpansionId[];
@@ -362,6 +370,7 @@ export function AdventureStep({
   playerCount,
   allowMultiplePlayers = true,
   mapTiles,
+  mapShape,
   isLaunchable,
   nextLabel = "Take your seats",
   enabledExpansions,
@@ -452,7 +461,17 @@ export function AdventureStep({
   const [hoveredVariantKey, setHoveredVariantKey] = useState<VariantCatalogKey | null>(null);
   const [focusedVariantKey, setFocusedVariantKey] = useState<VariantCatalogKey | null>(null);
   const [pinnedVariantKey, setPinnedVariantKey] = useState<VariantCatalogKey | null>(null);
+  const isScrollingRef = useRef(false);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverEnterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearHoverEnterTimer = useCallback(() => {
+    if (hoverEnterTimerRef.current !== null) {
+      clearTimeout(hoverEnterTimerRef.current);
+      hoverEnterTimerRef.current = null;
+    }
+  }, []);
 
   const clearLeaveTimer = useCallback(() => {
     if (leaveTimerRef.current !== null) {
@@ -461,31 +480,53 @@ export function AdventureStep({
     }
   }, []);
 
+  const clearScrollTimer = useCallback(() => {
+    if (scrollTimerRef.current !== null) {
+      clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
+      clearHoverEnterTimer();
       clearLeaveTimer();
+      clearScrollTimer();
     };
-  }, [clearLeaveTimer]);
+  }, [clearHoverEnterTimer, clearLeaveTimer, clearScrollTimer]);
 
   const handleRowMouseEnter = useCallback(
     (key: VariantCatalogKey) => {
       clearLeaveTimer();
-      setHoveredVariantKey(key);
+      if (isScrollingRef.current) return;
+      clearHoverEnterTimer();
+      hoverEnterTimerRef.current = setTimeout(() => {
+        hoverEnterTimerRef.current = null;
+        if (!isScrollingRef.current) {
+          setHoveredVariantKey(key);
+        }
+      }, HOVER_ENTER_DELAY_MS);
     },
-    [clearLeaveTimer]
+    [clearHoverEnterTimer, clearLeaveTimer]
   );
 
   const handleRowMouseLeave = useCallback(() => {
+    clearHoverEnterTimer();
     clearLeaveTimer();
     leaveTimerRef.current = setTimeout(() => {
       setHoveredVariantKey(null);
       leaveTimerRef.current = null;
     }, HOVER_LEAVE_GRACE_MS);
-  }, [clearLeaveTimer]);
+  }, [clearHoverEnterTimer, clearLeaveTimer]);
 
-  const handleRowFocus = useCallback((key: VariantCatalogKey) => {
-    setFocusedVariantKey(key);
-  }, []);
+  const handleRowFocus = useCallback(
+    (key: VariantCatalogKey) => {
+      clearHoverEnterTimer();
+      clearLeaveTimer();
+      setFocusedVariantKey(key);
+    },
+    [clearHoverEnterTimer, clearLeaveTimer]
+  );
 
   const handleRowBlur = useCallback(
     (key: VariantCatalogKey, event: FocusEvent<HTMLElement>) => {
@@ -499,6 +540,7 @@ export function AdventureStep({
 
   const handleTogglePin = useCallback(
     (key: VariantCatalogKey) => {
+      clearHoverEnterTimer();
       clearLeaveTimer();
       setPinnedVariantKey((prev) => {
         if (prev === key) {
@@ -509,15 +551,16 @@ export function AdventureStep({
         return key;
       });
     },
-    [clearLeaveTimer]
+    [clearHoverEnterTimer, clearLeaveTimer]
   );
 
   const handleCloseDetailCard = useCallback(() => {
+    clearHoverEnterTimer();
     clearLeaveTimer();
     setPinnedVariantKey(null);
     setHoveredVariantKey(null);
     setFocusedVariantKey(null);
-  }, [clearLeaveTimer]);
+  }, [clearHoverEnterTimer, clearLeaveTimer]);
 
   const inspectedVariantKey = pinnedVariantKey ?? hoveredVariantKey ?? focusedVariantKey;
 
@@ -673,6 +716,236 @@ export function AdventureStep({
     volkareCampTile,
   ]);
 
+  const activeVariantChips = useMemo<
+    readonly { readonly id: string; readonly label: string; readonly onRemove: () => void }[]
+  >(() => {
+    const chips: { readonly id: string; readonly label: string; readonly onRemove: () => void }[] =
+      [];
+    if (rampageVariant !== undefined && rampageVariant !== RAMPAGE_VARIANT_NONE && onRampageVariantChange) {
+      chips.push({
+        id: VARIANT_KEY_RAMPAGE,
+        label: RAMPAGE_VARIANT_DISPLAY_NAMES[rampageVariant],
+        onRemove: () => onRampageVariantChange(RAMPAGE_VARIANT_NONE),
+      });
+    }
+    if (ambushVariant && onToggleAmbushVariant) {
+      chips.push({
+        id: VARIANT_KEY_AMBUSH,
+        label: VARIANT_LABEL_AMBUSH,
+        onRemove: onToggleAmbushVariant,
+      });
+    }
+    if (pursuitVariant && onTogglePursuitVariant) {
+      chips.push({
+        id: VARIANT_KEY_PURSUIT,
+        label: VARIANT_PURSUIT_LABEL,
+        onRemove: onTogglePursuitVariant,
+      });
+    }
+    if (interactiveCombatEnabled && onToggleInteractiveCombat) {
+      chips.push({
+        id: VARIANT_KEY_INTERACTIVE_COMBAT,
+        label: VARIANT_INTERACTIVE_COMBAT_LABEL,
+        onRemove: onToggleInteractiveCombat,
+      });
+    }
+    if (magicalSeals && onMagicalSealsChange) {
+      chips.push({
+        id: VARIANT_KEY_MAGICAL_SEALS,
+        label: `${VARIANT_LABEL_MAGICAL_SEALS} (${formatMagicalSealsLabel(magicalSeals)})`,
+        onRemove: () => onMagicalSealsChange(undefined),
+      });
+    }
+    if (ghostlyAttacks && onGhostlyAttacksChange) {
+      chips.push({
+        id: VARIANT_KEY_GHOSTLY_ATTACKS,
+        label: VARIANT_LABEL_GHOSTLY_ATTACKS,
+        onRemove: () => onGhostlyAttacksChange(false),
+      });
+    }
+    if (envyAndPity && onEnvyAndPityChange) {
+      chips.push({
+        id: VARIANT_KEY_ENVY_AND_PITY,
+        label: `${VARIANT_LABEL_ENVY_AND_PITY} (${formatEnvyAndPityLabel(envyAndPity)})`,
+        onRemove: () => onEnvyAndPityChange(undefined),
+      });
+    }
+    if (higherLevelStartEnabled && onToggleHigherLevelStart) {
+      chips.push({
+        id: VARIANT_KEY_HIGHER_LEVEL_START,
+        label: `Level ${higherLevelStartingLevel ?? 3} start`,
+        onRemove: onToggleHigherLevelStart,
+      });
+    }
+    if (draftAtStart && onToggleDraftAtStart) {
+      chips.push({
+        id: VARIANT_KEY_DRAFT_AT_START,
+        label: VARIANT_LABEL_DRAFT_AT_START,
+        onRemove: onToggleDraftAtStart,
+      });
+    }
+    if (actionUpgrades && onToggleActionUpgrades) {
+      chips.push({
+        id: VARIANT_KEY_ACTION_UPGRADES,
+        label: VARIANT_LABEL_ACTION_UPGRADES,
+        onRemove: onToggleActionUpgrades,
+      });
+    }
+    if (auctionHeroes && onToggleAuctionHeroes) {
+      chips.push({
+        id: VARIANT_KEY_AUCTION_HEROES,
+        label: VARIANT_LABEL_AUCTION_HEROES,
+        onRemove: onToggleAuctionHeroes,
+      });
+    }
+    if (controlOverOffers && onToggleControlOverOffers) {
+      chips.push({
+        id: VARIANT_KEY_CONTROL_OVER_OFFERS,
+        label: VARIANT_LABEL_CONTROL_OVER_OFFERS,
+        onRemove: onToggleControlOverOffers,
+      });
+    }
+    if (cityLevel !== undefined && onCityLevelChange) {
+      chips.push({
+        id: VARIANT_KEY_CITY_LEVEL,
+        label: `City level ${cityLevel}`,
+        onRemove: () => onCityLevelChange(undefined),
+      });
+    }
+    if (
+      !megapolisBlockedReason &&
+      megapolisMode &&
+      megapolisMode > 0 &&
+      megapolisLevel !== undefined &&
+      onMegapolisModeChange
+    ) {
+      chips.push({
+        id: VARIANT_KEY_MEGAPOLIS,
+        label: `${megapolisMode === 2 ? "2 Megapolises" : "1 Megapolis"} (L${megapolisLevel})`,
+        onRemove: () => onMegapolisModeChange(0),
+      });
+    }
+    if (volkareCampTile && volkareCampTile !== VOLKARE_CAMP_TILE_EXCLUDED && onVolkareCampTileChange) {
+      const optionLabel =
+        VARIANT_VOLKARE_CAMP_OPTIONS.find((opt) => opt.value === volkareCampTile)?.label ??
+        volkareCampTile;
+      chips.push({
+        id: VARIANT_KEY_VOLKARE_CAMP,
+        label: `${VARIANT_VOLKARE_CAMP_LABEL} (${optionLabel})`,
+        onRemove: () => onVolkareCampTileChange(VOLKARE_CAMP_TILE_EXCLUDED),
+      });
+    }
+    if (randomCities && onToggleRandomCities) {
+      chips.push({
+        id: VARIANT_KEY_RANDOM_CITIES,
+        label: VARIANT_LABEL_RANDOM_CITIES,
+        onRemove: onToggleRandomCities,
+      });
+    }
+    if (randomTileOrientation && onToggleRandomTileOrientation) {
+      chips.push({
+        id: VARIANT_KEY_RANDOM_TILE_ORIENTATION,
+        label: VARIANT_LABEL_RANDOM_TILE_ORIENTATION,
+        onRemove: onToggleRandomTileOrientation,
+      });
+    }
+    if (customMapModified && onResetCustomMap) {
+      chips.push({
+        id: VARIANT_KEY_CUSTOM_MAP,
+        label: "Custom map",
+        onRemove: onResetCustomMap,
+      });
+    }
+    if (dayNightSequence && dayNightSequence.mode !== DAY_NIGHT_MODE_STANDARD && onDayNightSequenceChange) {
+      const modeLabel =
+        DAY_NIGHT_MODE_OPTIONS.find((opt) => opt.mode === dayNightSequence.mode)?.label ??
+        dayNightSequence.mode;
+      chips.push({
+        id: VARIANT_KEY_DAY_NIGHT,
+        label: modeLabel,
+        onRemove: () => onDayNightSequenceChange({ mode: DAY_NIGHT_MODE_STANDARD }),
+      });
+    }
+    if (friendlyVariants && onToggleFriendlyVariant) {
+      if (friendlyVariants.friendlyMana) {
+        chips.push({
+          id: VARIANT_KEY_FRIENDLY_MANA,
+          label: VARIANT_LABEL_FRIENDLY_MANA,
+          onRemove: () => onToggleFriendlyVariant(VARIANT_KEY_FRIENDLY_MANA),
+        });
+      }
+      if (playerCount > 1) {
+        if (friendlyVariants.noInteractiveSpells) {
+          chips.push({
+            id: VARIANT_KEY_NO_INTERACTIVE_SPELLS,
+            label: VARIANT_LABEL_NO_INTERACTIVE_SPELLS,
+            onRemove: () => onToggleFriendlyVariant(VARIANT_KEY_NO_INTERACTIVE_SPELLS),
+          });
+        }
+        if (friendlyVariants.noInteractiveSkills) {
+          chips.push({
+            id: VARIANT_KEY_NO_INTERACTIVE_SKILLS,
+            label: VARIANT_LABEL_NO_INTERACTIVE_SKILLS,
+            onRemove: () => onToggleFriendlyVariant(VARIANT_KEY_NO_INTERACTIVE_SKILLS),
+          });
+        }
+        if (friendlyVariants.noPvpCombat) {
+          chips.push({
+            id: VARIANT_KEY_NO_PVP_COMBAT,
+            label: VARIANT_LABEL_NO_PVP_COMBAT,
+            onRemove: () => onToggleFriendlyVariant(VARIANT_KEY_NO_PVP_COMBAT),
+          });
+        }
+      }
+    }
+    return chips;
+  }, [
+    actionUpgrades,
+    ambushVariant,
+    auctionHeroes,
+    cityLevel,
+    controlOverOffers,
+    customMapModified,
+    dayNightSequence,
+    draftAtStart,
+    envyAndPity,
+    friendlyVariants,
+    ghostlyAttacks,
+    higherLevelStartEnabled,
+    higherLevelStartingLevel,
+    interactiveCombatEnabled,
+    magicalSeals,
+    megapolisBlockedReason,
+    megapolisLevel,
+    megapolisMode,
+    onCityLevelChange,
+    onDayNightSequenceChange,
+    onEnvyAndPityChange,
+    onGhostlyAttacksChange,
+    onMagicalSealsChange,
+    onMegapolisModeChange,
+    onRampageVariantChange,
+    onResetCustomMap,
+    onToggleActionUpgrades,
+    onToggleAmbushVariant,
+    onToggleAuctionHeroes,
+    onToggleControlOverOffers,
+    onToggleDraftAtStart,
+    onToggleFriendlyVariant,
+    onToggleHigherLevelStart,
+    onToggleInteractiveCombat,
+    onTogglePursuitVariant,
+    onToggleRandomCities,
+    onToggleRandomTileOrientation,
+    onVolkareCampTileChange,
+    playerCount,
+    pursuitVariant,
+    rampageVariant,
+    randomCities,
+    randomTileOrientation,
+    volkareCampTile,
+  ]);
+
   const activeVariantCount =
     activeLabelsByGroup[VARIANT_GROUP_COMBAT_THREATS].length +
     activeLabelsByGroup[VARIANT_GROUP_START_DECKBUILDING].length +
@@ -767,15 +1040,28 @@ export function AdventureStep({
         return remaining > SCROLL_CUE_SHOW_THRESHOLD_PX;
       });
     };
+    const onScroll = () => {
+      isScrollingRef.current = true;
+      clearHoverEnterTimer();
+      setHoveredVariantKey(null);
+      clearScrollTimer();
+      scrollTimerRef.current = setTimeout(() => {
+        isScrollingRef.current = false;
+        scrollTimerRef.current = null;
+      }, SCROLL_SUPPRESS_MS);
+      update();
+    };
     update();
-    el.addEventListener("scroll", update, { passive: true });
+    el.addEventListener("scroll", onScroll, { passive: true });
     const targets: Element[] = bodyEl ? [el, bodyEl] : [el];
     const stopObserving = observeElementsResize(targets, update);
     return () => {
-      el.removeEventListener("scroll", update);
+      el.removeEventListener("scroll", onScroll);
       stopObserving();
     };
   }, [
+    clearHoverEnterTimer,
+    clearScrollTimer,
     selectedScenarioKey,
     playerCount,
     enabledExpansions?.length,
@@ -991,7 +1277,9 @@ export function AdventureStep({
   return (
     <main className="setup-beat setup-adventure">
       {mapTiles ? (
-        <ScenarioMapPreview tiles={mapTiles}>{detailCardNode}</ScenarioMapPreview>
+        <ScenarioMapPreview tiles={mapTiles} mapShape={mapShape}>
+          {detailCardNode}
+        </ScenarioMapPreview>
       ) : detailCardNode ? (
         <div className="setup-adventure__map-frame">{detailCardNode}</div>
       ) : null}
@@ -1356,6 +1644,32 @@ export function AdventureStep({
                     </button>
                   )}
                 </div>
+
+                {activeVariantChips.length > 0 && (
+                  <div
+                    className="setup-variants-ribbon"
+                    data-testid="active-variants-ribbon"
+                    role="list"
+                    aria-label="Active variants"
+                  >
+                    {activeVariantChips.map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        role="listitem"
+                        className="setup-variants-ribbon__chip"
+                        data-testid={`active-variant-chip-${chip.id}`}
+                        aria-label={`Remove ${chip.label}`}
+                        onClick={chip.onRemove}
+                      >
+                        <span>{chip.label}</span>
+                        <span className="setup-variants-ribbon__remove" aria-hidden="true">
+                          ×
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {variantConflictNotice && (
                   <p
@@ -2409,11 +2723,13 @@ export function AdventureStep({
           </div>
         </section>
 
-        {canScrollOptionsDown && (
-          <div className="setup-feature__scroll-cue" aria-hidden="true">
-            <span>More options below</span>
-          </div>
-        )}
+        <div
+          className="setup-feature__scroll-cue"
+          data-visible={canScrollOptionsDown ? "true" : "false"}
+          aria-hidden="true"
+        >
+          <span>More options below</span>
+        </div>
       </div>
 
       {errorMessage && (

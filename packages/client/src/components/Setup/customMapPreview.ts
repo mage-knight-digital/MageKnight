@@ -33,6 +33,17 @@ const E_OFFSET: HexCoord = { q: 3, r: -2 };
 const SE_OFFSET: HexCoord = { q: 2, r: 1 };
 const TOUCHING_TILE_DISTANCE = 3;
 
+export const TILE_STARTING_A: TileId = "starting_a";
+const TILE_STARTING_B: TileId = "starting_b";
+const TILE_CORE_VOLKARE: TileId = "core_volkare";
+const TILE_PREFIX_STARTING = "starting_" as const;
+const TILE_PREFIX_COUNTRYSIDE = "countryside_" as const;
+const TILE_SUFFIX_CITY = "_city" as const;
+
+/** Exact counter-clockwise rotation that aligns Wedge coastlines symmetrically at ±30° from North. */
+export const WEDGE_UPRIGHT_ROTATION_RAD = -Math.atan(Math.sqrt(3) / 5);
+export const WEDGE_UPRIGHT_ROTATION_DEG = (WEDGE_UPRIGHT_ROTATION_RAD * 180) / Math.PI;
+
 const PREVIEW_COUNTRYSIDE_TILES: readonly TileId[] = [
   "countryside_1",
   "countryside_2",
@@ -379,6 +390,126 @@ function isLegalExploreSlot(
   return false;
 }
 
+function sortSlotsForCountryside(
+  slots: readonly TileSlot[],
+  shape: MapShapeId,
+  rowBounds: Map<number, readonly [number, number]>
+): TileSlot[] {
+  const openBounds = openMapColBounds(shape);
+  const openCenter2 = openBounds ? openBounds[0] + openBounds[1] : 0;
+
+  return [...slots].sort((a, b) => {
+    if (a.row !== b.row) return a.row - b.row;
+
+    // On Wedge maps, secure both left & right coastline slots first on incomplete
+    // countryside rows so core/city tiles fill the legal interior slots cleanly
+    // without pinching Row 3 into an hourglass/chimney.
+    if (shape === MAP_SHAPE_WEDGE) {
+      const aCoast = isCoastlineSlot(a, shape, rowBounds) ? 0 : 1;
+      const bCoast = isCoastlineSlot(b, shape, rowBounds) ? 0 : 1;
+      if (aCoast !== bCoast) return aCoast - bCoast;
+      const [aFirst, aLast] = rowBounds.get(a.row)!;
+      const [bFirst, bLast] = rowBounds.get(b.row)!;
+      const aDist = Math.abs(2 * a.column - aFirst - aLast);
+      const bDist = Math.abs(2 * b.column - bFirst - bLast);
+      if (aDist !== bDist) return aDist - bDist;
+      return a.column - b.column;
+    }
+
+    const aOff = Math.abs(2 * a.column - openCenter2);
+    const bOff = Math.abs(2 * b.column - openCenter2);
+    if (aOff !== bOff) return aOff - bOff;
+    return a.column - b.column;
+  });
+}
+
+function sortSlotsForCore(
+  slots: readonly TileSlot[],
+  shape: MapShapeId,
+  rowBounds: Map<number, readonly [number, number]>
+): TileSlot[] {
+  const openBounds = openMapColBounds(shape);
+  if (openBounds === null) {
+    return [...slots].sort((a, b) => {
+      if (a.row !== b.row) return a.row - b.row;
+      const [aFirst, aLast] = rowBounds.get(a.row)!;
+      const [bFirst, bLast] = rowBounds.get(b.row)!;
+      const aDist = Math.abs(2 * a.column - aFirst - aLast);
+      const bDist = Math.abs(2 * b.column - bFirst - bLast);
+      if (aDist !== bDist) return aDist - bDist;
+      return a.column - b.column;
+    });
+  }
+
+  // On Open 3/4/5 maps, fill Core/City tiles compactly by corridor centerline
+  // distance (2 * row + |2 * col - center2|) so frontier cities stay balanced
+  // near the spine instead of stranding a lone Red City peninsula on an outer flank.
+  const openCenter2 = openBounds[0] + openBounds[1];
+  return [...slots].sort((a, b) => {
+    const aOff = Math.abs(2 * a.column - openCenter2);
+    const bOff = Math.abs(2 * b.column - openCenter2);
+    const aDepth = 2 * a.row + aOff;
+    const bDepth = 2 * b.row + bOff;
+    if (aDepth !== bDepth) return aDepth - bDepth;
+    if (aOff !== bOff) return aOff - bOff;
+    if (a.row !== b.row) return a.row - b.row;
+    return a.column - b.column;
+  });
+}
+
+function pickNextSlotIndex(
+  remaining: readonly TileSlot[],
+  entry: { readonly tileId: TileId; readonly isCore: boolean },
+  remainingCoreCount: number,
+  shape: MapShapeId,
+  rowBounds: Map<number, readonly [number, number]>,
+  placed: readonly ScenarioMapTile[]
+): number {
+  const ordered = entry.isCore
+    ? sortSlotsForCore(remaining, shape, rowBounds)
+    : sortSlotsForCountryside(remaining, shape, rowBounds);
+
+  const legalSlots = ordered.filter((slot) =>
+    isLegalExploreSlot(slot.coord, entry.isCore, slot, shape, rowBounds, placed)
+  );
+  if (legalSlots.length === 0) return -1;
+
+  let chosen = legalSlots[0]!;
+
+  // On a Wedge summit row with 3 legal interior slots (e.g. Row 4 cols 1, 2, 3)
+  // and exactly 2 Core/City tiles remaining, choose the symmetrical outer wing
+  // pair (col 1 & col 3) so twin summit tiles balance symmetrically left-to-right.
+  if (shape === MAP_SHAPE_WEDGE && entry.isCore && remainingCoreCount === 2) {
+    const minRow = chosen.row;
+    const rowLegal = legalSlots
+      .filter((slot) => slot.row === minRow)
+      .sort((a, b) => a.column - b.column);
+    if (rowLegal.length === 3) {
+      chosen = rowLegal[0]!;
+    }
+  } else if (shape === MAP_SHAPE_WEDGE && entry.isCore && remainingCoreCount === 1) {
+    const minRow = chosen.row;
+    const rowLegal = legalSlots
+      .filter((slot) => slot.row === minRow)
+      .sort((a, b) => a.column - b.column);
+    // If the left wing (col 1) of a 3-slot interior row was just placed, pair it
+    // with the matching right wing (col 3) for exact bilateral symmetry.
+    const [rowFirst, rowLast] = rowBounds.get(minRow)!;
+    if (rowLast - rowFirst === 4 && rowLegal.length === 2) {
+      const hasRightWing = rowLegal.find((slot) => slot.column === rowLast - 1);
+      const hasCenter = rowLegal.find((slot) => slot.column === rowFirst + 2);
+      const leftWingPlaced = !remaining.some(
+        (slot) => slot.row === minRow && slot.column === rowFirst + 1
+      );
+      if (leftWingPlaced && hasRightWing && hasCenter) {
+        chosen = hasRightWing;
+      }
+    }
+  }
+
+  return remaining.findIndex((slot) => slot.key === chosen.key);
+}
+
 function tryGreedy(
   freeSlots: readonly TileSlot[],
   deck: readonly { readonly tileId: TileId; readonly isCore: boolean }[],
@@ -388,19 +519,31 @@ function tryGreedy(
 ): ScenarioMapTile[] | null {
   const remaining = [...freeSlots];
   const placed = [...initial];
+  let remainingCoreCount = deck.filter((entry) => entry.isCore).length;
+
   for (const entry of deck) {
-    const index = remaining.findIndex((slot) =>
-      isLegalExploreSlot(slot.coord, entry.isCore, slot, shape, rowBounds, placed)
+    const index = pickNextSlotIndex(
+      remaining,
+      entry,
+      remainingCoreCount,
+      shape,
+      rowBounds,
+      placed
     );
     if (index === -1) return null;
     const [slot] = remaining.splice(index, 1);
     placed.push({ tileId: entry.tileId, center: slot!.coord });
+    if (entry.isCore) {
+      remainingCoreCount -= 1;
+    }
   }
   return placed;
 }
 
 function backtrack(
-  freeSlots: readonly TileSlot[],
+  countrysideSlots: readonly TileSlot[],
+  coreSlots: readonly TileSlot[],
+  slotIndexByKey: ReadonlyMap<string, number>,
   deck: readonly { readonly tileId: TileId; readonly isCore: boolean }[],
   deckIdx: number,
   shape: MapShapeId,
@@ -414,28 +557,137 @@ function backtrack(
   const key = `${deckIdx}:${used.map((u) => (u ? "1" : "0")).join("")}`;
   if (failed.has(key)) return false;
 
-  for (let i = 0; i < freeSlots.length; i++) {
-    const slot = freeSlots[i]!;
+  const candidates = entry.isCore ? coreSlots : countrysideSlots;
+  for (const slot of candidates) {
+    const idx = slotIndexByKey.get(slot.key)!;
     if (
-      used[i] ||
+      used[idx] ||
       !isLegalExploreSlot(slot.coord, entry.isCore, slot, shape, rowBounds, placed)
     ) {
       continue;
     }
-    used[i] = true;
+    used[idx] = true;
     placed.push({ tileId: entry.tileId, center: slot.coord });
-    if (backtrack(freeSlots, deck, deckIdx + 1, shape, rowBounds, used, placed, failed)) {
+    if (
+      backtrack(
+        countrysideSlots,
+        coreSlots,
+        slotIndexByKey,
+        deck,
+        deckIdx + 1,
+        shape,
+        rowBounds,
+        used,
+        placed,
+        failed
+      )
+    ) {
       return true;
     }
     placed.pop();
-    used[i] = false;
+    used[idx] = false;
   }
   failed.add(key);
   return false;
 }
 
+export function isCityTileId(tileId: TileId): boolean {
+  return tileId.includes(TILE_SUFFIX_CITY) || tileId === TILE_CORE_VOLKARE;
+}
+
+export function isStartingTileId(tileId: TileId): boolean {
+  return tileId.startsWith(TILE_PREFIX_STARTING);
+}
+
+export function isCountrysideTileId(tileId: TileId): boolean {
+  return tileId.startsWith(TILE_PREFIX_COUNTRYSIDE);
+}
+
 /**
- * Compute an explore-ordered preview tile layout matching Rust `example_map`.
+ * Compute a symmetrical, explore-legal preview tile layout from explicit tile IDs.
+ */
+export function buildCanonicalMapPreview(
+  shape: MapShapeId,
+  countrysideTiles: readonly TileId[],
+  coreTiles: readonly TileId[],
+  startingTileOverride?: TileId
+): ScenarioMapTile[] {
+  const totalTiles = 1 + countrysideTiles.length + coreTiles.length;
+  const allSlots = generateSlots(shape, totalTiles);
+  const slotByKey = new Map(allSlots.map((slot) => [slot.key, slot]));
+  const rowBounds = buildRowBounds(allSlots);
+
+  const startingTile: TileId =
+    startingTileOverride ?? (shape === MAP_SHAPE_WEDGE ? TILE_STARTING_A : TILE_STARTING_B);
+  const initialDirs =
+    shape === MAP_SHAPE_WEDGE ? [NE_OFFSET, E_OFFSET] : [NE_OFFSET, E_OFFSET, SE_OFFSET];
+
+  const placed: ScenarioMapTile[] = [{ tileId: startingTile, center: { q: 0, r: 0 } }];
+  let csIndex = 0;
+  for (const offset of initialDirs) {
+    if (csIndex >= countrysideTiles.length) break;
+    const tileId = countrysideTiles[csIndex++]!;
+    placed.push({ tileId, center: offset });
+    const slot = slotByKey.get(coordKey(offset));
+    if (slot) slot.filled = true;
+  }
+
+  const remainingDeck = [
+    ...countrysideTiles.slice(csIndex).map((tileId) => ({ tileId, isCore: false })),
+    ...coreTiles.map((tileId) => ({ tileId, isCore: true })),
+  ];
+
+  const freeSlots = allSlots.filter((slot) => !slot.filled);
+  const greedy = tryGreedy(freeSlots, remainingDeck, placed, shape, rowBounds);
+  if (greedy) return greedy;
+
+  const countrysideSlots = sortSlotsForCountryside(freeSlots, shape, rowBounds);
+  const coreSlots = sortSlotsForCore(freeSlots, shape, rowBounds);
+  const slotIndexByKey = new Map(freeSlots.map((slot, index) => [slot.key, index]));
+
+  const btPlaced = [...placed];
+  const used = freeSlots.map(() => false);
+  const failed = new Set<string>();
+  const solved = backtrack(
+    countrysideSlots,
+    coreSlots,
+    slotIndexByKey,
+    remainingDeck,
+    0,
+    shape,
+    rowBounds,
+    used,
+    btPlaced,
+    failed
+  );
+  if (!solved) {
+    throw new Error(
+      `No valid explore-ordered preview layout for ${shape} (countryside=${countrysideTiles.length}, core+city=${coreTiles.length}).`
+    );
+  }
+  return btPlaced;
+}
+
+/**
+ * Re-lay out an engine scenario's exact tile IDs onto canonical symmetrical Wedge
+ * or compact Open preview slots while preserving scenario-specific city colors.
+ */
+export function buildCanonicalScenarioPreview(
+  shape: MapShapeId,
+  scenarioTiles: readonly ScenarioMapTile[]
+): ScenarioMapTile[] {
+  const starting = scenarioTiles.find((t) => isStartingTileId(t.tileId))?.tileId;
+  const countryside = scenarioTiles
+    .filter((t) => isCountrysideTileId(t.tileId))
+    .map((t) => t.tileId);
+  const coreAndCities = scenarioTiles
+    .filter((t) => !isStartingTileId(t.tileId) && !isCountrysideTileId(t.tileId))
+    .map((t) => t.tileId);
+  return buildCanonicalMapPreview(shape, countryside, coreAndCities, starting);
+}
+
+/**
+ * Compute an explore-ordered preview tile layout for custom map settings.
  */
 export function buildCustomMapPreview(
   shape: MapShapeId,
@@ -443,58 +695,122 @@ export function buildCustomMapPreview(
   coreCount: number,
   cityCount: number
 ): ScenarioMapTile[] {
-  const totalTiles = 1 + countrysideCount + coreCount + cityCount;
-  const allSlots = generateSlots(shape, totalTiles);
-  const slotByKey = new Map(allSlots.map((slot) => [slot.key, slot]));
-  const rowBounds = buildRowBounds(allSlots);
-
-  const startingTile: TileId = shape === MAP_SHAPE_WEDGE ? "starting_a" : "starting_b";
-  const initialDirs = shape === MAP_SHAPE_WEDGE ? [NE_OFFSET, E_OFFSET] : [NE_OFFSET, E_OFFSET, SE_OFFSET];
-
   const countryside = PREVIEW_COUNTRYSIDE_TILES.slice(0, countrysideCount);
   const core = [
     ...PREVIEW_CORE_TILES.slice(0, coreCount),
     ...PREVIEW_CITY_TILES.slice(0, cityCount),
   ];
+  return buildCanonicalMapPreview(shape, countryside, core);
+}
 
-  const placed: ScenarioMapTile[] = [{ tileId: startingTile, center: { q: 0, r: 0 } }];
-  let csIndex = 0;
-  for (const offset of initialDirs) {
-    if (csIndex >= countryside.length) break;
-    const tileId = countryside[csIndex++]!;
-    placed.push({ tileId, center: offset });
-    const slot = slotByKey.get(coordKey(offset));
-    if (slot) slot.filled = true;
+/**
+ * Compute subtle unfilled terminal/boundary slots to draw as cartographic ghost
+ * 7-hex silhouettes behind the placed preview tiles.
+ */
+export function getPreviewGhostSlots(
+  shape: MapShapeId,
+  placedTiles: readonly ScenarioMapTile[]
+): readonly HexCoord[] {
+  if (placedTiles.length === 0) return [];
+  const allSlots = generateSlots(shape, placedTiles.length + 6);
+  const rowBounds = buildRowBounds(allSlots);
+  const placedKeys = new Set(placedTiles.map((tile) => coordKey(tile.center)));
+
+  let maxPlacedRow = 0;
+  for (const slot of allSlots) {
+    if (placedKeys.has(slot.key) && slot.row > maxPlacedRow) {
+      maxPlacedRow = slot.row;
+    }
+  }
+  if (maxPlacedRow === 0) return [];
+
+  if (shape === MAP_SHAPE_WEDGE) {
+    const ghosts: HexCoord[] = [];
+    for (const slot of allSlots) {
+      if (slot.row === 0 || slot.row > maxPlacedRow || placedKeys.has(slot.key)) continue;
+      // On the terminal row, show unfilled interior slots (never wider unplaced coastlines
+      // that would artificially expand the framed Wedge width).
+      if (slot.row === maxPlacedRow && isCoastlineSlot(slot, shape, rowBounds)) continue;
+      if (placedTiles.some((tile) => isTouching(tile.center, slot.coord))) {
+        ghosts.push(slot.coord);
+      }
+    }
+    return ghosts;
   }
 
-  const remainingDeck = [
-    ...countryside.slice(csIndex).map((tileId) => ({ tileId, isCore: false })),
-    ...core.map((tileId) => ({ tileId, isCore: true })),
-  ];
+  // Open 3/4/5: show unfilled corridor slots on the frontier rows that touch placed tiles
+  const minFrontierRow = Math.max(1, maxPlacedRow - 1);
+  return allSlots
+    .filter(
+      (slot) =>
+        slot.row >= minFrontierRow &&
+        slot.row <= maxPlacedRow &&
+        !placedKeys.has(slot.key) &&
+        placedTiles.some((tile) => isTouching(tile.center, slot.coord))
+    )
+    .map((slot) => slot.coord);
+}
 
-  const freeSlots = allSlots
-    .filter((slot) => !slot.filled)
-    .sort((a, b) => {
-      if (a.row !== b.row) return a.row - b.row;
-      const [aFirst, aLast] = rowBounds.get(a.row)!;
-      const [bFirst, bLast] = rowBounds.get(b.row)!;
-      const aDist = Math.abs(2 * a.column - aFirst - aLast);
-      const bDist = Math.abs(2 * b.column - bFirst - bLast);
-      if (aDist !== bDist) return aDist - bDist;
-      return a.column - b.column;
+/**
+ * Compute start & end hex-coord rays for Wedge coastline rails or Open corridor rails.
+ */
+export function getPreviewBoundaryRays(
+  shape: MapShapeId,
+  placedTiles: readonly ScenarioMapTile[]
+): readonly {
+  readonly from: HexCoord;
+  readonly to: HexCoord;
+  readonly side: "left" | "right";
+}[] {
+  if (placedTiles.length === 0) return [];
+  const allSlots = generateSlots(shape, placedTiles.length + 6);
+  const placedKeys = new Set(placedTiles.map((tile) => coordKey(tile.center)));
+
+  let maxPlacedRow = 1;
+  for (const slot of allSlots) {
+    if (placedKeys.has(slot.key) && slot.row > maxPlacedRow) {
+      maxPlacedRow = slot.row;
+    }
+  }
+
+  if (shape === MAP_SHAPE_WEDGE) {
+    const reach = Math.max(2, maxPlacedRow);
+    return [
+      {
+        from: { q: 0, r: 0 },
+        to: { q: NE_OFFSET.q * reach, r: NE_OFFSET.r * reach },
+        side: "left",
+      },
+      {
+        from: { q: 0, r: 0 },
+        to: { q: E_OFFSET.q * reach, r: E_OFFSET.r * reach },
+        side: "right",
+      },
+    ];
+  }
+
+  const bounds = openMapColBounds(shape);
+  if (!bounds) return [];
+  const [minCol, maxCol] = bounds;
+
+  const leftSlots = allSlots.filter((s) => s.column === minCol && s.row <= maxPlacedRow + 1);
+  const rightSlots = allSlots.filter((s) => s.column === maxCol && s.row <= maxPlacedRow + 1);
+  const rays: { readonly from: HexCoord; readonly to: HexCoord; readonly side: "left" | "right" }[] =
+    [];
+
+  if (leftSlots.length >= 2) {
+    rays.push({
+      from: leftSlots[0]!.coord,
+      to: leftSlots[leftSlots.length - 1]!.coord,
+      side: "left",
     });
-
-  const greedy = tryGreedy(freeSlots, remainingDeck, placed, shape, rowBounds);
-  if (greedy) return greedy;
-
-  const btPlaced = [...placed];
-  const used = freeSlots.map(() => false);
-  const failed = new Set<string>();
-  const solved = backtrack(freeSlots, remainingDeck, 0, shape, rowBounds, used, btPlaced, failed);
-  if (!solved) {
-    throw new Error(
-      `No valid explore-ordered preview layout for ${shape} (countryside=${countrysideCount}, core=${coreCount}, city=${cityCount}).`
-    );
   }
-  return btPlaced;
+  if (rightSlots.length >= 2) {
+    rays.push({
+      from: rightSlots[0]!.coord,
+      to: rightSlots[rightSlots.length - 1]!.coord,
+      side: "right",
+    });
+  }
+  return rays;
 }

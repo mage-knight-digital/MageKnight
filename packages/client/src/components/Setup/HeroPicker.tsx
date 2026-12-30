@@ -3,19 +3,210 @@
  * joining a room, and the lobby.
  */
 
-import type { FocusEvent } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type FocusEvent,
+} from "react";
+import { createPortal } from "react-dom";
 import type { HeroId, TeamId } from "@mage-knight/shared";
 import { TEAM_A, TEAM_B, TEAM_LABELS } from "@mage-knight/shared";
 import { getManaIconUrl } from "../../assets/assetPaths";
+import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
+import type { CardId } from "../../rust/types";
+import {
+  getCardSpriteData,
+  getCardSpriteStyle,
+  isAtlasLoaded,
+  loadAtlas,
+  subscribeAtlasLoaded,
+} from "../../utils/cardAtlas";
+import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { HeroHexFace, HeroTile } from "./HeroTile";
-import { MANA_LABEL, metaFor, openingSentences } from "./heroMeta";
+import {
+  MANA_LABEL,
+  metaFor,
+  openingSentences,
+  type HeroSignatureCard,
+} from "./heroMeta";
 import type { SeatRow } from "./seats";
 
-const LORE_LENGTH = 280;
+const LORE_LENGTH = 185;
+const SIGNATURE_THUMB_RENDER_HEIGHT = 112;
+const SIGNATURE_ZOOM_HEIGHT = 340;
 
 /** A click focuses a button too, but then the pointer already says what to show. */
 function isKeyboardFocus(event: FocusEvent<HTMLElement>): boolean {
   return event.currentTarget.matches(":focus-visible");
+}
+
+function subscribeServerAtlas(): boolean {
+  return false;
+}
+
+interface SignatureCardArtProps {
+  readonly cardId: CardId;
+  readonly name: string;
+  readonly renderHeight: number;
+  readonly keyPrefix: string;
+  readonly atlasReady: boolean;
+  readonly className: string;
+  readonly fitContainer?: boolean;
+}
+
+function SignatureCardArt({
+  cardId,
+  name,
+  renderHeight,
+  keyPrefix,
+  atlasReady,
+  className,
+  fitContainer = false,
+}: SignatureCardArtProps) {
+  const spriteData = atlasReady ? getCardSpriteData(cardId) : null;
+  const { useWarmedCanvas, isAwaitingSheet, spriteSrc, displayWidth, canvasRef } =
+    useWarmedSpriteCanvas(spriteData, `${keyPrefix}:${cardId}`, renderHeight, CARD_ASPECT, true, true);
+  const fallbackSpriteStyle =
+    atlasReady && !useWarmedCanvas && !isAwaitingSheet
+      ? getCardSpriteStyle(cardId, renderHeight)
+      : null;
+  const isLoading = !atlasReady || isAwaitingSheet;
+
+  let artStyle: CSSProperties | undefined;
+  if (fallbackSpriteStyle) {
+    artStyle = fallbackSpriteStyle;
+  } else if (!fitContainer) {
+    artStyle = { width: `${displayWidth}px`, height: `${renderHeight}px` };
+  }
+
+  return (
+    <span
+      className={`${className}${isLoading ? " is-loading" : ""}`}
+      style={artStyle}
+      role="img"
+      aria-label={name}
+      aria-busy={isLoading || undefined}
+      data-sprite-src={spriteSrc}
+      data-card-art={cardId}
+    >
+      {useWarmedCanvas && (
+        <canvas ref={canvasRef} className="setup-sig-card__canvas" />
+      )}
+    </span>
+  );
+}
+
+interface SignatureCardZoomModalProps {
+  readonly card: HeroSignatureCard;
+  readonly isExpansionInactive: boolean;
+  readonly atlasReady: boolean;
+  readonly onClose: () => void;
+}
+
+function SignatureCardZoomModal({
+  card,
+  isExpansionInactive,
+  atlasReady,
+  onClose,
+}: SignatureCardZoomModalProps) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  const modal = (
+    <div
+      className="setup-sig-zoom-backdrop"
+      data-testid="signature-card-zoom"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${card.name} card details`}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div className="setup-sig-zoom">
+        <div className="setup-sig-zoom__art-wrap">
+          <SignatureCardArt
+            cardId={card.cardId}
+            name={card.name}
+            renderHeight={SIGNATURE_ZOOM_HEIGHT}
+            keyPrefix="sig-zoom"
+            atlasReady={atlasReady}
+            className="setup-sig-zoom__art"
+          />
+        </div>
+
+        <div className="setup-sig-zoom__details">
+          <div className="setup-sig-zoom__head">
+            <div className="setup-sig-zoom__title-row">
+              <img
+                className="setup-sig-card__mana"
+                src={getManaIconUrl(card.manaColor, "glossy")}
+                alt=""
+                aria-hidden="true"
+              />
+              <h2 className="setup-sig-zoom__title">{card.name}</h2>
+            </div>
+            <button
+              type="button"
+              className="setup-variant-ledger__close"
+              data-testid="signature-card-zoom-close"
+              aria-label={`Close ${card.name} preview`}
+              onClick={onClose}
+            >
+              <span aria-hidden="true">×</span>
+              <span>Close</span>
+            </button>
+          </div>
+
+          <div className="setup-sig-zoom__meta">
+            <span className="setup-sig-card__replaces">{card.replacesLabel}</span>
+            {card.expansionNote && (
+              <span className="setup-hero-profile__card-note">
+                {isExpansionInactive ? `${card.expansionNote} off` : card.expansionNote}
+              </span>
+            )}
+          </div>
+
+          <dl className="setup-sig-zoom__effects">
+            <div>
+              <dt className="setup-sig-card__tier">Basic</dt>
+              <dd>{card.basicSummary}</dd>
+            </div>
+            <div>
+              <dt className={`setup-sig-card__tier setup-sig-card__tier--${card.manaColor}`}>
+                Powered
+              </dt>
+              <dd>{card.poweredSummary}</dd>
+            </div>
+          </dl>
+
+          {isExpansionInactive && (
+            <p className="setup-sig-zoom__inactive-note">
+              Enable The Lost Legion expansion in Adventure setup to include this card in your
+              starting deck.
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  if (typeof document !== "undefined") {
+    return createPortal(modal, document.body);
+  }
+  return modal;
 }
 
 interface HeroIntroProps {
@@ -34,7 +225,7 @@ interface HeroIntroProps {
   readonly isLostLegionEnabled?: boolean;
 }
 
-/** Who the hero is, with mechanical profile and selection status. */
+/** Who the hero is, with mechanical profile, visual signature cards, and selection status. */
 export function HeroIntro({
   heroId,
   isSeated = false,
@@ -45,6 +236,25 @@ export function HeroIntro({
   isLostLegionEnabled = true,
 }: HeroIntroProps) {
   const hero = metaFor(heroId);
+  const atlasReady = useSyncExternalStore(
+    subscribeAtlasLoaded,
+    isAtlasLoaded,
+    subscribeServerAtlas,
+  );
+  const [zoomState, setZoomState] = useState<{
+    readonly heroId: HeroId;
+    readonly cardId: CardId;
+  } | null>(null);
+
+  useEffect(() => {
+    void loadAtlas();
+  }, []);
+
+  const zoomedCard =
+    zoomState?.heroId === heroId
+      ? hero.signatureCards.find((card) => card.cardId === zoomState.cardId) ?? null
+      : null;
+
   return (
     <section className="setup-feature setup-feature--hero" aria-label={`${hero.name} profile`}>
       <div className="setup-hero__head">
@@ -124,31 +334,75 @@ export function HeroIntro({
         </dl>
 
         <div className="setup-hero-profile__cards">
-          <span className="setup-hero-profile__label">Signature cards</span>
-          <ul className="setup-hero-profile__card-list">
+          <div className="setup-hero-profile__cards-head">
+            <span className="setup-hero-profile__label">Signature cards</span>
+            <span className="setup-hero-profile__cards-hint">Click a card to enlarge</span>
+          </div>
+          <ul
+            className="setup-hero-profile__card-list"
+            data-card-count={hero.signatureCards.length}
+          >
             {hero.signatureCards.map((card) => {
               const isExpansionInactive = Boolean(card.expansionNote) && !isLostLegionEnabled;
               return (
-                <li
-                  key={card.name}
-                  className={
-                    isExpansionInactive
-                      ? "setup-hero-profile__card setup-hero-profile__card--inactive"
-                      : "setup-hero-profile__card"
-                  }
-                  data-testid={isExpansionInactive ? "signature-card-inactive" : undefined}
-                  title={
-                    isExpansionInactive
-                      ? `${card.name} is inactive — enable The Lost Legion expansion in Adventure setup to include this card.`
-                      : undefined
-                  }
-                >
-                  <span>{card.name}</span>
-                  {card.expansionNote && (
-                    <span className="setup-hero-profile__card-note">
-                      {isExpansionInactive ? `${card.expansionNote} off` : card.expansionNote}
+                <li key={card.cardId} className="setup-hero-profile__card-item">
+                  <button
+                    type="button"
+                    className={`setup-sig-card${isExpansionInactive ? " setup-sig-card--inactive" : ""}`}
+                    data-card-id={card.cardId}
+                    data-testid={
+                      isExpansionInactive
+                        ? "signature-card-inactive"
+                        : `signature-card-${card.cardId}`
+                    }
+                    aria-label={`Inspect ${card.name} signature card`}
+                    title={
+                      isExpansionInactive
+                        ? `${card.name} is inactive — enable The Lost Legion expansion in Adventure setup to include this card.`
+                        : `Click to view full ${card.name} card`
+                    }
+                    onClick={() => setZoomState({ heroId, cardId: card.cardId })}
+                  >
+                    <span className="setup-sig-card__thumb-wrap">
+                      <SignatureCardArt
+                        cardId={card.cardId}
+                        name={card.name}
+                        renderHeight={SIGNATURE_THUMB_RENDER_HEIGHT}
+                        keyPrefix="sig-thumb"
+                        atlasReady={atlasReady}
+                        className="setup-sig-card__thumb"
+                        fitContainer
+                      />
                     </span>
-                  )}
+
+                    <span className="setup-sig-card__body">
+                      <span className="setup-sig-card__head">
+                        <span className="setup-sig-card__name">{card.name}</span>
+                        <img
+                          className="setup-sig-card__mana"
+                          src={getManaIconUrl(card.manaColor, "glossy")}
+                          alt=""
+                          aria-hidden="true"
+                        />
+                        <span className="setup-sig-card__replaces">{card.replacesLabel}</span>
+                        {card.expansionNote && (
+                          <span className="setup-hero-profile__card-note">
+                            {isExpansionInactive ? `${card.expansionNote} off` : card.expansionNote}
+                          </span>
+                        )}
+                      </span>
+                      <span className="setup-sig-card__effect">
+                        <span className="setup-sig-card__tier">Basic</span>
+                        <span className="setup-sig-card__text">{card.basicSummary}</span>
+                      </span>
+                      <span className="setup-sig-card__effect setup-sig-card__effect--powered">
+                        <span className={`setup-sig-card__tier setup-sig-card__tier--${card.manaColor}`}>
+                          Powered
+                        </span>
+                        <span className="setup-sig-card__text">{card.poweredSummary}</span>
+                      </span>
+                    </span>
+                  </button>
                 </li>
               );
             })}
@@ -159,6 +413,15 @@ export function HeroIntro({
       </div>
 
       <p className="setup-feature__premise">{openingSentences(hero.flavor, LORE_LENGTH)}</p>
+
+      {zoomedCard && (
+        <SignatureCardZoomModal
+          card={zoomedCard}
+          isExpansionInactive={Boolean(zoomedCard.expansionNote) && !isLostLegionEnabled}
+          atlasReady={atlasReady}
+          onClose={() => setZoomState(null)}
+        />
+      )}
     </section>
   );
 }

@@ -25,7 +25,7 @@ import {
   getLevelStats,
 } from "@mage-knight/shared";
 import { mountInDom, type MountedDom } from "../../../../__tests__/helpers/domTestHarness";
-import { AdventureStep } from "../AdventureStep";
+import { AdventureStep, HOVER_ENTER_DELAY_MS } from "../AdventureStep";
 import { MarchReview } from "../MarchReview";
 import {
   SETUP_CATEGORY_LABELS,
@@ -269,18 +269,21 @@ describe("Setup Variants Encyclopedia & Flow Clarity (Pass 2 Wave 1)", () => {
     }
   });
 
-  it("shows VariantDetailCard on hover, focus, and Rules pin inside the map frame, and dismisses on Close or Escape", () => {
+  it("shows VariantDetailCard on hover, focus, and Rules pin inside the map frame, and dismisses on Close or Escape", async () => {
     const dom = mountInDom(<SetupScreen scenarioFilter={SETUP_FILTER_HOTSEAT} />);
     try {
       // Unmounted by default so map stays pristine
       expect(dom.query('[data-testid="variant-detail-card"]')).toBeNull();
 
-      // Hover Rampage! row -> Rulebook Ledger mounts inside .setup-adventure__map-frame with comparison table
+      // Hover Rampage! row -> Rulebook Ledger mounts inside .setup-adventure__map-frame after hover-intent delay
       const rampageRow = dom.query(`[data-variant-row="${VARIANT_KEY_RAMPAGE}"]`)!;
       act(() => {
         rampageRow.dispatchEvent(
           new dom.happyWindow.MouseEvent("mouseover", { bubbles: true }) as unknown as Event
         );
+      });
+      await act(async () => {
+        await new Promise((resolveTimer) => setTimeout(resolveTimer, HOVER_ENTER_DELAY_MS + 25));
       });
       const card = dom.query('[data-testid="variant-detail-card"]');
       expect(card).not.toBeNull();

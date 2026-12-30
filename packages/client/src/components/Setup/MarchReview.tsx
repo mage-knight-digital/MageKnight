@@ -54,6 +54,7 @@ import {
   getNonStandardDayNightSequence,
   hasCustomMapOverride,
 } from "@mage-knight/shared";
+import type { MapShape } from "../../rust/generated/MapShape";
 import type { ScenarioMapTile } from "../../rust/generated/scenarioMaps";
 import { observeElementsResize } from "../../utils/observeResize";
 import { HeroHexFace, HeroTile } from "./HeroTile";
@@ -104,6 +105,7 @@ interface MarchReviewProps {
   readonly seats: readonly (HeroId | null)[];
   readonly teams?: readonly TeamId[];
   readonly mapTiles: readonly ScenarioMapTile[] | undefined;
+  readonly mapShape?: MapShape;
   readonly enabledExpansions?: readonly ExpansionId[];
   readonly dayNightSequence?: DayNightSequenceConfig;
   readonly balancedDevelopment?: boolean;
@@ -145,6 +147,7 @@ export function MarchReview({
   seats,
   teams,
   mapTiles,
+  mapShape,
   enabledExpansions = [],
   dayNightSequence,
   balancedDevelopment = false,
@@ -609,7 +612,7 @@ export function MarchReview({
         </button>
       </div>
 
-      {mapTiles && <ScenarioMapPreview tiles={mapTiles} />}
+      {mapTiles && <ScenarioMapPreview tiles={mapTiles} mapShape={mapShape} />}
     </div>
   );
 }

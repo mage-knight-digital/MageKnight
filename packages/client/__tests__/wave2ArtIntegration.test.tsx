@@ -123,7 +123,7 @@ describe("Wave 2: Nano Banana UI Art Integration", () => {
 
       const setupCss = readFileSync(resolve(srcRoot, "components/Setup/SetupScreen.css"), "utf8");
       expect(setupCss).toContain("var(--ui-setup-plaque)");
-      expect(setupCss).toContain("padding-bottom: 4.65rem");
+      expect(setupCss).toContain("padding: clamp(0.5rem, 1.8vh, 1.3rem) 0.55rem 2.8rem 0.25rem;");
 
       const siteCss = readFileSync(resolve(srcRoot, "components/SitePanel/SitePanel.css"), "utf8");
       expect(siteCss).toContain("var(--ui-site-pedestal)");

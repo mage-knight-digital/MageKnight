@@ -7,7 +7,9 @@ import {
   ALL_HEROES,
   BASE_HEROES,
   HERO_ARYTHEA,
+  HERO_KRANG,
   HERO_TOVAK,
+  HERO_WOLFHAWK,
   MANA_BLACK,
   MANA_BLUE,
   MANA_GOLD,
@@ -75,13 +77,14 @@ describe("Wave 1: Game Identity, Atmosphere, Setup & HUD Craft", () => {
       expect(html).toContain("Local Hotseat");
     });
 
-    it("provides canonical mechanical profiles and two signature cards for every hero", () => {
+    it("provides canonical mechanical profiles and complete signature cards for every hero", () => {
       for (const heroId of ALL_HEROES) {
         const meta = metaFor(heroId);
         expect(meta.baseArmor).toBe(HERO_BASE_ARMOR);
         expect(meta.handLimit).toBe(HERO_BASE_HAND_LIMIT);
         expect(meta.startingDeckSize).toBe(HERO_STARTING_DECK_SIZE);
-        expect(meta.signatureCards).toHaveLength(2);
+        const expectedCount = heroId === HERO_WOLFHAWK || heroId === HERO_KRANG ? 3 : 2;
+        expect(meta.signatureCards).toHaveLength(expectedCount);
         expect(meta.playstyle.length).toBeGreaterThan(20);
       }
     });

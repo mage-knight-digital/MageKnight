@@ -182,6 +182,8 @@ import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
 import { MEGAPOLIS_BLOCKED_BY_VOLKARE_CAMP_REASON } from "./variantCatalog";
 import {
+  TILE_STARTING_A,
+  buildCanonicalScenarioPreview,
   buildCustomMapPreview,
   defaultSettingsFromScenario,
   diffCustomMapConfig,
@@ -189,6 +191,7 @@ import {
   validateCustomMapConfig,
   type ResolvedMapSettings,
 } from "./customMapPreview";
+import type { MapShape } from "../../rust/generated/MapShape";
 import {
   SCENARIO_MAPS,
   SCENARIO_MAP_DEFAULTS,
@@ -1509,18 +1512,43 @@ export function SetupScreen({
     supportsCompetitiveGlades && competitiveGlades,
     supportsEpicDruidNights && epicDruidNights
   );
-  const mapTiles = useMemo(
-    () =>
-      effectiveCustomMapOverride && effectiveCustomMapSettings && customMapError === null
-        ? buildCustomMapPreview(
-            effectiveCustomMapSettings.mapShape,
-            effectiveCustomMapSettings.countrysideTileCount,
-            effectiveCustomMapSettings.coreTileCount,
-            effectiveCustomMapSettings.cityTileCount
-          )
-        : defaultMapTiles,
-    [effectiveCustomMapOverride, effectiveCustomMapSettings, customMapError, defaultMapTiles]
-  );
+  const effectiveMapShape: MapShape | undefined =
+    effectiveCustomMapOverride && effectiveCustomMapSettings && customMapError === null
+      ? effectiveCustomMapSettings.mapShape
+      : scenarioMapDefaults
+        ? scenarioMapDefaults.mapShape
+        : defaultMapTiles?.[0]?.tileId === TILE_STARTING_A
+          ? MAP_SHAPE_WEDGE
+          : undefined;
+  const mapTiles = useMemo(() => {
+    if (effectiveCustomMapOverride && effectiveCustomMapSettings && customMapError === null) {
+      return buildCustomMapPreview(
+        effectiveCustomMapSettings.mapShape,
+        effectiveCustomMapSettings.countrysideTileCount,
+        effectiveCustomMapSettings.coreTileCount,
+        effectiveCustomMapSettings.cityTileCount
+      );
+    }
+    if (!defaultMapTiles) return undefined;
+    if (scenarioMapDefaults) {
+      if (!scenarioMapDefaults.allowsCustomMap) {
+        return defaultMapTiles;
+      }
+      const shapeId = normalizeMapShapeId(scenarioMapDefaults.mapShape);
+      return shapeId ? buildCanonicalScenarioPreview(shapeId, defaultMapTiles) : defaultMapTiles;
+    }
+    // Training drills (Wedge): apply canonical balanced Wedge ordering too.
+    if (defaultMapTiles[0]?.tileId === TILE_STARTING_A) {
+      return buildCanonicalScenarioPreview(MAP_SHAPE_WEDGE, defaultMapTiles);
+    }
+    return defaultMapTiles;
+  }, [
+    effectiveCustomMapOverride,
+    effectiveCustomMapSettings,
+    customMapError,
+    defaultMapTiles,
+    scenarioMapDefaults,
+  ]);
 
   const resizeSeats = useCallback(
     (count: number, expansions = effectiveExpansions) => {
@@ -2086,6 +2114,7 @@ export function SetupScreen({
           playerCount={playerCount}
           allowMultiplePlayers={scenarioFilter !== SETUP_FILTER_SOLO}
           mapTiles={mapTiles}
+          mapShape={effectiveMapShape}
           isLaunchable={isLaunchable}
           nextLabel={
             effectiveAuctionHeroes
@@ -2234,6 +2263,7 @@ export function SetupScreen({
           onToggleRandomizeTeams={
             isCurrentTeamScenario && isOnlineCreate ? handleToggleRandomizeTeams : undefined
           }
+          onBack={() => setStep(SETUP_STEP_ADVENTURE)}
           onNext={enterMarchOrCreate}
         />
       )}
@@ -2244,6 +2274,7 @@ export function SetupScreen({
           seats={selectedHeroes}
           teams={isCurrentTeamScenario ? selectedTeams : undefined}
           mapTiles={mapTiles}
+          mapShape={effectiveMapShape}
           enabledExpansions={effectiveExpansions}
           dayNightSequence={effectiveDayNightSequence}
           balancedDevelopment={effectiveBalanced}

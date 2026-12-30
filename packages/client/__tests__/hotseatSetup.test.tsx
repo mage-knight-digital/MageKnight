@@ -1709,7 +1709,7 @@ describe("day / night sequence setup", () => {
     }
   });
 
-  it("matches Rust SCENARIO_MAPS slot coordinates and avoids hex overlaps across extreme custom maps", () => {
+  it("produces balanced explore-ordered canonical previews and avoids hex overlaps across extreme custom maps", () => {
     const cases = [
       { id: SCENARIO_SOLO_CONQUEST, shape: MAP_SHAPE_WEDGE, c: 7, core: 2, city: 2 },
       { id: SCENARIO_FIRST_RECONNAISSANCE_2P, shape: MAP_SHAPE_OPEN3, c: 8, core: 2, city: 1 },
@@ -1719,10 +1719,25 @@ describe("day / night sequence setup", () => {
 
     for (const { id, shape, c, core, city } of cases) {
       const preview = buildCustomMapPreview(shape, c, core, city);
-      expect(preview.map((tile) => tile.center)).toEqual(
-        SCENARIO_MAPS[id].map((tile) => tile.center)
-      );
+      expect(preview).toHaveLength(SCENARIO_MAPS[id].length);
+      expect(preview[0]?.center).toEqual({ q: 0, r: 0 });
+      const covered = new Set<string>();
+      for (const tile of preview) {
+        for (const offset of TILE_HEX_OFFSETS) {
+          const key = `${tile.center.q + offset.q},${tile.center.r + offset.r}`;
+          expect(covered.has(key)).toBe(false);
+          covered.add(key);
+        }
+      }
     }
+
+    // Solo Conquest Wedge fills both Row 3 coastlines (3,-9) and (9,-6) so Row 3 has all 4 tiles (zero pinch).
+    const soloPreview = buildCustomMapPreview(MAP_SHAPE_WEDGE, 7, 2, 2);
+    const soloCoords = new Set(soloPreview.map((t) => `${t.center.q},${t.center.r}`));
+    expect(soloCoords.has("3,-9")).toBe(true);
+    expect(soloCoords.has("9,-6")).toBe(true);
+    expect(soloCoords.has("5,-8")).toBe(true);
+    expect(soloCoords.has("7,-7")).toBe(true);
 
     const extremes = [
       [MAP_SHAPE_WEDGE, 2, 0, 1],

@@ -30,6 +30,7 @@ interface MusterStepProps {
   readonly onSelectTeam?: (seatIndex: number, team: TeamId) => void;
   readonly onRandomizeTeams?: () => void;
   readonly onToggleRandomizeTeams?: () => void;
+  readonly onBack?: () => void;
   readonly onNext: () => void;
 }
 
@@ -51,6 +52,7 @@ export function MusterStep({
   onSelectTeam,
   onRandomizeTeams,
   onToggleRandomizeTeams,
+  onBack,
   onNext,
 }: MusterStepProps) {
   const { shownHeroId, previewHeroId, setPointedHeroId, setFocusedHeroId } = useShownHero({
@@ -168,14 +170,44 @@ export function MusterStep({
             needsBalancedTeams: hasLocalTeams && !teamsBalanced,
           })}
         </p>
-        <button
-          type="button"
-          className="setup-button setup-button--primary"
-          disabled={!canProceed || isSubmitting}
-          onClick={onNext}
-        >
-          {isOnlineCreator ? (isSubmitting ? "Creating room" : "Create room") : "Review the muster"}
-        </button>
+        <div className="setup-party__actions">
+          <button
+            type="button"
+            className="setup-button setup-button--primary"
+            disabled={!canProceed || isSubmitting}
+            onClick={onNext}
+          >
+            {isOnlineCreator ? (isSubmitting ? "Creating room" : "Create room") : "Review the muster"}
+          </button>
+          {onBack && (
+            <button
+              type="button"
+              className="setup-button setup-button--ghost setup-party__back-btn"
+              data-testid="muster-back-btn"
+              disabled={isSubmitting}
+              onClick={onBack}
+            >
+              <svg
+                className="setup-back-arrow"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path
+                  d="M10.5 3.5 5.5 8l5 4.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>Change adventure</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

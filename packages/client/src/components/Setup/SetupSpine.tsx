@@ -60,8 +60,9 @@ export function SetupSpine({
 
       <nav className="setup-spine__steps" aria-label="Setup progress">
         {steps.map((spineStep, index) => {
+          const isCompleted = index < stepIndex;
           const state =
-            index === stepIndex ? "is-active" : index < stepIndex ? "is-done" : "";
+            index === stepIndex ? "is-active" : isCompleted ? "is-done" : "";
           const reachable = index <= maxStep && !isLocked;
           return (
             <div className="setup-spine__step-wrap" key={spineStep.key}>
@@ -77,7 +78,27 @@ export function SetupSpine({
                 disabled={!reachable}
                 onClick={() => onGoToStep(index)}
                 aria-current={index === stepIndex ? "step" : undefined}
+                title={isCompleted && reachable ? `Back to ${spineStep.label}` : undefined}
               >
+                {isCompleted && reachable && (
+                  <svg
+                    className="setup-spine__return-arrow"
+                    viewBox="0 0 16 16"
+                    width="12"
+                    height="12"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <path
+                      d="M10.5 3.5 5.5 8l5 4.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
                 <span>{spineStep.numeral}</span>
                 <span>{spineStep.label}</span>
               </button>
@@ -87,7 +108,38 @@ export function SetupSpine({
       </nav>
 
       <div className="setup-spine__context">
-        {stepIndex === 1 && <span className="setup-spine__context-value">{scenarioTitle}</span>}
+        {stepIndex === 1 && (
+          <>
+            <button
+              type="button"
+              className="setup-spine__context-btn"
+              data-testid="spine-scenario-back-btn"
+              disabled={isLocked}
+              title={`Back to ${scenarioTitle} adventure setup`}
+              onClick={() => onGoToStep(0)}
+            >
+              <svg
+                className="setup-back-arrow"
+                viewBox="0 0 16 16"
+                width="13"
+                height="13"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path
+                  d="M10.5 3.5 5.5 8l5 4.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span className="setup-spine__context-value">{scenarioTitle}</span>
+            </button>
+            {onBackToMenu && <span className="setup-spine__divider" aria-hidden="true" />}
+          </>
+        )}
         {onBackToMenu && (
           <button
             type="button"
