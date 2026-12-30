@@ -394,6 +394,11 @@ def _extract_resume_curriculum_state(resume_meta: dict[str, Any]) -> dict[str, i
         if isinstance(lr_total, bool) or not isinstance(lr_total, int) or lr_total < 1:
             raise ValueError(f"Invalid checkpoint metadata lr_total_episodes: {lr_total!r}")
         state["lr_total_episodes"] = lr_total
+    lr_offset = resume_meta.get("lr_episode_offset")
+    if lr_offset is not None:
+        if isinstance(lr_offset, bool) or not isinstance(lr_offset, int) or lr_offset < 0:
+            raise ValueError(f"Invalid checkpoint metadata lr_episode_offset: {lr_offset!r}")
+        state["lr_episode_offset"] = lr_offset
     return state
 
 
@@ -1281,17 +1286,34 @@ def _train_curriculum(
     if resume_curriculum_state is not None:
         resume_phase_index = resume_curriculum_state["phase_index"]
         resume_phase_episodes_done = resume_curriculum_state["phase_episodes_done"]
+        saved_lr_total = resume_curriculum_state.get("lr_total_episodes")
+        if "lr_episode_offset" in resume_curriculum_state:
+            lr_episode_offset = resume_curriculum_state["lr_episode_offset"]
+        elif saved_lr_total is not None:
+            # WHY: Pre-PR curriculum checkpoints lack lr_episode_offset; bounding by
+            # (resume_episode_offset - resumed_effective_ep) prevents a shortened --episodes
+            # override from misinterpreting (saved_lr_total - schedule_total_episodes) as a
+            # legacy episode offset while still preserving true legacy-resume offsets.
+            resumed_effective_ep = _curriculum_effective_episodes(
+                schedule,
+                resume_phase_index,
+                resume_phase_episodes_done,
+            )
+            lr_episode_offset = min(
+                max(0, saved_lr_total - schedule_total_episodes),
+                max(0, resume_episode_offset - resumed_effective_ep),
+            )
+        else:
+            lr_episode_offset = 0
         lr_total_episodes = max(
-            resume_curriculum_state.get("lr_total_episodes", schedule_total_episodes),
-            schedule_total_episodes,
+            saved_lr_total if saved_lr_total is not None else 0,
+            lr_episode_offset + schedule_total_episodes,
         )
     else:
         resume_phase_index = 0
         resume_phase_episodes_done = 0
-        lr_total_episodes = resume_episode_offset + schedule_total_episodes
-    # WHY: Preserve continuity when a curriculum run started from a legacy non-curriculum
-    # checkpoint (lr_total_episodes > schedule_total_episodes), even across later preemptions.
-    lr_episode_offset = max(0, lr_total_episodes - schedule_total_episodes)
+        lr_episode_offset = resume_episode_offset
+        lr_total_episodes = lr_episode_offset + schedule_total_episodes
 
     ran_any_phase = False
     last_phase_idx = 0
@@ -1536,6 +1558,7 @@ def _train_curriculum(
                         "phase": phase.name,
                         "phase_index": phase_idx,
                         "phase_episodes_done": phase_episodes_done,
+                        "lr_episode_offset": lr_episode_offset,
                         "lr_total_episodes": lr_total_episodes,
                         "curriculum_phase_names": schedule_phase_names,
                         "timestamp": datetime.now(UTC).isoformat(),
@@ -1555,6 +1578,7 @@ def _train_curriculum(
                 "phase": phase.name,
                 "phase_index": phase_idx,
                 "phase_episodes_done": phase_episodes_done,
+                "lr_episode_offset": lr_episode_offset,
                 "lr_total_episodes": lr_total_episodes,
                 "curriculum_phase_names": schedule_phase_names,
                 "timestamp": datetime.now(UTC).isoformat(),
@@ -1586,6 +1610,7 @@ def _train_curriculum(
                 "phase": last_phase_name,
                 "phase_index": last_phase_idx,
                 "phase_episodes_done": last_phase_episodes_done,
+                "lr_episode_offset": lr_episode_offset,
                 "lr_total_episodes": lr_total_episodes,
                 "curriculum_phase_names": schedule_phase_names,
                 "timestamp": datetime.now(UTC).isoformat(),
