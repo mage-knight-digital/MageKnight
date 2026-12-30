@@ -202,6 +202,16 @@ pub(super) fn apply_enter_site(
                 }
             };
 
+            // Validate all required enemy token counts up front before mutating any piles or RNG.
+            if !crate::legal_actions::sites::piles_have_tokens_for_colors(
+                state,
+                enemy_token.enemy_colors,
+            ) {
+                return Err(ApplyError::InternalError(
+                    "EnterSite: insufficient enemy tokens available for ruins".into(),
+                ));
+            }
+
             // Draw one enemy per color from the token definition
             let mut drawn = Vec::new();
             for &color in enemy_token.enemy_colors {

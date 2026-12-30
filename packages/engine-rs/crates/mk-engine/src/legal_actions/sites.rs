@@ -160,14 +160,9 @@ pub(super) fn enumerate_site_actions(
                         // the player can re-enter to fight them (no fresh draw needed).
                         if !hex_state.enemies.is_empty() {
                             actions.push(LegalAction::EnterSite);
-                        } else {
-                            // First entry: check if all enemy colors have tokens available
-                            let can_fight = enemy_token.enemy_colors.iter().all(|&color| {
-                                pile_has_tokens(state, color, 1)
-                            });
-                            if can_fight {
-                                actions.push(LegalAction::EnterSite);
-                            }
+                        } else if piles_have_tokens_for_colors(state, enemy_token.enemy_colors) {
+                            // First entry: check if all enemy colors have aggregate tokens available
+                            actions.push(LegalAction::EnterSite);
                         }
                     }
                     None => {}
@@ -548,4 +543,16 @@ pub(crate) fn pile_has_tokens(
         EnemyColor::Red => (&piles.red_draw, &piles.red_discard),
     };
     (draw.len() + discard.len()) >= count as usize
+}
+
+/// Check if the enemy token piles have enough tokens to satisfy all requested colors,
+/// aggregating duplicate color slots (e.g. `[Green, Green, Green]` requires at least 3 Green).
+pub(crate) fn piles_have_tokens_for_colors(
+    state: &GameState,
+    colors: &[mk_types::enums::EnemyColor],
+) -> bool {
+    mk_types::enums::ALL_ENEMY_COLORS.iter().all(|&color| {
+        let required = colors.iter().filter(|&&c| c == color).count() as u32;
+        required == 0 || pile_has_tokens(state, color, required)
+    })
 }
