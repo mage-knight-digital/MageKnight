@@ -394,11 +394,11 @@ def _extract_resume_curriculum_state(resume_meta: dict[str, Any]) -> dict[str, i
         if isinstance(lr_total, bool) or not isinstance(lr_total, int) or lr_total < 1:
             raise ValueError(f"Invalid checkpoint metadata lr_total_episodes: {lr_total!r}")
         state["lr_total_episodes"] = lr_total
-    lr_offset = resume_meta.get("lr_episode_offset")
-    if lr_offset is not None:
-        if isinstance(lr_offset, bool) or not isinstance(lr_offset, int) or lr_offset < 0:
-            raise ValueError(f"Invalid checkpoint metadata lr_episode_offset: {lr_offset!r}")
-        state["lr_episode_offset"] = lr_offset
+    lr_completed = resume_meta.get("lr_completed_episodes")
+    if lr_completed is not None:
+        if isinstance(lr_completed, bool) or not isinstance(lr_completed, int) or lr_completed < 0:
+            raise ValueError(f"Invalid checkpoint metadata lr_completed_episodes: {lr_completed!r}")
+        state["lr_completed_episodes"] = lr_completed
     return state
 
 
@@ -1287,33 +1287,35 @@ def _train_curriculum(
         resume_phase_index = resume_curriculum_state["phase_index"]
         resume_phase_episodes_done = resume_curriculum_state["phase_episodes_done"]
         saved_lr_total = resume_curriculum_state.get("lr_total_episodes")
-        if "lr_episode_offset" in resume_curriculum_state:
-            lr_episode_offset = resume_curriculum_state["lr_episode_offset"]
+        resumed_effective_ep = _curriculum_effective_episodes(
+            schedule,
+            resume_phase_index,
+            resume_phase_episodes_done,
+        )
+        remaining_scheduled_episodes = max(0, schedule_total_episodes - resumed_effective_ep)
+        if "lr_completed_episodes" in resume_curriculum_state:
+            lr_completed_base = resume_curriculum_state["lr_completed_episodes"]
         elif saved_lr_total is not None:
-            # WHY: Pre-PR curriculum checkpoints lack lr_episode_offset; bounding by
-            # (resume_episode_offset - resumed_effective_ep) prevents a shortened --episodes
-            # override from misinterpreting (saved_lr_total - schedule_total_episodes) as a
-            # legacy episode offset while still preserving true legacy-resume offsets.
-            resumed_effective_ep = _curriculum_effective_episodes(
-                schedule,
-                resume_phase_index,
-                resume_phase_episodes_done,
-            )
-            lr_episode_offset = min(
+            # WHY: Pre-PR curriculum checkpoints lack lr_completed_episodes; bounding the
+            # inferred legacy offset by (resume_episode_offset - resumed_effective_ep) avoids
+            # inflating progress when resuming with a shorter --episodes override while still
+            # preserving true legacy-resume offsets.
+            inferred_legacy_offset = min(
                 max(0, saved_lr_total - schedule_total_episodes),
                 max(0, resume_episode_offset - resumed_effective_ep),
             )
+            lr_completed_base = inferred_legacy_offset + resumed_effective_ep
         else:
-            lr_episode_offset = 0
+            lr_completed_base = resumed_effective_ep
         lr_total_episodes = max(
             saved_lr_total if saved_lr_total is not None else 0,
-            lr_episode_offset + schedule_total_episodes,
+            lr_completed_base + remaining_scheduled_episodes,
         )
     else:
         resume_phase_index = 0
         resume_phase_episodes_done = 0
-        lr_episode_offset = resume_episode_offset
-        lr_total_episodes = lr_episode_offset + schedule_total_episodes
+        lr_completed_base = resume_episode_offset
+        lr_total_episodes = lr_completed_base + schedule_total_episodes
 
     ran_any_phase = False
     last_phase_idx = 0
@@ -1324,11 +1326,13 @@ def _train_curriculum(
     for phase_idx, phase in enumerate(schedule.phases):
         if phase_idx < resume_phase_index:
             continue
-        phase_episodes_done = (
+        phase_start_done = (
             resume_phase_episodes_done if phase_idx == resume_phase_index else 0
         )
+        phase_episodes_done = phase_start_done
         if phase_episodes_done >= phase.episodes:
             continue
+        phase_remaining_budget = max(0, phase.episodes - phase_start_done)
 
         ran_any_phase = True
         phase_scenario_id = phase.scenario_id if phase.scenario_id is not None else scenario_id
@@ -1436,10 +1440,12 @@ def _train_curriculum(
                 )
 
                 # Monotonic LR decay anchored to scheduled phase budgets so earlier-phase
-                # rollout overshoot cannot exhaust LR before later phases finish.
+                # rollout overshoot cannot exhaust LR before later phases finish, and
+                # completed work stays preserved across --episodes overrides on resume.
                 if getattr(args, "lr_decay", False):
-                    lr_completed_episodes = lr_episode_offset + _curriculum_effective_episodes(
-                        schedule, phase_idx, phase_episodes_done,
+                    lr_completed_episodes = lr_completed_base + min(
+                        max(0, phase_episodes_done - phase_start_done),
+                        phase_remaining_budget,
                     )
                     progress_remaining = 1.0 - lr_completed_episodes / max(lr_total_episodes, 1)
                     policy.update_learning_rate(
@@ -1551,6 +1557,10 @@ def _train_curriculum(
                 and (global_ep // args.checkpoint_every) > (prev_global_ep // args.checkpoint_every)
             ):
                 cp_path = checkpoint_dir / f"policy_ep_{global_ep:06d}.pt"
+                ckpt_lr_completed = lr_completed_base + min(
+                    max(0, phase_episodes_done - phase_start_done),
+                    phase_remaining_budget,
+                )
                 policy.save_checkpoint(
                     cp_path,
                     metadata={
@@ -1558,7 +1568,7 @@ def _train_curriculum(
                         "phase": phase.name,
                         "phase_index": phase_idx,
                         "phase_episodes_done": phase_episodes_done,
-                        "lr_episode_offset": lr_episode_offset,
+                        "lr_completed_episodes": ckpt_lr_completed,
                         "lr_total_episodes": lr_total_episodes,
                         "curriculum_phase_names": schedule_phase_names,
                         "timestamp": datetime.now(UTC).isoformat(),
@@ -1570,6 +1580,7 @@ def _train_curriculum(
                 )
 
         # Phase boundary checkpoint
+        lr_completed_base += phase_remaining_budget
         cp_path = checkpoint_dir / f"policy_phase_{phase_idx}_{phase.name}.pt"
         policy.save_checkpoint(
             cp_path,
@@ -1578,7 +1589,7 @@ def _train_curriculum(
                 "phase": phase.name,
                 "phase_index": phase_idx,
                 "phase_episodes_done": phase_episodes_done,
-                "lr_episode_offset": lr_episode_offset,
+                "lr_completed_episodes": lr_completed_base,
                 "lr_total_episodes": lr_total_episodes,
                 "curriculum_phase_names": schedule_phase_names,
                 "timestamp": datetime.now(UTC).isoformat(),
@@ -1610,7 +1621,7 @@ def _train_curriculum(
                 "phase": last_phase_name,
                 "phase_index": last_phase_idx,
                 "phase_episodes_done": last_phase_episodes_done,
-                "lr_episode_offset": lr_episode_offset,
+                "lr_completed_episodes": lr_completed_base,
                 "lr_total_episodes": lr_total_episodes,
                 "curriculum_phase_names": schedule_phase_names,
                 "timestamp": datetime.now(UTC).isoformat(),

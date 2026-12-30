@@ -798,7 +798,7 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
             _, preempt_meta = ReinforcePolicy.load_checkpoint(preempt_ckpt, device_override="cpu")
             self.assertEqual(preempt_meta["phase_index"], 1)
             self.assertEqual(preempt_meta["phase_episodes_done"], 4)
-            self.assertEqual(preempt_meta["lr_episode_offset"], 10)
+            self.assertEqual(preempt_meta["lr_completed_episodes"], 15)
             self.assertEqual(preempt_meta["lr_total_episodes"], 19)
             self.assertGreater(preempt_meta["episode"], 19)
 
@@ -833,17 +833,17 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
             self.assertEqual(len(leg_lrs_run2), 1)
             self.assertAlmostEqual(leg_lrs_run2[0], base_lr * (1.0 - 15 / 19), places=9)
 
-    def test_resume_with_shortened_episodes_override_does_not_inflate_lr_offset(self) -> None:
-        """Resuming a curriculum checkpoint with a smaller --episodes override must keep
-        lr_episode_offset=0 (both when persisted and when migrating pre-PR checkpoints)
-        instead of inferring an artificial offset from (lr_total_episodes - schedule_total).
+    def test_resume_with_shortened_episodes_override_preserves_completed_lr_progress(self) -> None:
+        """Resuming a curriculum checkpoint with a smaller --episodes override must preserve
+        exact completed LR progress both in Phase 0 (persisted or migrated pre-PR metadata)
+        and in Phase 1+ (retaining completed Phase 0's original budget without raising LR).
         """
-        for bad_offset in (-1, True, "5"):
+        for bad_completed in (-1, True, "5"):
             with self.assertRaises(ValueError):
                 _extract_resume_curriculum_state({
                     "phase_index": 0,
                     "phase_episodes_done": 4,
-                    "lr_episode_offset": bad_offset,
+                    "lr_completed_episodes": bad_completed,
                 })
 
         reward = RewardConfig(fame_delta_scale=1.0)
@@ -862,7 +862,9 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
             root = Path(tmp)
             policy = _small_policy(learning_rate=base_lr)
 
-            for case_name, include_offset in (("persisted_offset", True), ("migrated_legacy_meta", False)):
+            # Cases 1 & 2: Phase 0 resume with --episodes 8 (schedule_total=16 < saved lr_total=40).
+            # First update at p0 done=4 must use progress 4/40 (lr=0.9*base_lr), NOT (24+4)/40.
+            for case_name, include_completed in (("persisted_p0", True), ("migrated_legacy_p0", False)):
                 with self.subTest(case=case_name):
                     ckpt = root / f"{case_name}.pt"
                     meta: dict[str, Any] = {
@@ -873,8 +875,8 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
                         "lr_total_episodes": 40,
                         "curriculum_phase_names": ["p0", "p1"],
                     }
-                    if include_offset:
-                        meta["lr_episode_offset"] = 0
+                    if include_completed:
+                        meta["lr_completed_episodes"] = 4
                     policy.save_checkpoint(ckpt, metadata=meta)
 
                     run_dir = root / f"run_{case_name}"
@@ -885,8 +887,6 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
                         observed_lrs.append(float(self_pol._optimizer.param_groups[0]["lr"]))
                         return orig_opt(self_pol, *args, **kwargs)
 
-                    # Override each phase to 8 episodes (schedule_total=16 < saved lr_total=40).
-                    # First update at p0 done=4 must use progress 4/40 (lr=0.9*base_lr), NOT (24+4)/40!
                     with (
                         patch.dict(CURRICULA, {"test_2phase_override": _two_phase_schedule}),
                         patch.object(ReinforcePolicy, "optimize_ppo_batch", autospec=True, side_effect=_capture_lr),
@@ -917,8 +917,63 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
                         run_dir / "checkpoints" / "policy_final.pt",
                         device_override="cpu",
                     )
-                    self.assertEqual(final_meta["lr_episode_offset"], 0)
+                    self.assertEqual(final_meta["lr_completed_episodes"], 16)
                     self.assertEqual(final_meta["lr_total_episodes"], 40)
+
+            # Case 3: Phase 1 resume after completing original Phase 0 (20 eps) + 4 eps of Phase 1
+            # (lr_completed_episodes=24, lr_total_episodes=40), resumed with --episodes 8.
+            # Must keep Phase 0's 20 completed episodes so next update uses 24/40 (0.40), NOT (8+4)/40 (0.70)!
+            ckpt_p1 = root / "persisted_p1.pt"
+            policy.save_checkpoint(
+                ckpt_p1,
+                metadata={
+                    "episode": 24,
+                    "phase": "p1",
+                    "phase_index": 1,
+                    "phase_episodes_done": 4,
+                    "lr_completed_episodes": 24,
+                    "lr_total_episodes": 40,
+                    "curriculum_phase_names": ["p0", "p1"],
+                },
+            )
+            run_p1 = root / "run_persisted_p1"
+            p1_lrs: list[float] = []
+            orig_opt = ReinforcePolicy.optimize_ppo_batch
+
+            def _capture_p1_lr(self_pol: ReinforcePolicy, *args: Any, **kwargs: Any) -> Any:
+                p1_lrs.append(float(self_pol._optimizer.param_groups[0]["lr"]))
+                return orig_opt(self_pol, *args, **kwargs)
+
+            with (
+                patch.dict(CURRICULA, {"test_2phase_override": _two_phase_schedule}),
+                patch.object(ReinforcePolicy, "optimize_ppo_batch", autospec=True, side_effect=_capture_p1_lr),
+            ):
+                rc_p1 = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "test_2phase_override",
+                    "--episodes", "8",
+                    "--hero", "arythea",
+                    "--seed", "5",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--lr-decay",
+                    "--no-combat-oracle",
+                    "--no-commerce-oracle",
+                    "--resume", str(ckpt_p1),
+                    "--checkpoint-dir", str(run_p1),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_p1, 0)
+            self.assertEqual(len(p1_lrs), 1)
+            self.assertAlmostEqual(p1_lrs[0], base_lr * (1.0 - 24 / 40), places=9)
+            _, p1_final_meta = ReinforcePolicy.load_checkpoint(
+                run_p1 / "checkpoints" / "policy_final.pt",
+                device_override="cpu",
+            )
+            self.assertEqual(p1_final_meta["lr_completed_episodes"], 28)
+            self.assertEqual(p1_final_meta["lr_total_episodes"], 40)
 
     def test_init_weights_from_zero_lr_checkpoint_produces_nonzero_step1_updates(self) -> None:
         """Stage 1 ending at lr==0.0 -> Stage 2 --init-weights into new dir starts fresh at
