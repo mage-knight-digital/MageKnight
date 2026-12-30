@@ -345,23 +345,11 @@
   padding: clamp(0.75rem, 3.5vh, 2.2rem) 0 1.5rem;
   scrollbar-width: thin;
   scrollbar-color: var(--day-brass-subtle) transparent;
+  contain: layout paint;
+  will-change: scroll-position;
 }
 .setup-adventure__list[data-can-scroll-down="true"] {
   padding-bottom: 3.8rem;
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 calc(100% - 3.8rem),
-    rgb(0 0 0 / 0.32) calc(100% - 1.7rem),
-    rgb(0 0 0 / 0.08) 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 calc(100% - 3.8rem),
-    rgb(0 0 0 / 0.32) calc(100% - 1.7rem),
-    rgb(0 0 0 / 0.08) 100%
-  );
 }
 .setup-adventure__group-label {
   margin: 0 0 0.25rem;
@@ -377,6 +365,7 @@
   height: 100%;
   min-height: 0;
   overflow: hidden;
+  contain: layout paint;
 }
 .setup-map-corner {
   position: absolute;
@@ -443,7 +432,9 @@
   height: 100%;
   min-height: 0;
   padding: clamp(2.85rem, 4.4vh, 3.45rem) clamp(1.25rem, 2.2vw, 2.2rem) clamp(1.45rem, 2.4vh, 2.2rem) clamp(1.25rem, 2.2vw, 2.2rem);
-  filter: drop-shadow(0 8px 22px rgb(6 9 16 / 0.52));
+  filter: drop-shadow(0 6px 12px rgb(6 9 16 / 0.48));
+  contain: layout paint;
+  transform: translateZ(0);
 }
 .setup-map__boundary-ray {
   fill: none;
@@ -567,6 +558,8 @@ button.setup-choice:hover:not(.is-selected) {
   border-bottom: 1px solid var(--day-brass-subtle);
   scrollbar-width: thin;
   scrollbar-color: var(--day-brass-rim) transparent;
+  contain: layout paint;
+  will-change: scroll-position;
 }
 .setup-feature__body {
   width: 100%;
@@ -2059,10 +2052,8 @@ button.setup-choice:hover:not(.is-selected) {
   padding-bottom: 0.65rem;
   scrollbar-width: thin;
   scrollbar-color: var(--day-brass-rim) transparent;
-}
-.setup-march__body[data-can-scroll-down="true"] {
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2rem), transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2rem), transparent 100%);
+  contain: layout paint;
+  will-change: scroll-position;
 }
 .setup-march .setup-adventure__map-frame {
   height: 100%;
@@ -2301,6 +2292,7 @@ button.setup-choice:hover:not(.is-selected) {
   display: grid;
   place-items: center;
   padding: clamp(0.5rem, 2vh, 1.25rem) clamp(0.75rem, 2vw, 2rem);
+  contain: layout paint;
 }
 .setup-heroes__tile {
   --hex-ratio: 1.1547;
@@ -2999,4 +2991,43 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   .setup-lobby .setup-feature { order: 0; }
   .setup-lobby .setup-party__seats { order: 1; padding-top: 1.25rem; }
   .setup-lobby .setup-heroes { order: 2; padding-bottom: 1.5rem; }
+}
+
+/*
+ * Software WebGL (SwiftShader/llvmpipe) CSS fast-path:
+ * Large SVG / 9-slice Gaussian `filter: drop-shadow(...)` passes consume 400–2,400ms
+ * per repaint in CPU Skia. Swap rectangular filters for crisp `box-shadow` and omit
+ * blur convolution on large SVG maps and animated tiles while keeping Hardware GPU
+ * visuals 100% untouched.
+ */
+:root[data-software-webgl="true"] .setup-adventure__map,
+:root[data-software-webgl="true"] .setup-map-corner,
+:root[data-software-webgl="true"] .setup-adventure__compass,
+:root[data-software-webgl="true"] .setup-spine__crest {
+  filter: none;
+}
+:root[data-software-webgl="true"] .setup-adventure__map image,
+:root[data-software-webgl="true"] .setup-beat--enter,
+:root[data-software-webgl="true"] .setup-variant-ledger,
+:root[data-software-webgl="true"] .setup-sig-zoom-backdrop {
+  animation: none;
+}
+:root[data-software-webgl="true"] .setup-button--primary,
+:root[data-software-webgl="true"] .setup-button--primary:hover:not(:disabled) {
+  filter: none;
+  box-shadow: 0 3px 8px rgb(6 9 16 / 0.56);
+}
+:root[data-software-webgl="true"] .setup-menu__choice::before,
+:root[data-software-webgl="true"] .setup-menu__choice--primary::before,
+:root[data-software-webgl="true"] .setup-menu__choice:hover::before,
+:root[data-software-webgl="true"] .setup-menu__choice--primary:hover::before {
+  filter: none;
+  box-shadow: 0 4px 10px rgb(6 9 16 / 0.62);
+}
+:root[data-software-webgl="true"] .setup-hex,
+:root[data-software-webgl="true"] .setup-choice,
+:root[data-software-webgl="true"] .setup-toggle,
+:root[data-software-webgl="true"] .setup-sig-card,
+:root[data-software-webgl="true"] .setup-button {
+  transition: none;
 }

@@ -1,5 +1,7 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useSyncExternalStore, type Ref } from "react";
+import { lazy, memo, Suspense, useState, useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { Assets } from "pixi.js";
 import { GAME_PHASE_SETUP } from "@mage-knight/shared";
+import { UI_ART } from "../assets/ui";
 import {
   ACTION_RESOLVE_GHOSTLY_ATTACK,
   ACTION_RESOLVE_VOLKARE_ATTACK,
@@ -97,6 +99,32 @@ export interface GameViewProps {
   readonly debugToggleRef?: Ref<HTMLDivElement>;
 }
 
+/**
+ * Isolated surface shell owning `useIsOverlayActive()` so opening/closing modal overlays
+ * (`CardStage`, `OfferView`, `EnemyDetailPanel`, `SitePanel`) toggles `.app--overlay-active`
+ * without re-rendering `GameView` and its 30+ child components.
+ */
+const AppSurfaceShell = memo(function AppSurfaceShell({
+  isCombat,
+  isInCinematic,
+  children,
+}: {
+  readonly isCombat: boolean;
+  readonly isInCinematic: boolean;
+  readonly children: ReactNode;
+}) {
+  const isOverlayActive = useIsOverlayActive();
+  const className = [
+    "app",
+    isCombat && "app--combat",
+    isInCinematic && "app--cinematic",
+    isOverlayActive && "app--overlay-active",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return <div className={className}>{children}</div>;
+});
+
 export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {}) {
   // Re-render once when atlas.json finishes loading in parallel with Menu mount.
   useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
@@ -104,15 +132,19 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   const myPlayer = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { isInCinematic } = useCinematic();
-  const isOverlayActive = useIsOverlayActive();
 
-  // Politely prefetch CombatStage (and PvP overlays in multiplayer games) after initial
-  // tabletop paint so entering combat has zero chunk-load delay.
+  // Politely prefetch CombatStage (and compact combat WebP UI plates like the 1.7KB
+  // War-Chit NineSlice plate & enemy ring) after initial tabletop paint so entering
+  // combat builds all enemy cards in ONE pass with zero double-build or chunk-load stall.
   const isMultiplayer = (state?.players.length ?? 0) > 1;
   useEffect(() => {
     if (typeof window === "undefined") return;
     const prefetch = () => {
       void loadCombatStage().catch(() => {});
+      void Assets.load(UI_ART.combatTraitChitPlate).catch(() => {});
+      void Assets.load(UI_ART.combatEnemyRing).catch(() => {});
+      void Assets.load(UI_ART.combatDefeatedSeal).catch(() => {});
+      void Assets.load(UI_ART.combatVignette).catch(() => {});
       if (isMultiplayer) {
         void loadPvpCombatOverlays().catch(() => {});
       }
@@ -344,15 +376,9 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   }
 
   const hasPending = myPlayer?.pending != null;
-  const appClassName = [
-    "app",
-    activeCombat !== null && "app--combat",
-    isInCinematic && "app--cinematic",
-    isOverlayActive && "app--overlay-active",
-  ].filter(Boolean).join(" ");
 
   return (
-    <div className={appClassName}>
+    <AppSurfaceShell isCombat={activeCombat !== null} isInCinematic={isInCinematic}>
       {/* Non-blocking Turn Spectator Dock - shown when another player acts */}
       <WaitingOverlay
         spectatorViewMode={spectatorViewMode}
@@ -510,6 +536,6 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
           </Suspense>
         </ChunkErrorBoundary>
       )}
-    </div>
+    </AppSurfaceShell>
   );
 }

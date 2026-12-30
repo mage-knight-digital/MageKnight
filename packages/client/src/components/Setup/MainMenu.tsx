@@ -10,6 +10,8 @@ interface MainMenuProps {
   readonly onSelectCreate: () => void;
   readonly onSelectJoin: () => void;
   readonly onSelectHotseat: () => void;
+  readonly onPrefetchSetup?: () => void;
+  readonly onPrefetchJoin?: () => void;
 }
 
 export function MainMenu({
@@ -17,30 +19,36 @@ export function MainMenu({
   onSelectCreate,
   onSelectJoin,
   onSelectHotseat,
+  onPrefetchSetup,
+  onPrefetchJoin,
 }: MainMenuProps) {
   const choices = [
     {
       title: "Solo Game",
       description: "Play alone against the Dummy player.",
       onSelect: onSelectSolo,
+      onPrefetch: onPrefetchSetup,
       isPrimary: true,
     },
     {
       title: "Create Game",
       description: "Open an online room for 2–5 players.",
       onSelect: onSelectCreate,
+      onPrefetch: onPrefetchSetup,
       isPrimary: false,
     },
     {
       title: "Join Game",
       description: "Enter a room code or paste an invite link.",
       onSelect: onSelectJoin,
+      onPrefetch: onPrefetchJoin,
       isPrimary: false,
     },
     {
       title: "Local Hotseat",
       description: "Pass and play for 2–5 on one device.",
       onSelect: onSelectHotseat,
+      onPrefetch: onPrefetchSetup,
       isPrimary: false,
     },
   ];
@@ -48,12 +56,14 @@ export function MainMenu({
   return (
     <MenuScene title="Mage Knight">
       <ul className="setup-menu__choices" aria-label="Game modes">
-        {choices.map(({ title, description, onSelect, isPrimary }) => (
+        {choices.map(({ title, description, onSelect, onPrefetch, isPrimary }) => (
           <li key={title}>
             <button
               type="button"
               className={`setup-menu__choice${isPrimary ? " setup-menu__choice--primary" : ""}`}
               onClick={onSelect}
+              onMouseEnter={onPrefetch}
+              onFocus={onPrefetch}
             >
               <span className="setup-menu__choice-head">
                 <span className="setup-menu__choice-title">{title}</span>

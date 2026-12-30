@@ -39,7 +39,13 @@ import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
 import { computeTotalIncomingDamage, getEnemyStatusMathReadout } from "./combatMathPreview";
 import { getAttackDamage, getAttackTargets, getEnemyDamage, getEnemyMoves, getUnmatchedDamage, type EnemyMove } from "./enemyMoves";
-import { estimateEnemyPlateHeight, PixiEnemyCard, type EnemyCardData, type HoveredEnemyMove } from "./PixiEnemyCard";
+import {
+  estimateEnemyPlateHeight,
+  getEnemyTraitTags,
+  PixiEnemyCard,
+  type EnemyCardData,
+  type HoveredEnemyMove,
+} from "./PixiEnemyCard";
 import { PixiEnemyTokens, type HoveredTokenPreview } from "./PixiEnemyTokens";
 import { PixiScreenEffects } from "./PixiScreenEffects";
 import { useCombatEffects } from "./useCombatEffects";
@@ -287,14 +293,26 @@ export const CombatOverlay = memo(function CombatOverlay({
         targets,
         activeDamage?.attackIndex,
       );
+      const isEligibleTarget = combat.eligibleAttackTargets
+        ? eligibleSet.has(enemy.instanceId)
+        : undefined;
+      const traitTags = getEnemyTraitTags({
+        enemy,
+        phase,
+        isAtFortifiedSite: combat.isAtFortifiedSite,
+        isWallFortified: combat.isWallFortified,
+        isEligibleTarget,
+        statusReadout,
+      });
       return {
         enemy,
         isTargeted:
           combatActions.declaredAttackTargets.includes(enemy.instanceId) ||
           (selectedTargets?.some((target) => targets[target] === enemy) ?? false),
-        isEligibleTarget: combat.eligibleAttackTargets ? eligibleSet.has(enemy.instanceId) : undefined,
+        isEligibleTarget,
         moves,
         statusReadout,
+        precomputedTraitTags: traitTags,
       };
     });
     const fullReserve = Math.max(

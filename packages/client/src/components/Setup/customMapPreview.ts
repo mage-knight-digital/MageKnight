@@ -117,15 +117,21 @@ export function normalizeMapShapeId(shape: MapShape): MapShapeId | null {
   }
 }
 
+const defaultSettingsCache = new WeakMap<ScenarioMapDefaults, ResolvedMapSettings>();
+
 export function defaultSettingsFromScenario(
   defaults: ScenarioMapDefaults
 ): ResolvedMapSettings {
-  return {
+  const cached = defaultSettingsCache.get(defaults);
+  if (cached) return cached;
+  const resolved: ResolvedMapSettings = {
     mapShape: normalizeMapShapeId(defaults.mapShape) ?? MAP_SHAPE_WEDGE,
     countrysideTileCount: defaults.countrysideTileCount,
     coreTileCount: defaults.coreTileCount,
     cityTileCount: defaults.cityTileCount,
   };
+  defaultSettingsCache.set(defaults, resolved);
+  return resolved;
 }
 
 export function minCountrysideForShape(shape: MapShapeId): number {

@@ -1,16 +1,14 @@
 import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
 import { GameProvider, type OnlineSessionParams } from "./contexts/GameProvider";
+import { MainMenu } from "./components/Setup/MainMenu";
 import {
-  JoinGame,
-  MainMenu,
   SETUP_FILTER_HOTSEAT,
   SETUP_FILTER_SOLO,
   SETUP_MODE_CREATE_ONLINE,
   SETUP_MODE_LOCAL,
-  SetupScreen,
-  type CreateOnlineRoomParams,
-} from "./components/Setup";
+} from "./components/Setup/setupModes";
+import type { CreateOnlineRoomParams } from "./components/Setup/SetupScreen";
 import {
   OnlineRoomApiError,
   buildGamePath,
@@ -96,9 +94,23 @@ function resolveViewFromLocation(): AppView {
 
 const RUNTIME_RUST_CONFIG = getRuntimeRustConfig();
 
+const loadSetupScreen = () =>
+  import("./components/Setup/SetupScreen").then((m) => ({ default: m.SetupScreen }));
+const LazySetupScreen = lazy(loadSetupScreen);
+const loadJoinGame = () =>
+  import("./components/Setup/JoinGame").then((m) => ({ default: m.JoinGame }));
+const LazyJoinGame = lazy(loadJoinGame);
 const loadGameShell = () => import("./components/GameShell");
 const LazyGameShell = lazy(loadGameShell);
 const LazyReplayModeShell = lazy(() => import("./components/Replay/ReplayModeShell"));
+
+const prefetchSetupScreen = () => {
+  void loadSetupScreen().catch(() => {});
+};
+
+const prefetchJoinGame = () => {
+  void loadJoinGame().catch(() => {});
+};
 
 export function App() {
   const [view, setView] = useState<AppView>(() => resolveViewFromLocation());
@@ -111,10 +123,21 @@ export function App() {
 
   // Prefetch the PixiJS tabletop GameShell chunk as soon as the user enters Setup/Join
   // so clicking "March out" transitions immediately with zero chunk-load delay or flicker.
+  // On the landing Menu, politely prefetch SetupScreen during idle time so clicking Solo/Hotseat
+  // is instant while keeping the initial entry bundle lean.
   useEffect(() => {
-    if (view.kind !== "menu" && !isReplayMode) {
+    if (isReplayMode) return;
+    if (view.kind !== "menu") {
       void loadGameShell().catch(() => {});
+      return;
     }
+    if (typeof window === "undefined") return;
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(prefetchSetupScreen, { timeout: 1500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(prefetchSetupScreen, 800);
+    return () => window.clearTimeout(timer);
   }, [view.kind, isReplayMode]);
 
   useEffect(() => {
@@ -280,6 +303,8 @@ export function App() {
           }}
           onSelectJoin={() => setView({ kind: "join" })}
           onSelectHotseat={() => setView({ kind: "hotseat" })}
+          onPrefetchSetup={prefetchSetupScreen}
+          onPrefetchJoin={prefetchJoinGame}
         />
       </div>
     );
@@ -288,12 +313,16 @@ export function App() {
   if (view.kind === "solo") {
     return (
       <div className="app">
-        <SetupScreen
-          mode={SETUP_MODE_LOCAL}
-          scenarioFilter={SETUP_FILTER_SOLO}
-          onBackToMenu={navigateToMenu}
-          onComplete={handleLocalSetupComplete}
-        />
+        <ChunkErrorBoundary surfaceLabel="game setup" onReturnToMenu={navigateToMenu}>
+          <Suspense fallback={<div className="loading">Preparing adventure...</div>}>
+            <LazySetupScreen
+              mode={SETUP_MODE_LOCAL}
+              scenarioFilter={SETUP_FILTER_SOLO}
+              onBackToMenu={navigateToMenu}
+              onComplete={handleLocalSetupComplete}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       </div>
     );
   }
@@ -301,12 +330,16 @@ export function App() {
   if (view.kind === "hotseat") {
     return (
       <div className="app">
-        <SetupScreen
-          mode={SETUP_MODE_LOCAL}
-          scenarioFilter={SETUP_FILTER_HOTSEAT}
-          onBackToMenu={navigateToMenu}
-          onComplete={handleLocalSetupComplete}
-        />
+        <ChunkErrorBoundary surfaceLabel="game setup" onReturnToMenu={navigateToMenu}>
+          <Suspense fallback={<div className="loading">Preparing adventure...</div>}>
+            <LazySetupScreen
+              mode={SETUP_MODE_LOCAL}
+              scenarioFilter={SETUP_FILTER_HOTSEAT}
+              onBackToMenu={navigateToMenu}
+              onComplete={handleLocalSetupComplete}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       </div>
     );
   }
@@ -314,13 +347,17 @@ export function App() {
   if (view.kind === "create") {
     return (
       <div className="app">
-        <SetupScreen
-          mode={SETUP_MODE_CREATE_ONLINE}
-          onBackToMenu={navigateToMenu}
-          onCreateOnlineRoom={handleCreateOnlineRoom}
-          isCreatingRoom={isCreatingRoom}
-          createError={createError}
-        />
+        <ChunkErrorBoundary surfaceLabel="online room setup" onReturnToMenu={navigateToMenu}>
+          <Suspense fallback={<div className="loading">Preparing room setup...</div>}>
+            <LazySetupScreen
+              mode={SETUP_MODE_CREATE_ONLINE}
+              onBackToMenu={navigateToMenu}
+              onCreateOnlineRoom={handleCreateOnlineRoom}
+              isCreatingRoom={isCreatingRoom}
+              createError={createError}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       </div>
     );
   }
@@ -328,14 +365,18 @@ export function App() {
   if (view.kind === "join") {
     return (
       <div className="app">
-        <JoinGame
-          key={view.initialGameId ?? "manual"}
-          serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
-          initialGameId={view.initialGameId}
-          initialError={view.initialError}
-          onJoined={handleJoinedOnline}
-          onBackToMenu={navigateToMenu}
-        />
+        <ChunkErrorBoundary surfaceLabel="join game" onReturnToMenu={navigateToMenu}>
+          <Suspense fallback={<div className="loading">Loading room lookup...</div>}>
+            <LazyJoinGame
+              key={view.initialGameId ?? "manual"}
+              serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
+              initialGameId={view.initialGameId}
+              initialError={view.initialError}
+              onJoined={handleJoinedOnline}
+              onBackToMenu={navigateToMenu}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       </div>
     );
   }

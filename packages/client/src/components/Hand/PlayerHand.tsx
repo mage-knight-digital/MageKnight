@@ -1,7 +1,13 @@
 import { memo, useState, useCallback, useMemo, useEffect, useSyncExternalStore } from "react";
 import { PixiFloatingHand, type CardClickInfo } from "./PixiFloatingHand";
 import { PixiPlayArea } from "./PixiPlayArea";
-import { countOwnTurns, getPlayedCardEffectBadges, getPlayedCards, withoutHeldCard } from "./playedCards";
+import {
+  countOwnTurns,
+  getPlayedCardEffectBadges,
+  getPlayedCards,
+  withoutHeldCard,
+  type PlayedCard,
+} from "./playedCards";
 import { HeroMat } from "../HeroMat";
 import { describeNextPlace, UnitRow } from "./UnitRow";
 import { TacticRow } from "./TacticRow";
@@ -105,6 +111,7 @@ export interface PlayerHandProps {
 }
 
 const EMPTY_HAND: readonly CardId[] = [];
+const EMPTY_PLAYED_CARDS: readonly PlayedCard[] = [];
 const EMPTY_PLAYABLE_CARD_MAP = new Map<number, PlayableCard>();
 const EMPTY_UNIT_ACTIVATIONS = new Map<string, readonly never[]>();
 
@@ -578,13 +585,17 @@ export const PlayerHand = memo(function PlayerHand({
   const heldCardId = isSpectating ? null : getHeldPlayedCardId(cardInteractionState, epoch);
   const playArea = player?.playArea;
   const playerId = player?.id;
+  const hasPlayedCardsInArea = Boolean(playArea && playArea.length > 0 && playerId);
   const playedCards = useMemo(
-    () => (playArea && playerId ? getPlayedCards(playArea, events, playerId) : []),
-    [playArea, events, playerId]
+    () => (hasPlayedCardsInArea && playArea && playerId ? getPlayedCards(playArea, events, playerId) : EMPTY_PLAYED_CARDS),
+    [hasPlayedCardsInArea, playArea, events, playerId]
   );
   const playedCardEffects = useMemo(
-    () => (playArea && playerId ? getPlayedCardEffectBadges(playArea, events, playerId) : undefined),
-    [playArea, events, playerId]
+    () =>
+      hasPlayedCardsInArea && playArea && playerId
+        ? getPlayedCardEffectBadges(playArea, events, playerId)
+        : undefined,
+    [hasPlayedCardsInArea, playArea, events, playerId]
   );
   const cardsOnTable = useMemo(() => withoutHeldCard(playedCards, heldCardId), [playedCards, heldCardId]);
 

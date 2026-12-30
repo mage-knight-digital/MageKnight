@@ -5,6 +5,7 @@
 
 import type { ReactNode } from "react";
 import { UI_ART } from "../../assets/ui";
+import "./SetupScreen.css";
 
 interface MenuSceneProps {
   readonly title: string;

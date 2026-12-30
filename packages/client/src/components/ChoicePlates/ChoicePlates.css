@@ -198,3 +198,11 @@
   cursor: pointer;
 }
 .choice-plates__undo:hover { color: var(--text-primary); background: var(--table-lit); }
+
+:root[data-software-webgl="true"] .choice-plates__medallion {
+  filter: none;
+}
+:root[data-software-webgl="true"] .choice-plates__list[data-can-scroll-down="true"] {
+  -webkit-mask-image: none;
+  mask-image: none;
+}

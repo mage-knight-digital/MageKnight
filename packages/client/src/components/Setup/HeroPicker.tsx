@@ -4,6 +4,8 @@
  */
 
 import {
+  memo,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -21,14 +23,18 @@ import type { CardId } from "../../rust/types";
 import {
   getCardSpriteData,
   getCardSpriteStyle,
+  getInsetSpriteSourceRect,
   isAtlasLoaded,
   loadAtlas,
   subscribeAtlasLoaded,
 } from "../../utils/cardAtlas";
 import { observeElementsResize } from "../../utils/observeResize";
+import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
+import { requestCroppedSprite } from "../../utils/warmedSpriteCanvas";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { HeroHexFace, HeroTile } from "./HeroTile";
 import {
+  HERO_PROFILE,
   MANA_LABEL,
   metaFor,
   openingSentences,
@@ -41,6 +47,47 @@ const SIGNATURE_THUMB_RENDER_HEIGHT = 112;
 const SIGNATURE_ZOOM_HEIGHT = 340;
 export const HERO_SCROLL_CUE_SHOW_THRESHOLD_PX = 16;
 export const HERO_SCROLL_CUE_HIDE_THRESHOLD_PX = 4;
+
+/**
+ * Politely pre-crop all hero signature card 112px thumbnails off the main thread
+ * once Beat II mounts and the basic_actions sheet is decoded, so hovering or
+ * switching between any of the 7 heroes blits synchronously on frame 0.
+ */
+export function prewarmHeroSignatureThumbnails(): void {
+  if (!isAtlasLoaded()) return;
+  const spritesBySrc = new Map<string, ReturnType<typeof getCardSpriteData>[]>();
+  const seenCardIds = new Set<CardId>();
+  for (const profile of Object.values(HERO_PROFILE)) {
+    for (const card of profile.signatureCards) {
+      if (seenCardIds.has(card.cardId)) continue;
+      seenCardIds.add(card.cardId);
+      const sprite = getCardSpriteData(card.cardId);
+      if (!sprite?.src) continue;
+      const list = spritesBySrc.get(sprite.src);
+      if (list) list.push(sprite);
+      else spritesBySrc.set(sprite.src, [sprite]);
+    }
+  }
+  for (const [src, sprites] of spritesBySrc) {
+    void loadWarmedSheetSource(src).then((source) => {
+      if (!source) return;
+      for (const sprite of sprites) {
+        if (!sprite) continue;
+        const inset = getInsetSpriteSourceRect(sprite);
+        const displayWidth = Math.round(SIGNATURE_THUMB_RENDER_HEIGHT * (inset.aspectRatio || CARD_ASPECT));
+        void requestCroppedSprite(
+          source,
+          inset.sx,
+          inset.sy,
+          inset.sw,
+          inset.sh,
+          displayWidth,
+          SIGNATURE_THUMB_RENDER_HEIGHT,
+        );
+      }
+    });
+  }
+}
 
 /** A click focuses a button too, but then the pointer already says what to show. */
 function isKeyboardFocus(event: FocusEvent<HTMLElement>): boolean {
@@ -61,7 +108,7 @@ interface SignatureCardArtProps {
   readonly fitContainer?: boolean;
 }
 
-function SignatureCardArt({
+const SignatureCardArt = memo(function SignatureCardArt({
   cardId,
   name,
   renderHeight,
@@ -101,7 +148,7 @@ function SignatureCardArt({
       )}
     </span>
   );
-}
+});
 
 interface SignatureCardZoomModalProps {
   readonly card: HeroSignatureCard;
@@ -234,7 +281,7 @@ interface HeroIntroProps {
 }
 
 /** Who the hero is, with mechanical profile, visual signature cards, and selection status. */
-export function HeroIntro({
+export const HeroIntro = memo(function HeroIntro({
   heroId,
   isSeated = false,
   isTaken = false,
@@ -263,36 +310,49 @@ export function HeroIntro({
     });
   }, []);
 
+  // Pre-crop all 7 heroes' 112px signature thumbnails once off the main thread so
+  // switching between heroes hits the synchronous ImageBitmap cache on frame 0.
   useEffect(() => {
-    const el = featureRef.current;
-    if (el) {
-      el.scrollTop = 0;
-    }
-  }, [heroId]);
+    if (!atlasReady) return;
+    prewarmHeroSignatureThumbnails();
+  }, [atlasReady]);
 
+  const syncScrollCue = useCallback(() => {
+    const el = featureRef.current;
+    if (!el) return;
+    const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
+    setCanScrollDown((prev) =>
+      prev
+        ? remaining > HERO_SCROLL_CUE_HIDE_THRESHOLD_PX
+        : remaining > HERO_SCROLL_CUE_SHOW_THRESHOLD_PX,
+    );
+  }, []);
+
+  // Keep a single ResizeObserver + scroll listener for the lifetime of HeroIntro
+  // instead of tearing down and recreating observers on every hero hover switch.
   useEffect(() => {
     const el = featureRef.current;
     if (!el) return;
     const bodyEl = featureBodyRef.current;
-    const update = () => {
-      const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
-      setCanScrollDown((prev) =>
-        prev
-          ? remaining > HERO_SCROLL_CUE_HIDE_THRESHOLD_PX
-          : remaining > HERO_SCROLL_CUE_SHOW_THRESHOLD_PX,
-      );
-    };
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update, { passive: true });
+    syncScrollCue();
+    el.addEventListener("scroll", syncScrollCue, { passive: true });
+    window.addEventListener("resize", syncScrollCue, { passive: true });
     const targets: Element[] = bodyEl ? [el, bodyEl] : [el];
-    const stopObserving = observeElementsResize(targets, update);
+    const stopObserving = observeElementsResize(targets, syncScrollCue);
     return () => {
-      el.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
+      el.removeEventListener("scroll", syncScrollCue);
+      window.removeEventListener("resize", syncScrollCue);
       stopObserving();
     };
-  }, [heroId, isLostLegionEnabled, showSelectionState, isSeated, isTaken]);
+  }, [syncScrollCue]);
+
+  useEffect(() => {
+    const el = featureRef.current;
+    if (el && el.scrollTop !== 0) {
+      el.scrollTop = 0;
+    }
+    syncScrollCue();
+  }, [heroId, isLostLegionEnabled, showSelectionState, isSeated, isTaken, syncScrollCue]);
 
   const zoomedCard =
     zoomState?.heroId === heroId
@@ -414,6 +474,25 @@ export function HeroIntro({
                         ? `${card.name} is inactive — enable The Lost Legion expansion in Adventure setup to include this card.`
                         : `Click to view full ${card.name} card`
                     }
+                    onMouseEnter={() => {
+                      if (!atlasReady) return;
+                      const sprite = getCardSpriteData(card.cardId);
+                      if (!sprite?.src) return;
+                      void loadWarmedSheetSource(sprite.src).then((source) => {
+                        if (!source) return;
+                        const inset = getInsetSpriteSourceRect(sprite);
+                        const zoomW = Math.round(SIGNATURE_ZOOM_HEIGHT * (inset.aspectRatio || CARD_ASPECT));
+                        void requestCroppedSprite(
+                          source,
+                          inset.sx,
+                          inset.sy,
+                          inset.sw,
+                          inset.sh,
+                          zoomW,
+                          SIGNATURE_ZOOM_HEIGHT,
+                        );
+                      });
+                    }}
                     onClick={() => setZoomState({ heroId, cardId: card.cardId })}
                   >
                     <span className="setup-sig-card__thumb-wrap">
@@ -488,7 +567,7 @@ export function HeroIntro({
       )}
     </div>
   );
-}
+});
 
 interface SeatListProps {
   readonly seats: readonly SeatRow[];
@@ -497,7 +576,7 @@ interface SeatListProps {
   readonly onBlur?: () => void;
 }
 
-export function SeatList({ seats, onPointAway, onBlur }: SeatListProps) {
+export const SeatList = memo(function SeatList({ seats, onPointAway, onBlur }: SeatListProps) {
   return (
     <ul className="setup-party__seats" aria-label="Players" onMouseLeave={onPointAway}>
       {seats.map(({ name, note, isActive, team, onSelect, onSelectTeam, onPointAt, onFocus, onClear }) => {
@@ -566,7 +645,7 @@ export function SeatList({ seats, onPointAway, onBlur }: SeatListProps) {
       })}
     </ul>
   );
-}
+});
 
 interface HeroChoicesProps {
   readonly heroes: readonly HeroId[];
@@ -586,7 +665,7 @@ interface HeroChoicesProps {
   readonly onFocusHero?: (heroId: HeroId | null) => void;
 }
 
-export function HeroChoices({
+export const HeroChoices = memo(function HeroChoices({
   heroes,
   seats,
   mySeatIndex,
@@ -642,4 +721,4 @@ export function HeroChoices({
       }}
     />
   );
-}
+});

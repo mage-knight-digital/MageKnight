@@ -3,9 +3,11 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { installUiArtCssVars } from "./assets/ui";
 import { loadAtlas } from "./utils/cardAtlas";
+import { installSoftwareWebGLAttribute } from "./utils/webglCapabilities";
 import "./styles/index.css";
 
 installUiArtCssVars();
+installSoftwareWebGLAttribute();
 
 if (!document.querySelector('link[data-mk-fonts="true"]')) {
   const fontStylesheet = document.createElement("link");

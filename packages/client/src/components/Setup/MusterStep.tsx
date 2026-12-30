@@ -6,6 +6,7 @@
  * left says who is choosing and lets anyone change their mind.
  */
 
+import { useCallback, useMemo } from "react";
 import type { HeroId, TeamId } from "@mage-knight/shared";
 import { TEAM_LABELS } from "@mage-knight/shared";
 import { HeroChoices, HeroIntro, SeatList } from "./HeroPicker";
@@ -65,20 +66,16 @@ export function MusterStep({
   const isShared = seats.length > 1;
   const hasLocalTeams = Boolean(teams && teams.length === seats.length && !isOnlineCreator);
   const canProceed = allSelected && (!hasLocalTeams || teamsBalanced);
-  const pointAway = () => setPointedHeroId(null);
-  const shownHeroSeat = seats.indexOf(shownHeroId);
-  const isShownHeroSeated = shownHeroSeat === activeSeatIndex;
-  const isShownHeroTaken = shownHeroSeat >= 0 && shownHeroSeat !== activeSeatIndex;
-
-  return (
-    <div
-      className={`setup-beat setup-beat--enter setup-party ${isShared ? "setup-party--shared" : ""}`}
-    >
-      {isShared && (
-        <SeatList
-          onPointAway={pointAway}
-          onBlur={() => setFocusedHeroId(null)}
-          seats={seats.map((heroId, index) => {
+  const pointAway = useCallback(() => setPointedHeroId(null), [setPointedHeroId]);
+  const clearFocusedHero = useCallback(() => setFocusedHeroId(null), [setFocusedHeroId]);
+  const seatNote = useCallback(
+    (seat: number) => (isShared ? seatName(seat) : "Chosen"),
+    [isShared],
+  );
+  const seatRows = useMemo(
+    () =>
+      isShared
+        ? seats.map((heroId, index) => {
             const isActive = index === activeSeatIndex;
             const seatTeam = hasLocalTeams ? teams?.[index] : undefined;
             const heroNote = heroId
@@ -108,7 +105,35 @@ export function MusterStep({
                   }
                 : undefined,
             };
-          })}
+          })
+        : [],
+    [
+      isShared,
+      seats,
+      activeSeatIndex,
+      hasLocalTeams,
+      teams,
+      onSelectTeam,
+      pointAway,
+      onSelectSeat,
+      setPointedHeroId,
+      setFocusedHeroId,
+      onClearSeat,
+    ],
+  );
+  const shownHeroSeat = seats.indexOf(shownHeroId);
+  const isShownHeroSeated = shownHeroSeat === activeSeatIndex;
+  const isShownHeroTaken = shownHeroSeat >= 0 && shownHeroSeat !== activeSeatIndex;
+
+  return (
+    <div
+      className={`setup-beat setup-beat--enter setup-party ${isShared ? "setup-party--shared" : ""}`}
+    >
+      {isShared && (
+        <SeatList
+          onPointAway={pointAway}
+          onBlur={clearFocusedHero}
+          seats={seatRows}
         />
       )}
 
@@ -126,7 +151,7 @@ export function MusterStep({
         heroes={availableHeroes}
         seats={seats}
         mySeatIndex={activeSeatIndex}
-        seatNote={(seat) => (isShared ? seatName(seat) : "Chosen")}
+        seatNote={seatNote}
         shownHeroId={previewHeroId}
         disabled={isSubmitting}
         onPick={onAssignHero}

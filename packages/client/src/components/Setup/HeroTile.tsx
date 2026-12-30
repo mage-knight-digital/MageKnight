@@ -1,6 +1,6 @@
 /** Hero portraits cut to hexes and set together like a map tile. */
 
-import { useMemo, type CSSProperties, type ReactNode } from "react";
+import { memo, useMemo, type CSSProperties, type ReactNode } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import { HERO_NAMES, HERO_WOLFHAWK } from "@mage-knight/shared";
 import { getHeroTokenUrl } from "../../assets/assetPaths";
@@ -45,7 +45,7 @@ export function HeroTile({ heroes, className = "", label, renderHero }: HeroTile
 }
 
 /** The portrait and nameplate inside one hex. */
-export function HeroHexFace({
+export const HeroHexFace = memo(function HeroHexFace({
   heroId,
   note,
   isSelected = false,
@@ -92,4 +92,4 @@ export function HeroHexFace({
       </span>
     </span>
   );
-}
+});

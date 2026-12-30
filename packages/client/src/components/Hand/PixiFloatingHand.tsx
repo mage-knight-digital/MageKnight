@@ -11,15 +11,15 @@
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Container, Graphics, Sprite, Text, type Texture } from "pixi.js";
+import { Container, Graphics, GraphicsContext, Sprite, Text, type Texture } from "pixi.js";
 import { CARD_WOUND, formatEntityName, type PlayableCard } from "@mage-knight/shared";
 import type { CardId } from "../../rust/types";
 import {
-  getCachedCardBackTexture,
-  getCachedCardTexture,
   getCardBackTexture,
   getCardTexture,
   getPlaceholderTexture,
+  getReadyCardBackTexture,
+  getReadyCardTexture,
   getWarmedSheetSource,
 } from "../../utils/pixiTextureLoader";
 import { getCardSpriteData, getInsetSpriteSourceRect } from "../../utils/cardAtlas";
@@ -114,7 +114,48 @@ function isDomNight(): boolean {
   );
 }
 
-/** Draw grounding shadow + burnished brass/silver bevel framing (zero flat white borders). */
+const MAX_HAND_FRAME_CONTEXT_CACHE = 48;
+const handFrameContextCache = new Map<string, GraphicsContext>();
+
+function getOrCreateFrameContext(
+  key: string,
+  build: (ctx: GraphicsContext) => void,
+): GraphicsContext {
+  const existing = handFrameContextCache.get(key);
+  if (existing) {
+    // Refresh LRU order
+    handFrameContextCache.delete(key);
+    handFrameContextCache.set(key, existing);
+    return existing;
+  }
+  if (handFrameContextCache.size >= MAX_HAND_FRAME_CONTEXT_CACHE) {
+    const oldestKey = handFrameContextCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldest = handFrameContextCache.get(oldestKey);
+      handFrameContextCache.delete(oldestKey);
+      oldest?.destroy();
+    }
+  }
+  const ctx = new GraphicsContext();
+  build(ctx);
+  handFrameContextCache.set(key, ctx);
+  return ctx;
+}
+
+/** Dispose shared hand-card GraphicsContexts (useful for tests & session teardown). */
+export function disposeHandFrameContexts(): void {
+  for (const ctx of handFrameContextCache.values()) {
+    ctx.destroy();
+  }
+  handFrameContextCache.clear();
+}
+
+/** Current cached shared hand-card GraphicsContext count (for diagnostics & tests). */
+export function getHandFrameContextCacheSize(): number {
+  return handFrameContextCache.size;
+}
+
+/** Draw grounding shadow + burnished brass/silver bevel framing using shared GraphicsContexts. */
 function buildHandCardFrames(params: {
   readonly width: number;
   readonly height: number;
@@ -130,119 +171,123 @@ function buildHandCardFrames(params: {
   const { width, height, isPlayable, isParleyDirect, isStackedWound, isNight } = params;
   const radius = width * CARD_CORNER_RADIUS_SHARE;
   const palette = isNight ? CARD_FRAME_PALETTE.night : CARD_FRAME_PALETTE.day;
+  const themeTag = isNight ? "n" : "d";
+  const restVariant = isParleyDirect
+    ? "parley"
+    : isPlayable
+      ? "playable"
+      : isStackedWound
+        ? "stacked"
+        : "idle";
 
-  const restFrame = new Graphics();
+  const restCtx = getOrCreateFrameContext(
+    `rest|${width}|${height}|${restVariant}|${themeTag}`,
+    (g) => {
+      if (isParleyDirect) {
+        g.roundRect(-2, 4, width + 4, height + 4, radius + 2);
+        g.fill({ color: 0x050810, alpha: 0.48 });
+        g.roundRect(-5, -5, width + 10, height + 10, radius + 5);
+        g.fill({ color: ACTIVE_GOLD_RIM, alpha: 0.3 });
+        const outer = PARLEY_DIRECT_EDGE_WIDTH + CASING_WIDTH;
+        g.roundRect(-outer, -outer, width + outer * 2, height + outer * 2, radius + outer);
+        g.fill({ color: palette.casing });
+        g.roundRect(
+          -PARLEY_DIRECT_EDGE_WIDTH,
+          -PARLEY_DIRECT_EDGE_WIDTH,
+          width + PARLEY_DIRECT_EDGE_WIDTH * 2,
+          height + PARLEY_DIRECT_EDGE_WIDTH * 2,
+          radius + PARLEY_DIRECT_EDGE_WIDTH,
+        );
+        g.fill({ color: ACTIVE_GOLD_RIM });
+      } else if (isPlayable) {
+        g.roundRect(-2, 4, width + 4, height + 4, radius + 2);
+        g.fill({ color: 0x050810, alpha: 0.48 });
+        const aura = PLAYABLE_BEVEL_WIDTH + 2.5;
+        g.roundRect(-aura, -aura, width + aura * 2, height + aura * 2, radius + aura);
+        g.fill({ color: palette.playableAura, alpha: palette.playableAuraAlpha });
+        const outer = PLAYABLE_BEVEL_WIDTH + CASING_WIDTH;
+        g.roundRect(-outer, -outer, width + outer * 2, height + outer * 2, radius + outer);
+        g.fill({ color: palette.casing });
+        g.roundRect(
+          -PLAYABLE_BEVEL_WIDTH,
+          -PLAYABLE_BEVEL_WIDTH,
+          width + PLAYABLE_BEVEL_WIDTH * 2,
+          height + PLAYABLE_BEVEL_WIDTH * 2,
+          radius + PLAYABLE_BEVEL_WIDTH,
+        );
+        g.fill({ color: palette.playableRim });
+      } else {
+        g.roundRect(-2, 3, width + 4, height + 4, radius + 2);
+        g.fill({ color: 0x050810, alpha: isStackedWound ? 0.24 : 0.36 });
+        g.roundRect(
+          -IDLE_BEVEL_WIDTH,
+          -IDLE_BEVEL_WIDTH,
+          width + IDLE_BEVEL_WIDTH * 2,
+          height + IDLE_BEVEL_WIDTH * 2,
+          radius + IDLE_BEVEL_WIDTH,
+        );
+        g.fill({ color: palette.idleRim });
+      }
+    },
+  );
+  const restFrame = new Graphics(restCtx);
   restFrame.label = "card-frame-rest";
-
-  if (isParleyDirect) {
-    // Grounding shadow
-    restFrame.roundRect(-2, 4, width + 4, height + 4, radius + 2);
-    restFrame.fill({ color: 0x050810, alpha: 0.48 });
-    // Warm amber aura
-    restFrame.roundRect(-5, -5, width + 10, height + 10, radius + 5);
-    restFrame.fill({ color: ACTIVE_GOLD_RIM, alpha: 0.3 });
-    // Dark hairline outer casing
-    const outer = PARLEY_DIRECT_EDGE_WIDTH + CASING_WIDTH;
-    restFrame.roundRect(-outer, -outer, width + outer * 2, height + outer * 2, radius + outer);
-    restFrame.fill({ color: palette.casing });
-    // Active Sun gold bevel
-    restFrame.roundRect(
-      -PARLEY_DIRECT_EDGE_WIDTH,
-      -PARLEY_DIRECT_EDGE_WIDTH,
-      width + PARLEY_DIRECT_EDGE_WIDTH * 2,
-      height + PARLEY_DIRECT_EDGE_WIDTH * 2,
-      radius + PARLEY_DIRECT_EDGE_WIDTH,
-    );
-    restFrame.fill({ color: ACTIVE_GOLD_RIM });
-  } else if (isPlayable) {
-    // Grounding contact shadow (y+4)
-    restFrame.roundRect(-2, 4, width + 4, height + 4, radius + 2);
-    restFrame.fill({ color: 0x050810, alpha: 0.48 });
-    // Subtle warm gold (Day) / cool moonlight-silver (Night) outer aura
-    const aura = PLAYABLE_BEVEL_WIDTH + 2.5;
-    restFrame.roundRect(-aura, -aura, width + aura * 2, height + aura * 2, radius + aura);
-    restFrame.fill({ color: palette.playableAura, alpha: palette.playableAuraAlpha });
-    // 1px dark hairline casing
-    const outer = PLAYABLE_BEVEL_WIDTH + CASING_WIDTH;
-    restFrame.roundRect(-outer, -outer, width + outer * 2, height + outer * 2, radius + outer);
-    restFrame.fill({ color: palette.casing });
-    // 1.75px burnished antique-gold (Day) / moonlit-brass (Night) bevel
-    restFrame.roundRect(
-      -PLAYABLE_BEVEL_WIDTH,
-      -PLAYABLE_BEVEL_WIDTH,
-      width + PLAYABLE_BEVEL_WIDTH * 2,
-      height + PLAYABLE_BEVEL_WIDTH * 2,
-      radius + PLAYABLE_BEVEL_WIDTH,
-    );
-    restFrame.fill({ color: palette.playableRim });
-  } else {
-    // Slim 1.5px oiled-iron (Day) / deep-slate (Night) rim + soft grounding shadow
-    restFrame.roundRect(-2, 3, width + 4, height + 4, radius + 2);
-    restFrame.fill({ color: 0x050810, alpha: isStackedWound ? 0.24 : 0.36 });
-    restFrame.roundRect(
-      -IDLE_BEVEL_WIDTH,
-      -IDLE_BEVEL_WIDTH,
-      width + IDLE_BEVEL_WIDTH * 2,
-      height + IDLE_BEVEL_WIDTH * 2,
-      radius + IDLE_BEVEL_WIDTH,
-    );
-    restFrame.fill({ color: palette.idleRim });
-  }
 
   let hoverFrame: Graphics | null = null;
   let stagedFrame: Graphics | null = null;
   if (isPlayable) {
-    hoverFrame = new Graphics();
+    const hoverCtx = getOrCreateFrameContext(`hover|${width}|${height}|${themeTag}`, (g) => {
+      g.roundRect(-2, 8, width + 4, height + 4, radius + 2);
+      g.fill({ color: 0x050810, alpha: 0.56 });
+      const hoverAura = HOVER_BEVEL_WIDTH + 3;
+      g.roundRect(-hoverAura, -hoverAura, width + hoverAura * 2, height + hoverAura * 2, radius + hoverAura);
+      g.fill({ color: ACTIVE_GOLD_RIM, alpha: 0.32 });
+      const hoverOuter = HOVER_BEVEL_WIDTH + CASING_WIDTH;
+      g.roundRect(
+        -hoverOuter,
+        -hoverOuter,
+        width + hoverOuter * 2,
+        height + hoverOuter * 2,
+        radius + hoverOuter,
+      );
+      g.fill({ color: palette.casing });
+      g.roundRect(
+        -HOVER_BEVEL_WIDTH,
+        -HOVER_BEVEL_WIDTH,
+        width + HOVER_BEVEL_WIDTH * 2,
+        height + HOVER_BEVEL_WIDTH * 2,
+        radius + HOVER_BEVEL_WIDTH,
+      );
+      g.fill({ color: ACTIVE_GOLD_RIM });
+    });
+    hoverFrame = new Graphics(hoverCtx);
     hoverFrame.label = "card-frame-hover";
     hoverFrame.visible = false;
-    // Elevated hover shadow (y+8)
-    hoverFrame.roundRect(-2, 8, width + 4, height + 4, radius + 2);
-    hoverFrame.fill({ color: 0x050810, alpha: 0.56 });
-    // Soft golden lift halo
-    const hoverAura = HOVER_BEVEL_WIDTH + 3;
-    hoverFrame.roundRect(-hoverAura, -hoverAura, width + hoverAura * 2, height + hoverAura * 2, radius + hoverAura);
-    hoverFrame.fill({ color: ACTIVE_GOLD_RIM, alpha: 0.32 });
-    const hoverOuter = HOVER_BEVEL_WIDTH + CASING_WIDTH;
-    hoverFrame.roundRect(
-      -hoverOuter,
-      -hoverOuter,
-      width + hoverOuter * 2,
-      height + hoverOuter * 2,
-      radius + hoverOuter,
-    );
-    hoverFrame.fill({ color: palette.casing });
-    hoverFrame.roundRect(
-      -HOVER_BEVEL_WIDTH,
-      -HOVER_BEVEL_WIDTH,
-      width + HOVER_BEVEL_WIDTH * 2,
-      height + HOVER_BEVEL_WIDTH * 2,
-      radius + HOVER_BEVEL_WIDTH,
-    );
-    hoverFrame.fill({ color: ACTIVE_GOLD_RIM });
 
-    // Scale-compensated slim bevel for staged card (never bloats to 6px at ~2.1x stage scale)
-    stagedFrame = new Graphics();
+    const stagedCtx = getOrCreateFrameContext(`staged|${width}|${height}|${themeTag}`, (g) => {
+      g.roundRect(-1.5, 3, width + 3, height + 3, radius + 1.5);
+      g.fill({ color: 0x050810, alpha: 0.44 });
+      const stagedOuter = STAGED_BEVEL_LOCAL_WIDTH + 0.5;
+      g.roundRect(
+        -stagedOuter,
+        -stagedOuter,
+        width + stagedOuter * 2,
+        height + stagedOuter * 2,
+        radius + stagedOuter,
+      );
+      g.fill({ color: palette.casing });
+      g.roundRect(
+        -STAGED_BEVEL_LOCAL_WIDTH,
+        -STAGED_BEVEL_LOCAL_WIDTH,
+        width + STAGED_BEVEL_LOCAL_WIDTH * 2,
+        height + STAGED_BEVEL_LOCAL_WIDTH * 2,
+        radius + STAGED_BEVEL_LOCAL_WIDTH,
+      );
+      g.fill({ color: palette.playableRim });
+    });
+    stagedFrame = new Graphics(stagedCtx);
     stagedFrame.label = "card-frame-staged";
     stagedFrame.visible = false;
-    stagedFrame.roundRect(-1.5, 3, width + 3, height + 3, radius + 1.5);
-    stagedFrame.fill({ color: 0x050810, alpha: 0.44 });
-    const stagedOuter = STAGED_BEVEL_LOCAL_WIDTH + 0.5;
-    stagedFrame.roundRect(
-      -stagedOuter,
-      -stagedOuter,
-      width + stagedOuter * 2,
-      height + stagedOuter * 2,
-      radius + stagedOuter,
-    );
-    stagedFrame.fill({ color: palette.casing });
-    stagedFrame.roundRect(
-      -STAGED_BEVEL_LOCAL_WIDTH,
-      -STAGED_BEVEL_LOCAL_WIDTH,
-      width + STAGED_BEVEL_LOCAL_WIDTH * 2,
-      height + STAGED_BEVEL_LOCAL_WIDTH * 2,
-      radius + STAGED_BEVEL_LOCAL_WIDTH,
-    );
-    stagedFrame.fill({ color: palette.playableRim });
   }
 
   return { restFrame, hoverFrame, stagedFrame };
@@ -438,10 +483,32 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     return maxHeight > 0 ? maxHeight : undefined;
   }, [viewMode, viewport.height]);
 
+  const playableIndicesKey = useMemo(() => {
+    if (isSpectatorCardBacks || playableCards.size === 0) return "";
+    return Array.from(playableCards.keys())
+      .sort((a, b) => a - b)
+      .join(",");
+  }, [isSpectatorCardBacks, playableCards]);
   const playableIndices = useMemo(
-    () => (isSpectatorCardBacks ? new Set<number>() : new Set(playableCards.keys())),
-    [isSpectatorCardBacks, playableCards],
+    () =>
+      playableIndicesKey
+        ? new Set(playableIndicesKey.split(",").map(Number))
+        : new Set<number>(),
+    [playableIndicesKey],
   );
+  const parleyModesKey = useMemo(() => {
+    if (isSpectatorCardBacks || !isParleying || !parleyCardModes || parleyCardModes.size === 0) {
+      return "";
+    }
+    return Array.from(parleyCardModes.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([idx, mode]) => `${idx}:${mode}`)
+      .join(",");
+  }, [isSpectatorCardBacks, isParleying, parleyCardModes]);
+  const parleyCardModesRef = useRef(parleyCardModes);
+  useLayoutEffect(() => {
+    parleyCardModesRef.current = parleyCardModes;
+  }, [parleyCardModes]);
   const compaction = useMemo(
     () => computeHandCompaction(effectiveHand, playableIndices, viewMode),
     [effectiveHand, playableIndices, viewMode],
@@ -685,9 +752,10 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         const rest = restPoses[index];
         const raised = raisedPoses[index];
         if (!rest || !raised) return;
-        const isPlayable = !isSpectatorCardBacks && playableCards.has(index);
+        const isPlayable = !isSpectatorCardBacks && playableIndices.has(index);
         const isStackedWound = compaction.isCompacted && compaction.stackedIndices.has(index);
-        const parleyMode = !isSpectatorCardBacks && isParleying ? parleyCardModes?.get(index) : undefined;
+        const parleyMode =
+          !isSpectatorCardBacks && isParleying ? parleyCardModesRef.current?.get(index) : undefined;
         const isParleyDirect = parleyMode === "direct";
         const isHovered = !isSpectatorCardBacks && !isStackedWound && hoveredIndexRef.current === index;
         const targetPose = isHovered ? raised : rest;
@@ -810,9 +878,9 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     }
 
     if (isSpectatorCardBacks) {
-      const cachedBack = getCachedCardBackTexture();
-      if (cachedBack) {
-        renderWithTextures(effectiveHand.map(() => cachedBack));
+      const readyBack = getReadyCardBackTexture();
+      if (readyBack) {
+        renderWithTextures(effectiveHand.map(() => readyBack));
         return;
       }
       void getCardBackTexture().then((backTex) => {
@@ -823,9 +891,12 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       };
     }
 
-    const syncTextures = effectiveHand.map((cardId) => getCachedCardTexture(cardId));
-    if (syncTextures.every((tex): tex is Texture => tex !== null)) {
-      renderWithTextures(syncTextures);
+    // Pure O(1) ready-cache fast-path: surviving hand cards after a card play are already
+    // materialized so post-play hand lift has zero frame gap; uncached cards go through
+    // async off-main-thread `createImageBitmap` cropping with zero 157MB Skia main-thread stall.
+    const readyTextures = effectiveHand.map((cardId) => getReadyCardTexture(cardId));
+    if (readyTextures.every((tex): tex is Texture => tex !== null)) {
+      renderWithTextures(readyTextures);
       return;
     }
 
@@ -848,9 +919,9 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     isAppReady,
     handContainerRef,
     isDestroyedRef,
-    playableCards,
+    playableIndices,
     isParleying,
-    parleyCardModes,
+    parleyModesKey,
     poseCard,
     rebuildCount,
   ]);
@@ -954,6 +1025,25 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     aimedFromRef.current = placement;
     const stage = getCardStageRect(viewport, { inCombat });
     const spriteHeight = drawnCardHeightRef.current || card.height;
+
+    // Pre-crop the full-size stage face off the main thread during the 300ms glide to stage
+    // so choice cards (Concentration, Battle Versatility, Mana Draw) blit synchronously on prompt open.
+    const stagedCardId = hand[index];
+    const stagedSprite = stagedCardId ? getCardSpriteData(stagedCardId) : null;
+    const stagedSource = stagedSprite ? getWarmedSheetSource(stagedSprite.src) : null;
+    if (stagedSprite && stagedSource) {
+      const inset = getInsetSpriteSourceRect(stagedSprite);
+      const stageWidth = Math.round(stage.height * (inset.aspectRatio || CARD_ASPECT));
+      void requestCroppedSprite(
+        stagedSource,
+        inset.sx,
+        inset.sy,
+        inset.sw,
+        inset.sh,
+        stageWidth,
+        stage.height,
+      );
+    }
 
     container.zIndex = STAGED_CARD_Z_INDEX;
     setCardFrameMode(container, "staged");
@@ -1150,6 +1240,13 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       event.target instanceof Element && event.target.closest(INTERACTIVE_SELECTOR) !== null;
 
     const handleMouseMove = (event: MouseEvent) => {
+      // Fast-path: skip DOM selector walks and rotated-card hit-tests when the pointer
+      // is high in the board/combat region and no card is currently hovered.
+      if (hoveredIndexRef.current === null && viewMode === "ready") {
+        const rectTop = canvasRectRef.current?.top ?? 0;
+        const handCeilingY = rectTop + placement.y - card.height * placement.scale * 1.75;
+        if (event.clientY < handCeilingY) return;
+      }
       hoverCard(isOverControl(event) ? null : findCardAt(event.clientX, event.clientY));
     };
 
@@ -1169,7 +1266,19 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("click", handleClick, true);
     };
-  }, [isAppReady, ignoresPointer, findCardAt, findClickedCardAt, hoverCard, stageCard, playableCards]);
+  }, [
+    isAppReady,
+    ignoresPointer,
+    viewMode,
+    placement.y,
+    placement.scale,
+    card.height,
+    findCardAt,
+    findClickedCardAt,
+    hoverCard,
+    stageCard,
+    playableCards,
+  ]);
 
   // These buttons leave while a card is held up, and the keyboard with them.
   const handRef = useRef<HTMLDivElement>(null);

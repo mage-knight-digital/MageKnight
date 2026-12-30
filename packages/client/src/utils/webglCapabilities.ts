@@ -4,8 +4,18 @@
  */
 
 const SOFTWARE_WEBGL_PATTERN = /swiftshader|llvmpipe|softpipe|software|basic render/i;
+const SOFTWARE_WEBGL_DOM_ATTR = "data-software-webgl";
 
 let cachedSoftwareWebGL: boolean | null = null;
+
+function syncSoftwareWebGLDomAttr(isSoftware: boolean): void {
+  if (typeof document === "undefined" || !document.documentElement) return;
+  if (isSoftware) {
+    document.documentElement.setAttribute(SOFTWARE_WEBGL_DOM_ATTR, "true");
+  } else {
+    document.documentElement.removeAttribute(SOFTWARE_WEBGL_DOM_ATTR);
+  }
+}
 
 function readRendererString(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
   try {
@@ -68,6 +78,7 @@ export function isSoftwareWebGLRenderer(): boolean {
     strictProbe.canvas.width = 0;
     strictProbe.canvas.height = 0;
     cachedSoftwareWebGL = SOFTWARE_WEBGL_PATTERN.test(renderer);
+    syncSoftwareWebGLDomAttr(cachedSoftwareWebGL);
     return cachedSoftwareWebGL;
   }
 
@@ -78,11 +89,24 @@ export function isSoftwareWebGLRenderer(): boolean {
     fallbackProbe.canvas.width = 0;
     fallbackProbe.canvas.height = 0;
     cachedSoftwareWebGL = true;
+    syncSoftwareWebGLDomAttr(true);
     return true;
   }
 
   cachedSoftwareWebGL = false;
+  syncSoftwareWebGLDomAttr(false);
   return false;
+}
+
+/**
+ * Publish `data-software-webgl="true"` on `<html>` once at startup so CSS can swap
+ * CPU-heavy Gaussian `filter: drop-shadow(...)` passes for crisp box-shadows on SwiftShader
+ * without altering Hardware GPU visuals.
+ */
+export function installSoftwareWebGLAttribute(): boolean {
+  const isSoftware = isSoftwareWebGLRenderer();
+  syncSoftwareWebGLDomAttr(isSoftware);
+  return isSoftware;
 }
 
 /**
@@ -102,4 +126,9 @@ export function shouldSkipSpeculativeAssetWarming(): boolean {
 /** Test-only override/reset for cached WebGL capability detection. */
 export function setSoftwareWebGLRendererForTests(value: boolean | null): void {
   cachedSoftwareWebGL = value;
+  if (value !== null) {
+    syncSoftwareWebGLDomAttr(value);
+  } else {
+    syncSoftwareWebGLDomAttr(false);
+  }
 }
