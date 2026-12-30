@@ -6,14 +6,15 @@ Read-only Cloudflare Worker serving the `mageknight-assets-prod` R2 bucket over
 ## Live URL
 
 - Asset base URL (`MK_ASSETS_BASE_URL`):
-  `https://mageknight-assets.eshaffer321.workers.dev/mageknight/v1/assets`
+  `https://mageknight-assets.eshaffer321.workers.dev/mageknight/v2/assets`
 - Health check:
   `https://mageknight-assets.eshaffer321.workers.dev/healthz`
 
 ## Behavior
 
 - Binds directly to R2 bucket `mageknight-assets-prod` via `ASSETS_BUCKET`.
-- Serves only `GET`, `HEAD`, and `OPTIONS` under `/mageknight/v1/assets/`.
+- Serves only `GET`, `HEAD`, and `OPTIONS` under `/mageknight/v2/assets/`
+  (and legacy `/mageknight/v1/assets/` for zero-downtime transition/rollback).
   Rejects traversal attempts, invalid percent-encoding, and non-matching paths.
 - Honors stored R2 `Content-Type` metadata first (e.g., `.png` keys stored as
   `image/webp`) and falls back to file-extension MIME types when metadata is
@@ -49,6 +50,6 @@ Without changing client code, build with `MK_ASSETS_BASE_URL` (the Bun dev serve
 
 ```bash
 bun run --filter @mage-knight/shared build
-MK_ASSETS_BASE_URL=https://mageknight-assets.eshaffer321.workers.dev/mageknight/v1/assets \
+MK_ASSETS_BASE_URL=https://mageknight-assets.eshaffer321.workers.dev/mageknight/v2/assets \
   bun run --filter @mage-knight/client build
 ```

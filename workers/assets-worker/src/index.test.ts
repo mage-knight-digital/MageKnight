@@ -76,7 +76,8 @@ describe("mageknight-assets worker", () => {
     expect(await res.json()).toEqual({
       ok: true,
       service: "mageknight-assets",
-      prefix: "/mageknight/v1/assets/",
+      prefix: "/mageknight/v2/assets/",
+      prefixes: ["/mageknight/v2/assets/", "/mageknight/v1/assets/"],
     });
   });
 
@@ -229,6 +230,56 @@ describe("mageknight-assets worker", () => {
       ok: true,
       key: "mageknight/v1/assets/tiles/starting_a.png",
     });
+    expect(
+      resolveAssetKey("/mageknight/v2/assets/tiles/starting_a.png"),
+    ).toEqual({
+      ok: true,
+      key: "mageknight/v2/assets/tiles/starting_a.png",
+    });
+    expect(resolveAssetKey("/mageknight/v2/assets/")).toEqual({
+      ok: false,
+      status: 404,
+      message: "Not Found",
+    });
+    expect(
+      resolveAssetKey("/mageknight/v3/assets/tiles/starting_a.png"),
+    ).toEqual({
+      ok: false,
+      status: 404,
+      message: "Not Found",
+    });
+  });
+
+  it("serves objects under the v2 prefix as well as legacy v1", async () => {
+    const seenKeys: string[] = [];
+    const env = makeEnv({
+      get: async (key) => {
+        seenKeys.push(key);
+        return makeR2Object({ body: `bytes:${key}`, contentType: "image/png" });
+      },
+    });
+
+    const v2Res = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v2/assets/tiles/starting_a.png`),
+      env,
+    );
+    expect(v2Res.status).toBe(200);
+    expect(await v2Res.text()).toBe(
+      "bytes:mageknight/v2/assets/tiles/starting_a.png",
+    );
+
+    const v1Res = await worker.fetch(
+      new Request(`${BASE_URL}/mageknight/v1/assets/tiles/starting_a.png`),
+      env,
+    );
+    expect(v1Res.status).toBe(200);
+    expect(await v1Res.text()).toBe(
+      "bytes:mageknight/v1/assets/tiles/starting_a.png",
+    );
+    expect(seenKeys).toEqual([
+      "mageknight/v2/assets/tiles/starting_a.png",
+      "mageknight/v1/assets/tiles/starting_a.png",
+    ]);
   });
 
   it("falls back to extension content type when R2 metadata omits it", async () => {

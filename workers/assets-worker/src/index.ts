@@ -1,4 +1,8 @@
-const ASSET_PREFIX = "mageknight/v1/assets/";
+const PRIMARY_ASSET_PREFIX = "mageknight/v2/assets/";
+const ALLOWED_ASSET_PREFIXES = [
+  PRIMARY_ASSET_PREFIX,
+  "mageknight/v1/assets/",
+] as const;
 const HEALTH_PATH = "/healthz";
 const CACHE_CONTROL = "public, max-age=86400, stale-while-revalidate=604800";
 const ALLOW_METHODS = "GET, HEAD, OPTIONS";
@@ -75,11 +79,14 @@ export function resolveAssetKey(
   pathname: string,
 ): { ok: true; key: string } | { ok: false; status: 400 | 404; message: string } {
   const rawPath = pathname.startsWith("/") ? pathname.slice(1) : pathname;
-  if (!rawPath.startsWith(ASSET_PREFIX)) {
+  const matchedPrefix = ALLOWED_ASSET_PREFIXES.find((prefix) =>
+    rawPath.startsWith(prefix),
+  );
+  if (matchedPrefix === undefined) {
     return { ok: false, status: 404, message: "Not Found" };
   }
 
-  const relativeRaw = rawPath.slice(ASSET_PREFIX.length);
+  const relativeRaw = rawPath.slice(matchedPrefix.length);
   if (relativeRaw.length === 0) {
     return { ok: false, status: 404, message: "Not Found" };
   }
@@ -105,7 +112,7 @@ export function resolveAssetKey(
     decodedSegments.push(decoded);
   }
 
-  return { ok: true, key: `${ASSET_PREFIX}${decodedSegments.join("/")}` };
+  return { ok: true, key: `${matchedPrefix}${decodedSegments.join("/")}` };
 }
 
 function buildObjectHeaders(
@@ -567,7 +574,8 @@ export default {
         {
           ok: true,
           service: "mageknight-assets",
-          prefix: `/${ASSET_PREFIX}`,
+          prefix: `/${PRIMARY_ASSET_PREFIX}`,
+          prefixes: ALLOWED_ASSET_PREFIXES.map((prefix) => `/${prefix}`),
         },
         200,
         request,
