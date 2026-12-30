@@ -1,9 +1,9 @@
-import { assetUrl } from "../../assets/assetPaths";
+import { getCardBackUrl } from "../../assets/assetPaths";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
 import "./DeckDiscardIndicator.css";
 
-const CARD_BACK_URL = assetUrl("atlas/cards/card_back.jpg");
+const CARD_BACK_URL = getCardBackUrl();
 
 interface DeckDiscardIndicatorProps {
   deckCount: number;

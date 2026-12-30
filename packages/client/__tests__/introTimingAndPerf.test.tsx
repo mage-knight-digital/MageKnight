@@ -875,9 +875,9 @@ describe("TacticRow warmed canvas reuse", () => {
         expect(warmedBtn?.querySelector("canvas.tactic-row__canvas")).not.toBeNull();
         expect(warmedBtn?.style.backgroundImage).toBe("");
         expect(drawCalls.length).toBe(2);
-        // Verify distinct fixture source rects (1000x1400 cards with 1.5% inset: insetX=15, insetY=21).
-        expect(drawCalls[0]?.slice(0, 5)).toEqual([sheetCanvas, 15, 21, 970, 1358]);
-        expect(drawCalls[1]?.slice(0, 5)).toEqual([sheetCanvas, 1015, 21, 970, 1358]);
+        // Verify distinct fixture source rects (1000x1400 cards with 2.0% inset: insetX=20, insetY=28).
+        expect(drawCalls[0]?.slice(0, 5)).toEqual([sheetCanvas, 20, 28, 960, 1344]);
+        expect(drawCalls[1]?.slice(0, 5)).toEqual([sheetCanvas, 1020, 28, 960, 1344]);
 
         // 3) drawImage throwing falls back cleanly to CSS background-image and removes canvas.
         ctxMode = "throw";

@@ -5,7 +5,9 @@ import {
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
+  HERO_NAMES,
   type CombatPhase,
+  type HeroId,
 } from "@mage-knight/shared";
 import { assetUrl } from "../../assets/assetPaths";
 import { useGame } from "../../hooks/useGame";
@@ -34,6 +36,7 @@ import {
   PVP_SUB_PHASE_BLOCK,
   type ClientCombatAccumulator,
   type ClientCombatState,
+  type ClientPlayer,
   type ClientPvpCombatState,
   type LegalAction,
 } from "../../rust/types";
@@ -63,6 +66,8 @@ export interface TurnActionsProps {
   chronicle?: ReactNode;
   /** Receives the slot where CooperativeAssaultOverlay and VolkareCoopOverlay put their buttons */
   assaultLauncherRef?: Ref<HTMLDivElement>;
+  /** Active opponent player displayed read-only when Spectator mode is set to Watching <Hero>. */
+  spectatedPlayer?: ClientPlayer | null;
 }
 
 export interface TurnSealState {
@@ -262,17 +267,27 @@ export function TurnSealButton({
   );
 }
 
-export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false, isParleyTrayVisible = false, chronicle, assaultLauncherRef }: TurnActionsProps = {}) {
+export const TurnActions = memo(function TurnActions({
+  onOpenHealing,
+  onOpenOffer,
+  areOffersOpen = false,
+  isParleyTrayVisible = false,
+  chronicle,
+  assaultLauncherRef,
+  spectatedPlayer = null,
+}: TurnActionsProps = {}) {
   const { state, sendAction, legalActions, epoch } = useGame();
-  const player = useMyPlayer();
+  const myPlayer = useMyPlayer();
+  const isSpectating = spectatedPlayer !== null;
+  const player = spectatedPlayer ?? myPlayer;
   const { isIntroComplete } = useGameIntro();
 
   const isMyTurn = useIsMyTurn();
   // Must check player exists AND has a tactic (not null/undefined)
   const hasTactic = player != null && player.selectedTactic != null;
-  // Combat Drills start without a selected tactic; keep TurnPlate & combat seal visible whenever fighting.
+  // Combat Drills start without a selected tactic; keep TurnPlate & combat seal visible whenever fighting or spectating.
   const inCombat = state?.combat != null;
-  const shouldShowPlate = hasTactic || inCombat;
+  const shouldShowPlate = isSpectating || hasTactic || inCombat;
 
   // Derive turn options from legalActions
   const turnOptions: TurnOptions = useMemo(
@@ -336,9 +351,18 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
   const isFinalTurn = state?.endOfRoundAnnouncedBy != null;
   const unspentParleyPurchases =
     !activeSeal && hasUnspentParleyPurchases(player, siteActions);
-  const sealState =
-    activeSeal ??
-    resolveTurnSealState(turnOptions, isMyTurn, hasTactic, unspentParleyPurchases, isFinalTurn);
+  const spectatedHeroName =
+    isSpectating && player
+      ? (HERO_NAMES[player.hero as HeroId] ?? player.hero)
+      : null;
+  const sealState: TurnSealState = isSpectating
+    ? {
+        label: `${spectatedHeroName ?? "Hero"}'s Turn`,
+        title: `Spectating ${spectatedHeroName ?? "active hero"}'s turn`,
+        disabled: true,
+      }
+    : (activeSeal ??
+      resolveTurnSealState(turnOptions, isMyTurn, hasTactic, unspentParleyPurchases, isFinalTurn));
 
   // Ctrl+Z / Cmd+Z keyboard shortcut for undo
   useEffect(() => {
@@ -381,11 +405,12 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
     }
   };
 
-  // Build seal class names based on intro animation state and unused combat point demotion
+  // Build seal class names based on intro animation state, spectator mode, and unused combat point demotion
   const sealClassNames = [
     "end-turn-seal",
-    isSealRevealing && "end-turn-seal--intro-reveal",
+    isSealRevealing && !isSpectating && "end-turn-seal--intro-reveal",
     sealState.isDemoted && "end-turn-seal--demoted",
+    isSpectating && "end-turn-seal--spectating",
   ]
     .filter(Boolean)
     .join(" ");
@@ -394,14 +419,15 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
   // over the last of them.
   if (!shouldShowPlate) return null;
 
-  const blockedInteractionReason = isMyTurn
+  const blockedInteractionReason = !isSpectating && isMyTurn
     ? getBlockedSiteInteractionReason(player, getCurrentSite(state, player))
     : null;
   const effectiveParleyInfluence =
-    player.isInteracting && !state.combat && state.pvpCombat == null
+    !isSpectating && player.isInteracting && !state.combat && state.pvpCombat == null
       ? computeEffectiveParleyInfluence(state, player, legalActions).effectiveInfluence
       : undefined;
   const showParleyEndTurnHint =
+    !isSpectating &&
     !activeSeal &&
     isMyTurn &&
     hasTactic &&
@@ -411,10 +437,16 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
     !player.playedCardFromHandThisTurn;
 
   const isSlowRecovery =
-    player.hand.length > 0 && player.hand.every((cardId) => cardId === CARD_WOUND);
+    !isSpectating &&
+    player.hand.length > 0 &&
+    player.hand.every((cardId) => cardId === CARD_WOUND);
 
   return (
-    <section className="turn-plate" aria-label="Your turn">
+    <section
+      className={isSpectating ? "turn-plate turn-plate--spectating" : "turn-plate"}
+      data-spectating={isSpectating ? "true" : undefined}
+      aria-label={isSpectating ? `${spectatedHeroName ?? "Hero"}'s turn` : "Your turn"}
+    >
       {chronicle}
       <TurnTally
         player={player}
@@ -422,13 +454,13 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
         pvpCombat={state.pvpCombat ?? null}
         effectiveParleyInfluence={effectiveParleyInfluence}
       />
-      {!activeSeal && !areOffersOpen && blockedInteractionReason && (
+      {!isSpectating && !activeSeal && !areOffersOpen && blockedInteractionReason && (
         <p className="turn-tally__note" role="status" data-testid="blocked-site-interaction-note">
           {blockedInteractionReason}
         </p>
       )}
-      {activeSeal ? <CombatMoves phaseMove={activeSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} isParleyTrayVisible={isParleyTrayVisible} />}
-      {isMyTurn && (activeSeal || !areOffersOpen) && (
+      {!isSpectating && (activeSeal ? <CombatMoves phaseMove={activeSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} isParleyTrayVisible={isParleyTrayVisible} />)}
+      {!isSpectating && isMyTurn && (activeSeal || !areOffersOpen) && (
         <MagicalSealControls
           magicalSeals={state.magicalSeals}
           legalActions={legalActions}
@@ -436,16 +468,18 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
           onDispatch={sendAction}
         />
       )}
-      <FactionTokenControls
-        factionTokens={player.factionTokens}
-        legalActions={legalActions}
-        isMyTurn={isMyTurn}
-        epoch={epoch}
-        onDispatch={sendAction}
-      />
+      {!isSpectating && (
+        <FactionTokenControls
+          factionTokens={player.factionTokens}
+          legalActions={legalActions}
+          isMyTurn={isMyTurn}
+          epoch={epoch}
+          onDispatch={sendAction}
+        />
+      )}
       <div className="turn-plate__moves" ref={assaultLauncherRef} />
 
-      {canAnnounceEndOfRound && (
+      {!isSpectating && canAnnounceEndOfRound && (
         <div className="turn-plate__move">
           <button
             className="turn-plate__announce"
@@ -476,7 +510,7 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
         <DeckDiscardIndicator deckCount={player.deckCount} discardCount={player.discardCount} />
 
         <div className="turn-plate__actions">
-          {canOpenHealing && (
+          {!isSpectating && canOpenHealing && (
             <button
               className="turn-plate__btn"
               onClick={onOpenHealing}
@@ -492,7 +526,7 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
               Heal
             </button>
           )}
-          {canEndMovement && (
+          {!isSpectating && canEndMovement && (
             <button
               className="turn-plate__btn"
               onClick={handleEndMovement}
@@ -503,7 +537,7 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
               End Movement
             </button>
           )}
-          {canDeclareRest && (
+          {!isSpectating && canDeclareRest && (
             <button
               className="turn-plate__btn"
               onClick={handleDeclareRest}
@@ -519,17 +553,19 @@ export const TurnActions = memo(function TurnActions({ onOpenHealing, onOpenOffe
               {isSlowRecovery ? "Slow Recovery" : "Rest"}
             </button>
           )}
-          <button
-            className="turn-plate__btn"
-            onClick={handleUndo}
-            disabled={!isMyTurn || !canUndo}
-            type="button"
-            title="Undo your last action (Ctrl+Z)"
-            data-testid="undo-btn"
-          >
-            <TableGlyph name={TABLE_GLYPH_UNDO} />
-            Undo
-          </button>
+          {!isSpectating && (
+            <button
+              className="turn-plate__btn"
+              onClick={handleUndo}
+              disabled={!isMyTurn || !canUndo}
+              type="button"
+              title="Undo your last action (Ctrl+Z)"
+              data-testid="undo-btn"
+            >
+              <TableGlyph name={TABLE_GLYPH_UNDO} />
+              Undo
+            </button>
+          )}
         </div>
 
         <TurnSealButton

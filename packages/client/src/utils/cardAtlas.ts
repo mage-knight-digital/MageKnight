@@ -194,11 +194,11 @@ function stripHeroPrefix(cardId: string): string {
 
 /**
  * Inset fraction for sprite extraction.
- * Card spritesheets have rounded cards with dark fill between them.
- * We inset slightly to clip past the dark corners.
- * 1.5% on each edge clips the ~3% corner radius in the source images.
+ * Official 1000x1400 spritesheets have rounded cards with dark fill between them
+ * (up to 18px diagonal dark corner on tactics.png = 1.8% of width).
+ * 2.0% on each edge clips cleanly past all dark scan corners while preserving full art.
  */
-const SPRITE_INSET_FRACTION = 0.015;
+export const SPRITE_INSET_FRACTION = 0.02;
 
 /**
  * Validate split sheet part metadata: non-empty file, positive dimensions/grid bounds,

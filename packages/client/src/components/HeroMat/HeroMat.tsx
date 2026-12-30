@@ -18,7 +18,7 @@ import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractManaSearchOptions, extractTurnOptions } from "../../rust/legalActionUtils";
-import type { ClientStolenDie, LegalAction, TacticId } from "../../rust/types";
+import type { ClientPlayer, ClientStolenDie, LegalAction, TacticId } from "../../rust/types";
 import { getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { getTacticMetadata, resolveHeldTacticStatus } from "../Hand/tacticCatalog";
@@ -197,12 +197,21 @@ const TacticCard = memo(function TacticCard({
 interface HeroMatProps {
   /** Index tabs that stick up from the mat's top edge. */
   readonly tabs?: ReactNode;
+  /** Optional player override used when spectating an active opponent's turn read-only. */
+  readonly playerOverride?: ClientPlayer | null;
+  /** True when rendering another player's read-only HeroMat in Spectator mode. */
+  readonly isSpectating?: boolean;
 }
 
-/** Your own pieces: hero, armor, fame, crystals, skills and the round's tactic. */
-export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
+/** Your own pieces (or an active opponent's read-only mat while spectating): hero, armor, fame, crystals, skills and tactic. */
+export const HeroMat = memo(function HeroMat({
+  tabs,
+  playerOverride = null,
+  isSpectating = false,
+}: HeroMatProps) {
   const { state, legalActions, sendAction, epoch } = useGame();
-  const player = useMyPlayer();
+  const myPlayer = useMyPlayer();
+  const player = playerOverride ?? myPlayer;
   const isMyTurn = useIsMyTurn();
   const viewport = useViewport();
   const unit = getCornerPlateUnit(viewport);
@@ -213,9 +222,11 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const skillActions = useMemo(() => extractSkillActions(legalActions), [legalActions]);
   const tacticAction = useMemo(
     () =>
-      extractTurnOptions(legalActions).activateTacticAction ??
-      extractManaSearchOptions(legalActions).initiateAction,
-    [legalActions],
+      isSpectating
+        ? undefined
+        : (extractTurnOptions(legalActions).activateTacticAction ??
+          extractManaSearchOptions(legalActions).initiateAction),
+    [isSpectating, legalActions],
   );
 
   // Track spent crystal slots via render-time comparison for a subtle tactile socket pulse.
@@ -246,16 +257,16 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   }, [spentSlots]);
 
   // Online multiplayer lets non-active players return interactive skills while waiting.
-  const isOwner = !state?.viewerPlayerId || state.viewerPlayerId === player?.id;
+  const isOwner = !isSpectating && (!state?.viewerPlayerId || state.viewerPlayerId === player?.id);
   const epochRef = useRef(epoch);
   useEffect(() => {
     epochRef.current = epoch;
   }, [epoch]);
   const handleUse = useCallback(
     (action: LegalAction) => {
-      if (isMyTurn) sendAction(action, epochRef.current);
+      if (isMyTurn && !isSpectating) sendAction(action, epochRef.current);
     },
-    [isMyTurn, sendAction],
+    [isMyTurn, isSpectating, sendAction],
   );
   const handleReturn = useCallback(
     (action: LegalAction) => {
@@ -271,18 +282,35 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
   const progression = getLevelProgressionInfo(player.level, player.fame);
   const reputation = player.reputation > 0 ? `+${player.reputation}` : `${player.reputation}`;
   const isXSpaceReputation = player.reputation === X_SPACE_REPUTATION;
-  const borrowedUsableSkills = extractBorrowedUsableSkills(skillActions.usable, player.skills);
+  const borrowedUsableSkills = isSpectating
+    ? []
+    : extractBorrowedUsableSkills(skillActions.usable, player.skills);
+  const returnableSkills = isSpectating ? [] : [...skillActions.returnable];
   const totalSkillCount =
-    player.skills.length + borrowedUsableSkills.length + skillActions.returnable.size;
+    player.skills.length + borrowedUsableSkills.length + returnableSkills.length;
   const hasSkills = totalSkillCount > 0;
   const isCompactSkills = totalSkillCount >= 5;
+  const matClassName = [
+    "hero-mat",
+    revealState === REVEAL_REVEALING && "hero-mat--arriving",
+    isSpectating && "hero-mat--spectating",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <section
-      className={revealState === REVEAL_REVEALING ? "hero-mat hero-mat--arriving" : "hero-mat"}
-      aria-label={`${heroName}'s mat`}
+      className={matClassName}
+      data-spectating={isSpectating ? "true" : undefined}
+      aria-label={isSpectating ? `Spectating ${heroName}'s mat` : `${heroName}'s mat`}
     >
       {tabs && <div className="hero-mat__tabs">{tabs}</div>}
+
+      {isSpectating && (
+        <div className="hero-mat__spectating-ribbon" data-testid="hero-mat-spectating-ribbon">
+          {`Spectating · ${heroName}`}
+        </div>
+      )}
 
       {hasSkills && (
         <div
@@ -290,12 +318,13 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
           data-skill-count={totalSkillCount}
         >
           {player.skills.map((skillId) => {
-            const flipAction = skillActions.flippable.get(skillId);
+            const flipAction = isSpectating ? undefined : skillActions.flippable.get(skillId);
+            const useAction = isSpectating ? undefined : (skillActions.usable.get(skillId) ?? flipAction);
             return (
               <SkillToken
                 key={skillId}
                 skillId={skillId}
-                action={skillActions.usable.get(skillId) ?? flipAction}
+                action={useAction}
                 label={flipAction ? `Flip ${formatEntityName(skillId)} back` : formatEntityName(skillId)}
                 onUse={handleUse}
               />
@@ -310,7 +339,7 @@ export const HeroMat = memo(function HeroMat({ tabs }: HeroMatProps) {
               onUse={handleUse}
             />
           ))}
-          {[...skillActions.returnable].map(([skillId, action]) => (
+          {returnableSkills.map(([skillId, action]) => (
             <SkillToken
               key={`return-${skillId}`}
               skillId={skillId}

@@ -210,12 +210,13 @@
 .enemy-detail-resistance-icon {
   width: 1.95rem;
   height: 1.95rem;
-  padding: 0.2rem;
+  padding: 0.22rem;
   box-sizing: border-box;
-  border-radius: 4px;
-  background: var(--table-deep);
-  border: 1px solid var(--brass-subtle);
-  box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.7);
+  border-radius: 0;
+  clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 0 calc(100% - 4px), 0 4px);
+  background: linear-gradient(180deg, rgb(28 34 48 / 0.94) 0%, var(--table-deep) 100%);
+  border: 1px solid var(--brass-rim);
+  box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.72);
   object-fit: contain;
 }
 

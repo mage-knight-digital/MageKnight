@@ -7,7 +7,7 @@ import { describeNextPlace, UnitRow } from "./UnitRow";
 import { TacticRow } from "./TacticRow";
 import { computeHandCompaction, shouldShowExpandHandHint } from "./handFan";
 import type { CardId, ManaColor, PlayableCard, SidewaysAs } from "@mage-knight/shared";
-import { formatEntityName } from "@mage-knight/shared";
+import { formatEntityName, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -100,7 +100,13 @@ export interface PlayerHandProps {
   /** The offers are on show, so the hand is put away. */
   isOfferViewVisible?: boolean;
   onOfferViewChange?: (isVisible: boolean) => void;
+  /** When spectating an active opponent's turn, displays their read-only card backs, played cards, units, and HeroMat. */
+  spectatedPlayer?: ClientPlayer | null;
 }
+
+const EMPTY_HAND: readonly CardId[] = [];
+const EMPTY_PLAYABLE_CARD_MAP = new Map<number, PlayableCard>();
+const EMPTY_UNIT_ACTIVATIONS = new Map<string, readonly never[]>();
 
 interface HandHoverStore {
   readonly subscribe: (listener: () => void) => () => void;
@@ -170,9 +176,15 @@ const ExpandHandPill = memo(function ExpandHandPill({
   );
 });
 
-export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: PlayerHandProps = {}) {
+export const PlayerHand = memo(function PlayerHand({
+  isOfferViewVisible = false,
+  onOfferViewChange,
+  spectatedPlayer = null,
+}: PlayerHandProps = {}) {
   const { state, legalActions, epoch, events } = useGame();
-  const player = useMyPlayer();
+  const myPlayer = useMyPlayer();
+  const isSpectating = spectatedPlayer !== null;
+  const player = spectatedPlayer ?? myPlayer;
   const isMyTurn = useIsMyTurn();
   const viewport = useViewport();
   const { state: cardInteractionState, dispatch: cardInteractionDispatch } = useCardInteraction();
@@ -193,8 +205,8 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
     [legalActions]
   );
 
-  // Track whether we need tactic selection (for auto-navigation)
-  const needsTacticSelection = tacticOptions.length > 0;
+  // Track whether we need tactic selection (for auto-navigation; never force tactics pane while spectating)
+  const needsTacticSelection = !isSpectating && tacticOptions.length > 0;
 
   // Track previous tactic selection state to detect when selection completes
   const [prevNeedsTacticSelection, setPrevNeedsTacticSelection] =
@@ -325,10 +337,10 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
     }
   }, [playerUnits]);
 
-  // Memoized hand array for stable reference across PixiJS renders
+  // Memoized hand array for stable reference across PixiJS renders (never expose opponent hand IDs while spectating)
   const handArray = useMemo(
-    () => player?.hand ?? [],
-    [player?.hand]
+    () => (isSpectating ? EMPTY_HAND : (player?.hand ?? EMPTY_HAND)),
+    [isSpectating, player?.hand]
   );
 
   const playableIndices = useMemo(() => new Set(playableCardMap.keys()), [playableCardMap]);
@@ -371,8 +383,8 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
   const openUnitId = activeMenuState.type === "unit-action" ? activeMenuState.unitInstanceId : null;
 
   const handleCardClick = useCallback((info: CardClickInfo) => {
-    // Block interaction if not player's turn
-    if (!isMyTurn) return;
+    // Block interaction if not player's turn or while spectating
+    if (!isMyTurn || isSpectating) return;
 
     const { index } = info;
     const cardId = handArray[index];
@@ -400,13 +412,15 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
         cardActions: actions,
       });
     }
-  }, [isMyTurn, handArray, cardActions, activeMenuState, cardInteractionDispatch, epoch]);
+  }, [isMyTurn, isSpectating, handArray, cardActions, activeMenuState, cardInteractionDispatch, epoch]);
 
   const handleOpenUnit = useCallback(
     (unitInstanceId: string | null) => {
-      if (isMyTurn) setMenuState(unitInstanceId ? { type: "unit-action", unitInstanceId } : NO_MENU_STATE);
+      if (isMyTurn && !isSpectating) {
+        setMenuState(unitInstanceId ? { type: "unit-action", unitInstanceId } : NO_MENU_STATE);
+      }
     },
-    [isMyTurn]
+    [isMyTurn, isSpectating]
   );
 
   const handleHandHoverChange = useCallback((hoveredIndex: number | null) => {
@@ -441,10 +455,14 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
   const playerUnitCount = player?.units.length ?? 0;
   const playerCommandTokens = player?.commandTokens ?? 0;
   const playerHandLimit = player?.handLimit ?? 0;
-  const draftedAaCount = player?.draftedAaCards?.length ?? 0;
+  const displayedHandCount = isSpectating ? (player?.handCount ?? 0) : handArray.length;
+  const draftedAaCount = isSpectating ? 0 : (player?.draftedAaCards?.length ?? 0);
   const actionableUnits = useMemo(
-    () => (isMyTurn ? countActionableReadyUnits(player, legalActions) : { total: 0, abilityCount: 0, damageAbsorbCount: 0 }),
-    [isMyTurn, player, legalActions],
+    () =>
+      isMyTurn && !isSpectating
+        ? countActionableReadyUnits(player, legalActions)
+        : { total: 0, abilityCount: 0, damageAbsorbCount: 0 },
+    [isMyTurn, isSpectating, player, legalActions],
   );
   const heroMatTabs = useMemo(() => {
     const nextUnitPlace = describeNextPlace(
@@ -458,9 +476,11 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
           ? ` ${actionableUnits.total} ${actionableUnits.total === 1 ? "unit can" : "units can"} absorb damage.`
           : ` ${actionableUnits.total} ${actionableUnits.total === 1 ? "unit is" : "units are"} ready to act.`
         : "";
-    const unitsTabTitle = nextUnitPlace
-      ? `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E). ${nextUnitPlace}.${actionableNote}`
-      : `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E).${actionableNote}`;
+    const unitsTabTitle = isSpectating
+      ? `Spectating units: ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E).`
+      : nextUnitPlace
+        ? `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E). ${nextUnitPlace}.${actionableNote}`
+        : `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E).${actionableNote}`;
     return (
       <>
         {needsTacticSelection && (
@@ -478,10 +498,14 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
           type="button"
           className="hero-mat__tab"
           aria-pressed={!isOfferViewVisible && carouselPane === "cards" && handView !== "board"}
-          title={`Your hand: ${handArray.length} cards, hand limit ${playerHandLimit} (W)`}
+          title={
+            isSpectating
+              ? `Spectating hand: ${displayedHandCount} cards, hand limit ${playerHandLimit} (W)`
+              : `Your hand: ${displayedHandCount} cards, hand limit ${playerHandLimit} (W)`
+          }
           onClick={() => showPane("cards")}
         >
-          {`Hand ${handArray.length} / ${playerHandLimit}`}
+          {`Hand ${displayedHandCount} / ${playerHandLimit}`}
         </button>
         <button
           type="button"
@@ -532,12 +556,13 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
       </>
     );
   }, [
+    isSpectating,
     needsTacticSelection,
     isOfferViewVisible,
     carouselPane,
     handView,
     showPane,
-    handArray.length,
+    displayedHandCount,
     playerHandLimit,
     playerUnitCount,
     playerCommandTokens,
@@ -550,7 +575,7 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
     handleToggleDraftedAas,
   ]);
 
-  const heldCardId = getHeldPlayedCardId(cardInteractionState, epoch);
+  const heldCardId = isSpectating ? null : getHeldPlayedCardId(cardInteractionState, epoch);
   const playArea = player?.playArea;
   const playerId = player?.id;
   const playedCards = useMemo(
@@ -571,6 +596,7 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
   const readyCardHeight = Math.round(viewport.height * CARD_FAN_BASE_SCALE);
   const readyCardWidth = Math.round(readyCardHeight * CARD_ASPECT);
   const canShowExpandHandPill =
+    !isSpectating &&
     carouselPane === "cards" &&
     !isOfferViewVisible &&
     handView === "ready" &&
@@ -586,19 +612,24 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
 
   return (
     <>
-      <TacticRow viewMode={handView} isActive={carouselPane === "tactics" && !isOfferViewVisible} />
+      <TacticRow
+        viewMode={handView}
+        isActive={!isSpectating && carouselPane === "tactics" && !isOfferViewVisible}
+      />
 
       <PixiFloatingHand
         hand={handArray}
-        playableCards={playableCardMap}
-        selectedIndex={selectedCardIndex}
+        playableCards={isSpectating ? EMPTY_PLAYABLE_CARD_MAP : playableCardMap}
+        selectedIndex={isSpectating ? null : selectedCardIndex}
         onCardClick={handleCardClick}
         viewMode={handView}
         isActive={carouselPane === "cards" && !isOfferViewVisible}
         inCombat={state.combat != null}
-        isParleying={isParleying}
-        parleyCardModes={parleyCardModes}
+        isParleying={!isSpectating && isParleying}
+        parleyCardModes={isSpectating ? undefined : parleyCardModes}
         epoch={epoch}
+        isNight={state.timeOfDay === TIME_OF_DAY_NIGHT}
+        cardBackCount={isSpectating ? player.handCount : undefined}
         onHoverChange={handleHandHoverChange}
       />
 
@@ -616,11 +647,11 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
           effectiveCommandTokens={effectiveCommandTokens}
           bondsOfLoyaltyUnitInstanceId={player.bondsOfLoyaltyUnitInstanceId}
           viewMode={handView}
-          activations={unitActions}
-          openUnitId={openUnitId}
+          activations={isSpectating ? EMPTY_UNIT_ACTIVATIONS : unitActions}
+          openUnitId={isSpectating ? null : openUnitId}
           onOpenChange={handleOpenUnit}
           inCombat={state.combat != null}
-          isParleying={isParleying}
+          isParleying={!isSpectating && isParleying}
         />
       )}
 
@@ -632,7 +663,11 @@ export const PlayerHand = memo(function PlayerHand({ isOfferViewVisible = false,
         inCombat={state.combat != null}
       />
 
-      <HeroMat tabs={heroMatTabs} />
+      <HeroMat
+        tabs={heroMatTabs}
+        playerOverride={spectatedPlayer}
+        isSpectating={isSpectating}
+      />
 
       {showDraftedAas && (player.draftedAaCards?.length ?? 0) > 0 && (
         <div

@@ -79,10 +79,53 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** Human-readable replacements for raw Rust `RuleOverride` / modifier enum strings. */
+const RULE_OVERRIDE_LABELS: Readonly<Record<string, string>> = {
+  ExtraSourceDie: "+1 Source Die",
+  BlackAsAnyColor: "Black as Any",
+  GoldAsAnyColor: "Gold as Any",
+  GoldAsBlack: "Gold as Black",
+  BlackAsGold: "Black as Gold",
+  IgnoreFortification: "Ignore Fortification",
+  IgnoreReputation: "Ignore Reputation",
+  IgnoreRampagingProvoke: "No Provoke",
+  WoundsPlayableSideways: "Play Wounds Sideways",
+  TerrainDayNightSwap: "Swap Day/Night Terrain",
+  SourceBlocked: "Source Blocked",
+  MoveCardsInCombat: "Move in Combat",
+  InfluenceCardsInCombat: "Influence in Combat",
+  ExtendedExplore: "Explore at Range 2",
+  UnitsCannotAbsorbDamage: "Units Can't Absorb",
+  SpaceBendingAdjacency: "Space Bending",
+  TimeBendingActive: "Extra Turn",
+  NoExploration: "No Exploration",
+  AllowGoldAtNight: "Gold at Night",
+  AllowBlackAtDay: "Black by Day",
+  GarrisonRevealDistance2: "Reveal Garrisons (2)",
+  CannotRecruit: "Cannot Recruit",
+  IgnoreWallCost: "Ignore Walls",
+};
+
+const PASCAL_OVERRIDE_TOKEN_RE = /\b[A-Z][a-z]+(?:[A-Z][a-z0-9]+)+\b/g;
+
+/**
+ * Translate raw engine `RuleOverride` enum tokens (e.g. `ExtraSourceDie`, `BlackAsAnyColor`)
+ * inside effect descriptions into concise plain English while keeping standard effect text intact.
+ */
+export function humanizeEffectDescription(text: string): string {
+  return text.replace(PASCAL_OVERRIDE_TOKEN_RE, (token) => {
+    if (token === "ColdFire") return "Cold Fire";
+    const mapped = RULE_OVERRIDE_LABELS[token];
+    if (mapped) return mapped;
+    return splitPascalCase(token);
+  });
+}
+
 /** The engine's text for an effect: "Discard card → Move 3 OR Attack 3" as "Discard card: Move 3 or Attack 3". */
 function effectField(event: RustEvent, snakeCase: string, camelCase: string): string | undefined {
   const description = field(event, snakeCase, camelCase) as string | undefined;
-  return description?.replaceAll(" → ", ": ").replaceAll(" OR ", " or ");
+  if (!description) return undefined;
+  return humanizeEffectDescription(description.replaceAll(" → ", ": ").replaceAll(" OR ", " or "));
 }
 
 /** Look up hero display name from player list */

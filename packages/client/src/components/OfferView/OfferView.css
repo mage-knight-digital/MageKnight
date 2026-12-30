@@ -161,6 +161,23 @@
 .offer-view__tab[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: var(--brass-trim); }
 .offer-view__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 
+/* Guardrail S2-1: keep OfferView header tabs + Close Esc within <= 2 rows at 960x640 / 1024x768. */
+@media (max-width: 1080px) {
+  .offer-view__tabs {
+    gap: 0.18rem 0.55rem;
+    padding: 0 0.65rem 0.35rem;
+  }
+  .offer-view__tab {
+    gap: 0.3rem;
+    padding: 0.08rem 0.24rem 0.22rem;
+    font-size: clamp(1rem, 1.8vw, 1.32rem);
+  }
+  .offer-view__close {
+    padding: 0.18rem 0.52rem 0.22rem;
+    font-size: max(12px, 0.8rem);
+  }
+}
+
 .offer-view__close {
   display: inline-flex;
   align-items: center;

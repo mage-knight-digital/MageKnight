@@ -85,8 +85,15 @@
   color: var(--text-secondary);
 }
 
-/* The same light rim as a playable card in the hand. */
-.unit-row__unit--ready { box-shadow: 0 0 0 2px var(--text-primary), var(--elev-2); cursor: pointer; }
+/* Burnished antique-brass (Day) / moonlit-silver (Night) rim matching playable cards in hand. */
+.unit-row__unit--ready {
+  box-shadow:
+    0 0 0 1px var(--table-ink),
+    0 0 0 2.5px var(--brass-trim),
+    0 0 12px rgb(239 195 55 / 0.2),
+    var(--elev-2);
+  cursor: pointer;
+}
 
 /* Raised far enough to read, like a card of the hand. */
 .unit-row__unit:hover,

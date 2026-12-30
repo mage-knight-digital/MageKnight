@@ -268,6 +268,8 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
   }, [interactionState, epoch, dispatch]);
 
   // Once a play is sent, either the rules ask a question or the play is over.
+  // Fire cardPlay SFX strictly ONCE on committed CARD_INTERACTION_ACTION_COMPLETED
+  // (never on initial play click, intermediate choice steps, cancel, or Undo).
   useEffect(() => {
     const answer = resolvePlayAnswer(interactionState, {
       epoch,
@@ -275,6 +277,9 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
       pending: player?.pending ?? null,
     });
     if (!answer) return;
+    if (answer.type === CARD_INTERACTION_ACTION_COMPLETED) {
+      playSound("cardPlay");
+    }
     dispatch(answer);
     if (answer.type !== CARD_INTERACTION_ENGINE_CHOICE_REQUIRED) return;
 
@@ -340,7 +345,6 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
         return;
       }
       if (sendAction(selection.action, selection.epoch) === false) return;
-      playSound("cardPlay");
       // Payment is part of the action, so a powered play completes like a basic one.
       dispatch(
         option.sidewaysAs
@@ -356,7 +360,6 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
       const option = choiceOptions.find((entry) => String(entry.choiceIndex) === id);
       if (!option) return;
       if (sendAction(option.action, epoch) === false) return;
-      playSound("cardPlay");
       dispatch({ type: CARD_INTERACTION_SELECT_CHOICE, choiceIndex: option.choiceIndex, snapshotEpoch: epoch });
     },
     [choiceOptions, sendAction, dispatch, epoch]
