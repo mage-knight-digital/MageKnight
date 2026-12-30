@@ -897,6 +897,7 @@ impl KeyEncoder {
                 self.write_slice(rewards, |e, r| e.write_site_reward(r));
             }
             SiteReward::DungeonRoll => self.write_u8(8),
+            SiteReward::AllBasicCrystals => self.write_u8(9),
         }
     }
 
