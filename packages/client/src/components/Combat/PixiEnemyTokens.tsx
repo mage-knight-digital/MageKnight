@@ -46,11 +46,16 @@ const COLORS = {
   RIM_BLOCKED: 0x8fc4ea,
   RIM_PASS: 0x67d18c,
   RIM_WARN: 0xe89c54,
+  RIM_INSPECT: 0xdfc07a,
+  RIM_ATTACKER: 0xe06d58,
   RING_TINT_REST: 0xffffff,
   RING_TINT_TARGETED: 0xffe082,
   RING_TINT_BLOCKED: 0x9fc4e8,
   RING_TINT_PASS: 0x9cf0ba,
   RING_TINT_WARN: 0xffc68a,
+  RING_TINT_INSPECT: 0xfce8b2,
+  RING_TINT_ATTACKER: 0xffb3a1,
+  RING_TINT_INELIGIBLE: 0x8c97ab,
   RING_TINT_DEFEATED: 0x7c8699,
   FLASH_DEFEAT: 0xfff2c6,
   RING_DEFEAT: 0xefc337,
@@ -62,20 +67,31 @@ const COLORS = {
 const RIM_WIDTH = 3;
 const TARGETED_RIM_WIDTH = 5;
 const HOVER_RIM_WIDTH = 5;
+const INSPECT_RIM_WIDTH = 3.5;
+const ATTACKER_RIM_WIDTH = 4;
+const INSPECT_HOVER_SCALE = 1.04;
 const DEFEATED_SHADE = 0.72;
 const BLOCKED_SHADE = 0.35;
+const INELIGIBLE_SHADE = 0.34;
 
-interface EnemyTokenData {
+export interface EnemyTokenData {
   enemy: ClientCombatEnemy;
   isTargeted?: boolean;
+  /** True in Ranged & Siege when a living enemy cannot be targeted (e.g., double-fortified). */
+  isIneligible?: boolean;
+  /** True in Assign Damage for the enemy currently striking. */
+  isActiveAttacker?: boolean;
 }
 
 export interface HoveredTokenPreview {
   readonly instanceId: string;
   readonly tone?: EnemyMovePreviewTone;
+  /** True when hovering the token or its Band 1 Nameplate to inspect the Enemy Detail Folio. */
+  readonly isInspect?: boolean;
 }
 
 interface RimRecord {
+  readonly tokenContainer: Container;
   readonly border: Graphics;
   readonly ringSprite?: Sprite;
   readonly outerRadius: number;
@@ -89,6 +105,8 @@ interface PixiEnemyTokensProps {
   enemies: EnemyTokenData[];
   row?: EnemyRow;
   onEnemyClick?: (instanceId: string) => void;
+  /** Fired when pointer enters/leaves a token for bidirectional Token <-> Nameplate inspect hover. */
+  onEnemyHover?: (instanceId: string | null) => void;
   justDefeatedIds?: readonly string[];
   justBlockedIds?: readonly string[];
   fameDelta?: number;
@@ -118,6 +136,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   enemies,
   row,
   onEnemyClick,
+  onEnemyHover,
   justDefeatedIds = [],
   justBlockedIds = [],
   fameDelta = 0,
@@ -188,11 +207,13 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     };
   }, [isReady, overlayLayer, animManagerRef, uniqueId]);
 
-  // Stable callback ref
+  // Stable callback refs
   const onEnemyClickRef = useRef(onEnemyClick);
+  const onEnemyHoverRef = useRef(onEnemyHover);
   useEffect(() => {
     onEnemyClickRef.current = onEnemyClick;
-  }, [onEnemyClick]);
+    onEnemyHoverRef.current = onEnemyHover;
+  }, [onEnemyClick, onEnemyHover]);
 
   // Preload enemy textures
   useEffect(() => {
@@ -233,14 +254,38 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     if (
       !force &&
       prev?.instanceId === target?.instanceId &&
-      prev?.tone === target?.tone
+      prev?.tone === target?.tone &&
+      prev?.isInspect === target?.isInspect
     ) {
       return;
     }
     activeHoveredTargetRef.current = target;
+    const animManager = animManagerRef.current;
+    const snapMotion = prefersReducedMotion() || isSoftwareWebGLRenderer();
     for (const [instanceId, record] of rimRecordsRef.current.entries()) {
-      if (record.border.destroyed) continue;
-      if (target && target.instanceId === instanceId && !record.isDefeated) {
+      if (record.border.destroyed || record.tokenContainer.destroyed) continue;
+      const isTargetedToken = Boolean(target && target.instanceId === instanceId);
+      const isInspectHover = isTargetedToken && Boolean(target?.isInspect);
+      const isMoveHover = isTargetedToken && !target?.isInspect && !record.isDefeated;
+
+      if (isInspectHover) {
+        drawRim(record.border, record.outerRadius, COLORS.RIM_INSPECT, INSPECT_RIM_WIDTH, true);
+        if (record.ringSprite && !record.ringSprite.destroyed) {
+          record.ringSprite.tint = COLORS.RING_TINT_INSPECT;
+        }
+        const animId = `hover-${instanceId}`;
+        tokenAnimIdsRef.current.add(animId);
+        if (snapMotion || !animManager) {
+          animManager?.cancel(animId);
+          record.tokenContainer.scale.set(INSPECT_HOVER_SCALE);
+        } else {
+          animManager.animate(animId, record.tokenContainer, {
+            endScale: INSPECT_HOVER_SCALE,
+            duration: 100,
+            easing: Easing.easeOutQuad,
+          });
+        }
+      } else if (isMoveHover && target) {
         const hoverColor =
           target.tone === "pass"
             ? COLORS.RIM_PASS
@@ -257,6 +302,19 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         if (record.ringSprite && !record.ringSprite.destroyed) {
           record.ringSprite.tint = hoverRingTint;
         }
+        if (record.tokenContainer.scale.x !== 1) {
+          const animId = `hover-${instanceId}`;
+          if (snapMotion || !animManager) {
+            animManager?.cancel(animId);
+            record.tokenContainer.scale.set(1);
+          } else {
+            animManager.animate(animId, record.tokenContainer, {
+              endScale: 1,
+              duration: 100,
+              easing: Easing.easeOutQuad,
+            });
+          }
+        }
       } else {
         drawRim(
           record.border,
@@ -268,9 +326,23 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         if (record.ringSprite && !record.ringSprite.destroyed) {
           record.ringSprite.tint = record.baseRingTint;
         }
+        if (record.tokenContainer.scale.x !== 1) {
+          const animId = `hover-${instanceId}`;
+          tokenAnimIdsRef.current.add(animId);
+          if (snapMotion || !animManager) {
+            animManager?.cancel(animId);
+            record.tokenContainer.scale.set(1);
+          } else {
+            animManager.animate(animId, record.tokenContainer, {
+              endScale: 1,
+              duration: 100,
+              easing: Easing.easeOutQuad,
+            });
+          }
+        }
       }
     }
-  }, []);
+  }, [animManagerRef]);
 
   useEffect(() => {
     if (!hoveredBridgeRef) return;
@@ -330,7 +402,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
 
     // Create or reuse each enemy token
     enemies.forEach((data, index) => {
-      const { enemy, isTargeted } = data;
+      const { enemy, isTargeted, isIneligible = false, isActiveAttacker = false } = data;
       const pos = centers[index];
       if (!pos) return;
 
@@ -341,6 +413,8 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         Math.round(pos.y * 10),
         Math.round(radius * 10),
         isTargeted ? 1 : 0,
+        isIneligible ? 1 : 0,
+        isActiveAttacker ? 1 : 0,
         enemy.isBlocked ? 1 : 0,
         enemy.isDefeated ? 1 : 0,
       ].join("|");
@@ -385,19 +459,31 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
       // State halo + contact shadow behind the sculpted metal battle bezel
       const isStanding = !enemy.isDefeated;
       const isAimedAt = Boolean(isTargeted) && isStanding;
+      const isStriking = Boolean(isActiveAttacker) && isStanding && !enemy.isBlocked;
+      const isWardVeiled = Boolean(isIneligible) && isStanding && !isAimedAt && !enemy.isBlocked;
       const baseColor = isAimedAt
         ? COLORS.RIM_TARGETED
-        : enemy.isBlocked && isStanding
-          ? COLORS.RIM_BLOCKED
-          : COLORS.RIM;
-      const baseWidth = isAimedAt ? TARGETED_RIM_WIDTH : RIM_WIDTH;
+        : isStriking
+          ? COLORS.RIM_ATTACKER
+          : enemy.isBlocked && isStanding
+            ? COLORS.RIM_BLOCKED
+            : COLORS.RIM;
+      const baseWidth = isAimedAt
+        ? TARGETED_RIM_WIDTH
+        : isStriking
+          ? ATTACKER_RIM_WIDTH
+          : RIM_WIDTH;
       const baseRingTint = enemy.isDefeated
         ? COLORS.RING_TINT_DEFEATED
         : isAimedAt
           ? COLORS.RING_TINT_TARGETED
-          : enemy.isBlocked
-            ? COLORS.RING_TINT_BLOCKED
-            : COLORS.RING_TINT_REST;
+          : isStriking
+            ? COLORS.RING_TINT_ATTACKER
+            : enemy.isBlocked
+              ? COLORS.RING_TINT_BLOCKED
+              : isWardVeiled
+                ? COLORS.RING_TINT_INELIGIBLE
+                : COLORS.RING_TINT_REST;
       const border = new Graphics();
       drawRim(border, outerRadius, baseColor, baseWidth, baseColor !== COLORS.RIM);
       border.zIndex = 0;
@@ -429,12 +515,24 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
       }
       tokenContainer.addChild(sprite);
 
-      // Out of the fight: defeated, or stopped for now
+      // Out of the fight (defeated/blocked) or calm Fortress-Ward Veil on ineligible Ranged & Siege targets
       let shadeNode: Graphics | null = null;
-      if (enemy.isDefeated || enemy.isBlocked) {
+      if (enemy.isDefeated || enemy.isBlocked || isWardVeiled) {
         const shade = new Graphics();
+        shade.label = enemy.isDefeated
+          ? "enemy-defeated-shade"
+          : enemy.isBlocked
+            ? "enemy-blocked-shade"
+            : "enemy-ineligible-veil";
         shade.circle(0, 0, artRadius);
-        shade.fill({ color: COLORS.SHADE, alpha: enemy.isDefeated ? DEFEATED_SHADE : BLOCKED_SHADE });
+        shade.fill({
+          color: COLORS.SHADE,
+          alpha: enemy.isDefeated
+            ? DEFEATED_SHADE
+            : enemy.isBlocked
+              ? BLOCKED_SHADE
+              : INELIGIBLE_SHADE,
+        });
         shade.zIndex = 2;
         shade.eventMode = "none";
         tokenContainer.addChild(shade);
@@ -456,13 +554,14 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         ringSprite.width = ringDiameter;
         ringSprite.height = ringDiameter;
         ringSprite.tint = baseRingTint;
-        ringSprite.alpha = enemy.isDefeated ? 0.78 : 1;
+        ringSprite.alpha = enemy.isDefeated ? 0.78 : isWardVeiled ? 0.86 : 1;
         ringSprite.zIndex = 3;
         ringSprite.eventMode = "none";
         tokenContainer.addChild(ringSprite);
       }
 
       rimRecords.set(enemy.instanceId, {
+        tokenContainer,
         border,
         ringSprite,
         outerRadius,
@@ -503,31 +602,23 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         onEnemyClickRef.current?.(enemy.instanceId);
       });
 
-      // Hover effect: snap cleanly on software WebGL/reduced-motion to avoid multi-frame CPU stalls.
+      // Bidirectional Folio Inspect hover: Burnished Antique-Brass Halo + 1.04x gentle scale
       tokenContainer.on("pointerenter", () => {
         if (isDestroyedRef.current) return;
-        if (prefersReducedMotion() || isSoftwareWebGLRenderer()) {
-          tokenContainer.scale.set(1.05);
-          return;
+        if (onEnemyHoverRef.current) {
+          onEnemyHoverRef.current(enemy.instanceId);
+        } else {
+          applyHoveredRimHighlight({ instanceId: enemy.instanceId, isInspect: true });
         }
-        animManager.animate(trackTokenAnim(`hover-${enemy.instanceId}`), tokenContainer, {
-          endScale: 1.05,
-          duration: 100,
-          easing: Easing.easeOutQuad,
-        });
       });
 
       tokenContainer.on("pointerleave", () => {
         if (isDestroyedRef.current) return;
-        if (prefersReducedMotion() || isSoftwareWebGLRenderer()) {
-          tokenContainer.scale.set(1);
-          return;
+        if (onEnemyHoverRef.current) {
+          onEnemyHoverRef.current(null);
+        } else {
+          applyHoveredRimHighlight(null);
         }
-        animManager.animate(trackTokenAnim(`hover-${enemy.instanceId}`), tokenContainer, {
-          endScale: 1,
-          duration: 100,
-          easing: Easing.easeOutQuad,
-        });
       });
 
       // Entry animation (slam in from above) - only for newly added enemies

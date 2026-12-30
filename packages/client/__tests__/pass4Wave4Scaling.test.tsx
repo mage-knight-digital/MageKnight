@@ -151,26 +151,20 @@ describe("Pass 4 Wave 4: Multi-Viewport Scaling & Overlap Fixes", () => {
     expect(css).toMatch(/@media \(max-width: 1440px\)\s*\{[^}]*\.setup-party--shared/s);
   });
 
-  it("P1-3: PixiEnemyCard omits duplicate No Ranged/Siege & Needs Siege War-Chits when statusReadout already renders them", () => {
+  it("P1-3: PixiEnemyCard enforces Decision A1 (never duplicates No Ranged/Siege or Needs Siege in Band 2 and locks 3-Band height)", () => {
     const guardsmen = makeAltemGuardsmen();
     const compactPlateWidth = 170;
 
-    // Without statusReadout (standalone caller parity): includes "No Ranged/Siege"
+    // Band 2 emits ONLY dynamic Fortified ×2 — never printed resistances and never Band 3 phase gates.
     const standaloneTags = getEnemyTraitTags({
       enemy: guardsmen,
       phase: COMBAT_PHASE_RANGED_SIEGE,
       isAtFortifiedSite: true,
       isEligibleTarget: false,
     });
-    expect(standaloneTags.map((t) => t.label)).toEqual([
-      "Fortified ×2",
-      STATUS_LABEL_NO_RANGED_SIEGE,
-      "Fire Res",
-      "Ice Res",
-      "Phys Res",
-    ]);
+    expect(standaloneTags.map((t) => t.label)).toEqual(["Fortified ×2"]);
+    expect(standaloneTags.map((t) => t.label)).not.toContain(STATUS_LABEL_NO_RANGED_SIEGE);
 
-    // With live statusReadout owning "No Ranged/Siege": duplicate War-Chit is omitted, saving 1 full row
     const noRangedReadout = {
       label: STATUS_LABEL_NO_RANGED_SIEGE,
       progress: 0,
@@ -183,20 +177,12 @@ describe("Pass 4 Wave 4: Multi-Viewport Scaling & Overlap Fixes", () => {
       isEligibleTarget: false,
       statusReadout: noRangedReadout,
     });
-    expect(dedupedTags.map((t) => t.label)).toEqual([
-      "Fortified ×2",
-      "Fire Res",
-      "Ice Res",
-      "Phys Res",
-    ]);
+    expect(dedupedTags.map((t) => t.label)).toEqual(["Fortified ×2"]);
 
-    const rowsBefore = partitionTraitRows(standaloneTags, compactPlateWidth, (tag) =>
+    const rows = partitionTraitRows(dedupedTags, compactPlateWidth, (tag) =>
       estimateTraitPillWidth(tag.label, true, compactPlateWidth),
     );
-    const rowsAfter = partitionTraitRows(dedupedTags, compactPlateWidth, (tag) =>
-      estimateTraitPillWidth(tag.label, true, compactPlateWidth),
-    );
-    expect(rowsAfter.length).toBeLessThan(rowsBefore.length);
+    expect(rows.length).toBe(1);
 
     const heightWithoutStatus = estimateEnemyPlateHeight({
       enemy: guardsmen,
@@ -219,10 +205,10 @@ describe("Pass 4 Wave 4: Multi-Viewport Scaling & Overlap Fixes", () => {
       plateWidth: compactPlateWidth,
       isCompact: true,
     });
-    // Saving a 21px+4px trait row offsets the 18px+4px status readout badge (net <= heightWithoutStatus)
-    expect(heightWithStatus).toBeLessThanOrEqual(heightWithoutStatus);
+    // Deterministic 3-Band vertical skeleton: identical height across all states (zero staircase drift)
+    expect(heightWithStatus).toBe(heightWithoutStatus);
 
-    // Single-fortified enemy with "Needs Siege" statusReadout omits duplicate "Needs Siege" War-Chit
+    // Single-fortified enemy never emits "Needs Siege" or innate "Fortified" / "Phys Res" in Band 2
     const stonemasons = makeFortifiedEnemy();
     const needsSiegeTags = getEnemyTraitTags({
       enemy: stonemasons,
@@ -231,7 +217,7 @@ describe("Pass 4 Wave 4: Multi-Viewport Scaling & Overlap Fixes", () => {
       isEligibleTarget: false,
       statusReadout: { label: STATUS_LABEL_NEEDS_SIEGE, progress: 0, tone: "warn" },
     });
-    expect(needsSiegeTags.map((t) => t.label)).toEqual(["Fortified", "Phys Res"]);
+    expect(needsSiegeTags.map((t) => t.label)).toEqual([]);
   });
 
   it("P2-1: WaitingOverlay.css qualifies spectator-dock modifiers with .waiting-overlay to win specificity", () => {

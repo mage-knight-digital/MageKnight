@@ -7,7 +7,11 @@
  */
 
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { COMBAT_PHASE_ASSIGN_DAMAGE, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
+import {
+  COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_RANGED_SIEGE,
+  TIME_OF_DAY_NIGHT,
+} from "@mage-knight/shared";
 import type { ClientCombatEnemy, ClientCombatState, ClientFactionLeaderState } from "../../rust/types";
 import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
@@ -37,7 +41,13 @@ import {
 } from "./combatLayout";
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
-import { computeTotalIncomingDamage, getEnemyStatusMathReadout } from "./combatMathPreview";
+import {
+  computeTotalIncomingDamage,
+  getEnemyStatusMathReadout,
+  getTargetedGroupReadout,
+  STATUS_LABEL_NEEDS_SIEGE,
+  STATUS_LABEL_NO_RANGED_SIEGE,
+} from "./combatMathPreview";
 import { getAttackDamage, getAttackTargets, getEnemyDamage, getEnemyMoves, getUnmatchedDamage, type EnemyMove } from "./enemyMoves";
 import {
   estimateEnemyPlateHeight,
@@ -46,7 +56,7 @@ import {
   type EnemyCardData,
   type HoveredEnemyMove,
 } from "./PixiEnemyCard";
-import { PixiEnemyTokens, type HoveredTokenPreview } from "./PixiEnemyTokens";
+import { PixiEnemyTokens, type EnemyTokenData, type HoveredTokenPreview } from "./PixiEnemyTokens";
 import { PixiScreenEffects } from "./PixiScreenEffects";
 import { useCombatEffects } from "./useCombatEffects";
 import "./InteractiveCombatBanner.css";
@@ -136,7 +146,9 @@ export const CombatOverlay = memo(function CombatOverlay({
   } | null>(null);
   const phaseTrackRef = useRef<HTMLElement | null>(null);
   const hoveredTokenBridgeRef = useRef<((target: HoveredTokenPreview | null) => void) | null>(null);
+  const hoveredCardBridgeRef = useRef<((instanceId: string | null) => void) | null>(null);
   const hoveredPointerMoveRef = useRef<HoveredEnemyMove | null>(null);
+  const hoveredInspectEnemyRef = useRef<string | null>(null);
   const detailEnemy = enemies.find((enemy) => enemy.instanceId === detailEnemyId);
 
   // Measure CombatPhaseTrack, RoundBoard, and lower corner-plate tabs dynamically so enemy tokens
@@ -229,6 +241,9 @@ export const CombatOverlay = memo(function CombatOverlay({
     if (cardInteractionState.type === CARD_INTERACTION_STATE_ACTION_SELECT) {
       cardInteractionDispatch?.({ type: CARD_INTERACTION_CLOSE_MENU });
     }
+    hoveredInspectEnemyRef.current = null;
+    hoveredTokenBridgeRef.current?.(null);
+    hoveredCardBridgeRef.current?.(null);
     setDamageQuestion(null);
     setDetailEnemyId(instanceId);
   }, [cardInteractionState.type, cardInteractionDispatch]);
@@ -258,7 +273,7 @@ export const CombatOverlay = memo(function CombatOverlay({
   const isCardStageOpen = cardInteractionState.type !== CARD_INTERACTION_STATE_IDLE;
   const hasPlayedCards = (player?.playArea?.length ?? 0) > 0;
 
-  const { row, cards, enemyControlsBottomY } = useMemo(() => {
+  const { row, cards, tokens, enemyControlsBottomY } = useMemo(() => {
     const targets = getAttackTargets(combat);
     const eligibleSet = new Set(combat.eligibleAttackTargets ?? []);
     const phaseTrackBottom = measuredPhaseBottom ?? estimatePhaseTrackBottom(viewport);
@@ -293,25 +308,44 @@ export const CombatOverlay = memo(function CombatOverlay({
         targets,
         activeDamage?.attackIndex,
       );
+      const isTargeted =
+        combatActions.declaredAttackTargets.includes(enemy.instanceId) ||
+        (selectedTargets?.some((target) => targets[target] === enemy) ?? false);
+      const targetedGroupReadout = isTargeted
+        ? getTargetedGroupReadout(enemy, combat, combatAccumulator, selectedTargets, targets)
+        : null;
       const isEligibleTarget = combat.eligibleAttackTargets
         ? eligibleSet.has(enemy.instanceId)
         : undefined;
+      const isIneligible =
+        phase === COMBAT_PHASE_RANGED_SIEGE &&
+        !enemy.isDefeated &&
+        (isEligibleTarget === false ||
+          (!moves.some((m) => m.id === "target") &&
+            !isTargeted &&
+            (statusReadout?.label === STATUS_LABEL_NO_RANGED_SIEGE ||
+              statusReadout?.label === STATUS_LABEL_NEEDS_SIEGE)));
+      const isActiveAttacker =
+        phase === COMBAT_PHASE_ASSIGN_DAMAGE &&
+        !enemy.isDefeated &&
+        !enemy.isBlocked &&
+        moves.some((m) => m.id === "damage");
       const traitTags = getEnemyTraitTags({
         enemy,
         phase,
         isAtFortifiedSite: combat.isAtFortifiedSite,
         isWallFortified: combat.isWallFortified,
-        isEligibleTarget,
-        statusReadout,
+        isTargeted,
       });
       return {
         enemy,
-        isTargeted:
-          combatActions.declaredAttackTargets.includes(enemy.instanceId) ||
-          (selectedTargets?.some((target) => targets[target] === enemy) ?? false),
+        isTargeted,
         isEligibleTarget,
+        isIneligible,
+        isActiveAttacker,
         moves,
         statusReadout,
+        targetedGroupReadout,
         precomputedTraitTags: traitTags,
       };
     });
@@ -340,7 +374,7 @@ export const CombatOverlay = memo(function CombatOverlay({
     const useCompact = initialRow.isCompact;
     const finalReserve = useCompact
       ? Math.max(
-          84,
+          80,
           ...prepared.map((item) =>
             estimateEnemyPlateHeight({
               ...item,
@@ -364,9 +398,11 @@ export const CombatOverlay = memo(function CombatOverlay({
       : initialRow;
 
     let maxControlsBottom = phaseTrackBottom;
-    const cardList: EnemyCardData[] = prepared.flatMap((item, index) => {
+    const cardList: EnemyCardData[] = [];
+    const tokenList: EnemyTokenData[] = [];
+    prepared.forEach((item, index) => {
       const position = finalRow.centers[index];
-      if (!position) return [];
+      if (!position) return;
       const plateHeight = estimateEnemyPlateHeight({
         ...item,
         phase,
@@ -379,7 +415,7 @@ export const CombatOverlay = memo(function CombatOverlay({
         maxControlsBottom,
         Math.ceil(position.y + finalRow.tokenRadius + plateHeight),
       );
-      return [{
+      cardList.push({
         enemy: item.enemy,
         position,
         tokenRadius: finalRow.tokenRadius,
@@ -392,14 +428,19 @@ export const CombatOverlay = memo(function CombatOverlay({
         isEligibleTarget: item.isEligibleTarget,
         moves: item.moves,
         statusReadout: item.statusReadout,
+        targetedGroupReadout: item.targetedGroupReadout,
         isNameFocused: focusedDetailEnemyId === item.enemy.instanceId,
         focusedMoveId: focusedMove?.instanceId === item.enemy.instanceId ? focusedMove.moveId : undefined,
-      }];
+      });
+      tokenList.push({
+        enemy: item.enemy,
+        isTargeted: item.isTargeted,
+        isIneligible: item.isIneligible,
+        isActiveAttacker: item.isActiveAttacker,
+      });
     });
-    return { row: finalRow, cards: cardList, enemyControlsBottomY: maxControlsBottom };
+    return { row: finalRow, cards: cardList, tokens: tokenList, enemyControlsBottomY: maxControlsBottom };
   }, [combat, combatAccumulator, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, hasPlayedCards, isCardStageOpen, measuredLowerChromeTop, measuredPhaseBottom, measuredRoundBoard, phase, selectedTargets, viewport]);
-
-  const tokens = useMemo(() => cards.map(({ enemy, isTargeted }) => ({ enemy, isTargeted })), [cards]);
 
   // Publish enemy controls bottom immediately via shared O(1) pub/sub so PixiFloatingHand,
   // ActivityFeed, and UnifiedCardMenu update live on resize without document.body MutationObservers.
@@ -414,40 +455,72 @@ export const CombatOverlay = memo(function CombatOverlay({
   }, []);
 
   const focusedTokenPreview = useMemo<HoveredTokenPreview | null>(() => {
-    if (isCardStageOpen || !focusedMove) return null;
-    const card = cards.find((c) => c.enemy.instanceId === focusedMove.instanceId);
-    const move = card?.moves.find((m) => m.id === focusedMove.moveId);
-    if (!move) return null;
-    return { instanceId: focusedMove.instanceId, tone: move.preview?.tone };
-  }, [isCardStageOpen, focusedMove, cards]);
+    if (isCardStageOpen) return null;
+    if (focusedMove) {
+      const card = cards.find((c) => c.enemy.instanceId === focusedMove.instanceId);
+      const move = card?.moves.find((m) => m.id === focusedMove.moveId);
+      if (move) return { instanceId: focusedMove.instanceId, tone: move.preview?.tone };
+    }
+    if (focusedDetailEnemyId) {
+      return { instanceId: focusedDetailEnemyId, isInspect: true };
+    }
+    return null;
+  }, [isCardStageOpen, focusedMove, focusedDetailEnemyId, cards]);
 
   const isCardStageOpenRef = useRef(isCardStageOpen);
   const focusedTokenPreviewRef = useRef(focusedTokenPreview);
+  const focusedDetailEnemyIdRef = useRef(focusedDetailEnemyId);
+
+  const syncHoverVisuals = useCallback(() => {
+    if (isCardStageOpenRef.current) {
+      hoveredTokenBridgeRef.current?.(null);
+      hoveredCardBridgeRef.current?.(null);
+      return;
+    }
+    const pointerMove = hoveredPointerMoveRef.current;
+    if (pointerMove) {
+      hoveredTokenBridgeRef.current?.({ instanceId: pointerMove.instanceId, tone: pointerMove.tone });
+      hoveredCardBridgeRef.current?.(focusedDetailEnemyIdRef.current);
+      return;
+    }
+    const inspectId = hoveredInspectEnemyRef.current;
+    if (inspectId) {
+      hoveredTokenBridgeRef.current?.({ instanceId: inspectId, isInspect: true });
+      hoveredCardBridgeRef.current?.(inspectId);
+      return;
+    }
+    hoveredTokenBridgeRef.current?.(focusedTokenPreviewRef.current);
+    hoveredCardBridgeRef.current?.(focusedDetailEnemyIdRef.current);
+  }, []);
+
   useEffect(() => {
     isCardStageOpenRef.current = isCardStageOpen;
     focusedTokenPreviewRef.current = focusedTokenPreview;
+    focusedDetailEnemyIdRef.current = focusedDetailEnemyId;
     if (isCardStageOpen) {
       hoveredPointerMoveRef.current = null;
-      hoveredTokenBridgeRef.current?.(null);
-    } else if (hoveredPointerMoveRef.current) {
-      const m = hoveredPointerMoveRef.current;
-      hoveredTokenBridgeRef.current?.({ instanceId: m.instanceId, tone: m.tone });
+      hoveredInspectEnemyRef.current = null;
     }
-  }, [isCardStageOpen, focusedTokenPreview]);
+    syncHoverVisuals();
+  }, [isCardStageOpen, focusedTokenPreview, focusedDetailEnemyId, syncHoverVisuals]);
 
-  // Imperatively push pointer hover highlights straight to PixiEnemyTokens without re-rendering CombatOverlay.
-  const handleMoveHover = useCallback((hovered: HoveredEnemyMove | null) => {
-    hoveredPointerMoveRef.current = hovered;
-    if (isCardStageOpenRef.current) {
-      hoveredTokenBridgeRef.current?.(null);
-      return;
-    }
-    if (hovered) {
-      hoveredTokenBridgeRef.current?.({ instanceId: hovered.instanceId, tone: hovered.tone });
-    } else {
-      hoveredTokenBridgeRef.current?.(focusedTokenPreviewRef.current);
-    }
-  }, []);
+  // Imperatively push pointer hover highlights straight to PixiEnemyTokens & PixiEnemyCard without re-rendering CombatOverlay.
+  const handleMoveHover = useCallback(
+    (hovered: HoveredEnemyMove | null) => {
+      hoveredPointerMoveRef.current = hovered;
+      syncHoverVisuals();
+    },
+    [syncHoverVisuals],
+  );
+
+  // Bidirectional Token <-> Band 1 Nameplate Folio Inspect hover bridge.
+  const handleEnemyInspectHover = useCallback(
+    (instanceId: string | null) => {
+      hoveredInspectEnemyRef.current = instanceId;
+      syncHoverVisuals();
+    },
+    [syncHoverVisuals],
+  );
 
   const handleMove = useCallback((enemy: ClientCombatEnemy, move: EnemyMove) => {
     if (move.action) {
@@ -554,6 +627,7 @@ export const CombatOverlay = memo(function CombatOverlay({
         enemies={tokens}
         row={row}
         onEnemyClick={handleOpenEnemyDetail}
+        onEnemyHover={handleEnemyInspectHover}
         justDefeatedIds={justDefeatedIds}
         justBlockedIds={justBlockedIds}
         fameDelta={fameDelta}
@@ -567,11 +641,14 @@ export const CombatOverlay = memo(function CombatOverlay({
         onEnemyClick={handleOpenEnemyDetail}
         onMove={handleMove}
         onMoveHover={handleMoveHover}
+        onEnemyHover={handleEnemyInspectHover}
+        hoveredEnemyId={focusedDetailEnemyId}
+        hoveredCardBridgeRef={hoveredCardBridgeRef}
       />
 
       {/* The enemies are drawn on the canvas. This is the same row for keyboards and screen readers. */}
       <ul className="visually-hidden" aria-label="Enemies">
-        {cards.map(({ enemy, isTargeted, moves, statusReadout }) => (
+        {cards.map(({ enemy, isTargeted, moves, statusReadout, targetedGroupReadout }) => (
           <li key={enemy.instanceId}>
             <button
               type="button"
@@ -581,7 +658,9 @@ export const CombatOverlay = memo(function CombatOverlay({
             >
               {describeEnemy(enemy, isTargeted)}
             </button>
-            {statusReadout && <span>{statusReadout.label}</span>}
+            {(targetedGroupReadout?.label ?? statusReadout?.label) && (
+              <span>{targetedGroupReadout?.label ?? statusReadout?.label}</span>
+            )}
             {moves.map((move) => (
               <button
                 key={move.id}

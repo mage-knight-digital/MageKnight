@@ -381,7 +381,7 @@ describe("Pass 4 Wave 5: Browser performance caches, memoization, and disposal g
         effectiveArmor: 7,
         fame: 3,
         resistances: [RESIST_FIRE],
-        effectiveResistances: [RESIST_FIRE],
+        effectiveResistances: [],
         abilities: [ABILITY_FORTIFIED],
         attacks: null,
         isBlocked: false,
@@ -391,23 +391,24 @@ describe("Pass 4 Wave 5: Browser performance caches, memoization, and disposal g
       },
       position: { x, y: 180 },
       tokenRadius: 44,
-      width: 196,
+      width: 216,
       isTargeted: false,
+      isAtFortifiedSite: true,
       moves: [],
       phase: COMBAT_PHASE_RANGED_SIEGE,
     });
 
     try {
-      const card1 = makeCard("g1", 200);
-      const card2 = makeCard("g2", 420);
+      const card1 = makeCard("enemy_0", 200);
+      const card2 = makeCard("enemy_1", 440);
       const precomputed = getEnemyTraitTags(card1);
       expect(
         estimateEnemyPlateHeight({
           ...card1,
-          plateWidth: 196,
+          plateWidth: 216,
           precomputedTraitTags: precomputed,
         }),
-      ).toBe(estimateEnemyPlateHeight({ ...card1, plateWidth: 196 }));
+      ).toBe(estimateEnemyPlateHeight({ ...card1, plateWidth: 216 }));
 
       await act(async () => {
         harness.root.render(
@@ -419,8 +420,8 @@ describe("Pass 4 Wave 5: Browser performance caches, memoization, and disposal g
         );
       });
 
-      // Both enemies share "Fortified" and "Fire Res" -> only 2 unique cached text textures total!
-      expect(getCachedPixiTextTextureCount()).toBe(2);
+      // Both enemies share Band 2 ("Fortified ×2", "No Fire Res") + Band 3 ("No Ranged/Siege") -> 3 unique cached textures across 6 sprites!
+      expect(getCachedPixiTextTextureCount()).toBe(3);
       const traitSprites: Sprite[] = [];
       const visit = (node: Container) => {
         if (node.label === "trait-badges") {

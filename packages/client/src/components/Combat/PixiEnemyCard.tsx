@@ -1,46 +1,39 @@
 /**
- * PixiEnemyCard - what hangs under each enemy token: its name, how it stands,
- * and the moves you can make against it.
+ * PixiEnemyCard - what hangs under each enemy token: its Band 1 nameplate with
+ * Folio Inspect pip, Band 2 single-row Dynamic Battlefield Status Rail (Decision A1),
+ * Band 3 uniform Primary CTA / Phase Status bar, and optional Band 4 secondary actions.
  *
  * Drawn on the canvas so a card lifted from the hand passes over it. The same
  * moves are listed in the page for keyboards and screen readers (CombatOverlay).
  */
 
-import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useRef, useState, type MutableRefObject } from "react";
 import { Assets, Container, Graphics, NineSliceSprite, Sprite, Text, Texture, type TextStyleOptions } from "pixi.js";
 import "@pixi/layout";
 import {
-  ABILITY_AMBUSH,
-  ABILITY_ARCANE_IMMUNITY,
-  ABILITY_ASSASSINATION,
-  ABILITY_BRUTAL,
-  ABILITY_CUMBERSOME,
-  ABILITY_DEFEND,
-  ABILITY_ELUSIVE,
   ABILITY_FORTIFIED,
-  ABILITY_PARALYZE,
-  ABILITY_POISON,
-  ABILITY_SUMMON,
-  ABILITY_SUMMON_GREEN,
-  ABILITY_SWIFT,
   ABILITY_UNFORTIFIED,
-  ABILITY_VAMPIRIC,
+  COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
   ELEMENT_COLD_FIRE,
   ELEMENT_FIRE,
   ELEMENT_ICE,
-  ELEMENT_PHYSICAL,
+  ENEMIES,
   RESIST_FIRE,
   RESIST_ICE,
   RESIST_PHYSICAL,
   type CombatPhase,
-  type EnemyAbilityType,
+  type Element,
+  type EnemyDefinition,
 } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../../rust/types";
 import type { ResistanceElement } from "../../rust/generated/ResistanceElement";
 import { UI_ART } from "../../assets/ui";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { createCachedPixiLabelSprite } from "../../utils/cachedPixiTextTexture";
+import { getEnemyAttacks } from "../../utils/enemyAttacks";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { enemyCardBadgeLayout, enemyCardRootLayout } from "../../utils/pixiLayout";
@@ -48,12 +41,28 @@ import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import { Easing } from "../GameBoard/pixi/animations";
 import {
+  computeThreeBandPlateHeight,
+  ENEMY_PLATE_BAND1_HEIGHT,
+  ENEMY_PLATE_BAND1_HEIGHT_COMPACT,
+  ENEMY_PLATE_BAND2_HEIGHT,
+  ENEMY_PLATE_BAND2_HEIGHT_COMPACT,
+  ENEMY_PLATE_BAND3_HEIGHT,
+  ENEMY_PLATE_BAND3_HEIGHT_COMPACT,
+  ENEMY_PLATE_BAND4_HEIGHT,
+  ENEMY_PLATE_BAND4_HEIGHT_COMPACT,
+  ENEMY_PLATE_GAP,
+  ENEMY_PLATE_GAP_COMPACT,
+  ENEMY_PLATE_ROW_GAP,
+  ENEMY_PLATE_ROW_GAP_COMPACT,
+} from "./combatLayout";
+import {
   STATUS_LABEL_NEEDS_SIEGE,
   STATUS_LABEL_NO_RANGED_SIEGE,
   type EnemyMovePreviewTone,
   type EnemyStatusReadout,
+  type TargetedGroupReadout,
 } from "./combatMathPreview";
-import type { EnemyMove } from "./enemyMoves";
+import { STARTING_ENEMY_PREFIX, type EnemyMove } from "./enemyMoves";
 
 export interface EnemyCardTheme {
   readonly plate: number;
@@ -77,9 +86,9 @@ const ENEMY_CARD_THEME_DAY: EnemyCardTheme = {
   chitPlateTint: 0xfaf0dc,
   text: 0xf6f1db,
   textQuiet: 0xc8d0d6,
-  moveQuiet: 0x2a3346,
-  moveQuietHover: 0x3b4861,
-  moveQuietEdge: 0x7a88a0,
+  moveQuiet: 0x252e40,
+  moveQuietHover: 0x35425b,
+  moveQuietEdge: 0x6b7a94,
   fortifiedBg: 0x2d2821,
   fortifiedEdge: 0x9a8150,
   fortifiedText: 0xf6e6be,
@@ -132,11 +141,15 @@ export function getEnemyCardTheme(isNight: boolean): EnemyCardTheme {
 const COLORS = {
   TEXT: ENEMY_CARD_THEME_DAY.text,
   ARMOR_REDUCED: 0x7dd87d,
-  ARMOR_INCREASED: 0xd4a574,
+  ARMOR_INCREASED: 0xe8a864,
   MOVE: 0xefc337,
   MOVE_HOVER: 0xffd95c,
   MOVE_TEXT: 0x191f2b,
   MOVE_FOCUS: 0xfffdf0,
+  INSPECT_BORDER: 0xd9b86c,
+  INSPECT_PIP_ACTIVE: 0xefc337,
+  INSPECT_PIP_BG: 0x3a2f14,
+  CHIT_HOVER_TINT: 0xfff5db,
   PREVIEW_PASS_BG: 0x163829,
   PREVIEW_PASS_EDGE: 0x67d18c,
   PREVIEW_PASS_TEXT: 0xe6fff0,
@@ -144,28 +157,54 @@ const COLORS = {
   PREVIEW_WARN_EDGE: 0xe89c54,
   PREVIEW_WARN_TEXT: 0xfff0df,
   PREVIEW_MUTED_BG: 0x222b3d,
-  PREVIEW_MUTED_EDGE: 0x8697b5,
+  PREVIEW_MUTED_EDGE: 0x6b7a94,
   PREVIEW_MUTED_TEXT: 0xe8eef8,
-  TAG_SIEGE_BG: 0x5a2228,
-  TAG_SIEGE_EDGE: 0xd98070,
-  TAG_LETHAL_BG: 0x4b1d24,
-  TAG_LETHAL_EDGE: 0xe07878,
-  TAG_POISON_BG: 0x1d3625,
-  TAG_POISON_EDGE: 0x7bd18c,
-  TAG_SWIFT_BG: 0x352b18,
-  TAG_SWIFT_EDGE: 0xe5be64,
-  TAG_ARCANE_BG: 0x2a233d,
-  TAG_ARCANE_EDGE: 0xb79ae6,
-  TAG_FIRE_BG: 0x3d221c,
-  TAG_FIRE_EDGE: 0xf0a78f,
-  TAG_ICE_BG: 0x1c2f3f,
-  TAG_ICE_EDGE: 0x9fd2ee,
-  TAG_COLD_FIRE_BG: 0x2c243a,
-  TAG_COLD_FIRE_EDGE: 0xc9b2f0,
-  TAG_PHYS_BG: 0x252b36,
-  TAG_PHYS_EDGE: 0x8d97a8,
-  TAG_TACTICAL_BG: 0x222c3d,
-  TAG_TACTICAL_EDGE: 0x9ab0cf,
+  // Band 2 Dynamic Modifiers
+  MOD_DOUBLE_FORT_BG: 0x47241e,
+  MOD_DOUBLE_FORT_EDGE: 0xe0945c,
+  MOD_DOUBLE_FORT_TEXT: 0xffead6,
+  MOD_DEBUFF_BG: 0x173329,
+  MOD_DEBUFF_EDGE: 0x67d18c,
+  MOD_DEBUFF_TEXT: 0xd8ffe6,
+  MOD_ARMOR_UP_BG: 0x3a2617,
+  MOD_ARMOR_UP_EDGE: 0xe8a864,
+  MOD_ARMOR_UP_TEXT: 0xffecd4,
+  MOD_SUMMONED_BG: 0x2a233d,
+  MOD_SUMMONED_EDGE: 0xb79ae6,
+  MOD_SUMMONED_TEXT: 0xe3d6fa,
+  MOD_TARGETED_BG: 0x3a2f14,
+  MOD_TARGETED_EDGE: 0xefc337,
+  MOD_TARGETED_TEXT: 0xffeaa6,
+  MOD_BLOCKED_BG: 0x192a3d,
+  MOD_BLOCKED_EDGE: 0x8fc4ea,
+  MOD_BLOCKED_TEXT: 0xd8efff,
+  // Band 3 Phase Status & CTA Palettes
+  RECESSED_IRON_BG: 0x1d2433,
+  RECESSED_IRON_EDGE: 0x56637a,
+  RECESSED_IRON_TEXT: 0xb4c0d4,
+  DEFEATED_BG: 0x181e2b,
+  DEFEATED_EDGE: 0x505b70,
+  DEFEATED_TEXT: 0x9aa5b8,
+  NEEDS_SIEGE_BG: 0x38231b,
+  NEEDS_SIEGE_EDGE: 0xd48f50,
+  NEEDS_SIEGE_TEXT: 0xffe9d2,
+  BLOCKED_SEAL_BG: 0x18293c,
+  BLOCKED_SEAL_EDGE: 0x7bb6e0,
+  BLOCKED_SEAL_TEXT: 0xdff2ff,
+  QUEUED_DMG_BG: 0x4a1d22,
+  QUEUED_DMG_EDGE: 0xd96c64,
+  QUEUED_DMG_TEXT: 0xffe8e4,
+  DAMAGE_CTA_EDGE: 0xc84c48,
+  DAMAGE_CTA_HOVER_EDGE: 0xe06d58,
+  TARGET_PLATE_BG: 0x26241d,
+  TARGET_PLATE_EDGE: 0xd4a946,
+  TARGET_PLATE_TEXT: 0xf6e6be,
+  TARGET_LETHAL_BG: 0x173a2b,
+  TARGET_LETHAL_TEXT: 0xf6fff8,
+  // Elemental Left Accent Bars (Block Demand)
+  ELEM_FIRE: 0xe87846,
+  ELEM_ICE: 0x6ac2ee,
+  ELEM_PHYSICAL: 0x8e9db5,
 };
 
 const PREVIEW_PALETTES: Record<
@@ -179,13 +218,7 @@ const PREVIEW_PALETTES: Record<
 
 const PLATE_CHAMFER = 4;
 const CHIT_CHAMFER = 4;
-const NAME_HEIGHT = 28;
-const NAME_HEIGHT_COMPACT = 22;
-const BADGE_HEIGHT = 22;
-const BADGE_HEIGHT_COMPACT = 18;
 const TRAIT_FONT_SIZE = 12;
-const TRAIT_HEIGHT = 23;
-const TRAIT_HEIGHT_COMPACT = 21;
 const TRAIT_WELL_WIDTH = 18;
 const TRAIT_WELL_WIDTH_COMPACT = 14;
 const TRAIT_COMPACT_PLATE_WIDTH_THRESHOLD = 190;
@@ -196,16 +229,10 @@ const TRAIT_TEXT_PAD_RIGHT = 6;
 const TRAIT_TEXT_PAD_COMPACT = 4;
 const TRAIT_CHAR_WIDTH_ESTIMATE = 6.1;
 const TRAIT_GAP = 4;
-const TRAIT_ROW_GAP = 4;
-const ROW_GAP = 6;
-const ROW_GAP_COMPACT = 4;
 const BADGE_MIN_WIDTH = 92;
 const BADGE_PADDING = 10;
-const BADGE_GAP = 6;
-const MOVE_HEIGHT = 32;
-const MOVE_HEIGHT_COMPACT = 28;
-const TOKEN_TO_PLATE_GAP = 10;
-const TOKEN_TO_PLATE_GAP_COMPACT = 5;
+const OVERFLOW_PIP_WIDTH = 28;
+const MAX_VISIBLE_BAND2_CHITS = 2;
 /** Floor for Pixi 12px label horizontal compression (12 * 0.96 = 11.52px effective height). */
 const MIN_TRAIT_TEXT_SCALE = 0.96;
 
@@ -261,12 +288,19 @@ export type EnemyTraitIconKind =
   | "ambush"
   | "unfortified";
 
+export interface ArmorModifierDetail {
+  readonly base: number;
+  readonly effective: number;
+  readonly isReduced: boolean;
+}
+
 export interface EnemyTraitTag {
   readonly label: string;
   readonly icon: EnemyTraitIconKind;
   readonly fill: number;
   readonly stroke: number;
   readonly textColor: number;
+  readonly armorMod?: ArmorModifierDetail;
 }
 
 export interface HoveredEnemyMove {
@@ -289,6 +323,8 @@ export interface EnemyCardData {
   readonly moves: readonly EnemyMove[];
   /** Always-visible live effective math readout when no interactive move button displays it. */
   readonly statusReadout?: EnemyStatusReadout | null;
+  /** Cohesive pooled target group tally rendered in Band 3 when this enemy is selected as a target. */
+  readonly targetedGroupReadout?: TargetedGroupReadout | null;
   /** Whether the enemy details button has keyboard focus in the page. */
   readonly isNameFocused?: boolean;
   /** The move that has keyboard focus in the page. */
@@ -301,6 +337,21 @@ interface PixiEnemyCardProps {
   onEnemyClick?: (instanceId: string) => void;
   onMove?: (enemy: ClientCombatEnemy, move: EnemyMove) => void;
   onMoveHover?: (hovered: HoveredEnemyMove | null) => void;
+  /** Fired when pointer enters/leaves Band 1 Nameplate for bidirectional Token <-> Nameplate hover. */
+  onEnemyHover?: (instanceId: string | null) => void;
+  /** Optional controlled hovered enemy id (for prop-driven tests / keyboard focus sync). */
+  hoveredEnemyId?: string | null;
+  /** Optional imperative hover channel to update Band 1 Nameplate inspect glow with zero React re-renders. */
+  hoveredCardBridgeRef?: MutableRefObject<((instanceId: string | null) => void) | null>;
+}
+
+interface NamePlateHoverRecord {
+  readonly hoverBorder: Graphics;
+  readonly pipRest: Container;
+  readonly pipHover: Container;
+  readonly chitPlate?: NineSliceSprite;
+  readonly restTint: number;
+  readonly isFocused: boolean;
 }
 
 function getPixiTextResolution(): number {
@@ -316,16 +367,27 @@ function createText(text: string, style: TextStyleOptions): Text {
   });
 }
 
-function createPlate(width: number, height: number, fill: number, stroke?: number, strokeWidth = 1): Graphics {
+function createPlate(
+  width: number,
+  height: number,
+  fill: number,
+  stroke?: number,
+  strokeWidth = 1,
+  topBevelAlpha = 0.14,
+): Graphics {
   const plate = new Graphics();
-  // Grounding lip + chamfered forged-iron plaque matching combat-trait-chit-plate.webp hardware.
   traceChamferedRect(plate, 0, 1, width, height, PLATE_CHAMFER);
   plate.fill({ color: 0x050810, alpha: 0.45 });
   traceChamferedRect(plate, 0, 0, width, height, PLATE_CHAMFER);
   plate.fill({ color: fill });
-  // Subtle top specular bevel + bottom recess bevel
-  plate.moveTo(PLATE_CHAMFER, 1).lineTo(width - PLATE_CHAMFER, 1).stroke({ color: 0xfff4d6, width: 1, alpha: 0.14 });
-  plate.moveTo(PLATE_CHAMFER, height - 1).lineTo(width - PLATE_CHAMFER, height - 1).stroke({ color: 0x060910, width: 1, alpha: 0.5 });
+  plate
+    .moveTo(PLATE_CHAMFER, 1)
+    .lineTo(width - PLATE_CHAMFER, 1)
+    .stroke({ color: 0xfff4d6, width: 1, alpha: topBevelAlpha });
+  plate
+    .moveTo(PLATE_CHAMFER, height - 1)
+    .lineTo(width - PLATE_CHAMFER, height - 1)
+    .stroke({ color: 0x060910, width: 1, alpha: 0.5 });
   if (stroke !== undefined) {
     traceChamferedRect(plate, 0, 0, width, height, PLATE_CHAMFER);
     plate.stroke({ color: stroke, width: strokeWidth });
@@ -343,99 +405,29 @@ export function fitBadgeWidth(contentWidth: number, maxWidth: number): { width: 
   return { width, scale };
 }
 
-const RESISTANCE_TAGS: Record<ResistanceElement, EnemyTraitTag> = {
-  [RESIST_FIRE]: {
-    label: "Fire Res",
-    icon: "fire",
-    fill: COLORS.TAG_FIRE_BG,
-    stroke: COLORS.TAG_FIRE_EDGE,
-    textColor: 0xf4c2b2,
-  },
-  [RESIST_ICE]: {
-    label: "Ice Res",
-    icon: "ice",
-    fill: COLORS.TAG_ICE_BG,
-    stroke: COLORS.TAG_ICE_EDGE,
-    textColor: 0xbfe2f5,
-  },
-  [RESIST_PHYSICAL]: {
-    label: "Phys Res",
-    icon: "physical",
-    fill: COLORS.TAG_PHYS_BG,
-    stroke: COLORS.TAG_PHYS_EDGE,
-    textColor: 0xd0d6df,
-  },
+const STRIPPED_RESISTANCE_LABELS: Record<ResistanceElement, { readonly label: string; readonly icon: EnemyTraitIconKind }> = {
+  [RESIST_PHYSICAL]: { label: "No Phys Res", icon: "physical" },
+  [RESIST_FIRE]: { label: "No Fire Res", icon: "fire" },
+  [RESIST_ICE]: { label: "No Ice Res", icon: "ice" },
 };
 
-/** Priority-ordered lethality & combat-modifier abilities shown directly on enemy plates. */
-const LETHAL_PRIORITY_ABILITIES: ReadonlyArray<readonly [EnemyAbilityType, EnemyTraitTag]> = [
-  [
-    ABILITY_SWIFT,
-    { label: "Swift", icon: "swift", fill: COLORS.TAG_SWIFT_BG, stroke: COLORS.TAG_SWIFT_EDGE, textColor: 0xfae3a2 },
-  ],
-  [
-    ABILITY_BRUTAL,
-    { label: "Brutal", icon: "brutal", fill: COLORS.TAG_LETHAL_BG, stroke: COLORS.TAG_LETHAL_EDGE, textColor: 0xffd6d6 },
-  ],
-  [
-    ABILITY_POISON,
-    { label: "Poison", icon: "poison", fill: COLORS.TAG_POISON_BG, stroke: COLORS.TAG_POISON_EDGE, textColor: 0xc8f5d2 },
-  ],
-  [
-    ABILITY_PARALYZE,
-    { label: "Paralyze", icon: "paralyze", fill: COLORS.TAG_LETHAL_BG, stroke: COLORS.TAG_LETHAL_EDGE, textColor: 0xffd6d6 },
-  ],
-  [
-    ABILITY_ASSASSINATION,
-    { label: "Assassination", icon: "assassination", fill: COLORS.TAG_LETHAL_BG, stroke: COLORS.TAG_LETHAL_EDGE, textColor: 0xffd6d6 },
-  ],
-  [
-    ABILITY_ARCANE_IMMUNITY,
-    { label: "Arcane Immune", icon: "arcane", fill: COLORS.TAG_ARCANE_BG, stroke: COLORS.TAG_ARCANE_EDGE, textColor: 0xe3d6fa },
-  ],
-];
-
-const SECONDARY_TACTICAL_ABILITIES: ReadonlyArray<readonly [EnemyAbilityType, EnemyTraitTag]> = [
-  [
-    ABILITY_DEFEND,
-    { label: "Defend", icon: "defend", fill: COLORS.TAG_TACTICAL_BG, stroke: COLORS.TAG_TACTICAL_EDGE, textColor: 0xdbe6f8 },
-  ],
-  [
-    ABILITY_SUMMON,
-    { label: "Summoner", icon: "summon", fill: COLORS.TAG_ARCANE_BG, stroke: COLORS.TAG_ARCANE_EDGE, textColor: 0xe3d6fa },
-  ],
-  [
-    ABILITY_SUMMON_GREEN,
-    { label: "Summoner", icon: "summon", fill: COLORS.TAG_POISON_BG, stroke: COLORS.TAG_POISON_EDGE, textColor: 0xc8f5d2 },
-  ],
-  [
-    ABILITY_ELUSIVE,
-    { label: "Elusive", icon: "elusive", fill: COLORS.TAG_TACTICAL_BG, stroke: COLORS.TAG_TACTICAL_EDGE, textColor: 0xdbe6f8 },
-  ],
-  [
-    ABILITY_CUMBERSOME,
-    { label: "Cumbersome", icon: "cumbersome", fill: COLORS.TAG_TACTICAL_BG, stroke: COLORS.TAG_TACTICAL_EDGE, textColor: 0xdbe6f8 },
-  ],
-  [
-    ABILITY_VAMPIRIC,
-    { label: "Vampiric", icon: "vampiric", fill: COLORS.TAG_LETHAL_BG, stroke: COLORS.TAG_LETHAL_EDGE, textColor: 0xffd6d6 },
-  ],
-  [
-    ABILITY_AMBUSH,
-    { label: "Ambush", icon: "ambush", fill: COLORS.TAG_SWIFT_BG, stroke: COLORS.TAG_SWIFT_EDGE, textColor: 0xfae3a2 },
-  ],
-];
-
 /**
- * All gameplay-critical status pills rendered beneath an enemy's nameplate in priority order
- * (zero `.slice(0, 3)` truncation so lethal traits like Poison, Brutal, Swift, Paralyze,
- * Assassination, and Arcane Immune are never hidden).
+ * Decision A1 — Dynamic Battlefield Modifiers ONLY for Band 2.
+ *
+ * Strips all printed-token innate traits (elemental attack tags, unmodified innate
+ * resistances, unmodified innate abilities including innate-only Fortified/Unfortified)
+ * and NEVER emits "No Ranged/Siege" or "Needs Siege" (owned exclusively by Band 3).
  */
 export function getEnemyTraitTags(
-  data: Pick<
-    EnemyCardData,
-    "enemy" | "phase" | "isAtFortifiedSite" | "isWallFortified" | "isEligibleTarget" | "statusReadout"
-  >,
+  data: {
+    readonly enemy: ClientCombatEnemy;
+    readonly phase?: CombatPhase;
+    readonly isAtFortifiedSite?: boolean;
+    readonly isWallFortified?: boolean;
+    readonly isTargeted?: boolean;
+    readonly isEligibleTarget?: boolean;
+    readonly statusReadout?: EnemyStatusReadout | null;
+  },
   isNight = false,
 ): EnemyTraitTag[] {
   const {
@@ -443,11 +435,12 @@ export function getEnemyTraitTags(
     phase,
     isAtFortifiedSite = false,
     isWallFortified = false,
-    isEligibleTarget,
-    statusReadout,
+    isTargeted = false,
   } = data;
   if (enemy.isDefeated) return [];
+
   const theme = getEnemyCardTheme(isNight);
+  const definition = (ENEMIES as Partial<Record<string, EnemyDefinition>>)[enemy.enemyId];
   const tags: EnemyTraitTag[] = [];
   const seenLabels = new Set<string>();
   const pushUnique = (tag: EnemyTraitTag) => {
@@ -457,66 +450,132 @@ export function getEnemyTraitTags(
   };
 
   const hasFortifiedAbility = enemy.abilities.includes(ABILITY_FORTIFIED);
+  const hasUnfortifiedAbility = enemy.abilities.includes(ABILITY_UNFORTIFIED);
   const hasSiteOrWallFort = isAtFortifiedSite || isWallFortified;
-  const isDoubleFortified = hasFortifiedAbility && hasSiteOrWallFort;
-  const isFortified = hasFortifiedAbility || hasSiteOrWallFort;
-  if (isFortified) {
+
+  // 1. Double Fortified (site/wall + innate Fortified)
+  if (hasSiteOrWallFort && hasFortifiedAbility) {
     pushUnique({
-      label: isDoubleFortified ? "Fortified ×2" : "Fortified",
+      label: "Fortified ×2",
+      icon: "fortified",
+      fill: COLORS.MOD_DOUBLE_FORT_BG,
+      stroke: COLORS.MOD_DOUBLE_FORT_EDGE,
+      textColor: COLORS.MOD_DOUBLE_FORT_TEXT,
+    });
+  } else if (hasSiteOrWallFort && !hasFortifiedAbility && !hasUnfortifiedAbility) {
+    // 2. Non-printed Site / Wall Fortification
+    pushUnique({
+      label: isAtFortifiedSite ? "Site Fortified" : "Wall Fortified",
       icon: "fortified",
       fill: theme.fortifiedBg,
       stroke: theme.fortifiedEdge,
       textColor: theme.fortifiedText,
     });
-  } else if (enemy.abilities.includes(ABILITY_UNFORTIFIED)) {
+  }
+
+  // 3. Fortification Stripped (e.g. Expose / dynamically unfortified)
+  const hadInnateFortified = Boolean(definition?.abilities.includes(ABILITY_FORTIFIED));
+  const hadInnateUnfortified = Boolean(definition?.abilities.includes(ABILITY_UNFORTIFIED));
+  const fortificationStripped =
+    (hadInnateFortified && !hasFortifiedAbility) ||
+    (Boolean(definition) && !hadInnateUnfortified && hasUnfortifiedAbility);
+  if (fortificationStripped) {
     pushUnique({
       label: "Unfortified",
       icon: "unfortified",
-      fill: COLORS.TAG_TACTICAL_BG,
-      stroke: COLORS.TAG_TACTICAL_EDGE,
-      textColor: 0xdbe6f8,
+      fill: COLORS.MOD_DEBUFF_BG,
+      stroke: COLORS.MOD_DEBUFF_EDGE,
+      textColor: COLORS.MOD_DEBUFF_TEXT,
     });
   }
-  // In Ranged & Siege, flag living fortified enemies that Rust marks ineligible (Siege required, or blocked if double-fortified).
-  // Omit the duplicate War-Chit whenever the bottom status readout plate already owns that exact message.
-  const siegeTagLabel = isDoubleFortified ? STATUS_LABEL_NO_RANGED_SIEGE : STATUS_LABEL_NEEDS_SIEGE;
+
+  // 4. Modified Armor (reduced or increased by combat modifiers / Defend / City / Elusive / Vampiric)
+  if (enemy.effectiveArmor !== enemy.armor) {
+    const isReduced = enemy.effectiveArmor < enemy.armor;
+    pushUnique({
+      label: `Armor ${enemy.armor} → ${enemy.effectiveArmor}`,
+      icon: "defend",
+      fill: isReduced ? COLORS.MOD_DEBUFF_BG : COLORS.MOD_ARMOR_UP_BG,
+      stroke: isReduced ? COLORS.ARMOR_REDUCED : COLORS.ARMOR_INCREASED,
+      textColor: isReduced ? COLORS.MOD_DEBUFF_TEXT : COLORS.MOD_ARMOR_UP_TEXT,
+      armorMod: {
+        base: enemy.armor,
+        effective: enemy.effectiveArmor,
+        isReduced,
+      },
+    });
+  }
+
+  // 5. Stripped Resistance(s) (e.g. Expose / Know Your Prey)
+  const activeResistances = new Set(enemy.effectiveResistances ?? enemy.resistances);
+  const strippedResistances = enemy.resistances.filter((r) => !activeResistances.has(r));
+  if (strippedResistances.length === 1) {
+    const meta = STRIPPED_RESISTANCE_LABELS[strippedResistances[0]!];
+    if (meta) {
+      pushUnique({
+        label: meta.label,
+        icon: meta.icon,
+        fill: COLORS.MOD_DEBUFF_BG,
+        stroke: COLORS.MOD_DEBUFF_EDGE,
+        textColor: COLORS.MOD_DEBUFF_TEXT,
+      });
+    }
+  } else if (strippedResistances.length >= 2) {
+    pushUnique({
+      label: "Res Removed",
+      icon: "physical",
+      fill: COLORS.MOD_DEBUFF_BG,
+      stroke: COLORS.MOD_DEBUFF_EDGE,
+      textColor: COLORS.MOD_DEBUFF_TEXT,
+    });
+  }
+
+  // 6. Reduced / Skipped Attack (e.g. Cumbersome, Chill, Attack reduction)
+  if (definition && enemy.attack < definition.attack) {
+    pushUnique({
+      label: `Atk ${definition.attack}→${enemy.attack}`,
+      icon: "brutal",
+      fill: COLORS.MOD_DEBUFF_BG,
+      stroke: COLORS.MOD_DEBUFF_EDGE,
+      textColor: COLORS.MOD_DEBUFF_TEXT,
+    });
+  }
+
+  // 7. Summoned Enemy
   if (
-    phase === COMBAT_PHASE_RANGED_SIEGE &&
-    isFortified &&
-    isEligibleTarget === false &&
-    statusReadout?.label !== siegeTagLabel
+    !enemy.instanceId.startsWith(STARTING_ENEMY_PREFIX) &&
+    !enemy.isVolkare &&
+    !enemy.isFactionLeader
   ) {
     pushUnique({
-      label: siegeTagLabel,
-      icon: "siege",
-      fill: COLORS.TAG_SIEGE_BG,
-      stroke: COLORS.TAG_SIEGE_EDGE,
-      textColor: 0xffe6df,
+      label: "Summoned",
+      icon: "summon",
+      fill: COLORS.MOD_SUMMONED_BG,
+      stroke: COLORS.MOD_SUMMONED_EDGE,
+      textColor: COLORS.MOD_SUMMONED_TEXT,
     });
   }
 
-  for (const [ability, tag] of LETHAL_PRIORITY_ABILITIES) {
-    if (enemy.abilities.includes(ability)) pushUnique(tag);
+  // 8. Targeted (Attack / Ranged & Siege selection)
+  if (isTargeted) {
+    pushUnique({
+      label: "Targeted",
+      icon: "siege",
+      fill: COLORS.MOD_TARGETED_BG,
+      stroke: COLORS.MOD_TARGETED_EDGE,
+      textColor: COLORS.MOD_TARGETED_TEXT,
+    });
   }
 
-  const resistances = enemy.effectiveResistances ?? enemy.resistances;
-  for (const res of resistances) {
-    const tag = RESISTANCE_TAGS[res];
-    if (tag) pushUnique(tag);
-  }
-
-  if (enemy.attackElement !== ELEMENT_PHYSICAL) {
-    if (enemy.attackElement === ELEMENT_FIRE) {
-      pushUnique({ label: "Fire Atk", icon: "fire", fill: COLORS.TAG_FIRE_BG, stroke: COLORS.TAG_FIRE_EDGE, textColor: 0xf4c2b2 });
-    } else if (enemy.attackElement === ELEMENT_ICE) {
-      pushUnique({ label: "Ice Atk", icon: "ice", fill: COLORS.TAG_ICE_BG, stroke: COLORS.TAG_ICE_EDGE, textColor: 0xbfe2f5 });
-    } else if (enemy.attackElement === ELEMENT_COLD_FIRE) {
-      pushUnique({ label: "Cold Fire", icon: "cold_fire", fill: COLORS.TAG_COLD_FIRE_BG, stroke: COLORS.TAG_COLD_FIRE_EDGE, textColor: 0xdfd0f8 });
-    }
-  }
-
-  for (const [ability, tag] of SECONDARY_TACTICAL_ABILITIES) {
-    if (enemy.abilities.includes(ability)) pushUnique(tag);
+  // 9. Blocked (Attack phase only — during Block & Assign Damage, Band 3 owns the ✓ Blocked seal)
+  if (enemy.isBlocked && phase === COMBAT_PHASE_ATTACK) {
+    pushUnique({
+      label: "Blocked",
+      icon: "defend",
+      fill: COLORS.MOD_BLOCKED_BG,
+      stroke: COLORS.MOD_BLOCKED_EDGE,
+      textColor: COLORS.MOD_BLOCKED_TEXT,
+    });
   }
 
   return tags;
@@ -536,7 +595,7 @@ export function estimateTraitPillWidth(
 }
 
 /**
- * Group War-Chit trait badges into legible >= 12px rows without silently dropping lethal traits.
+ * Partition War-Chit badges into rows (utility retained for layout tests; Band 2 strictly caps to 1 row).
  */
 export function partitionTraitRows(
   tags: readonly EnemyTraitTag[],
@@ -565,7 +624,54 @@ export function partitionTraitRows(
   return rows;
 }
 
-/** Exact maximum height of an enemy card plate stack below its token rim, used by combatLayout vertical budgeting. */
+/** Split moves into the Band 3 primary move (if any) and rare Band 4 secondary actions (Cumbersome, Atk 2, Fear). */
+export function splitEnemyCardMoves(data: {
+  readonly enemy: ClientCombatEnemy;
+  readonly moves: readonly EnemyMove[];
+  readonly phase?: CombatPhase;
+}): { readonly primaryMove: EnemyMove | null; readonly secondaryMoves: readonly EnemyMove[] } {
+  const { enemy, moves, phase } = data;
+  if (enemy.isDefeated) return { primaryMove: null, secondaryMoves: [] };
+  if (moves.length === 0) return { primaryMove: null, secondaryMoves: [] };
+
+  if (phase === COMBAT_PHASE_BLOCK) {
+    if (enemy.isBlocked) return { primaryMove: null, secondaryMoves: [] };
+    const blockMove = moves.find((m) => m.id.startsWith("block-")) ?? null;
+    if (!blockMove) {
+      // Not yet blockable: Band 3 renders Elemental Block Demand bar, Cumbersome/Fear sit in Band 4.
+      return { primaryMove: null, secondaryMoves: moves };
+    }
+    return {
+      primaryMove: blockMove,
+      secondaryMoves: moves.filter((m) => m !== blockMove),
+    };
+  }
+
+  if (phase === COMBAT_PHASE_ASSIGN_DAMAGE) {
+    if (enemy.isBlocked) return { primaryMove: null, secondaryMoves: [] };
+    const damageMove = moves.find((m) => m.id === "damage") ?? null;
+    if (!damageMove) {
+      return { primaryMove: null, secondaryMoves: moves };
+    }
+    return {
+      primaryMove: damageMove,
+      secondaryMoves: moves.filter((m) => m !== damageMove),
+    };
+  }
+
+  const targetMove = moves.find((m) => m.id === "target") ?? moves[0] ?? null;
+  if (!targetMove) return { primaryMove: null, secondaryMoves: [] };
+  return {
+    primaryMove: targetMove,
+    secondaryMoves: moves.filter((m) => m !== targetMove),
+  };
+}
+
+/**
+ * Deterministic height of an enemy card plate stack below its token rim, used by
+ * combatLayout vertical budgeting. Matches the locked 3-Band skeleton (108px std / 84px compact
+ * including token-to-plate gap, or 98px std / 78px compact inner stack) + rare Band 4 secondary moves.
+ */
 export function estimateEnemyPlateHeight(data: {
   readonly enemy: ClientCombatEnemy;
   readonly moves: readonly EnemyMove[];
@@ -577,33 +683,11 @@ export function estimateEnemyPlateHeight(data: {
   readonly statusReadout?: EnemyStatusReadout | null;
   readonly plateWidth?: number;
   readonly isCompact?: boolean;
-  /** Optional precomputed trait tags (avoids redundant `getEnemyTraitTags` calls across layout passes). */
+  /** Optional precomputed trait tags (ignored for height since Band 2 is strictly fixed 1-row). */
   readonly precomputedTraitTags?: readonly EnemyTraitTag[];
 }): number {
-  const compact = Boolean(data.isCompact);
-  const plateWidth = data.plateWidth ?? 216;
-  const gap = compact ? TOKEN_TO_PLATE_GAP_COMPACT : TOKEN_TO_PLATE_GAP;
-  const nameH = compact ? NAME_HEIGHT_COMPACT : NAME_HEIGHT;
-  const badgeH = compact ? BADGE_HEIGHT_COMPACT : BADGE_HEIGHT;
-  const traitH = compact ? TRAIT_HEIGHT_COMPACT : TRAIT_HEIGHT;
-  const moveH = compact ? MOVE_HEIGHT_COMPACT : MOVE_HEIGHT;
-  const rowGap = compact ? ROW_GAP_COMPACT : ROW_GAP;
-  let total = gap + nameH;
-  const traitTags = data.precomputedTraitTags ?? getEnemyTraitTags(data);
-  if (traitTags.length > 0) {
-    const traitRowCount = Math.max(
-      1,
-      partitionTraitRows(traitTags, plateWidth, (tag) =>
-        estimateTraitPillWidth(tag.label, compact, plateWidth),
-      ).length,
-    );
-    total += rowGap + traitRowCount * traitH + Math.max(0, traitRowCount - 1) * TRAIT_ROW_GAP;
-  }
-  if (!data.enemy.isDefeated && data.enemy.effectiveArmor !== data.enemy.armor) total += rowGap + badgeH;
-  if (data.enemy.isDefeated || data.isTargeted || data.enemy.isBlocked) total += rowGap + badgeH;
-  if (data.statusReadout) total += rowGap + badgeH;
-  for (let i = 0; i < data.moves.length; i++) total += rowGap + moveH;
-  return total;
+  const { secondaryMoves } = splitEnemyCardMoves(data);
+  return computeThreeBandPlateHeight(Boolean(data.isCompact), secondaryMoves.length);
 }
 
 function drawTraitGlyphAt(
@@ -619,7 +703,6 @@ function drawTraitGlyphAt(
   switch (icon) {
     case "fortified":
     case "unfortified":
-      // Riveted 3-merlon stone turret battlement
       g.rect(ox + s * 0.08, oy + s * 0.36, s * 0.84, s * 0.56);
       g.rect(ox + s * 0.08, oy + s * 0.08, s * 0.22, s * 0.3);
       g.rect(ox + s * 0.39, oy + s * 0.08, s * 0.22, s * 0.3);
@@ -627,7 +710,6 @@ function drawTraitGlyphAt(
       g.fill({ color });
       break;
     case "siege":
-      // Aimed diamond siege reticle
       g.moveTo(ox + half, oy + 0.6)
         .lineTo(ox + s - 0.6, oy + half)
         .lineTo(ox + half, oy + s - 0.6)
@@ -637,28 +719,24 @@ function drawTraitGlyphAt(
       g.circle(ox + half, oy + half, s * 0.18).fill({ color });
       break;
     case "swift":
-      // Twin forward-swept blade chevrons
       g.moveTo(ox + s * 0.1, oy + s * 0.16).lineTo(ox + s * 0.5, oy + half).lineTo(ox + s * 0.1, oy + s * 0.84);
       g.moveTo(ox + s * 0.48, oy + s * 0.16).lineTo(ox + s * 0.88, oy + half).lineTo(ox + s * 0.48, oy + s * 0.84);
       g.stroke({ color, width: 1.65 });
       break;
     case "brutal":
     case "vampiric":
-      // Bold twin-fang axe / lethal crest
       g.moveTo(ox + s * 0.14, oy + s * 0.14).lineTo(ox + s * 0.36, oy + s * 0.86).lineTo(ox + half, oy + s * 0.44);
       g.moveTo(ox + s * 0.86, oy + s * 0.14).lineTo(ox + s * 0.64, oy + s * 0.86).lineTo(ox + half, oy + s * 0.44);
       g.stroke({ color, width: 1.65 });
       g.circle(ox + half, oy + s * 0.24, s * 0.12).fill({ color });
       break;
     case "poison":
-      // Glowing venom droplet
       g.moveTo(ox + half, oy + s * 0.06)
         .quadraticCurveTo(ox + s * 0.94, oy + s * 0.58, ox + half, oy + s * 0.94)
         .quadraticCurveTo(ox + s * 0.06, oy + s * 0.58, ox + half, oy + s * 0.06);
       g.fill({ color });
       break;
     case "paralyze":
-      // High-voltage jagged arc bolt
       g.moveTo(ox + s * 0.62, oy + s * 0.06)
         .lineTo(ox + s * 0.16, oy + s * 0.54)
         .lineTo(ox + s * 0.48, oy + s * 0.54)
@@ -669,7 +747,6 @@ function drawTraitGlyphAt(
       g.fill({ color });
       break;
     case "assassination":
-      // Crossed curved dagger with guard
       g.moveTo(ox + s * 0.84, oy + s * 0.12)
         .lineTo(ox + s * 0.22, oy + s * 0.74)
         .lineTo(ox + s * 0.1, oy + s * 0.9)
@@ -680,12 +757,10 @@ function drawTraitGlyphAt(
       break;
     case "arcane":
     case "summon":
-      // Hexagram rune star ring
       g.circle(ox + half, oy + half, s * 0.38).stroke({ color, width: 1.4 });
       g.circle(ox + half, oy + half, s * 0.16).fill({ color });
       break;
     case "fire":
-      // Bold flame tongue
       g.moveTo(ox + half, oy + s * 0.06)
         .lineTo(ox + s * 0.86, oy + s * 0.64)
         .lineTo(ox + half, oy + s * 0.94)
@@ -694,14 +769,12 @@ function drawTraitGlyphAt(
       g.fill({ color });
       break;
     case "ice":
-      // Six-spoke glacial crystal star
       g.moveTo(ox + half, oy + s * 0.06).lineTo(ox + half, oy + s * 0.94);
       g.moveTo(ox + s * 0.1, oy + s * 0.28).lineTo(ox + s * 0.9, oy + s * 0.72);
       g.moveTo(ox + s * 0.9, oy + s * 0.28).lineTo(ox + s * 0.1, oy + s * 0.72);
       g.stroke({ color, width: 1.45 });
       break;
     case "cold_fire":
-      // Dual Ember-top + Frost-bottom faceted crystal diamond
       g.moveTo(ox + half, oy + s * 0.06)
         .lineTo(ox + s * 0.92, oy + half)
         .lineTo(ox + s * 0.08, oy + half)
@@ -715,7 +788,6 @@ function drawTraitGlyphAt(
       break;
     case "physical":
     case "defend":
-      // Riveted heater bastion shield with raised ridge
       g.moveTo(ox + s * 0.14, oy + s * 0.1)
         .lineTo(ox + s * 0.86, oy + s * 0.1)
         .lineTo(ox + s * 0.86, oy + s * 0.56)
@@ -728,7 +800,6 @@ function drawTraitGlyphAt(
     case "elusive":
     case "cumbersome":
     case "ambush":
-      // Faceted diamond pip
       g.moveTo(ox + half, oy + s * 0.1)
         .lineTo(ox + s * 0.88, oy + half)
         .lineTo(ox + half, oy + s * 0.9)
@@ -739,6 +810,29 @@ function drawTraitGlyphAt(
   }
 }
 
+/** Build the crisp 14px (12px compact) right-aligned `ⓘ` Folio Inspect pip for Band 1. */
+function createFolioInspectPip(
+  radius: number,
+  strokeColor: number,
+  glyphColor: number,
+  fillColor: number | null,
+  alpha: number,
+): Container {
+  const pip = new Container();
+  const g = new Graphics();
+  if (fillColor !== null) {
+    g.circle(0, 0, radius).fill({ color: fillColor });
+  }
+  g.circle(0, 0, radius).stroke({ color: strokeColor, width: 1.25 });
+  // Crisp vector "i" dot + stem
+  g.circle(0, -radius * 0.36, Math.max(1, radius * 0.17)).fill({ color: glyphColor });
+  g.roundRect(-radius * 0.14, -radius * 0.04, radius * 0.28, radius * 0.62, 0.5).fill({ color: glyphColor });
+  pip.addChild(g);
+  pip.alpha = alpha;
+  return pip;
+}
+
+/** Band 1: Nameplate with right-aligned `ⓘ` Folio Inspect pip and bidirectional hover bridge. */
 function createNamePlate(
   enemy: ClientCombatEnemy,
   width: number,
@@ -747,12 +841,16 @@ function createNamePlate(
   theme: EnemyCardTheme,
   chitPlateTexture: Texture | null,
   onClick: () => void,
-): Container {
+  onHoverChange: (isHovered: boolean) => void,
+): { readonly section: Container; readonly hoverRecord: NamePlateHoverRecord } {
   const section = new Container();
   section.label = "name-section";
   section.layout = { width, height };
+
+  let chitPlate: NineSliceSprite | undefined;
+  const restTint = isFocused ? COLORS.MOVE_FOCUS : theme.chitPlateTint;
   if (chitPlateTexture) {
-    const chitPlate = new NineSliceSprite({
+    chitPlate = new NineSliceSprite({
       texture: chitPlateTexture,
       ...COMBAT_CHIT_NINE_SLICE_INSETS,
       width: Math.round(width / COMBAT_CHIT_RENDER_SCALE),
@@ -760,14 +858,8 @@ function createNamePlate(
     });
     chitPlate.label = "name-chit-plate";
     chitPlate.scale.set(COMBAT_CHIT_RENDER_SCALE);
-    chitPlate.tint = isFocused ? COLORS.MOVE_FOCUS : theme.chitPlateTint;
+    chitPlate.tint = restTint;
     section.addChild(chitPlate);
-    if (isFocused) {
-      const focusRing = new Graphics();
-      traceChamferedRect(focusRing, 0, 0, width, height, PLATE_CHAMFER);
-      focusRing.stroke({ color: COLORS.MOVE_FOCUS, width: 2 });
-      section.addChild(focusRing);
-    }
   } else {
     section.addChild(
       createPlate(
@@ -780,37 +872,192 @@ function createNamePlate(
     );
   }
 
+  const hoverBorder = new Graphics();
+  hoverBorder.label = "name-hover-border";
+  traceChamferedRect(hoverBorder, 0, 0, width, height, PLATE_CHAMFER);
+  hoverBorder.stroke({ color: COLORS.INSPECT_BORDER, width: 1.5 });
+  hoverBorder.visible = false;
+  section.addChild(hoverBorder);
+
+  if (isFocused) {
+    const focusRing = new Graphics();
+    focusRing.label = "name-focus-border";
+    traceChamferedRect(focusRing, 0, 0, width, height, PLATE_CHAMFER);
+    focusRing.stroke({ color: COLORS.MOVE_FOCUS, width: 2 });
+    section.addChild(focusRing);
+  }
+
+  const isCompact = height <= ENEMY_PLATE_BAND1_HEIGHT_COMPACT;
+  const pipRadius = isCompact ? 5.5 : 6.5;
+  const pipX = width - (isCompact ? 11 : 13);
+  const pipReserve = isCompact ? 20 : 24;
+
   const name = createText(enemy.name, {
-    fontSize: height <= NAME_HEIGHT_COMPACT ? 14 : 16,
+    fontSize: isCompact ? 13 : 15,
     fill: theme.text,
     align: "center",
   });
   name.anchor.set(0.5);
-  name.scale.set(Math.min(1, (width - BADGE_PADDING * 2) / Math.max(name.width, 1)));
-  name.position.set(width / 2, height / 2);
+  const availableTextW = Math.max(40, width - pipReserve - 10);
+  const nameScale = Math.min(1, availableTextW / Math.max(name.width, 1));
+  name.scale.set(nameScale);
+  const renderedNameW = name.width;
+  // Optically center short names under the circular token; nudge long names clear of the `ⓘ` pip.
+  const centerX =
+    renderedNameW <= width - pipReserve * 2
+      ? width / 2
+      : 8 + (width - pipReserve - 8) / 2;
+  name.position.set(centerX, height / 2);
   section.addChild(name);
+
+  const pipContainer = new Container();
+  pipContainer.label = "folio-inspect-pip";
+  pipContainer.position.set(pipX, height / 2);
+  const pipRest = createFolioInspectPip(pipRadius, theme.plateEdge, theme.text, null, 0.55);
+  pipRest.label = "folio-inspect-pip-rest";
+  const pipHover = createFolioInspectPip(
+    pipRadius,
+    COLORS.INSPECT_PIP_ACTIVE,
+    COLORS.INSPECT_PIP_ACTIVE,
+    COLORS.INSPECT_PIP_BG,
+    1.0,
+  );
+  pipHover.label = "folio-inspect-pip-hover";
+  pipRest.visible = !isFocused;
+  pipHover.visible = isFocused;
+  pipContainer.addChild(pipRest, pipHover);
+  section.addChild(pipContainer);
 
   section.eventMode = "static";
   section.cursor = "pointer";
   section.on("pointertap", onClick);
-  return section;
+  section.on("pointerenter", () => onHoverChange(true));
+  section.on("pointerleave", () => onHoverChange(false));
+
+  return {
+    section,
+    hoverRecord: {
+      hoverBorder,
+      pipRest,
+      pipHover,
+      chitPlate,
+      restTint,
+      isFocused,
+    },
+  };
 }
 
-function createTraitRows(
+/** Build the compact inline struck-through `Armor base → eff` War-Chit body inside Band 2. */
+function buildArmorModifierChit(
+  armorMod: ArmorModifierDetail,
+  height: number,
+  wellWidth: number,
+  padLeft: number,
+  padRight: number,
+  theme: EnemyCardTheme,
+): { readonly content: Container; readonly pillWidth: number } {
+  const fontSize = height <= ENEMY_PLATE_BAND2_HEIGHT_COMPACT ? 12 : 12;
+  const accent = armorMod.isReduced ? COLORS.ARMOR_REDUCED : COLORS.ARMOR_INCREASED;
+  const content = new Container();
+  content.label = "armor-badge";
+
+  const lbl = createText("Armor", { fontSize, fontWeight: "600", fill: theme.textQuiet });
+  lbl.label = "armor-label";
+  const base = createText(String(armorMod.base), { fontSize, fontWeight: "600", fill: theme.textQuiet });
+  base.label = "armor-base";
+  const arrow = createText("→", { fontSize, fontWeight: "600", fill: theme.textQuiet });
+  const eff = createText(String(armorMod.effective), { fontSize, fontWeight: "700", fill: accent });
+  eff.label = "armor-effective";
+
+  const gap = 3;
+  let cx = 0;
+  for (const part of [lbl, base, arrow, eff]) {
+    part.anchor.set(0, 0.5);
+    part.position.set(cx, height / 2);
+    content.addChild(part);
+    cx += part.width + gap;
+  }
+  const textWidth = Math.max(1, cx - gap);
+
+  const strike = new Graphics();
+  strike.label = "armor-strike";
+  strike.moveTo(base.x - 1, height / 2);
+  strike.lineTo(base.x + base.width + 1, height / 2);
+  strike.stroke({ color: theme.textQuiet, width: 1.4 });
+  content.addChildAt(strike, content.getChildIndex(eff));
+
+  const pillWidth = Math.ceil(textWidth + wellWidth + padLeft + padRight);
+  return { content, pillWidth };
+}
+
+/**
+ * Band 2: Dynamic Battlefield Status Rail (24px std / 20px compact — ALWAYS RESERVED, STRICTLY 1 ROW).
+ *
+ * Renders at most 2 dynamic chits + compact `+N` overflow pip if 3+ stack.
+ * When 0 dynamic modifiers apply, draws a whisper-quiet centered antique-brass hairline + diamond pip.
+ */
+function createDynamicStatusBand(
   tags: readonly EnemyTraitTag[],
   maxWidth: number,
-  traitHeight: number = TRAIT_HEIGHT,
-  isCompact = false,
+  height: number,
+  isCompact: boolean,
+  theme: EnemyCardTheme,
 ): Container {
+  const container = new Container();
+  container.label = "trait-badges";
+  container.layout = { ...enemyCardBadgeLayout(), width: maxWidth, height };
+
+  if (tags.length === 0) {
+    const divider = new Graphics();
+    divider.label = "band2-empty-divider";
+    const lineW = Math.round(maxWidth * 0.42);
+    const centerX = maxWidth / 2;
+    const centerY = height / 2;
+    divider
+      .moveTo(centerX - lineW / 2, centerY)
+      .lineTo(centerX + lineW / 2, centerY)
+      .stroke({ color: theme.plateEdgeMuted, width: 1, alpha: 0.28 });
+    const d = 2.5;
+    divider
+      .moveTo(centerX, centerY - d)
+      .lineTo(centerX + d, centerY)
+      .lineTo(centerX, centerY + d)
+      .lineTo(centerX - d, centerY)
+      .closePath();
+    divider.fill({ color: theme.plateEdge, alpha: 0.42 });
+    container.addChild(divider);
+    return container;
+  }
+
   const wellWidth = getTraitWellWidth(isCompact, maxWidth);
   const compactWell = wellWidth === TRAIT_WELL_WIDTH_COMPACT;
   const iconSize = compactWell ? TRAIT_ICON_SIZE_COMPACT : TRAIT_ICON_SIZE;
   const padLeft = compactWell ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_LEFT;
   const padRight = compactWell ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_RIGHT;
-
-  const measured = new Map<EnemyTraitTag, { label: Sprite | Text; labelWidth: number; pillWidth: number }>();
   const resolution = getPixiTextResolution();
-  for (const tag of tags) {
+
+  interface MeasuredChit {
+    readonly tag: EnemyTraitTag;
+    readonly labelNode: Sprite | Text | Container;
+    readonly labelWidth: number;
+    readonly pillWidth: number;
+    readonly isArmorMod: boolean;
+  }
+
+  const measureWithWell = (tag: EnemyTraitTag, useCompactWell: boolean): MeasuredChit => {
+    const ww = useCompactWell ? TRAIT_WELL_WIDTH_COMPACT : TRAIT_WELL_WIDTH;
+    const pl = useCompactWell ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_LEFT;
+    const pr = useCompactWell ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_RIGHT;
+    if (tag.armorMod) {
+      const { content, pillWidth } = buildArmorModifierChit(tag.armorMod, height, ww, pl, pr, theme);
+      return {
+        tag,
+        labelNode: content,
+        labelWidth: pillWidth - ww - pl - pr,
+        pillWidth,
+        isArmorMod: true,
+      };
+    }
     const cached = createCachedPixiLabelSprite({
       text: tag.label,
       fontFamily: PIXI_FONT_UI,
@@ -820,264 +1067,422 @@ function createTraitRows(
       resolution,
     });
     if (cached) {
-      const pillWidth = Math.ceil(cached.logicalWidth + wellWidth + padLeft + padRight);
-      measured.set(tag, { label: cached.sprite, labelWidth: cached.logicalWidth, pillWidth });
-    } else {
-      const label = createText(tag.label, {
-        fontSize: TRAIT_FONT_SIZE,
-        fontWeight: "600",
-        fill: tag.textColor,
-      });
-      const pillWidth = Math.ceil(label.width + wellWidth + padLeft + padRight);
-      measured.set(tag, { label, labelWidth: label.width, pillWidth });
+      const pillWidth = Math.ceil(cached.logicalWidth + ww + pl + pr);
+      return {
+        tag,
+        labelNode: cached.sprite,
+        labelWidth: cached.logicalWidth,
+        pillWidth,
+        isArmorMod: false,
+      };
     }
+    const label = createText(tag.label, {
+      fontSize: TRAIT_FONT_SIZE,
+      fontWeight: "600",
+      fill: tag.textColor,
+    });
+    const pillWidth = Math.ceil(label.width + ww + pl + pr);
+    return {
+      tag,
+      labelNode: label,
+      labelWidth: label.width,
+      pillWidth,
+      isArmorMod: false,
+    };
+  };
+
+  let activeCompactWell = compactWell;
+  let activeWellWidth = wellWidth;
+  let activeIconSize = iconSize;
+  let activePadLeft = padLeft;
+  let activePadRight = padRight;
+
+  // Select up to 2 chits that fit strictly on 1 row; try compact wells before overflowing into `+N`.
+  let visibleItems: MeasuredChit[] = tags
+    .slice(0, MAX_VISIBLE_BAND2_CHITS)
+    .map((tag) => measureWithWell(tag, activeCompactWell));
+  let overflowCount = Math.max(0, tags.length - visibleItems.length);
+
+  const computeRowWidth = (items: readonly MeasuredChit[], overflow: number): number => {
+    const chitsW = items.reduce((sum, item) => sum + item.pillWidth, 0);
+    const gapsW = TRAIT_GAP * Math.max(0, items.length - 1);
+    const pipW = overflow > 0 ? TRAIT_GAP + OVERFLOW_PIP_WIDTH : 0;
+    return chitsW + gapsW + pipW;
+  };
+
+  if (
+    visibleItems.length === 2 &&
+    !activeCompactWell &&
+    computeRowWidth(visibleItems, overflowCount) > maxWidth
+  ) {
+    const savedDelta =
+      (TRAIT_WELL_WIDTH - TRAIT_WELL_WIDTH_COMPACT) +
+      (TRAIT_TEXT_PAD_LEFT - TRAIT_TEXT_PAD_COMPACT) +
+      (TRAIT_TEXT_PAD_RIGHT - TRAIT_TEXT_PAD_COMPACT);
+    activeCompactWell = true;
+    activeWellWidth = TRAIT_WELL_WIDTH_COMPACT;
+    activeIconSize = TRAIT_ICON_SIZE_COMPACT;
+    activePadLeft = TRAIT_TEXT_PAD_COMPACT;
+    activePadRight = TRAIT_TEXT_PAD_COMPACT;
+    visibleItems = visibleItems.map((item) => ({
+      ...item,
+      pillWidth: Math.max(36, item.pillWidth - savedDelta),
+    }));
   }
 
-  const rows = partitionTraitRows(
-    tags,
-    maxWidth,
-    (tag) => measured.get(tag)?.pillWidth ?? estimateTraitPillWidth(tag.label, isCompact, maxWidth),
-  );
-  const totalHeight = rows.length * traitHeight + Math.max(0, rows.length - 1) * TRAIT_ROW_GAP;
+  if (visibleItems.length === 2 && computeRowWidth(visibleItems, overflowCount) > maxWidth) {
+    const dropped = visibleItems[1]!;
+    if (!(dropped.labelNode instanceof Sprite) && !dropped.labelNode.destroyed) {
+      dropped.labelNode.destroy({ children: true });
+    }
+    visibleItems = [visibleItems[0]!];
+    overflowCount = tags.length - 1;
+  }
 
-  const container = new Container();
-  container.label = "trait-badges";
-  container.layout = { ...enemyCardBadgeLayout(), width: maxWidth, height: totalHeight };
+  const clampedItems = visibleItems.map((item) => {
+    const availForSingle =
+      visibleItems.length === 1 && overflowCount > 0
+        ? Math.max(48, maxWidth - OVERFLOW_PIP_WIDTH - TRAIT_GAP)
+        : maxWidth;
+    return {
+      ...item,
+      pillWidth: Math.min(availForSingle, item.pillWidth),
+    };
+  });
 
-  // Merge all chamfered octagonal War-Chit bodies, emblem wells, bevels, and glyphs into
-  // a single Graphics object per enemy card for 60fps batching.
+  const totalRowWidth = computeRowWidth(clampedItems, overflowCount);
+  let x = Math.max(0, (maxWidth - totalRowWidth) / 2);
+
   const batchGraphics = new Graphics();
   batchGraphics.context.batchMode = "batch";
   container.addChild(batchGraphics);
 
-  rows.forEach((rowTags, rowIndex) => {
-    const rowY = rowIndex * (traitHeight + TRAIT_ROW_GAP);
-    const items = rowTags.map((tag) => {
-      const entry = measured.get(tag)!;
-      const clampedW = Math.min(maxWidth, entry.pillWidth);
-      return { tag, label: entry.label, labelWidth: entry.labelWidth, pillWidth: clampedW };
-    });
-    const rowWidth =
-      items.reduce((sum, item) => sum + item.pillWidth, 0) + TRAIT_GAP * Math.max(0, items.length - 1);
-    let x = Math.max(0, (maxWidth - rowWidth) / 2);
+  for (const item of clampedItems) {
+    const { tag, labelNode, labelWidth, pillWidth, isArmorMod } = item;
+    const c = CHIT_CHAMFER;
 
-    for (const { tag, label, labelWidth, pillWidth } of items) {
-      const c = CHIT_CHAMFER;
-      // 1. Grounding drop-shadow lip (+1px Y)
-      traceChamferedRect(batchGraphics, x, rowY + 1, pillWidth, traitHeight, c);
-      batchGraphics.fill({ color: 0x050810, alpha: 0.65 });
+    // 1. Grounding drop-shadow lip
+    traceChamferedRect(batchGraphics, x, 1, pillWidth, height, c);
+    batchGraphics.fill({ color: 0x050810, alpha: 0.62 });
 
-      // 2. Deep enamel body fill (dual diagonal Ember + Frost split for Cold Fire!)
-      if (tag.icon === "cold_fire") {
-        // Upper-left Ember half
-        batchGraphics
-          .moveTo(x + c, rowY)
-          .lineTo(x + pillWidth - c, rowY)
-          .lineTo(x + pillWidth, rowY + c)
-          .lineTo(x, rowY + traitHeight - c)
-          .lineTo(x, rowY + c)
-          .closePath();
-        batchGraphics.fill({ color: 0x462119 });
-        // Lower-right Glacial Frost half
-        batchGraphics
-          .moveTo(x + pillWidth, rowY + c)
-          .lineTo(x + pillWidth, rowY + traitHeight - c)
-          .lineTo(x + pillWidth - c, rowY + traitHeight)
-          .lineTo(x + c, rowY + traitHeight)
-          .lineTo(x, rowY + traitHeight - c)
-          .closePath();
-        batchGraphics.fill({ color: 0x183044 });
-        // Subtle diagonal frost-ember sheen
-        batchGraphics
-          .moveTo(x + wellWidth, rowY + traitHeight - 2)
-          .lineTo(x + pillWidth - c, rowY + 2)
-          .stroke({ color: 0xc9b2f0, width: 1, alpha: 0.35 });
-      } else {
-        traceChamferedRect(batchGraphics, x, rowY, pillWidth, traitHeight, c);
-        batchGraphics.fill({ color: tag.fill });
+    // 2. Deep enamel body fill
+    traceChamferedRect(batchGraphics, x, 0, pillWidth, height, c);
+    batchGraphics.fill({ color: tag.fill });
+
+    // 3. Recessed left dark-iron emblem well + vertical metallic divider
+    const wellRight = x + activeWellWidth;
+    batchGraphics
+      .moveTo(x + c, 0)
+      .lineTo(wellRight, 0)
+      .lineTo(wellRight, height)
+      .lineTo(x + c, height)
+      .lineTo(x, height - c)
+      .lineTo(x, c)
+      .closePath();
+    batchGraphics.fill({ color: 0x0d121c, alpha: 0.58 });
+    batchGraphics
+      .moveTo(wellRight, 1)
+      .lineTo(wellRight, height - 1)
+      .stroke({ color: tag.stroke, width: 1, alpha: 0.38 });
+
+    // 4. Sculpted inner top highlight + bottom recess
+    batchGraphics
+      .moveTo(x + c, 1)
+      .lineTo(x + pillWidth - c, 1)
+      .stroke({ color: 0xfff4d6, width: 1, alpha: 0.22 });
+    batchGraphics
+      .moveTo(x + c, height - 1)
+      .lineTo(x + pillWidth - c, height - 1)
+      .stroke({ color: 0x060910, width: 1, alpha: 0.55 });
+
+    // 5. Outer 1.25px metallic rim
+    traceChamferedRect(batchGraphics, x, 0, pillWidth, height, c);
+    batchGraphics.stroke({ color: tag.stroke, width: 1.25 });
+
+    // 6. Sculpted emblem inside the left iron well
+    const glyphX = x + Math.round((activeWellWidth - activeIconSize) / 2);
+    const glyphY = Math.round((height - activeIconSize) / 2);
+    drawTraitGlyphAt(batchGraphics, tag.icon, tag.stroke, glyphX, glyphY, activeIconSize);
+
+    const textX = wellRight + activePadLeft;
+    const textBudget = Math.max(24, pillWidth - activeWellWidth - activePadLeft - activePadRight);
+    if (isArmorMod) {
+      if (labelWidth > textBudget) {
+        labelNode.scale.set(Math.max(MIN_TRAIT_TEXT_SCALE, textBudget / labelWidth));
       }
-
-      // 3. Recessed left dark-iron emblem well + vertical metallic divider
-      const wellRight = x + wellWidth;
-      batchGraphics
-        .moveTo(x + c, rowY)
-        .lineTo(wellRight, rowY)
-        .lineTo(wellRight, rowY + traitHeight)
-        .lineTo(x + c, rowY + traitHeight)
-        .lineTo(x, rowY + traitHeight - c)
-        .lineTo(x, rowY + c)
-        .closePath();
-      batchGraphics.fill({ color: 0x0d121c, alpha: 0.58 });
-      batchGraphics
-        .moveTo(wellRight, rowY + 1)
-        .lineTo(wellRight, rowY + traitHeight - 1)
-        .stroke({ color: tag.stroke, width: 1, alpha: 0.38 });
-
-      // 4. Sculpted inner top highlight + bottom shadow bevel
-      batchGraphics
-        .moveTo(x + c, rowY + 1)
-        .lineTo(x + pillWidth - c, rowY + 1)
-        .stroke({ color: 0xfff4d6, width: 1, alpha: 0.22 });
-      batchGraphics
-        .moveTo(x + c, rowY + traitHeight - 1)
-        .lineTo(x + pillWidth - c, rowY + traitHeight - 1)
-        .stroke({ color: 0x060910, width: 1, alpha: 0.55 });
-
-      // 5. Outer 1.25px threat-tier metallic rim
-      traceChamferedRect(batchGraphics, x, rowY, pillWidth, traitHeight, c);
-      batchGraphics.stroke({ color: tag.stroke, width: 1.25 });
-
-      // 6. Bold sculpted emblem centered inside the left iron well
-      const glyphX = x + Math.round((wellWidth - iconSize) / 2);
-      const glyphY = rowY + Math.round((traitHeight - iconSize) / 2);
-      drawTraitGlyphAt(batchGraphics, tag.icon, tag.stroke, glyphX, glyphY, iconSize);
-
-      const textX = wellRight + padLeft;
-      const textBudget = Math.max(24, pillWidth - wellWidth - padLeft - padRight);
-      label.anchor.set(0, 0.5);
-      // Guardrail S1-6: keep >= 11.5px effective Pixi text floor (scale >= 0.96 on 12px text).
+      labelNode.position.set(textX, 0);
+      container.addChild(labelNode);
+    } else if (labelNode instanceof Sprite) {
+      labelNode.anchor.set(0, 0.5);
       if (labelWidth > textBudget) {
         const fitScale = Math.max(MIN_TRAIT_TEXT_SCALE, textBudget / labelWidth);
-        if (label instanceof Sprite) {
-          label.width = labelWidth * fitScale;
-          label.height = label.height * fitScale;
-        } else {
-          label.scale.set(fitScale);
-        }
+        labelNode.width = labelWidth * fitScale;
+        labelNode.height = labelNode.height * fitScale;
       }
-      label.position.set(textX, rowY + traitHeight / 2);
-      container.addChild(label);
-
-      x += pillWidth + TRAIT_GAP;
+      labelNode.position.set(textX, height / 2);
+      container.addChild(labelNode);
+    } else if (labelNode instanceof Text) {
+      labelNode.anchor.set(0, 0.5);
+      if (labelWidth > textBudget) {
+        labelNode.scale.set(Math.max(MIN_TRAIT_TEXT_SCALE, textBudget / labelWidth));
+      }
+      labelNode.position.set(textX, height / 2);
+      container.addChild(labelNode);
     }
-  });
+
+    x += pillWidth + TRAIT_GAP;
+  }
+
+  if (overflowCount > 0) {
+    const pipW = OVERFLOW_PIP_WIDTH;
+    const pipContainer = new Container();
+    pipContainer.label = "band2-overflow-pip";
+    traceChamferedRect(batchGraphics, x, 1, pipW, height, CHIT_CHAMFER);
+    batchGraphics.fill({ color: 0x050810, alpha: 0.6 });
+    traceChamferedRect(batchGraphics, x, 0, pipW, height, CHIT_CHAMFER);
+    batchGraphics.fill({ color: theme.plate });
+    traceChamferedRect(batchGraphics, x, 0, pipW, height, CHIT_CHAMFER);
+    batchGraphics.stroke({ color: theme.plateEdge, width: 1.2 });
+
+    const pipText = createText(`+${overflowCount}`, {
+      fontSize: TRAIT_FONT_SIZE,
+      fontWeight: "700",
+      fill: theme.text,
+    });
+    pipText.anchor.set(0.5);
+    pipText.position.set(x + pipW / 2, height / 2);
+    pipContainer.addChild(pipText);
+    container.addChild(pipContainer);
+  }
 
   return container;
 }
 
-/** Live effective Block / Attack progress pill shown when no interactive button carries the math. */
-function createStatusReadoutBadge(
-  readout: EnemyStatusReadout,
+function drawElementalLeftAccent(
+  g: Graphics,
+  element: Element,
+  height: number,
+): void {
+  const barW = 4;
+  if (element === ELEMENT_COLD_FIRE) {
+    const half = Math.floor(height / 2);
+    g.rect(1, 1, barW, half - 1).fill({ color: COLORS.ELEM_FIRE });
+    g.rect(1, half, barW, height - half - 1).fill({ color: COLORS.ELEM_ICE });
+    return;
+  }
+  const color =
+    element === ELEMENT_FIRE
+      ? COLORS.ELEM_FIRE
+      : element === ELEMENT_ICE
+        ? COLORS.ELEM_ICE
+        : COLORS.ELEM_PHYSICAL;
+  g.rect(1, 1, barW, height - 2).fill({ color });
+}
+
+function addCenteredBandLabel(
+  container: Container,
+  text: string,
   width: number,
   height: number,
-): Container {
-  const palette = PREVIEW_PALETTES[readout.tone];
-  const badge = new Container();
-  badge.label = "math-readout-badge";
-  badge.layout = { ...enemyCardBadgeLayout(), width, height };
-  badge.addChild(createPlate(width, height, palette.bg, palette.edge, 1));
-
-  if (readout.progress > 0) {
-    const fillW = Math.max(4, Math.round((width - 2) * Math.min(1, readout.progress)));
-    const bar = new Graphics();
-    traceChamferedRect(bar, 1, 1, fillW, height - 2, Math.max(1, PLATE_CHAMFER - 1));
-    bar.fill({ color: palette.edge, alpha: 0.24 });
-    badge.addChild(bar);
-  }
-
-  const cachedLabel = createCachedPixiLabelSprite({
-    text: readout.label,
+  fill: number,
+  fontSize: number,
+  leftInset = 8,
+  rightInset = 8,
+): void {
+  const maxTextW = Math.max(24, width - leftInset - rightInset);
+  const centerX = leftInset + maxTextW / 2;
+  const cached = createCachedPixiLabelSprite({
+    text,
     fontFamily: PIXI_FONT_UI,
-    fontSize: 12,
+    fontSize,
     fontWeight: "700",
-    fill: palette.text,
+    fill,
     resolution: getPixiTextResolution(),
   });
-  if (cachedLabel) {
-    const label = cachedLabel.sprite;
-    label.anchor.set(0.5);
-    const fitScale = Math.min(1, Math.max(MIN_TRAIT_TEXT_SCALE, (width - 12) / Math.max(cachedLabel.logicalWidth, 1)));
-    label.width = cachedLabel.logicalWidth * fitScale;
-    label.height = cachedLabel.logicalHeight * fitScale;
-    label.position.set(width / 2, height / 2);
-    badge.addChild(label);
-  } else {
-    const label = createText(readout.label, {
-      fontSize: 12,
-      fontWeight: "700",
-      fill: palette.text,
-    });
-    label.anchor.set(0.5);
-    label.scale.set(Math.min(1, Math.max(MIN_TRAIT_TEXT_SCALE, (width - 12) / Math.max(label.width, 1))));
-    label.position.set(width / 2, height / 2);
-    badge.addChild(label);
+  if (cached) {
+    const sprite = cached.sprite;
+    sprite.anchor.set(0.5);
+    const fitScale = Math.min(1, Math.max(MIN_TRAIT_TEXT_SCALE, maxTextW / Math.max(cached.logicalWidth, 1)));
+    sprite.width = cached.logicalWidth * fitScale;
+    sprite.height = cached.logicalHeight * fitScale;
+    sprite.position.set(centerX, height / 2);
+    container.addChild(sprite);
+    return;
   }
-  return badge;
+  const label = createText(text, { fontSize, fontWeight: "700", fill });
+  label.anchor.set(0.5);
+  label.scale.set(Math.min(1, Math.max(MIN_TRAIT_TEXT_SCALE, maxTextW / Math.max(label.width, 1))));
+  label.position.set(centerX, height / 2);
+  container.addChild(label);
 }
 
-/** Shows the printed armor struck out beside what it is worth now. */
-function createArmorBadge(
-  baseArmor: number,
-  effectiveArmor: number,
-  maxWidth: number,
+/** Band 3: Recessed Defeated or Steel-Enamel Blocked seal. */
+function createPhaseSeal(
+  label: string,
+  text: string,
+  width: number,
   height: number,
-  theme: EnemyCardTheme,
-): Container {
-  const badge = new Container();
-  badge.label = "armor-badge";
-  const accent = effectiveArmor < baseArmor ? COLORS.ARMOR_REDUCED : COLORS.ARMOR_INCREASED;
-
-  const label = createText("Armor", { fontWeight: "500", fill: theme.textQuiet });
-  label.label = "armor-label";
-  const base = createText(String(baseArmor), { fill: theme.textQuiet });
-  base.label = "armor-base";
-  const effective = createText(String(effectiveArmor), { fontSize: 16, fontWeight: "700", fill: accent });
-  effective.label = "armor-effective";
-
-  const parts = [label, base, effective];
-  const contentWidth = parts.reduce((total, part) => total + part.width, 0) + BADGE_GAP * (parts.length - 1);
-  const { width, scale } = fitBadgeWidth(contentWidth, maxWidth);
-  badge.layout = { ...enemyCardBadgeLayout(), width, height };
-  badge.addChild(createPlate(width, height, theme.plate, accent));
-
-  let x = (width - contentWidth * scale) / 2;
-  for (const part of parts) {
-    part.anchor.set(0, 0.5);
-    part.scale.set(scale);
-    part.position.set(x, height / 2);
-    x += (part.width + BADGE_GAP * scale);
-    badge.addChild(part);
-  }
-
-  const strike = new Graphics();
-  strike.label = "armor-strike";
-  strike.moveTo(base.x - 1, height / 2);
-  strike.lineTo(base.x + base.width + 1, height / 2);
-  strike.stroke({ color: theme.textQuiet, width: 1.5 });
-  badge.addChildAt(strike, badge.getChildIndex(effective));
-  return badge;
-}
-
-interface EnemyStanding {
-  readonly label: string;
-  readonly text: string;
-}
-
-function getStanding({ enemy, isTargeted }: EnemyCardData): EnemyStanding | null {
-  if (enemy.isDefeated) return { label: "defeated-badge", text: "Defeated" };
-  if (isTargeted) return { label: "targeted-badge", text: "Your target" };
-  return enemy.isBlocked ? { label: "blocked-badge", text: "Blocked" } : null;
-}
-
-function createStandingBadge(
-  { label, text }: EnemyStanding,
-  maxWidth: number,
-  height: number,
-  theme: EnemyCardTheme,
+  bg: number,
+  edge: number,
+  textColor: number,
 ): Container {
   const badge = new Container();
   badge.label = label;
-  const words = createText(text, { fontSize: height <= BADGE_HEIGHT_COMPACT ? 12 : 13, fill: theme.text });
-  const { width, scale } = fitBadgeWidth(words.width, maxWidth);
-  badge.layout = { ...enemyCardBadgeLayout(), width, height };
-  badge.addChild(createPlate(width, height, theme.plate, theme.plateEdgeMuted));
-  words.anchor.set(0.5);
-  words.scale.set(scale);
-  words.position.set(width / 2, height / 2);
-  badge.addChild(words);
+  badge.layout = { width, height };
+  badge.addChild(createPlate(width, height, bg, edge, 1));
+  const fontSize = height <= ENEMY_PLATE_BAND3_HEIGHT_COMPACT ? 12 : 13;
+  addCenteredBandLabel(badge, text, width, height, textColor, fontSize);
   return badge;
 }
 
+/** Band 3: Cohesive Selected Target Group Plate (single or multi-target pooled math). */
+function createTargetedGroupPlate(
+  instanceId: string,
+  readout: TargetedGroupReadout,
+  width: number,
+  height: number,
+  isFocused: boolean,
+  primaryMove: EnemyMove | null,
+  onClick?: () => void,
+  onHover?: (hovered: HoveredEnemyMove | null) => void,
+): Container {
+  const plate = new Container();
+  plate.label = "targeted-group-plate";
+  plate.layout = { width, height };
+
+  const isLethal = readout.isLethal;
+  const bg = isLethal ? COLORS.TARGET_LETHAL_BG : COLORS.TARGET_PLATE_BG;
+  const edge = isLethal ? COLORS.MOVE : COLORS.TARGET_PLATE_EDGE;
+  const strokeWidth = isLethal ? 2 : 1.5;
+  const textColor = isLethal ? COLORS.TARGET_LETHAL_TEXT : COLORS.TARGET_PLATE_TEXT;
+
+  plate.addChild(createPlate(width, height, bg, isFocused ? COLORS.MOVE_FOCUS : edge, strokeWidth, isLethal ? 0.28 : 0.16));
+
+  if (isLethal) {
+    // Inner emerald accent bar reinforcing lethal Active Sun readiness
+    const accent = new Graphics();
+    accent.rect(2, 2, 4, height - 4).fill({ color: COLORS.PREVIEW_PASS_EDGE });
+    plate.addChild(accent);
+  } else if (readout.progress > 0) {
+    const fillW = Math.max(4, Math.round((width - 4) * Math.min(1, readout.progress)));
+    const bar = new Graphics();
+    traceChamferedRect(bar, 2, 2, fillW, height - 4, Math.max(1, PLATE_CHAMFER - 1));
+    bar.fill({ color: COLORS.TARGET_PLATE_EDGE, alpha: 0.22 });
+    plate.addChild(bar);
+  }
+
+  const fontSize = height <= ENEMY_PLATE_BAND3_HEIGHT_COMPACT ? 12 : 13;
+  addCenteredBandLabel(plate, readout.label, width, height, textColor, fontSize, isLethal ? 10 : 8, 8);
+
+  if (primaryMove && onClick) {
+    const hoverRim = new Graphics();
+    traceChamferedRect(hoverRim, 0, 0, width, height, PLATE_CHAMFER);
+    hoverRim.stroke({ color: COLORS.MOVE, width: 2 });
+    hoverRim.visible = false;
+    plate.addChild(hoverRim);
+
+    plate.eventMode = "static";
+    plate.cursor = "pointer";
+    plate.on("pointertap", (event) => {
+      event.stopPropagation();
+      onClick();
+    });
+    plate.on("pointerenter", () => {
+      hoverRim.visible = true;
+      onHover?.({ instanceId, moveId: primaryMove.id, tone: readout.tone });
+    });
+    plate.on("pointerleave", () => {
+      hoverRim.visible = false;
+      onHover?.(null);
+    });
+  }
+
+  return plate;
+}
+
+/** Band 3: Non-interactive Phase Status bar (Ranged & Siege gates, Elemental Block Demand, Queued Damage). */
+function createPhaseStatusBar(
+  enemy: ClientCombatEnemy,
+  phase: CombatPhase | undefined,
+  readout: EnemyStatusReadout | null | undefined,
+  width: number,
+  height: number,
+): Container {
+  const badge = new Container();
+  badge.label = "math-readout-badge";
+  badge.layout = { width, height };
+  const fontSize = height <= ENEMY_PLATE_BAND3_HEIGHT_COMPACT ? 12 : 13;
+
+  // Assign Damage queued unblocked enemy
+  if (phase === COMBAT_PHASE_ASSIGN_DAMAGE && readout) {
+    badge.addChild(createPlate(width, height, COLORS.QUEUED_DMG_BG, COLORS.QUEUED_DMG_EDGE, 1));
+    const stripe = new Graphics();
+    stripe.rect(1, 1, 4, height - 2).fill({ color: COLORS.QUEUED_DMG_EDGE });
+    badge.addChild(stripe);
+    addCenteredBandLabel(badge, readout.label, width, height, COLORS.QUEUED_DMG_TEXT, fontSize, 10, 8);
+    return badge;
+  }
+
+  // Block phase Elemental Demand Bar
+  if (phase === COMBAT_PHASE_BLOCK && readout) {
+    const palette = PREVIEW_PALETTES[readout.tone];
+    badge.addChild(createPlate(width, height, palette.bg, palette.edge, 1));
+
+    const attacks = getEnemyAttacks(enemy);
+    const primaryElement = attacks[0]?.element ?? enemy.attackElement;
+    const elemAccent = new Graphics();
+    elemAccent.label = `block-element-accent-${primaryElement}`;
+    drawElementalLeftAccent(elemAccent, primaryElement, height);
+    badge.addChild(elemAccent);
+
+    if (readout.progress > 0) {
+      const fillW = Math.max(4, Math.round((width - 6) * Math.min(1, readout.progress)));
+      const bar = new Graphics();
+      bar.rect(5, 1, fillW, height - 2).fill({ color: palette.edge, alpha: 0.22 });
+      badge.addChild(bar);
+    }
+
+    addCenteredBandLabel(badge, readout.label, width, height, palette.text, fontSize, 10, 6);
+    return badge;
+  }
+
+  // Ranged & Siege ineligible / Needs Siege bars
+  if (phase === COMBAT_PHASE_RANGED_SIEGE) {
+    const text = readout?.label ?? STATUS_LABEL_NO_RANGED_SIEGE;
+    if (text === STATUS_LABEL_NEEDS_SIEGE) {
+      badge.addChild(createPlate(width, height, COLORS.NEEDS_SIEGE_BG, COLORS.NEEDS_SIEGE_EDGE, 1));
+      const reticle = new Graphics();
+      reticle.label = "needs-siege-reticle";
+      drawTraitGlyphAt(reticle, "siege", COLORS.NEEDS_SIEGE_EDGE, 8, Math.round((height - 11) / 2), 11);
+      badge.addChild(reticle);
+      addCenteredBandLabel(badge, text, width, height, COLORS.NEEDS_SIEGE_TEXT, fontSize, 22, 8);
+      return badge;
+    }
+    if (text === STATUS_LABEL_NO_RANGED_SIEGE) {
+      badge.addChild(createPlate(width, height, COLORS.RECESSED_IRON_BG, COLORS.RECESSED_IRON_EDGE, 1));
+      addCenteredBandLabel(badge, text, width, height, COLORS.RECESSED_IRON_TEXT, fontSize);
+      return badge;
+    }
+  }
+
+  // Generic / fallback status bar
+  const palette = readout ? PREVIEW_PALETTES[readout.tone] : null;
+  const bg = palette?.bg ?? COLORS.RECESSED_IRON_BG;
+  const edge = palette?.edge ?? COLORS.RECESSED_IRON_EDGE;
+  const textColor = palette?.text ?? COLORS.RECESSED_IRON_TEXT;
+  badge.addChild(createPlate(width, height, bg, edge, 1));
+  if (readout && readout.progress > 0) {
+    const fillW = Math.max(4, Math.round((width - 2) * Math.min(1, readout.progress)));
+    const bar = new Graphics();
+    traceChamferedRect(bar, 1, 1, fillW, height - 2, Math.max(1, PLATE_CHAMFER - 1));
+    bar.fill({ color: edge, alpha: 0.22 });
+    badge.addChild(bar);
+  }
+  addCenteredBandLabel(badge, readout?.label ?? "Standing", width, height, textColor, fontSize);
+  return badge;
+}
+
+/** Interactive CTA button for Band 3 (Attack / Block / Take Damage) and Band 4 secondary actions. */
 function createMoveButton(
   instanceId: string,
   move: EnemyMove,
@@ -1092,13 +1497,68 @@ function createMoveButton(
   button.label = `move-${move.id}`;
   button.layout = { width, height };
 
+  const isDamageMove = move.id === "damage";
   const preview = move.preview;
-  const labelFontSize = height <= MOVE_HEIGHT_COMPACT ? 13 : 15;
+  const labelFontSize = height <= ENEMY_PLATE_BAND3_HEIGHT_COMPACT ? 13 : 14;
+
+  // Special Crimson-Gold Embossed CTA for active Assign Damage attacker
+  if (isDamageMove) {
+    const rest = createPlate(
+      width,
+      height,
+      isFocused ? COLORS.MOVE_FOCUS : COLORS.MOVE,
+      COLORS.DAMAGE_CTA_EDGE,
+      2,
+      0.45,
+    );
+    const hover = createPlate(width, height, COLORS.MOVE_HOVER, COLORS.DAMAGE_CTA_HOVER_EDGE, 2, 0.45);
+    hover.visible = false;
+    const dangerStripe = new Graphics();
+    dangerStripe.label = "damage-cta-stripe";
+    dangerStripe.rect(2, 2, 4, height - 4).fill({ color: COLORS.DAMAGE_CTA_EDGE });
+    const text = createText(move.label, {
+      fontSize: labelFontSize,
+      fontWeight: "700",
+      fill: COLORS.MOVE_TEXT,
+    });
+    text.anchor.set(0.5);
+    text.scale.set(Math.min(1, (width - 18) / Math.max(text.width, 1)));
+    text.position.set(4 + (width - 4) / 2, height / 2);
+    button.addChild(rest, hover, dangerStripe, text);
+
+    button.eventMode = "static";
+    button.cursor = "pointer";
+    button.on("pointertap", (event) => {
+      event.stopPropagation();
+      onClick();
+    });
+    button.on("pointerenter", () => {
+      hover.visible = true;
+      onHover?.({ instanceId, moveId: move.id, tone: "warn" });
+    });
+    button.on("pointerleave", () => {
+      hover.visible = false;
+      onHover?.(null);
+    });
+    return button;
+  }
+
   const restColor = move.isQuiet ? theme.moveQuiet : COLORS.MOVE;
-  const restStroke = move.isQuiet ? theme.moveQuietEdge : undefined;
+  const restStroke = move.isQuiet
+    ? preview?.tone === "warn"
+      ? 0x8c6d4a
+      : theme.moveQuietEdge
+    : undefined;
 
   if (!preview) {
-    const rest = createPlate(width, height, isFocused ? COLORS.MOVE_FOCUS : restColor, restStroke);
+    const rest = createPlate(
+      width,
+      height,
+      isFocused ? COLORS.MOVE_FOCUS : restColor,
+      restStroke,
+      1,
+      move.isQuiet ? 0.14 : 0.42,
+    );
     const hover = createPlate(width, height, move.isQuiet ? theme.moveQuietHover : COLORS.MOVE_HOVER, restStroke);
     hover.visible = false;
     const text = createText(move.label, {
@@ -1128,22 +1588,37 @@ function createMoveButton(
   }
 
   const previewPalette = PREVIEW_PALETTES[preview.tone];
-  const showRestBadge = true;
+  const isPass = preview.tone === "pass";
+  const isWarn = preview.tone === "warn";
 
   const restLayer = new Container();
-  restLayer.addChild(createPlate(width, height, restColor, restStroke));
-  if (preview.tone === "pass" || preview.tone === "warn") {
+  restLayer.addChild(
+    createPlate(width, height, restColor, restStroke, 1, isPass ? 0.45 : 0.14),
+  );
+
+  // Subtle proportional progress sliver on partial attack CTAs
+  if (isWarn && move.progress !== undefined && move.progress > 0) {
+    const fillW = Math.max(4, Math.round((width - 6) * Math.min(1, move.progress)));
+    const bar = new Graphics();
+    bar.rect(5, 1, fillW, height - 2).fill({ color: previewPalette.edge, alpha: 0.16 });
+    restLayer.addChild(bar);
+  }
+
+  if (isWarn) {
     const accentBar = new Graphics();
-    accentBar.roundRect(0, 0, 4, height, 2);
-    accentBar.fill({ color: previewPalette.edge });
+    accentBar.rect(1, 1, 4, height - 2).fill({ color: previewPalette.edge });
     restLayer.addChild(accentBar);
   }
 
   const textColor = move.isQuiet ? theme.text : COLORS.MOVE_TEXT;
-  const restText = createText(move.label, { fontSize: labelFontSize, fill: textColor });
+  const restText = createText(move.label, {
+    fontSize: labelFontSize,
+    fontWeight: isPass ? "700" : "600",
+    fill: textColor,
+  });
   restText.anchor.set(0.5);
 
-  if (showRestBadge && width >= 140) {
+  if (width >= 140) {
     const badgeLabel = createText(preview.shortBadge, {
       fontSize: 12,
       fontWeight: "700",
@@ -1159,9 +1634,10 @@ function createMoveButton(
     badgeLabel.scale.set(Math.min(1, (badgeWidth - 8) / Math.max(badgeLabel.width, 1)));
     badgeLabel.position.set(badgeX + badgeWidth / 2, badgeY + badgeHeight / 2);
 
-    const textBudget = Math.max(40, badgeX - 16);
+    const textStart = isWarn ? 10 : 8;
+    const textBudget = Math.max(40, badgeX - textStart - 6);
     restText.scale.set(Math.min(1, textBudget / Math.max(restText.width, 1)));
-    restText.position.set(10 + textBudget / 2, height / 2);
+    restText.position.set(textStart + textBudget / 2, height / 2);
     restLayer.addChild(restText, badgePill, badgeLabel);
   } else {
     restText.scale.set(Math.min(1, (width - BADGE_PADDING) / Math.max(restText.width, 1)));
@@ -1169,15 +1645,13 @@ function createMoveButton(
     restLayer.addChild(restText);
   }
 
-  // Lazily construct the hover preview plate & Text texture on first hover (or immediately
-  // when keyboard-focused) so combat phase transitions don't rasterize hidden preview texts.
   let hoverLayer: Container | null = null;
   const ensureHoverLayer = (): Container => {
     if (hoverLayer) return hoverLayer;
     const layer = new Container();
     layer.addChild(createPlate(width, height, previewPalette.bg, previewPalette.edge, 2));
     const previewText = createText(preview.label, {
-      fontSize: height <= MOVE_HEIGHT_COMPACT ? 12 : 13,
+      fontSize: height <= ENEMY_PLATE_BAND3_HEIGHT_COMPACT ? 12 : 13,
       fontWeight: "700",
       fill: previewPalette.text,
     });
@@ -1240,24 +1714,29 @@ function computeEnemyCardSignature(
     isEligibleTarget,
     moves,
     statusReadout,
+    targetedGroupReadout,
     isNameFocused = false,
     focusedMoveId,
   } = data;
   const movesSig = moves
     .map((m) =>
       m.preview
-        ? `${m.id}:${m.label}:${m.isQuiet ? 1 : 0}:${m.preview.tone}:${m.preview.shortBadge}:${m.preview.label}`
+        ? `${m.id}:${m.label}:${m.isQuiet ? 1 : 0}:${m.preview.tone}:${m.preview.shortBadge}:${m.preview.label}:${Math.round((m.progress ?? 0) * 100)}`
         : `${m.id}:${m.label}:${m.isQuiet ? 1 : 0}`,
     )
     .join(";");
   const statusSig = statusReadout
     ? `${statusReadout.tone}:${statusReadout.label}:${Math.round(statusReadout.progress * 100)}`
     : "";
+  const targetSig = targetedGroupReadout
+    ? `${targetedGroupReadout.tone}:${targetedGroupReadout.label}:${targetedGroupReadout.isLethal ? 1 : 0}:${Math.round(targetedGroupReadout.progress * 100)}`
+    : "";
   return [
     isNight ? 1 : 0,
     hasChitPlateTexture ? 1 : 0,
     enemy.instanceId,
     enemy.name,
+    enemy.attack,
     enemy.armor,
     enemy.effectiveArmor,
     enemy.attackElement,
@@ -1276,28 +1755,43 @@ function computeEnemyCardSignature(
     isWallFortified ? 1 : 0,
     isEligibleTarget === undefined ? "" : isEligibleTarget ? 1 : 0,
     statusSig,
+    targetSig,
     isNameFocused ? 1 : 0,
     focusedMoveId ?? "",
     movesSig,
   ].join("|");
 }
 
-export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = false, onEnemyClick, onMove, onMoveHover }: PixiEnemyCardProps) {
+export const PixiEnemyCard = memo(function PixiEnemyCard({
+  enemies,
+  isNight = false,
+  onEnemyClick,
+  onMove,
+  onMoveHover,
+  onEnemyHover,
+  hoveredEnemyId = null,
+  hoveredCardBridgeRef,
+}: PixiEnemyCardProps) {
   const uniqueId = useId();
   const renderedCardsRef = useRef<Map<string, RenderedCardEntry>>(new Map());
   const latestCardDataRef = useRef<Map<string, EnemyCardData>>(new Map());
+  const nameplateHoverRecordsRef = useRef<Map<string, NamePlateHoverRecord>>(new Map());
+  const activeHoveredEnemyIdRef = useRef<string | null>(hoveredEnemyId);
   const onEnemyClickRef = useRef(onEnemyClick);
   const onMoveRef = useRef(onMove);
   const onMoveHoverRef = useRef(onMoveHover);
+  const onEnemyHoverRef = useRef(onEnemyHover);
   useEffect(() => {
     onEnemyClickRef.current = onEnemyClick;
     onMoveRef.current = onMove;
     onMoveHoverRef.current = onMoveHover;
-  }, [onEnemyClick, onMove, onMoveHover]);
+    onEnemyHoverRef.current = onEnemyHover;
+  }, [onEnemyClick, onMove, onMoveHover, onEnemyHover]);
 
   const handleTeardown = useCallback(() => {
     renderedCardsRef.current.clear();
     latestCardDataRef.current.clear();
+    nameplateHoverRecordsRef.current.clear();
     onMoveHoverRef.current?.(null);
   }, []);
 
@@ -1315,7 +1809,6 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
     onTeardown: handleTeardown,
   });
 
-  // Enemies whose plate has already faded in, so later redraws don't flicker.
   const arrivedRef = useRef<Set<string>>(new Set());
   const [chitPlateTexture, setChitPlateTexture] = useState<Texture | null>(
     getCachedChitPlateTexture,
@@ -1338,74 +1831,188 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
     };
   }, [chitPlateTexture]);
 
-  const buildEnemyCard = useCallback((data: EnemyCardData, nightMode: boolean, chitTexture: Texture | null): Container => {
-    const {
-      enemy,
-      position,
-      tokenRadius,
-      width,
-      moves,
-      statusReadout,
-      isCompact = false,
-      isNameFocused = false,
-      focusedMoveId,
-    } = data;
-    const theme = getEnemyCardTheme(nightMode);
-    const plateGap = isCompact ? TOKEN_TO_PLATE_GAP_COMPACT : TOKEN_TO_PLATE_GAP;
-    const nameHeight = isCompact ? NAME_HEIGHT_COMPACT : NAME_HEIGHT;
-    const badgeHeight = isCompact ? BADGE_HEIGHT_COMPACT : BADGE_HEIGHT;
-    const traitHeight = isCompact ? TRAIT_HEIGHT_COMPACT : TRAIT_HEIGHT;
-    const moveHeight = isCompact ? MOVE_HEIGHT_COMPACT : MOVE_HEIGHT;
-    const rowGap = isCompact ? ROW_GAP_COMPACT : ROW_GAP;
-    const card = new Container();
-    card.label = `enemy-card-${enemy.instanceId}`;
-    card.position.set(position.x - width / 2, position.y + tokenRadius + plateGap);
-    card.layout = { ...enemyCardRootLayout(rowGap), width };
-
-    card.addChild(
-      createNamePlate(enemy, width, nameHeight, isNameFocused, theme, chitTexture, () =>
-        onEnemyClickRef.current?.(enemy.instanceId),
-      ),
-    );
-
-    const traitTags = getEnemyTraitTags(data, nightMode);
-    if (traitTags.length > 0) {
-      card.addChild(createTraitRows(traitTags, width, traitHeight, isCompact));
+  const applyNameplateHoverHighlight = useCallback((targetEnemyId: string | null, force = false) => {
+    if (!force && activeHoveredEnemyIdRef.current === targetEnemyId) return;
+    activeHoveredEnemyIdRef.current = targetEnemyId;
+    for (const [instanceId, record] of nameplateHoverRecordsRef.current.entries()) {
+      if (record.hoverBorder.destroyed || record.pipRest.destroyed || record.pipHover.destroyed) {
+        continue;
+      }
+      const isHovered = targetEnemyId === instanceId;
+      const isActive = isHovered || record.isFocused;
+      record.hoverBorder.visible = isHovered && !record.isFocused;
+      record.pipRest.visible = !isActive;
+      record.pipHover.visible = isActive;
+      if (record.chitPlate && !record.chitPlate.destroyed) {
+        record.chitPlate.tint = isHovered && !record.isFocused ? COLORS.CHIT_HOVER_TINT : record.restTint;
+      }
     }
-    const effectiveArmor = enemy.effectiveArmor;
-    if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
-      card.addChild(createArmorBadge(enemy.armor, effectiveArmor, width, badgeHeight, theme));
-    }
-    const standing = getStanding(data);
-    if (standing) card.addChild(createStandingBadge(standing, width, badgeHeight, theme));
-    if (statusReadout) {
-      card.addChild(createStatusReadoutBadge(statusReadout, width, badgeHeight));
-    }
-    for (const move of moves) {
-      const moveId = move.id;
-      card.addChild(
-        createMoveButton(
-          enemy.instanceId,
-          move,
-          width,
-          moveHeight,
-          moveId === focusedMoveId,
-          theme,
-          () => {
-            // Always dispatch the latest move/enemy snapshot so reused cards never fire stale actions.
-            const latest = latestCardDataRef.current.get(enemy.instanceId);
-            const latestMove = latest?.moves.find((candidate) => candidate.id === moveId) ?? move;
-            onMoveRef.current?.(latest?.enemy ?? enemy, latestMove);
-          },
-          (hovered) => onMoveHoverRef.current?.(hovered),
-        ),
-      );
-    }
-    return card;
   }, []);
 
-  // Diff and reconcile per-enemy cards in place: unchanged enemies keep their rendered
-  // Pixi Text textures, trait pills, and Yoga layout with zero re-rasterization churn.
+  useEffect(() => {
+    if (!hoveredCardBridgeRef) return;
+    hoveredCardBridgeRef.current = applyNameplateHoverHighlight;
+    return () => {
+      hoveredCardBridgeRef.current = null;
+    };
+  }, [hoveredCardBridgeRef, applyNameplateHoverHighlight]);
+
+  useEffect(() => {
+    applyNameplateHoverHighlight(hoveredEnemyId);
+  }, [hoveredEnemyId, applyNameplateHoverHighlight]);
+
+  const buildEnemyCard = useCallback(
+    (data: EnemyCardData, nightMode: boolean, chitTexture: Texture | null): Container => {
+      const {
+        enemy,
+        position,
+        tokenRadius,
+        width,
+        isTargeted,
+        phase,
+        statusReadout,
+        targetedGroupReadout,
+        isCompact = false,
+        isNameFocused = false,
+        focusedMoveId,
+      } = data;
+      const theme = getEnemyCardTheme(nightMode);
+      const plateGap = isCompact ? ENEMY_PLATE_GAP_COMPACT : ENEMY_PLATE_GAP;
+      const band1H = isCompact ? ENEMY_PLATE_BAND1_HEIGHT_COMPACT : ENEMY_PLATE_BAND1_HEIGHT;
+      const band2H = isCompact ? ENEMY_PLATE_BAND2_HEIGHT_COMPACT : ENEMY_PLATE_BAND2_HEIGHT;
+      const band3H = isCompact ? ENEMY_PLATE_BAND3_HEIGHT_COMPACT : ENEMY_PLATE_BAND3_HEIGHT;
+      const band4H = isCompact ? ENEMY_PLATE_BAND4_HEIGHT_COMPACT : ENEMY_PLATE_BAND4_HEIGHT;
+      const rowGap = isCompact ? ENEMY_PLATE_ROW_GAP_COMPACT : ENEMY_PLATE_ROW_GAP;
+
+      const card = new Container();
+      card.label = `enemy-card-${enemy.instanceId}`;
+      card.position.set(position.x - width / 2, position.y + tokenRadius + plateGap);
+      card.layout = { ...enemyCardRootLayout(rowGap), width };
+
+      // Band 1: Nameplate + Folio Inspect `ⓘ` pip
+      const { section: nameSection, hoverRecord } = createNamePlate(
+        enemy,
+        width,
+        band1H,
+        isNameFocused,
+        theme,
+        chitTexture,
+        () => onEnemyClickRef.current?.(enemy.instanceId),
+        (hovered) => {
+          if (onEnemyHoverRef.current) {
+            onEnemyHoverRef.current(hovered ? enemy.instanceId : null);
+          } else {
+            applyNameplateHoverHighlight(hovered ? enemy.instanceId : null);
+          }
+        },
+      );
+      nameplateHoverRecordsRef.current.set(enemy.instanceId, hoverRecord);
+      card.addChild(nameSection);
+
+      // Band 2: Dynamic Battlefield Status Rail (ALWAYS RESERVED, FIXED HEIGHT, STRICTLY 1 ROW)
+      const dynamicTags = getEnemyTraitTags(data, nightMode);
+      card.addChild(createDynamicStatusBand(dynamicTags, width, band2H, isCompact, theme));
+
+      // Band 3: Primary CTA / Phase Status Bar (EXACT IDENTICAL Y ACROSS EVERY ENEMY)
+      const { primaryMove, secondaryMoves } = splitEnemyCardMoves(data);
+      const dispatchMove = (move: EnemyMove) => {
+        const latest = latestCardDataRef.current.get(enemy.instanceId);
+        const latestMove = latest?.moves.find((candidate) => candidate.id === move.id) ?? move;
+        onMoveRef.current?.(latest?.enemy ?? enemy, latestMove);
+      };
+
+      const isAttackOrRanged =
+        phase === COMBAT_PHASE_ATTACK || phase === COMBAT_PHASE_RANGED_SIEGE;
+      const isBlockedPhaseSeal =
+        enemy.isBlocked &&
+        (phase === COMBAT_PHASE_BLOCK ||
+          phase === COMBAT_PHASE_ASSIGN_DAMAGE ||
+          phase === undefined);
+
+      if (enemy.isDefeated) {
+        card.addChild(
+          createPhaseSeal(
+            "defeated-badge",
+            "Defeated",
+            width,
+            band3H,
+            COLORS.DEFEATED_BG,
+            COLORS.DEFEATED_EDGE,
+            COLORS.DEFEATED_TEXT,
+          ),
+        );
+      } else if (isBlockedPhaseSeal) {
+        card.addChild(
+          createPhaseSeal(
+            "blocked-badge",
+            "✓ Blocked",
+            width,
+            band3H,
+            COLORS.BLOCKED_SEAL_BG,
+            COLORS.BLOCKED_SEAL_EDGE,
+            COLORS.BLOCKED_SEAL_TEXT,
+          ),
+        );
+      } else if (isTargeted && isAttackOrRanged) {
+        const fallbackGroupReadout: TargetedGroupReadout = targetedGroupReadout ?? {
+          label: statusReadout?.label ?? `0/${enemy.effectiveArmor}`,
+          progress: statusReadout?.progress ?? 0,
+          tone: statusReadout?.tone ?? "muted",
+          targetCount: 1,
+          effective: 0,
+          armorNeeded: enemy.effectiveArmor,
+          isLethal: statusReadout?.tone === "pass",
+        };
+        card.addChild(
+          createTargetedGroupPlate(
+            enemy.instanceId,
+            fallbackGroupReadout,
+            width,
+            band3H,
+            primaryMove !== null && primaryMove.id === focusedMoveId,
+            primaryMove,
+            primaryMove ? () => dispatchMove(primaryMove) : undefined,
+            (hovered) => onMoveHoverRef.current?.(hovered),
+          ),
+        );
+      } else if (primaryMove) {
+        card.addChild(
+          createMoveButton(
+            enemy.instanceId,
+            primaryMove,
+            width,
+            band3H,
+            primaryMove.id === focusedMoveId,
+            theme,
+            () => dispatchMove(primaryMove),
+            (hovered) => onMoveHoverRef.current?.(hovered),
+          ),
+        );
+      } else {
+        card.addChild(createPhaseStatusBar(enemy, phase, statusReadout, width, band3H));
+      }
+
+      // Band 4 (rare): Secondary Actions (e.g., Cumbersome, Attack 2, Banner of Fear)
+      for (const secondaryMove of secondaryMoves) {
+        card.addChild(
+          createMoveButton(
+            enemy.instanceId,
+            secondaryMove,
+            width,
+            band4H,
+            secondaryMove.id === focusedMoveId,
+            theme,
+            () => dispatchMove(secondaryMove),
+            (hovered) => onMoveHoverRef.current?.(hovered),
+          ),
+        );
+      }
+
+      return card;
+    },
+    [applyNameplateHoverHighlight],
+  );
+
   useEffect(() => {
     const root = rootContainerRef.current;
     const animationManager = animManagerRef.current;
@@ -1429,6 +2036,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
         entry.container.destroy({ children: true });
       }
       renderedCards.delete(id);
+      nameplateHoverRecordsRef.current.delete(id);
     }
 
     let rebuiltAny = false;
@@ -1454,6 +2062,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
           existing.container.destroy({ children: true });
         }
         renderedCards.delete(id);
+        nameplateHoverRecordsRef.current.delete(id);
       }
 
       const card = buildEnemyCard(data, isNight, activeChitTexture);
@@ -1475,6 +2084,9 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
 
     if (rebuiltAny) {
       onMoveHoverRef.current?.(null);
+      if (activeHoveredEnemyIdRef.current) {
+        applyNameplateHoverHighlight(activeHoveredEnemyIdRef.current, true);
+      }
     }
   }, [
     app,
@@ -1488,6 +2100,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
     isNight,
     chitPlateTexture,
     buildEnemyCard,
+    applyNameplateHoverHighlight,
   ]);
 
   return null;

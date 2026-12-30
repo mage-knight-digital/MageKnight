@@ -11,9 +11,11 @@ import { createPortal } from "react-dom";
 import type { EnemyAbilityType, EnemyDefinition, Element } from "@mage-knight/shared";
 import {
   ABILITY_DESCRIPTIONS,
-  ELEMENT_COLD_FIRE,
   ELEMENT_PHYSICAL,
   ENEMIES,
+  RESIST_FIRE,
+  RESIST_ICE,
+  RESIST_PHYSICAL,
   RESISTANCE_DESCRIPTIONS,
 } from "@mage-knight/shared";
 import type { ResistanceType } from "@mage-knight/shared";
@@ -39,10 +41,10 @@ const ABILITY_ICONS: Record<string, string> = {
 };
 
 // Icon paths for resistances
-const RESISTANCE_ICONS: Record<string, GameIconType> = {
-  physical: "physical_resist",
-  fire: "fire_resist",
-  ice: "ice_resist",
+const RESISTANCE_ICONS: Record<ResistanceType, GameIconType> = {
+  [RESIST_PHYSICAL]: "physical_resist",
+  [RESIST_FIRE]: "fire_resist",
+  [RESIST_ICE]: "ice_resist",
 };
 
 function getAttackIconType(element: Element): GameIconType {
@@ -63,7 +65,7 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
   const attackGroups = groupEnemyAttacks(attacks);
   const summons = enemy.summons ?? [];
   const attackElements = getEnemyAttackElements(attackSource);
-  const nonPhysicalElements = attackElements.filter((element) => element !== "physical");
+  const nonPhysicalElements = attackElements.filter((element) => element !== ELEMENT_PHYSICAL);
   const activeResistances: readonly ResistanceType[] = enemy.effectiveResistances ?? enemy.resistances;
   const activeResistanceSet = new Set<ResistanceType>(activeResistances);
   const strippedResistances: ResistanceType[] = enemy.resistances.filter(
@@ -143,49 +145,75 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
 
         {/* Stats */}
         <div className="enemy-detail-stats">
-          <div className="enemy-detail-stat enemy-detail-stat--attacks">
-            <div className="enemy-detail-stat-content enemy-detail-stat-content--attacks">
-              <div className="enemy-detail-attack-groups">
-                {summons.length > 0 && (
-                  <span className="enemy-detail-stat-value">
-                    {summons.every((color) => color === summons[0])
-                      ? `${summons.length} ${summons[0]}`
-                      : summons.join(" + ")}
-                  </span>
-                )}
-                {attackGroups.map((group, groupIndex) => {
-                  const elementInfo = getElementInfo(group.element);
-                  return (
+          {summons.length === 0 && !hasMultipleAttacks && attackGroups.length === 1 ? (
+            <div className="enemy-detail-stat enemy-detail-stat--attacks">
+              <GameIcon
+                type={getAttackIconType(attackGroups[0]!.element)}
+                className="enemy-detail-stat-icon"
+              />
+              <div className="enemy-detail-stat-content enemy-detail-stat-content--attacks">
+                <div className="enemy-detail-attack-groups">
+                  <span className="enemy-detail-attack-group">
                     <span
-                      key={`${group.element}-${group.damage}-${groupIndex}`}
-                      className="enemy-detail-attack-group"
+                      className="enemy-detail-stat-value"
+                      style={{ color: getElementInfo(attackGroups[0]!.element).color }}
                     >
-                      <GameIcon
-                        type={getAttackIconType(group.element)}
-                        className="enemy-detail-stat-icon"
-                      />
-                      <span className="enemy-detail-stat-value" style={{ color: elementInfo.color }}>
-                        {group.damage}
-                        {group.count > 1 ? `×${group.count}` : ""}
-                      </span>
-                      {groupIndex < attackGroups.length - 1 && (
-                        <span className="enemy-detail-attack-separator">+</span>
-                      )}
+                      {attackGroups[0]!.damage}
                     </span>
-                  );
-                })}
+                  </span>
+                </div>
+                <span className="enemy-detail-stat-label">
+                  {primaryElement !== ELEMENT_PHYSICAL ? primaryElementInfo.name : "Attack"}
+                </span>
               </div>
-              <span className="enemy-detail-stat-label">
-                {summons.length > 0
-                  ? "Summons"
-                  : hasMultipleAttacks
-                    ? "Attacks"
-                    : primaryElement !== "physical"
-                      ? primaryElementInfo.name
-                      : "Attack"}
-              </span>
             </div>
-          </div>
+          ) : (
+            <div
+              className={`enemy-detail-stat enemy-detail-stat--attacks${hasMultipleAttacks ? " enemy-detail-stat--multi-attack" : ""}`}
+            >
+              <div className="enemy-detail-stat-content enemy-detail-stat-content--attacks">
+                <div className="enemy-detail-attack-groups">
+                  {summons.length > 0 && (
+                    <span className="enemy-detail-stat-value">
+                      {summons.every((color) => color === summons[0])
+                        ? `${summons.length} ${summons[0]}`
+                        : summons.join(" + ")}
+                    </span>
+                  )}
+                  {attackGroups.map((group, groupIndex) => {
+                    const elementInfo = getElementInfo(group.element);
+                    return (
+                      <span
+                        key={`${group.element}-${group.damage}-${groupIndex}`}
+                        className="enemy-detail-attack-group"
+                      >
+                        <GameIcon
+                          type={getAttackIconType(group.element)}
+                          className="enemy-detail-stat-icon"
+                        />
+                        <span className="enemy-detail-stat-value" style={{ color: elementInfo.color }}>
+                          {group.damage}
+                          {group.count > 1 ? `×${group.count}` : ""}
+                        </span>
+                        {groupIndex < attackGroups.length - 1 && (
+                          <span className="enemy-detail-attack-separator">+</span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+                <span className="enemy-detail-stat-label">
+                  {summons.length > 0
+                    ? "Summons"
+                    : hasMultipleAttacks
+                      ? "Attacks"
+                      : primaryElement !== ELEMENT_PHYSICAL
+                        ? primaryElementInfo.name
+                        : "Attack"}
+                </span>
+              </div>
+            </div>
+          )}
           {!enemy.isVolkare && (
             <>
               <div className="enemy-detail-stat">
@@ -236,7 +264,6 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
                   <div className="enemy-detail-section-header">
                     <span
                       className={`enemy-detail-element-badge enemy-detail-element-badge--${element}`}
-                      style={element === ELEMENT_COLD_FIRE ? undefined : { background: elementInfo.color }}
                     >
                       <GameIcon
                         type={getAttackIconType(element)}

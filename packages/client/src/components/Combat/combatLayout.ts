@@ -24,7 +24,47 @@ export const ENEMY_CONTROLS_BOTTOM_GAP = 20;
 const PLATE_MAX_WIDTH = 216;
 const PLATE_GAP = 8;
 const MIN_TOKEN_GAP = 4;
-const DEFAULT_PLATE_RESERVE = 128;
+
+/** Deterministic 3-Band vertical skeleton metrics shared by PixiEnemyCard and combatLayout. */
+export const ENEMY_PLATE_GAP = 10;
+export const ENEMY_PLATE_GAP_COMPACT = 6;
+export const ENEMY_PLATE_BAND1_HEIGHT = 28;
+export const ENEMY_PLATE_BAND1_HEIGHT_COMPACT = 22;
+export const ENEMY_PLATE_BAND2_HEIGHT = 24;
+export const ENEMY_PLATE_BAND2_HEIGHT_COMPACT = 20;
+export const ENEMY_PLATE_BAND3_HEIGHT = 34;
+export const ENEMY_PLATE_BAND3_HEIGHT_COMPACT = 28;
+export const ENEMY_PLATE_BAND4_HEIGHT = 30;
+export const ENEMY_PLATE_BAND4_HEIGHT_COMPACT = 26;
+export const ENEMY_PLATE_ROW_GAP = 6;
+export const ENEMY_PLATE_ROW_GAP_COMPACT = 4;
+
+/** Inner 3-Band stack heights (Band 1 + Band 2 + Band 3 + inter-band gaps). */
+export const ENEMY_PLATE_3BAND_INNER_HEIGHT =
+  ENEMY_PLATE_BAND1_HEIGHT +
+  ENEMY_PLATE_ROW_GAP +
+  ENEMY_PLATE_BAND2_HEIGHT +
+  ENEMY_PLATE_ROW_GAP +
+  ENEMY_PLATE_BAND3_HEIGHT; // 98px
+
+export const ENEMY_PLATE_3BAND_INNER_HEIGHT_COMPACT =
+  ENEMY_PLATE_BAND1_HEIGHT_COMPACT +
+  ENEMY_PLATE_ROW_GAP_COMPACT +
+  ENEMY_PLATE_BAND2_HEIGHT_COMPACT +
+  ENEMY_PLATE_ROW_GAP_COMPACT +
+  ENEMY_PLATE_BAND3_HEIGHT_COMPACT; // 78px
+
+/** Total reserve height below token bottom rim for standard 3-Band plates (plateGap + 3 bands). */
+const DEFAULT_PLATE_RESERVE = ENEMY_PLATE_GAP + ENEMY_PLATE_3BAND_INNER_HEIGHT; // 108px
+
+/** Deterministic height below the token rim for the uniform 3-Band enemy plate (+ optional Band 4 secondary actions). */
+export function computeThreeBandPlateHeight(isCompact = false, secondaryMoveCount = 0): number {
+  const plateGap = isCompact ? ENEMY_PLATE_GAP_COMPACT : ENEMY_PLATE_GAP;
+  const inner = isCompact ? ENEMY_PLATE_3BAND_INNER_HEIGHT_COMPACT : ENEMY_PLATE_3BAND_INNER_HEIGHT;
+  const rowGap = isCompact ? ENEMY_PLATE_ROW_GAP_COMPACT : ENEMY_PLATE_ROW_GAP;
+  const band4H = isCompact ? ENEMY_PLATE_BAND4_HEIGHT_COMPACT : ENEMY_PLATE_BAND4_HEIGHT;
+  return plateGap + inner + Math.max(0, secondaryMoveCount) * (rowGap + band4H);
+}
 
 export interface EnemyRow {
   readonly tokenRadius: number;

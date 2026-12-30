@@ -260,19 +260,18 @@ describe("Pass 4 Wave 3: Card Framing, War-Chits, Zero-Gap Play Motion, Choice S
   });
 
   describe("2. Sculpted tabletop War-Chits & combat vertical budget guardrails", () => {
-    it("uses 18px standard / 14px compact emblem wells, estimates realistic War-Chit widths, and accounts for 4+ trait rows", () => {
+    it("uses 18px standard / 14px compact emblem wells and locks deterministic 3-Band plate height regardless of innate trait count", () => {
       expect(getTraitWellWidth(false, 216)).toBe(18);
       expect(getTraitWellWidth(true, 216)).toBe(14);
       expect(getTraitWellWidth(false, 174)).toBe(14);
 
-      const standardW = estimateTraitPillWidth("Arcane Immune", false, 216);
-      const compactW = estimateTraitPillWidth("Arcane Immune", true, 174);
+      const standardW = estimateTraitPillWidth("Fortified ×2", false, 216);
+      const compactW = estimateTraitPillWidth("Fortified ×2", true, 174);
       expect(standardW).toBeGreaterThan(compactW);
-      expect(standardW).toBeGreaterThanOrEqual(105);
 
-      // 7-trait fortified enemy overflows past 3 rows on narrow 174px plates -> uncapped height grows accordingly
+      // Decision A1: Band 2 is strictly 1 fixed row of dynamic modifiers -> narrow and wide compact plates share identical 84px height.
       const stackedEnemy = {
-        instanceId: "delphana_0",
+        instanceId: "enemy_0",
         enemyId: ENEMY_SHADOW,
         name: "Delphana Masters",
         color: "white" as const,
@@ -318,13 +317,14 @@ describe("Pass 4 Wave 3: Card Framing, War-Chits, Zero-Gap Play Motion, Choice S
         plateWidth: 260,
         isCompact: true,
       });
-      expect(narrowHeight).toBeGreaterThan(wideHeight);
+      expect(narrowHeight).toBe(wideHeight);
+      expect(narrowHeight).toBe(84);
     });
 
-    it("renders dual diagonal Ember+Frost Cold Fire War-Chits in PixiEnemyCard and removes 999px combat pills", async () => {
+    it("renders sculpted dynamic Band 2 War-Chits with recessed iron well in PixiEnemyCard and removes 999px combat pills", async () => {
       const cardData: EnemyCardData = {
         enemy: {
-          instanceId: "shadow_cf",
+          instanceId: "enemy_0",
           enemyId: ENEMY_SHADOW,
           name: "Shadow",
           color: "violet",
@@ -346,6 +346,7 @@ describe("Pass 4 Wave 3: Card Framing, War-Chits, Zero-Gap Play Motion, Choice S
         tokenRadius: 48,
         width: 196,
         isTargeted: false,
+        isAtFortifiedSite: true,
         moves: [],
         phase: COMBAT_PHASE_RANGED_SIEGE,
       };
@@ -363,9 +364,8 @@ describe("Pass 4 Wave 3: Card Framing, War-Chits, Zero-Gap Play Motion, Choice S
           );
         });
         const colors = collectGraphicsColors(overlayLayer);
-        // Dual diagonal Ember (0x462119) + Frost (0x183044) split + recessed iron well (0x0d121c)
-        expect(colors).toContain(0x462119);
-        expect(colors).toContain(0x183044);
+        // Dynamic Fortified ×2 forge-amber enamel (0x47241e) + recessed iron well (0x0d121c)
+        expect(colors).toContain(0x47241e);
         expect(colors).toContain(0x0d121c);
       } finally {
         await harness.cleanup();

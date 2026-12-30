@@ -5,6 +5,7 @@
  */
 
 import {
+  ABILITY_BRUTAL,
   ABILITY_DEFEND,
   ABILITY_FORTIFIED,
   ABILITY_SWIFT,
@@ -57,6 +58,16 @@ export interface IncomingDamageSummary {
   readonly attackCount: number;
 }
 
+export interface TargetedGroupReadout {
+  readonly label: string;
+  readonly progress: number;
+  readonly tone: EnemyMovePreviewTone;
+  readonly targetCount: number;
+  readonly effective: number;
+  readonly armorNeeded: number;
+  readonly isLethal: boolean;
+}
+
 /**
  * Remaining unassigned incoming damage amounts for one enemy during Assign Damage.
  * Returns an empty array for defeated, blocked, or already-assigned enemies.
@@ -68,8 +79,9 @@ export function getRemainingIncomingAttacks(enemy: ClientCombatEnemy): readonly 
       .map((attack) => attack.remainingDamage)
       .filter((damage) => damage > 0);
   }
+  const brutalMultiplier = enemy.abilities.includes(ABILITY_BRUTAL) ? 2 : 1;
   return getEnemyAttacks(enemy)
-    .map((attack) => attack.damage)
+    .map((attack) => attack.damage * brutalMultiplier)
     .filter((damage) => damage > 0);
 }
 
@@ -167,32 +179,30 @@ export function calculateEffectiveBlockPower(
   };
 }
 
-export function getAttackMovePreview(
+interface AttackGroupMath {
+  readonly isRangedPhase: boolean;
+  readonly isFortified: boolean;
+  readonly targetCount: number;
+  readonly baseArmorNeeded: number;
+  readonly hasUncountedDefend: boolean;
+  readonly effective: number;
+  readonly wasHalved: boolean;
+  readonly rawTotal: number;
+}
+
+function computeAttackGroupMath(
   enemy: ClientCombatEnemy,
   combat: ClientCombatState,
-  accumulator: ClientCombatAccumulator | undefined,
+  accumulator: ClientCombatAccumulator,
   selectedTargets: readonly number[] | undefined,
   attackTargets: readonly (ClientCombatEnemy | undefined)[],
-): EnemyMovePreview | undefined {
-  if (!accumulator || enemy.isDefeated) return undefined;
-  if (combat.phase !== COMBAT_PHASE_RANGED_SIEGE && combat.phase !== COMBAT_PHASE_ATTACK) {
-    return undefined;
-  }
-
+): AttackGroupMath {
   const { attack } = accumulator;
   const isRangedPhase = combat.phase === COMBAT_PHASE_RANGED_SIEGE;
   const isFortified =
     enemy.abilities.includes(ABILITY_FORTIFIED) ||
     combat.isAtFortifiedSite ||
     combat.isWallFortified;
-
-  if (isRangedPhase && isFortified && attack.siege === 0 && attack.ranged > 0) {
-    return {
-      label: STATUS_LABEL_NEEDS_SIEGE,
-      shortBadge: "Siege",
-      tone: "warn",
-    };
-  }
 
   const usableElements = isRangedPhase
     ? isFortified
@@ -240,6 +250,41 @@ export function getAttackMovePreview(
   const rawTotal =
     usableElements.physical + usableElements.fire + usableElements.ice + usableElements.coldFire;
 
+  return {
+    isRangedPhase,
+    isFortified,
+    targetCount: group.length,
+    baseArmorNeeded,
+    hasUncountedDefend,
+    effective,
+    wasHalved,
+    rawTotal,
+  };
+}
+
+export function getAttackMovePreview(
+  enemy: ClientCombatEnemy,
+  combat: ClientCombatState,
+  accumulator: ClientCombatAccumulator | undefined,
+  selectedTargets: readonly number[] | undefined,
+  attackTargets: readonly (ClientCombatEnemy | undefined)[],
+): EnemyMovePreview | undefined {
+  if (!accumulator || enemy.isDefeated) return undefined;
+  if (combat.phase !== COMBAT_PHASE_RANGED_SIEGE && combat.phase !== COMBAT_PHASE_ATTACK) {
+    return undefined;
+  }
+
+  const math = computeAttackGroupMath(enemy, combat, accumulator, selectedTargets, attackTargets);
+  if (math.isRangedPhase && math.isFortified && accumulator.attack.siege === 0 && accumulator.attack.ranged > 0) {
+    return {
+      label: STATUS_LABEL_NEEDS_SIEGE,
+      shortBadge: "Siege",
+      tone: "warn",
+    };
+  }
+
+  const { baseArmorNeeded, hasUncountedDefend, effective, wasHalved, rawTotal, targetCount } = math;
+
   if (rawTotal === 0) {
     return {
       label: hasUncountedDefend ? `Needs ${baseArmorNeeded}+ atk` : `Needs ${baseArmorNeeded} atk`,
@@ -249,7 +294,7 @@ export function getAttackMovePreview(
   }
 
   if (effective >= baseArmorNeeded) {
-    if (enemy.isFactionLeader && group.length === 1 && !hasUncountedDefend && baseArmorNeeded > 0) {
+    if (enemy.isFactionLeader && targetCount === 1 && !hasUncountedDefend && baseArmorNeeded > 0) {
       const levels = Math.floor(effective / baseArmorNeeded);
       return {
         label: `✓ Marks ${levels} Lv`,
@@ -277,6 +322,117 @@ export function getAttackMovePreview(
     label: `${short} short (${effective}/${baseArmorNeeded}${resTag})`,
     shortBadge: `-${short}`,
     tone: "warn",
+  };
+}
+
+/** 0..1 effective attack progress ratio for partial-attack CTA progress slivers. */
+export function getAttackMoveProgress(
+  enemy: ClientCombatEnemy,
+  combat: ClientCombatState,
+  accumulator: ClientCombatAccumulator | undefined,
+  selectedTargets: readonly number[] | undefined,
+  attackTargets: readonly (ClientCombatEnemy | undefined)[],
+): number | undefined {
+  if (!accumulator || enemy.isDefeated) return undefined;
+  if (combat.phase !== COMBAT_PHASE_RANGED_SIEGE && combat.phase !== COMBAT_PHASE_ATTACK) {
+    return undefined;
+  }
+  const math = computeAttackGroupMath(enemy, combat, accumulator, selectedTargets, attackTargets);
+  if (math.isRangedPhase && math.isFortified && accumulator.attack.siege === 0) return 0;
+  return math.baseArmorNeeded > 0 ? Math.min(1, math.effective / math.baseArmorNeeded) : 1;
+}
+
+/**
+ * Cohesive Band 3 Combined Target Tally Plate readout for selected attack target(s)
+ * in Ranged & Siege or Attack phase (supports single-target and multi-target pooled math).
+ */
+export function getTargetedGroupReadout(
+  enemy: ClientCombatEnemy,
+  combat: ClientCombatState,
+  accumulator: ClientCombatAccumulator | undefined,
+  selectedTargets: readonly number[] | undefined,
+  attackTargets: readonly (ClientCombatEnemy | undefined)[],
+): TargetedGroupReadout | null {
+  if (enemy.isDefeated) return null;
+  if (combat.phase !== COMBAT_PHASE_RANGED_SIEGE && combat.phase !== COMBAT_PHASE_ATTACK) {
+    return null;
+  }
+  const effectiveAcc: ClientCombatAccumulator = accumulator ?? {
+    attack: {
+      normal: 0,
+      ranged: 0,
+      siege: 0,
+      normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+      rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+      siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+    },
+    block: 0,
+    blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+  };
+  const math = computeAttackGroupMath(enemy, combat, effectiveAcc, selectedTargets, attackTargets);
+  const { targetCount, baseArmorNeeded, hasUncountedDefend, effective, wasHalved, rawTotal } = math;
+  const progress = baseArmorNeeded > 0 ? Math.min(1, effective / baseArmorNeeded) : 1;
+  const isLethal = effective >= baseArmorNeeded && !hasUncountedDefend;
+
+  if (isLethal) {
+    if (enemy.isFactionLeader && targetCount === 1 && baseArmorNeeded > 0) {
+      const levels = Math.floor(effective / baseArmorNeeded);
+      return {
+        label: `✓ Marks ${levels} Lv`,
+        progress: 1,
+        tone: "pass",
+        targetCount,
+        effective,
+        armorNeeded: baseArmorNeeded,
+        isLethal: true,
+      };
+    }
+    return {
+      label: `✓ Defeats (${effective}/${baseArmorNeeded})`,
+      progress: 1,
+      tone: "pass",
+      targetCount,
+      effective,
+      armorNeeded: baseArmorNeeded,
+      isLethal: true,
+    };
+  }
+
+  if (effective >= baseArmorNeeded && hasUncountedDefend) {
+    return {
+      label: `${effective}/${baseArmorNeeded}+ (Defend)`,
+      progress: 1,
+      tone: "muted",
+      targetCount,
+      effective,
+      armorNeeded: baseArmorNeeded,
+      isLethal: false,
+    };
+  }
+
+  const targetSuffix = targetCount >= 2 ? ` · ${targetCount} targets` : "";
+  if (rawTotal === 0) {
+    return {
+      label: `0/${baseArmorNeeded}${hasUncountedDefend ? "+" : ""}${targetSuffix}`,
+      progress: 0,
+      tone: "muted",
+      targetCount,
+      effective,
+      armorNeeded: baseArmorNeeded,
+      isLethal: false,
+    };
+  }
+
+  const short = baseArmorNeeded - effective;
+  const resTag = wasHalved ? " ½" : "";
+  return {
+    label: `${effective}/${baseArmorNeeded}${resTag} (-${short})${targetSuffix}`,
+    progress,
+    tone: "warn",
+    targetCount,
+    effective,
+    armorNeeded: baseArmorNeeded,
+    isLethal: false,
   };
 }
 

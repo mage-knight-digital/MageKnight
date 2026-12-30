@@ -15,6 +15,7 @@ import type {
 import { formatDamageAmount, getEnemyAttacks } from "../../utils/enemyAttacks";
 import {
   getAttackMovePreview,
+  getAttackMoveProgress,
   getBlockMovePreview,
   type EnemyMovePreview,
 } from "./combatMathPreview";
@@ -28,10 +29,12 @@ export interface EnemyMove {
   readonly isQuiet?: boolean;
   /** Live threshold preview derived from the current combat accumulator. */
   readonly preview?: EnemyMovePreview;
+  /** 0..1 progress fill ratio for partial attack CTA progress slivers. */
+  readonly progress?: number;
 }
 
 /** Enemies that summoned others leave the client's list but keep their place in the engine's. */
-const STARTING_ENEMY_PREFIX = "enemy_";
+export const STARTING_ENEMY_PREFIX = "enemy_";
 
 /**
  * Find the enemy a damage action is about. Uses the engine's canonical
@@ -116,6 +119,7 @@ export function getEnemyMoves(
   const target = actions.subsetSelectOptions.find((option) => option.index === targetIndex);
   if (target) {
     const preview = getAttackMovePreview(enemy, combat, accumulator, selectedTargets, attackTargets);
+    const progress = getAttackMoveProgress(enemy, combat, accumulator, selectedTargets, attackTargets);
     const isTargeted =
       actions.declaredAttackTargets.includes(enemy.instanceId) ||
       (selectedTargets?.includes(targetIndex) ?? false);
@@ -124,7 +128,7 @@ export function getEnemyMoves(
     const isQuiet = accumulator
       ? !isTargeted && preview?.tone !== "pass"
       : combat.phase === COMBAT_PHASE_RANGED_SIEGE && !hasAttack;
-    moves.push({ id: "target", label: "Attack this enemy", action: target.action, isQuiet, preview });
+    moves.push({ id: "target", label: "Attack this enemy", action: target.action, isQuiet, preview, progress });
   }
 
   return moves;

@@ -258,16 +258,26 @@
 }
 
 /* Clicks between the cards go back to the map (normal mode). */
-.offer-view__row { pointer-events: none; }
+.offer-view__row {
+  pointer-events: none;
+  align-items: stretch;
+}
 .offer-view__row .piece { pointer-events: auto; }
 
 /* Recessed oiled-leather and mitered-brass card sockets (offer-card-socket.webp, 44px corner clasp safe 9-slice). */
 .offer-view__slot {
+  --offer-slot-pad-x: 0.78rem;
+  --offer-slot-pad-y: 0.78rem;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: calc(var(--offer-card-width) + var(--offer-slot-pad-x) * 2);
+  max-width: calc(var(--offer-card-width) + var(--offer-slot-pad-x) * 2);
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: flex-start;
   gap: 0.36rem;
-  padding: 0.82rem;
+  padding: var(--offer-slot-pad-y) var(--offer-slot-pad-x);
   border-style: solid;
   border-color: transparent;
   border-width: 2px;
@@ -285,30 +295,42 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 0.25rem 0.32rem;
-  margin: 0;
-  padding: 0;
+  align-content: flex-start;
+  width: 100%;
+  max-width: var(--offer-card-width);
+  gap: 0.22rem 0.26rem;
+  margin: 0.1rem 0 0;
+  padding: 0.14rem 0 0;
   list-style: none;
   pointer-events: auto;
 }
 .offer-view__site-badge {
-  padding: 0.1rem 0.48rem 0.12rem;
+  padding: 0.08rem 0.42rem 0.1rem;
   font-family: var(--font-ui);
-  font-size: max(12px, 0.78rem);
+  font-size: max(12px, 0.75rem);
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.18;
   white-space: nowrap;
   color: var(--text-primary);
-  background: var(--plate-surface);
+  background: var(--table-deep);
   border: 1px solid var(--brass-rim);
-  border-radius: var(--radius-xs);
+  border-radius: 0;
+  clip-path: polygon(3px 0, calc(100% - 3px) 0, 100% 3px, 100% calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 0 calc(100% - 3px), 0 3px);
   box-shadow: var(--bevel-highlight);
 }
 .offer-view__slot--acquirable {
-  filter: brightness(1.08) drop-shadow(0 0 8px rgb(239 195 55 / 0.34)) drop-shadow(0 6px 16px rgb(6 9 16 / 0.72));
+  filter: brightness(1.06) drop-shadow(0 0 10px rgb(239 195 55 / 0.38)) drop-shadow(0 6px 16px rgb(6 9 16 / 0.72));
 }
 .offer-view__slot--monastery {
   filter: brightness(1.06) saturate(1.1) drop-shadow(0 5px 14px rgb(6 9 16 / 0.7));
+}
+.offer-view__slot--monastery .piece__detail {
+  color: var(--text-primary);
+  background: var(--parchment-surface);
+  border-color: var(--brass-rim);
+}
+.offer-view__slot--disband-selected {
+  filter: brightness(1.08) drop-shadow(0 0 10px rgb(212 96 86 / 0.48)) drop-shadow(0 6px 16px rgb(6 9 16 / 0.74));
 }
 
 .offer-view__footer {
@@ -343,6 +365,10 @@
 :root[data-software-webgl="true"] .offer-view__slot--monastery {
   filter: none;
   box-shadow: 0 4px 12px rgb(6 9 16 / 0.68);
+}
+:root[data-software-webgl="true"] .offer-view__slot--disband-selected {
+  filter: none;
+  box-shadow: 0 0 0 1px rgb(212 96 86 / 0.65), 0 4px 14px rgb(6 9 16 / 0.74);
 }
 :root[data-software-webgl="true"] .offer-view__reward-banner {
   filter: none;

@@ -26,7 +26,15 @@ import { getInsetSpriteSourceRect, type SpriteData } from "../../utils/cardAtlas
 import { requestCroppedSprite } from "../../utils/warmedSpriteCanvas";
 import { shouldSkipSpeculativeAssetWarming } from "../../utils/webglCapabilities";
 import type { ClientGameState } from "../../rust/types";
-import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT, type PieceKind } from "../PiecePicker";
+import {
+  getPieceAspect,
+  getPieceHeight,
+  Piece,
+  PIECE_CARD,
+  PIECE_GAP,
+  PIECE_UNIT,
+  type PieceKind,
+} from "../PiecePicker";
 import { getPieceSpriteData } from "../PiecePicker/pieceFace";
 import {
   RecruitSlotDialog,
@@ -331,6 +339,13 @@ function OfferTable({
     (card) => Boolean(card.recruitSites && card.recruitSites.length > 0),
   );
 
+  const rowCardCount = Math.max(
+    cards.length,
+    showDisbandRow && rewardModel ? rewardModel.disbandUnits.length : 0,
+  );
+  const slotPaddingBudget = rowCardCount * 26;
+  const maxSpreadWidth = Math.max(240, viewport.width * 0.92 - slotPaddingBudget);
+
   const height = getPieceHeight(
     viewport,
     [
@@ -341,13 +356,17 @@ function OfferTable({
         ? [{ kind: PIECE_CARD, count: cards.length, hasHeading: showDisbandRow }]
         : []),
     ],
-    availableSpreadHeight === undefined
-      ? undefined
-      : {
-          maxSpreadHeight: availableSpreadHeight,
-          captionHeight: (hasCardCaptions ? 40 : 16) + (hasRecruitSiteBadges ? 28 : 0),
-        },
+    {
+      maxSpreadWidth,
+      ...(availableSpreadHeight !== undefined ? { maxSpreadHeight: availableSpreadHeight } : {}),
+      captionHeight: (hasCardCaptions ? 40 : 16) + (hasRecruitSiteBadges ? 50 : 0),
+    },
   );
+  const cardWidth = Math.ceil(height * getPieceAspect(PIECE_CARD));
+  const rowStyle = {
+    gap: PIECE_GAP,
+    "--offer-card-width": `${cardWidth}px`,
+  } as CSSProperties;
   useLayoutEffect(() => {
     offerHeightRef.current = height;
   }, [height]);
@@ -472,11 +491,20 @@ function OfferTable({
               ? "Your Units — None Eligible to Disband"
               : "Your Units — Choose 1 to Disband"}
           </h3>
-          <ul className="offer-view__row piece-row" style={{ gap: PIECE_GAP }}>
+          <ul className="offer-view__row piece-row" style={rowStyle}>
             {rewardModel.disbandUnits.map((unit, index) => {
               const name = getUnitDisplayName(unit.unitId);
               return (
-                <li key={unit.instanceId} style={{ "--deal-order": index } as CSSProperties}>
+                <li
+                  key={unit.instanceId}
+                  className={[
+                    "offer-view__slot",
+                    unit.isSelected && "offer-view__slot--disband-selected",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  style={{ "--deal-order": index } as CSSProperties}
+                >
                   <Piece
                     kind={PIECE_UNIT}
                     artId={unit.unitId}
@@ -519,7 +547,7 @@ function OfferTable({
         <h3 className="offer-view__heading offer-view__heading--offer">Unit Offer</h3>
       )}
       {/* Keyed by pane so a fresh row is dealt when the offer changes. */}
-      <ul className="offer-view__row piece-row" key={pane} style={{ gap: PIECE_GAP }}>
+      <ul className="offer-view__row piece-row" key={pane} style={rowStyle}>
         {cards.map((card, index) => (
           <li
             key={`${card.id}-${index}`}
@@ -550,7 +578,7 @@ function OfferTable({
                 (card.isAction
                   ? card.canAcquire
                     ? "Monastery offer"
-                    : "6 Influence at a Monastery"
+                    : "6 Influence · Monastery"
                   : undefined)
               }
               hasGoldCaption={card.canAcquire}

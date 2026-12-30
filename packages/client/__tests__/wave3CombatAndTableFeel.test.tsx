@@ -124,7 +124,7 @@ function CardProbe({ handle }: { readonly handle: CardHandle }) {
 
 describe("Wave 3: Combat Readouts, Consequence Previews, Card Flow & Table Feel", () => {
   describe("Pillar 1: Complete enemy traits, always-visible math, and Gold CTA hierarchy", () => {
-    it("renders all lethal enemy abilities without .slice(0, 3) truncation and wraps into legible rows", () => {
+    it("strips printed innate enemy traits under tokens (Decision A1) and keeps uniform 3-Band plate height across enemies", () => {
       const altemMages = createCombatEnemy({
         instanceId: "enemy_altem",
         name: "Altem Mages",
@@ -150,18 +150,17 @@ describe("Wave 3: Combat Readouts, Consequence Previews, Card Flow & Table Feel"
       });
       const labels = tags.map((tag) => tag.label);
 
-      expect(labels).toContain("Fortified ×2");
-      expect(labels).toContain("Brutal");
-      expect(labels).toContain("Poison");
-      expect(labels).toContain("Arcane Immune");
-      expect(labels).toContain("Phys Res");
-      expect(labels).toContain("Cold Fire");
-      expect(labels.length).toBe(6);
+      expect(labels).toEqual(["Fortified ×2"]);
+      expect(labels).not.toContain("Brutal");
+      expect(labels).not.toContain("Poison");
+      expect(labels).not.toContain("Arcane Immune");
+      expect(labels).not.toContain("Phys Res");
+      expect(labels).not.toContain("Cold Fire");
 
       const rows = partitionTraitRows(tags, 216);
-      expect(rows.length).toBeGreaterThanOrEqual(2);
+      expect(rows.length).toBe(1);
 
-      const multiRowHeight = estimateEnemyPlateHeight({
+      const doubleFortHeight = estimateEnemyPlateHeight({
         enemy: altemMages,
         moves: [],
         isTargeted: false,
@@ -169,22 +168,45 @@ describe("Wave 3: Combat Readouts, Consequence Previews, Card Flow & Table Feel"
         isAtFortifiedSite: true,
         plateWidth: 216,
       });
-      const singleTraitHeight = estimateEnemyPlateHeight({
+      const plainHeight = estimateEnemyPlateHeight({
         enemy: createCombatEnemy({ abilities: [ABILITY_SWIFT] }),
         moves: [],
         isTargeted: false,
         phase: COMBAT_PHASE_BLOCK,
         plateWidth: 216,
       });
-      expect(multiRowHeight).toBeGreaterThan(singleTraitHeight);
+      expect(doubleFortHeight).toBe(plainHeight);
     });
 
-    it("surfaces Swift, Paralyze, and Assassination in priority order", () => {
-      const assassin = createCombatEnemy({
+    it("surfaces dynamic battlefield modifiers in strict priority order while stripping unmodified innate abilities", () => {
+      const innateOnly = createCombatEnemy({
         abilities: [ABILITY_PARALYZE, ABILITY_ASSASSINATION, ABILITY_SWIFT],
       });
-      const labels = getEnemyTraitTags({ enemy: assassin }).map((tag) => tag.label);
-      expect(labels).toEqual(["Swift", "Paralyze", "Assassination"]);
+      expect(getEnemyTraitTags({ enemy: innateOnly })).toEqual([]);
+
+      const modified = createCombatEnemy({
+        instanceId: "summoned_1_prowlers",
+        armor: 5,
+        effectiveArmor: 3,
+        resistances: [RESIST_PHYSICAL],
+        effectiveResistances: [],
+        abilities: [ABILITY_FORTIFIED],
+        isBlocked: true,
+      });
+      const labels = getEnemyTraitTags({
+        enemy: modified,
+        phase: COMBAT_PHASE_ATTACK,
+        isAtFortifiedSite: true,
+        isTargeted: true,
+      }).map((tag) => tag.label);
+      expect(labels).toEqual([
+        "Fortified ×2",
+        "Armor 5 → 3",
+        "No Phys Res",
+        "Summoned",
+        "Targeted",
+        "Blocked",
+      ]);
     });
 
     it("always shows live effective Block progress when short (Swift, Fire, Cold Fire, and 0 Block)", () => {
