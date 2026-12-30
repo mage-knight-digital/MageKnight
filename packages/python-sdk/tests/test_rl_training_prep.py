@@ -1883,11 +1883,14 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
 
             # 1. Curriculum phase inherits phase.max_steps (350) into replay_seed and header.
             seen_max_steps: list[int] = []
+            seen_total_steps: list[int] = []
             orig_replay_seed = rep_mod.replay_seed
 
             def _spy_replay_seed(*args: Any, **kwargs: Any) -> Any:
                 seen_max_steps.append(int(kwargs["max_steps"]))
-                return orig_replay_seed(*args, **kwargs)
+                result = orig_replay_seed(*args, **kwargs)
+                seen_total_steps.append(int(result["total_steps"]))
+                return result
 
             stdout_cur = io.StringIO()
             with (
@@ -1904,9 +1907,13 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
             self.assertEqual(rc_cur, 0)
             self.assertEqual(seen_max_steps, [350])
             self.assertIn("Max steps: 350", stdout_cur.getvalue())
+            control_steps = seen_total_steps[0]
+            self.assertGreater(control_steps, 1)
 
-            # 2. Explicit --max-steps overrides curriculum phase max_steps and caps episode steps.
+            # 2. Explicit --max-steps overrides curriculum phase max_steps and truncates the replay.
+            override_cap = min(12, control_steps - 1)
             seen_max_steps.clear()
+            seen_total_steps.clear()
             stdout_ovr = io.StringIO()
             with (
                 patch.object(rep_mod, "replay_seed", side_effect=_spy_replay_seed),
@@ -1917,12 +1924,13 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
                     "--curriculum", "solo_conquest_mixed",
                     "--phase", "2",
                     "--seeds", "1",
-                    "--max-steps", "12",
+                    "--max-steps", str(override_cap),
                     "--greedy",
                 ])
             self.assertEqual(rc_ovr, 0)
-            self.assertEqual(seen_max_steps, [12])
-            self.assertIn("Max steps: 12", stdout_ovr.getvalue())
+            self.assertEqual(seen_max_steps, [override_cap])
+            self.assertEqual(seen_total_steps, [override_cap])
+            self.assertIn(f"Max steps: {override_cap}", stdout_ovr.getvalue())
 
             # 3. Custom drill defaults to DEFAULT_MAX_STEPS (200) when --max-steps is omitted.
             seen_max_steps.clear()
