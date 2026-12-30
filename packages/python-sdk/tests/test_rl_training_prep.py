@@ -848,11 +848,11 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
                     self.assertIn("--seed must be in", stderr.getvalue())
                     self.assertFalse(bad_dir.exists())
 
-            for good_seed, oracle_flags, expected_banner in (
+            for good_seed, extra_flags, expected_banner in (
                 (0, [], "Oracles: combat_oracle=True commerce_oracle=True"),
                 (
                     2**31 - 1,
-                    ["--no-combat-oracle", "--no-commerce-oracle"],
+                    ["--fixed-seed", "--no-combat-oracle", "--no-commerce-oracle"],
                     "Oracles: combat_oracle=False commerce_oracle=False",
                 ),
             ):
@@ -868,11 +868,28 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
                             "--curriculum", "solo_conquest",
                             "--seed", str(good_seed),
                             "--checkpoint-dir", str(ok_dir),
-                            *oracle_flags,
+                            *extra_flags,
                             *_small_policy_args(),
                         ])
                     self.assertEqual(rc, 0)
                     self.assertIn(expected_banner, stdout.getvalue())
+
+            # Non-fixed run whose episode/env seed range spills into >= 2**31 fails fast before mkdir.
+            spill_dir = root / "seed_spill"
+            spill_err = io.StringIO()
+            with contextlib.redirect_stderr(spill_err):
+                rc_spill = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "solo_conquest",
+                    "--seed", str(2**31 - 1),
+                    "--num-envs", "4",
+                    "--episodes", "4",
+                    "--checkpoint-dir", str(spill_dir),
+                    *_small_policy_args(),
+                ])
+            self.assertEqual(rc_spill, 2)
+            self.assertIn("overlaps reserved held-out evaluation seeds", spill_err.getvalue())
+            self.assertFalse(spill_dir.exists())
 
     def test_checkpoint_reward_config_persistence_and_legacy_backwards_compat(self) -> None:
         policy = _small_policy()
@@ -888,6 +905,257 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
             policy.save_checkpoint(legacy_ckpt, metadata={"episode": 5})
             _, legacy_meta = ReinforcePolicy.load_checkpoint(legacy_ckpt, device_override="cpu")
             self.assertNotIn("reward_config", legacy_meta)
+
+    def test_tb_writer_logs_game_and_objective_score_delta_breakdown(self) -> None:
+        from mage_knight_sdk.cli.train_rl import _TBWriter
+        from mage_knight_sdk.sim.rl.native_rl_runner import EpisodeTrainingStats
+        from mage_knight_sdk.sim.rl.policy_gradient import OptimizationStats
+
+        scalars: dict[str, float] = {}
+
+        class _CaptureWriter:
+            def add_scalar(self, tag: str, value: float, _step: int) -> None:
+                scalars[tag] = float(value)
+
+            def add_text(self, _tag: str, _text: str, _step: int) -> None:
+                pass
+
+        tb = _TBWriter.__new__(_TBWriter)
+        tb._writer = _CaptureWriter()
+        tb._max_fame = 0.0
+        tb._wrote_guide = True
+        stats = EpisodeTrainingStats(
+            outcome="ended",
+            steps=10,
+            total_reward=45.0,
+            optimization=OptimizationStats(
+                loss=0.0, total_reward=45.0, mean_reward=4.5, entropy=0.1, action_count=10,
+            ),
+        )
+        tb.log_episode(
+            1,
+            stats,
+            fame=10,
+            game_score=45,
+            reward_breakdown=RewardBreakdown(game_score_delta=45.0, objective_score_delta=10.0),
+        )
+        self.assertAlmostEqual(scalars["reward_breakdown/game_score_delta"], 45.0)
+        self.assertAlmostEqual(scalars["reward_breakdown/objective_score_delta"], 10.0)
+
+    def test_combat_drill_official_score_signal_and_city_player_levels(self) -> None:
+        """Verify Rust applies player_level (L5/L8) and emits positive game_score_delta in CombatDrill."""
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.curriculum import (
+            _city_l5_white_drill,
+            _city_l8_blue_drill,
+            _official_score_reward,
+        )
+
+        # 1. City assault drills initialize authentic L5 / L8 player levels in Rust.
+        for drill, expected_level in (
+            (_city_l5_white_drill(), 5),
+            (_city_l8_blue_drill(), 8),
+        ):
+            env = PyVecEnv(
+                num_envs=1,
+                base_seed=11,
+                hero="arythea",
+                max_steps=10,
+                scenario=drill.to_rust_json(),
+                combat_oracle=False,
+                commerce_oracle=False,
+                early_term_fame_step=0,
+                scenario_id="solo_conquest",
+                encoder_version=2,
+            )
+            step_res = env.step_batch([0])
+            self.assertEqual(int(step_res["player_levels"][0]), expected_level)
+
+        # 2. CombatDrill with _official_score_reward() emits positive game_score_delta on
+        #    clean enemy defeat (basic swift_bolt = Ranged Attack 3 kills unfortified prowlers_1
+        #    in Ranged/Siege phase for +2 fame, 0 wounds).
+        clean_kill_drill = TrainingScenario.combat_drill(
+            enemy_tokens=["prowlers_1"],
+            is_fortified=False,
+            extra_cards=["swift_bolt"],
+            hand_override=["swift_bolt"],
+        )
+        drill_env = PyVecEnv(
+            num_envs=1,
+            base_seed=11,
+            hero="arythea",
+            max_steps=20,
+            scenario=clean_kill_drill.to_rust_json(),
+            combat_oracle=True,
+            commerce_oracle=False,
+            early_term_fame_step=0,
+            scenario_id="solo_conquest",
+            encoder_version=2,
+        )
+        collection = collect_fixed_horizon_rollout(
+            drill_env,
+            _small_policy(),
+            _official_score_reward(),
+            rollout_steps=1,
+        )
+        self.assertEqual(collection.total_episodes, 1)
+        meta = collection.episode_metas[0]
+        self.assertEqual(meta.total_fame_delta, 2)
+        self.assertEqual(meta.total_wounds, 0)
+        self.assertAlmostEqual(meta.reward_breakdown.game_score_delta, 2.0)
+        self.assertAlmostEqual(meta.reward_breakdown.fame, 0.0)
+
+    def test_two_phase_adaptive_plan_switches_scenario_and_expansions_including_direct_resume(self) -> None:
+        import mk_python
+
+        plan = {
+            "schema_version": 1,
+            "plan_type": "adaptive_curriculum",
+            "source_suite_id": "multi-phase-test",
+            "source_suite_hash": "cafebabe",
+            "target_success_band": [0.4, 0.7],
+            "requirements": {"combat_oracle": False, "commerce_oracle": False},
+            "phases": [
+                {
+                    "name": "p0_conquest_krang",
+                    "hero": "random",
+                    "episodes": 2,
+                    "max_steps": 2,
+                    "early_term_fame_step": 0,
+                    "scenario_id": "solo_conquest",
+                    "enabled_expansions": ["krang"],
+                    "scenario": None,
+                    "reward_config": {"game_score_delta_scale": 1.0, "fame_delta_scale": 0.0},
+                },
+                {
+                    "name": "p1_recon_base",
+                    "hero": "random",
+                    "episodes": 2,
+                    "max_steps": 2,
+                    "early_term_fame_step": 0,
+                    "scenario_id": "first_reconnaissance",
+                    "enabled_expansions": [],
+                    "scenario": None,
+                    "reward_config": {"fame_delta_scale": 1.0},
+                },
+            ],
+        }
+        real_vec_env = mk_python.PyVecEnv
+        recorded: list[tuple[str, list[str] | None]] = []
+
+        def _rec(*args: Any, **kwargs: Any) -> Any:
+            recorded.append((kwargs["scenario_id"], kwargs["enabled_expansions"]))
+            return real_vec_env(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan_path = root / "two_phase.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            run_dir = root / "fresh"
+            with patch.object(mk_python, "PyVecEnv", side_effect=_rec):
+                rc = train_rl_main([
+                    "--ppo",
+                    "--curriculum-plan", str(plan_path),
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--checkpoint-dir", str(run_dir),
+                    *_small_policy_args(),
+                ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(
+                recorded,
+                [("solo_conquest", ["krang"]), ("first_reconnaissance", None)],
+            )
+
+            # Resuming directly from Phase 0 boundary enters Phase 1 with first_reconnaissance + None.
+            recorded.clear()
+            p0_ckpt = run_dir / "checkpoints" / "policy_phase_0_p0_conquest_krang.pt"
+            resume_dir = root / "resumed_p1"
+            with patch.object(mk_python, "PyVecEnv", side_effect=_rec):
+                rc_res = train_rl_main([
+                    "--ppo",
+                    "--curriculum-plan", str(plan_path),
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--resume", str(p0_ckpt),
+                    "--checkpoint-dir", str(resume_dir),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_res, 0)
+            self.assertEqual(recorded, [("first_reconnaissance", None)])
+
+    def test_scripts_train_preflight_validates_init_weights_and_preserves_resumed_lr(self) -> None:
+        import os
+
+        train_script = Path(__file__).resolve().parents[1] / "scripts" / "train"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            training_root = root / "training"
+            stub_bin = root / "stub_bin"
+            stub_bin.mkdir()
+            pgrep_stub = stub_bin / "pgrep"
+            pgrep_stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            pgrep_stub.chmod(0o755)
+
+            env = os.environ.copy()
+            env["MK_TRAINING_DIR"] = str(training_root)
+            env["VIRTUAL_ENV"] = sys.prefix
+            env["PATH"] = f"{stub_bin}:{Path(sys.executable).parent}:{env.get('PATH', '')}"
+
+            # 1. Missing --init-weights fails synchronously before creating run dir.
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(train_script),
+                    "start",
+                    "bad-init",
+                    "--",
+                    "--init-weights",
+                    str(root / "missing.pt"),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 2, msg=proc.stdout + proc.stderr)
+            self.assertFalse((training_root / "runs" / "bad-init").exists())
+
+            # 2. DEFAULT_FLAGS auto-resume preserves custom checkpoint LR and entropy.
+            ckpt_path = root / "custom_hp.pt"
+            custom_policy = _small_policy(learning_rate=1e-4, entropy_coefficient=0.01)
+            custom_policy.update_learning_rate(0.5)
+            custom_policy.save_checkpoint(ckpt_path, metadata={"episode": 5})
+
+            default_proc = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    "eval \"$(awk '/^DEFAULT_FLAGS=\\(/,/^\\)/' \"$1\")\"; printf '%s\\n' \"${DEFAULT_FLAGS[@]}\"",
+                    "--",
+                    str(train_script),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            default_argv = default_proc.stdout.splitlines()
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_cur:
+                rc = train_rl_main([
+                    *default_argv,
+                    "--checkpoint-dir", str(root / "preserved_run"),
+                    "--resume", str(ckpt_path),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc, 0)
+            resumed_policy = mock_cur.call_args.args[1]
+            self.assertAlmostEqual(resumed_policy.config.learning_rate, 1e-4)
+            self.assertAlmostEqual(resumed_policy._optimizer.param_groups[0]["lr"], 5e-5)
+            self.assertAlmostEqual(resumed_policy.config.entropy_coefficient, 0.01)
 
 
 if __name__ == "__main__":

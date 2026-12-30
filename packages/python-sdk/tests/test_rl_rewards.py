@@ -1818,6 +1818,9 @@ class CurriculumHeroValidationTest(unittest.TestCase):
         self.assertEqual(parsed.num_value_bins, 65)
         self.assertIsNone(parsed.gamma)
         self.assertIsNone(parsed.gamma_intra)
+        self.assertIsNone(parsed.learning_rate)
+        self.assertIsNone(parsed.entropy_coef)
+        self.assertIsNone(parsed.critic_coef)
 
     def test_cli_rejects_gamma_intra_in_non_curriculum_native_mode(self) -> None:
         import contextlib

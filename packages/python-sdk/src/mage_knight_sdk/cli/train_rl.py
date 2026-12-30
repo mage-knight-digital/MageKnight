@@ -152,6 +152,8 @@ class _TBWriter:
             self._writer.add_scalar("reward_breakdown/wound_shaping", reward_breakdown.wound_shaping, episode)
             self._writer.add_scalar("reward_breakdown/achievement", reward_breakdown.achievement, episode)
             self._writer.add_scalar("reward_breakdown/tile_explore", reward_breakdown.tile_explore, episode)
+            self._writer.add_scalar("reward_breakdown/game_score_delta", reward_breakdown.game_score_delta, episode)
+            self._writer.add_scalar("reward_breakdown/objective_score_delta", reward_breakdown.objective_score_delta, episode)
 
     def log_explained_variance(self, episode: int, returns: list[float], values: list[float]) -> None:
         if self._writer is None or not returns:
@@ -689,6 +691,35 @@ def main(argv: list[str] | None = None) -> int:
             policy = ReinforcePolicy(policy_config)
         except (ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
+            return 2
+
+    if not args.fixed_seed:
+        if resolved_schedule is not None:
+            effective_envs = args.num_envs if args.num_envs is not None else args.batch_episodes
+            resume_phase_idx = (
+                resume_curriculum_state["phase_index"]
+                if resume_curriculum_state is not None
+                else 0
+            )
+            resume_phase_done = (
+                resume_curriculum_state["phase_episodes_done"]
+                if resume_curriculum_state is not None
+                else 0
+            )
+            remaining_episodes = sum(
+                max(0, p.episodes - (resume_phase_done if idx == resume_phase_idx else 0))
+                for idx, p in enumerate(resolved_schedule.phases)
+                if idx >= resume_phase_idx
+            )
+            max_seed = args.seed + resume_episode_offset + max(remaining_episodes, 1) + effective_envs - 1
+        else:
+            max_seed = args.seed + resume_episode_offset + args.episodes - 1
+        if max_seed >= 2**31:
+            print(
+                f"training seed range [{args.seed}, {max_seed}] overlaps reserved "
+                f"held-out evaluation seeds (>= {2**31}); lower --seed or episode budget",
+                file=sys.stderr,
+            )
             return 2
 
     run_dir = _resolve_run_dir(args.checkpoint_dir, args.resume)

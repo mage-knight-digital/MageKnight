@@ -523,6 +523,41 @@ def resolve_train_rl_command(
     return [python_executable, "-m", "mage_knight_sdk.cli.train_rl"]
 
 
+def _strip_forwarded_option(
+    forwarded: Sequence[str],
+    option_name: str,
+    *,
+    sdk_dir: Path | None = None,
+) -> list[str]:
+    """Remove *option_name* (and its value, including unambiguous prefixes) from *forwarded*."""
+    train_rl_mod = _load_train_rl_module(sdk_dir)
+    trainer_parser = train_rl_mod._build_parser()
+    other_opts = [
+        opt
+        for opt in trainer_parser._option_string_actions
+        if opt.startswith("--") and opt != option_name
+    ]
+
+    def _matches(flag: str) -> bool:
+        return (
+            flag.startswith("--")
+            and option_name.startswith(flag)
+            and not any(other.startswith(flag) for other in other_opts)
+        )
+
+    cleaned: list[str] = []
+    i = 0
+    while i < len(forwarded):
+        tok = forwarded[i]
+        head, eq, _ = tok.partition("=")
+        if _matches(head):
+            i += 1 if eq else 2
+            continue
+        cleaned.append(tok)
+        i += 1
+    return cleaned
+
+
 def build_train_rl_args(
     *,
     checkpoint_dir: Path,
@@ -558,6 +593,12 @@ def build_train_rl_args(
         if extra_overrides is not None
         else parse_forwarded_train_rl_overrides(forwarded_extra, sdk_dir=sdk_dir)
     )
+    if resume_path is not None and "init_weights" in overrides:
+        # WHY: Auto-resume after preemption must not emit both --init-weights and
+        # --resume (mutually exclusive in train_rl.py). Existing run checkpoints win.
+        forwarded_extra = _strip_forwarded_option(
+            forwarded_extra, "--init-weights", sdk_dir=sdk_dir,
+        )
 
     args: list[str] = []
     if use_ppo and "ppo" not in overrides:
@@ -791,6 +832,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     effective_device = str(extra_overrides.get("device", args.device))
     effective_bf16_request = extra_overrides.get("bf16", args.bf16)
 
+    if effective_explicit_resume is not None and "init_weights" in extra_overrides:
+        print("error: --resume cannot be combined with --init-weights", file=sys.stderr)
+        return 2
+
     try:
         checkpoint_dir = resolve_checkpoint_dir(
             effective_checkpoint_dir_arg,
@@ -843,6 +888,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         resume_path = find_latest_checkpoint(checkpoint_dir)
         if resume_path is not None:
             print(f"Auto-resuming from latest checkpoint: {resume_path}", flush=True)
+            if "init_weights" in extra_overrides:
+                print(
+                    f"Existing run checkpoint takes precedence; ignoring --init-weights "
+                    f"({extra_overrides['init_weights']})",
+                    flush=True,
+                )
         else:
             print(
                 f"No existing policy_ep_*.pt checkpoints found in {checkpoint_dir}; starting fresh.",

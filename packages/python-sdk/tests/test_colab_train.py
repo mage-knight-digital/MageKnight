@@ -526,6 +526,53 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             self.assertIn("policy_ep_000004.pt", stdout.getvalue())
             self.assertTrue((run_dir / "checkpoints" / "policy_ep_000008.pt").is_file())
 
+    def test_init_weights_stripped_on_auto_resume_and_rejected_with_explicit_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            stage1_ckpt = root / "stage1.pt"
+            stage1_ckpt.write_bytes(b"weights")
+            stage2_dir = root / "stage2"
+            ckpt_dir = stage2_dir / "checkpoints"
+            ckpt_dir.mkdir(parents=True)
+            existing_ckpt = ckpt_dir / "policy_ep_000010.pt"
+            existing_ckpt.write_bytes(b"existing")
+
+            # 1. Auto-resume strips forwarded --init-weights (including prefix/equals forms)
+            #    so the emitted train_rl argv parses cleanly without mutual-exclusion crash.
+            for init_flags in (
+                ["--init-weights", str(stage1_ckpt)],
+                [f"--init-weights={stage1_ckpt}"],
+                ["--init-w", str(stage1_ckpt)],
+            ):
+                with self.subTest(init_flags=init_flags):
+                    forwarded = colab_train.build_train_rl_args(
+                        checkpoint_dir=stage2_dir,
+                        use_bf16=False,
+                        curriculum="solo_conquest",
+                        resume_path=existing_ckpt,
+                        extra_args=init_flags,
+                    )
+                    parsed = build_train_rl_parser().parse_args(forwarded)
+                    self.assertIsNone(parsed.init_weights)
+                    self.assertEqual(parsed.resume, str(existing_ckpt.resolve()))
+
+            # 2. Explicit --resume combined with forwarded --init-weights fails fast (exit 2).
+            stderr = io.StringIO()
+            with (
+                patch.object(colab_train, "run_preflight_version_check"),
+                contextlib.redirect_stderr(stderr),
+            ):
+                rc = colab_train.main([
+                    "--skip-install",
+                    "--dry-run",
+                    "--checkpoint-dir", str(stage2_dir),
+                    "--resume", str(existing_ckpt),
+                    "--",
+                    "--init-weights", str(stage1_ckpt),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("--init-weights", stderr.getvalue())
+
     def test_curriculum_plan_does_not_conflict_with_default_curriculum(self) -> None:
         forwarded = colab_train.build_train_rl_args(
             checkpoint_dir=Path("/tmp/mk-plan"),
