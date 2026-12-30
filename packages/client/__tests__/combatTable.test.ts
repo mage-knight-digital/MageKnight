@@ -431,27 +431,42 @@ describe("Wave 3 dynamic combat vertical budget and enemy trait badges", () => {
     }
   });
 
-  it("derives Fortified, Needs Siege, and resistance trait pills without duplicates", () => {
+  it("derives dynamic Band 2 battlefield modifiers under Decision A1 and omits printed innate traits and phase gates", () => {
     const diggers = createCombatEnemy({
       name: "Diggers",
       abilities: [ABILITY_FORTIFIED],
       resistances: [RESIST_FIRE],
     });
-    const singleLabels = getEnemyTraitTags({
+    // Innate-only Fortified & Fire Res live on the printed token + Enemy Detail Folio; Band 2 stays clean.
+    const innateOnlyLabels = getEnemyTraitTags({
       enemy: diggers,
       phase: COMBAT_PHASE_RANGED_SIEGE,
       isAtFortifiedSite: false,
       isEligibleTarget: false,
     }).map((t) => t.label);
-    expect(singleLabels).toEqual(["Fortified", "Needs Siege", "Fire Res"]);
+    expect(innateOnlyLabels).toEqual([]);
 
+    // Fortified site + innate Fortified emits dynamic "Fortified ×2" (and never duplicates "No Ranged/Siege").
     const doubleLabels = getEnemyTraitTags({
       enemy: diggers,
       phase: COMBAT_PHASE_RANGED_SIEGE,
       isAtFortifiedSite: true,
       isEligibleTarget: false,
     }).map((t) => t.label);
-    expect(doubleLabels).toEqual(["Fortified ×2", "No Ranged/Siege", "Fire Res"]);
+    expect(doubleLabels).toEqual(["Fortified ×2"]);
+
+    // Non-fortified enemy at a fortified site emits dynamic "Site Fortified"; stripped resistance emits "No Fire Res".
+    const siteFortStripped = getEnemyTraitTags({
+      enemy: createCombatEnemy({
+        name: "Fire Golems",
+        abilities: [],
+        resistances: [RESIST_FIRE],
+        effectiveResistances: [],
+      }),
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      isAtFortifiedSite: true,
+    }).map((t) => t.label);
+    expect(siteFortStripped).toEqual(["Site Fortified", "No Fire Res"]);
 
     const defeatedLabels = getEnemyTraitTags({
       enemy: { ...diggers, isDefeated: true },

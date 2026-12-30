@@ -561,8 +561,8 @@ describe("tactic selection and round-transition regressions", () => {
   });
 });
 
-describe("GameIcon delegates shared symbols to TableGlyph and bespoke emblems", () => {
-  it("renders TableGlyph SVG for shared icons, bespoke emblem for fortified, and PNG assets for board tokens", () => {
+describe("GameIcon delegates UI glyphs to TableGlyph and board tokens to canonical PNG symbols", () => {
+  it("renders TableGlyph SVG for UI glyphs, defend emblem, and canonical PNG assets for board tokens", () => {
     const dom = mountInDom(
       <div>
         <GameIcon type="attack" size={20} />
@@ -572,24 +572,31 @@ describe("GameIcon delegates shared symbols to TableGlyph and bespoke emblems", 
         <GameIcon type="fortified" size={20} />
         <GameIcon type="unfortified" size={20} />
         <GameIcon type="armor" size={20} />
+        <GameIcon type="defend" size={20} />
       </div>,
     );
     try {
-      for (const glyphType of ["attack", "block", "heal", "influence", "unfortified"]) {
+      for (const glyphType of ["block", "heal", "influence", "unfortified"]) {
         const iconEl = dom.query(`.game-icon--${glyphType}`);
         expect(iconEl !== null).toBe(true);
         expect(iconEl?.querySelector("svg.table-glyph") !== null).toBe(true);
         expect(iconEl?.style.backgroundImage ?? "").toBe("");
       }
-      const fortifiedEl = dom.query(".game-icon--fortified");
-      expect(fortifiedEl !== null).toBe(true);
-      expect(fortifiedEl?.querySelector("img.game-icon__emblem")?.getAttribute("src")).toBe(
-        UI_ART.emblemFortified,
+      for (const [pngType, file] of [
+        ["attack", "attack.png"],
+        ["fortified", "fortified.png"],
+        ["armor", "armor.png"],
+      ] as const) {
+        const iconEl = dom.query(`.game-icon--${pngType}`);
+        expect(iconEl !== null).toBe(true);
+        expect(iconEl?.querySelector("svg.table-glyph") === null).toBe(true);
+        expect(iconEl?.style.backgroundImage).toContain(file);
+      }
+      const defendEl = dom.query(".game-icon--defend");
+      expect(defendEl !== null).toBe(true);
+      expect(defendEl?.querySelector("img.game-icon__emblem")?.getAttribute("src")).toBe(
+        UI_ART.emblemDefend,
       );
-      const armorEl = dom.query(".game-icon--armor");
-      expect(armorEl !== null).toBe(true);
-      expect(armorEl?.querySelector("svg.table-glyph") === null).toBe(true);
-      expect(armorEl?.style.backgroundImage).toContain("armor.png");
     } finally {
       dom.unmount();
     }

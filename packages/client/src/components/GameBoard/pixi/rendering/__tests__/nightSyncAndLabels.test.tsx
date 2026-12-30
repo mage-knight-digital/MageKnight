@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { getYoga, LayoutSystem } from "@pixi/layout";
 import { Assets, Container, Graphics, Text, Texture, type Application } from "pixi.js";
 import {
-  ABILITY_FORTIFIED,
   COMBAT_PHASE_RANGED_SIEGE,
   ELEMENT_PHYSICAL,
   ENEMY_DIGGERS,
@@ -182,7 +181,7 @@ describe("Wave 1 Night Pixi sync, hero label floor, and PiecePicker header groun
 
   it("switches a mounted PixiEnemyCard instance cleanly from Day antique brass to Night tarnished silver", async () => {
     const enemy = {
-      instanceId: "diggers_0",
+      instanceId: "enemy_0",
       enemyId: ENEMY_DIGGERS,
       name: "Diggers",
       color: "gray" as const,
@@ -193,7 +192,7 @@ describe("Wave 1 Night Pixi sync, hero label floor, and PiecePicker header groun
       fame: 2,
       resistances: [],
       effectiveResistances: [],
-      abilities: [ABILITY_FORTIFIED],
+      abilities: [],
       attacks: null,
       isBlocked: false,
       isDefeated: false,
@@ -207,6 +206,7 @@ describe("Wave 1 Night Pixi sync, hero label floor, and PiecePicker header groun
       tokenRadius: 48,
       width: 180,
       isTargeted: false,
+      isAtFortifiedSite: true,
       moves: [],
       phase: COMBAT_PHASE_RANGED_SIEGE,
     };

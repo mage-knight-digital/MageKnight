@@ -1,18 +1,13 @@
 /**
- * GameIcon - Renders game icons from bespoke UI emblems, TableGlyph vectors, or PNG tokens.
+ * GameIcon - Renders canonical board-game PNG symbols, TableGlyph vectors, or bespoke emblems.
  *
- * These are the core game icons used throughout the UI:
- * - attack (fist)
- * - block (shield)
- * - defend (forged bastion shield emblem)
- * - fortified (battlement turret emblem)
- * - cold_fire (dual flame + ice emblem)
- * - fame (red banner)
- * - heal (heart)
- * - spell (scroll)
- * - influence (speech bubble)
- * - Enemy abilities: swift, brutal, poison, paralyze, summon, cumbersome, unfortified
+ * Core board-game token symbols (matching physical enemy tokens 1-to-1):
+ * - attack (stone fist), armor (spiked breastplate), fame (red banner)
+ * - fire (flame orb), ice (icicle orb), cold_fire (flame + icicle orb)
+ * - fortified (stone battlement tower)
+ * - Enemy abilities: swift, brutal, poison, paralyze, summon, cumbersome, arcane_immune, defend
  * - Resistances: fire_resist, ice_resist, physical_resist
+ * - UI glyphs: block, heal, influence, mana, unfortified, vampiric
  */
 
 import {
@@ -26,7 +21,6 @@ import { assetUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
 import {
   TableGlyph,
-  TABLE_GLYPH_ATTACK,
   TABLE_GLYPH_BLOCK,
   TABLE_GLYPH_HEAL,
   TABLE_GLYPH_INFLUENCE,
@@ -70,15 +64,12 @@ export type GameIconType =
 
 const icon = (file: string): string => assetUrl(`icons/${file}`);
 
-/** Bespoke painted hardware emblems bundled via static ES imports (zero CSS base64). */
+/** Bespoke painted hardware emblems bundled via static ES imports where no standalone canonical PNG exists. */
 const EMBLEM_ICONS: Partial<Record<GameIconType, string>> = {
-  cold_fire: UI_ART.emblemColdFire,
   defend: UI_ART.emblemDefend,
-  fortified: UI_ART.emblemFortified,
 };
 
 const GLYPH_TYPES: Partial<Record<GameIconType, TableGlyphName>> = {
-  attack: TABLE_GLYPH_ATTACK,
   block: TABLE_GLYPH_BLOCK,
   heal: TABLE_GLYPH_HEAL,
   influence: TABLE_GLYPH_INFLUENCE,
@@ -88,7 +79,9 @@ const GLYPH_TYPES: Partial<Record<GameIconType, TableGlyphName>> = {
 };
 
 const ICON_PATHS: Partial<Record<GameIconType, string>> = {
+  attack: icon("attack.png"),
   combat: icon("combat.png"),
+  fortified: icon("fortified.png"),
   fame: icon("fame.png"),
   spell: icon("spell.png"),
   end_turn: icon("end_turn.png"),
@@ -104,6 +97,7 @@ const ICON_PATHS: Partial<Record<GameIconType, string>> = {
   // Attack elements
   fire: icon("fire_attack.png"),
   ice: icon("ice_attack.png"),
+  cold_fire: icon("cold_fire_attack.png"),
   // Resistances
   fire_resist: icon("fire_resist.png"),
   ice_resist: icon("ice_resist.png"),

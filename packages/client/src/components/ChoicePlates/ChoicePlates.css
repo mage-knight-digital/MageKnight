@@ -39,7 +39,10 @@
 }
 
 .choice-plates__header .choice-plates__question {
+  flex: 1 1 auto;
+  min-width: 0;
   margin-bottom: 0;
+  text-wrap: balance;
 }
 
 .choice-plates__medallion {

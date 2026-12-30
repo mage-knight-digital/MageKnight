@@ -384,13 +384,15 @@ describe("PixiEnemyCard modified armor badge", () => {
     const mounted = await mountCards([createEnemyCardData(unmodified)]);
     try {
       const card0 = mounted.getCardContainer("enemy_0");
+      const band2 = card0.children.find((c) => c.label === "trait-badges") as Container;
       expect(card0.children.find((c) => c.label === "armor-badge")).toBeUndefined();
+      expect(band2?.children.find((c) => c.label === "armor-badge")).toBeUndefined();
     } finally {
       await mounted.cleanup();
     }
   });
 
-  it("renders reduced and increased armor badges immediately below name-section with struck-through base armor", async () => {
+  it("renders reduced and increased armor badges inside Band 2 below name-section with struck-through base armor while keeping Band 3 aligned", async () => {
     const reduced = createCombatEnemy({
       instanceId: "enemy_0",
       armor: 5,
@@ -409,13 +411,15 @@ describe("PixiEnemyCard modified armor badge", () => {
     try {
       const reducedCard = mounted.getCardContainer("enemy_0");
       const nameIdx = reducedCard.children.findIndex((c) => c.label === "name-section");
-      const badgeIdx = reducedCard.children.findIndex((c) => c.label === "armor-badge");
+      const band2Idx = reducedCard.children.findIndex((c) => c.label === "trait-badges");
       const blockedIdx = reducedCard.children.findIndex((c) => c.label === "blocked-badge");
       expect(nameIdx).toBeGreaterThanOrEqual(0);
-      expect(badgeIdx).toBe(nameIdx + 1);
-      expect(blockedIdx).toBe(badgeIdx + 1);
+      expect(band2Idx).toBe(nameIdx + 1);
+      expect(blockedIdx).toBe(band2Idx + 1);
 
-      const reducedBadge = reducedCard.children[badgeIdx] as Container;
+      const reducedBand2 = reducedCard.children[band2Idx] as Container;
+      const reducedBadge = reducedBand2.children.find((c) => c.label === "armor-badge") as Container;
+      expect(reducedBadge).toBeDefined();
       const reducedBase = reducedBadge.children.find((c) => c.label === "armor-base") as Text;
       const reducedStrike = reducedBadge.children.find((c) => c.label === "armor-strike") as Graphics;
       const reducedEffective = reducedBadge.children.find((c) => c.label === "armor-effective") as Text;
@@ -426,25 +430,28 @@ describe("PixiEnemyCard modified armor badge", () => {
 
       const increasedCard = mounted.getCardContainer("enemy_1");
       const incNameIdx = increasedCard.children.findIndex((c) => c.label === "name-section");
-      const incBadgeIdx = increasedCard.children.findIndex((c) => c.label === "armor-badge");
-      expect(incBadgeIdx).toBe(incNameIdx + 1);
+      const incBand2Idx = increasedCard.children.findIndex((c) => c.label === "trait-badges");
+      expect(incBand2Idx).toBe(incNameIdx + 1);
 
-      const increasedBadge = increasedCard.children[incBadgeIdx] as Container;
+      const incBand2 = increasedCard.children[incBand2Idx] as Container;
+      const increasedBadge = incBand2.children.find((c) => c.label === "armor-badge") as Container;
+      expect(increasedBadge).toBeDefined();
       const incBase = increasedBadge.children.find((c) => c.label === "armor-base") as Text;
       const incStrike = increasedBadge.children.find((c) => c.label === "armor-strike") as Graphics;
       const incEffective = increasedBadge.children.find((c) => c.label === "armor-effective") as Text;
       expect(incBase.text).toBe("3");
       expectStrikeCrossesText(incStrike, incBase);
       expect(incEffective.text).toBe("6");
-      expect(incEffective.style.fill).toBe(0xd4a574);
+      expect(incEffective.style.fill).toBe(0xe8a864);
 
-      // Blocking Elusive Orc Tracker drops effectiveArmor back to base 3, removing armor-badge.
+      // Blocking Elusive Orc Tracker drops effectiveArmor back to base 3, removing armor-badge from Band 2.
       await mounted.rerender([
         createEnemyCardData(reduced),
         createEnemyCardData({ ...increased, isBlocked: true, effectiveArmor: 3 }),
       ]);
       const clearedCard = mounted.getCardContainer("enemy_1");
-      expect(clearedCard.children.find((c) => c.label === "armor-badge")).toBeUndefined();
+      const clearedBand2 = clearedCard.children.find((c) => c.label === "trait-badges") as Container;
+      expect(clearedBand2.children.find((c) => c.label === "armor-badge")).toBeUndefined();
       expect(clearedCard.children.find((c) => c.label === "blocked-badge")).toBeDefined();
     } finally {
       await mounted.cleanup();
@@ -462,8 +469,10 @@ describe("PixiEnemyCard modified armor badge", () => {
     const mounted = await mountCards([createEnemyCardData(defeatedReduced)]);
     try {
       const card = mounted.getCardContainer("enemy_0");
+      const band2 = card.children.find((c) => c.label === "trait-badges") as Container;
       expect(card.children.find((c) => c.label === "defeated-badge")).toBeDefined();
       expect(card.children.find((c) => c.label === "armor-badge")).toBeUndefined();
+      expect(band2?.children.find((c) => c.label === "armor-badge")).toBeUndefined();
     } finally {
       await mounted.cleanup();
     }

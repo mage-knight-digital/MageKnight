@@ -156,6 +156,7 @@
   height: 1.15em;
   min-width: 16px;
   min-height: 16px;
+  filter: brightness(1.18) drop-shadow(0 1px 2px rgb(4 6 12 / 0.72));
 }
 
 .phase-track__incoming {

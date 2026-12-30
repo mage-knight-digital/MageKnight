@@ -119,7 +119,7 @@ describe("Pass 4 Wave 2: Bespoke Nano Banana art assets & UI integration", () =>
     expect(sourceCss).not.toContain("hue-rotate(");
   });
 
-  it("renders bespoke cold_fire, defend, and fortified emblems in GameIcon, CombatPhaseTrack, EnemyDetailPanel, and SiteEnemyDetails", () => {
+  it("renders canonical cold_fire and fortified game symbols alongside defend emblem in GameIcon, CombatPhaseTrack, EnemyDetailPanel, and SiteEnemyDetails", () => {
     expect(getEnemyAbilityIconType(ABILITY_DEFEND, "block")).toBe("defend");
     expect(getEnemyAbilityIconType(ABILITY_FORTIFIED, "fortified")).toBe("fortified");
     expect(getEnemyAbilityIconType(ABILITY_COLD_FIRE_ATTACK, "ice")).toBe("cold_fire");
@@ -131,15 +131,15 @@ describe("Pass 4 Wave 2: Bespoke Nano Banana art assets & UI integration", () =>
         <GameIcon type="fortified" size={20} />
       </div>,
     );
-    expect(iconsHtml).toContain(UI_ART.emblemColdFire);
+    expect(iconsHtml).toContain("icons/cold_fire_attack.png");
     expect(iconsHtml).toContain(UI_ART.emblemDefend);
-    expect(iconsHtml).toContain(UI_ART.emblemFortified);
+    expect(iconsHtml).toContain("icons/fortified.png");
 
     const phaseHtml = renderToStaticMarkup(
       <CombatPhaseTrack phase={COMBAT_PHASE_RANGED_SIEGE} isAtFortifiedSite />,
     );
     expect(phaseHtml).toContain('data-testid="combat-fortification-badge"');
-    expect(phaseHtml).toContain(UI_ART.emblemFortified);
+    expect(phaseHtml).toContain("icons/fortified.png");
 
     const phaseCss = readFileSync(
       resolve(CLIENT_SRC, "components/Combat/CombatPhaseTrack.css"),
@@ -154,7 +154,7 @@ describe("Pass 4 Wave 2: Bespoke Nano Banana art assets & UI integration", () =>
     );
     expect(fortRule).not.toContain("border-radius: 999px");
 
-    // EnemyDetailPanel mounts all 3 bespoke emblems (Cold Fire element + Fortified + Defend abilities)
+    // EnemyDetailPanel mounts canonical Cold Fire + Fortified icons alongside Defend emblem
     const mounted = mountInDom(
       <OverlayProvider>
         <EnemyDetailPanel
@@ -183,15 +183,15 @@ describe("Pass 4 Wave 2: Bespoke Nano Banana art assets & UI integration", () =>
     );
     try {
       const panelHtml = mounted.happyWindow.document.body.innerHTML;
-      expect(panelHtml).toContain(UI_ART.emblemColdFire);
+      expect(panelHtml).toContain("icons/cold_fire_attack.png");
       expect(panelHtml).toContain(UI_ART.emblemDefend);
-      expect(panelHtml).toContain(UI_ART.emblemFortified);
+      expect(panelHtml).toContain("icons/fortified.png");
       expect(panelHtml).toContain("enemy-detail-element-badge--cold_fire");
     } finally {
       mounted.unmount();
     }
 
-    // SiteEnemyDetails mounts all 3 bespoke emblems for scouting revealed enemies
+    // SiteEnemyDetails mounts canonical Cold Fire + Fortified icons alongside Defend emblem for scouting revealed enemies
     const siteHtml = renderToStaticMarkup(
       <EnemyDetails
         enemies={[
@@ -201,9 +201,9 @@ describe("Pass 4 Wave 2: Bespoke Nano Banana art assets & UI integration", () =>
         ]}
       />,
     );
-    expect(siteHtml).toContain(UI_ART.emblemColdFire);
+    expect(siteHtml).toContain("icons/cold_fire_attack.png");
     expect(siteHtml).toContain(UI_ART.emblemDefend);
-    expect(siteHtml).toContain(UI_ART.emblemFortified);
+    expect(siteHtml).toContain("icons/fortified.png");
   });
 
   it("renders PixiEnemyCard nameplates with NineSliceSprite (18/15 safe insets) when combatTraitChitPlate is loaded", async () => {
