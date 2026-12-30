@@ -110,25 +110,52 @@
   color: var(--text-secondary);
 }
 
-/* Status pill (non-interactive): rounded capsule + brass trim distinguishes it from square-cornered buttons. */
+/* Chamfered forged-iron fortification war-chit backed by 9-slice combat-trait-chit-plate.webp. */
 .phase-track__fortification {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
-  gap: 0.32em;
-  padding: 0.12em 0.65em;
-  border-radius: 999px;
-  border: 1px solid var(--brass-trim);
-  background: var(--parchment-surface);
+  gap: 0.36em;
+  padding: 0.2em 0.72em 0.22em 0.54em;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   font-size: max(12px, 0.85em);
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
   color: var(--text-primary);
+  text-shadow: 0 1px 2px rgb(4 6 12 / 0.85);
   pointer-events: none;
 }
 
-.phase-track__fortification .table-glyph {
-  color: var(--brass-trim);
+.phase-track__fortification::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  box-sizing: border-box;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 7px 10px;
+  border-image-source: var(--ui-combat-chit-plate);
+  border-image-slice: 15 18 15 18 fill;
+  border-image-width: 7px 10px;
+  border-image-repeat: stretch;
+  filter: drop-shadow(0 1px 4px rgb(4 6 12 / 0.65));
+  pointer-events: none;
+}
+
+:root[data-time-of-day="night"] .phase-track__fortification::before {
+  filter: saturate(0.7) brightness(0.96) drop-shadow(0 1px 4px rgb(2 4 10 / 0.75));
+}
+
+.phase-track__fortification-emblem {
+  width: 1.15em;
+  height: 1.15em;
+  min-width: 16px;
+  min-height: 16px;
 }
 
 .phase-track__incoming {

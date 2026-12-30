@@ -5,6 +5,7 @@ import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { getChoicePicture } from "../src/components/ChoicePlates/choicePicture";
 import { PlayerHand } from "../src/components/Hand/PlayerHand";
 import { TacticRow } from "../src/components/Hand/TacticRow";
+import { UI_ART } from "../src/assets/ui";
 import { GameIcon } from "../src/components/Icons";
 import { OfferView } from "../src/components/OfferView";
 import { ChoiceSelection } from "../src/components/Overlays/ChoiceSelection";
@@ -560,8 +561,8 @@ describe("tactic selection and round-transition regressions", () => {
   });
 });
 
-describe("GameIcon delegates shared symbols to TableGlyph", () => {
-  it("renders TableGlyph SVG for shared icons including fortification while keeping PNG assets for board tokens", () => {
+describe("GameIcon delegates shared symbols to TableGlyph and bespoke emblems", () => {
+  it("renders TableGlyph SVG for shared icons, bespoke emblem for fortified, and PNG assets for board tokens", () => {
     const dom = mountInDom(
       <div>
         <GameIcon type="attack" size={20} />
@@ -574,12 +575,17 @@ describe("GameIcon delegates shared symbols to TableGlyph", () => {
       </div>,
     );
     try {
-      for (const glyphType of ["attack", "block", "heal", "influence", "fortified", "unfortified"]) {
+      for (const glyphType of ["attack", "block", "heal", "influence", "unfortified"]) {
         const iconEl = dom.query(`.game-icon--${glyphType}`);
         expect(iconEl !== null).toBe(true);
         expect(iconEl?.querySelector("svg.table-glyph") !== null).toBe(true);
         expect(iconEl?.style.backgroundImage ?? "").toBe("");
       }
+      const fortifiedEl = dom.query(".game-icon--fortified");
+      expect(fortifiedEl !== null).toBe(true);
+      expect(fortifiedEl?.querySelector("img.game-icon__emblem")?.getAttribute("src")).toBe(
+        UI_ART.emblemFortified,
+      );
       const armorEl = dom.query(".game-icon--armor");
       expect(armorEl !== null).toBe(true);
       expect(armorEl?.querySelector("svg.table-glyph") === null).toBe(true);

@@ -200,7 +200,7 @@ describe("Wave 2: Nano Banana UI Art Integration", () => {
 
       expect(html).toContain("mana-piece--die");
       expect(html.match(/mana-piece__bezel/g)).toHaveLength(2);
-      expect(html).toContain(UI_ART.manaDieBezel);
+      expect(html).toContain(UI_ART.manaDieBezelSlim);
       expect(html).toContain('data-testid="mana-die-dormant-badge"');
     });
 
@@ -224,7 +224,7 @@ describe("Wave 2: Nano Banana UI Art Integration", () => {
       expect(html).toContain('data-variant="crystal"');
       expect(html).toContain(MANA_CRYSTAL_ART[MANA_BLUE]);
       expect(html).toContain('data-variant="die"');
-      expect(html).toContain(UI_ART.manaDieBezel);
+      expect(html).toContain(UI_ART.manaDieBezelSlim);
     });
   });
 

@@ -9,12 +9,17 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { EnemyAbilityType, EnemyDefinition, Element } from "@mage-knight/shared";
-import { ABILITY_DESCRIPTIONS, RESISTANCE_DESCRIPTIONS, ENEMIES } from "@mage-knight/shared";
+import {
+  ABILITY_DESCRIPTIONS,
+  ELEMENT_COLD_FIRE,
+  ELEMENT_PHYSICAL,
+  ENEMIES,
+  RESISTANCE_DESCRIPTIONS,
+} from "@mage-knight/shared";
 import type { ResistanceType } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../../rust";
 import { useOptionalRegisterOverlay } from "../../contexts/OverlayContext";
-import { GameIcon, type GameIconType } from "../Icons";
-import { TABLE_GLYPH_FORTIFIED, TABLE_GLYPH_UNFORTIFIED } from "../TableGlyph";
+import { GameIcon, getEnemyAbilityIconType, type GameIconType } from "../Icons";
 import { getElementInfo, getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
 import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import { observeElementsResize } from "../../utils/observeResize";
@@ -33,8 +38,6 @@ const ABILITY_ICONS: Record<string, string> = {
   cumbersome: icon("cumbersome.png"),
 };
 
-const GLYPH_ABILITIES = new Set<string>([TABLE_GLYPH_FORTIFIED, TABLE_GLYPH_UNFORTIFIED]);
-
 // Icon paths for resistances
 const RESISTANCE_ICONS: Record<string, GameIconType> = {
   physical: "physical_resist",
@@ -43,7 +46,7 @@ const RESISTANCE_ICONS: Record<string, GameIconType> = {
 };
 
 function getAttackIconType(element: Element): GameIconType {
-  return element === "physical" ? "attack" : (element as GameIconType);
+  return element === ELEMENT_PHYSICAL ? "attack" : (element as GameIconType);
 }
 
 interface EnemyDetailPanelProps {
@@ -231,7 +234,15 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
               return (
                 <div key={element} className="enemy-detail-element-entry">
                   <div className="enemy-detail-section-header">
-                    <span className="enemy-detail-element-badge" style={{ background: elementInfo.color }}>
+                    <span
+                      className={`enemy-detail-element-badge enemy-detail-element-badge--${element}`}
+                      style={element === ELEMENT_COLD_FIRE ? undefined : { background: elementInfo.color }}
+                    >
+                      <GameIcon
+                        type={getAttackIconType(element)}
+                        size="sm"
+                        className="enemy-detail-element-icon"
+                      />
                       {elementInfo.name}
                     </span>
                   </div>
@@ -250,10 +261,8 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
               {enemy.abilities.map((ability) => {
                 const desc = ABILITY_DESCRIPTIONS[ability as EnemyAbilityType];
                 if (!desc) return null;
-                // Try to use GameIcon first (including inline glyph abilities), fallback to image path, then to text
-                const iconType = GLYPH_ABILITIES.has(ability)
-                  ? (ability as GameIconType)
-                  : (desc.icon as GameIconType | undefined);
+                // Resolve bespoke emblem / GameIcon first, fallback to image path, then to text
+                const iconType = getEnemyAbilityIconType(ability, desc.icon);
                 const iconPath = ABILITY_ICONS[ability] || null;
                 return (
                   <div key={ability} className="enemy-detail-ability">
